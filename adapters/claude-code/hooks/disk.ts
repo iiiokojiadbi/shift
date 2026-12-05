@@ -72,8 +72,9 @@ export function claudeStore($: EngineInterface): Store {
         await $.fs.stat(path)
         return true
       } catch (error) {
+        // The engine reports a path that is not there as "<plugin>: $.fs.stat(<path>) failed: ENOENT", with no code.
         const cause = error as { code?: string; message?: string }
-        if (cause?.code === 'ENOENT' || /^(?:[^:]+: \$\.fs\.stat: )?ENOENT\b/.test(cause?.message ?? '')) return false
+        if (cause?.code === 'ENOENT' || /\bENOENT\b/.test(cause?.message ?? '')) return false
         throw error
       }
     },

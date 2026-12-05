@@ -1,6 +1,7 @@
 import type { TestBody } from 'claude-code/testing'
 import { expect, mock, test } from 'claude-code/testing'
 import { doctrine, growthOf, SHIFT_NOW, shiftFill } from '../hooks/core/index'
+import { claudeStore } from '../hooks/disk'
 import { archiveFixture, emptyArchive } from './archive-fixture'
 import { BOARD, LETTER, OWNER, TRAPS } from './data'
 
@@ -645,6 +646,23 @@ test('/shift starts a turn of its own with the ask to shift and the words typed 
   expect(run.text).toBeUndefined()
   await clock.advance(200)
   expect(submitted).toEqual([SHIFT_NOW('hold the parser')])
+})
+
+test('a path the engine reports as not there is missing, whatever it words the error', async () => {
+  const store = (stat: () => Promise<unknown>) => claudeStore({ fs: { stat, exists: async () => false } } as never)
+  // How the engine words it in a live session: "<plugin>: $.fs.stat(<path>) failed: ENOENT", with no code.
+  const missing = store(async () => {
+    throw new Error('shift: $.fs.stat(/proj/.shift/settings.toml) failed: ENOENT')
+  })
+  expect(await missing.exists('/proj/.shift/settings.toml', 'checked')).toBe(false)
+  expect(await missing.exists('/proj/.shift/settings.toml')).toBe(false)
+  // Anything else is a failure to read, not an absence.
+  const denied = store(async () => {
+    throw new Error('shift: $.fs.stat(/proj/.shift/settings.toml) failed: EACCES')
+  })
+  await expect(denied.exists('/proj/.shift/settings.toml', 'checked')).rejects.toThrow('EACCES')
+  const found = store(async () => ({ kind: 'file', size: 1, mtimeMs: 0, isLink: false }))
+  expect(await found.exists('/proj/.shift/settings.toml', 'checked')).toBe(true)
 })
 
 test('a project that has not started Shift registers the start tool alone — no command, no doctrine, no write — until the agent starts it', async ($, on) => {
