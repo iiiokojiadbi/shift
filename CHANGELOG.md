@@ -2,6 +2,12 @@
 
 The adapters share the project's version number. Newest first.
 
+## 0.42.2
+
+### Fixed
+
+- Claude Code no longer takes unreadable settings for absent ones when a folder on the path is named ENOENT. The reason of a failed stat is read where it stands, and a code on the error decides first.
+
 ## 0.42.1
 
 ### Fixed
