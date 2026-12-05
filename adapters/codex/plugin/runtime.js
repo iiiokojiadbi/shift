@@ -9,6 +9,7 @@ import { createInterface as createInterface4 } from "readline";
 // core/src/layout.ts
 var MOD = "shift";
 var TOOL = "shift";
+var START_TOOL = "shift_start";
 var READ_TOOL = "shift_read";
 var RECORD_TOOL = "shift_record";
 var GUIDE_TOOL = "shift_guide";
@@ -54,6 +55,12 @@ function escapeRegExp(text) {
 }
 var KNOWLEDGE = `${DIR}/${NAMES.knowledge}`;
 var BOARD_SECTIONS = ["Goal", "Current focus"];
+var EMPTY_BOARD = `${BOARD_SECTIONS.map((name) => `## ${name}
+
+none`).join(`
+
+`)}
+`;
 var OWNER_SECTION = "Owner decisions";
 var LETTER_SECTIONS = ["Where I am", "Next", "Unverified", "Hold"];
 var NEXT = LETTER_SECTIONS[1];
@@ -419,6 +426,13 @@ var TURN_END = {
   wait: "End the turn with your answer to the owner, whole \u2014 what you did and found, what you ask them to decide \u2014 and do nothing more: it is all the owner reads before you wait, they see neither your records nor this call"
 };
 var ACCEPTED = (dir, after) => `Shift accepted, read its records with shift_history ID ${dir}. ${TURN_END[after]}. After the turn the stretch's history is let go, and you continue from the letter${after === "wait" ? " with the owner's next message" : ""}.`;
+var NOT_STARTED = `Shift is not started in this project. Its tools work only after ${START_TOOL}, which is for the owner's explicit request to start using Shift here.`;
+var OWNER_NOT_STARTED = `Shift is not started in this project. Ask the agent to start it.`;
+var OFF_START = `Shift is off in this project: ${SETTINGS} has enabled = false. It is the owner's switch \u2014 ask them to turn it on.`;
+var STARTED = `Shift is started in this project: ${BOARD} is an empty board. Its other tools are shown from your next message on; until then go by the instructions below. Read the board \u2014 it says "none" \u2014 and write the current goal and focus into it as soon as ${RECORD_TOOL} is available, then go on with the owner's task. Starting Shift is not a reason to write a letter, to shift or to prepare the task tracker.`;
+var ALREADY_STARTED = "Shift is already running in this project; the start wrote nothing. Its instructions and current records follow.";
+var NO_BOARD = `Shift is already running in this project, and it has no board; the start wrote nothing. Create ${BOARD} with the current goal and focus \u2014 the format is in ${GUIDE_TOOL}, section "records" \u2014 then go on. Its instructions and current records follow.`;
+var DISABLED = `Shift is off in this project: ${SETTINGS} has enabled = false.`;
 var NOT_IGNORED = `${DIR}/ could not be excluded from this project's git. Check the local exclude file and any overriding rules. Add "${DIR}/" to the project's .gitignore, or ask the owner to set commit = true in ${SETTINGS}, and call again.`;
 var EXCLUDED = (file) => `${DIR}/ was not ignored by this project's git: the mod added "${DIR}/" to ${file}, which stays local. To commit the records with the project, the owner sets commit = true in ${SETTINGS}.`;
 var SHIFT_TOO_EARLY = (why) => `Nothing to shift yet: ${why} Nothing was written. Keep working with the records as they are, and shift once the history has grown \u2014 after the first hint.`;
@@ -3135,9 +3149,41 @@ class WorkingRecords {
 }
 
 // core/src/project.ts
+var OPTIONAL = ["knowledge", "files.owner", "files.glossary"];
+function plainDefaults(source) {
+  const parsed = parseSettings(source);
+  return typeof parsed !== "string" && canonical(parsed.settings) === canonical(DEFAULT_SETTINGS) && !OPTIONAL.some((key) => parsed.set.has(key));
+}
+function canonical(value) {
+  if (Array.isArray(value))
+    return `[${value.map(canonical).join(",")}]`;
+  if (value !== null && typeof value === "object")
+    return `{${Object.entries(value).sort(([a], [b]) => a < b ? -1 : 1).map(([key, each]) => `${JSON.stringify(key)}:${canonical(each)}`).join(",")}}`;
+  return JSON.stringify(value);
+}
+var RECORD_FILES = [NAMES.board, NAMES.letter, NAMES.owner, NAMES.glossary, NAMES.shift, basename(ARCHIVE_DB)];
+var KIND_FILES = Object.keys(KINDS).map((kind) => `${kind}.md`);
+async function readable(store, path) {
+  return await store.read(path).catch(() => null) !== null;
+}
+async function hasRecords(store, root) {
+  const dir = `${root}/${DIR}`;
+  const listed = await store.stamps(dir).catch(() => null);
+  if (listed === null || Object.keys(listed).length === 0 && await store.exists(dir).catch(() => false)) {
+    if ((await Promise.all(RECORD_FILES.map((name) => readable(store, `${dir}/${name}`)))).some(Boolean))
+      return true;
+  } else if (RECORD_FILES.some((name) => Object.hasOwn(listed, name)))
+    return true;
+  const knowledge = `${root}/${KNOWLEDGE}`;
+  const files = await store.list(knowledge, "file").catch(() => []);
+  if (files.some((name) => name.endsWith(".md") && name.length > 3))
+    return true;
+  if (await store.listing?.(knowledge) === "denied")
+    return true;
+  return files.length === 0 && await store.exists(knowledge).catch(() => false) ? (await Promise.all(KIND_FILES.map((name) => readable(store, `${knowledge}/${name}`)))).some(Boolean) : false;
+}
 async function loadProject(store, root, actor, letterSession = actor, lifecycle) {
   const path = `${root}/${SETTINGS}`;
-  const source = await store.read(path);
   const project = (text, parsed) => {
     const problem = typeof parsed === "string" ? parsed : null;
     const p = {
@@ -3147,7 +3193,8 @@ async function loadProject(store, root, actor, letterSession = actor, lifecycle)
       settingsText: text,
       problem,
       settings: typeof parsed === "string" ? DEFAULT_SETTINGS : parsed.settings,
-      set: typeof parsed === "string" ? new Set : parsed.set
+      set: typeof parsed === "string" ? new Set : parsed.set,
+      started: true
     };
     if (!problem && store.nativeRecords && p.settings.enabled && !p.settings.commit) {
       p.working = new WorkingRecords(p, store, letterSession ?? "");
@@ -3171,14 +3218,33 @@ async function loadProject(store, root, actor, letterSession = actor, lifecycle)
     };
     return p;
   };
+  let source = await store.read(path);
   if (source === null) {
     try {
-      if (await store.exists(path, "checked"))
-        return project(null, `Cannot read ${SETTINGS}.`);
+      if (await store.exists(path, "checked")) {
+        const created = await store.read(path);
+        if (created === null)
+          return project(null, `Cannot read ${SETTINGS}.`);
+        source = created;
+      }
     } catch (error) {
       return project(null, `Cannot read ${SETTINGS}: ${String(error)}`);
     }
   }
+  const cold = !await hasRecords(store, root) && (source === null || plainDefaults(source));
+  if (lifecycle !== "init" && cold)
+    return {
+      store,
+      root,
+      actor,
+      settingsText: source,
+      problem: null,
+      settings: { ...DEFAULT_SETTINGS, enabled: false },
+      set: new Set,
+      started: false
+    };
+  if (lifecycle === "init" && !cold)
+    return project(source, parseSettings(source ?? ""));
   if (!lifecycle) {
     const parsed = parseSettings(source ?? "");
     if (typeof parsed === "string") {
@@ -3225,6 +3291,59 @@ async function loadProject(store, root, actor, letterSession = actor, lifecycle)
     current.problem = `Could not initialize ${SETTINGS}: ${String(error)}`;
     return current;
   }
+}
+async function hasBoard(project) {
+  if (project.working && Object.hasOwn(await project.working.all(), NAMES.board))
+    return true;
+  const files = await project.store.stamps(`${project.root}/${DIR}`).catch(() => null);
+  if (files !== null && Object.hasOwn(files, NAMES.board))
+    return true;
+  return readable(project.store, `${project.root}/${BOARD}`);
+}
+async function plan(now) {
+  const foreign = await staleLayout(now);
+  if (foreign !== null)
+    return { deny: foreign };
+  if (now.problem !== null)
+    return { deny: now.problem };
+  if (now.started && !now.settings.enabled)
+    return { deny: OFF_START };
+  if (!now.started)
+    return null;
+  if (await hasBoard(now))
+    return { project: now, created: false };
+  return { project: now, noBoard: true };
+}
+async function startProject(project) {
+  const store = project.working?.disk ?? project.store;
+  const { root, actor } = project;
+  const board = `${root}/${BOARD}`;
+  const decided = await plan(await loadProject(store, root, actor));
+  if (decided !== null)
+    return decided;
+  const current = await loadProject(store, root, actor, actor, "init");
+  if (current.problem !== null)
+    return { deny: current.problem };
+  if (!current.settings.enabled)
+    return { deny: OFF_START };
+  const again = await plan(await loadProject(store, root, actor));
+  if (again !== null)
+    return again;
+  const kept = await keepRecordsOut(current);
+  if ("deny" in kept)
+    return kept;
+  let failure = null;
+  try {
+    await current.store.write(board, EMPTY_BOARD, null);
+  } catch (error) {
+    failure = `Could not create ${BOARD}: ${String(error)}`;
+  }
+  const ended = await plan(await loadProject(store, root, actor));
+  if (ended !== null && "deny" in ended)
+    return ended;
+  if (ended === null || "noBoard" in ended)
+    return { deny: failure ?? `The board did not survive the start. Create ${BOARD} and call again.` };
+  return { project: ended.project, created: failure === null };
 }
 // core/src/texts/tools.ts
 var TOOL_DESCRIPTION = `Make a shift: the stretch's history is let go, and you continue from your letter to yourself (after: continue) or wait for the owner (after: wait). Before the call the board and the letter must be ready \u2014 how is in ${GUIDE_TOOL}, read once per project. After the call, end the turn: one line with continue; with wait, your whole answer to the owner \u2014 it is all they read. Only the main agent shifts: a subagent's call is refused.`;
@@ -3290,7 +3409,14 @@ var TOOL_SCHEMA = {
   },
   required: ["letter", "after"]
 };
+var START_DESCRIPTION = "Initialize Shift in this project when the owner explicitly asks to start using it. Do not call it otherwise.";
 var TOOL_TEXTS = {
+  [START_TOOL]: {
+    label: "Start Shift",
+    brief: "start Shift here, on the owner's explicit request.",
+    description: START_DESCRIPTION,
+    schema: { type: "object", properties: {} }
+  },
   [READ_TOOL]: {
     label: "Read knowledge or documentation",
     brief: "read a mapped file, topic or single entry by heading.",
@@ -3364,7 +3490,7 @@ var UPGRADE_GUIDE = `## Upgrading an existing project
 
 ### What startup upgrades
 
-At session start, Shift creates or upgrades \`settings.toml\`. It fills defaults and help comments, preserves supported values including \`enabled = false\`, and drops retired keys. With private records, it checks that Git ignores \`.shift/\` before migrating. An unreadable or invalid settings file, a newer schema or a Git exclusion conflict needs attention before proceeding. A directory with \`.shift/sessions/\` and no board belongs to the separate shift skill. Check the project root and leave that workspace alone.
+At session start, Shift upgrades \`settings.toml\` in a project that has started, and creates it for a project that has records but no settings file yet; in a project that has not started it creates nothing \u2014 see [Starting a project](#starting-a-project). It fills defaults and help comments, preserves supported values including \`enabled = false\`, and drops retired keys. With private records, it checks that Git ignores \`.shift/\` before migrating. An unreadable or invalid settings file, a newer schema or a Git exclusion conflict needs attention before proceeding. A directory with \`.shift/sessions/\` and no board belongs to the separate shift skill. Check the project root and leave that workspace alone.
 
 When the old settings pointed to an external map with \`[files] shift\`, startup copies it into the project's internal map if one does not already exist. It rebuilds the generated section, excludes the former path from automatic documentation updates and keeps the original. If the source is inaccessible, startup keeps the old setting and retries at a later start. An existing internal map takes precedence. For an ordinary loose \`SHIFT.md\` inside \`.shift/\`, use the record import below.
 
@@ -3689,6 +3815,19 @@ async function sizeReport(project, counter) {
 var guides = { flow: GUIDE_FLOW, records: GUIDE_RECORDS, migration: UPGRADE_GUIDE };
 var ROWS = [
   {
+    name: START_TOOL,
+    writes: true,
+    run: async (_raw, call) => {
+      if (call.subagent)
+        return { deny: "Only the main agent starts Shift, not a subagent." };
+      const started = await startProject(await call.project());
+      if ("deny" in started)
+        return started;
+      const word = "noBoard" in started ? NO_BOARD : started.created ? STARTED : ALREADY_STARTED;
+      return { result: await sessionBlock(started.project, word), started: true, created: "noBoard" in started ? false : started.created };
+    }
+  },
+  {
     name: GUIDE_TOOL,
     run: async (raw, call) => {
       const section = GUIDE_SECTIONS.find((candidate) => candidate === raw.section);
@@ -3815,12 +3954,30 @@ var TOOLS = ROWS.map((row) => {
   const text = TOOL_TEXTS[row.name];
   if (text === undefined)
     throw new Error(`No texts for the tool ${row.name}.`);
-  return { ...text, writes: false, docs: false, ...row };
+  const run = row.run;
+  const guarded = row.name === START_TOOL ? run : async (raw, call) => {
+    const loading = call.project();
+    const project = await loading;
+    if (!project.started)
+      return { deny: NOT_STARTED };
+    if (!project.settings.enabled)
+      return { deny: DISABLED };
+    return run(raw, { ...call, project: () => loading });
+  };
+  return { ...text, writes: false, docs: false, ...row, run: guarded };
 });
-function shownTools(settings) {
+function shownTools(settings, started = true) {
+  if (!started)
+    return TOOLS.filter((tool) => tool.name === START_TOOL);
   if (!settings.enabled)
     return [];
   return TOOLS.filter((tool) => !tool.docs || settings.docs.dirs.length > 0);
+}
+async function sessionBlock(project, word) {
+  const files = renderSessionFiles(await sessionFiles(project, { refresh: false }));
+  return [word, sessionDoctrine(project.settings, null).doctrineBody, files].filter(Boolean).join(`
+
+`);
 }
 function sessionDoctrine(settings, command) {
   const names = shownTools(settings).map((tool) => tool.name);
@@ -3829,7 +3986,7 @@ function sessionDoctrine(settings, command) {
     doctrineBody: atPlaces(doctrineBody(names, command), settings.files)
   };
 }
-async function startSession(project, knownCommand) {
+async function startSession(project, knownCommand, settle = true) {
   const { settings, problem } = project;
   const rows = [];
   if (problem !== null)
@@ -3837,24 +3994,27 @@ async function startSession(project, knownCommand) {
   let command = knownCommand ?? null;
   const result = () => ({
     enabled: settings.enabled,
+    started: project.started,
     rows,
     command,
-    tools: shownTools(settings),
+    tools: shownTools(settings, project.started),
     ...sessionDoctrine(settings, command)
   });
+  if (!project.started)
+    return { ...result(), command: null, doctrine: "", doctrineBody: "" };
   if (!settings.enabled)
     return result();
   const stale = await staleLayout(project);
   if (stale !== null)
     rows.push({ text: `${MOD}: ${stale}`, level: "warning" });
-  else if (!problem && settings.tasks.prepare === "on_start" && knownCommand === undefined && project.store.beads) {
+  else if (settle && !problem && settings.tasks.prepare === "on_start" && knownCommand === undefined && project.store.beads) {
     try {
       command = await installTaskCommand(project);
     } catch (error) {
       rows.push({ text: `Could not prepare the project shift-task command: ${String(error)}`, level: "warning", taskCommandWarning: true });
     }
   }
-  if (await project.store.exists(`${project.root}/${DIR}`)) {
+  if (settle && await project.store.exists(`${project.root}/${DIR}`)) {
     const kept = await keepRecordsOut(project);
     if ("deny" in kept)
       rows.push({ text: kept.deny, level: "warning" });
@@ -3972,6 +4132,15 @@ var nodeStore = {
   list: async (path, kind) => {
     const entries = await kinds(path);
     return entries.filter((entry) => entry.kind === kind).map((entry) => entry.name).sort();
+  },
+  listing: async (path) => {
+    try {
+      await readdir(path);
+      return "ok";
+    } catch (error) {
+      const code = error.code;
+      return code === "EACCES" || code === "EPERM" ? "denied" : code === "ENOENT" || code === "ENOTDIR" ? "missing" : "ok";
+    }
   },
   stamps: async (path) => {
     const files = (await kinds(path)).filter((entry) => entry.kind === "file");
@@ -4887,14 +5056,38 @@ var pickerCommands = new Map([
   ["$shift:sizes", SIZES_TOOL],
   ["$shift:tasks", TASKS_COMMAND]
 ]);
+async function bindRoot(input, dir, file, root) {
+  if (typeof input.session_id !== "string" || !input.session_id)
+    return {};
+  const known = await sessionState(file).catch(() => {
+    return;
+  });
+  if (known?.root === root)
+    return {};
+  await mkdir2(dir, { recursive: true, mode: 448 });
+  const db = new Database2(`${file}.sqlite`);
+  try {
+    db.exec("PRAGMA busy_timeout = 10000");
+    db.exec("BEGIN IMMEDIATE");
+    db.exec("CREATE TABLE IF NOT EXISTS checkpoint (id INTEGER PRIMARY KEY, state TEXT NOT NULL)");
+    const state = checkpoint(db) ?? await legacyState(file);
+    if (!state || state.root !== root)
+      db.query("INSERT OR REPLACE INTO checkpoint VALUES (1, ?)").run(JSON.stringify({ root, looks: { ...FRESH_LOOKS }, usage: freshSample() }));
+    db.exec("COMMIT");
+  } finally {
+    db.close();
+  }
+  return {};
+}
 async function runHook(input, dir, file) {
   if (typeof input.agent_id === "string" && input.agent_id) {
-    if (input.hook_event_name === "PreToolUse" && input.tool_name === "mcp__shift__shift")
+    const main = input.hook_event_name === "PreToolUse" && (input.tool_name === "mcp__shift__shift" || input.tool_name === `mcp__shift__${START_TOOL}`);
+    if (main)
       return {
         hookSpecificOutput: {
           hookEventName: "PreToolUse",
           permissionDecision: "deny",
-          permissionDecisionReason: "Only the main session can make a shift."
+          permissionDecisionReason: input.tool_name === "mcp__shift__shift" ? "Only the main session can make a shift." : "Only the main session can start Shift."
         }
       };
     return {};
@@ -4903,6 +5096,13 @@ async function runHook(input, dir, file) {
   const prompt = input.hook_event_name === "UserPromptSubmit" && typeof input.prompt === "string" ? input.prompt.trim() : "";
   const token = prompt.split(/\s/, 1)[0] ?? "";
   const command = pickerCommands.get(token) ?? /^\/\/?([^/\s]+)$/.exec(token)?.[1];
+  if (!project.started) {
+    if ([SHIFT_COMMAND, RESUME_COMMAND, SIZES_TOOL, TASKS_COMMAND].some((name) => name === command))
+      return { continue: false, stopReason: OWNER_NOT_STARTED };
+    if (queuedShift(prompt))
+      return { continue: false, stopReason: "The queued shift belongs to a different project or an earlier shift." };
+    return bindRoot(input, dir, file, project.root);
+  }
   if (!project.settings.enabled && [SHIFT_COMMAND, RESUME_COMMAND, SIZES_TOOL, TASKS_COMMAND].some((name) => name === command))
     return { continue: false, stopReason: "Shift is disabled in this project." };
   if (command === SIZES_TOOL || command === TASKS_COMMAND) {
@@ -5027,6 +5227,7 @@ import { realpath as realpath2, stat as stat3 } from "fs/promises";
 import { isAbsolute, relative, resolve as resolve3, sep } from "path";
 import { createInterface as createInterface3 } from "readline";
 var namespace = "shift";
+var COLD_THREAD = "This thread was created before Shift started and keeps the tools it was created with. The other Shift tools arrive with a new thread in this project.";
 async function digest(path, start) {
   if (!path || start === undefined)
     return [];
@@ -5051,6 +5252,7 @@ class Session {
   request;
   tell;
   hookFile;
+  createdCold;
   loopState = { ...FRESH_LOOP };
   gauge = { ...FRESH_GAUGE };
   reading = { tokens: undefined, window: 0, threshold: undefined };
@@ -5075,13 +5277,14 @@ class Session {
   transition;
   loop;
   courier;
-  constructor(id, root, path, request, tell, hookFile) {
+  constructor(id, root, path, request, tell, hookFile, createdCold = false) {
     this.id = id;
     this.root = root;
     this.path = path;
     this.request = request;
     this.tell = tell;
     this.hookFile = hookFile;
+    this.createdCold = createdCold;
     this.loop = {
       read: async () => this.loopState,
       update: async (change) => {
@@ -5199,7 +5402,10 @@ class Session {
   tool(name, raw, turn) {
     const run = this.toolsDone.then(async () => {
       const project = await projectAt(this.root, this.id);
-      if (!project.settings.enabled)
+      if (!project.started) {
+        if (name !== START_TOOL)
+          throw new Error(NOT_STARTED);
+      } else if (!project.settings.enabled)
         throw new Error("Shift is disabled in this project.");
       if (name === "shift_tasks")
         return tasksView(project);
@@ -5209,7 +5415,7 @@ class Session {
           await dropWaiting(this.loop, this.hookFile ? undefined : project, last.waiting);
         return last.prompt ?? last.text;
       }
-      const tool = shownTools(project.settings).find((tool) => tool.name === name);
+      const tool = shownTools(project.settings, project.started).find((tool) => tool.name === name);
       if (!tool)
         throw new Error(`Unknown tool: ${name}`);
       const file = name === "shift_read" && typeof raw.path === "string" ? readingPath(raw.path.trim(), project.settings.docs.dirs, project.settings.docs.maxDepth) : name === "doc_outline" ? raw.path : name === "shift" ? raw.letter : undefined;
@@ -5240,7 +5446,9 @@ class Session {
         else
           await this.settle(true);
       }
-      return done.result;
+      return name === START_TOOL && this.createdCold ? `${done.result}
+
+${COLD_THREAD}` : done.result;
     });
     this.toolsDone = run.catch(() => {
       if (name === "shift" && !this.loopState.pending && !this.loopState.letting && !this.transition) {
@@ -5322,7 +5530,7 @@ class Session {
       this.activeTurn = undefined;
       this.turnEnd.resolve();
     }
-    if (method === "thread/tokenUsage/updated") {
+    if ((this.hookFile || this.enabled) && method === "thread/tokenUsage/updated") {
       const usage = fields(params.tokenUsage);
       const tokens = fields(usage.last).totalTokens;
       if (typeof tokens === "number" && typeof usage.modelContextWindow === "number" && usage.modelContextWindow > 0) {
@@ -5339,7 +5547,7 @@ class Session {
       if (transition && (transition.turn === undefined || transition.turn === params.turnId)) {
         transition.turn = String(params.turnId);
         transition.completedItem = true;
-      } else {
+      } else if (this.hookFile || this.enabled) {
         this.prepared = false;
         this.gauge = letGoGauge(true);
         if (this.enabled)
@@ -5590,12 +5798,16 @@ async function serve() {
           if (!id || typeof state.root !== "string")
             throw new Error("Missing thread or project from the session hook.");
           const name = String(params.name);
+          const project = await projectAt(state.root);
+          if (!project.started && name !== START_TOOL)
+            throw new Error(NOT_STARTED);
           if (name === "shift_status") {
-            const { settings } = await projectAt(state.root);
-            if (!settings.enabled)
+            if (!project.settings.enabled)
               throw new Error("Shift is disabled in this project.");
-            return reply(packet.id, { content: [{ type: "text", text: status(state.usage, settings.hints.soft) }] });
+            return reply(packet.id, { content: [{ type: "text", text: status(state.usage, project.settings.hints.soft) }] });
           }
+          if (name === "shift" && !project.settings.enabled)
+            throw new Error("Shift is disabled in this project.");
           const attached = daemon?.sessions.get(id);
           if (attached && attached.root !== state.root && !attached.shifting) {
             attached.close();

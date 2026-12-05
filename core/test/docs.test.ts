@@ -8,7 +8,7 @@ import { setupReport } from '../src/setup'
 import type { Store } from '../src/store'
 import { renderSessionFiles } from '../src/texts/prompts'
 import { R, ROOT } from './fixtures'
-import { memoryStore } from './memory'
+import { memoryStore, started } from './memory'
 
 const at = (store: Store) => loadProject(store, ROOT)
 // A written file followed, then settled as the next prompt settles it: the remarks as one text, null when there are none.
@@ -163,7 +163,7 @@ test('the setup report: every key with its value here and its version, and which
 test('the report after a shift folds the undescribed documents into one line and names at most ten others', async () => {
   const seed: Record<string, string> = {}
   for (let i = 0; i < 30; i++) seed[`${ROOT}/docs/${String(i).padStart(2, '0')}.md`] = `# D\n\nsee [x](gone-${i}.md)`
-  const report = (await docsReport(await at(memoryStore(seed)))) ?? ''
+  const report = (await docsReport(await at(memoryStore(started(seed))))) ?? ''
   expect(report.split('\n')[0]).toBe(
     '- 30 documents without `description:`: `docs/00.md`, `docs/01.md`, `docs/02.md` and the rest the map marks',
   )

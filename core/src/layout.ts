@@ -3,6 +3,9 @@ export const MOD = 'shift'
 
 export const TOOL = 'shift'
 
+// The one tool a project that has not started Shift shows.
+export const START_TOOL = 'shift_start'
+
 export const READ_TOOL = 'shift_read'
 
 export const RECORD_TOOL = 'shift_record'
@@ -88,6 +91,9 @@ function escapeRegExp(text: string): string {
 export const KNOWLEDGE = `${DIR}/${NAMES.knowledge}`
 
 export const BOARD_SECTIONS = ['Goal', 'Current focus'] as const
+
+// The board a start writes: both sections, each saying there is nothing in it yet.
+export const EMPTY_BOARD = `${BOARD_SECTIONS.map(name => `## ${name}\n\nnone`).join('\n\n')}\n`
 
 // Owner decisions moved from the board to their own file; a board that still has the section is refused with the move to make.
 export const OWNER_SECTION = 'Owner decisions'

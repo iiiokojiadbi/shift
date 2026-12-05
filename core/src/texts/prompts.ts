@@ -11,9 +11,11 @@ import {
   NAMES,
   NEXT,
   OWNER,
+  RECORD_TOOL,
   RESUME_COMMAND,
   SETTINGS,
   SHIFT_COMMAND,
+  START_TOOL,
   TOOL,
 } from '../layout'
 import type { Placement, Settings } from '../settings'
@@ -191,6 +193,26 @@ const TURN_END: Record<ShiftAfter, string> = {
 
 export const ACCEPTED = (dir: string, after: ShiftAfter) =>
   `Shift accepted, read its records with shift_history ID ${dir}. ${TURN_END[after]}. After the turn the stretch's history is let go, and you continue from the letter${after === 'wait' ? " with the owner's next message" : ''}.`
+
+// A project that never started Shift: said only to an agent that called a tool it was not shown, and to an owner
+// who typed one of its commands.
+export const NOT_STARTED = `Shift is not started in this project. Its tools work only after ${START_TOOL}, which is for the owner's explicit request to start using Shift here.`
+
+export const OWNER_NOT_STARTED = `Shift is not started in this project. Ask the agent to start it.`
+
+// The owner's own off switch stands: starting is not turning it on.
+export const OFF_START = `Shift is off in this project: ${SETTINGS} has enabled = false. It is the owner's switch — ask them to turn it on.`
+
+export const STARTED = `Shift is started in this project: ${BOARD} is an empty board. Its other tools are shown from your next message on; until then go by the instructions below. Read the board — it says "none" — and write the current goal and focus into it as soon as ${RECORD_TOOL} is available, then go on with the owner's task. Starting Shift is not a reason to write a letter, to shift or to prepare the task tracker.`
+
+export const ALREADY_STARTED =
+  'Shift is already running in this project; the start wrote nothing. Its instructions and current records follow.'
+
+// A project of its own without a board: the board is the agent's to write, not a start's to invent.
+export const NO_BOARD = `Shift is already running in this project, and it has no board; the start wrote nothing. Create ${BOARD} with the current goal and focus — the format is in ${GUIDE_TOOL}, section "records" — then go on. Its instructions and current records follow.`
+
+// A tool a harness still offers in a project the owner turned off.
+export const DISABLED = `Shift is off in this project: ${SETTINGS} has enabled = false.`
 
 export const NOT_IGNORED = `${DIR}/ could not be excluded from this project's git. Check the local exclude file and any overriding rules. Add "${DIR}/" to the project's .gitignore, or ask the owner to set commit = true in ${SETTINGS}, and call again.`
 

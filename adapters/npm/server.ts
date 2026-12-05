@@ -36,6 +36,7 @@ import {
   letGoGauge,
   MOD,
   mapCheckpoint,
+  OWNER_NOT_STARTED,
   RESUME_COMMAND,
   RESUME_DESCRIPTION,
   refreshDocs,
@@ -44,9 +45,11 @@ import {
   resumeShift,
   runEnded,
   SESSION_FILES_VERSION,
+  SETTINGS,
   SHIFT_COMMAND,
   SHIFT_NOW_DESCRIPTION,
   SOURCES,
+  START_TOOL,
   sessionDoctrine,
   sessionFiles,
   shiftBase,
@@ -83,6 +86,8 @@ type Session = {
   command: import('./core/beads').TaskCommandPath | null
   // The project's settings turn the mod on for it, read as the session first comes; the rows that start it, told once.
   enabled: boolean
+  // false in a project that has not started Shift: the one tool that starts it is shown, nothing else.
+  started: boolean
   rows: { text: string; level: Level }[]
   loop: LoopState
   // The loop's last update, which the next one waits for.
@@ -115,7 +120,49 @@ const plugin: Definition = {
   async setup(ctx) {
     const root = ctx.location.directory
     // Registries are project-wide. Each main chat applies settings before it consumes them.
-    let catalog = shownTools((await projectAt(root)).settings)
+    const first = await projectAt(root)
+    let catalog = shownTools(first.settings, first.started)
+    // The owner's commands exist only where Shift runs: a project that has not started it, or turned it off, has none.
+    let commandsShown = first.started && first.settings.enabled
+
+    // The registries as the project shows them now, reloaded for every chat. A failure puts both back as they were
+    // and marks them, so the next refresh reloads them again whatever the variables say by then.
+    let unpublished = false
+    // One publication at a time: two chats reloading the registries at once would apply them in either order.
+    let publishing: Promise<void> = Promise.resolve()
+    function publish(tools: (typeof TOOLS)[number][], withCommands: boolean): Promise<void> {
+      const run = publishing.then(async () => {
+        const previous = { catalog, commandsShown }
+        // Both registries are reloaded once one of them is known to be out of step, whatever the variables say.
+        const both = unpublished || previous.commandsShown !== withCommands
+        catalog = tools
+        commandsShown = withCommands
+        try {
+          await ctx.tool.reload()
+          if (both) await ctx.command.reload()
+          unpublished = false
+        } catch (error) {
+          catalog = previous.catalog
+          commandsShown = previous.commandsShown
+          unpublished = true
+          // Each on its own: a host that throws at once must not keep the other from being put back.
+          try {
+            await ctx.tool.reload()
+          } catch {
+            // Left to the next refresh.
+          }
+          try {
+            await ctx.command.reload()
+          } catch {
+            // Left to the next refresh.
+          }
+          throw error
+        }
+      })
+      publishing = run.catch(() => {})
+
+      return run
+    }
     const sessions = new Map<string, Promise<Session>>()
     const parents = new Map<string, string | null>()
     const windows = new Map<string, { window: number; threshold: number | undefined }>()
@@ -145,17 +192,7 @@ const plugin: Definition = {
       const current = await projectAt(root, sessionID, undefined, main ? 'start' : undefined)
       const begun = await startSession(current, main ? undefined : null)
       if (main) {
-        if (catalog.length !== begun.tools.length) {
-          const previous = catalog
-          catalog = begun.tools
-          try {
-            await ctx.tool.reload()
-            if (!previous.length || !catalog.length) await ctx.command.reload()
-          } catch (error) {
-            catalog = previous
-            throw error
-          }
-        }
+        if (catalog.length !== begun.tools.length || commandsShown !== begun.enabled) await publish(begun.tools, begun.enabled)
         if (begun.enabled && !(await staleLayout(current))) {
           try {
             await refreshDocs(current)
@@ -169,6 +206,7 @@ const plugin: Definition = {
       const fresh: Session = {
         command: begun.command,
         enabled: begun.enabled,
+        started: begun.started,
         rows: begun.rows,
         loop: restoredLoop({ ...FRESH_LOOP, note, pending }),
         updating: Promise.resolve(),
@@ -195,6 +233,45 @@ const plugin: Definition = {
     // A session the mod does not serve: a subagent's, or one the settings turned the mod off for.
     async function apart(sessionID: string): Promise<boolean> {
       return (await child(sessionID)) || !(await state(sessionID)).enabled
+    }
+
+    // The project's phase as it is now, for every chat: the owner may have removed Shift's records or turned it off,
+    // and another chat may have started it. The registries and the chat's cached state follow; a failed reload of the
+    // registries is the next request's to retry.
+    async function refresh(sessionID: string, session: Session): Promise<Project> {
+      const project = await projectAt(root, sessionID)
+      const tools = shownTools(project.settings, project.started)
+      const withCommands = project.started && project.settings.enabled
+      // A publication another chat has under way is waited for: until it lands, the registries are not what the
+      // variables say, and this request would go out with the tools of the project before it.
+      await publishing
+      if (unpublished || tools.length !== catalog.length || withCommands !== commandsShown) {
+        try {
+          await publish(tools, withCommands)
+        } catch {
+          // The registries stay as they were, marked for the next request.
+        }
+      }
+      if (withCommands !== session.enabled || project.started !== session.started) {
+        session.started = project.started
+        session.enabled = withCommands
+        session.block = undefined
+        await saveContext(sessionID, session)
+      }
+
+      return project
+    }
+
+    // An owner who types a command where Shift does not run is told so, and nothing is run or written; a subagent's
+    // session is left alone.
+    async function refused(sessionID: string): Promise<boolean> {
+      if (await child(sessionID)) return true
+      const session = await state(sessionID)
+      const project = await refresh(sessionID, session)
+      if (session.enabled) return false
+      await tell(sessionID, project.started ? `${MOD} is off in this project: ${SETTINGS} has enabled = false.` : OWNER_NOT_STARTED, 'info')
+
+      return true
     }
 
     async function parentOf(sessionID: string, requireIdentity = false): Promise<string | null> {
@@ -362,12 +439,13 @@ const plugin: Definition = {
 
     // The doctrine and the session's files, read at the session's first request and again after each let-go.
     await ctx.session.hook('context', async event => {
-      if (await apart(event.sessionID)) return
+      if (await child(event.sessionID)) return
       const session = await state(event.sessionID)
+      const project = await refresh(event.sessionID, session)
+      if (!session.enabled) return
       for (const row of session.rows.splice(0)) await tell(event.sessionID, row.text, row.level)
       if (session.block === undefined) {
-        const project = await projectAt(root, event.sessionID)
-        if (project.settings.enabled && !(await staleLayout(project))) await refreshDocs(project, { tocs: false })
+        if (!(await staleLayout(project))) await refreshDocs(project, { tocs: false })
         const files = await sessionFiles(project, { refresh: false })
         session.block = { doctrine: sessionDoctrine(project.settings, session.command).doctrine, files: renderSessionFiles(files) }
         session.looks = { ...session.looks, map: await initialMap(project, files), mapNotes: [] }
@@ -379,12 +457,14 @@ const plugin: Definition = {
 
     // A compaction the agent asked for holds what its letter says; any other gets the summarizer's instructions.
     await ctx.session.hook('compaction', async event => {
-      if (await apart(event.sessionID)) return
+      if (await child(event.sessionID)) return
       const session = await state(event.sessionID)
+      const project = await refresh(event.sessionID, session)
+      if (!session.enabled) return
       // One opencode makes by itself while a shift is pending holds that shift's Hold too.
       const pending = session.loop.pending
       const hold = session.hold ?? (pending === null ? undefined : compactInstructions(pending))
-      const text = hold ?? unassistedInstructions((await projectAt(root)).settings.files)
+      const text = hold ?? unassistedInstructions(project.settings.files)
       event.system.push({ type: 'text', text })
     })
 
@@ -394,10 +474,12 @@ const plugin: Definition = {
     // While a shift is under way the owner's message waits here, before it enters the session: entered, it would run
     // before the shift's message, which then takes it as a note and goes first.
     await ctx.session.hook('prompt', async event => {
-      const project = once(event.sessionID)
-      if (await apart(event.sessionID)) return
       const { sessionID } = event
+      if (await child(sessionID)) return
       const session = await state(sessionID)
+      await refresh(sessionID, session)
+      if (!session.enabled) return
+      const project = once(sessionID)
       const turn = session.prompting.then(async () => {
         const loop = loopOf(sessionID)
         const { pending, letting } = await loop.read()
@@ -467,7 +549,7 @@ const plugin: Definition = {
       for (const agent of agents.list()) {
         if (agent.mode === 'subagent')
           agents.update(agent.id, role => {
-            role.permissions.push({ action: 'shift', resource: '*', effect: 'deny' })
+            role.permissions.push({ action: 'shift', resource: '*', effect: 'deny' }, { action: START_TOOL, resource: '*', effect: 'deny' })
           })
       }
     })
@@ -482,15 +564,18 @@ const plugin: Definition = {
           options: { codemode: false },
           execute: async (input, call) => {
             const session = await state(call.sessionID)
-            if (!session.enabled) throw new Error(`${MOD} is off in this project: its settings say enabled = false.`)
+            // What the project is now, not what this chat cached when it opened: a project started since then runs.
+            const project = await projectAt(root, call.sessionID)
+            if (tool.name !== START_TOOL && !(project.started && project.settings.enabled))
+              throw new Error(project.started ? `${MOD} is off in this project: its settings say enabled = false.` : OWNER_NOT_STARTED)
             // A tool runs only in a run: one begun before the plugin reloaded has no start the plugin heard.
             session.busy = true
             const run = session.runs
             const done = await tool.run(input as Record<string, unknown>, {
-              project: () => projectAt(root, call.sessionID),
+              project: async () => project,
               sessionId: async () => call.sessionID,
               now: async () => Date.now(),
-              subagent: (await parentOf(call.sessionID, tool.name === TOOL)) !== null,
+              subagent: (await parentOf(call.sessionID, tool.name === TOOL || tool.name === START_TOOL)) !== null,
               loop: loopOf(call.sessionID),
               // The session's files as this session read them: shift_setup tells which changed since.
               loaded: async () => (await state(call.sessionID)).block?.files ?? null,
@@ -498,6 +583,12 @@ const plugin: Definition = {
               cannotLetGo: async () => null,
             })
             if ('deny' in done) throw new Error(done.deny)
+            // This chat has Shift from here on; the registries follow at the next request, before the model sees them.
+            if (done.started === true) {
+              session.started = true
+              session.enabled = true
+              session.block = undefined
+            }
             // A shift accepted after its run ended — interrupted while it was written — is not made, never one of a later
             // turn.
             if (tool.name === TOOL && (!session.busy || session.runs !== run))
@@ -510,13 +601,13 @@ const plugin: Definition = {
     })
 
     await ctx.command.transform(commands => {
-      if (!catalog.length) return
+      if (!commandsShown) return
       // The owner's word to shift: once the run going on is over, a turn of its own.
       commands.add({
         name: SHIFT_COMMAND,
         description: SHIFT_NOW_DESCRIPTION,
         execute: async ({ sessionID, prompt }) => {
-          if (await apart(sessionID)) return
+          if (await refused(sessionID)) return
           const now = await shiftNow(loopOf(sessionID), prompt.text.trim(), await projectAt(root, sessionID))
           await ctx.session.synthetic({ sessionID, text: now.text, description: `/${SHIFT_COMMAND}`, delivery: 'queue' })
           await now.delivered()
@@ -527,7 +618,7 @@ const plugin: Definition = {
         name: RESUME_COMMAND,
         description: RESUME_DESCRIPTION,
         execute: async ({ sessionID, prompt }) => {
-          if (await apart(sessionID)) return
+          if (await refused(sessionID)) return
           const resumed = await resumeShift(await projectAt(root, sessionID))
           const words = prompt.text.trim()
           if (resumed.prompt === undefined) return tell(sessionID, resumed.text, 'info')
@@ -542,7 +633,7 @@ const plugin: Definition = {
         name: TASKS_COMMAND,
         description: TASKS_DESCRIPTION,
         execute: async ({ sessionID }) => {
-          if (!(await apart(sessionID))) await tell(sessionID, await tasksView(await projectAt(root, sessionID)), 'info')
+          if (!(await refused(sessionID))) await tell(sessionID, await tasksView(await projectAt(root, sessionID)), 'info')
         },
       })
     })

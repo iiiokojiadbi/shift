@@ -1,7 +1,7 @@
 import type { EngineInterface, Register } from 'claude-code'
 import { atom, read, update } from 'claude-code'
 import type { LetGoDone } from '../types/index'
-import { loadFiles, persistMap, sessionKey } from './context'
+import { forgetSession, loadFiles, persistMap, sessionKey } from './context'
 import {
   afterTool,
   afterWrite,
@@ -15,6 +15,8 @@ import {
   HELD,
   holdOwner,
   letGoGauge,
+  OWNER_NOT_STARTED,
+  type Project,
   RESUME_COMMAND,
   RESUME_DESCRIPTION,
   RESUME_GO,
@@ -41,6 +43,8 @@ import { OWNER_ORIGINS, PLUGIN } from './state'
 // The engine lists a module's state from atoms declared in the same file, so each file declares the ones it touches.
 const doctrineText = atom({ plugin: 'shift', key: 'doctrine' } as const, null)
 const enabled = atom({ plugin: 'shift', key: 'enabled' } as const, true)
+// Whether the project started Shift: false only where it has none, so a command typed there says so.
+const started = atom({ plugin: 'shift', key: 'started' } as const, true)
 const files = atom({ plugin: 'shift', key: 'files' } as const, null)
 const filesSession = atom({ plugin: 'shift', key: 'filesSession' } as const, null)
 const gauge = atom({ plugin: 'shift', key: 'gauge' } as const, FRESH_GAUGE)
@@ -51,22 +55,42 @@ const looks = atom({ plugin: 'shift', key: 'looks' } as const, FRESH_LOOKS)
 const carry = atom({ plugin: 'shift', key: 'carry' } as const, null as { text: string; instructions: string } | null)
 const letGoDone = atom({ plugin: 'shift', key: 'letGoDone' } as const, null as LetGoDone | null)
 
-export const register: Register = on => {
-  // Off in a project whose settings say so: nothing is registered, and every other hook passes through.
-  on('session.start', async ($, e, next) => {
-    const project = await projectOf($, 'start')
-    const start = await startSession(project)
-    for (const row of start.rows) $.ui.log(row.text)
-    await update($, enabled, () => start.enabled)
-    await update($, doctrineText, () => start.doctrine)
-    if (!start.enabled) return next(e)
+// What the project shows this session: the rows for the owner, the tools and commands, the doctrine and the session's
+// files. Read at the session's start, when the session or the project changes, and when the agent starts Shift.
+// A project that has not started it shows the one tool that does, and nothing else: no command, no doctrine, no files.
+async function begin($: EngineInterface, project: Project, settle = true): Promise<void> {
+  // A session that did not run Shift before reads the block anew: what it kept is of the project it left.
+  const resume = await read($, enabled)
+  const start = await startSession(project, undefined, settle)
+  for (const row of start.rows) $.ui.log(row.text)
+  await update($, enabled, () => start.enabled)
+  await update($, started, () => start.started)
+  await update($, doctrineText, () => start.doctrine)
+  for (const tool of start.tools) {
+    await $.tool.register({ name: tool.name, description: tool.description, inputSchema: tool.schema, isDeferred: false })
+  }
+  if (!start.enabled) {
     await loadFiles($, project)
-    for (const tool of start.tools) {
-      await $.tool.register({ name: tool.name, description: tool.description, inputSchema: tool.schema, isDeferred: false })
-    }
-    await $.command.register({ name: RESUME_COMMAND, description: RESUME_DESCRIPTION })
-    await $.command.register({ name: TASKS_COMMAND, description: TASKS_DESCRIPTION, immediate: true })
-    await $.command.register({ name: SHIFT_COMMAND, description: SHIFT_NOW_DESCRIPTION, argumentHint: 'words for the agent' })
+    return
+  }
+  await $.command.register({ name: RESUME_COMMAND, description: RESUME_DESCRIPTION })
+  await $.command.register({ name: TASKS_COMMAND, description: TASKS_DESCRIPTION, immediate: true })
+  await $.command.register({ name: SHIFT_COMMAND, description: SHIFT_NOW_DESCRIPTION, argumentHint: 'words for the agent' })
+  await loadFiles($, project, resume, settle)
+}
+
+// The project as it is now, or the answer a command typed where Shift does not run gets. The project itself says so,
+// not what the session read at its start: the owner's records may be gone since, or another project started.
+async function running($: EngineInterface): Promise<{ project: Project } | { text: string }> {
+  const project = await projectOf($)
+  if (project.started && project.settings.enabled) return { project }
+
+  return { text: project.started ? 'Shift is off in this project: .shift/settings.toml has enabled = false.' : OWNER_NOT_STARTED }
+}
+
+export const register: Register = on => {
+  on('session.start', async ($, e, next) => {
+    await begin($, await projectOf($, 'start'))
 
     return next(e)
   })
@@ -74,15 +98,16 @@ export const register: Register = on => {
   on('prompt.compose', async ($, e, next) => {
     const composed = await next(e)
     // A resume, a /clear or a branch resets the state without a session start, and a new root is another project:
-    // the switch, the doctrine and the files are read again for what runs now.
-    if ((await read($, filesSession)) !== (await sessionKey($))) {
-      const project = await projectOf($, 'start')
-      const start = await startSession(project)
-      for (const row of start.rows) $.ui.log(row.text)
-      await update($, enabled, () => start.enabled)
-      await update($, doctrineText, () => start.doctrine)
-      await loadFiles($, project)
-    }
+    // the switch, the tools, the doctrine and the files are read again for what runs now. So is a project that started
+    // or lost Shift since the last prompt — the owner may have removed its records.
+    const current = await projectOf($)
+    const active = current.started && current.settings.enabled
+    if (
+      (await read($, filesSession)) !== (await sessionKey($)) ||
+      (await read($, enabled)) !== active ||
+      (await read($, started)) !== current.started
+    )
+      await begin($, await projectOf($, 'start'))
     if (!(await read($, enabled))) return composed
     const loaded: string | null = await read($, files)
     // A state kept by an older version of the mod has no doctrine yet.
@@ -150,6 +175,16 @@ export const register: Register = on => {
       // A shift interrupted while it was accepted: its turn may have ended already, so it is not made, never one of a
       // later turn.
       if (tool.name === TOOL && next.signal.aborted && !('deny' in done)) $.clock.after(300, () => void handOver($, true))
+      // The project has Shift now: the other tools, the commands and the session's block are read as at a start. A
+      // failure here is the next prompt's to retry — the key is dropped before the attempt — and never stands in the
+      // call's result. A project that already ran is read as it is: the answer said the start wrote nothing.
+      if (!('deny' in done) && done.started === true) {
+        await forgetSession($)
+        // Only a project this call started is settled as at a session's start — its map, its tocs, its records out
+        // of Git. One that already ran is read as it is: the answer said the start wrote nothing.
+        const settle = done.created === true
+        await begin($, settle ? await projectOf($, 'start') : await projectOf($), settle).catch(() => {})
+      }
 
       return 'deny' in done ? { deny: done.deny } : { result: done.result }
     }).catch((_$, e, next) =>
@@ -160,7 +195,9 @@ export const register: Register = on => {
   // The letter enters the history with the command itself, so the owner's words — typed with the command or sent
   // right after it — come after the letter, never before it. A bare command starts the turn with a prompt of its own.
   on('command.run', { command: RESUME_COMMAND }, async ($, e) => {
-    const resumed = await resumeShift(await projectOf($))
+    const run = await running($)
+    if ('text' in run) return run
+    const resumed = await resumeShift(run.project)
     const { prompt } = resumed
     if (prompt === undefined) return { text: resumed.text }
     // The newest letter goes now: one waiting for the owner's message is not told again.
@@ -177,22 +214,30 @@ export const register: Register = on => {
 
   // The owner's word to shift, without writing it: after the turn in flight, a turn of its own.
   on('command.run', { command: SHIFT_COMMAND }, async ($, e) => {
-    const now = await shiftNow(loopOf($), e.args.trim(), await projectOf($))
+    const run = await running($)
+    if ('text' in run) return run
+    const now = await shiftNow(loopOf($), e.args.trim(), run.project)
     $.clock.after(100, () => void submitShift($, now))
 
     return {}
   })
 
   // For the owner: it runs at once, even mid-turn, and asks the agent nothing.
-  on('command.run', { command: TASKS_COMMAND }, async $ => ({ text: await tasksView(await projectOf($)) }))
+  on('command.run', { command: TASKS_COMMAND }, async $ => {
+    const run = await running($)
+
+    return 'text' in run ? run : { text: await tasksView(run.project) }
+  })
 
   on('turn.complete', async ($, e, next) => {
     const ended = await next(e)
     if (e.agentId !== undefined) return ended
 
     const aborted = e.reason === 'aborted'
+    // Nothing of the mod's in a project without it: no count to end, and no shift left pending by another project.
+    if (!(await read($, enabled))) return ended
     // No tool of the turn runs any more, whatever a process that ended mid-tool left counted.
-    if (await read($, enabled)) await runEnded(courierOf($))
+    await runEnded(courierOf($))
     if ((await loopOf($).read()).pending !== null) $.clock.after(300, () => void handOver($, aborted))
 
     return ended
@@ -257,9 +302,9 @@ export const register: Register = on => {
   // is kept before the message is appended, and the shift settles from it.
   on('session.compact', async ($, e, next) => {
     const done = await next(e)
-    if (e.agentId === undefined && e.trigger !== 'precompute' && done.messages !== undefined) {
+    if (e.agentId === undefined && e.trigger !== 'precompute' && done.messages !== undefined && (await read($, enabled))) {
       await update($, gauge, () => letGoGauge(e.trigger === 'auto'))
-      if (await read($, enabled)) await loadFiles($, await projectOf($), false)
+      await loadFiles($, await projectOf($), false)
     }
     if ('skip' in done) return done
     // Only the compaction this let-go asked for, of the main history: an auto, precompute or subagent one, or another

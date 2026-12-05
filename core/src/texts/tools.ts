@@ -11,6 +11,7 @@ import {
   RECORD_TOOL,
   SETUP_TOOL,
   SIZES_TOOL,
+  START_TOOL,
   STATUS_TOOL,
   TOOL,
 } from '../layout'
@@ -105,7 +106,16 @@ export const TOOL_SCHEMA = {
 // doctrine's tool list, and the schema of its arguments.
 export type ToolText = { label: string; description: string; brief: string; schema: Record<string, unknown> }
 
+export const START_DESCRIPTION =
+  'Initialize Shift in this project when the owner explicitly asks to start using it. Do not call it otherwise.'
+
 export const TOOL_TEXTS: Record<string, ToolText> = {
+  [START_TOOL]: {
+    label: 'Start Shift',
+    brief: "start Shift here, on the owner's explicit request.",
+    description: START_DESCRIPTION,
+    schema: { type: 'object', properties: {} },
+  },
   [READ_TOOL]: {
     label: 'Read knowledge or documentation',
     brief: 'read a mapped file, topic or single entry by heading.',

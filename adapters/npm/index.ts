@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { resolve } from 'node:path'
+import { basename, dirname, resolve } from 'node:path'
 import type {
   CompactionEntry,
   CompactionResult,
@@ -34,6 +34,7 @@ import {
   letGoGauge,
   MOD,
   mapCheckpoint,
+  OWNER_NOT_STARTED,
   RESUME_COMMAND,
   RESUME_DESCRIPTION,
   renderSessionFiles,
@@ -46,13 +47,14 @@ import {
   sessionFiles,
   shiftBase,
   shiftNow,
+  shownTools,
   startSession,
   TASKS_COMMAND,
   TASKS_DESCRIPTION,
   TOOLS,
   tasksView,
 } from './core/index'
-import { projectAt } from './store'
+import { nodeStore, projectAt } from './store'
 
 const OURS: ReadonlySet<string> = new Set(TOOLS.map(tool => tool.name))
 // pi's tools that only read: nothing to look at after them.
@@ -75,9 +77,11 @@ export default function shift(pi: ExtensionAPI): void {
   let gauge: Gauge = FRESH_GAUGE
   // Set by the owner's own input, consumed by the run it starts.
   let ownerTyped = false
-  // false when the project's settings turn the mod off; read at each session start.
+  // false when the project's settings turn the mod off, and false until the project starts Shift; read at each
+  // session start.
   let command: import('./core/beads').TaskCommandPath | null = null
   let enabled = true
+  let started = true
   // The documents' tocs and the map are refreshed at the first run of a session, before anything looks at them.
   let mapFile: SessionFile | null | undefined
   let loadedBlock: string | null = null
@@ -171,24 +175,58 @@ export default function shift(pi: ExtensionAPI): void {
           cannotLetGo: async () => cannotLetGo(ctx),
         })
         if ('deny' in done) throw new Error(done.deny)
+        // The project has Shift now — started here or found started: its tools are active from here on, and its
+        // doctrine comes with the next run.
+        if (done.started === true) await follow(ctx)
 
         return text(done.result)
       },
     })
   }
 
+  // The project's phase as it is now, not as this process last saw it: the owner may have removed Shift's records or
+  // turned it off, and another chat may have started it. The cached state and the active tools follow.
+  async function follow(ctx: ExtensionContext, loaded?: Project): Promise<Project> {
+    const project = loaded ?? (await branchProject(ctx))
+    const nowStarted = project.started
+    const nowEnabled = project.started && project.settings.enabled
+    if (nowStarted === started && nowEnabled === enabled) return project
+    // The tools first: a host that refuses them leaves the flags as they were, for the next call to try again.
+    const shown = shownTools(project.settings, project.started).map(tool => tool.name)
+    pi.setActiveTools([...pi.getActiveTools().filter(name => !OURS.has(name)), ...shown])
+    started = nowStarted
+    enabled = nowEnabled
+    // What the session cached of the project it left — its map, the records it saw, its task command — is read anew.
+    command = null
+    mapFile = undefined
+    loadedBlock = null
+    looks = { ...looks, map: undefined, mapNotes: [] }
+    outside.clear()
+
+    return project
+  }
+
+  // What an owner who types a command in a project without Shift is told: nothing is run, nothing is written.
+  const withoutShift = (ctx: ExtensionContext, project: Project) =>
+    ctx.ui.notify(project.started ? `${MOD} is off in this project: ${SETTINGS} has enabled = false.` : OWNER_NOT_STARTED, 'info')
+
   pi.registerCommand(TASKS_COMMAND, {
     description: TASKS_DESCRIPTION,
-    handler: async (_args, ctx) => ctx.ui.notify(await tasksView(await branchProject(ctx)), 'info'),
+    handler: async (_args, ctx) => {
+      const project = await follow(ctx)
+      if (!enabled) return withoutShift(ctx, project)
+      ctx.ui.notify(await tasksView(project), 'info')
+    },
   })
 
   pi.registerCommand(SHIFT_COMMAND, {
     description: SHIFT_NOW_DESCRIPTION,
     handler: async (args, ctx) => {
-      if (!enabled) return ctx.ui.notify(`${MOD} is off in this project: ${SETTINGS} has enabled = false.`, 'info')
+      const project = await follow(ctx)
+      if (!enabled) return withoutShift(ctx, project)
       // Typed mid-run, it waits for the run to end, as Claude Code holds a command until the turn is over.
       await confirmLetter(ctx)
-      const now = await shiftNow(loopOf(ctx), args.trim(), await branchProject(ctx))
+      const now = await shiftNow(loopOf(ctx), args.trim(), project)
       const queued = offerLetter(now.dir, now.text)
       pi.sendUserMessage(withImages(now.text, now.attachments), ctx.isIdle() ? undefined : { deliverAs: 'followUp' })
       if (!queued) await now.delivered()
@@ -199,9 +237,10 @@ export default function shift(pi: ExtensionAPI): void {
     description: RESUME_DESCRIPTION,
     // The owner's words typed with the command go after the letter, as their own message that starts the turn.
     handler: async (args, ctx) => {
-      if (!enabled) return ctx.ui.notify(`${MOD} is off in this project: ${SETTINGS} has enabled = false.`, 'info')
+      const project = await follow(ctx)
+      if (!enabled) return withoutShift(ctx, project)
       await confirmLetter(ctx)
-      const resumed = await resumeShift(await branchProject(ctx))
+      const resumed = await resumeShift(project)
       ctx.ui.notify(resumed.text, 'info')
       if (resumed.prompt === undefined) return
       const words = args.trim()
@@ -220,8 +259,9 @@ export default function shift(pi: ExtensionAPI): void {
     const start = await startSession(await branchProject(ctx, 'start'))
     command = start.command
     enabled = start.enabled
-    if (enabled) process.env.SHIFT_PI_MAIN = binding(ctx.cwd)
-    else if (process.env.SHIFT_PI_MAIN === binding(ctx.cwd)) delete process.env.SHIFT_PI_MAIN
+    started = start.started
+    // This process is the main one for this project whatever Shift's state: a pi worker started inside it skips Shift.
+    process.env.SHIFT_PI_MAIN = binding(ctx.cwd)
     restoreBranch(ctx)
     for (const row of start.rows) tell(ctx, row.text, row.level)
     const shown = start.tools.map(tool => tool.name)
@@ -270,10 +310,13 @@ export default function shift(pi: ExtensionAPI): void {
 
   // The doctrine every run; between turns a hint, and after a wait the letter, follow the owner's message.
   pi.on('before_agent_start', async (event, ctx) => {
-    if (!enabled) return
-    await confirmLetter(ctx)
     const project = once(ctx)
-    const loadedProject = await project()
+    const loadedProject = await follow(ctx, await project())
+    if (!enabled) return
+    // A task command from an earlier project, or one the owner removed or replaced: the instructions name the setup
+    // tool instead. It is a file in its folder, not anything that sits at its path.
+    if (command !== null && !Object.hasOwn(await nodeStore.stamps(dirname(resolve(ctx.cwd, command))), basename(command))) command = null
+    await confirmLetter(ctx)
     // The doctrine at the settings' places: a shift may have moved a record.
     event.systemPromptOptions.sections[MOD] = sessionDoctrine(loadedProject.settings, command).doctrineBody
     // A session's first run refreshes the tocs and the map before the documents' stamps are first looked at.
@@ -367,6 +410,7 @@ export default function shift(pi: ExtensionAPI): void {
   // awaited: pi defers every prompt until its settled handlers return, so an owner's message sent during the let-go
   // would come only after the shift is over, too late to be held, and run before the shift's message.
   pi.on('agent_settled', async (event, ctx) => {
+    if (!enabled) return
     await confirmLetter(ctx)
     if (loop.pending === null) return
     void branchProject(ctx)
@@ -376,6 +420,7 @@ export default function shift(pi: ExtensionAPI): void {
 
   // Any compaction starts a new stretch; one the agent did not ask for is told to it at its next look.
   pi.on('session_compact', event => {
+    if (!enabled) return
     gauge = letGoGauge(event.reason !== 'manual')
     mapFile = undefined
     looks = { ...looks, map: undefined, mapNotes: [] }

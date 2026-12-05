@@ -1,12 +1,14 @@
 import { expect, test } from 'bun:test'
 import { sessionFiles, tasksView } from '../src/flows'
+import { EMPTY_BOARD } from '../src/layout'
 import { FRESH_LOOP, type Loop, type LoopState } from '../src/loop'
 import type { Project } from '../src/project'
+import { loadProject } from '../src/project'
 import { archiveCall } from '../src/saved'
 import { DEFAULT_SETTINGS } from '../src/settings'
 import { sessionDoctrine, shownTools, startSession, TOOLS, type ToolCall } from '../src/tools'
-import { R, TRAPS } from './fixtures'
-import { memoryProject } from './memory'
+import { OWNER, R, ROOT, TRAPS } from './fixtures'
+import { memoryProject, memoryStore, started } from './memory'
 
 const loopAt = (state: LoopState): Loop => ({
   read: async () => state,
@@ -34,18 +36,25 @@ const tool = (name: string) => {
   return found
 }
 
-test('every row has its texts; the docs tools only where the mod keeps docs, none where it is off', () => {
+test('every row has its texts; the docs tools only where the mod keeps docs, none where it is off or not started', () => {
   for (const each of TOOLS) expect(each.description.length * each.brief.length * each.label.length).toBeGreaterThan(0)
   const names = (settings: typeof DEFAULT_SETTINGS) => shownTools(settings).map(each => each.name)
   expect(names(DEFAULT_SETTINGS)).toContain('doc_outline')
   expect(names({ ...DEFAULT_SETTINGS, docs: { ...DEFAULT_SETTINGS.docs, dirs: [] } })).not.toContain('docs_mentioning')
   expect(names({ ...DEFAULT_SETTINGS, enabled: false })).toEqual([])
-  expect(TOOLS.filter(each => each.writes).map(each => each.name)).toEqual(['shift', 'shift_history', 'shift_record', 'shift_setup'])
+  expect(shownTools(DEFAULT_SETTINGS, false).map(each => each.name)).toEqual(['shift_start'])
+  expect(TOOLS.filter(each => each.writes).map(each => each.name)).toEqual([
+    'shift_start',
+    'shift',
+    'shift_history',
+    'shift_record',
+    'shift_setup',
+  ])
   expect(TOOLS.some(tool => tool.name.startsWith('task_'))).toBe(false)
 })
 
 test('a run parses its arguments and refuses; only the main agent shifts, once a turn', async () => {
-  const project = await memoryProject()
+  const project = await memoryProject(started())
   expect(await tool('shift').run({ letter: 'l.md', after: 'wait', about: 'a' }, callOn(project, { subagent: true }))).toEqual({
     deny: 'Only the main agent shifts, not a subagent.',
   })
@@ -60,6 +69,54 @@ test('a run parses its arguments and refuses; only the main agent shifts, once a
   expect(await tool('shift_history').run({ count: 0 }, callOn(project))).toEqual({ deny: expect.stringContaining('count') })
   expect(await tool('doc_outline').run({}, callOn(project))).toEqual({ deny: expect.stringContaining('path') })
   expect(await tool('shift_status').run({}, callOn(project))).toEqual({ result: 'STATUS' })
+})
+
+test("a project that has not started Shift shows the start tool alone, refuses every other tool, and starts on the owner's word", async () => {
+  const store = memoryStore()
+  const cold = await loadProject(store, ROOT)
+  expect(await startSession(cold)).toEqual({
+    command: null,
+    enabled: false,
+    started: false,
+    rows: [],
+    tools: [tool('shift_start')],
+    doctrine: '',
+    doctrineBody: '',
+  })
+  for (const name of TOOLS.map(each => each.name).filter(name => name !== 'shift_start'))
+    expect(await tool(name).run({}, callOn(cold))).toEqual({ deny: expect.stringContaining('not started') })
+  expect(await tool('shift_start').run({}, callOn(cold, { subagent: true }))).toEqual({
+    deny: 'Only the main agent starts Shift, not a subagent.',
+  })
+  expect(store.files.size).toBe(0)
+
+  const begun = await tool('shift_start').run({}, callOn(cold))
+  expect(begun).toMatchObject({ started: true })
+  if (!('result' in begun)) throw new Error('missing result')
+  expect(begun.result).toContain('Shift is started in this project')
+  expect(begun.result).toContain('# Shift')
+  const project = await loadProject(store, ROOT)
+  expect(project.started).toBe(true)
+  expect(await store.read(`${R}/board.md`)).toBe(EMPTY_BOARD)
+  // A second chat that still holds the project as not started is told so, and told to bring itself up to date.
+  expect(await tool('shift_start').run({}, callOn(project))).toMatchObject({
+    result: expect.stringContaining('already running'),
+    started: true,
+  })
+  expect(await tool('shift_status').run({}, callOn(project))).toEqual({ result: 'STATUS' })
+  // A project with records of its own but no board is missing one of them: nothing is written.
+  const own = await memoryProject({ [`${R}/OWNER.md`]: OWNER })
+  expect(await tool('shift_start').run({}, callOn(own))).toMatchObject({
+    result: expect.stringContaining('it has no board'),
+    started: true,
+  })
+  expect(await own.store.read(`${R}/board.md`)).toBeNull()
+  // The owner's own off switch stands.
+  const off = await memoryProject({ [`${R}/settings.toml`]: 'enabled = false' })
+  expect(await tool('shift_start').run({}, callOn(off))).toEqual({ deny: expect.stringContaining('enabled = false') })
+  expect((await startSession(off)).tools).toEqual([])
+  // A tool a harness registered while the project ran is refused once the owner turns it off.
+  expect(await tool('shift_status').run({}, callOn(off))).toEqual({ deny: expect.stringContaining('enabled = false') })
 })
 
 test('a session starts with the rows for the owner, the tools shown and the doctrine listing only them', async () => {
@@ -94,7 +151,7 @@ test('a doctrine built without a session start names the files where the setting
 })
 
 test('size table shows only sizes and the three newest available letters', async () => {
-  const project = await memoryProject()
+  const project = await memoryProject(started())
   for (const key of ['one', 'two', 'three', 'four']) {
     const id = await archiveCall<string>(project, {
       action: 'begin',
@@ -120,7 +177,7 @@ test('size table shows only sizes and the three newest available letters', async
 })
 
 test('only a confirmed local task command can be recommended on startup, setup or task listing', async () => {
-  const project = await memoryProject()
+  const project = await memoryProject(started())
   let probes = 0
   let answer = './.shift/bin/shift-task.exe'
   project.store.beads = async (_root, args) => {

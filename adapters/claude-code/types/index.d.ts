@@ -64,6 +64,7 @@ declare module 'claude-code' {
   // The mod's own tools, as `tools/list` gives them. The generated MCP entry is left out of tsconfig: it is a snapshot of whatever servers were connected at its last save.
   interface McpToolInputs {
     mcp__shift__shift: { letter: string; after: ShiftAfter; about?: string }
+    mcp__shift__shift_start: Record<never, never>
     mcp__shift__shift_guide: { section?: 'flow' | 'records' | 'migration' }
     mcp__shift__shift_sizes: Record<never, never>
     mcp__shift__shift_record: { action: string; name?: string; revision?: string; find?: string; replacement?: string; section?: string }
@@ -92,6 +93,8 @@ declare module 'claude-code' {
       limit: { window: number; limit: number | null } | null
       // false when the project's settings turn the mod off.
       enabled: boolean
+      // false in a project that has not started Shift: only the tool that starts it is shown.
+      started: boolean
       // The doctrine for the system prompt with the tools this project shows, set at the session's start.
       doctrine: string | null
       // SHIFT.md, OWNER.md, GLOSSARY.md as one block, read at the session's start and after each shift.

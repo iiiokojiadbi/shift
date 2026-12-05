@@ -24,6 +24,7 @@ import {
   type Loop,
   type LoopState,
   letGoGauge,
+  NOT_STARTED,
   type Note,
   type Project,
   type Reading,
@@ -31,6 +32,7 @@ import {
   renderSessionFiles,
   resumeShift,
   SOURCES,
+  START_TOOL,
   sessionDoctrine,
   sessionFiles,
   shiftBase,
@@ -48,19 +50,24 @@ import { type MapPrints, mapAtTool, observeMap } from './map'
 import { deferred, type Fields, fields, type Request, shiftContext, textInput } from './protocol'
 
 export const namespace = 'shift'
+const COLD_THREAD =
+  'This thread was created before Shift started and keeps the tools it was created with. The other Shift tools arrive with a new thread in this project.'
 const extraTools = [
   { name: 'unshift', description: 'Read the latest shift and resume from its letter.' },
   { name: 'shift_tasks', description: TASKS_DESCRIPTION },
 ]
 
+// The namespace a thread is created with: the tools the project shows — the one that starts Shift where it has not
+// started — and the owner's own tools only where Shift runs.
 export function toolSpec(project: Project) {
-  const tools = shownTools(project.settings).map(tool => ({
+  const tools = shownTools(project.settings, project.started).map(tool => ({
     type: 'function',
     name: tool.name,
     description: tool.description,
     inputSchema: tool.schema,
   }))
-  for (const tool of extraTools) tools.push({ ...tool, type: 'function', inputSchema: { type: 'object', properties: {} } })
+  if (project.started && project.settings.enabled)
+    for (const tool of extraTools) tools.push({ ...tool, type: 'function', inputSchema: { type: 'object', properties: {} } })
   return { type: 'namespace', name: namespace, description: 'The project work records and the shift.', tools }
 }
 
@@ -115,6 +122,8 @@ export class Session {
     private readonly request: Request,
     private readonly tell: (text: string) => void,
     private readonly hookFile?: string,
+    // The thread was created in a project that had not started Shift, so its namespace holds the start tool alone.
+    private readonly createdCold = false,
   ) {
     this.loop = {
       read: async () => this.loopState,
@@ -234,14 +243,16 @@ export class Session {
   tool(name: string, raw: Fields, turn: string) {
     const run = this.toolsDone.then(async () => {
       const project = await projectAt(this.root, this.id)
-      if (!project.settings.enabled) throw new Error('Shift is disabled in this project.')
+      if (!project.started) {
+        if (name !== START_TOOL) throw new Error(NOT_STARTED)
+      } else if (!project.settings.enabled) throw new Error('Shift is disabled in this project.')
       if (name === 'shift_tasks') return tasksView(project)
       if (name === 'unshift') {
         const last = await resumeShift(project)
         if (last.prompt) await dropWaiting(this.loop, this.hookFile ? undefined : project, last.waiting)
         return last.prompt ?? last.text
       }
-      const tool = shownTools(project.settings).find(tool => tool.name === name)
+      const tool = shownTools(project.settings, project.started).find(tool => tool.name === name)
       if (!tool) throw new Error(`Unknown tool: ${name}`)
       const file =
         name === 'shift_read' && typeof raw.path === 'string'
@@ -273,7 +284,8 @@ export class Session {
         if (this.activeTurn === turn) this.acceptingTurn = turn
         else await this.settle(true)
       }
-      return done.result
+      // A thread created before Shift started keeps the tools it was created with: only a new thread gets the rest.
+      return name === START_TOOL && this.createdCold ? `${done.result}\n\n${COLD_THREAD}` : done.result
     })
     this.toolsDone = run.catch(() => {
       if (name === 'shift' && !this.loopState.pending && !this.loopState.letting && !this.transition) {
@@ -349,7 +361,9 @@ export class Session {
       this.activeTurn = undefined
       this.turnEnd.resolve()
     }
-    if (method === 'thread/tokenUsage/updated') {
+    // A session served by the hooks always keeps its reading: the shift it settles is measured from it. A launcher's
+    // own session counts only where Shift runs.
+    if ((this.hookFile || this.enabled) && method === 'thread/tokenUsage/updated') {
       const usage = fields(params.tokenUsage)
       const tokens = fields(usage.last).totalTokens
       if (typeof tokens === 'number' && typeof usage.modelContextWindow === 'number' && usage.modelContextWindow > 0) {
@@ -365,7 +379,7 @@ export class Session {
       if (transition && (transition.turn === undefined || transition.turn === params.turnId)) {
         transition.turn = String(params.turnId)
         transition.completedItem = true
-      } else {
+      } else if (this.hookFile || this.enabled) {
         this.prepared = false
         this.gauge = letGoGauge(true)
         if (this.enabled)

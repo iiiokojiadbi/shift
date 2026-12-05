@@ -63,5 +63,9 @@ test('map and edit observation skip ancestor links and preserve an independent d
   await symlink('.', join(root, 'docs/again'))
   const expected = ['docs/alias/guide.md', 'docs/guide/guide.md']
   expect(await docPaths(nodeStore, root, ['docs'], 50)).toEqual(expected)
+  // The documents are observed only where Shift was started.
+  expect(await docStamps(await projectAt(root))).toEqual({})
+  await mkdir(join(root, '.shift'))
+  await writeFile(join(root, '.shift/board.md'), '## Goal\n\nnone\n\n## Current focus\n\nnone\n')
   expect(Object.keys(await docStamps(await projectAt(root))).sort()).toEqual(expected)
 })

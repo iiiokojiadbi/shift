@@ -9,7 +9,7 @@ import { parseSettings } from '../src/settings'
 import { setupReport } from '../src/setup'
 import type { Gauge } from '../src/types'
 import { R, ROOT } from './fixtures'
-import { memoryProject, memoryStore } from './memory'
+import { memoryProject, memoryStore, started } from './memory'
 
 // Cases the review of the documents found: owner text lost to a marker, links checked wrongly, a write left unchecked.
 
@@ -72,7 +72,7 @@ test('a document at the root is reported once; `./docs` is the folder docs', asy
 })
 
 test('a document written again before its note went is settled again', async () => {
-  const project = await memoryProject({ [`${R}/settings.toml`]: '[docs]\ntoc = false', [`${ROOT}/docs/a.md`]: '# A' }, ROOT)
+  const project = await memoryProject(started({ [`${R}/settings.toml`]: '[docs]\ntoc = false', [`${ROOT}/docs/a.md`]: '# A' }), ROOT)
   let looks: Looks = FRESH_LOOKS
   let loop: LoopState = FRESH_LOOP
   let gauge: Gauge = { ...FRESH_GAUGE, whole: true }

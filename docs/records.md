@@ -6,6 +6,7 @@ description: How Shift stores records and tasks, upgrades an existing project, a
 
 <!-- toc -->
 - Layout
+- Starting a project
 - Upgrading an existing project
   - What startup upgrades
   - What the agent does
@@ -38,11 +39,19 @@ Use `shift_record(action="read", name="board.md")` to get the revision and text.
 
 Project documentation, settings and explicit file sources stay on disk. With `commit = true` working records stay file-backed for version control. Before switching an existing database-backed project to file sources, copy its current records to the desired paths and verify their contents. The archive preserves earlier versions.
 
+## Starting a project
+
+Shift does nothing in a project until it is started: no settings file, no records, no doctrine in the system prompt, no hints or notes, no change to the project's documents or Git exclude. The agent sees one tool, `shift_start`, and calls it only when the owner asks to start using Shift in the project. The call writes `.shift/settings.toml` with the defaults, keeps `.shift/` out of the project's Git and creates an empty board. It answers with the doctrine and the session's files, so the rest of the turn follows the same rules; the other tools are shown from the next message on. Starting is not a reason to write a letter, to shift or to prepare the task tracker.
+
+A project counts as started when it keeps any record of Shift's — the board, a letter, owner rules, a glossary, the map, a knowledge file or `.shift/history.db` — or when its settings hold any choice of the owner's, `enabled = false` included. Settings left at their defaults with no record are what an earlier version wrote by itself at the first session: such a project counts as not started until the owner asks. `shift_start` in a project that already runs writes nothing: with a board it says so; without one — what a start that failed midway leaves behind, or a project that lost it — it says that the board is missing and that the agent writes it. In a project the owner turned off, or whose settings need them, it refuses and names the reason. Every step reads the project again, so what the owner or another chat did in between decides, and the state the start ended in is the answer. A directory with `.shift/sessions/` and no board belongs to the separate shift skill, and starting is refused there.
+
+Folders alone — `.shift/bin`, `.shift/beads`, `.shift/shifts` — are not records. A project that has only those is not started; once it is, `shift_guide(section="migration")` covers adopting them.
+
 ## Upgrading an existing project
 
 ### What startup upgrades
 
-At session start, Shift creates or upgrades `settings.toml`. It fills defaults and help comments, preserves supported values including `enabled = false`, and drops retired keys. With private records, it checks that Git ignores `.shift/` before migrating. An unreadable or invalid settings file, a newer schema or a Git exclusion conflict needs attention before proceeding. A directory with `.shift/sessions/` and no board belongs to the separate shift skill. Check the project root and leave that workspace alone.
+At session start, Shift upgrades `settings.toml` in a project that has started, and creates it for a project that has records but no settings file yet; in a project that has not started it creates nothing — see [Starting a project](#starting-a-project). It fills defaults and help comments, preserves supported values including `enabled = false`, and drops retired keys. With private records, it checks that Git ignores `.shift/` before migrating. An unreadable or invalid settings file, a newer schema or a Git exclusion conflict needs attention before proceeding. A directory with `.shift/sessions/` and no board belongs to the separate shift skill. Check the project root and leave that workspace alone.
 
 When the old settings pointed to an external map with `[files] shift`, startup copies it into the project's internal map if one does not already exist. It rebuilds the generated section, excludes the former path from automatic documentation updates and keeps the original. If the source is inaccessible, startup keeps the old setting and retries at a later start. An existing internal map takes precedence. For an ordinary loose `SHIFT.md` inside `.shift/`, use the record import below.
 
@@ -86,7 +95,7 @@ The map stays inside `.shift` in every project. Its logical name is `.shift/SHIF
 
 ## Settings
 
-At session start Shift creates `.shift/settings.toml` with project defaults. The top-level integer `schema_version` describes the file format independently of the plugin release. An unversioned file and an explicit version 0 use the same migration to schema 1. It retains supported values, fills missing defaults, transfers a former external map as described above and drops unsupported keys and tables, including the obsolete `[docs] max_chars`. Existing choices such as `enabled = false`, an explicit owner path and `knowledge = "split"` keep their meaning. Optional examples in the generated file are comments: uncommenting an owner or glossary path selects a physical file, and choosing a knowledge placement records the owner's decision.
+Starting Shift creates `.shift/settings.toml` with project defaults; a session start upgrades it. The top-level integer `schema_version` describes the file format independently of the plugin release. An unversioned file and an explicit version 0 use the same migration to schema 1. It retains supported values, fills missing defaults, transfers a former external map as described above and drops unsupported keys and tables, including the obsolete `[docs] max_chars`. Existing choices such as `enabled = false`, an explicit owner path and `knowledge = "split"` keep their meaning. Optional examples in the generated file are comments: uncommenting an owner or glossary path selects a physical file, and choosing a knowledge placement records the owner's decision.
 
 Schema 2 replaces `history_limit` with `[history] full` and `brief`. The old effective limit N (1 through 10) becomes one full letter and N minus one descriptions. New projects start at 1 + 9. An unversioned project runs both migrations. Shift places an English help comment immediately above each setting and commented example. Existing values and owner comments are retained.
 
@@ -109,6 +118,8 @@ Acceptance saves the letter and records before the harness lets go. A single tra
 To transfer a project, stop writers and copy the whole `.shift/` directory along with any project files selected by settings. The next session restores the saved letter. Use the project launcher to open issues in the transferred task database. Diverged copies have independent histories.
 
 ## What the mod refuses
+
+In a project that has not started Shift, every tool but `shift_start` is refused, whatever the harness registered.
 
 Before saving a letter, Shift checks its four sections, the board, owner rules, glossary, knowledge files, settings and git exclusion. A refusal identifies the affected record. The archive compares the snapshot with the same chat's last completed shift to detect unchanged work. A failed attempt can be retried. `shift_setup` checks the current project records on demand.
 

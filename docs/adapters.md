@@ -6,6 +6,7 @@ description: Each harness's slots for the shift — Claude Code, pi, opencode an
 
 <!-- toc -->
 - Slots
+- Before a project starts
 - Claude Code
 - pi
 - opencode
@@ -27,6 +28,15 @@ An adapter fills the core's ports (`docs/architecture.md`) with what its harness
 | Session state | plugin atoms and a saved block and map checkpoint | process variables and session-tree entries | per-session state and checkpoints in `ctx.storage` | local per-session SQLite checkpoints and delivery receipts |
 
 The project archive stores letters and records for every adapter. The state in the table records how each harness observes and delivers them. Only the project's main agent can make a shift.
+
+## Before a project starts
+
+A project that has not started Shift shows one tool, `shift_start`, and the mod writes nothing in it and tells nothing: no doctrine, no session files, no hint, no note, no row, no gauge, no change to its documents or Git exclude. `shift_start` starts it on the owner's word; from then on the adapter behaves as below. What each harness shows before that:
+
+- **Claude Code**: `session.start`, and every change of session or root, registers the tools `startSession` returns — the start tool alone — and no command. `prompt.compose` adds no section, and nothing is kept in the host store for a resume. After a start the same hook registers the other tools and the commands and loads the block; a tool registered mid-session reaches the model from the next prompt **[types]**, so the start's result carries the doctrine for the rest of the turn. A command registered earlier, typed after the session moved to a project without Shift, says so and does nothing.
+- **pi**: the active set is the start tool alone. The three commands answer that Shift is not started and do nothing — `/shift-tasks` no longer installs the launcher or touches the Git exclude in a project that is off or not started. The main process marks its project whatever Shift's state, so a nested pi worker registers nothing. A start activates the whole table at once; the doctrine comes with the next run.
+- **opencode**: the tool transform adds the start tool, the command transform nothing. The registries are project-wide: the next request in any chat publishes the full table and the commands, and each open chat re-reads its own state there.
+- **Codex**: the hooks return nothing and write nothing in the project; a hook keeps only the session's root in the profile's own store, so the MCP server knows which project a call comes from. The MCP catalog is the same in every project — the harness sends no thread identity with `tools/list` — so the tool names stay visible there; every call but `shift_start` is refused until the project starts. The picker skills are static too: typed in a project without Shift they answer that it is not started. The source launcher registers the namespace with the start tool alone for such a thread.
 
 ## Claude Code
 

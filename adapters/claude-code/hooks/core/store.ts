@@ -17,8 +17,11 @@ export type Store = {
   // Names of the folders or files right under `path`, sorted; none when it is missing.
   list(path: string, kind: 'dir' | 'file'): Promise<string[]>
   // The files right under `path`, each with a stamp that changes when the file does (its time and size), from one
-  // listing and no reads: what the records' look after every tool can afford.
+  // listing and no reads: what the records' look after every tool can afford. A folder that cannot be listed answers
+  // as an empty one, as it always has; `listing` tells that case from a folder that is empty or missing.
   stamps(path: string): Promise<Record<string, string>>
+  // Whether `path` can be listed: `denied` when it is there and the process may not read it.
+  listing?(path: string): Promise<'ok' | 'missing' | 'denied'>
   // Writes the file whole, making its folders.
   // Settings initialization supplies the text it read, or null to create a missing file.
   write(path: string, text: string, expected?: string | null): Promise<void>

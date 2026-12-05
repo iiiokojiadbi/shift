@@ -45,7 +45,7 @@ pi and opencode share an npm package. Keep optional dependencies enabled so npm 
 
 ## Start in a project
 
-Open a session in the project and give the agent work. Shift creates commented settings in `.shift/settings.toml` and shows the agent the documentation map and record instructions. The agent maintains its board and chooses when to shift. A final reminder tells it when the current stretch should end.
+Open a session in the project and give the agent work. Shift stays out of a project until you ask for it: it writes nothing there, adds nothing to the agent's prompt and sends no reminders. Say "start Shift" and the agent starts it — commented settings in `.shift/settings.toml` and an empty board — then sees the documentation map and record instructions. The agent maintains its board and chooses when to shift. A final reminder tells it when the current stretch should end.
 
 | Action | Codex | Other hosts |
 |---|---|---|
@@ -76,7 +76,7 @@ Use `./.shift/bin/shift-task.exe` on Windows. The command prints Shift's task co
 
 ## Upgrade an existing project
 
-Startup upgrades the settings file. If the project already has loose Shift records or an old task directory, ask the agent to open `shift_guide(section="migration")` before cleaning up. The guide covers backup, validated import and how to verify the new records before archiving the originals. [Upgrade guide](docs/records.md#upgrading-an-existing-project)
+A session start upgrades the settings file of a started project; it never creates one. If the project already has loose Shift records or an old task directory, ask the agent to open `shift_guide(section="migration")` before cleaning up. The guide covers backup, validated import and how to verify the new records before archiving the originals. [Upgrade guide](docs/records.md#upgrading-an-existing-project)
 
 ## Documentation
 

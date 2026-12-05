@@ -23,11 +23,20 @@ export async function sessionKey($: EngineInterface): Promise<string> {
 }
 
 // A resume reuses the system section the model already had. A new history or a completed shift reads it anew.
-export async function loadFiles($: EngineInterface, project: Project, resume = true): Promise<void> {
+// `refresh` false reads the files as they are and writes nothing: a session brought up to date mid-run with a project
+// that already runs leaves its documents alone.
+export async function loadFiles($: EngineInterface, project: Project, resume = true, refresh = true): Promise<void> {
   const session = await sessionKey($)
-  const saved =
-    resume && project.settings.enabled ? ((await $.store.get(`context:${session}`).catch(() => undefined)) as Saved | undefined) : undefined
   await update($, filesSession, () => session)
+  // A project without Shift — not started, or off — has no block to read and nothing to keep: what this session
+  // stored is dropped, so that a project started later is not restored from the one it left.
+  if (!project.settings.enabled) {
+    await update($, files, () => null)
+    await update($, looks, () => FRESH_LOOKS)
+    await $.store.delete(`context:${session}`).catch(() => undefined)
+    return
+  }
+  const saved = resume ? ((await $.store.get(`context:${session}`).catch(() => undefined)) as Saved | undefined) : undefined
   if (saved?.checkpoint.map && (await $.session.messages()).length) {
     const old = saved.version !== SESSION_FILES_VERSION
     const block = old ? renderSessionFiles(await sessionFiles(project, { refresh: false })) : saved.files
@@ -36,12 +45,17 @@ export async function loadFiles($: EngineInterface, project: Project, resume = t
     if (old) await persistMap($)
     return
   }
-  if (!resume && project.settings.enabled && !(await staleLayout(project))) await refreshDocs(project, { tocs: false })
-  const loaded = await sessionFiles(project, { refresh: resume })
+  if (refresh && !resume && project.settings.enabled && !(await staleLayout(project))) await refreshDocs(project, { tocs: false })
+  const loaded = await sessionFiles(project, { refresh: refresh && resume })
   const map = await initialMap(project, loaded)
   await update($, files, () => renderSessionFiles(loaded))
   await update($, looks, current => ({ ...(resume ? FRESH_LOOKS : current), map, mapNotes: [] }))
   await persistMap($)
+}
+
+// The session's block is to be read again at the next prompt: a registration that failed after a start leaves it so.
+export async function forgetSession($: EngineInterface): Promise<void> {
+  await update($, filesSession, () => null)
 }
 
 export async function persistMap($: EngineInterface): Promise<void> {

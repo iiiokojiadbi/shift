@@ -44,6 +44,16 @@ export function claudeStore($: EngineInterface): Store {
         .map(entry => entry.name)
         .sort()
     },
+    // A folder that is there and may not be read, as opposed to one that is empty or missing.
+    listing: async path => {
+      try {
+        await $.fs.list(path)
+        return 'ok'
+      } catch (error) {
+        const text = String((error as { message?: string })?.message ?? error)
+        return text.includes('EACCES') || text.includes('EPERM') ? 'denied' : text.includes('ENOENT') ? 'missing' : 'ok'
+      }
+    },
     stamps: async path => {
       const entries = await $.fs.list(path).catch(() => [])
 

@@ -1,7 +1,16 @@
+import { EMPTY_BOARD } from '../src/layout'
 import { loadProject, type Project } from '../src/project'
 import type { Store } from '../src/store'
 
 import { archiveFixture, emptyArchive } from './archive-fixture'
+
+const ROOT = '/p'
+
+// A project that started Shift keeps records; a seed without any is a project that never did.
+export const started = (seed: Record<string, string> = {}): Record<string, string> => ({
+  [`${ROOT}/.shift/board.md`]: EMPTY_BOARD,
+  ...seed,
+})
 
 // A store over a map of absolute paths to texts, for testing the core's flows without a harness.
 export function memoryStore(seed: Record<string, string> = {}, ignored = true): Store & { files: Map<string, string> } {
@@ -20,7 +29,7 @@ export function memoryStore(seed: Record<string, string> = {}, ignored = true): 
       const raw = files.get(path)
       const state = raw ? JSON.parse(raw) : emptyArchive()
       const result = archiveFixture(state, stdin)
-      if (state.entries.length) files.set(path, JSON.stringify(state))
+      if (state.entries.length || Object.keys(state.working ?? {}).length) files.set(path, JSON.stringify(state))
       return result
     },
     read: async path => files.get(path) ?? null,
@@ -37,7 +46,10 @@ export function memoryStore(seed: Record<string, string> = {}, ignored = true): 
           .filter(rest => !rest.includes('/'))
           .map(name => [name, String(stamps.get(`${path}/${name}`) ?? 0)]),
       ),
-    write: async (path, text) => {
+    listing: async path => (files.has(path) || under(path).length > 0 ? 'ok' : 'missing'),
+    // `null` is create-if-absent, as the file stores do; a text is the content the writer read.
+    write: async (path, text, expected) => {
+      if (expected !== undefined && (files.get(path) ?? null) !== expected) throw new Error('File changed during initialization.')
       files.set(path, text)
       stamps.set(path, ++clock)
     },

@@ -477,7 +477,8 @@ test('a fresh process takes the count back from the last shift and the history',
   })
 })
 
-test('the shift tool refuses a bad call', async $ => {
+test('the shift tool refuses a bad call', async ($, on) => {
+  stubSession(on, project())
   const answer = await $.tool.call({ tool: 'mcp__shift__shift', letter: '', after: 'wait', about: 'ABOUT' })
   expect(answer.deny).toContain('letter')
 })
@@ -644,6 +645,142 @@ test('/shift starts a turn of its own with the ask to shift and the words typed 
   expect(run.text).toBeUndefined()
   await clock.advance(200)
   expect(submitted).toEqual([SHIFT_NOW('hold the parser')])
+})
+
+test('a project that has not started Shift registers the start tool alone — no command, no doctrine, no write — until the agent starts it', async ($, on) => {
+  const files = new Map<string, string>([['/proj/docs/a.md', '---\ndescription: The cold guide\n---\n# A\n']])
+  const logs: string[] = []
+  stubSession(on, files, logs)
+  const registered: string[] = []
+  const commands: string[] = []
+  on('tool.register', (_$: unknown, e: { name: string }) => {
+    registered.push(e.name)
+    return { value: undefined as never }
+  })
+  on('command.register', (_$: unknown, e: { name: string }) => {
+    commands.push(e.name)
+    return { value: undefined as never }
+  })
+  on('session.start', (_$: unknown, e: unknown) => e as never)
+  on('prompt.compose', () => ({ sections: [] }))
+  const compose = () => $.prompt.compose({ model: 'm', promptModel: 'm', surfaces: [], tools: [], outputStyle: null, traits: [] } as never)
+
+  await $.session.start({ cwd: '/proj', surface: null } as never)
+  expect(registered).toEqual(['shift_start'])
+  expect(commands).toEqual([])
+  expect((await compose()).sections).toEqual([])
+  expect(logs).toEqual([])
+  expect(files.size).toBe(1)
+  // A command typed before any prompt is answered by the project, not by what the session read at its start.
+  const tasks = () =>
+    $.command.run({ command: 'shift-tasks', args: '', origin: { kind: 'composer' }, presentation: { isFullscreen: false, columns: 80 } })
+  expect(await tasks()).toEqual({ text: 'Shift is not started in this project. Ask the agent to start it.' })
+  expect(files.size).toBe(1)
+
+  const begun = await $.tool.call({ tool: 'mcp__shift__shift_start' })
+  expect(String(begun.result)).toContain('# Shift')
+  expect(registered).toContain('shift')
+  expect(commands).toEqual(['unshift', 'shift-tasks', 'shift'])
+  expect((await compose()).sections.map(section => section.id)).toContain('shift:doctrine')
+  // A project this call started is settled as at a session's start: its documentation map is there at the next prompt.
+  expect((await compose()).sections.find(section => section.id === 'shift:files')?.text).toContain('The cold guide')
+  // The board is an internal record: the settings are the only file the start wrote.
+  expect(files.get('/proj/.shift/settings.toml')).toContain('schema_version = 2')
+  expect(files.has('/proj/.shift/history.db')).toBe(true)
+  expect(files.has('/proj/.shift/board.md')).toBe(false)
+})
+
+test('a project of its own without a board is left as it is, and a tool of a project turned off is refused', async ($, on) => {
+  const files = new Map<string, string>([['/proj/.shift/OWNER.md', OWNER]])
+  stubSession(on, files)
+  on('tool.register', () => ({ value: undefined as never }))
+  on('command.register', () => ({ value: undefined as never }))
+  on('session.start', (_$: unknown, e: unknown) => e as never)
+  on('prompt.compose', () => ({ sections: [] }))
+  const compose = () => $.prompt.compose({ model: 'm', promptModel: 'm', surfaces: [], tools: [], outputStyle: null, traits: [] } as never)
+
+  await $.session.start({ cwd: '/proj', surface: null } as never)
+  const before = [...files.keys()]
+  const begun = await $.tool.call({ tool: 'mcp__shift__shift_start' })
+  expect(String(begun.result)).toContain('it has no board')
+  // The start wrote nothing: no board, no settings.
+  expect([...files.keys()]).toEqual(before)
+  expect(files.has('/proj/.shift/board.md')).toBe(false)
+
+  for (const [path, text] of project()) files.set(path, text)
+  await $.session.start({ cwd: '/proj', surface: null } as never)
+  expect((await compose()).sections.map(section => section.id)).toContain('shift:doctrine')
+  files.set('/proj/.shift/settings.toml', 'enabled = false\n')
+  await compose()
+  expect(await $.tool.call({ tool: 'mcp__shift__shift_setup', section: 'tasks' })).toEqual({
+    deny: expect.stringContaining('enabled = false'),
+  })
+})
+
+test('a project started again in a session that left it is read anew, not restored from what the session kept', async ($, on) => {
+  const files = project()
+  // A session with history keeps its block for a resume.
+  stubSession(on, files, [], () => 50000, 0, [{ role: 'user', content: 'earlier' }])
+  on('tool.register', () => ({ value: undefined as never }))
+  on('command.register', () => ({ value: undefined as never }))
+  on('session.start', (_$: unknown, e: unknown) => e as never)
+  on('prompt.compose', () => ({ sections: [] }))
+  const compose = () => $.prompt.compose({ model: 'm', promptModel: 'm', surfaces: [], tools: [], outputStyle: null, traits: [] } as never)
+  const block = async () => (await compose()).sections.find(section => section.id === 'shift:files')?.text ?? ''
+
+  await $.session.start({ cwd: '/proj', surface: null } as never)
+  expect(await block()).toContain('тесты зеленые')
+  for (const path of [...files.keys()]) files.delete(path)
+  expect(await block()).toBe('')
+  files.set('/proj/.shift/OWNER.md', '# Owner decisions\n\n## Scope\n\n- a fresh rule\n  Permanent')
+  expect(String((await $.tool.call({ tool: 'mcp__shift__shift_start' })).result)).toContain('it has no board')
+  expect(await block()).toContain('a fresh rule')
+  expect(await block()).not.toContain('тесты зеленые')
+  // Nothing was written for the answer: no settings, no board.
+  expect([...files.keys()]).toEqual(['/proj/.shift/OWNER.md'])
+})
+
+test('a project that lost its records goes quiet at the next prompt, and its command says so', async ($, on) => {
+  const files = project()
+  const logs: string[] = []
+  stubSession(on, files, logs)
+  on('tool.register', () => ({ value: undefined as never }))
+  on('command.register', () => ({ value: undefined as never }))
+  on('session.start', (_$: unknown, e: unknown) => e as never)
+  on('prompt.compose', () => ({ sections: [] }))
+  const compose = () => $.prompt.compose({ model: 'm', promptModel: 'm', surfaces: [], tools: [], outputStyle: null, traits: [] } as never)
+  const command = (name: string) =>
+    $.command.run({ command: name, args: '', origin: { kind: 'composer' }, presentation: { isFullscreen: false, columns: 80 } })
+
+  await $.session.start({ cwd: '/proj', surface: null } as never)
+  expect((await compose()).sections.map(section => section.id)).toContain('shift:doctrine')
+  for (const path of [...files.keys()]) files.delete(path)
+  expect((await compose()).sections).toEqual([])
+  expect(await command('shift-tasks')).toEqual({ text: 'Shift is not started in this project. Ask the agent to start it.' })
+  expect(await command('unshift')).toEqual({ text: 'Shift is not started in this project. Ask the agent to start it.' })
+  expect(files.size).toBe(0)
+  expect(logs).toEqual([])
+})
+
+test('a project the owner turned off and then emptied shows the start tool at the next prompt', async ($, on) => {
+  const files = project()
+  files.set('/proj/.shift/settings.toml', 'enabled = false\n')
+  stubSession(on, files)
+  const registered: string[] = []
+  on('tool.register', (_$: unknown, e: { name: string }) => {
+    registered.push(e.name)
+    return { value: undefined as never }
+  })
+  on('command.register', () => ({ value: undefined as never }))
+  on('session.start', (_$: unknown, e: unknown) => e as never)
+  on('prompt.compose', () => ({ sections: [] }))
+  const compose = () => $.prompt.compose({ model: 'm', promptModel: 'm', surfaces: [], tools: [], outputStyle: null, traits: [] } as never)
+
+  await $.session.start({ cwd: '/proj', surface: null } as never)
+  expect(registered).toEqual([])
+  for (const path of [...files.keys()]) files.delete(path)
+  expect((await compose()).sections).toEqual([])
+  expect(registered).toEqual(['shift_start'])
 })
 
 test('settings turn the mod off in a project: no tools, no doctrine; without docs no docs tools', async ($, on) => {

@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, expect, test } from 'bun:test'
-import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import plugin from '../server'
 import { nodeStore } from '../store'
@@ -16,7 +16,9 @@ afterAll(async () => {
   await cleanup()
 })
 
-async function setup(root: string, storage: Map<string, unknown>) {
+// `failCommandReloads`: how many times the host fails to reload its commands. `control.gate`: what a tool reload
+// waits for before it applies.
+async function setup(root: string, storage: Map<string, unknown>, failCommandReloads = 0, control: { gate?: () => Promise<void> } = {}) {
   const hooks = new Map<string, (event: unknown) => Promise<void>>()
   const hook = (name: string, fn: (event: unknown) => Promise<void>) => hooks.set(name, fn)
   const events = new TransformStream()
@@ -27,7 +29,9 @@ async function setup(root: string, storage: Map<string, unknown>) {
     await writer.write({ type: 'drain' })
   }
   type Tool = { name: string; execute: (input: object, call: { sessionID: string }) => Promise<{ content: string }> }
+  type Command = { name: string; execute: (input: { sessionID: string; prompt: { text: string } }) => Promise<void> }
   const tools = new Map<string, Tool>()
+  const commands = new Map<string, Command>()
   let reloadTools = () => {}
   const collect = (fn: (registry: { add: (tool: Tool) => void }) => void) => {
     reloadTools = () => {
@@ -39,6 +43,18 @@ async function setup(root: string, storage: Map<string, unknown>) {
       })
     }
     reloadTools()
+  }
+  let reloadCommands = () => {}
+  const collectCommands = (fn: (registry: { add: (command: Command) => void }) => void) => {
+    reloadCommands = () => {
+      commands.clear()
+      fn({
+        add: c => {
+          commands.set(c.name, c)
+        },
+      })
+    }
+    reloadCommands()
   }
   const transform = async () => {}
   const compacted: string[] = []
@@ -61,9 +77,25 @@ async function setup(root: string, storage: Map<string, unknown>) {
     },
     model: { default: async () => undefined },
     event: { subscribe: () => events.readable },
-    tool: { transform: collect, reload: () => reloadTools(), hook },
+    tool: {
+      transform: collect,
+      reload: async () => {
+        await control.gate?.()
+        reloadTools()
+      },
+      hook,
+    },
     agent: { transform },
-    command: { transform, reload: async () => {} },
+    command: {
+      transform: collectCommands,
+      reload: async () => {
+        if (failCommandReloads > 0) {
+          failCommandReloads--
+          throw new Error('Command reload failed.')
+        }
+        reloadCommands()
+      },
+    },
   } as never)
   const send = async (name: string, event: object) => {
     const fn = hooks.get(name)
@@ -80,7 +112,7 @@ async function setup(root: string, storage: Map<string, unknown>) {
     await send('prompt', { sessionID, prompt: input })
     return input.text
   }
-  return { tools, send, context, prompt, notify, compacted, close: () => writer.close() }
+  return { tools, commands, send, context, prompt, notify, compacted, close: () => writer.close() }
 }
 
 test('session hooks keep per-chat map changes across plugin reload and refresh the block on compaction', async () => {
@@ -92,10 +124,12 @@ test('session hooks keep per-chat map changes across plugin reload and refresh t
   await writeFile(join(root, path), body)
 
   const original = await setup(root, storage)
-  const map = await original.tools.get('shift_record')?.execute({ action: 'read', name: 'SHIFT.md' }, { sessionID: 'reader' })
-  expect(map?.content).toContain('Slots · Stable')
+  await original.tools.get('shift_start')?.execute({}, { sessionID: 'reader' })
+  // The next request publishes the tools the started project shows, and reads its block.
   const first = await original.context('reader')
   expect(first).toContain('Slots · Stable')
+  const map = await original.tools.get('shift_record')?.execute({ action: 'read', name: 'SHIFT.md' }, { sessionID: 'reader' })
+  expect(map?.content).toContain('Slots · Stable')
   expect(await original.context('writer')).toBe(first)
   const content = body.replace('one', 'changed body').replace('Stable', 'Revised')
   const call = { id: 'write', tool: 'write', sessionID: 'writer', input: { path, content } }
@@ -131,6 +165,9 @@ test('session hooks keep per-chat map changes across plugin reload and refresh t
 
 test('a restarted plugin ignores former folder receipts and passes each owner message through', async () => {
   const root = await scratch('opencode-restart')
+  const begun = await setup(root, new Map())
+  await begun.tools.get('shift_start')?.execute({}, { sessionID: 'writer' })
+  await begun.close()
   const dir = join(root, '.shift/shifts/20260101-000000')
   const storage = new Map<string, unknown>([
     [
@@ -168,11 +205,107 @@ test('a restarted plugin ignores former folder receipts and passes each owner me
   }
 })
 
+test('a project that has not started Shift shows one tool, no block and no command, and writes nothing until a chat starts it', async () => {
+  const root = await scratch('opencode-cold')
+  const server = await setup(root, new Map())
+  try {
+    expect([...server.tools.keys()]).toEqual(['shift_start'])
+    expect(server.commands.size).toBe(0)
+    expect(await server.context('reader')).toBe('')
+    expect(await server.prompt('reader', 'go')).toBe('go')
+    expect(await readdir(root)).toEqual([])
+    const started = await server.tools.get('shift_start')?.execute({}, { sessionID: 'reader' })
+    expect(started?.content).toContain('# Shift')
+    expect(await server.context('reader')).toContain('<shift')
+    expect(server.tools.has('shift_record')).toBe(true)
+    expect([...server.commands.keys()].sort()).toEqual(['shift', 'shift-tasks', 'unshift'])
+  } finally {
+    await server.close()
+  }
+})
+
+test('every open chat follows the project: a start in one activates the others, and removing the records silences them', async () => {
+  const root = await scratch('opencode-phase')
+  const server = await setup(root, new Map())
+  try {
+    expect(await server.context('reader')).toBe('')
+    await server.tools.get('shift_start')?.execute({}, { sessionID: 'reader' })
+    // A chat that opened before the start gets the block and the tools with its next request.
+    expect(await server.context('other')).toContain('<shift')
+    expect(server.tools.has('shift_record')).toBe(true)
+    await rm(join(root, '.shift'), { recursive: true, force: true })
+    expect(await server.context('reader')).toBe('')
+    expect(await server.context('other')).toBe('')
+    expect(server.commands.size).toBe(0)
+    // A compaction the project no longer has Shift for gets no instructions, and a prompt no note.
+    const system: { text: string }[] = []
+    await server.send('compaction', { sessionID: 'reader', system })
+    expect(system).toEqual([])
+    expect(await server.prompt('reader', 'go')).toBe('go')
+    expect(await readdir(root)).toEqual([])
+  } finally {
+    await server.close()
+  }
+})
+
+test('a publication that failed is retried whole: both registries are reloaded again while one is out of step', async () => {
+  const root = await scratch('opencode-publish')
+  // The first two command reloads fail: the one that adds the commands, and the one that puts the tools back.
+  const server = await setup(root, new Map(), 2)
+  try {
+    await server.tools.get('shift_start')?.execute({}, { sessionID: 'reader' })
+    expect(await server.context('reader')).toContain('<shift')
+    expect([...server.tools.keys()]).toEqual(['shift_start'])
+    expect(server.commands.size).toBe(0)
+    expect(await server.context('reader')).toContain('<shift')
+    expect(server.tools.has('shift_record')).toBe(true)
+    expect([...server.commands.keys()].sort()).toEqual(['shift', 'shift-tasks', 'unshift'])
+  } finally {
+    await server.close()
+  }
+})
+
+test('a chat that follows a publication another chat has under way waits for it', async () => {
+  const root = await scratch('opencode-inflight')
+  const control: { gate?: () => Promise<void> } = {}
+  const server = await setup(root, new Map(), 0, control)
+  try {
+    await server.tools.get('shift_start')?.execute({}, { sessionID: 'reader' })
+    expect(await server.context('reader')).toContain('<shift')
+    await rm(join(root, '.shift'), { recursive: true, force: true })
+    let release: (() => void) | undefined
+    control.gate = () =>
+      new Promise<void>(done => {
+        release = done
+      })
+    const first = server.context('reader')
+    for (let turn = 0; turn < 200 && release === undefined; turn++) await new Promise(done => setTimeout(done, 1))
+    expect(release).toBeDefined()
+    let settled = false
+    const second = server.context('other').then(text => {
+      settled = true
+      return text
+    })
+    await new Promise(done => setTimeout(done, 20))
+    // The second chat's request does not go out while the host still shows the tools of the project before.
+    expect(settled).toBe(false)
+    release?.()
+    expect(await first).toBe('')
+    expect(await second).toBe('')
+    expect([...server.tools.keys()]).toEqual(['shift_start'])
+  } finally {
+    await server.close()
+  }
+})
+
 test('each main chat upgrades settings and refreshes the shared catalog in a running server', async () => {
   const root = await scratch('new-chat-settings')
   const path = join(root, '.shift/settings.toml')
   const server = await setup(root, new Map())
   try {
+    expect(await server.context('first')).toBe('')
+    expect([...server.tools.keys()]).toEqual(['shift_start'])
+    expect((await server.tools.get('shift_start')?.execute({}, { sessionID: 'first' }))?.content).toContain('# Shift')
     expect(await server.context('first')).toContain('<shift')
     await writeFile(path, 'schema_version = 1\nenabled = false\nretired = true\n')
     expect(await server.context('second')).toBe('')

@@ -22,9 +22,12 @@ export class Bridge {
     try {
       if (method === 'thread/start' || method === 'thread/resume' || method === 'thread/fork') {
         let args = params
+        let cold = false
         if (method === 'thread/start') {
           const project = await projectAt(typeof params.cwd === 'string' ? params.cwd : this.cwd)
-          if (project.settings.enabled) {
+          cold = !project.started
+          // Off, the namespace is not there at all; a project that has not started Shift gets the tool that starts it.
+          if (!project.started || project.settings.enabled) {
             const existing = Array.isArray(params.dynamicTools) ? params.dynamicTools : []
             if (existing.some(tool => fields(tool).name === namespace)) throw new Error('The shift tool namespace is already registered.')
             args = { ...params, dynamicTools: [...existing, toolSpec(project)] }
@@ -41,7 +44,15 @@ export class Bridge {
         ) {
           this.sessions.set(
             thread.id,
-            new Session(thread.id, thread.cwd, typeof thread.path === 'string' ? thread.path : undefined, this.rpc.call, this.tell),
+            new Session(
+              thread.id,
+              thread.cwd,
+              typeof thread.path === 'string' ? thread.path : undefined,
+              this.rpc.call,
+              this.tell,
+              undefined,
+              cold,
+            ),
           )
         }
         this.toClient({ id, result })

@@ -48,6 +48,16 @@ export const nodeStore: Store = {
       .map(entry => entry.name)
       .sort()
   },
+  // A folder that is there and may not be read, as opposed to one that is empty or missing.
+  listing: async path => {
+    try {
+      await readdir(path)
+      return 'ok'
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code
+      return code === 'EACCES' || code === 'EPERM' ? 'denied' : code === 'ENOENT' || code === 'ENOTDIR' ? 'missing' : 'ok'
+    }
+  },
   stamps: async path => {
     const files = (await kinds(path)).filter(entry => entry.kind === 'file')
 

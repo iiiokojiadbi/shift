@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
-import { TASKS_DESCRIPTION, TOOLS } from '../../core/src'
+import { NOT_STARTED, START_TOOL, TASKS_DESCRIPTION, TOOLS } from '../../core/src'
 import { projectAt } from '../npm/store'
 import { status } from './gauge'
 import { runHook, sessionState } from './hooks'
@@ -134,11 +134,15 @@ async function serve() {
           if (!state) throw new Error('Enable the shift session hooks in /hooks, then start a new session.')
           if (!id || typeof state.root !== 'string') throw new Error('Missing thread or project from the session hook.')
           const name = String(params.name)
+          // The catalog is the same in every project, so each call is checked against the project it comes from: in one
+          // that has not started Shift only the tool that starts it answers.
+          const project = await projectAt(state.root)
+          if (!project.started && name !== START_TOOL) throw new Error(NOT_STARTED)
           if (name === 'shift_status') {
-            const { settings } = await projectAt(state.root)
-            if (!settings.enabled) throw new Error('Shift is disabled in this project.')
-            return reply(packet.id, { content: [{ type: 'text', text: status(state.usage, settings.hints.soft) }] })
+            if (!project.settings.enabled) throw new Error('Shift is disabled in this project.')
+            return reply(packet.id, { content: [{ type: 'text', text: status(state.usage, project.settings.hints.soft) }] })
           }
+          if (name === 'shift' && !project.settings.enabled) throw new Error('Shift is disabled in this project.')
           const attached = daemon?.sessions.get(id)
           if (attached && attached.root !== state.root && !attached.shifting) {
             attached.close()

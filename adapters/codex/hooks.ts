@@ -12,6 +12,7 @@ import {
   FRESH_LOOKS,
   isSaved,
   type Looks,
+  OWNER_NOT_STARTED,
   type Project,
   promptRecords,
   RESUME_COMMAND,
@@ -22,6 +23,7 @@ import {
   SHIFT_COMMAND,
   SHIFT_NOW,
   SIZES_TOOL,
+  START_TOOL,
   sessionFiles,
   sizeReport,
   staleLayout,
@@ -258,16 +260,45 @@ const pickerCommands = new Map([
   ['$shift:tasks', TASKS_COMMAND],
 ])
 
+// The root of a session in a project that has not started Shift, kept in the profile's own store for the MCP server:
+// written at the session's start and when the root changes, never on every prompt. Nothing is observed, told or
+// written in the project itself.
+async function bindRoot(input: Fields, dir: string, file: string, root: string): Promise<Record<string, never>> {
+  if (typeof input.session_id !== 'string' || !input.session_id) return {}
+  const known = await sessionState(file).catch(() => undefined)
+  if (known?.root === root) return {}
+  await mkdir(dir, { recursive: true, mode: 0o700 })
+  const db = new Database(`${file}.sqlite`)
+  try {
+    db.exec('PRAGMA busy_timeout = 10000')
+    db.exec('BEGIN IMMEDIATE')
+    db.exec('CREATE TABLE IF NOT EXISTS checkpoint (id INTEGER PRIMARY KEY, state TEXT NOT NULL)')
+    const state = checkpoint(db) ?? (await legacyState(file))
+    if (!state || state.root !== root)
+      db.query('INSERT OR REPLACE INTO checkpoint VALUES (1, ?)').run(
+        JSON.stringify({ root, looks: { ...FRESH_LOOKS }, usage: freshSample() }),
+      )
+    db.exec('COMMIT')
+  } finally {
+    db.close()
+  }
+
+  return {}
+}
+
 // Hook processes for one thread can overlap. A SQLite writer transaction covers the observation,
 // the decision to deliver and its checkpoint. The OS releases the lock if the hook is killed.
 export async function runHook(input: Fields, dir: string, file: string) {
   if (typeof input.agent_id === 'string' && input.agent_id) {
-    if (input.hook_event_name === 'PreToolUse' && input.tool_name === 'mcp__shift__shift')
+    const main =
+      input.hook_event_name === 'PreToolUse' && (input.tool_name === 'mcp__shift__shift' || input.tool_name === `mcp__shift__${START_TOOL}`)
+    if (main)
       return {
         hookSpecificOutput: {
           hookEventName: 'PreToolUse',
           permissionDecision: 'deny',
-          permissionDecisionReason: 'Only the main session can make a shift.',
+          permissionDecisionReason:
+            input.tool_name === 'mcp__shift__shift' ? 'Only the main session can make a shift.' : 'Only the main session can start Shift.',
         },
       }
     return {}
@@ -281,6 +312,15 @@ export async function runHook(input: Fields, dir: string, file: string) {
   const prompt = input.hook_event_name === 'UserPromptSubmit' && typeof input.prompt === 'string' ? input.prompt.trim() : ''
   const token = prompt.split(/\s/, 1)[0] ?? ''
   const command = pickerCommands.get(token) ?? /^\/\/?([^/\s]+)$/.exec(token)?.[1]
+  // A project that has not started Shift: no context, no observation, no write in it — only the root kept outside.
+  if (!project.started) {
+    if ([SHIFT_COMMAND, RESUME_COMMAND, SIZES_TOOL, TASKS_COMMAND].some(name => name === command))
+      return { continue: false, stopReason: OWNER_NOT_STARTED }
+    // A continuation queued by a shift in another project is not the owner's word here: it never reaches the model.
+    if (queuedShift(prompt)) return { continue: false, stopReason: 'The queued shift belongs to a different project or an earlier shift.' }
+
+    return bindRoot(input, dir, file, project.root)
+  }
   if (!project.settings.enabled && [SHIFT_COMMAND, RESUME_COMMAND, SIZES_TOOL, TASKS_COMMAND].some(name => name === command))
     return { continue: false, stopReason: 'Shift is disabled in this project.' }
   if (command === SIZES_TOOL || command === TASKS_COMMAND) {

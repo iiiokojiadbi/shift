@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, expect, test } from 'bun:test'
-import { mkdir, writeFile } from 'node:fs/promises'
+import { existsSync } from 'node:fs'
+import { mkdir, readdir, rename, rm, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import shift from '../index'
 import { nodeStore } from '../store'
@@ -409,6 +410,7 @@ test('branch checkpoints keep a stable map for two observers, a resumed observer
   const root = await project({ [path]: body })
   const writer = load(root)
   const reader = load(root)
+  await writer.call('shift_start')
   const run = async (session: ReturnType<typeof load>) => {
     const event = { systemPromptOptions: { sections: {} as Record<string, string>, contextFiles: [] }, messageType: 'user' }
     const message = await session.on('before_agent_start', event)
@@ -436,6 +438,83 @@ test('branch checkpoints keep a stable map for two observers, a resumed observer
   expect((await run(resumed)).message).not.toContain('(changed)')
   await resumed.on('session_compact', { reason: 'manual' })
   expect((await run(resumed)).block).toContain('Slots · Revised')
+})
+
+test('a project that has not started Shift shows one tool, no doctrine and no note, and writes nothing; the start tool starts it', async () => {
+  const root = await project({ 'docs/a.md': '# A' })
+  const pi = load(root)
+  await pi.on('session_start')
+  expect(pi.active()).toEqual(['read', 'bash', 'shift_start'])
+  await expect(pi.call('shift_record', { action: 'list' })).rejects.toThrow('not started')
+  const run = { systemPromptOptions: { sections: {} as Record<string, string>, contextFiles: [] }, messageType: 'user' }
+  expect(await pi.on('before_agent_start', run)).toBeUndefined()
+  expect(run.systemPromptOptions.sections.shift).toBeUndefined()
+  await pi.command('shift-tasks')
+  expect(pi.notes).toEqual(['Shift is not started in this project. Ask the agent to start it.'])
+  expect(await readdir(root)).toEqual(['docs'])
+  expect(await pi.call('shift_start')).toContain('# Shift')
+  expect(pi.active()).toContain('shift')
+  await pi.on('before_agent_start', run)
+  expect(run.systemPromptOptions.sections.shift).toContain('# Shift')
+  expect(await pi.call('shift_record', { action: 'read', name: 'board.md' })).toContain('none')
+})
+
+test('every open chat follows the project: a start in one activates the others, and removing the records silences them', async () => {
+  const root = await project({ 'docs/a.md': '---\ndescription: The first guide\n---\n# A\n' })
+  const second = load(root)
+  await second.on('session_start')
+  expect(second.active()).toEqual(['read', 'bash', 'shift_start'])
+  // A chat that never saw the project started still brings itself up to date when it asks.
+  expect(await load(root).call('shift_start')).toContain('Shift is started')
+  expect(await second.call('shift_start')).toContain('already running')
+  expect(second.active()).toContain('shift')
+  const run = { systemPromptOptions: { sections: {} as Record<string, string>, contextFiles: [] }, messageType: 'user' }
+  await second.on('before_agent_start', run)
+  expect(run.systemPromptOptions.sections.shift_map).toContain('The first guide')
+  // The owner takes Shift's records away: nothing is told, nothing is written, and nothing is installed.
+  await rename(join(root, '.shift'), join(root, '.shift.away'))
+  second.notes.length = 0
+  await second.command('shift-tasks')
+  expect(second.notes).toEqual(['Shift is not started in this project. Ask the agent to start it.'])
+  run.systemPromptOptions.sections = {}
+  expect(await second.on('before_agent_start', run)).toBeUndefined()
+  expect(run.systemPromptOptions.sections.shift).toBeUndefined()
+  expect(existsSync(join(root, '.shift'))).toBe(false)
+  // Started again, the chat reads the project anew: the map it kept from before is gone.
+  await rm(join(root, 'docs/a.md'))
+  await writeFile(join(root, 'docs/b.md'), '---\ndescription: The second guide\n---\n# B\n')
+  expect(await second.call('shift_start')).toContain('Shift is started')
+  run.systemPromptOptions.sections = {}
+  await second.on('before_agent_start', run)
+  expect(run.systemPromptOptions.sections.shift_map).toContain('The second guide')
+  expect(run.systemPromptOptions.sections.shift_map).not.toContain('The first guide')
+})
+
+test('a task command from an earlier project is not offered once the project has changed under the chat', async () => {
+  const root = await project({})
+  await load(root).call('shift_start')
+  await writeFile(join(root, '.shift/settings.toml'), '[tasks]\nprepare = "on_start"\n')
+  const chat = load(root)
+  await chat.on('session_start')
+  const run = { systemPromptOptions: { sections: {} as Record<string, string>, contextFiles: [] }, messageType: 'user' }
+  await chat.on('before_agent_start', run)
+  expect(run.systemPromptOptions.sections.shift).toContain('.shift/bin/shift-task')
+  // A folder where the launcher was is not one: the instructions fall back to the setup tool.
+  await rm(join(root, '.shift/bin/shift-task'))
+  await mkdir(join(root, '.shift/bin/shift-task'))
+  run.systemPromptOptions.sections = {}
+  await chat.on('before_agent_start', run)
+  expect(run.systemPromptOptions.sections.shift).toContain('shift_setup(section="tasks")')
+  expect(run.systemPromptOptions.sections.shift).not.toContain('.shift/bin/shift-task')
+  run.systemPromptOptions.sections = {}
+  // The records go, and a new project is started in the same root: the launcher of the old one is not there.
+  await rename(join(root, '.shift'), join(root, '.shift.away'))
+  await chat.on('before_agent_start', run)
+  expect(await chat.call('shift_start')).toContain('Shift is started')
+  run.systemPromptOptions.sections = {}
+  await chat.on('before_agent_start', run)
+  expect(run.systemPromptOptions.sections.shift).toContain('shift_setup(section="tasks")')
+  expect(run.systemPromptOptions.sections.shift).not.toContain('.shift/bin/shift-task')
 })
 
 test('a pi worker under the main project process registers no shift tool', () => {

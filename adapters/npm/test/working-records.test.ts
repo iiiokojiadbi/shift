@@ -1,8 +1,9 @@
 import { afterAll, beforeAll, expect, test } from 'bun:test'
-import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { execFileSync, spawnSync } from 'node:child_process'
+import { chmod, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { BOARD, LETTER } from '../../../core/test/data'
-import { acceptShift, changedRecords, loadProject, resumeShift, settleShift, TOOLS, type ToolCall } from '../core'
+import { acceptShift, changedRecords, loadProject, resumeShift, settingsDocument, settleShift, TOOLS, type ToolCall } from '../core'
 import { nodeStore } from '../store'
 import { historyRuntime } from './native-history'
 import { cleanup, scratch } from './scratch'
@@ -23,6 +24,14 @@ async function edit(root: string, raw: Record<string, unknown>, actor = 'first')
   if ('deny' in result) throw new Error(result.deny)
   return result.result
 }
+// A scratch project starts Shift the way an agent does: on the owner's word.
+async function begin(root: string) {
+  const tool = TOOLS.find(t => t.name === 'shift_start')
+  if (!tool) throw new Error('Missing start tool')
+  const result = await tool.run({}, { project: () => project(root), subagent: false } as ToolCall)
+  if ('deny' in result) throw new Error(result.deny)
+  return result.result
+}
 async function applyText(root: string, name: string, body: string) {
   const draft = JSON.parse(await edit(root, { action: 'checkout', name }))
   await writeFile(draft.path, body)
@@ -31,6 +40,7 @@ async function applyText(root: string, name: string, body: string) {
 }
 test('fresh records survive a shift with the task workspace offline and no loose Markdown', async () => {
   const root = await scratch('working-records')
+  await begin(root)
   await applyText(root, 'board.md', BOARD)
   await applyText(root, 'letter.md', LETTER)
   await applyText(root, 'OWNER.md', 'none')
@@ -44,6 +54,52 @@ test('fresh records survive a shift with the task workspace offline and no loose
   expect(await readdir(join(root, '.shift/drafts'))).toEqual([])
   expect(await edit(root, { action: 'read', name: 'letter.md' }, 'other')).toContain('Record missing')
 })
+test('a start keeps the private records out of git even when the settings file is already there', async () => {
+  const root = await scratch('start-git')
+  execFileSync('git', ['init', '-q', root])
+  await mkdir(join(root, '.shift'))
+  // What an earlier version wrote by itself: the settings need no migration, so nothing else would check the exclusion.
+  const document = settingsDocument('', true)
+  if (typeof document === 'string') throw new Error(document)
+  await writeFile(join(root, '.shift/settings.toml'), document.next)
+  await begin(root)
+  expect(execFileSync('git', ['-C', root, 'status', '--porcelain', '--untracked-files=all']).toString()).toBe('')
+  expect(spawnSync('git', ['-C', root, 'check-ignore', '-q', '.shift/history.db']).status).toBe(0)
+})
+
+test('a start decides on the project as it is, not on a view a caller still holds', async () => {
+  const root = await scratch('start-stale')
+  await begin(root)
+  const stale = await project(root)
+  // The caller read the board through this project: its view is warm.
+  expect(await stale.store.read(join(root, '.shift/board.md'))).toContain('none')
+  await rm(join(root, '.shift'), { recursive: true, force: true })
+  const tool = TOOLS.find(t => t.name === 'shift_start')
+  if (!tool) throw new Error('Missing start tool')
+  const result = await tool.run({}, { project: async () => stale, subagent: false } as ToolCall)
+  if ('deny' in result) throw new Error(result.deny)
+  expect(result.result).toContain('Shift is started')
+  expect(await (await project(root)).store.read(join(root, '.shift/board.md'))).toContain('none')
+})
+
+test('a board in a folder that cannot be listed is still a board', async () => {
+  const root = await scratch('start-unlistable')
+  await mkdir(join(root, '.shift'))
+  await writeFile(join(root, '.shift/board.md'), BOARD)
+  // Searchable, not listable: the board can be opened by its name.
+  await chmod(join(root, '.shift'), 0o311)
+  try {
+    const tool = TOOLS.find(t => t.name === 'shift_start')
+    if (!tool) throw new Error('Missing start tool')
+    const result = await tool.run({}, { project: () => project(root), subagent: false } as ToolCall)
+    if ('deny' in result) throw new Error(result.deny)
+    expect(result.result).toContain('already running')
+    expect(await readFile(join(root, '.shift/board.md'), 'utf8')).toBe(BOARD)
+  } finally {
+    await chmod(join(root, '.shift'), 0o755)
+  }
+})
+
 test('an imported file is adopted once, with conflict recovery and external sources preserved', async () => {
   const root = await scratch('import-records')
   const base = join(root, '.shift')
@@ -74,6 +130,7 @@ test('an imported file is adopted once, with conflict recovery and external sour
 
 test('apply reports the saved revision and preserves an edit made during cleanup', async () => {
   const root = await scratch('draft-cleanup')
+  await begin(root)
   const name = 'board.md'
   const draft = JSON.parse(await edit(root, { action: 'checkout', name }))
   await writeFile(draft.path, BOARD)

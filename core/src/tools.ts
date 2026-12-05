@@ -1,7 +1,7 @@
 import { installTaskCommand, type TaskCommandPath, taskInstructions } from './beads'
 import { docOutline, docsMentioning, readMapped } from './docs'
 import { editRecord } from './editing'
-import { acceptShift, keepRecordsOut, shiftHistory, staleLayout } from './flows'
+import { acceptShift, keepRecordsOut, sessionFiles, shiftHistory, staleLayout } from './flows'
 import { parseHistoryCount, parsePath, parseShiftInput } from './input'
 import {
   atPlaces,
@@ -15,17 +15,18 @@ import {
   RECORD_TOOL,
   SETUP_TOOL,
   SIZES_TOOL,
+  START_TOOL,
   STATUS_TOOL,
   TOOL,
 } from './layout'
 import { holdShift, type Loop } from './loop'
-import type { Project } from './project'
+import { type Project, startProject } from './project'
 import { historyAction, isSaved } from './saved'
 import type { Settings } from './settings'
 import { setupReport } from './setup'
 import { sizeReport } from './sizes'
 import { doctrine, doctrineBody, GUIDE, GUIDE_FLOW, GUIDE_RECORDS } from './texts/doctrine'
-import { EXCLUDED, SHIFT_TOO_EARLY } from './texts/prompts'
+import { ALREADY_STARTED, DISABLED, EXCLUDED, NO_BOARD, NOT_STARTED, renderSessionFiles, SHIFT_TOO_EARLY, STARTED } from './texts/prompts'
 import { GUIDE_SECTIONS, TOOL_TEXTS, type ToolText } from './texts/tools'
 import { UPGRADE_GUIDE } from './texts/upgrade-guide'
 
@@ -50,8 +51,10 @@ export type ToolCall = {
   cannotLetGo: () => Promise<string | null>
 }
 
-// A refusal, or the result.
-export type ToolDone = { deny: string } | { result: string }
+// A refusal, or the result. `started`: the call found or started Shift where the adapter may still hold the project
+// as not started, so it shows the mod's other tools and the session's block from here on. `created`: this call
+// started the project — an adapter may settle it as at a session's start; without it the project is left as it is.
+export type ToolDone = { deny: string } | { result: string; started?: true; created?: boolean }
 
 export type Tool = ToolText & {
   name: string
@@ -67,6 +70,20 @@ type Row = Omit<Tool, keyof ToolText | 'writes' | 'docs'> & { writes?: boolean; 
 const guides: Record<(typeof GUIDE_SECTIONS)[number], string> = { flow: GUIDE_FLOW, records: GUIDE_RECORDS, migration: UPGRADE_GUIDE }
 
 const ROWS: readonly Row[] = [
+  {
+    name: START_TOOL,
+    writes: true,
+    run: async (_raw, call) => {
+      if (call.subagent) return { deny: 'Only the main agent starts Shift, not a subagent.' }
+      // Every step reads the project again: what the owner or another chat did in between decides. An adapter that
+      // still holds it as not started brings itself up to date on any success.
+      const started = await startProject(await call.project())
+      if ('deny' in started) return started
+      const word = 'noBoard' in started ? NO_BOARD : started.created ? STARTED : ALREADY_STARTED
+
+      return { result: await sessionBlock(started.project, word), started: true, created: 'noBoard' in started ? false : started.created }
+    },
+  },
   {
     name: GUIDE_TOOL,
     run: async (raw, call) => {
@@ -190,21 +207,48 @@ const ROWS: readonly Row[] = [
 export const TOOLS: readonly Tool[] = ROWS.map(row => {
   const text = TOOL_TEXTS[row.name]
   if (text === undefined) throw new Error(`No texts for the tool ${row.name}.`)
+  const run = row.run
+  // Every other tool is refused where Shift does not run — a project that has not started it, or one the owner
+  // turned off — whatever the harness registered earlier. The project is loaded once for the call and is the one the
+  // tool itself works on.
+  const guarded =
+    row.name === START_TOOL
+      ? run
+      : async (raw: Record<string, unknown>, call: ToolCall): Promise<ToolDone> => {
+          const loading = call.project()
+          const project = await loading
+          if (!project.started) return { deny: NOT_STARTED }
+          if (!project.settings.enabled) return { deny: DISABLED }
 
-  return { ...text, writes: false, docs: false, ...row }
+          return run(raw, { ...call, project: () => loading })
+        }
+
+  return { ...text, writes: false, docs: false, ...row, run: guarded }
 })
 
-// The tools a project with these settings shows: none where the mod is off, no docs tools where it keeps no docs.
-export function shownTools(settings: Settings): Tool[] {
+// The tools a project shows: the one that starts Shift where it has not started, none where the mod is off, no docs
+// tools where it keeps no docs.
+export function shownTools(settings: Settings, started = true): Tool[] {
+  if (!started) return TOOLS.filter(tool => tool.name === START_TOOL)
   if (!settings.enabled) return []
 
   return TOOLS.filter(tool => !tool.docs || settings.docs.dirs.length > 0)
+}
+
+// What the agent is told when it starts Shift, or finds it running: the word, then the doctrine and the session's
+// files as the next session start will give them, so the rest of this turn follows the same rules.
+async function sessionBlock(project: Project, word: string): Promise<string> {
+  const files = renderSessionFiles(await sessionFiles(project, { refresh: false }))
+
+  return [word, sessionDoctrine(project.settings, null).doctrineBody, files].filter(Boolean).join('\n\n')
 }
 
 // What a session starts with: whether the mod is on, the rows for the owner, the tools to register and the doctrine.
 export type SessionStart = {
   command: TaskCommandPath | null
   enabled: boolean
+  // false in a project that has not started Shift: the one tool to start it is shown, nothing else.
+  started: boolean
   rows: { text: string; level: 'info' | 'warning'; taskCommandWarning?: true }[]
   tools: Tool[]
   // The doctrine for the system prompt, with and without its tag.
@@ -213,7 +257,8 @@ export type SessionStart = {
 }
 
 // A broken settings file is told and leaves the mod on; records in an older layout are named; records the project's
-// git would take in are kept out before the first shift too.
+// git would take in are kept out before the first shift too. `settle` false brings a session up to date with a
+// project that runs — the tools, the commands, the doctrine — without what a session's start does to the project.
 // The doctrine with the tools the project shows, at the places its settings give: in its tag, and the body alone for a
 // harness that puts it under a heading of its own. An adapter that has none kept yet builds it here, not from the table.
 export function sessionDoctrine(settings: Settings, command?: TaskCommandPath | null): { doctrine: string; doctrineBody: string } {
@@ -225,30 +270,33 @@ export function sessionDoctrine(settings: Settings, command?: TaskCommandPath | 
   }
 }
 
-export async function startSession(project: Project, knownCommand?: TaskCommandPath | null): Promise<SessionStart> {
+export async function startSession(project: Project, knownCommand?: TaskCommandPath | null, settle = true): Promise<SessionStart> {
   const { settings, problem } = project
   const rows: SessionStart['rows'] = []
   if (problem !== null) rows.push({ text: `${MOD}: ${problem} The mod stays ${settings.enabled ? 'on' : 'off'}.`, level: 'warning' })
   let command = knownCommand ?? null
   const result = (): SessionStart => ({
     enabled: settings.enabled,
+    started: project.started,
     rows,
     command,
-    tools: shownTools(settings),
+    tools: shownTools(settings, project.started),
     ...sessionDoctrine(settings, command),
   })
+  // Nothing is checked, written or told in a project that has not started Shift.
+  if (!project.started) return { ...result(), command: null, doctrine: '', doctrineBody: '' }
   if (!settings.enabled) return result()
 
   const stale = await staleLayout(project)
   if (stale !== null) rows.push({ text: `${MOD}: ${stale}`, level: 'warning' })
-  else if (!problem && settings.tasks.prepare === 'on_start' && knownCommand === undefined && project.store.beads) {
+  else if (settle && !problem && settings.tasks.prepare === 'on_start' && knownCommand === undefined && project.store.beads) {
     try {
       command = await installTaskCommand(project)
     } catch (error) {
       rows.push({ text: `Could not prepare the project shift-task command: ${String(error)}`, level: 'warning', taskCommandWarning: true })
     }
   }
-  if (await project.store.exists(`${project.root}/${DIR}`)) {
+  if (settle && (await project.store.exists(`${project.root}/${DIR}`))) {
     const kept = await keepRecordsOut(project)
     if ('deny' in kept) rows.push({ text: kept.deny, level: 'warning' })
     else if (kept.excluded !== null) rows.push({ text: EXCLUDED(kept.excluded), level: 'info' })

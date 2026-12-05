@@ -2,7 +2,7 @@ import { Database } from 'bun:sqlite'
 import { afterAll, beforeAll, expect, test } from 'bun:test'
 import { execFileSync, spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { appendFile, chmod, mkdir, readFile, rmdir, stat, unlink, utimes, writeFile } from 'node:fs/promises'
+import { appendFile, chmod, mkdir, readdir, readFile, rmdir, stat, unlink, utimes, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { sectionRange } from '../../../core/src/markdown'
@@ -12,6 +12,7 @@ import { historyRuntime } from '../../npm/test/native-history'
 import { cleanup, scratch } from '../../npm/test/scratch'
 
 import { prepareHandover, wakeInput } from '../handover'
+import { Session } from '../session'
 
 let archive: Awaited<ReturnType<typeof historyRuntime>>
 beforeAll(async () => {
@@ -48,6 +49,78 @@ async function fixture() {
   const hook = async (event: string, extra = {}) => String((await rawHook(event, extra)).hookSpecificOutput?.additionalContext ?? '')
   return { root, home, transcript, doc, hook, rawHook }
 }
+
+test('a project that has not started Shift gets no context, no observation and no write; its commands say so, and its root is kept outside', async () => {
+  const root = await scratch('native-cold')
+  const home = await scratch('native-profile-cold')
+  const transcript = join(root, 'transcript')
+  await mkdir(join(root, 'docs'))
+  await writeFile(join(root, 'docs/example.md'), '# Work\n\n## Setup\n')
+  await writeFile(transcript, '')
+  const rawHook = async (event: string, extra = {}) => {
+    const input = { session_id: 'scope', cwd: root, transcript_path: transcript, hook_event_name: event, tool_use_id: 'call', ...extra }
+    const child = Bun.spawn(['bun', join(archive.plugin, 'runtime.js'), 'hook'], {
+      cwd: root,
+      env: { ...process.env, CODEX_HOME: home },
+      stdin: new Blob([JSON.stringify(input)]),
+      stdout: 'pipe',
+      stderr: 'pipe',
+    })
+    const [output, errors, code] = await Promise.all([new Response(child.stdout).json(), new Response(child.stderr).text(), child.exited])
+    if (code) throw new Error(errors)
+    return output
+  }
+  for (const [event, extra] of [
+    ['SessionStart', {}],
+    ['UserPromptSubmit', { prompt: 'go on' }],
+    ['PreToolUse', { tool_name: 'mcp__other__thing' }],
+    ['PostToolUse', { tool_name: 'mcp__other__thing' }],
+  ] as const)
+    expect(await rawHook(event, extra)).toEqual({})
+  const said = { continue: false, stopReason: 'Shift is not started in this project. Ask the agent to start it.' }
+  for (const prompt of ['/shift', '/unshift', '/shift-tasks', '$shift:sizes'])
+    expect(await rawHook('UserPromptSubmit', { prompt })).toEqual(said)
+  // A continuation queued by a shift in another project never reaches the model here.
+  expect(await rawHook('UserPromptSubmit', { prompt: wakeInput('s-0000000000000001', '/elsewhere') })).toEqual({
+    continue: false,
+    stopReason: 'The queued shift belongs to a different project or an earlier shift.',
+  })
+  expect(await rawHook('PreToolUse', { agent_id: 'child', tool_name: 'mcp__shift__shift_start' })).toEqual({
+    hookSpecificOutput: {
+      hookEventName: 'PreToolUse',
+      permissionDecision: 'deny',
+      permissionDecisionReason: 'Only the main session can start Shift.',
+    },
+  })
+  expect((await readdir(root)).sort()).toEqual(['docs', 'transcript'])
+  // The root is kept once, in the profile's own store, for the tool that starts Shift.
+  const kept = join(home, 'plugins/data/shift-sessions')
+  expect(await readdir(kept)).toHaveLength(1)
+  const before = await stat(join(kept, (await readdir(kept))[0] ?? ''))
+  expect(await rawHook('UserPromptSubmit', { prompt: 'go on' })).toEqual({})
+  expect((await stat(join(kept, (await readdir(kept))[0] ?? ''))).mtimeMs).toBe(before.mtimeMs)
+  // A settings file that does not parse is the owner's own: the project counts as started, and the problem is told.
+  await mkdir(join(root, '.shift'))
+  await writeFile(join(root, '.shift/settings.toml'), 'enabled = nope')
+  const broken = await rawHook('SessionStart')
+  expect(String(broken.hookSpecificOutput?.additionalContext ?? '')).toContain('enabled = nope')
+})
+
+test('a session served by the hooks keeps its reading for the shift it settles', async () => {
+  const { root } = await fixture()
+  const session = new Session(
+    'scope',
+    root,
+    undefined,
+    async () => {
+      throw new Error('No app server attached.')
+    },
+    () => {},
+    '/tmp/shift/hook.json',
+  )
+  session.event('thread/tokenUsage/updated', { tokenUsage: { last: { totalTokens: 53_000 }, modelContextWindow: 258_400 } })
+  expect(await session.tool('shift_status', {}, '')).toContain('Used: 53K of 258K window')
+})
 
 test('display commands preserve pending notes and only match a complete leading command', async () => {
   const { root, hook, rawHook } = await fixture()

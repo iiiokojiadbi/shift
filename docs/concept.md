@@ -15,6 +15,8 @@ Long work outlives the context window, and a harness's own compaction keeps a ge
 
 The project is narrow: only this loop. Not a transport between sessions, not orchestration. It replaced the `shift`/`unshift` skills, which did the same by hand and left the agent hard to resume when the records were loose. The rest of the design is in `docs/records.md` (what the agent keeps), `docs/hints.md` (when it is told to shift), `docs/architecture.md` (the code) and `docs/adapters.md` (each harness).
 
+Shift is not in a project until the owner asks for it. Until then it writes nothing there, adds nothing to the prompt and shows the agent one tool, `shift_start`. The start writes the settings and an empty board, and from then on the loop above runs. See [Starting a project](records.md#starting-a-project).
+
 ## The loop
 
 1. **Work.** The agent keeps its records as it goes: the board, Beads issues when needed, and decisions where they belong. Before moving to the next item it records the outcome and updates any affected documentation according to the project's knowledge rules. The mod watches the history and hints when a shift is worth it.
