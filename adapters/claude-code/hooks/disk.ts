@@ -73,8 +73,15 @@ export function claudeStore($: EngineInterface): Store {
         return true
       } catch (error) {
         // The engine reports a path that is not there as "<plugin>: $.fs.stat(<path>) failed: ENOENT", with no code.
+        // The reason is read where it stands — at the start of the message, after "$.fs.stat: ", or at the end after
+        // "failed: " — and never in the path: a folder named ENOENT must not hide EACCES or ENOTDIR. A code on the
+        // error decides before any wording does.
         const cause = error as { code?: string; message?: string }
-        if (cause?.code === 'ENOENT' || /\bENOENT\b/.test(cause?.message ?? '')) return false
+        const message = cause?.message ?? ''
+        if (cause?.code !== undefined) {
+          if (cause.code === 'ENOENT') return false
+        } else if (/^ENOENT\b/.test(message) || /^(?:[^:]+: )?\$\.fs\.stat: ENOENT\b/.test(message) || /\bfailed: ENOENT$/.test(message))
+          return false
         throw error
       }
     },

@@ -649,19 +649,43 @@ test('/shift starts a turn of its own with the ask to shift and the words typed 
 })
 
 test('a path the engine reports as not there is missing, whatever it words the error', async () => {
-  const store = (stat: () => Promise<unknown>) => claudeStore({ fs: { stat, exists: async () => false } } as never)
+  const failing = (message: string, code?: string) =>
+    claudeStore({
+      fs: {
+        stat: async () => {
+          const error = new Error(message) as Error & { code?: string }
+          if (code) error.code = code
+          throw error
+        },
+        exists: async () => false,
+      },
+    } as never)
   // How the engine words it in a live session: "<plugin>: $.fs.stat(<path>) failed: ENOENT", with no code.
-  const missing = store(async () => {
-    throw new Error('shift: $.fs.stat(/proj/.shift/settings.toml) failed: ENOENT')
-  })
-  expect(await missing.exists('/proj/.shift/settings.toml', 'checked')).toBe(false)
-  expect(await missing.exists('/proj/.shift/settings.toml')).toBe(false)
-  // Anything else is a failure to read, not an absence.
-  const denied = store(async () => {
-    throw new Error('shift: $.fs.stat(/proj/.shift/settings.toml) failed: EACCES')
-  })
-  await expect(denied.exists('/proj/.shift/settings.toml', 'checked')).rejects.toThrow('EACCES')
-  const found = store(async () => ({ kind: 'file', size: 1, mtimeMs: 0, isLink: false }))
+  expect(await failing('shift: $.fs.stat(/proj/.shift/settings.toml) failed: ENOENT').exists('/proj/.shift/settings.toml', 'checked')).toBe(
+    false,
+  )
+  expect(await failing('ENOENT: /proj/.shift/settings.toml').exists('/proj/.shift/settings.toml', 'checked')).toBe(false)
+  for (const message of ['shift: $.fs.stat: ENOENT', '$.fs.stat: ENOENT'])
+    expect(await failing(message).exists('/proj/.shift/settings.toml', 'checked')).toBe(false)
+  expect(
+    await failing('shift: $.fs.stat(/proj/.shift/settings.toml) failed: ENOENT', 'ENOENT').exists('/proj/.shift/settings.toml', 'checked'),
+  ).toBe(false)
+  // Anything else is a failure to read, not an absence — and a path that names ENOENT does not make it one.
+  for (const [message, code] of [
+    ['shift: $.fs.stat(/proj/.shift/settings.toml) failed: EACCES', undefined],
+    ['shift: $.fs.stat(/proj/ENOENT/settings.toml) failed: EACCES', undefined],
+    ['shift: $.fs.stat(/proj/ENOENT/settings.toml) failed: ENOTDIR', undefined],
+    ['shift: $.fs.stat(/proj/ENOENT/settings.toml) failed: ENOENT', 'EACCES'],
+    ['shift: $.fs.stat(/proj/.shift/settings.toml) failed: ENOENT', 'ENOTDIR'],
+  ] as const) {
+    // The message is checked where no code decides; with a code the error itself is the refusal.
+    await expect(failing(message, code).exists('/proj/.shift/settings.toml', 'checked')).rejects.toThrow(
+      code === undefined ? message.slice(message.lastIndexOf('failed:')) : Error,
+    )
+  }
+  const found = claudeStore({
+    fs: { stat: async () => ({ kind: 'file', size: 1, mtimeMs: 0, isLink: false }), exists: async () => false },
+  } as never)
   expect(await found.exists('/proj/.shift/settings.toml', 'checked')).toBe(true)
 })
 
