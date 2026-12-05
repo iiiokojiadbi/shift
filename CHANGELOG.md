@@ -2,6 +2,12 @@
 
 The adapters share the project's version number. Newest first.
 
+## 0.42.1
+
+### Fixed
+
+- Claude Code recognizes a project without Shift settings as one that has not started. The engine words a missing path as `$.fs.stat(<path>) failed: ENOENT`; the adapter took it for unreadable settings and kept the mod on with a warning, so a new project still showed every Shift tool and the doctrine.
+
 ## 0.42.0
 
 ### Added
