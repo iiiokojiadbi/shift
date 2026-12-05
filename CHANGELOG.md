@@ -2,6 +2,23 @@
 
 The adapters share the project's version number. Newest first.
 
+## 0.42.0
+
+### Added
+
+- Start Shift in a project on request. The agent calls `shift_start`: it writes the settings, keeps `.shift/` out of Git, creates an empty board and returns the instructions.
+
+### Changed
+
+- Shift stays out of a project until it is started. It writes nothing there, adds nothing to the agent's prompt and sends no reminders; the agent sees only `shift_start`. A project counts as started when it keeps any Shift record or its settings hold a choice of the owner's. Settings at their defaults with no record are what earlier versions wrote by themselves.
+- `shift_start` in a project that already runs writes nothing. With a board it says so; without one it says the board is missing and leaves it to the agent.
+- Every Shift tool but `shift_start` is refused in a project that has not started or is turned off. Codex shows the tool names in every project; only the calls are refused.
+- Open chats follow a project that starts or loses Shift while they are open.
+
+### Fixed
+
+- pi no longer installs the task command or touches the Git exclude when `/shift-tasks` is typed in a project where Shift is off or not started.
+
 ## 0.41.1
 
 ### Changed
