@@ -1,5 +1,5 @@
 {
   "mcpServers": {
-    "shift": { "command": "bun", "cwd": ".", "args": ["runtime.js", "mcp"], "env_vars": ["CODEX_HOME"] }
+    "shift": { "command": "bun", "cwd": ".", "args": ["--no-env-file", "runtime.js", "mcp"], "env_vars": ["CODEX_HOME"] }
   }
 }

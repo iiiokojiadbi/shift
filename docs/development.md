@@ -10,14 +10,13 @@ description: Working on the repo: tooling, the commands and what each checks, th
 - Tests
 - Installing for development
 - Release
-  - Claude Code
-  - npm: pi and opencode
-  - Codex marketplace
+  - Publish the npm release
+  - Marketplace catalogs
 <!-- /toc -->
 
 ## Tooling
 
-Bun runs everything; `bun install` also installs the git hooks (lefthook). Biome lints and formats; its findings are fixed, never silenced. TypeScript is checked per package: the core, the core's tests, the Claude Code plugin, the npm package for pi and opencode and its test, and the Codex adapter.
+Bun runs everything; `bun install` also installs the git hooks (lefthook). Biome lints and formats; its findings are fixed, never silenced. TypeScript is checked per package: the core, the core's tests, the Claude Code plugin, the shared Node adapter and its tests, and the Codex adapter.
 
 ## Commands
 
@@ -30,13 +29,19 @@ Bun runs everything; `bun install` also installs the git hooks (lefthook). Biome
 | `bun run fix` | biome with fixes |
 | `bun run typecheck` | `tsc` over every package: `types:core`, `types:claude-code`, `types:npm`, `types:codex` |
 | `bun run test` | native runtime race tests (`test:beads`), core tests (`test:core`), and the npm, Claude Code and Codex adapter suites (`test:npm`, `test:claude-code`, `test:codex`) |
+| `bun run pack:npm /tmp/shift/<new-directory>` | assembles the main npm tarball and five platform tarballs outside the checkout without registry access |
+| `bun scripts/check-packed-npm.ts <pack-output>` | verifies all six tarballs and tests native installation from an isolated authenticated registry through the installed bootstrap |
 | `bun run validate` | `claude plugin validate` of the Claude Code plugin: the hooks module and its state contract |
 
 For the [storage acceptance checks](beads-roadmap.md#acceptance-checks), download the target archive from the [Beads 1.3.4 release](https://github.com/gastownhall/beads/releases/tag/v1.3.4). On a POSIX build host, run `bun run beads:stage <release-archive> <output-root>`. It checks the pinned SHA-256, unpacks the full release with tar or unzip, and prints the executable path under `<output-root>/1.3.4/<platform_arch>/`. A retry verifies and reuses matching contents.
 
-Run `bun run beads:check <staged-bd>` on a compatible POSIX host. It starts independent writers against an embedded database in a disposable Git project, reopens it and checks that the neighboring tracker retains its original issue. For distribution, run `bun run beads:bundle <assets-directory>` inside the release checkout with Go installed. Supply the pinned archives for Linux and macOS (amd64 and arm64) and Windows amd64. Commit both marketplace vendor directories with the version bump when the binaries change. Their launchers carry the complete compressed upstream release. `beads-packages/<target>/` holds an npm variant with the same executable. Each variant uses the name `@iiiokojiadbi/shift` and a version such as `0.42.3-linux-x64`.
+Run `bun run beads:check <staged-bd>` on a compatible POSIX host. It starts independent writers against an embedded database in a disposable Git project, reopens it and checks that the neighboring tracker retains its original issue. When the native code or Beads release changes, run `bun run beads:bundle <assets-directory>` with Go installed. Supply the pinned archives for Linux and macOS (amd64 and arm64) and Windows amd64. Commit both checkout vendor directories when the binaries change. The launcher embeds the complete compressed upstream release. The build also writes development aliases under `beads-packages/<target>/`. The npm pack step copies the checked vendor executables into newly versioned platform tarballs. An unchanged runtime needs no rebuild for a version bump. Each variant uses the name `@iiiokojiadbi/shift` and a version such as `0.43.0-linux-x64`.
 
 The installed launcher extracts into the user's cache and verifies the executable on first use and reuse. Task operations run with a private profile and embedded database below `.shift/beads/`; a redirected private workspace is refused. The Linux amd64 artifact requires glibc 2.34. On Windows the database needs a local filesystem that supports file locks. Check a POSIX npm install with `bun scripts/check-installed-beads.ts <installed-shift-package>`. This exercises real task writes, transfer of both databases, retained letters, wait recovery, and isolation from unrelated project files. For native storage changes, `bun run test:beads` runs the Go race tests in a disposable build directory. `shift_setup(section="runtime")` checks only the installed executable version.
+
+The unified npm package stores the exact tarball integrity and executable SHA-256 for all five targets. On a cache miss it checks for an already installed matching npm alias on disk. When neither is usable, it runs npm in a neutral temporary directory with a lockfile that pins the version and integrity. This uses npm's user and global registry, proxy, certificate, authentication and offline settings. Project `.npmrc` files are outside that installation. The installer verifies the executable before publishing it into the cache. Concurrent processes share installation of the same runtime on filesystems with hard links. On other filesystems they can download in parallel and publish only a verified executable through atomic rename. A retry reclaims an installer whose process exited or whose lease expired. Cached verification uses file identity, size, mode and timestamps and rehashes a changed executable.
+
+The launcher cache lives in `shift/runtime` under the user's OS cache directory or at the path set by `SHIFT_RUNTIME_CACHE`. Each entry includes the exact platform version and digest. The launcher handles the embedded Beads cache separately. With an installed runtime or a verified cache entry, the plugin uses no registry. An optional dependency may be fetched by the package manager during npm installation.
 
 `bun run sync-core` also embeds the [project upgrade instructions](records.md#upgrading-an-existing-project) in `shift_guide(section="migration")`. Update that chapter with changes to upgrade behavior, sync it and rebuild the Codex runtime. The copy checks cover the Markdown source and the generated text.
 
@@ -69,36 +74,29 @@ The link can stay in place across rebuilds. Use the corresponding bundle and npm
 - pi from npm: `pi install npm:@iiiokojiadbi/shift`.
 - pi in place: `pi -e ./adapters/npm` for one run, or `pi install ./adapters/npm`. Not beside the npm package: the tools conflict.
 - opencode from npm: `opencode plugin add @iiiokojiadbi/shift` (it writes `plugins` in `~/.config/opencode/opencode.json`).
-- opencode in place: link `adapters/npm` into `~/.config/opencode/plugins/` or a project's `.opencode/plugins/`; a folder loads its `server.ts`. Not beside the npm entry. A tarball from `npm pack` loads as `"file:<path>.tgz"` in `plugins`; `plugin add` takes only the registry or git.
+- opencode in place: link `adapters/npm` into `~/.config/opencode/plugins/` or a project's `.opencode/plugins/`; a folder loads its `server.ts`. Not beside the npm entry. The main tarball from `bun run pack:npm` loads as `"file:<path>.tgz"` in `plugins`; `plugin add` takes only the registry or git.
 
 ## Release
 
-Users get only tagged releases; `main` may be unfinished. The two plugin manifests and the npm package share one version. Bump all three together and run `bun run build:codex` before committing. The npm release gate checks all three manifests.
+The two checkout manifests and `adapters/npm/package.json` share a version. Update all three and the pinned aliases together, add a changelog entry and run `bun run build:codex`. The root source-marketplace indexes continue to serve historical and development installs.
 
-Every release has an entry in `CHANGELOG.md`, newest first: one entry per released version, covering every commit since the last release — fixes may land as several commits, the entry tells them together, for people, by what changed for them (Added, Changed, Fixed). It is written and committed with the version bump, before the tags; once all three distribution channels are verified, `gh release create shift--v<version> --title <version> --notes-file <the entry>` publishes it on GitHub.
+### Publish the npm release
 
-### Claude Code
+1. From a clean release commit on `origin/main`, run `bun run release:npm`. The dry run executes the repository checks, stages and verifies all six tarballs, then checks the registry. `bun run pack:npm /tmp/shift/<new-directory>` only prepares local artifacts and also works with uncommitted changes for review. The package stores the checkout's `gitHead` explicitly because staging takes place outside Git. Publish only the artifacts rebuilt and checked from the clean release commit.
+2. Verify the main tarball in isolated profiles of all four hosts. The root includes both host manifests. Claude Code uses `hooks/` and Codex uses `codex/hooks/` and `codex/skills/`. pi and opencode keep their package entry points.
+3. With the owner's word, run `bun run release:npm --publish`. Pass `--otp <code>` when npm asks for it. The gate verifies the commit and tag, uploads missing platform versions under their platform tags, and checks their registry integrity and `gitHead` before publishing the main tarball under `latest`. On a retry it validates existing artifacts against the same release commit. It tags the verified release `shift-npm--v<version>`. If the registry has not finished processing an upload, verify visibility before retrying.
+4. Use the matching changelog entry for the GitHub release. The public catalogs follow npm `latest` across releases. The old source refs remain available for older installs.
+5. Update isolated installs first, then tell users to restart. For pi use `pi update npm:@iiiokojiadbi/shift`. For opencode use `opencode plugin update`; it loads the new generation at server restart. If the registry is still processing, `opencode plugin check` shows when the new release is visible.
 
-1. Commit the shared version bump and changelog, then push the release commit to `origin/main`.
-2. `claude plugin tag adapters/claude-code --push` — the tag is `shift--v<version>`.
-3. In the catalog repo `iiiokojiadbi/claude-plugins`, set the entry's `ref` in `.claude-plugin/marketplace.json` to that tag, commit, push.
-4. `claude plugin marketplace update iiiokojiadbi`, then `claude plugin update shift@iiiokojiadbi`; a restart applies it.
+### Marketplace catalogs
 
-A release that changes what the model or the owner sees is checked live after the restart.
+The separate `iiiokojiadbi/claude-plugins` repository serves both catalogs. It contains only catalog data. Codex clones repository refs during marketplace add, so an orphan branch in the Shift repository would still expose the repository's large source history. Keep the Codex catalog at `.agents/plugins/marketplace.json` in the separate repository with `name` set to `shift`. Keep the Claude Code catalog at `.claude-plugin/marketplace.json` with its existing `iiiokojiadbi` name and owner. In each catalog, use this entry source for `shift`:
 
-### npm: pi and opencode
+```json
+{
+  "source": "npm",
+  "package": "@iiiokojiadbi/shift"
+}
+```
 
-The package `@iiiokojiadbi/shift` is `adapters/npm`, one for both harnesses, published to npm from this machine with the owner's npm login; nothing publishes from CI. A published version cannot be reused, so the gate does everything but upload unless told to.
-
-1. Release from the same clean commit on `origin/main` as the marketplace tags.
-2. Run `bun run release:npm` for a dry run. The gate checks the tarballs, verifies the binaries match the marketplace copies, reports the sizes and checks whether the main version is free. Its optional dependencies use npm aliases to pin one version per platform of the same public package. npm uses each variant's `os` and `cpu` fields to choose the build.
-3. With the owner's word, run `bun run release:npm --publish`. Pass `--otp <code>` when the account asks for one. The gate requires a clean commit on `origin/main`. It uploads missing variants under the platform tags, such as `linux-x64`, and verifies their registry integrity before publishing the stable version under `latest`. It waits up to ten minutes for each stage. If npm accepted an upload and the wait expired, check availability before retrying. The gate pushes `shift-npm--v<version>` for the checked commit. On a retry after the main version appears, it recovers the tag from the published `gitHead`.
-4. `pi update npm:@iiiokojiadbi/shift` and `opencode plugin update`, or the first install; the owner restarts both. opencode asks its running server, which checks npm itself and may answer "No plugin updates available" for a few minutes after the upload — `opencode plugin check` shows when it sees the version. The update installs a new generation under opencode's npm cache; the server loads it only when it starts again, so `opencode plugin list` shows the old version until then.
-
-### Codex marketplace
-
-The repository itself is the marketplace. Its index in `.agents/plugins/marketplace.json` selects `adapters/codex/plugin/`. That directory ships the manifest, picker skills, hooks, MCP declaration, license and standalone Bun entry. Each marketplace version gets a matching manifest version, changelog entry and `shift-codex--v<version>` tag. Build the runtime, run the repository checks and verify the tagged Git source in a clean profile before announcing the release. Push the marketplace tag on the same release commit as the npm and catalog tags. Publish the shared GitHub release under `shift--v<version>`.
-
-After verifying the tagged Git source, advance the stable marketplace branch to the verified release with `git push origin refs/tags/shift-codex--v<version>:refs/heads/codex-stable`. Use a fast-forward push. The branch tracks published releases and stays at the last release while work continues on main.
-
-Update the local Codex installation between runs. A running client can retain hook paths into the previous plugin version, which Codex prunes during installation. Close clients using Shift before running `codex plugin marketplace upgrade shift` in a separate shell. The README covers the one-time migration from a pinned tag. Reopen the thread with `codex resume` and review any modified hooks in `/hooks`.
+Omit a version so the host follows `latest`. Change the public catalog entries after the first unified release has passed isolated verification. Subsequent releases require no catalog change. The [installation instructions](../README.md#codex) cover the one-time Codex source migration and the project task launcher refresh. For Claude Code, refresh the marketplace and plugin, then restart.

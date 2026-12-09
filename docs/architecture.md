@@ -16,7 +16,7 @@ The core holds everything that does not depend on a harness; an adapter is wirin
 
 ## Core and adapters
 
-Each adapter locates the bundled native runtime for its platform. The runtime carries the original Beads release and implements a separate bbolt store at `.shift/history.db`. See the [storage boundary and acceptance checks](beads-roadmap.md) and the [development packaging commands](development.md#commands).
+The npm package resolves the native runtime for all four hosts through one launcher with pinned integrity and a shared per-version cache. Checkout plugins can use their local vendor executables. The runtime carries the original Beads release and implements a separate bbolt store at `.shift/history.db`. See the [storage boundary and acceptance checks](beads-roadmap.md) and the [development packaging commands](development.md#commands).
 
 `core/src/` is pure TypeScript with no harness imports. A harness may load only files inside its plugin folder, so `scripts/sync-core.ts` copies `core/src/` into `adapters/claude-code/hooks/core/` and `adapters/npm/core/`, which pi's and opencode's entries share; the copies are never edited, and the pre-commit hook fails on a stale one. The Codex launcher runs from the checkout and imports the core directly.
 

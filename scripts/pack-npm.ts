@@ -1,0 +1,99 @@
+// Assemble the distributable plugin outside the checkout, without touching any npm registry or host profile.
+import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import { copyFile, lstat, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { dirname, join, relative, resolve } from 'node:path'
+import { type NpmManifest, nativePackages, packDirectory } from './native-packages'
+
+const ROOT = resolve(import.meta.dirname, '..')
+const readJSON = async (path: string) => JSON.parse(await readFile(path, 'utf8'))
+const writeJSON = (path: string, value: unknown) => writeFile(path, `${JSON.stringify(value, null, 2)}\n`)
+
+export async function packRelease(output: string, gitHead: string) {
+  assert.match(gitHead, /^[0-9a-f]{40}$/)
+  const npm = join(ROOT, 'adapters/npm')
+  const claude = join(ROOT, 'adapters/claude-code')
+  const codex = join(ROOT, 'adapters/codex/plugin')
+  const manifest: NpmManifest = await readJSON(join(npm, 'package.json'))
+  const claudeManifest = await readJSON(join(claude, '.claude-plugin/plugin.json'))
+  const codexManifest = await readJSON(join(codex, '.codex-plugin/plugin.json'))
+  assert.equal(claudeManifest.version, manifest.version, 'Claude Code version differs from npm')
+  assert.equal(codexManifest.version, manifest.version, 'Codex version differs from npm')
+
+  assert.equal(resolve(output), output)
+  await mkdir(output)
+  const stage = join(output, '.stage')
+  await mkdir(stage)
+  try {
+    const variants = await nativePackages(ROOT, manifest, stage, output, gitHead)
+    const main = join(stage, 'main')
+    await mkdir(main)
+    const expected = ['package.json']
+    const files: string[] = []
+    const include = (name: string) => {
+      files.push(name)
+      expected.push(name)
+    }
+    async function copy(source: string, name: string) {
+      files.push(name)
+      // Directories take their inventory from Git. Ignored files in a development plugin never enter a release.
+      const directory = (await lstat(source)).isDirectory()
+      const paths = directory
+        ? execFileSync('git', ['ls-files', '-z', '--', `${relative(ROOT, source)}/`], { cwd: ROOT, encoding: 'utf8' })
+            .split('\0')
+            .filter(Boolean)
+            .map(path => join(ROOT, path))
+        : [source]
+      assert.ok(paths.length, `No declared files under ${source}`)
+      for (const path of paths) {
+        assert.ok((await lstat(path)).isFile(), `Expected a regular release file: ${path}`)
+        const target = directory ? join(name, relative(source, path)) : name
+        const destination = join(main, target)
+        await mkdir(dirname(destination), { recursive: true })
+        await copyFile(path, destination)
+        expected.push(target)
+      }
+    }
+
+    for (const name of manifest.files) {
+      await copy(join(name === 'README.md' || name === 'LICENSE' ? ROOT : npm, name), name)
+    }
+    for (const name of ['hooks', 'types']) await copy(join(claude, name), name)
+    for (const name of ['hooks', 'skills']) await copy(join(codex, name), `codex/${name}`)
+    for (const name of ['runtime.js', 'mcp-servers.json']) await copy(join(codex, name), name)
+    await mkdir(join(main, '.claude-plugin'))
+    await mkdir(join(main, '.codex-plugin'))
+    await writeJSON(join(main, '.claude-plugin/plugin.json'), claudeManifest)
+    await writeJSON(join(main, '.codex-plugin/plugin.json'), {
+      ...codexManifest,
+      hooks: './codex/hooks/hooks.json',
+      skills: './codex/skills/',
+    })
+    include('.claude-plugin/plugin.json')
+    include('.codex-plugin/plugin.json')
+    await writeJSON(
+      join(main, 'native-runtime.json'),
+      Object.fromEntries(variants.map(({ tag, executable, sha256, integrity, size }) => [tag, { executable, sha256, integrity, size }])),
+    )
+    include('native-runtime.json')
+    await writeJSON(join(main, 'package.json'), { ...manifest, files, gitHead })
+    const packed = packDirectory(main, output, expected)
+    if (packed.size > 350 * 1024) throw new Error(`The main tarball is ${packed.size} bytes. Expected at most 350 KiB.`)
+    for (const artifact of [packed, ...variants]) {
+      const shipped = JSON.parse(execFileSync('tar', ['-xOzf', artifact.path, 'package/package.json'], { encoding: 'utf8' }))
+      assert.equal(shipped.gitHead, gitHead, `Missing release commit in ${artifact.path}`)
+    }
+    console.log(`${manifest.name}@${manifest.version}: ${expected.length} files, ${(packed.size / 1024).toFixed(0)} KiB`)
+    return { main: packed, variants }
+  } finally {
+    await rm(stage, { recursive: true, force: true })
+  }
+}
+
+if (import.meta.main) {
+  const [output, ...extra] = process.argv.slice(2)
+  if (!output || extra.length) throw new Error('Usage: bun run pack:npm <new-output-directory>')
+  const commit = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: ROOT, encoding: 'utf8' }).trim()
+  const { main } = await packRelease(resolve(output), commit)
+  console.log(main.path)
+}

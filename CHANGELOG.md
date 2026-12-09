@@ -2,6 +2,13 @@
 
 The adapters share the project's version number. Newest first.
 
+## 0.43.0
+
+### Changed
+
+- One npm release serves Claude Code, Codex, pi and opencode. The two marketplaces can follow `latest` from a catalog without the source checkout.
+- Shift uses the matching platform runtime from the package manager or a verified local cache. The first operation that needs an uncached runtime downloads the exact release for that platform.
+
 ## 0.42.3
 
 ### Fixed

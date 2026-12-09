@@ -7,18 +7,20 @@ Shift lets a coding agent carry a long project across context resets. The agent 
 
 ## Install
 
+All four hosts use the same release of `@iiiokojiadbi/shift`.
+
 ### Codex
 
-Install Bun and make it available on PATH. Subscribe to the stable marketplace:
+Install Bun and make it available on PATH. Add the lightweight catalog and install Shift.
 
 ```sh
-codex plugin marketplace add iiiokojiadbi/shift --ref codex-stable
+codex plugin marketplace add iiiokojiadbi/claude-plugins
 codex plugin add shift@shift
 ```
 
-Start Codex, review and trust the Shift hooks in `/hooks`, then open a new thread. Agent-initiated shifts use the local app server. If its daemon is stopped, run `codex app-server daemon start` and reopen the client.
+If `shift` already points to the old Git source, close Codex clients using Shift, then run `codex plugin marketplace remove shift` before the two commands above. The new catalog resolves `latest` on npm and carries no Shift source history. Reopen with `codex resume` and review changed hooks in `/hooks`. Existing threads and project records stay in place. In an existing project that used the task tracker, run `$shift:tasks` or call `shift_setup(section="tasks")` to refresh the project launcher. Its old path may point to a removed plugin version. The tracker data stays in `.shift/beads/`.
 
-To update, close clients using Shift, run `codex plugin marketplace upgrade shift`, then reopen with `codex resume` and review changed hooks. If your marketplace still pins a release tag, first set `ref = "codex-stable"` under `[marketplaces.shift]` in your Codex `config.toml`.
+For future updates, close the clients and run `codex plugin marketplace upgrade shift`. Agent-initiated shifts use the local app server. If its daemon is stopped, run `codex app-server daemon start` and reopen the client.
 
 ### Claude Code
 
@@ -27,7 +29,7 @@ claude plugin marketplace add iiiokojiadbi/claude-plugins
 claude plugin install shift@iiiokojiadbi
 ```
 
-Restart the session after installing or updating.
+For an existing installation, run `claude plugin marketplace update iiiokojiadbi` and `claude plugin update shift@iiiokojiadbi`. Restart the session after installing or updating.
 
 ### pi
 
@@ -41,7 +43,7 @@ pi install npm:@iiiokojiadbi/shift
 opencode plugin add @iiiokojiadbi/shift
 ```
 
-pi and opencode share an npm package. Keep optional dependencies enabled so npm installs the runtime for your platform. Builds are available for Linux and macOS on x64 and arm64, and Windows on x64. [Platform details](docs/development.md#commands)
+The native runtime is available for Linux and macOS on x64 and arm64, and for Windows on x64. If the package manager installed the matching optional dependency, Shift can use it offline. Otherwise the first operation that needs the runtime installs the exact platform version through npm. Node.js and npm must be on PATH for a cold installation. The resulting cache is shared across hosts for the same user and release. [Platform and cache details](docs/development.md#commands)
 
 ## Start in a project
 

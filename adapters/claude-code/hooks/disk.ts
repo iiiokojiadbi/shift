@@ -14,13 +14,7 @@ export function claudeStore($: EngineInterface): Store {
   return {
     nativeRecords: true,
     beads: async (root, args, stdin) => {
-      const windows = (await $.env.get('OS')) === 'Windows_NT'
-      const [os, arch] = windows
-        ? ['Windows_NT', (await $.env.get('PROCESSOR_ARCHITECTURE')) ?? '']
-        : (await $.process.run(['uname', '-sm'])).stdout.trim().split(/\s+/)
-      const name = beadsExecutable(os ?? '', arch ?? '')
-      if (!name) throw new Error(`No embedded Beads build for ${os}/${arch}.`)
-      const argv = [`${$.plugin.root}/vendor/${name}`, root, ...args]
+      const argv = [...(await runtimeCommand($)), root, ...args]
       if (args[0] === 'shift-history') {
         const child = $.process.spawn({ argv, ...(stdin === undefined ? {} : { input: stdin }) })
         const stdout: string[] = [],
@@ -90,6 +84,18 @@ export function claudeStore($: EngineInterface): Store {
       return ran === null ? null : { code: ran.exitCode, stdout: ran.stdout, stderr: ran.stderr }
     },
   }
+}
+
+async function runtimeCommand($: EngineInterface): Promise<string[]> {
+  // The npm plugin uses the shared lazy runtime. A checkout or Git-source plugin carries its vendor executable.
+  if (await $.fs.exists(`${$.plugin.root}/native-runtime.json`)) return ['node', `${$.plugin.root}/native.cjs`]
+  const windows = (await $.env.get('OS')) === 'Windows_NT'
+  const [os, arch] = windows
+    ? ['Windows_NT', (await $.env.get('PROCESSOR_ARCHITECTURE')) ?? '']
+    : (await $.process.run(['uname', '-sm'])).stdout.trim().split(/\s+/)
+  const name = beadsExecutable(os ?? '', arch ?? '')
+  if (!name) throw new Error(`No embedded Beads build for ${os}/${arch}.`)
+  return [`${$.plugin.root}/vendor/${name}`]
 }
 
 // The session's project, loaded once for the hook or tool call at hand.

@@ -15,6 +15,7 @@
     "test:npm": "bun test adapters/npm/test",
     "test:claude-code": "claude plugin test adapters/claude-code",
     "validate": "claude plugin validate adapters/claude-code",
+    "pack:npm": "bun scripts/pack-npm.ts",
     "release:npm": "bun scripts/release-npm.ts",
     "typecheck": "bun run types:core && bun run types:claude-code && bun run types:npm && bun run types:codex",
     "types:core": "tsc -p core && tsc -p core/test",

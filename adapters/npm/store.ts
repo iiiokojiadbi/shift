@@ -17,19 +17,12 @@ export const nodeStore: Store = {
   beads: async (root, args, stdin) => {
     const executable = beadsExecutable(process.platform, process.arch)
     if (!executable) throw new Error(`No embedded Beads build for ${process.platform}/${process.arch}.`)
-    let path: string
-    if (typeof SHIFT_MARKETPLACE !== 'undefined' && SHIFT_MARKETPLACE) {
-      path = resolve(import.meta.dirname, 'vendor', executable)
-    } else {
-      const require = createRequire(import.meta.url)
-      const own = require('./package.json')
-      const platform = `${process.platform}-${process.arch}`
-      const alias = `${own.name}-runtime-${platform}`
-      const native = require.resolve(`${alias}/package.json`)
-      const installed = JSON.parse(await readFile(native, 'utf8'))
-      if (installed.name !== own.name || installed.version !== `${own.version}-${platform}`)
-        throw new Error(`Bundled runtime for ${platform} does not match the installed Shift version.`)
-      path = resolve(dirname(native), executable)
+    const bundled = typeof SHIFT_MARKETPLACE !== 'undefined' && SHIFT_MARKETPLACE
+    const vendor = resolve(import.meta.dirname, 'vendor', executable)
+    let path = vendor
+    if (!bundled || (await nodeStore.exists(resolve(import.meta.dirname, 'native-runtime.json')))) {
+      const nativeRuntime: (name: string) => Promise<string> = createRequire(import.meta.url)('./native.cjs')
+      path = await nativeRuntime(executable)
     }
     const child = promisify(execFile)(path, [root, ...args], { timeout: 30_000, maxBuffer: 64 * 1024 * 1024 })
     if (stdin !== undefined) {

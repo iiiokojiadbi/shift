@@ -5,7 +5,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bun \"$PLUGIN_ROOT/runtime.js\" hook",
+            "command": "bun --no-env-file --cwd \"$PLUGIN_ROOT\" runtime.js hook",
+            "commandWindows": "bun --no-env-file --cwd \"%PLUGIN_ROOT%\" runtime.js hook",
             "additionalContextLimit": 100000
           }
         ]
@@ -16,7 +17,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bun \"$PLUGIN_ROOT/runtime.js\" hook",
+            "command": "bun --no-env-file --cwd \"$PLUGIN_ROOT\" runtime.js hook",
+            "commandWindows": "bun --no-env-file --cwd \"%PLUGIN_ROOT%\" runtime.js hook",
             "additionalContextLimit": 0
           }
         ]
@@ -27,7 +29,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bun \"$PLUGIN_ROOT/runtime.js\" hook",
+            "command": "bun --no-env-file --cwd \"$PLUGIN_ROOT\" runtime.js hook",
+            "commandWindows": "bun --no-env-file --cwd \"%PLUGIN_ROOT%\" runtime.js hook",
             "additionalContextLimit": 100000
           }
         ]
@@ -38,7 +41,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bun \"$PLUGIN_ROOT/runtime.js\" hook",
+            "command": "bun --no-env-file --cwd \"$PLUGIN_ROOT\" runtime.js hook",
+            "commandWindows": "bun --no-env-file --cwd \"%PLUGIN_ROOT%\" runtime.js hook",
             "additionalContextLimit": 100000
           }
         ]

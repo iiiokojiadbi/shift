@@ -4105,6 +4105,7 @@ function tomlKey(key) {
 // adapters/npm/store.ts
 import { execFile } from "child_process";
 import { access, chmod, link, mkdir, readdir, readFile, readlink, realpath, rename, stat, unlink, writeFile } from "fs/promises";
+import { createRequire } from "module";
 import { basename as basename2, dirname as dirname2, resolve } from "path";
 import { promisify } from "util";
 var writes = 0;
@@ -4114,9 +4115,12 @@ var nodeStore = {
     const executable = beadsExecutable(process.platform, process.arch);
     if (!executable)
       throw new Error(`No embedded Beads build for ${process.platform}/${process.arch}.`);
-    let path;
-    if (true) {
-      path = resolve(import.meta.dirname, "vendor", executable);
+    const bundled = true;
+    const vendor = resolve(import.meta.dirname, "vendor", executable);
+    let path = vendor;
+    if (!bundled || await nodeStore.exists(resolve(import.meta.dirname, "native-runtime.json"))) {
+      const nativeRuntime = createRequire(import.meta.url)("./native.cjs");
+      path = await nativeRuntime(executable);
     }
     const child = promisify(execFile)(path, [root, ...args], { timeout: 30000, maxBuffer: 64 * 1024 * 1024 });
     if (stdin !== undefined) {
@@ -5214,7 +5218,7 @@ async function runHook(input, dir, file) {
 // adapters/codex/plugin/.codex-plugin/plugin.json
 var plugin_default = {
   name: "shift",
-  version: "0.42.3",
+  version: "0.43.0",
   description: "Keep the project's work records and documentation map, and continue a long task from a letter after a shift.",
   skills: "./skills/",
   hooks: "./hooks/hooks.json",

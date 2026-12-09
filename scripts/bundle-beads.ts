@@ -2,7 +2,7 @@
 import { execFileSync } from 'node:child_process'
 import { copyFile, cp, mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
-import { embeddedTargets, platformBuild } from './native-packages'
+import { embeddedTargets, platformBuild, platformManifest } from './native-packages'
 import { checksums, sha256, stage, version } from './stage-beads'
 
 const root = resolve(import.meta.dirname, '..')
@@ -59,16 +59,7 @@ try {
     await mkdir(runtime, { recursive: true })
     await rename(native, join(runtime, command))
     await copyFile(join(unpacked, '..', 'LICENSE'), join(runtime, 'LICENSE'))
-    const pkg = {
-      name: manifest.name,
-      version: variant.version,
-      license: 'MIT',
-      os: [variant.os],
-      cpu: [variant.cpu],
-      files: ['LICENSE', command],
-      description: `Native runtime for Shift on ${variant.tag}.`,
-      repository: manifest.repository,
-    }
+    const pkg = platformManifest(variant, manifest)
     await writeFile(join(runtime, 'package.json'), `${JSON.stringify(pkg, null, 2)}\n`)
     console.log(`${variant.reference}: ${command} and both marketplace payloads`)
   }

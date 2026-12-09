@@ -37,7 +37,7 @@ This project keeps internal Markdown and saved shifts in `.shift/history.db`, ta
 | `core/test/` | Shared tests and the fixtures used by adapter tests |
 | `adapters/codex/` | Marketplace plugin, hooks, MCP server and protocol tests |
 | `adapters/claude-code/` | Plugin wiring, state contract and adapter tests |
-| `adapters/npm/` | Shared npm package for pi and opencode, their wiring and file store |
+| `adapters/npm/` | pi and opencode entry points, the Node file store, and the shared npm runtime loader |
 | `runtime/beads/` | Native launcher, isolated task workspace and transactional record archive |
 | `scripts/` | Core sync, runtime builds, packaging and release checks |
 
@@ -51,4 +51,4 @@ This project keeps internal Markdown and saved shifts in `.shift/history.db`, ta
 - Run `bun run check`, `bun run typecheck` and `bun run test` before committing. Run `bun run validate` when `adapters/claude-code/` changes. Fix lint findings at their source.
 - Put temporary files and reviewer probes under `/tmp/shift/`. Tests clean up their own files.
 - Include the `Co-authored-by: Codex <noreply@openai.com>` trailer in commits.
-- Follow the [release procedure](docs/development.md#release). The marketplace plugins and npm package share a version and a release commit. Users install tagged releases.
+- Follow the [release procedure](docs/development.md#release) for the staged package, platform versions and marketplace catalogs. Starting with 0.43.0, one `@iiiokojiadbi/shift` release serves all four hosts.
