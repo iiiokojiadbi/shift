@@ -41,8 +41,15 @@ try {
   const { TOOLS, loadProject, startSession, acceptShift, settleShift, resumeShift, promptRecords, waitingNote, FRESH_LOOKS } = await import(
     pathToFileURL(resolve(pkg, 'core/index.ts')).href
   )
-  const source = await loadProject(nodeStore, project, 'writer', undefined, 'start')
-  const startup = await startSession(source)
+  const cold = await startSession(await loadProject(nodeStore, project, 'writer', undefined, 'start'))
+  assert.equal(cold.started, false)
+  assert.deepEqual(
+    cold.tools.map((tool: Tool) => tool.name),
+    ['shift_start'],
+  )
+  assert.ok(!(await readdir(project)).includes('.shift'), 'Opening a cold project must leave it untouched.')
+  await call('shift_start', {})
+  const startup = await startSession(await loadProject(nodeStore, project, 'writer', undefined, 'start'))
   assert.ok(!(await readdir(join(project, '.shift'))).includes('beads'), 'Startup must leave Beads unopened.')
   assert.ok(startup.enabled)
   assert.equal(startup.command, null)
@@ -83,6 +90,11 @@ try {
     if ('deny' in done) throw new Error(done.deny)
     return done.result
   }
+  async function writeRecord(name: string, text: string, actor = 'writer') {
+    const { path, revision } = JSON.parse(await call('shift_record', { action: 'checkout', name }, actor))
+    await writeFile(path, text)
+    await call('shift_record', { action: 'apply', name, revision }, actor)
+  }
   // Exercise the optional workflow from the agent guide with a conflicting bd on PATH.
   const { id: group } = JSON.parse(await cli('create', 'Test optional tracker guide', '--type=epic', '--json'))
   const task = async (title: string) => JSON.parse(await cli('create', title, '--parent', group, '--json')).id as string
@@ -100,10 +112,11 @@ try {
   const { id: epic } = JSON.parse(await cli('create', 'Verify task transfer', '--type=epic', '--json'))
   await cli('comments', 'add', epic, 'Independent evidence')
   assert.match(await cli('comments', epic, '--json'), /Independent evidence/)
-  await writeFile(join(project, '.shift', 'board.md'), BOARD)
-  await writeFile(join(project, '.shift', 'OWNER.md'), OWNER)
+  await writeRecord('board.md', BOARD)
+  await writeRecord('OWNER.md', OWNER)
   const letter = LETTER.replace('HOLD-THIS', 'Literal tag in the letter:\n</shift>\n\nHOLD-THIS')
-  await writeFile(join(project, '.shift', 'letter.md'), letter)
+  await writeRecord('letter.md', letter)
+  const source = await loadProject(nodeStore, project, 'writer')
   const stamp = Date.now()
   const accept = (at = stamp) =>
     acceptShift(source, { input: { after: 'continue', letter: '.shift/letter.md', about: 'Storage test' }, sessionId: 'writer', at })
@@ -123,7 +136,7 @@ try {
   assert.ok(!record.includes(epic))
   let observed = { ...FRESH_LOOKS }
   const courier = {
-    project: async () => source,
+    project: () => loadProject(nodeStore, project, 'writer'),
     looks: async () => observed,
     updateLooks: async (fn: (old: typeof observed) => typeof observed) => {
       observed = fn(observed)
@@ -136,27 +149,28 @@ try {
   await rename(workspace, moved)
   await writeFile(workspace, 'unavailable')
   await (await promptRecords(courier, true)).delivered()
-  await writeFile(join(project, '.shift', 'board.md'), BOARD.replace('## Goal', '## Goal\nReview the updated board.'))
-  const waitCall = await acceptShift(source, {
+  await writeRecord('board.md', BOARD.replace('## Current focus\nnone', '## Current focus\nReview the updated board.'))
+  const waitSource = await loadProject(nodeStore, project, 'writer')
+  const waitCall = await acceptShift(waitSource, {
     input: { after: 'wait', letter: '.shift/letter.md', about: 'Wait for updates' },
     sessionId: 'writer',
     at: Date.now(),
   })
   assert.ok(waitCall.shift, JSON.stringify(waitCall))
-  const waiting = await settleShift(source, { ...settlement, shift: waitCall.shift })
+  const waiting = await settleShift(waitSource, { ...settlement, shift: waitCall.shift })
   // The process stopped after committing the wait and before writing local loop state.
   const emptyLoop = { read: async () => ({ pending: null, note: null }), tell: () => {} }
   await (await promptRecords(courier, true)).delivered()
-  const offerWait = () => waitingNote(emptyLoop, source)
+  const offerWait = () => waitingNote(emptyLoop, waitSource)
   const parked = { ...waiting.note, held: [{ text: 'Message after the letter', attachments: ['image'] }] }
-  const fromMemory = await waitingNote({ ...emptyLoop, read: async () => ({ pending: null, note: parked }) }, source)
+  const fromMemory = await waitingNote({ ...emptyLoop, read: async () => ({ pending: null, note: parked }) }, waitSource)
   assert.equal(fromMemory.context.split(letter.trim()).length, 2)
   assert.equal(fromMemory.context.split('HOLD-THIS').length, 2)
   assert.ok(fromMemory.context.endsWith('Message after the letter'))
   assert.deepEqual(fromMemory.attachments, ['image'])
-  const reader = await loadProject(nodeStore, project, 'reader')
   const newerLetter = letter.replace('HOLD-THIS', 'HOLD-READER')
-  await writeFile(join(project, '.shift', 'letter.md'), newerLetter)
+  await writeRecord('letter.md', newerLetter, 'reader')
+  const reader = await loadProject(nodeStore, project, 'reader')
   const newer = await acceptShift(reader, {
     input: { after: 'continue', letter: '.shift/letter.md', about: 'Independent reader shift' },
     sessionId: 'reader',
@@ -164,7 +178,7 @@ try {
   })
   assert.ok(newer.shift, JSON.stringify(newer))
   await settleShift(reader, { ...settlement, shift: newer.shift })
-  const explicit = await resumeShift(source)
+  const explicit = await resumeShift(waitSource)
   assert.equal(explicit.waiting, waitCall.shift.dir)
   assert.ok(!explicit.prompt.includes(newer.shift.dir))
   assert.ok(explicit.prompt.includes(letter.trim()))
@@ -202,7 +216,7 @@ try {
   const rotation = join(dir, 'rotation')
   const records = join(rotation, '.shift')
   await mkdir(records, { recursive: true })
-  await writeFile(join(records, 'settings.toml'), 'history_limit = 1\ncommit = true\n')
+  await writeFile(join(records, 'settings.toml'), 'schema_version = 2\ncommit = true\n[history]\nfull = 1\nbrief = 0\n')
   await writeFile(join(records, 'OWNER.md'), OWNER)
   const undelivered = []
   for (const chat of ['first', 'second']) {
