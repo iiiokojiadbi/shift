@@ -14,7 +14,7 @@ All four hosts use the same release of `@iiiokojiadbi/shift`.
 Install Bun and make it available on PATH. Add the lightweight catalog and install Shift.
 
 ```sh
-codex plugin marketplace add iiiokojiadbi/claude-plugins
+codex plugin marketplace add iiiokojiadbi/agent-plugins
 codex plugin add shift@shift
 ```
 
@@ -25,7 +25,7 @@ For future updates, close the clients and run `codex plugin marketplace upgrade 
 ### Claude Code
 
 ```sh
-claude plugin marketplace add iiiokojiadbi/claude-plugins
+claude plugin marketplace add iiiokojiadbi/agent-plugins
 claude plugin install shift@iiiokojiadbi
 ```
 

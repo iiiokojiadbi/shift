@@ -69,7 +69,7 @@ ln -s "$(pwd)/beads-packages/linux_amd64" adapters/npm/node_modules/@iiiokojiadb
 
 The link can stay in place across rebuilds. Use the corresponding bundle and npm platform name on other systems. Published npm installs resolve this dependency automatically.
 
-- Claude Code from the catalog: `claude plugin marketplace add iiiokojiadbi/claude-plugins`, then `claude plugin install shift@iiiokojiadbi`.
+- Claude Code from the catalog: `claude plugin marketplace add iiiokojiadbi/agent-plugins`, then `claude plugin install shift@iiiokojiadbi`.
 - Claude Code in place: `claude plugin marketplace add <path to this repo>` and `claude plugin install shift@shift`; edits apply on `/reload-plugins`. Do not have both installed at once.
 - pi from npm: `pi install npm:@iiiokojiadbi/shift`.
 - pi in place: `pi -e ./adapters/npm` for one run, or `pi install ./adapters/npm`. Not beside the npm package: the tools conflict.
@@ -90,7 +90,7 @@ The two checkout manifests and `adapters/npm/package.json` share a version. Upda
 
 ### Marketplace catalogs
 
-The separate `iiiokojiadbi/claude-plugins` repository serves both catalogs. It contains only catalog data. Codex clones repository refs during marketplace add, so an orphan branch in the Shift repository would still expose the repository's large source history. Keep the Codex catalog at `.agents/plugins/marketplace.json` in the separate repository with `name` set to `shift`. Keep the Claude Code catalog at `.claude-plugin/marketplace.json` with its existing `iiiokojiadbi` name and owner. In each catalog, use this entry source for `shift`:
+The separate `iiiokojiadbi/agent-plugins` repository serves both catalogs. It contains only catalog data. Codex clones repository refs during marketplace add, so an orphan branch in the Shift repository would still expose the repository's large source history. Keep the Codex catalog at `.agents/plugins/marketplace.json` in the separate repository with `name` set to `shift`. Keep the Claude Code catalog at `.claude-plugin/marketplace.json` with its existing `iiiokojiadbi` name and owner. In each catalog, use this entry source for `shift`:
 
 ```json
 {
