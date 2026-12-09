@@ -64,7 +64,7 @@ ln -s "$(pwd)/beads-packages/linux_amd64" adapters/npm/node_modules/@iiiokojiadb
 
 The link can stay in place across rebuilds. Use the corresponding bundle and npm platform name on other systems. Published npm installs resolve this dependency automatically.
 
-- Claude Code from the catalog: `claude plugin marketplace add iiiokojiadbi/claude-plugins`, then `claude plugin install shift@iiiokojiadbi`.
+- Claude Code from the catalog: `claude plugin marketplace add iiiokojiadbi/agent-plugins`, then `claude plugin install shift@iiiokojiadbi`.
 - Claude Code in place: `claude plugin marketplace add <path to this repo>` and `claude plugin install shift@shift`; edits apply on `/reload-plugins`. Do not have both installed at once.
 - pi from npm: `pi install npm:@iiiokojiadbi/shift`.
 - pi in place: `pi -e ./adapters/npm` for one run, or `pi install ./adapters/npm`. Not beside the npm package: the tools conflict.
@@ -81,7 +81,7 @@ Every release has an entry in `CHANGELOG.md`, newest first: one entry per releas
 
 1. Commit the shared version bump and changelog, then push the release commit to `origin/main`.
 2. `claude plugin tag adapters/claude-code --push` — the tag is `shift--v<version>`.
-3. In the catalog repo `iiiokojiadbi/claude-plugins`, set the entry's `ref` in `.claude-plugin/marketplace.json` to that tag, commit, push.
+3. In the catalog repo `iiiokojiadbi/agent-plugins`, set the entry's `ref` in `.claude-plugin/marketplace.json` to that tag, commit, push.
 4. `claude plugin marketplace update iiiokojiadbi`, then `claude plugin update shift@iiiokojiadbi`; a restart applies it.
 
 A release that changes what the model or the owner sees is checked live after the restart.

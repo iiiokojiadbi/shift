@@ -23,7 +23,7 @@ To update, close clients using Shift, run `codex plugin marketplace upgrade shif
 ### Claude Code
 
 ```sh
-claude plugin marketplace add iiiokojiadbi/claude-plugins
+claude plugin marketplace add iiiokojiadbi/agent-plugins
 claude plugin install shift@iiiokojiadbi
 ```
 
