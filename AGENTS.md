@@ -24,7 +24,8 @@ Update the document that owns a changed interface, workflow, design decision or 
 | Context measurement, thresholds and reminders | [Hints](docs/hints.md) |
 | Shared modules, interfaces and ownership | [Architecture](docs/architecture.md) |
 | Host-specific wiring, delivery and restart behavior | [Adapters](docs/adapters.md) |
-| Build, tests, installation and distribution | [Development](docs/development.md) |
+| Build, tests and development installs | [Development](docs/development.md) |
+| Release preparation, changelog, publishing and catalogs | [Releases](docs/releases.md) |
 | Design evidence and superseded proposals | [Research](docs/research.md) and [archive](docs/archive/) |
 
 This project keeps internal Markdown and saved shifts in `.shift/history.db`, task issues in `.shift/beads/` and reusable agent lessons in local knowledge. Keep `.shift/` out of Git.
@@ -51,4 +52,4 @@ This project keeps internal Markdown and saved shifts in `.shift/history.db`, ta
 - Run `bun run check`, `bun run typecheck` and `bun run test` before committing. Run `bun run validate` when `adapters/claude-code/` changes. Fix lint findings at their source.
 - Put temporary files and reviewer probes under `/tmp/shift/`. Tests clean up their own files.
 - Include the `Co-authored-by: Codex <noreply@openai.com>` trailer in commits.
-- Follow the [release procedure](docs/development.md#release) for the staged package, platform versions and marketplace catalogs. Starting with 0.43.0, one `@iiiokojiadbi/shift` release serves all four hosts.
+- Read [Releases](docs/releases.md) before every release.

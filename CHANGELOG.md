@@ -4,6 +4,10 @@ The adapters share the project's version number. Newest first.
 
 ## 0.43.0
 
+### Upgrade note
+
+If Codex still uses the old Shift marketplace, switch once to `iiiokojiadbi/agent-plugins` by following the [Codex migration instructions](README.md#codex).
+
 ### Changed
 
 - One npm release serves Claude Code, Codex, pi and opencode. The two marketplaces can follow `latest` from a catalog without the source checkout.

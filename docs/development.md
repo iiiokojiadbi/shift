@@ -1,5 +1,5 @@
 ---
-description: Working on the repo: tooling, the commands and what each checks, the generated core copies, tests, installing for development, and the release procedure step by step. Before a commit or a release.
+description: Working on the repo: tooling, the commands and what each checks, the generated core copies, tests, installing for development, and local packaging commands. Before developing, testing or installing a checkout.
 ---
 
 # shift: development
@@ -10,8 +10,6 @@ description: Working on the repo: tooling, the commands and what each checks, th
 - Tests
 - Installing for development
 - Release
-  - Publish the npm release
-  - Marketplace catalogs
 <!-- /toc -->
 
 ## Tooling
@@ -78,25 +76,4 @@ The link can stay in place across rebuilds. Use the corresponding bundle and npm
 
 ## Release
 
-The two checkout manifests and `adapters/npm/package.json` share a version. Update all three and the pinned aliases together, add a changelog entry and run `bun run build:codex`. The root source-marketplace indexes continue to serve historical and development installs.
-
-### Publish the npm release
-
-1. From a clean release commit on `origin/main`, run `bun run release:npm`. The dry run executes the repository checks, stages and verifies all six tarballs, then checks the registry. `bun run pack:npm /tmp/shift/<new-directory>` only prepares local artifacts and also works with uncommitted changes for review. The package stores the checkout's `gitHead` explicitly because staging takes place outside Git. Publish only the artifacts rebuilt and checked from the clean release commit.
-2. Verify the main tarball in isolated profiles of all four hosts. The root includes both host manifests. Claude Code uses `hooks/` and Codex uses `codex/hooks/` and `codex/skills/`. pi and opencode keep their package entry points.
-3. With the owner's word, run `bun run release:npm --publish`. Pass `--otp <code>` when npm asks for it. The gate verifies the commit and tag, uploads missing platform versions under their platform tags, and checks their registry integrity and `gitHead` before publishing the main tarball under `latest`. On a retry it validates existing artifacts against the same release commit. It tags the verified release `shift-npm--v<version>`. If the registry has not finished processing an upload, verify visibility before retrying.
-4. Use the matching changelog entry for the GitHub release. The public catalogs follow npm `latest` across releases. The old source refs remain available for older installs.
-5. Update isolated installs first, then tell users to restart. For pi use `pi update npm:@iiiokojiadbi/shift`. For opencode use `opencode plugin update`; it loads the new generation at server restart. If the registry is still processing, `opencode plugin check` shows when the new release is visible.
-
-### Marketplace catalogs
-
-The separate `iiiokojiadbi/agent-plugins` repository serves both catalogs. It contains only catalog data. Codex clones repository refs during marketplace add, so an orphan branch in the Shift repository would still expose the repository's large source history. Keep the Codex catalog at `.agents/plugins/marketplace.json` in the separate repository with `name` set to `shift`. Keep the Claude Code catalog at `.claude-plugin/marketplace.json` with its existing `iiiokojiadbi` name and owner. In each catalog, use this entry source for `shift`:
-
-```json
-{
-  "source": "npm",
-  "package": "@iiiokojiadbi/shift"
-}
-```
-
-Omit a version so the host follows `latest`. Change the public catalog entries after the first unified release has passed isolated verification. Subsequent releases require no catalog change. The [installation instructions](../README.md#codex) cover the one-time Codex source migration and the project task launcher refresh. For Claude Code, refresh the marketplace and plugin, then restart.
+See the [release procedure](releases.md).
