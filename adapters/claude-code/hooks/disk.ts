@@ -1,6 +1,14 @@
 import type { EngineInterface } from 'claude-code'
 import { beadsExecutable, loadProject, type Project, type Store } from './core/index'
 
+function fsErrorCode(error: unknown): string | undefined {
+  const cause = error as { code?: string; message?: string } | null
+  if (cause?.code !== undefined) return cause.code
+  // The engine can wrap the reason with the operation and path, or report it directly.
+  const message = String(cause?.message ?? error).replace(/^(?:[^:\n]+: )?\$\.fs\.(?:list|stat)(?:\([\s\S]*\) failed: |: )/, '')
+  return /^([A-Z][A-Z0-9_]+)(?=[:\s]|$)/.exec(message)?.[1]
+}
+
 // The core's store over Claude Code's files and processes.
 export function claudeStore($: EngineInterface): Store {
   return {
@@ -50,8 +58,8 @@ export function claudeStore($: EngineInterface): Store {
         await $.fs.list(path)
         return 'ok'
       } catch (error) {
-        const text = String((error as { message?: string })?.message ?? error)
-        return text.includes('EACCES') || text.includes('EPERM') ? 'denied' : text.includes('ENOENT') ? 'missing' : 'ok'
+        const code = fsErrorCode(error)
+        return code === 'EACCES' || code === 'EPERM' ? 'denied' : code === 'ENOENT' ? 'missing' : 'ok'
       }
     },
     stamps: async path => {
@@ -72,16 +80,7 @@ export function claudeStore($: EngineInterface): Store {
         await $.fs.stat(path)
         return true
       } catch (error) {
-        // The engine reports a path that is not there as "<plugin>: $.fs.stat(<path>) failed: ENOENT", with no code.
-        // The reason is read where it stands — at the start of the message, after "$.fs.stat: ", or at the end after
-        // "failed: " — and never in the path: a folder named ENOENT must not hide EACCES or ENOTDIR. A code on the
-        // error decides before any wording does.
-        const cause = error as { code?: string; message?: string }
-        const message = cause?.message ?? ''
-        if (cause?.code !== undefined) {
-          if (cause.code === 'ENOENT') return false
-        } else if (/^ENOENT\b/.test(message) || /^(?:[^:]+: )?\$\.fs\.stat: ENOENT\b/.test(message) || /\bfailed: ENOENT$/.test(message))
-          return false
+        if (fsErrorCode(error) === 'ENOENT') return false
         throw error
       }
     },

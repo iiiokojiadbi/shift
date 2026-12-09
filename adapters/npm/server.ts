@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { resolve } from 'node:path'
 import type { Plugin } from '@opencode/plugin'
 import type {
@@ -15,6 +16,7 @@ import type {
   WaitNote,
 } from './core/index'
 import {
+  acknowledgeWait,
   addGrowth,
   afterTool,
   afterTurn,
@@ -26,6 +28,7 @@ import {
   compactInstructions,
   contentChars,
   countGrowth,
+  DELIVERED,
   dropWaiting,
   FRESH_GAUGE,
   FRESH_LOOKS,
@@ -36,6 +39,7 @@ import {
   letGoGauge,
   MOD,
   mapCheckpoint,
+  NAMES,
   OWNER_NOT_STARTED,
   RESUME_COMMAND,
   RESUME_DESCRIPTION,
@@ -64,6 +68,7 @@ import {
   tasksView,
   unassistedInstructions,
 } from './core/index'
+import { hasArchive } from './core/saved'
 import { projectAt } from './store'
 
 type Definition = Plugin.Plugin
@@ -81,6 +86,8 @@ const CONTINUED = `${MOD}: the letter and the records`
 // How long the owner's message waits for a shift's let-go before it goes as it is.
 const HOLD_LIMIT = 10 * 60_000
 
+type WaitOffer = { messageID: string; waiting: string; prefix: string; length: number; digest: string; noteDigest: string | null }
+
 // What the plugin keeps of one session; the plugin is one per project, shared by its sessions.
 type Session = {
   command: import('./core/beads').TaskCommandPath | null
@@ -95,6 +102,8 @@ type Session = {
   // The owner's last message through the prompt hook, which the next one waits for: messages held for a shift take its
   // message once and keep their order.
   prompting: Promise<void>
+  waitOffers: WaitOffer[]
+  receiving: Promise<void>
   gauge: Gauge
   looks: Looks
   // The last step's prompt size: the history as the model read it.
@@ -183,6 +192,7 @@ const plugin: Definition = {
 
     async function openSession(sessionID: string): Promise<Session> {
       const note = ((await ctx.storage.get(waitKey(sessionID))) ?? null) as WaitNote | null
+      const waitOffers = ((await ctx.storage.get(waitOfferKey(sessionID))) ?? []) as WaitOffer[]
       // A shift accepted before the plugin reloaded lets go at the next run's end.
       const pending = ((await ctx.storage.get(pendingKey(sessionID))) ?? null) as PendingShift | null
       const saved = (await ctx.storage.get(`context:${sessionID}`)) as
@@ -211,6 +221,8 @@ const plugin: Definition = {
         loop: restoredLoop({ ...FRESH_LOOP, note, pending }),
         updating: Promise.resolve(),
         prompting: Promise.resolve(),
+        waitOffers,
+        receiving: Promise.resolve(),
         gauge: FRESH_GAUGE,
         looks: { ...FRESH_LOOKS, ...saved?.checkpoint },
         fill: undefined,
@@ -331,6 +343,36 @@ const plugin: Definition = {
     async function keep(key: string, value: unknown): Promise<void> {
       if (value === null) await ctx.storage.remove(key)
       else await ctx.storage.set(key, value as never)
+    }
+
+    // Admission events and prompt preparation share the same receipts. Neither waits for the let-go here.
+    function receive(session: Session, run: () => Promise<void>): Promise<void> {
+      const next = session.receiving.then(run)
+      session.receiving = next.catch(() => {})
+      return next
+    }
+
+    async function saveWaitOffers(sessionID: string, session: Session, offers: WaitOffer[]): Promise<void> {
+      await keep(waitOfferKey(sessionID), offers.length ? offers : null)
+      session.waitOffers = offers
+    }
+
+    async function confirmWait(sessionID: string, session: Session, offer: WaitOffer, project: Project): Promise<void> {
+      if (offer.waiting && project.store.beads && (await hasArchive(project))) await acknowledgeWait(project, offer.waiting)
+      const loop = loopOf(sessionID)
+      let deliveredFiles: readonly string[] = [NAMES.letter]
+      await loop.update(current => {
+        const note = current.note
+        if (!note || waitNoteDigest(note) !== offer.noteDigest) return current
+        if (note.files.length) deliveredFiles = note.files
+        return { ...current, note: null }
+      })
+      await saveWaitOffers(
+        sessionID,
+        session,
+        session.waitOffers.filter(candidate => candidate.waiting !== offer.waiting || candidate.noteDigest !== offer.noteDigest),
+      )
+      if (offer.waiting) loop.tell(DELIVERED(deliveredFiles, offer.waiting), 'info')
     }
 
     // A project loaded once for the hook at hand, and only when something asks for it.
@@ -489,17 +531,42 @@ const plugin: Definition = {
           if (pending !== null && letting == null && !session.busy) void afterTurn(await project(), loop, letGoOf(sessionID), false)
           held = await awaitShift(loop, ms => new Promise(done => setTimeout(done, ms)), HOLD_LIMIT)
         }
-        const courier = courierOf(sessionID, project)
-        await countGrowth(courier.gauge, SOURCES.owner, event.prompt.text.length)
-        const told = await atPrompt(courier, { runStarts: !session.busy, owner: true })
-        if (told.notes.length === 0) return
-        const text = told.notes.join('\n\n')
-        // After a shift the owner's words follow its message, marked as held for it, as in the other harnesses.
-        event.prompt.text = held ? `${text}\n\n${HELD_NOTE([event.prompt.text])}` : `${event.prompt.text}\n\n${text}`
-        const files = told.attachments as typeof event.prompt.files
-        if (files?.length) event.prompt.files = [...files, ...(event.prompt.files ?? [])]
-        await countGrowth(courier.gauge, SOURCES.attachments, text.length)
-        await told.delivered()
+        await receive(session, async () => {
+          // The live enqueue event may have been missed on reload. The SDK exposes promoted messages through context.
+          if (session.waitOffers.length) {
+            const messages = await ctx.session.context({ sessionID }).catch(() => [])
+            const offer = session.waitOffers.find(offer =>
+              messages.some(message => message.type === 'user' && matchesWaitOffer(offer, message.id, message.text)),
+            )
+            if (offer) await confirmWait(sessionID, session, offer, await project())
+          }
+          const courier = courierOf(sessionID, project)
+          await countGrowth(courier.gauge, SOURCES.owner, event.prompt.text.length)
+          const told = await atPrompt(courier, { runStarts: !session.busy, owner: true })
+          if (told.notes.length === 0) return
+          const noteDigest = waitNoteDigest(session.loop.note)
+          const text = told.notes.join('\n\n')
+          // After a shift the owner's words follow its message, marked as held for it, as in the other harnesses.
+          event.prompt.text = held ? `${text}\n\n${HELD_NOTE([event.prompt.text])}` : `${event.prompt.text}\n\n${text}`
+          const files = told.attachments as typeof event.prompt.files
+          if (files?.length) event.prompt.files = [...files, ...(event.prompt.files ?? [])]
+          await countGrowth(courier.gauge, SOURCES.attachments, text.length)
+          const waitText = told.notes.at(-1)
+          if (told.waiting !== undefined && waitText !== undefined) {
+            // A later hook or attachment preparation can still fail. Record the offer before returning to the host.
+            const offers = session.waitOffers.filter(offer => offer.waiting === told.waiting && offer.messageID !== event.messageID)
+            offers.push({
+              messageID: event.messageID,
+              waiting: told.waiting,
+              prefix: waitText.slice(0, 24),
+              length: waitText.length,
+              digest: promptDigest(waitText),
+              noteDigest,
+            })
+            await saveWaitOffers(sessionID, session, offers)
+          } else if (session.waitOffers.length) await saveWaitOffers(sessionID, session, [])
+          await told.delivered(false)
+        })
       })
       session.prompting = turn.catch(() => undefined)
       await turn
@@ -640,10 +707,25 @@ const plugin: Definition = {
 
     // The runs and the let-gos, by the server's events; a let-go is awaited outside the loop that reads its end.
     async function onEvent(event: { type: string; data?: unknown }): Promise<void> {
-      const data = (event.data ?? {}) as Ended & { tokens?: Tokens; reason?: string; inboxID?: string }
+      const data = (event.data ?? {}) as Ended & {
+        tokens?: Tokens
+        reason?: string
+        inboxID?: string
+        item?: { type: string; payload?: { text?: string } }
+      }
       if (typeof data.sessionID !== 'string' || (await apart(data.sessionID))) return
       const session = await state(data.sessionID)
       switch (event.type) {
+        case 'session.inbox.enqueued': {
+          const text = data.item?.type === 'user' ? data.item.payload?.text : undefined
+          if (text === undefined || data.inboxID === undefined) return
+          const { sessionID, inboxID } = data
+          await receive(session, async () => {
+            const offer = session.waitOffers.find(offer => matchesWaitOffer(offer, inboxID, text))
+            if (offer) await confirmWait(sessionID, session, offer, await projectAt(root, sessionID))
+          })
+          return
+        }
         case 'session.execution.started':
           session.busy = true
           session.runs += 1
@@ -712,6 +794,27 @@ type Tokens = { input?: number; output?: number; reasoning?: number; cache?: { r
 // The waiting letter of a session, in the plugin's storage.
 function waitKey(sessionID: string): string {
   return `wait:${sessionID}`
+}
+
+function waitOfferKey(sessionID: string): string {
+  return `wait-offers:${sessionID}`
+}
+
+function promptDigest(text: string): string {
+  return createHash('sha256').update(text).digest('hex')
+}
+
+function waitNoteDigest(note: WaitNote | null): string | null {
+  return note === null ? null : promptDigest(JSON.stringify(note))
+}
+
+function matchesWaitOffer(offer: WaitOffer, messageID: string, text: string): boolean {
+  if (offer.messageID !== messageID || !offer.prefix) return false
+  // Other prompt hooks can add text around the offer. Match the whole waiting note wherever it ended up.
+  for (let start = text.indexOf(offer.prefix); start >= 0; start = text.indexOf(offer.prefix, start + 1)) {
+    if (promptDigest(text.slice(start, start + offer.length)) === offer.digest) return true
+  }
+  return false
 }
 
 // The shift a session accepted and has not let go yet: a reload of the plugin must not drop it.

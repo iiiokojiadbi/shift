@@ -1,7 +1,7 @@
 import type { TestBody } from 'claude-code/testing'
 import { expect, mock, test } from 'claude-code/testing'
 import { doctrine, growthOf, SHIFT_NOW, shiftFill } from '../hooks/core/index'
-import { claudeStore } from '../hooks/disk'
+import { claudeStore, projectOf } from '../hooks/disk'
 import { archiveFixture, emptyArchive } from './archive-fixture'
 import { BOARD, LETTER, OWNER, TRAPS } from './data'
 
@@ -687,6 +687,35 @@ test('a path the engine reports as not there is missing, whatever it words the e
     fs: { stat: async () => ({ kind: 'file', size: 1, mtimeMs: 0, isLink: false }), exists: async () => false },
   } as never)
   expect(await found.exists('/proj/.shift/settings.toml', 'checked')).toBe(true)
+})
+
+test('an empty project under an EACCES directory stays unstarted', async () => {
+  const root = '/proj/EACCES'
+  const engine = {
+    session: { root: async () => root, id: async () => 'empty' },
+    fs: {
+      read: async () => null,
+      exists: async () => false,
+      stat: async (path: string) => {
+        throw new Error(`shift: $.fs.stat(${path}) failed: ENOENT`)
+      },
+      list: async (path: string) => {
+        throw new Error(`shift: $.fs.list(${path}) failed: ENOENT`)
+      },
+    },
+  }
+  const empty = await projectOf(engine as never, 'start')
+  expect(empty.started).toBe(false)
+  expect(empty.problem).toBeNull()
+
+  for (const code of ['EACCES', 'EPERM']) {
+    const denied = new Error(`shift: $.fs.list(${root}/ENOENT/.shift/knowledge) failed: ${code}`)
+    engine.fs.list = async () => {
+      throw denied
+    }
+    expect(await claudeStore(engine as never).listing?.(`${root}/ENOENT/.shift/knowledge`)).toBe('denied')
+    expect((await projectOf(engine as never, 'start')).started).toBe(true)
+  }
 })
 
 test('a project that has not started Shift registers the start tool alone — no command, no doctrine, no write — until the agent starts it', async ($, on) => {

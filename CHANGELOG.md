@@ -2,6 +2,13 @@
 
 The adapters share the project's version number. Newest first.
 
+## 0.42.3
+
+### Fixed
+
+- opencode keeps a waiting letter when it rejects a prompt during preparation. Shift retries the letter on the next prompt, including after a restart, and recognizes an accepted letter even when another plugin adds text around it.
+- Claude Code keeps Shift inactive in an empty project whose path contains `EACCES` or `EPERM`. A genuine permission error still counts as a directory that may contain project records.
+
 ## 0.42.2
 
 ### Fixed
