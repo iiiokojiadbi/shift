@@ -15,6 +15,9 @@ import {
   HELD,
   holdOwner,
   letGoGauge,
+  lookupPath,
+  MAIN_SHIFT_TOOLS,
+  mayUseShiftTool,
   OWNER_NOT_STARTED,
   type Project,
   RESUME_COMMAND,
@@ -24,10 +27,14 @@ import {
   runEnded,
   SHIFT_COMMAND,
   SHIFT_NOW_DESCRIPTION,
+  type ShiftRole,
   SOURCES,
+  STARTUP_LOOKUP_TIMEOUT,
   sessionDoctrine,
   shiftNow,
+  shownTools,
   startSession,
+  startupRole,
   TASKS_COMMAND,
   TASKS_DESCRIPTION,
   TOOL,
@@ -55,6 +62,58 @@ const looks = atom({ plugin: 'shift', key: 'looks' } as const, FRESH_LOOKS)
 const carry = atom({ plugin: 'shift', key: 'carry' } as const, null as { text: string; instructions: string } | null)
 const letGoDone = atom({ plugin: 'shift', key: 'letGoDone' } as const, null as LetGoDone | null)
 
+function childEvent(event: object): boolean {
+  return 'agentId' in event && typeof event.agentId === 'string'
+}
+
+const launchRole = atom({ plugin: 'shift', key: 'launchRole' } as const, null as ShiftRole | null)
+
+async function lookupTerminal($: EngineInterface, argv: readonly string[]) {
+  const windows = (await $.env.get('OS')) === 'Windows_NT'
+  const path = lookupPath((await $.env.get('PATH')) ?? '', await $.session.root(), windows ? ';' : ':')
+  const home = windows ? await $.env.get('USERPROFILE') : await $.env.get('HOME')
+  if (!path || !home) throw new Error('Startup lookup executable is unavailable.')
+  if (argv[0] !== 'hc') throw new Error('Unknown startup lookup executable.')
+  const run = await $.process.run(['hc', ...argv.slice(1)], { cwd: home, env: { PATH: path }, timeoutMs: STARTUP_LOOKUP_TIMEOUT })
+  if (run.exitCode !== 0 || run.isStdoutTruncated) throw new Error('Could not read the terminal snapshot.')
+  return run.stdout
+}
+
+async function roleOf($: EngineInterface, event?: object): Promise<ShiftRole> {
+  if (event !== undefined && childEvent(event)) return 'worker'
+  const key = `role:${await $.session.id()}`
+  if ((await $.store.get(key)) === 'worker') return 'worker'
+  const launch = await read($, launchRole)
+  if (launch !== null && launch !== 'worker') return launch
+  // The host's hook loader requires literal environment capabilities.
+  const evidence: Record<string, string | undefined> =
+    launch === null ? { HC_TERMINAL_ID: await $.env.get('HC_TERMINAL_ID'), HC_PARENT: await $.env.get('HC_PARENT') } : {}
+  const role =
+    launch ??
+    (await startupRole(false, undefined, {
+      env: name => evidence[name],
+      run: argv => lookupTerminal($, argv),
+    }))
+  if (launch === null) await update($, launchRole, () => role)
+  if (role === 'worker') {
+    await $.store.set(key, role)
+    $.ui.invalidate('tool.offer' as never)
+  }
+  return role
+}
+
+async function registerTools($: EngineInterface, project: Project, role: ShiftRole) {
+  for (const tool of shownTools(project.settings, project.started, role)) {
+    await $.tool.register({ name: tool.name, description: tool.description, inputSchema: tool.schema, isDeferred: false })
+  }
+}
+
+async function registerCommands($: EngineInterface) {
+  await $.command.register({ name: RESUME_COMMAND, description: RESUME_DESCRIPTION })
+  await $.command.register({ name: TASKS_COMMAND, description: TASKS_DESCRIPTION, immediate: true })
+  await $.command.register({ name: SHIFT_COMMAND, description: SHIFT_NOW_DESCRIPTION, argumentHint: 'words for the agent' })
+}
+
 // What the project shows this session: the rows for the owner, the tools and commands, the doctrine and the session's
 // files. Read at the session's start, when the session or the project changes, and when the agent starts Shift.
 // A project that has not started it shows the one tool that does, and nothing else: no command, no doctrine, no files.
@@ -73,15 +132,15 @@ async function begin($: EngineInterface, project: Project, settle = true): Promi
     await loadFiles($, project)
     return
   }
-  await $.command.register({ name: RESUME_COMMAND, description: RESUME_DESCRIPTION })
-  await $.command.register({ name: TASKS_COMMAND, description: TASKS_DESCRIPTION, immediate: true })
-  await $.command.register({ name: SHIFT_COMMAND, description: SHIFT_NOW_DESCRIPTION, argumentHint: 'words for the agent' })
+  await registerCommands($)
   await loadFiles($, project, resume, settle)
 }
 
 // The project as it is now, or the answer a command typed where Shift does not run gets. The project itself says so,
 // not what the session read at its start: the owner's records may be gone since, or another project started.
-async function running($: EngineInterface): Promise<{ project: Project } | { text: string }> {
+async function running($: EngineInterface, event: { origin?: { kind: string } }): Promise<{ project: Project } | { text: string }> {
+  const role = await roleOf($, event)
+  if (role !== 'main') return { text: MAIN_SHIFT_TOOLS }
   const project = await projectOf($)
   if (project.started && project.settings.enabled) return { project }
 
@@ -89,14 +148,40 @@ async function running($: EngineInterface): Promise<{ project: Project } | { tex
 }
 
 export const register: Register = on => {
-  on('session.start', async ($, e, next) => {
-    await begin($, await projectOf($, 'start'))
+  // tool.offer is available on the mod engine even where its generated types predate the event.
+  on(
+    'tool.offer' as never,
+    { for: 'list' } as never,
+    (async (
+      $: EngineInterface,
+      e: { tool: string; agentId?: string },
+      next: (event: typeof e) => Promise<{ isOffered: boolean; breakPromptCache?: boolean }>,
+    ) => {
+      const prefix = `mcp__${PLUGIN}__`
+      if (!e.tool.startsWith(prefix)) return next(e)
+      if (!mayUseShiftTool(e.tool.slice(prefix.length), await roleOf($, e))) return { isOffered: false, breakPromptCache: true }
+      const offered = await next(e)
+      return { ...offered, breakPromptCache: true }
+    }) as never,
+  )
 
+  on('session.start', async ($, e, next) => {
+    if (!childEvent(e)) {
+      const role = await roleOf($)
+      if (role === 'main') await begin($, await projectOf($, 'start'))
+      else await registerTools($, await projectOf($), role)
+    }
     return next(e)
   })
 
   on('prompt.compose', async ($, e, next) => {
     const composed = await next(e)
+    if (childEvent(e) || e.traits?.includes('teammate')) return composed
+    const role = await roleOf($, e)
+    if (role !== 'main') {
+      if (role === 'worker') await registerTools($, await projectOf($), role)
+      return composed
+    }
     // A resume, a /clear or a branch resets the state without a session start, and a new root is another project:
     // the switch, the tools, the doctrine and the files are read again for what runs now. So is a project that started
     // or lost Shift since the last prompt — the owner may have removed its records.
@@ -121,11 +206,15 @@ export const register: Register = on => {
   // Registered before the table's tools, so it wraps them too: a hook registered later runs inside it, and the mod's own
   // tools answer without passing the call on.
   // Every note to the agent mid-turn goes with a tool's result: what changed in the records around a tool of the main
-  // agent, a hint. A written file, the main agent's or a subagent's, is followed by the docs, settled with the next prompt.
+  // agent, a hint. Native children of a main launch can report a written file to that main session's observer.
   on('tool.call', async ($, e, next) => {
-    if (!(await read($, enabled))) return next(e)
+    const launch = await roleOf($)
+    const role = childEvent(e) ? 'worker' : launch
+    const prefix = `mcp__${PLUGIN}__`
+    if (e.tool.startsWith(prefix) && !mayUseShiftTool(e.tool.slice(prefix.length), role)) return { deny: MAIN_SHIFT_TOOLS }
+    if (launch !== 'main' || !(await read($, enabled))) return next(e)
     const courier = courierOf($)
-    const main = e.agentId === undefined
+    const main = role === 'main'
     const before = main ? await beforeTool(courier) : []
     let done: Awaited<ReturnType<typeof next>>
     try {
@@ -139,26 +228,28 @@ export const register: Register = on => {
       (e.tool === 'Edit' || e.tool === 'Write') && done.deny === undefined && done.isError !== true && !heldForReview(done)
         ? path
         : undefined
-    if (!main && written !== undefined) await afterWrite(courier, written)
-    const notes = main
-      ? await afterTool(courier, before, {
-          own: e.tool.startsWith(`mcp__${PLUGIN}__`),
-          // A subagent's tool writes as the agent's own: the call that ran it is never read-only.
-          readOnly: done.isReadOnly === true && !SPAWNS.has(e.tool),
-          written,
-          content: e.tool === 'Write' && 'content' in e && typeof e.content === 'string' ? e.content : undefined,
-          shellWrite: e.tool === 'Bash' && done.deny === undefined && done.isError !== true && done.isReadOnly !== true,
-        })
-      : []
+    if (!main) {
+      if (written !== undefined) await afterWrite(courier, written)
+      return done
+    }
+    const notes = await afterTool(courier, before, {
+      own: e.tool.startsWith(prefix),
+      // The main call that ran a subagent can include the subagent's writes.
+      readOnly: done.isReadOnly === true && !SPAWNS.has(e.tool),
+      written,
+      content: e.tool === 'Write' && 'content' in e && typeof e.content === 'string' ? e.content : undefined,
+      shellWrite: e.tool === 'Bash' && done.deny === undefined && done.isError !== true && done.isReadOnly !== true,
+    })
     if (notes.length === 0) return done
     if (done.deny !== undefined) return { ...done, deny: [done.deny, ...notes].join('\n\n') }
 
     return { ...done, context: [...(done.context ?? []), ...notes] }
-  }).catch((_$, e, next) => next(e))
+  }).catch((_$, e, next) => (e.tool.startsWith(`mcp__${PLUGIN}__`) && !next.called ? { deny: MAIN_SHIFT_TOOLS } : next(e)))
 
   // Every tool of the table; a tool the project does not show is never registered, so never called.
   for (const tool of TOOLS) {
     on('tool.call', { tool: `mcp__${PLUGIN}__${tool.name}` as 'mcp__shift__shift' }, async ($, e, next) => {
+      const role = await roleOf($, e)
       // A tool that throws is refused here: the mod's catch of this event answers for every hook of it, and passes on.
       const done = await tool
         .run(e as unknown as Record<string, unknown>, {
@@ -166,6 +257,7 @@ export const register: Register = on => {
           sessionId: () => $.session.id(),
           now: () => $.clock.now(),
           subagent: e.agentId !== undefined,
+          role,
           loop: loopOf($),
           loaded: () => read($, files),
           status: () => statusText($),
@@ -195,7 +287,7 @@ export const register: Register = on => {
   // The letter enters the history with the command itself, so the owner's words — typed with the command or sent
   // right after it — come after the letter, never before it. A bare command starts the turn with a prompt of its own.
   on('command.run', { command: RESUME_COMMAND }, async ($, e) => {
-    const run = await running($)
+    const run = await running($, e)
     if ('text' in run) return run
     const resumed = await resumeShift(run.project)
     const { prompt } = resumed
@@ -214,7 +306,7 @@ export const register: Register = on => {
 
   // The owner's word to shift, without writing it: after the turn in flight, a turn of its own.
   on('command.run', { command: SHIFT_COMMAND }, async ($, e) => {
-    const run = await running($)
+    const run = await running($, e)
     if ('text' in run) return run
     const now = await shiftNow(loopOf($), e.args.trim(), run.project)
     $.clock.after(100, () => void submitShift($, now))
@@ -223,15 +315,15 @@ export const register: Register = on => {
   })
 
   // For the owner: it runs at once, even mid-turn, and asks the agent nothing.
-  on('command.run', { command: TASKS_COMMAND }, async $ => {
-    const run = await running($)
+  on('command.run', { command: TASKS_COMMAND }, async ($, e) => {
+    const run = await running($, e)
 
     return 'text' in run ? run : { text: await tasksView(run.project) }
   })
 
   on('turn.complete', async ($, e, next) => {
     const ended = await next(e)
-    if (e.agentId !== undefined) return ended
+    if ((await roleOf($, e)) !== 'main') return ended
 
     const aborted = e.reason === 'aborted'
     // Nothing of the mod's in a project without it: no count to end, and no shift left pending by another project.
@@ -245,7 +337,7 @@ export const register: Register = on => {
 
   // Every row of the main history is counted by source.
   on('session.append', async ($, e, next) => {
-    if (e.agentId !== undefined || !(await read($, enabled))) return next(e)
+    if ((await roleOf($, e)) !== 'main' || !(await read($, enabled))) return next(e)
     const source = growthSource(e.door, e.origin)
     if (source !== null) await countGrowth($, source, e.message.content)
 
@@ -255,8 +347,9 @@ export const register: Register = on => {
   // Between turns the notes come with the next prompt: what changed in the records meanwhile, a hint, and after a wait
   // the letter with the owner's own message — the terminal, the remote bridge or the SDK host.
   on('prompt.submit', async ($, e, next) => {
-    if (!(await read($, enabled))) return next(e)
-    const owner = OWNER_ORIGINS.has(e.origin?.kind ?? '')
+    const owner = !e.isMeta && !childEvent(e) && OWNER_ORIGINS.has(e.origin?.kind ?? '')
+    const role = await roleOf($, e)
+    if (role !== 'main' || !(await read($, enabled))) return next(e)
     if (owner) await update($, resumeKick, () => false)
     // While a shift waits for its turn to end or lets the history go, the owner's message is held and goes after the
     // letter: the engine would run it first, the letter only after its turn. A command runs as it is.
@@ -301,6 +394,7 @@ export const register: Register = on => {
   // raised (handover.ts), so everything admitted after the compaction reads the letter first. What the engine gave back
   // is kept before the message is appended, and the shift settles from it.
   on('session.compact', async ($, e, next) => {
+    if ((await roleOf($, e)) !== 'main') return next(e)
     const done = await next(e)
     if (e.agentId === undefined && e.trigger !== 'precompute' && done.messages !== undefined && (await read($, enabled))) {
       await update($, gauge, () => letGoGauge(e.trigger === 'auto'))
@@ -318,7 +412,7 @@ export const register: Register = on => {
   }).catch((_$, e, next) => next(e))
 
   on('session.compact', { trigger: 'auto' }, async ($, e, next) => {
-    if (!(await read($, enabled))) return next(e)
+    if ((await roleOf($, e)) !== 'main' || !(await read($, enabled))) return next(e)
     const unassisted = unassistedInstructions((await projectOf($)).settings.files)
 
     return next({ ...e, instructions: [e.instructions, unassisted].filter(Boolean).join('\n\n') })

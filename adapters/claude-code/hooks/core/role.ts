@@ -1,0 +1,65 @@
+// Generated from core/src by scripts/sync-core.ts — edit the source, not this copy.
+import { normalize } from './paths'
+
+export type ShiftRole = 'main' | 'worker' | 'unverified'
+
+export const MAIN_SHIFT_TOOLS = 'Only the main session can use this Shift tool.'
+
+export type StartupRolePort = {
+  env(name: string): string | undefined | Promise<string | undefined>
+  run(argv: readonly string[]): Promise<string>
+}
+
+type StartupRoleSource = (port: StartupRolePort) => Promise<ShiftRole | undefined>
+
+export function savedShiftRole(value: unknown): ShiftRole | undefined {
+  return value === 'worker' || value === 'main' || value === 'unverified' ? value : undefined
+}
+
+export async function startupRole(
+  child: boolean,
+  saved: unknown,
+  port?: StartupRolePort,
+  sources: readonly StartupRoleSource[] = startupSources,
+): Promise<ShiftRole> {
+  if (child || saved === 'worker') return 'worker'
+  if (!port) return 'main'
+  let uncertain = false
+  for (const source of sources) {
+    const role = await source(port).catch(() => 'unverified' as const)
+    if (role === 'worker') return role
+    if (role === 'unverified') uncertain = true
+  }
+  return uncertain ? 'unverified' : 'main'
+}
+
+export const STARTUP_LOOKUP_TIMEOUT = 1500
+
+async function herdrStartup(port: StartupRolePort): Promise<ShiftRole | undefined> {
+  const terminal = await port.env('HC_TERMINAL_ID')
+  if (!terminal) return undefined
+  if (!/^[\w][\w./-]*$/.test(terminal)) return 'unverified'
+  if ((await port.env('HC_PARENT'))?.trim()) return 'worker'
+
+  const snapshot = JSON.parse(await port.run(['hc', 'get', terminal, '--json']))
+  if (snapshot?.address !== terminal) return 'unverified'
+  if (snapshot.parent === null) return 'main'
+  return typeof snapshot.parent === 'string' && snapshot.parent.trim() ? 'worker' : 'unverified'
+}
+
+const startupSources: readonly StartupRoleSource[] = [herdrStartup]
+
+// A startup lookup runs outside the project with only absolute search paths outside the checkout.
+export function lookupPath(path: string, root: string, delimiter: string): string {
+  const windows = delimiter === ';'
+  const canonical = (value: string) => normalize((windows ? value.toLowerCase() : value).replaceAll('\\', '/'))
+  const project = canonical(root)
+  return path
+    .split(delimiter)
+    .filter(entry => {
+      if (!/^(\/|[A-Za-z]:[\\/])/.test(entry)) return false
+      const directory = canonical(entry)
+      return directory !== null && directory !== project && !directory.startsWith(`${project}/`)
+    })
+    .join(delimiter)
+}

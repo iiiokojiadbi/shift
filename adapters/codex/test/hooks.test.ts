@@ -9,9 +9,10 @@ import { sectionRange } from '../../../core/src/markdown'
 import { settingsDocument } from '../../../core/src/settings'
 import { BOARD, LETTER } from '../../../core/test/data'
 import { historyRuntime } from '../../npm/test/native-history'
-import { cleanup, scratch } from '../../npm/test/scratch'
+import { cleanup, outsideTerminalEnv, scratch } from '../../npm/test/scratch'
 
 import { prepareHandover, wakeInput } from '../handover'
+import { bindRole, checkpointRole, runHook, sessionState } from '../hooks'
 import { Session } from '../session'
 
 let archive: Awaited<ReturnType<typeof historyRuntime>>
@@ -20,7 +21,7 @@ beforeAll(async () => {
 }, 60000)
 afterAll(cleanup)
 
-async function fixture() {
+async function fixture(fresh = false) {
   const root = await scratch('native-hooks')
   const home = await scratch('native-profile')
   const transcript = join(root, 'transcript')
@@ -33,11 +34,18 @@ async function fixture() {
   await writeFile(join(root, 'details.txt'), 'Initial details.')
   const doc = join(root, 'docs/example.md')
   await writeFile(doc, '---\ndescription: A fixture\n---\n# Work\n\n## Setup\n')
-  async function rawHook(event: string, extra = {}) {
+  const seeded = new Set<string>()
+  async function rawHook(event: string, extra: { session_id?: string; [key: string]: unknown } = {}) {
     const input = { session_id: 'scope', cwd: root, transcript_path: transcript, hook_event_name: event, tool_use_id: 'call', ...extra }
+    if (!fresh && !seeded.has(input.session_id)) {
+      seeded.add(input.session_id)
+      const dir = join(home, 'plugins/data/shift-sessions')
+      const file = join(dir, `session-${createHash('sha256').update(input.session_id).digest('hex')}.json`)
+      await bindRole(dir, file, root, 'main')
+    }
     const child = Bun.spawn(['bun', join(archive.plugin, 'runtime.js'), 'hook'], {
       cwd: root,
-      env: { ...process.env, CODEX_HOME: home },
+      env: { ...outsideTerminalEnv(), CODEX_HOME: home },
       stdin: new Blob([JSON.stringify(input)]),
       stdout: 'pipe',
       stderr: 'pipe',
@@ -61,7 +69,7 @@ test('a project that has not started Shift gets no context, no observation and n
     const input = { session_id: 'scope', cwd: root, transcript_path: transcript, hook_event_name: event, tool_use_id: 'call', ...extra }
     const child = Bun.spawn(['bun', join(archive.plugin, 'runtime.js'), 'hook'], {
       cwd: root,
-      env: { ...process.env, CODEX_HOME: home },
+      env: { ...outsideTerminalEnv(), CODEX_HOME: home },
       stdin: new Blob([JSON.stringify(input)]),
       stdout: 'pipe',
       stderr: 'pipe',
@@ -518,9 +526,9 @@ test('two threads sharing a document notify each other and silently accept their
   expect(await first('UserPromptSubmit')).toBe('')
 })
 
-for (const prompt of ['Continue working', '$shift:unshift']) {
+for (const prompt of ['Continue working', '$shift:unshift', '$shift:shift', '$shift:tasks']) {
   test(`archive-only wait survives a lost hook result and another chat's rotation: ${prompt}`, async () => {
-    const { root, hook, transcript } = await fixture()
+    const { root, hook, rawHook, transcript } = await fixture(true)
     await writeFile(join(root, '.shift/settings.toml'), 'history_limit = 1\n')
     const save = (session: string) => {
       const about = '---\ndescription: Saved fixture\nresult: shifted\nafter: wait\n---'
@@ -535,8 +543,10 @@ for (const prompt of ['Continue working', '$shift:unshift']) {
     }
     const id = save('scope')
     const waiting = () => archive.query(root, { action: 'waiting', session: 'scope' })
-    await hook('SessionStart')
-    expect(await hook('UserPromptSubmit', { prompt, turn_id: 'one' })).toContain(LETTER.trim())
+    expect(await hook('SessionStart', { source: 'resume' })).not.toContain(LETTER.trim())
+    const first = await rawHook('UserPromptSubmit', { prompt, turn_id: 'one' })
+    if (prompt === '$shift:tasks') expect(first).toMatchObject({ continue: false, stopReason: expect.any(String) })
+    else expect(first.hookSpecificOutput.additionalContext).toContain(LETTER.trim())
     expect(waiting()).toBe(id)
     save('other')
     const retried = await hook('UserPromptSubmit', { prompt: 'Retry', turn_id: 'two' })
@@ -561,7 +571,7 @@ test('one MCP connection follows the hook project for import, edit and knowledge
   await writeFile(loose, '---\nkind: glossary\n---')
   await hook('SessionStart')
   const child = spawn('bun', [join(archive.plugin, 'runtime.js'), 'mcp'], {
-    env: { ...process.env, CODEX_HOME: home },
+    env: { ...outsideTerminalEnv(), CODEX_HOME: home },
     stdio: ['pipe', 'pipe', 'inherit'],
   })
   const replies = createInterface({ input: child.stdout })[Symbol.asyncIterator]()
@@ -674,6 +684,102 @@ test('subagent hooks cannot restore the main letter or initiate a shift', async 
   expect((await rawHook('PreToolUse', { agent_id: 'child', tool_name: 'mcp__shift__shift' })).hookSpecificOutput.permissionDecision).toBe(
     'deny',
   )
+})
+
+test('a worker launch survives hook restart and direct calls leave the neighbouring main receipt intact', async () => {
+  const { rawHook, home, root } = await fixture(true)
+  expect((await rawHook('SessionStart')).hookSpecificOutput?.additionalContext).toContain('Unrelated decision')
+  const saved = join(home, 'plugins/data/shift-sessions', `session-${createHash('sha256').update('scope').digest('hex')}.json.sqlite`)
+  const original = await readFile(saved)
+  const dir = join(home, 'plugins/data/shift-sessions')
+  const worker = join(dir, `session-${createHash('sha256').update('worker').digest('hex')}.json`)
+  expect(
+    await runHook({ cwd: root, session_id: 'worker', hook_event_name: 'SessionStart' }, dir, worker, {
+      env: name => (name === 'HC_TERMINAL_ID' ? 't3' : name === 'HC_PARENT' ? 't1' : undefined),
+      run: async () => {
+        throw new Error('The snapshot should be enough.')
+      },
+    }),
+  ).toEqual({})
+  expect(checkpointRole(await sessionState(worker))).toBe('worker')
+  expect(await rawHook('PreToolUse', { session_id: 'worker', tool_name: 'mcp__shift__shift_start' })).toMatchObject({
+    hookSpecificOutput: { permissionDecision: 'deny' },
+  })
+  expect(await rawHook('UserPromptSubmit', { session_id: 'worker', prompt: 'Read this.' })).toEqual({})
+  expect(await rawHook('SessionStart', { session_id: 'worker', source: 'resume' })).toEqual({})
+  expect(await rawHook('SessionStart', { session_id: 'worker', source: 'compact' })).toEqual({})
+  expect(await rawHook('UserPromptSubmit', { session_id: 'worker', prompt: '$shift:tasks' })).toMatchObject({ continue: false })
+  expect(await rawHook('PreToolUse', { session_id: 'worker', tool_name: 'mcp__other__tool' })).toEqual({})
+  expect(await rawHook('PreToolUse', { agent_id: 'child', tool_name: 'mcp__shift__shift_record' })).toMatchObject({
+    hookSpecificOutput: { permissionDecision: 'deny' },
+  })
+  expect(await readFile(saved)).toEqual(original)
+
+  const call = (name: string, args: object = {}, threadId = 'scope', sessionId?: string) => ({
+    id: 1,
+    method: 'tools/call',
+    params: { name, arguments: args, _meta: { threadId, sessionId } },
+  })
+  async function mcp(packet: object) {
+    const child = Bun.spawn(['bun', join(archive.plugin, 'runtime.js'), 'mcp'], {
+      env: { ...outsideTerminalEnv(), CODEX_HOME: home },
+      stdin: new Blob([`${JSON.stringify(packet)}\n`]),
+      stdout: 'pipe',
+      stderr: 'pipe',
+    })
+    const [output, errors, code] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited])
+    if (code) throw new Error(errors)
+    return JSON.parse(output).result
+  }
+  const listing = await mcp({ id: 1, method: 'tools/list' })
+  expect(listing.tools.map((tool: { name: string }) => tool.name)).toContain('shift_start')
+  expect(await mcp(call('shift_setup', { section: 'tasks' }, 'worker'))).toMatchObject({ isError: true })
+  expect((await mcp(call('doc_outline', { path: 'docs/example.md' }, 'worker'))).content[0].text).toContain('A fixture')
+  expect(await mcp(call('shift_record', { action: 'import' }, 'child', 'scope'))).toMatchObject({ isError: true })
+
+  await mkdir(join(home, 'app-server-control'))
+  let daemonReply: 'absent' | 'unloaded' | 'denied' = 'absent'
+  const server = Bun.serve({
+    unix: join(home, 'app-server-control/app-server-control.sock'),
+    fetch(request, server) {
+      if (server.upgrade(request)) return
+      return new Response(null, { status: 400 })
+    },
+    websocket: {
+      message(ws, input) {
+        const request = JSON.parse(String(input))
+        if (request.id === undefined) return
+        if (request.method !== 'thread/read') return void ws.send(JSON.stringify({ id: request.id, result: {} }))
+        const threadId = request.params.threadId
+        const identity = { id: threadId, sessionId: 'scope', cwd: root }
+        const response =
+          threadId === 'child'
+            ? { result: { thread: { ...identity, parentThreadId: 'scope' } } }
+            : daemonReply === 'unloaded'
+              ? { result: { thread: { ...identity, status: { type: 'notLoaded' } } } }
+              : { error: { code: -32600, message: daemonReply === 'denied' ? 'Access denied.' : `thread not loaded: ${threadId}` } }
+        ws.send(JSON.stringify({ id: request.id, ...response }))
+      },
+    },
+  })
+  try {
+    expect((await mcp(call('shift_status'))).isError).toBeUndefined()
+    expect(await mcp(call('shift_record', { action: 'import' }, 'child', 'scope'))).toMatchObject({ isError: true })
+    expect((await mcp(call('doc_outline', { path: 'docs/example.md' }, 'child', 'scope'))).content[0].text).toContain('A fixture')
+    daemonReply = 'unloaded'
+    expect((await mcp(call('shift_status'))).isError).toBeUndefined()
+    const unbound = await mcp(call('shift_record', { action: 'import' }, 'unbound'))
+    expect(unbound.isError).toBe(true)
+    expect(unbound.content[0].text).toContain('Only the main')
+    daemonReply = 'denied'
+    const denied = await mcp(call('shift_record', { action: 'import' }))
+    expect(denied.isError).toBe(true)
+    expect(denied.content[0].text).toContain('Access denied')
+  } finally {
+    server.stop(true)
+  }
+  expect(await readFile(saved)).toEqual(original)
+  expect((await readdir(join(root, '.shift'))).includes('bin')).toBe(false)
 })
 
 test('a former public map seeds internal rules once and receives no further writes', async () => {
@@ -810,11 +916,29 @@ test.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
 )
 
 test('a broken Shift checkpoint leaves another plugin in control of its tool', async () => {
-  const { home, rawHook } = await fixture()
-  await mkdir(join(home, 'plugins', 'data'), { recursive: true })
-  await writeFile(join(home, 'plugins', 'data', 'shift-sessions'), 'not a directory')
+  const { home, rawHook } = await fixture(true)
+  const dir = join(home, 'plugins/data/shift-sessions')
+  const file = join(dir, `session-${createHash('sha256').update('scope').digest('hex')}.json.sqlite`)
+  await mkdir(dir, { recursive: true })
+  await writeFile(file, 'not a database')
   for (const event of ['PreToolUse', 'PostToolUse']) {
     const result = await rawHook(event, { tool_name: 'mcp__other__shift' })
     expect(result).toEqual({ systemMessage: expect.stringContaining('Shift could not check its records') })
   }
+})
+
+test('an unverified terminal never opens main and can recover at the next startup', async () => {
+  const root = await scratch('unverified-terminal')
+  const home = await scratch('unverified-profile')
+  const dir = join(home, 'plugins/data/shift-sessions')
+  const file = join(dir, 'unverified.json')
+  const start = (reply: string) =>
+    runHook({ cwd: root, session_id: 'scope', hook_event_name: 'SessionStart' }, dir, file, {
+      env: name => (name === 'HC_TERMINAL_ID' ? 't3' : undefined),
+      run: async () => reply,
+    })
+  expect(await start('{"address":"t3"}')).toEqual({})
+  expect(checkpointRole(await sessionState(file))).toBe('unverified')
+  expect(await start('{"address":"t3","parent":null}')).toEqual({})
+  expect(checkpointRole(await sessionState(file))).toBe('main')
 })

@@ -410,6 +410,7 @@ test('branch checkpoints keep a stable map for two observers, a resumed observer
   const root = await project({ [path]: body })
   const writer = load(root)
   const reader = load(root)
+  await writer.on('session_start')
   await writer.call('shift_start')
   const run = async (session: ReturnType<typeof load>) => {
     const event = { systemPromptOptions: { sections: {} as Record<string, string>, contextFiles: [] }, messageType: 'user' }
@@ -417,7 +418,6 @@ test('branch checkpoints keep a stable map for two observers, a resumed observer
     expect(JSON.stringify(event.systemPromptOptions.contextFiles)).not.toContain('API guide')
     return { block: event.systemPromptOptions.sections.shift_map, message: JSON.stringify(message ?? '') }
   }
-  await writer.on('session_start')
   await reader.on('session_start')
   const first = await run(reader)
   expect(first.block).toContain('Slots · Stable')
@@ -465,7 +465,9 @@ test('every open chat follows the project: a start in one activates the others, 
   await second.on('session_start')
   expect(second.active()).toEqual(['read', 'bash', 'shift_start'])
   // A chat that never saw the project started still brings itself up to date when it asks.
-  expect(await load(root).call('shift_start')).toContain('Shift is started')
+  const first = load(root)
+  await first.on('session_start')
+  expect(await first.call('shift_start')).toContain('Shift is started')
   expect(await second.call('shift_start')).toContain('already running')
   expect(second.active()).toContain('shift')
   const run = { systemPromptOptions: { sections: {} as Record<string, string>, contextFiles: [] }, messageType: 'user' }
@@ -492,7 +494,9 @@ test('every open chat follows the project: a start in one activates the others, 
 
 test('a task command from an earlier project is not offered once the project has changed under the chat', async () => {
   const root = await project({})
-  await load(root).call('shift_start')
+  const first = load(root)
+  await first.on('session_start')
+  await first.call('shift_start')
   await writeFile(join(root, '.shift/settings.toml'), '[tasks]\nprepare = "on_start"\n')
   const chat = load(root)
   await chat.on('session_start')
@@ -517,13 +521,76 @@ test('a task command from an earlier project is not offered once the project has
   expect(run.systemPromptOptions.sections.shift).not.toContain('.shift/bin/shift-task')
 })
 
-test('a pi worker under the main project process registers no shift tool', () => {
+test('a pi worker under the main project process registers no Shift tool', () => {
   const saved = process.env.SHIFT_PI_MAIN
   try {
     process.env.SHIFT_PI_MAIN = `parent:${process.cwd()}`
     expect(load(process.cwd()).tools.has('shift')).toBe(false)
+    expect(load(dirname(process.cwd())).tools.size).toBe(0)
   } finally {
     if (saved === undefined) delete process.env.SHIFT_PI_MAIN
     else process.env.SHIFT_PI_MAIN = saved
+  }
+})
+
+test('a terminal worker starts scoped, survives reopening, and leaves the main branch alone', async () => {
+  const root = await project({ 'docs/a.md': '---\ndescription: Worker reference\n---\n# A\n' })
+  const parent = process.env.SHIFT_PI_MAIN
+  const terminal = { HC_TERMINAL_ID: process.env.HC_TERMINAL_ID, HC_PARENT: process.env.HC_PARENT }
+  let worker: ReturnType<typeof load> | undefined
+  try {
+    Object.assign(process.env, { HC_TERMINAL_ID: 't3', HC_PARENT: 't1' })
+    worker = load(root, 0, () => [])
+    await worker.on('session_start')
+    expect(worker.active()).toEqual(['read', 'bash'])
+    await expect(worker.call('shift_start')).rejects.toThrow('Only the main')
+    expect(await worker.on('input', { source: 'interactive', text: 'Ordinary task.' })).toBeUndefined()
+    expect(existsSync(join(root, '.shift'))).toBe(false)
+    delete process.env.HC_TERMINAL_ID
+    delete process.env.HC_PARENT
+    const main = load(root)
+    await main.on('session_start')
+    expect(await main.call('shift_start')).toContain('Shift is started')
+    const run = { systemPromptOptions: { sections: {}, contextFiles: [] }, messageType: 'user' }
+    const files = (await readdir(join(root, '.shift'))).sort()
+    expect(await worker.on('before_agent_start', run)).toBeUndefined()
+    expect(run.systemPromptOptions).toEqual({ sections: {}, contextFiles: [] })
+    expect(worker.active()).toEqual(['read', 'bash', 'shift_read', 'doc_outline', 'docs_mentioning'])
+    expect(await worker.call('shift_read', { path: 'docs/a.md' })).toContain('# A')
+    await expect(worker.call('shift_status')).rejects.toThrow('Only the main')
+    await worker.command('shift-tasks')
+    await worker.command('unshift')
+    expect(worker.sent).toEqual([])
+    expect(worker.saved).toEqual([{ type: 'custom', customType: 'shift:role', data: 'worker' }])
+    expect((await readdir(join(root, '.shift'))).sort()).toEqual(files)
+    expect(await main.call('shift_status')).toContain('Used:')
+    const entries = [...branch(400), ...worker.saved]
+    const reopened = load(root, 0, () => entries)
+    await reopened.on('session_start')
+    await expect(reopened.call('shift_status')).rejects.toThrow('Only the main')
+    expect(await reopened.call('doc_outline', { path: 'docs/a.md' })).toContain('Worker reference')
+    await writeFile(join(root, '.shift/settings.toml'), 'enabled = false\n')
+    await worker.on('before_agent_start', run)
+    expect(worker.active()).toEqual(['read', 'bash'])
+    await expect(worker.call('shift_read', { path: 'docs/a.md' })).rejects.toThrow('enabled = false')
+  } finally {
+    await worker?.on('session_shutdown')
+    for (const [name, value] of Object.entries(terminal)) {
+      if (value === undefined) delete process.env[name]
+      else process.env[name] = value
+    }
+    if (parent === undefined) delete process.env.SHIFT_PI_MAIN
+    else process.env.SHIFT_PI_MAIN = parent
+  }
+})
+
+test('Shift commands are available before the first prompt of a main chat', async () => {
+  const root = await project({ '.shift/board.md': '## Goal\n- Work.' })
+  for (const command of ['shift-tasks', 'shift', 'unshift']) {
+    const host = load(root, 0, () => [])
+    await host.on('session_start')
+    expect(await host.call('shift_status')).toContain('Used:')
+    await host.command(command)
+    expect(host.saved).not.toContainEqual({ type: 'custom', customType: 'shift:role', data: 'worker' })
   }
 })

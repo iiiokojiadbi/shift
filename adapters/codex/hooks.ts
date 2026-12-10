@@ -12,6 +12,8 @@ import {
   FRESH_LOOKS,
   isSaved,
   type Looks,
+  MAIN_SHIFT_TOOLS,
+  mayUseShiftTool,
   OWNER_NOT_STARTED,
   type Project,
   promptRecords,
@@ -22,12 +24,16 @@ import {
   resumeShift,
   SHIFT_COMMAND,
   SHIFT_NOW,
+  type ShiftRole,
   SIZES_TOOL,
   START_TOOL,
+  type StartupRolePort,
+  savedShiftRole,
   sessionFiles,
   sizeReport,
   staleLayout,
   startSession,
+  startupRole,
   TASKS_COMMAND,
   TOOLS,
   tasksView,
@@ -45,6 +51,8 @@ const fingerprint = (text: string) => createHash('sha256').update(text).digest('
 
 type HookState = {
   root: string
+  mainThread?: true
+  role?: ShiftRole
   looks: Looks
   mapOffset?: number
   editOffset?: number
@@ -260,13 +268,16 @@ const pickerCommands = new Map([
   ['$shift:tasks', TASKS_COMMAND],
 ])
 
-// The root of a session in a project that has not started Shift, kept in the profile's own store for the MCP server:
-// written at the session's start and when the root changes, never on every prompt. Nothing is observed, told or
-// written in the project itself.
-async function bindRoot(input: Fields, dir: string, file: string, root: string): Promise<Record<string, never>> {
-  if (typeof input.session_id !== 'string' || !input.session_id) return {}
-  const known = await sessionState(file).catch(() => undefined)
-  if (known?.root === root) return {}
+export function checkpointRole(state: HookState | undefined): ShiftRole {
+  return savedShiftRole(state?.role) ?? (state?.mainThread || state?.turn ? 'main' : 'unverified')
+}
+
+// The hook and stdio MCP share the thread's root and role. A worker receipt survives later launches.
+export async function bindRole(dir: string, file: string, root: string, proposal: ShiftRole): Promise<ShiftRole> {
+  const known = await sessionState(file)
+  const previous = checkpointRole(known)
+  if (known?.root === root && (previous === 'worker' || known.role === proposal)) return previous
+
   await mkdir(dir, { recursive: true, mode: 0o700 })
   const db = new Database(`${file}.sqlite`)
   try {
@@ -274,44 +285,56 @@ async function bindRoot(input: Fields, dir: string, file: string, root: string):
     db.exec('BEGIN IMMEDIATE')
     db.exec('CREATE TABLE IF NOT EXISTS checkpoint (id INTEGER PRIMARY KEY, state TEXT NOT NULL)')
     const state = checkpoint(db) ?? (await legacyState(file))
-    if (!state || state.root !== root)
-      db.query('INSERT OR REPLACE INTO checkpoint VALUES (1, ?)').run(
-        JSON.stringify({ root, looks: { ...FRESH_LOOKS }, usage: freshSample() }),
-      )
+    const saved = checkpointRole(state)
+    const role = saved === 'worker' ? saved : proposal
+    const binding = state?.root === root ? state : { root, looks: { ...FRESH_LOOKS }, usage: freshSample() }
+    binding.role = role
+    db.query('INSERT OR REPLACE INTO checkpoint VALUES (1, ?)').run(JSON.stringify(binding))
     db.exec('COMMIT')
+    return role
   } finally {
     db.close()
   }
-
-  return {}
 }
 
-// Hook processes for one thread can overlap. A SQLite writer transaction covers the observation,
-// the decision to deliver and its checkpoint. The OS releases the lock if the hook is killed.
-export async function runHook(input: Fields, dir: string, file: string) {
-  if (typeof input.agent_id === 'string' && input.agent_id) {
-    const main =
-      input.hook_event_name === 'PreToolUse' && (input.tool_name === 'mcp__shift__shift' || input.tool_name === `mcp__shift__${START_TOOL}`)
-    if (main)
+// A startup hook binds the role before opening the project's main lifecycle. Other hooks use that receipt.
+export async function runHook(input: Fields, dir: string, file: string, port?: StartupRolePort) {
+  const child = typeof input.agent_id === 'string' && input.agent_id !== ''
+  const event = input.hook_event_name
+  const root = String(input.cwd)
+  const known = child ? undefined : await sessionState(file)
+  const opening = event === 'SessionStart' || (event === 'UserPromptSubmit' && !known)
+  let role: ShiftRole = child ? 'worker' : checkpointRole(known)
+  if (!child && opening) role = await bindRole(dir, file, root, await startupRole(false, known?.role, port))
+  const prompt = typeof input.prompt === 'string' ? input.prompt.trim() : ''
+  const token = prompt.split(/\s/, 1)[0] ?? ''
+  const command = pickerCommands.get(token) ?? /^\/\/?([^/\s]+)$/.exec(token)?.[1]
+  if (role !== 'main') {
+    const prefix = 'mcp__shift__'
+    const tool = String(input.tool_name ?? '')
+    if (input.hook_event_name === 'PreToolUse' && tool.startsWith(prefix) && !mayUseShiftTool(tool.slice(prefix.length), role))
       return {
         hookSpecificOutput: {
           hookEventName: 'PreToolUse',
           permissionDecision: 'deny',
           permissionDecisionReason:
-            input.tool_name === 'mcp__shift__shift' ? 'Only the main session can make a shift.' : 'Only the main session can start Shift.',
+            tool === `${prefix}shift`
+              ? 'Only the main session can make a shift.'
+              : tool === `${prefix}${START_TOOL}`
+                ? 'Only the main session can start Shift.'
+                : MAIN_SHIFT_TOOLS,
         },
       }
+    if (!child && ([SHIFT_COMMAND, RESUME_COMMAND, SIZES_TOOL, TASKS_COMMAND].some(name => name === command) || queuedShift(prompt)))
+      return { continue: false, stopReason: MAIN_SHIFT_TOOLS }
     return {}
   }
   const project = await projectAt(
     String(input.cwd),
     typeof input.session_id === 'string' ? input.session_id : undefined,
     undefined,
-    input.hook_event_name === 'SessionStart' ? 'start' : undefined,
+    opening ? 'start' : undefined,
   )
-  const prompt = input.hook_event_name === 'UserPromptSubmit' && typeof input.prompt === 'string' ? input.prompt.trim() : ''
-  const token = prompt.split(/\s/, 1)[0] ?? ''
-  const command = pickerCommands.get(token) ?? /^\/\/?([^/\s]+)$/.exec(token)?.[1]
   // A project that has not started Shift: no context, no observation, no write in it — only the root kept outside.
   if (!project.started) {
     if ([SHIFT_COMMAND, RESUME_COMMAND, SIZES_TOOL, TASKS_COMMAND].some(name => name === command))
@@ -319,7 +342,7 @@ export async function runHook(input: Fields, dir: string, file: string) {
     // A continuation queued by a shift in another project is not the owner's word here: it never reaches the model.
     if (queuedShift(prompt)) return { continue: false, stopReason: 'The queued shift belongs to a different project or an earlier shift.' }
 
-    return bindRoot(input, dir, file, project.root)
+    return {}
   }
   if (!project.settings.enabled && [SHIFT_COMMAND, RESUME_COMMAND, SIZES_TOOL, TASKS_COMMAND].some(name => name === command))
     return { continue: false, stopReason: 'Shift is disabled in this project.' }
@@ -345,6 +368,7 @@ export async function runHook(input: Fields, dir: string, file: string) {
     let state = checkpoint(db) ?? (await legacyState(file))
     if (!state || state.root !== project.root || !project.settings.enabled)
       state = { root: project.root, looks: { ...FRESH_LOOKS }, usage: freshSample() }
+    state.role = 'main'
     const row = project.settings.enabled ? readHandover(db, project.root) : null
     if (
       row?.phase === 'prepared' &&

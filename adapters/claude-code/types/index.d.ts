@@ -93,6 +93,7 @@ declare module 'claude-code' {
       limit: { window: number; limit: number | null } | null
       // false when the project's settings turn the mod off.
       enabled: boolean
+      launchRole: 'main' | 'worker' | 'unverified' | null
       // false in a project that has not started Shift: only the tool that starts it is shown.
       started: boolean
       // The doctrine for the system prompt with the tools this project shows, set at the session's start.

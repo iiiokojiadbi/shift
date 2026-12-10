@@ -1,3 +1,5 @@
+The implementation changes frequently, and the project has no fixed development roadmap.
+
 # Shift
 
 [![npm](https://img.shields.io/npm/v/@iiiokojiadbi/shift)](https://www.npmjs.com/package/@iiiokojiadbi/shift)
@@ -57,6 +59,25 @@ Open a session in the project and give the agent work. Shift stays out of a proj
 | Show Shift's estimated context size | `$shift:sizes` | Ask the agent to call `shift_sizes` |
 
 In the Codex message box, type `$shift` and select an action. The aliases `//shift`, `//unshift`, `//shift-tasks` and `//shift_sizes` also work. You can append a request to a shift or restore action. A letter from a shift that is waiting for you comes with your next message.
+
+### Optional Herdr integration
+
+Herdr is optional. A chat started outside Herdr or in a top-level Herdr terminal is a main session and can make shifts. A chat launched in a child terminal is a worker from startup. Send the task as usual. Shift also recognizes the host’s built-in subagents. [Herdr Core](https://github.com/herdrdev/herdr-core)
+
+Install Shift in each host you use and make `hc` available on PATH. From the main Herdr terminal, launch a worker with its usual role template. If you write your own template or launch the program directly, use the following commands.
+
+| Host | Worker command inside a template |
+|---|---|
+| Codex | `codex --no-daemon` |
+| opencode | `opencode --standalone` |
+| Claude Code | `claude` |
+| pi | `pi` |
+
+For example, run `hc run --bg --name reviewer codex --no-daemon` from your main Herdr terminal to start a Codex worker. Keep the usual shared server for your main chat. The Codex and opencode flags give a new worker its own host process so Shift can identify its terminal. If you omit the flag and connect a fresh chat to a shared server, Shift has no client terminal to check and the chat defaults to main.
+
+To check the relationship, run `hc get <terminal-id> --json` and inspect `parent`. A terminal ID in that field identifies the parent. A top-level terminal has `parent: null`. If the terminal lookup fails, Shift withholds its tools for that launch. Check that the host can run `hc get` for the terminal, then reopen the chat.
+
+In a project with Shift enabled, workers can read via `shift_read`, `doc_outline` and `docs_mentioning` where configured. They keep their role through compaction and resume. The main chat receives Shift's records and letters and can change them or make a shift. A host that forks the parent's history can copy previously delivered text into a child. A shared tool picker can list main-only tools. Shift checks access when each tool runs.
 
 ## What carries forward
 

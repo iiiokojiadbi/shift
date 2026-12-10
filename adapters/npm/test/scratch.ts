@@ -6,6 +6,13 @@ import { join } from 'node:path'
 // `afterAll(cleanup)`, and what a broken run leaves stays in that one folder.
 const made: string[] = []
 
+export function outsideTerminalEnv() {
+  const env = { ...process.env }
+  delete env.HC_TERMINAL_ID
+  delete env.HC_PARENT
+  return env
+}
+
 export async function scratch(prefix: string): Promise<string> {
   const base = join(tmpdir(), 'shift', 'tests')
   await mkdir(base, { recursive: true })

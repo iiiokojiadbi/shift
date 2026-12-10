@@ -108,7 +108,7 @@ try {
   const shim = join(packageDir, 'native.cjs')
   const npmrc = join(work, 'user.npmrc')
   const globalconfig = join(work, 'global.npmrc')
-  const env = {
+  const env: NodeJS.ProcessEnv = {
     ...process.env,
     TMPDIR: temp,
     SHIFT_RUNTIME_CACHE: join(work, 'runtime-cache'),
@@ -118,6 +118,8 @@ try {
     npm_config_fetch_retries: '0',
     npm_config_update_notifier: 'false',
   }
+  delete env.HC_TERMINAL_ID
+  delete env.HC_PARENT
   let variantRequests = 0
   let downloads = 0
   let corrupted = true

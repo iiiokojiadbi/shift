@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { BOARD, LETTER } from '../../../core/test/data'
 import { historyRuntime } from '../../npm/test/native-history'
-import { cleanup, scratch } from '../../npm/test/scratch'
+import { cleanup, outsideTerminalEnv, scratch } from '../../npm/test/scratch'
 import { deferred, fields, type Packet, Requests, textInput } from '../protocol'
 
 let launcher: string
@@ -89,7 +89,7 @@ wire_api = "responses"
 trust_level = "trusted"
 `,
       )
-      const env = { ...process.env, CODEX_HOME: home, NO_PROXY: '127.0.0.1', no_proxy: '127.0.0.1' }
+      const env = { ...outsideTerminalEnv(), CODEX_HOME: home, NO_PROXY: '127.0.0.1', no_proxy: '127.0.0.1' }
       if (scenario === 'continue') {
         const options = { cwd: project, env, stdio: 'pipe' as const }
         execFileSync('codex', ['plugin', 'marketplace', 'add', archive.marketplace], options)

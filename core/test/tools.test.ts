@@ -6,7 +6,7 @@ import type { Project } from '../src/project'
 import { loadProject } from '../src/project'
 import { archiveCall } from '../src/saved'
 import { DEFAULT_SETTINGS } from '../src/settings'
-import { sessionDoctrine, shownTools, startSession, TOOLS, type ToolCall } from '../src/tools'
+import { mayUseShiftTool, sessionDoctrine, shownTools, startSession, TOOLS, type ToolCall } from '../src/tools'
 import { OWNER, R, ROOT, TRAPS } from './fixtures'
 import { memoryProject, memoryStore, started } from './memory'
 
@@ -51,6 +51,29 @@ test('every row has its texts; the docs tools only where the mod keeps docs, non
     'shift_setup',
   ])
   expect(TOOLS.some(tool => tool.name.startsWith('task_'))).toBe(false)
+})
+
+test('only the main role can use privileged tools and native children cannot elevate', async () => {
+  const reads = ['shift_read', 'doc_outline', 'docs_mentioning']
+  const project = await memoryProject(started())
+  for (const role of ['worker', 'unverified'] as const) {
+    expect(shownTools(project.settings, true, role).map(tool => tool.name)).toEqual(role === 'worker' ? reads : [])
+    expect(shownTools(project.settings, false, role)).toEqual([])
+    expect(shownTools({ ...project.settings, enabled: false }, true, role)).toEqual([])
+    for (const each of TOOLS) {
+      const allowed = role === 'worker' && reads.includes(each.name)
+      expect(mayUseShiftTool(each.name, role)).toBe(allowed)
+      if (allowed) continue
+      const load = async () => {
+        throw new Error('A denied operation loaded the project.')
+      }
+      expect(await each.run({}, callOn(project, { role, project: load }))).toEqual({ deny: expect.stringContaining('Only the main') })
+      if (!reads.includes(each.name))
+        expect(await each.run({}, callOn(project, { role: 'main', subagent: true, project: load }))).toEqual({
+          deny: expect.stringContaining('Only the main'),
+        })
+    }
+  }
 })
 
 test('a run parses its arguments and refuses; only the main agent shifts, once a turn', async () => {

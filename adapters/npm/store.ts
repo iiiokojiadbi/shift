@@ -2,13 +2,39 @@ import { execFile } from 'node:child_process'
 import type { Stats } from 'node:fs'
 import { access, chmod, link, mkdir, readdir, readFile, readlink, realpath, rename, stat, unlink, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
-import { basename, dirname, resolve } from 'node:path'
+import { homedir } from 'node:os'
+import { basename, delimiter, dirname, resolve } from 'node:path'
 import { promisify } from 'node:util'
-import { beadsExecutable, loadProject, type Project, type Store } from './core/index'
+import {
+  beadsExecutable,
+  loadProject,
+  lookupPath,
+  type Project,
+  STARTUP_LOOKUP_TIMEOUT,
+  type StartupRolePort,
+  type Store,
+} from './core/index'
 
 declare const SHIFT_MARKETPLACE: boolean
 
 let writes = 0
+
+export function startupPort(root: string): StartupRolePort {
+  return {
+    env: name => process.env[name],
+    run: async ([command, ...args]) => {
+      const path = lookupPath(process.env.PATH ?? '', root, delimiter)
+      if (!command || !path) throw new Error('Startup lookup executable is unavailable.')
+      const result = await promisify(execFile)(command, args, {
+        cwd: homedir(),
+        env: { ...process.env, PATH: path },
+        timeout: STARTUP_LOOKUP_TIMEOUT,
+        maxBuffer: 64 * 1024,
+      })
+      return result.stdout
+    },
+  }
+}
 
 // The core's store over node's files and processes: pi runs an extension in its own node process, opencode a plugin
 // in its server under Bun.

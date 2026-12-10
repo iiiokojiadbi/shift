@@ -1,0 +1,71 @@
+import { afterAll, expect, test } from 'bun:test'
+import { mkdir, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { cleanup, scratch } from '../../npm/test/scratch'
+import { Bridge } from '../bridge'
+import { checkpointRole, sessionState } from '../hooks'
+import { embeddedCommand } from '../host'
+import { stateFile } from '../profile'
+import { fields, type Packet, textInput } from '../protocol'
+import { namespace as shiftNamespace } from '../session'
+
+afterAll(cleanup)
+
+test('app-server is recognized as a command, independent of the prompt or other option values', () => {
+  expect(embeddedCommand(['-c', 'x=true', 'app-server', 'daemon', 'start'])).toBe(false)
+  expect(embeddedCommand(['remote-control', '--no-daemon'])).toBe(false)
+  expect(embeddedCommand(['--no-daemon', '--', 'app-server'])).toBe(true)
+  expect(embeddedCommand(['--no-daemon', 'resume', 'app-server'])).toBe(true)
+  expect(embeddedCommand(['-C', 'app-server', 'Do this'])).toBe(true)
+  expect(embeddedCommand(['Explain app-server'])).toBe(true)
+})
+
+test('the source launcher binds a worker before sending a turn and carries its role into a fork', async () => {
+  const root = await scratch('bridge-role')
+  const home = await scratch('bridge-profile')
+  await mkdir(join(root, '.shift'))
+  await writeFile(join(root, '.shift/board.md'), '## Goal\nWork.')
+  const before = { CODEX_HOME: process.env.CODEX_HOME, HC_TERMINAL_ID: process.env.HC_TERMINAL_ID, HC_PARENT: process.env.HC_PARENT }
+  Object.assign(process.env, { CODEX_HOME: home, HC_TERMINAL_ID: 't3', HC_PARENT: 't1' })
+  const requests: Packet[] = []
+  const replies: Packet[] = []
+  const bridge = new Bridge(
+    packet => {
+      requests.push(packet)
+      if (packet.id !== undefined && packet.method) {
+        const result =
+          packet.method.startsWith('thread/') && packet.method !== 'thread/queue/add'
+            ? { thread: { id: packet.method === 'thread/fork' ? 'fork' : 'source', cwd: root } }
+            : {}
+        queueMicrotask(() => void bridge.server({ id: packet.id, result }))
+      }
+    },
+    packet => replies.push(packet),
+    root,
+    () => {},
+  )
+  try {
+    await bridge.client({ id: 1, method: 'thread/start', params: { cwd: root } })
+    expect(checkpointRole(await sessionState(stateFile('source').file))).toBe('worker')
+    const namespace = fields((requests[0]?.params?.dynamicTools as unknown[])?.[0])
+    expect((namespace.tools as unknown[]).map(tool => fields(tool).name).sort()).toEqual(['doc_outline', 'docs_mentioning', 'shift_read'])
+    const params = { threadId: 'source', input: [textInput('Original task.')] }
+    await bridge.client({ id: 2, method: 'thread/queue/add', params })
+    expect(requests.at(-1)?.params).toEqual(params)
+    await bridge.client({ id: 3, method: 'thread/fork', params: { threadId: 'source' } })
+    expect(checkpointRole(await sessionState(stateFile('fork').file))).toBe('worker')
+    await bridge.server({
+      id: 'direct',
+      method: 'item/tool/call',
+      params: { threadId: 'fork', namespace: shiftNamespace, tool: 'shift_status' },
+    })
+    expect(replies.find(reply => reply.id === 3)?.error).toBeUndefined()
+    expect(requests.at(-1)?.result).toMatchObject({ success: false })
+  } finally {
+    bridge.close()
+    for (const [name, value] of Object.entries(before)) {
+      if (value === undefined) delete process.env[name]
+      else process.env[name] = value
+    }
+  }
+})

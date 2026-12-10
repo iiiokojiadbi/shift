@@ -57,6 +57,10 @@ Each is one place for its concern; the interface is what a caller must know.
 | `input.ts` | tool arguments | `parseShiftInput`, `parseHistoryCount`, `parsePath` over one set of helpers |
 | `texts/` | every word the model or the owner reads | `doctrine.ts` (the system-prompt section, the guide, the setup's tree), `tools.ts`, `prompts.ts` (the message after a shift, the summarizer's instructions), `rows.ts` (the owner's rows). The [upgrade chapter](records.md#upgrading-an-existing-project) supplies the guide's migration section through `sync-core`. |
 
+Host adapters establish the role before delivering main context or dispatching tools. `startupRole` in `role.ts` combines native child identity, a saved worker role and evidence from launchers. The adapter supplies a `StartupRolePort` for the host's launch environment and time-limited process execution. A shared service omits this port because it cannot identify a connected client from its own environment.
+
+To integrate another orchestrator, add a source to `startupSources` in the core. Return `undefined` when that orchestrator is absent, `worker` or `main` for a verified launch, and `unverified` when present evidence cannot be resolved. Any verified worker takes precedence. An unresolved launch cannot acquire main privileges. For hosts that require literal declarations of environment variables or executable names, add the new source’s capabilities to the adapter as well. The same tool checks and per-chat persistence apply across launchers. `mayUseShiftTool` checks the caller before the tool table loads the project, including calls through a shared catalog.
+
 ## How a shift runs
 
 ```mermaid

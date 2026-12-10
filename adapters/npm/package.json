@@ -1,6 +1,6 @@
 {
   "name": "@iiiokojiadbi/shift",
-  "version": "0.43.0",
+  "version": "0.44.0",
   "description": "The agent decides by itself when to shift: it keeps a work board, writes a letter to itself, and continues from where it stopped.",
   "license": "MIT",
   "type": "module",
@@ -54,10 +54,10 @@
     }
   },
   "optionalDependencies": {
-    "@iiiokojiadbi/shift-runtime-linux-x64": "npm:@iiiokojiadbi/shift@0.43.0-linux-x64",
-    "@iiiokojiadbi/shift-runtime-linux-arm64": "npm:@iiiokojiadbi/shift@0.43.0-linux-arm64",
-    "@iiiokojiadbi/shift-runtime-darwin-x64": "npm:@iiiokojiadbi/shift@0.43.0-darwin-x64",
-    "@iiiokojiadbi/shift-runtime-darwin-arm64": "npm:@iiiokojiadbi/shift@0.43.0-darwin-arm64",
-    "@iiiokojiadbi/shift-runtime-win32-x64": "npm:@iiiokojiadbi/shift@0.43.0-win32-x64"
+    "@iiiokojiadbi/shift-runtime-linux-x64": "npm:@iiiokojiadbi/shift@0.44.0-linux-x64",
+    "@iiiokojiadbi/shift-runtime-linux-arm64": "npm:@iiiokojiadbi/shift@0.44.0-linux-arm64",
+    "@iiiokojiadbi/shift-runtime-darwin-x64": "npm:@iiiokojiadbi/shift@0.44.0-darwin-x64",
+    "@iiiokojiadbi/shift-runtime-darwin-arm64": "npm:@iiiokojiadbi/shift@0.44.0-darwin-arm64",
+    "@iiiokojiadbi/shift-runtime-win32-x64": "npm:@iiiokojiadbi/shift@0.44.0-win32-x64"
   }
 }

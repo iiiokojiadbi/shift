@@ -25,7 +25,12 @@ async function setup(
   root: string,
   storage: Map<string, unknown>,
   failCommandReloads = 0,
-  control: { gate?: () => Promise<void>; history?: Map<string, OwnerMessage[]> } = {},
+  control: {
+    serverArgv?: string[]
+    gate?: () => Promise<void>
+    history?: Map<string, OwnerMessage[]>
+    parentOf?: (id: string) => string | null
+  } = {},
 ) {
   const hooks = new Map<string, (event: unknown) => Promise<void>>()
   const hook = (name: string, fn: (event: unknown) => Promise<void>) => hooks.set(name, fn)
@@ -68,7 +73,9 @@ async function setup(
   }
   const transform = async () => {}
   const compacted: string[] = []
-  await plugin.setup({
+  const argv = process.argv
+  if (control.serverArgv) process.argv = control.serverArgv
+  const initializing = plugin.setup({
     location: { directory: root },
     storage: {
       get: (k: string) => storage.get(k),
@@ -77,7 +84,7 @@ async function setup(
     },
     session: {
       hook,
-      get: async () => ({}),
+      get: async ({ sessionID }: { sessionID: string }) => ({ parentID: control.parentOf?.(sessionID) ?? null }),
       synthetic: async () => {},
       context: async ({ sessionID }: { sessionID: string }) => control.history?.get(sessionID) ?? [],
       compact: async ({ sessionID }: { sessionID: string }) => {
@@ -107,6 +114,8 @@ async function setup(
       },
     },
   } as never)
+  process.argv = argv
+  await initializing
   const send = async (name: string, event: object) => {
     const fn = hooks.get(name)
     if (!fn) throw Error(name)
@@ -124,6 +133,40 @@ async function setup(
   }
   return { tools, commands, send, context, prompt, notify, enqueue, compacted, close: () => writer.close() }
 }
+
+test('a native child loses owner tools at the first prompt and cannot claim the parent letter or start Shift', async () => {
+  const root = await scratch('opencode-worker')
+  const storage = new Map<string, unknown>([['wait:main', { dir: '', context: '', files: [], held: [{ text: 'Main-only letter.' }] }]])
+  const host = await setup(root, storage, 0, { parentOf: id => (id === 'child' ? 'main' : null) })
+  try {
+    const start = host.tools.get('shift_start')
+    if (!start) throw new Error('Missing shift_start')
+    await expect(start.execute({}, { sessionID: 'child' })).rejects.toThrow('Only the main')
+    expect(await readdir(root)).not.toContain('.shift')
+    await start.execute({}, { sessionID: 'main' })
+    expect(await host.prompt('child')).toBe('go')
+    expect(host.tools.has('shift_read')).toBe(true)
+    expect(storage.has('context:child')).toBe(false)
+    await host.context('main')
+    const ownerState = structuredClone(storage)
+    const tools = Object.fromEntries([...host.tools.keys(), 'external'].map(name => [name, {}]))
+    const system: unknown[] = []
+    await host.send('context', { sessionID: 'child', tools, system })
+    expect(system).toEqual([])
+    expect(Object.keys(tools).sort()).toEqual(['doc_outline', 'docs_mentioning', 'external', 'shift_read'])
+    expect(await host.prompt('child')).toBe('go')
+    for (const name of ['shift_record', 'shift', 'shift_setup']) {
+      const tool = host.tools.get(name)
+      if (!tool) throw new Error(`Missing ${name}`)
+      await expect(tool.execute({}, { sessionID: 'child' })).rejects.toThrow('Only the main')
+    }
+    await host.commands.get('shift')?.execute({ sessionID: 'child', prompt: { text: '' } })
+    expect(storage).toEqual(ownerState)
+    expect(await host.prompt('main')).toContain('Main-only letter.')
+  } finally {
+    await host.close()
+  }
+})
 
 test('session hooks keep per-chat map changes across plugin reload and refresh the block on compaction', async () => {
   const root = await scratch('opencode')
@@ -383,7 +426,7 @@ test('a publication that failed is retried whole: both registries are reloaded a
 
 test('a chat that follows a publication another chat has under way waits for it', async () => {
   const root = await scratch('opencode-inflight')
-  const control: { gate?: () => Promise<void> } = {}
+  const control: { fresh?: boolean; gate?: () => Promise<void> } = {}
   const server = await setup(root, new Map(), 0, control)
   try {
     await server.tools.get('shift_start')?.execute({}, { sessionID: 'reader' })
@@ -435,5 +478,57 @@ test('each main chat upgrades settings and refreshes the shared catalog in a run
     expect(server.tools.has('doc_outline')).toBe(false)
   } finally {
     await server.close()
+  }
+})
+
+test('a dedicated worker server scopes its first chat and a shared server ignores inherited terminal evidence', async () => {
+  const root = await scratch('opencode-terminal')
+  const storage = new Map<string, unknown>()
+  const terminal = { HC_TERMINAL_ID: process.env.HC_TERMINAL_ID, HC_PARENT: process.env.HC_PARENT }
+  Object.assign(process.env, { HC_TERMINAL_ID: 't3', HC_PARENT: 't1' })
+  const standalone = ['bun', 'opencode', 'serve', '--stdio', '--port', '0']
+  const service = ['bun', 'opencode', 'serve', '--service']
+  const worker = await setup(root, storage, 0, { serverArgv: standalone })
+  const main = await setup(root, storage, 0, { serverArgv: service })
+  try {
+    expect(worker.tools.has('shift_start')).toBe(false)
+    expect(await worker.prompt('worker', 'Read this.')).toBe('Read this.')
+    expect(storage.get('role:worker')).toBe('worker')
+    expect(await readdir(root)).not.toContain('.shift')
+    const start = main.tools.get('shift_start')
+    if (!start) throw new Error('Missing shift_start on the shared server')
+    await expect(start.execute({}, { sessionID: 'worker' })).rejects.toThrow('Only the main')
+    await start.execute({}, { sessionID: 'main' })
+    await mkdir(join(root, 'docs'))
+    await writeFile(join(root, 'docs', 'a.md'), '---\ndescription: Reference\n---\n# A\n')
+    await writeFile(join(root, '.shift', 'settings.toml'), '[docs]\ndirs = ["docs"]\n')
+    expect(await worker.prompt('worker', 'Read it again.')).toBe('Read it again.')
+    const restarted = await setup(root, storage, 0, { serverArgv: service })
+    try {
+      const tools = Object.fromEntries([...restarted.tools.keys(), 'external'].map(name => [name, {}]))
+      const system: unknown[] = []
+      await restarted.send('context', { sessionID: 'worker', tools, system })
+      expect(system).toEqual([])
+      expect(Object.keys(tools).sort()).toEqual(['doc_outline', 'docs_mentioning', 'external', 'shift_read'])
+      await expect(restarted.tools.get('shift_record')?.execute({ action: 'list' }, { sessionID: 'worker' })).rejects.toThrow(
+        'Only the main',
+      )
+      expect((await restarted.tools.get('doc_outline')?.execute({ path: 'docs/a.md' }, { sessionID: 'worker' }))?.content).toContain(
+        'Reference',
+      )
+      expect(await restarted.context('main')).toContain('<shift')
+      const tasks = restarted.commands.get('shift-tasks')
+      if (!tasks) throw new Error('Missing shift-tasks before the first prompt')
+      await tasks.execute({ sessionID: 'fresh', prompt: { text: '' } })
+    } finally {
+      await restarted.close()
+    }
+  } finally {
+    await worker.close()
+    await main.close()
+    for (const [name, value] of Object.entries(terminal)) {
+      if (value === undefined) delete process.env[name]
+      else process.env[name] = value
+    }
   }
 })

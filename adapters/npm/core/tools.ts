@@ -22,6 +22,8 @@ import {
 } from './layout'
 import { holdShift, type Loop } from './loop'
 import { type Project, startProject } from './project'
+import type { ShiftRole } from './role'
+import { MAIN_SHIFT_TOOLS } from './role'
 import { historyAction, isSaved } from './saved'
 import type { Settings } from './settings'
 import { setupReport } from './setup'
@@ -30,6 +32,12 @@ import { doctrine, doctrineBody, GUIDE, GUIDE_FLOW, GUIDE_RECORDS } from './text
 import { ALREADY_STARTED, DISABLED, EXCLUDED, NO_BOARD, NOT_STARTED, renderSessionFiles, SHIFT_TOO_EARLY, STARTED } from './texts/prompts'
 import { GUIDE_SECTIONS, TOOL_TEXTS, type ToolText } from './texts/tools'
 import { UPGRADE_GUIDE } from './texts/upgrade-guide'
+
+const WORKER_TOOLS: ReadonlySet<string> = new Set([READ_TOOL, OUTLINE_TOOL, MENTIONS_TOOL])
+
+export function mayUseShiftTool(name: string, role: ShiftRole): boolean {
+  return role === 'main' || (role === 'worker' && WORKER_TOOLS.has(name))
+}
 
 // The mod's tools as one table: an adapter registers every row the project shows and hands each call to its `run`.
 // A new tool is a name in layout, its texts and a row here; no adapter changes.
@@ -40,8 +48,9 @@ export type ToolCall = {
   project: () => Promise<Project>
   sessionId: () => Promise<string>
   now: () => Promise<number>
-  // A subagent's call: only the main agent shifts.
+  // Host child identity takes precedence over the role of the chat.
   subagent: boolean
+  role?: ShiftRole
   // The shift loop: a shift accepted is held in it until the turn ends, and only one a turn.
   loop: Loop
   // The session's block as this session holds it; null when the harness reads it anew before every run.
@@ -75,7 +84,6 @@ const ROWS: readonly Row[] = [
     name: START_TOOL,
     writes: true,
     run: async (_raw, call) => {
-      if (call.subagent) return { deny: 'Only the main agent starts Shift, not a subagent.' }
       // Every step reads the project again: what the owner or another chat did in between decides. An adapter that
       // still holds it as not started brings itself up to date on any success.
       const started = await startProject(await call.project())
@@ -99,7 +107,6 @@ const ROWS: readonly Row[] = [
     name: TOOL,
     writes: true,
     run: async (raw, call) => {
-      if (call.subagent) return { deny: 'Only the main agent shifts, not a subagent.' }
       if ((await call.loop.read()).pending !== null) return { deny: 'The shift is already accepted: end the turn as its result said.' }
       const input = parseShiftInput(raw)
       if (typeof input === 'string') return { deny: input }
@@ -212,28 +219,32 @@ export const TOOLS: readonly Tool[] = ROWS.map(row => {
   // Every other tool is refused where Shift does not run — a project that has not started it, or one the owner
   // turned off — whatever the harness registered earlier. The project is loaded once for the call and is the one the
   // tool itself works on.
-  const guarded =
-    row.name === START_TOOL
-      ? run
-      : async (raw: Record<string, unknown>, call: ToolCall): Promise<ToolDone> => {
-          const loading = call.project()
-          const project = await loading
-          if (!project.started) return { deny: NOT_STARTED }
-          if (!project.settings.enabled) return { deny: DISABLED }
+  const guarded = async (raw: Record<string, unknown>, call: ToolCall): Promise<ToolDone> => {
+    const role = call.subagent ? 'worker' : (call.role ?? 'main')
+    if (!mayUseShiftTool(row.name, role)) {
+      if (call.subagent && row.name === START_TOOL) return { deny: 'Only the main agent starts Shift, not a subagent.' }
+      if (call.subagent && row.name === TOOL) return { deny: 'Only the main agent shifts, not a subagent.' }
+      return { deny: MAIN_SHIFT_TOOLS }
+    }
+    if (row.name === START_TOOL) return run(raw, call)
+    const project = await call.project()
+    if (!project.started) return { deny: NOT_STARTED }
+    if (!project.settings.enabled) return { deny: DISABLED }
+    if (role !== 'main' && row.docs && project.settings.docs.dirs.length === 0) return { deny: 'No documentation is configured for Shift.' }
 
-          return run(raw, { ...call, project: () => loading })
-        }
+    return run(raw, { ...call, project: async () => project })
+  }
 
   return { ...text, writes: false, docs: false, ...row, run: guarded }
 })
 
 // The tools a project shows: the one that starts Shift where it has not started, none where the mod is off, no docs
 // tools where it keeps no docs.
-export function shownTools(settings: Settings, started = true): Tool[] {
-  if (!started) return TOOLS.filter(tool => tool.name === START_TOOL)
+export function shownTools(settings: Settings, started = true, role: ShiftRole = 'main'): Tool[] {
+  if (!started) return role === 'main' ? TOOLS.filter(tool => tool.name === START_TOOL) : []
   if (!settings.enabled) return []
 
-  return TOOLS.filter(tool => !tool.docs || settings.docs.dirs.length > 0)
+  return TOOLS.filter(tool => mayUseShiftTool(tool.name, role) && (!tool.docs || settings.docs.dirs.length > 0))
 }
 
 // What the agent is told when it starts Shift, or finds it running: the word, then the doctrine and the session's

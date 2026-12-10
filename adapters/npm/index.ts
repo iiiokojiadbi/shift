@@ -10,7 +10,20 @@ import type {
 } from '@earendil-works/pi-coding-agent'
 import { estimateTokens, findCutPoint, SettingsManager } from '@earendil-works/pi-coding-agent'
 import type { TSchema } from 'typebox'
-import type { Courier, Gauge, GaugeKeeper, LetGoHarness, Looks, Loop, LoopState, Note, Project, SessionFile, WaitNote } from './core/index'
+import type {
+  Courier,
+  Gauge,
+  GaugeKeeper,
+  LetGoHarness,
+  Looks,
+  Loop,
+  LoopState,
+  Note,
+  Project,
+  SessionFile,
+  ShiftRole,
+  WaitNote,
+} from './core/index'
 import {
   addGrowth,
   afterTool,
@@ -32,8 +45,10 @@ import {
   initialMap,
   isSaved,
   letGoGauge,
+  MAIN_SHIFT_TOOLS,
   MOD,
   mapCheckpoint,
+  mayUseShiftTool,
   OWNER_NOT_STARTED,
   RESUME_COMMAND,
   RESUME_DESCRIPTION,
@@ -49,12 +64,13 @@ import {
   shiftNow,
   shownTools,
   startSession,
+  startupRole,
   TASKS_COMMAND,
   TASKS_DESCRIPTION,
   TOOLS,
   tasksView,
 } from './core/index'
-import { nodeStore, projectAt } from './store'
+import { nodeStore, projectAt, startupPort } from './store'
 
 const OURS: ReadonlySet<string> = new Set(TOOLS.map(tool => tool.name))
 // pi's tools that only read: nothing to look at after them.
@@ -72,7 +88,10 @@ export default function shift(pi: ExtensionAPI): void {
   // Pi workers run in child processes and inherit the main process environment.
   const inherited = process.env.SHIFT_PI_MAIN
   const binding = (cwd: string) => `${process.pid}:${resolve(cwd)}`
-  if (inherited && inherited !== binding(process.cwd()) && inherited.slice(inherited.indexOf(':') + 1) === resolve(process.cwd())) return
+  if (inherited && !inherited.startsWith(`${process.pid}:`)) return
+  let role: ShiftRole = 'unverified'
+  let launched: Promise<ShiftRole> | undefined
+  const roleEntry = `${MOD}:role`
   let loop: LoopState = FRESH_LOOP
   let gauge: Gauge = FRESH_GAUGE
   // Set by the owner's own input, consumed by the run it starts.
@@ -169,6 +188,7 @@ export default function shift(pi: ExtensionAPI): void {
           sessionId: async () => ctx.sessionManager.getSessionId(),
           now: async () => Date.now(),
           subagent: false,
+          role,
           loop: loopOf(ctx),
           loaded: async () => loadedBlock,
           status: () => gaugeStatus(keeperOf(ctx, () => branchProject(ctx))),
@@ -184,6 +204,25 @@ export default function shift(pi: ExtensionAPI): void {
     })
   }
 
+  pi.on('session_shutdown', (_event, ctx) => {
+    if (process.env.SHIFT_PI_MAIN === binding(ctx.cwd)) delete process.env.SHIFT_PI_MAIN
+  })
+
+  function show(project: Project) {
+    const names = shownTools(project.settings, project.started, role).map(tool => tool.name)
+    pi.setActiveTools([...pi.getActiveTools().filter(name => !OURS.has(name)), ...names])
+  }
+
+  async function enterMain(ctx: ExtensionContext) {
+    const start = await startSession(await branchProject(ctx, 'start'))
+    command = start.command
+    enabled = start.enabled
+    started = start.started
+    for (const row of start.rows) tell(ctx, row.text, row.level)
+    pi.setActiveTools([...pi.getActiveTools().filter(name => !OURS.has(name)), ...start.tools.map(tool => tool.name)])
+    if (enabled) loop = { ...loop, note: branchNote(ctx) }
+  }
+
   // The project's phase as it is now, not as this process last saw it: the owner may have removed Shift's records or
   // turned it off, and another chat may have started it. The cached state and the active tools follow.
   async function follow(ctx: ExtensionContext, loaded?: Project): Promise<Project> {
@@ -192,8 +231,7 @@ export default function shift(pi: ExtensionAPI): void {
     const nowEnabled = project.started && project.settings.enabled
     if (nowStarted === started && nowEnabled === enabled) return project
     // The tools first: a host that refuses them leaves the flags as they were, for the next call to try again.
-    const shown = shownTools(project.settings, project.started).map(tool => tool.name)
-    pi.setActiveTools([...pi.getActiveTools().filter(name => !OURS.has(name)), ...shown])
+    show(project)
     started = nowStarted
     enabled = nowEnabled
     // What the session cached of the project it left — its map, the records it saw, its task command — is read anew.
@@ -210,9 +248,16 @@ export default function shift(pi: ExtensionAPI): void {
   const withoutShift = (ctx: ExtensionContext, project: Project) =>
     ctx.ui.notify(project.started ? `${MOD} is off in this project: ${SETTINGS} has enabled = false.` : OWNER_NOT_STARTED, 'info')
 
+  function ownerCommand(ctx: ExtensionContext) {
+    if (role === 'main') return true
+    tell(ctx, MAIN_SHIFT_TOOLS, 'info')
+    return false
+  }
+
   pi.registerCommand(TASKS_COMMAND, {
     description: TASKS_DESCRIPTION,
     handler: async (_args, ctx) => {
+      if (!ownerCommand(ctx)) return
       const project = await follow(ctx)
       if (!enabled) return withoutShift(ctx, project)
       ctx.ui.notify(await tasksView(project), 'info')
@@ -222,6 +267,7 @@ export default function shift(pi: ExtensionAPI): void {
   pi.registerCommand(SHIFT_COMMAND, {
     description: SHIFT_NOW_DESCRIPTION,
     handler: async (args, ctx) => {
+      if (!ownerCommand(ctx)) return
       const project = await follow(ctx)
       if (!enabled) return withoutShift(ctx, project)
       // Typed mid-run, it waits for the run to end, as Claude Code holds a command until the turn is over.
@@ -237,6 +283,7 @@ export default function shift(pi: ExtensionAPI): void {
     description: RESUME_DESCRIPTION,
     // The owner's words typed with the command go after the letter, as their own message that starts the turn.
     handler: async (args, ctx) => {
+      if (!ownerCommand(ctx)) return
       const project = await follow(ctx)
       if (!enabled) return withoutShift(ctx, project)
       await confirmLetter(ctx)
@@ -256,26 +303,26 @@ export default function shift(pi: ExtensionAPI): void {
   // Tools are registered before the project is known, so an off project only takes them out of the active set.
   // A wait note survives a reload: the last wait entry on the branch says whether one is still undelivered.
   pi.on('session_start', async (_event, ctx) => {
-    const start = await startSession(await branchProject(ctx, 'start'))
-    command = start.command
-    enabled = start.enabled
-    started = start.started
-    // This process is the main one for this project whatever Shift's state: a pi worker started inside it skips Shift.
+    // Native workers inherit this marker and skip registering Shift in their child processes.
     process.env.SHIFT_PI_MAIN = binding(ctx.cwd)
+    const entries = ctx.sessionManager.getEntries()
+    const saved = entries.findLast(entry => entry.type === 'custom' && entry.customType === roleEntry)
+    const previous = saved?.type === 'custom' ? saved.data : undefined
+    if (previous === 'worker') role = 'worker'
+    else {
+      launched ??= startupRole(false, undefined, startupPort(ctx.cwd))
+      role = await launched
+    }
+    if (role === 'worker' && previous !== 'worker') pi.appendEntry(roleEntry, role)
+    enabled = false
+    started = false
     restoreBranch(ctx)
-    for (const row of start.rows) tell(ctx, row.text, row.level)
-    const shown = start.tools.map(tool => tool.name)
-    pi.setActiveTools([...pi.getActiveTools().filter(name => !OURS.has(name)), ...shown])
-    if (!enabled) return
-    loop = { ...loop, note: branchNote(ctx) }
+    if (role === 'main') await enterMain(ctx)
+    else show(await branchProject(ctx))
   })
 
   // Another branch has its own wait note, or none: a letter of the branch left behind never goes with this one.
   // Its history too: the gauge is counted anew from the branch.
-  pi.on('session_shutdown', (_event, ctx) => {
-    if (process.env.SHIFT_PI_MAIN === binding(ctx.cwd)) delete process.env.SHIFT_PI_MAIN
-  })
-
   pi.on('session_tree', async (event, ctx) => {
     if (!enabled) return
     // Returning to an existing tip keeps its working letter. Continuing from
@@ -294,11 +341,11 @@ export default function shift(pi: ExtensionAPI): void {
   // The owner's own input: only a message that starts a run takes the waiting letter with it. An extension's message
   // comes after any owner input another extension took without a run, so it clears what that left.
   pi.on('input', async (event, ctx) => {
-    if (!enabled) return
     if (event.source === 'extension') {
       ownerTyped = false
       return
     }
+    if (!enabled) return
     // While a shift waits for its run to end or lets the history go, the owner's message is held and goes after the
     // letter: pi sends what was typed during the let-go as soon as it ends, before the letter. A command runs as it is.
     if (!event.text.startsWith('/') && (await holdOwner(loopOf(ctx), { text: event.text, attachments: event.images }))) {
@@ -310,6 +357,10 @@ export default function shift(pi: ExtensionAPI): void {
 
   // The doctrine every run; between turns a hint, and after a wait the letter, follow the owner's message.
   pi.on('before_agent_start', async (event, ctx) => {
+    if (role !== 'main') {
+      show(await branchProject(ctx))
+      return
+    }
     const project = once(ctx)
     const loadedProject = await follow(ctx, await project())
     if (!enabled) return
@@ -363,6 +414,7 @@ export default function shift(pi: ExtensionAPI): void {
   // Every note to the agent mid-run goes with a tool's result: what changed in the records around a tool of the agent,
   // the docs after a write, a hint. A nested tool's write gets only the docs.
   pi.on('tool_call', async (event, ctx) => {
+    if (OURS.has(event.toolName) && !mayUseShiftTool(event.toolName, role)) return { block: true, reason: MAIN_SHIFT_TOOLS }
     if (!enabled || event.parentToolCallId !== undefined) return
     outside.set(event.toolCallId, await beforeTool(courierOf(ctx, once(ctx))))
   })

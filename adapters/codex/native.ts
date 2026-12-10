@@ -1,19 +1,38 @@
-import { createHash } from 'node:crypto'
+import { stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
-import { NOT_STARTED, START_TOOL, TASKS_DESCRIPTION, TOOLS } from '../../core/src'
+import { MAIN_SHIFT_TOOLS, mayUseShiftTool, NOT_STARTED, type ShiftRole, START_TOOL, TASKS_DESCRIPTION, TOOLS } from '../../core/src'
 import { projectAt } from '../npm/store'
 import { status } from './gauge'
-import { runHook, sessionState } from './hooks'
+import { checkpointRole, runHook, sessionState } from './hooks'
+import { hookStartupPort } from './host'
 import manifest from './plugin/.codex-plugin/plugin.json'
-import { deferred, fields, type Packet, Requests } from './protocol'
+import { stateFile } from './profile'
+import { deferred, type Fields, fields, type Packet, Requests } from './protocol'
 import { Session } from './session'
 
-function stateFile(id: string) {
-  const dir = join(process.env.CODEX_HOME ?? join(homedir(), '.codex'), 'plugins', 'data', 'shift-sessions')
-  if (!id) throw new Error('Missing plugin data directory or session identity.')
-  return { dir, file: join(dir, `session-${createHash('sha256').update(id).digest('hex')}.json`) }
+function daemonPath() {
+  return join(process.env.CODEX_HOME ?? join(homedir(), '.codex'), 'app-server-control', 'app-server-control.sock')
+}
+
+function childThread(thread: Fields): boolean {
+  return !!thread.parentThreadId || !!fields(thread.source).subAgent
+}
+
+function threadAbsent(error: unknown, id: string): boolean {
+  const rpc = fields(fields(error).rpcError)
+  return rpc.code === -32600 && (rpc.message === `thread not loaded: ${id}` || rpc.message === `no rollout found for thread id ${id}`)
+}
+
+async function daemonSocketAvailable() {
+  try {
+    if (!(await stat(daemonPath())).isSocket()) throw new Error('The app server control path is not a socket.')
+    return true
+  } catch (error) {
+    if (fields(error).code === 'ENOENT') return false
+    throw error
+  }
 }
 
 class Daemon {
@@ -23,9 +42,7 @@ class Daemon {
   readonly sessions = new Map<string, Session>()
 
   constructor() {
-    const home = process.env.CODEX_HOME ?? join(homedir(), '.codex')
-    const path = join(home, 'app-server-control', 'app-server-control.sock')
-    const socket = new WebSocket(`ws+unix://${path}:/rpc`)
+    const socket = new WebSocket(`ws+unix://${daemonPath()}:/rpc`)
     this.socket = socket
     this.rpc = new Requests(packet => socket.send(JSON.stringify(packet)))
     const connected = deferred<void>()
@@ -62,6 +79,13 @@ class Daemon {
     return this.socket.readyState === WebSocket.CLOSED
   }
 
+  async thread(id: string) {
+    await this.ready
+    const thread = fields((await this.rpc.call('thread/read', { threadId: id })).thread)
+    if (thread.id !== id) throw new Error('Shift could not verify the calling thread.')
+    return thread
+  }
+
   async attach(id: string, root: string, file: string) {
     await this.ready
     const existing = this.sessions.get(id)
@@ -71,8 +95,8 @@ class Daemon {
       existing.close()
       this.sessions.delete(id)
     }
-    const thread = fields((await this.rpc.call('thread/read', { threadId: id })).thread)
-    if (thread.cwd !== root || thread.parentThreadId || fields(thread.source).subAgent || fields(thread.status).type !== 'active')
+    const thread = await this.thread(id)
+    if (thread.cwd !== root || childThread(thread) || fields(thread.status).type !== 'active')
       throw new Error('Only the active main thread on the local server can shift.')
     // Resuming a loaded thread subscribes this connection to its lifecycle.
     const session = new Session(
@@ -128,33 +152,54 @@ async function serve() {
       case 'tools/call': {
         try {
           const meta = fields(params._meta)
-          const id = String(meta.threadId ?? '')
-          const { file } = stateFile(String(meta.sessionId ?? id))
-          const state = await sessionState(file)
-          if (!state) throw new Error('Enable the shift session hooks in /hooks, then start a new session.')
-          if (!id || typeof state.root !== 'string') throw new Error('Missing thread or project from the session hook.')
+          const id = typeof meta.threadId === 'string' ? meta.threadId : ''
+          if (!id) throw new Error('Missing calling thread from the host.')
           const name = String(params.name)
+          let thread: Fields | undefined
+          if (await daemonSocketAvailable()) {
+            if (!daemon || daemon.disconnected) daemon = new Daemon()
+            try {
+              thread = await daemon.thread(id)
+            } catch (error) {
+              // An embedded client can own the thread while a separate daemon is running.
+              // Only the host's specific absence response allows a standalone receipt check.
+              if (!threadAbsent(error, id)) throw error
+            }
+          }
+          const child = thread !== undefined && childThread(thread)
+          // The host can pass the parent's sessionId on a child call. Without thread/read, only a binding for the
+          // calling thread itself identifies a standalone main or worker. A daemon can also read an unloaded rollout.
+          const standalone = !thread || (!child && fields(thread.status).type === 'notLoaded')
+          if (standalone && typeof meta.sessionId === 'string' && meta.sessionId !== id)
+            throw new Error('Shift cannot verify a call whose thread and session identities differ.')
+          const { file } = stateFile(id)
+          const state = child ? undefined : await sessionState(file)
+          const role: ShiftRole = child ? 'worker' : checkpointRole(state)
+          if (!mayUseShiftTool(name, role)) throw new Error(MAIN_SHIFT_TOOLS)
+          const root = child ? thread?.cwd : state?.root
+          if (typeof root !== 'string') throw new Error('Enable the shift session hooks in /hooks, then start a new session.')
+          if (thread && thread.cwd !== root) throw new Error('The calling thread no longer matches the project from the session hook.')
           // The catalog is the same in every project, so each call is checked against the project it comes from: in one
           // that has not started Shift only the tool that starts it answers.
-          const project = await projectAt(state.root)
+          const project = await projectAt(root)
           if (!project.started && name !== START_TOOL) throw new Error(NOT_STARTED)
-          if (name === 'shift_status') {
+          if (name === 'shift_status' && state) {
             if (!project.settings.enabled) throw new Error('Shift is disabled in this project.')
             return reply(packet.id, { content: [{ type: 'text', text: status(state.usage, project.settings.hints.soft) }] })
           }
           if (name === 'shift' && !project.settings.enabled) throw new Error('Shift is disabled in this project.')
           const attached = daemon?.sessions.get(id)
-          if (attached && attached.root !== state.root && !attached.shifting) {
+          if (attached && attached.root !== root && !attached.shifting) {
             attached.close()
             daemon?.sessions.delete(id)
           }
-          let session = attached?.root === state.root ? attached : sessions.get(id)
-          if (session?.root !== state.root) session = undefined
+          let session = attached?.root === root ? attached : sessions.get(id)
+          if (session?.root !== root) session = undefined
           let turn = ''
           if (name === 'shift') {
             if (!daemon || daemon.disconnected) daemon = new Daemon()
             try {
-              session = await daemon.attach(id, state.root, file)
+              session = await daemon.attach(id, root, file)
               const turns = await daemon.rpc.call('thread/turns/list', { threadId: id, limit: 1 })
               const active = Array.isArray(turns.data) ? fields(turns.data[0]) : {}
               if (active.status !== 'inProgress' || typeof active.id !== 'string')
@@ -172,7 +217,7 @@ async function serve() {
           if (!session) {
             session = new Session(
               id,
-              state.root,
+              root,
               undefined,
               async () => {
                 throw new Error('No app server attached.')
@@ -182,7 +227,7 @@ async function serve() {
             )
             sessions.set(id, session)
           }
-          const text = await session.tool(name, fields(params.arguments), turn)
+          const text = await session.tool(name, fields(params.arguments), turn, role)
           return reply(packet.id, { content: [{ type: 'text', text }] })
         } catch (error) {
           return reply(packet.id, { isError: true, content: [{ type: 'text', text: String(error) }] })
@@ -209,7 +254,7 @@ if (process.argv[2] === 'hook') {
   const input = await Bun.stdin.json()
   try {
     const { file, dir } = stateFile(String(input.session_id ?? ''))
-    console.log(JSON.stringify(await runHook(input, dir, file)))
+    console.log(JSON.stringify(await runHook(input, dir, file, hookStartupPort(String(input.cwd)))))
   } catch (error) {
     const tool = String(input.tool_name ?? '')
     const observing = input.hook_event_name === 'PreToolUse' || input.hook_event_name === 'PostToolUse'

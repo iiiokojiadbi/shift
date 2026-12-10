@@ -24,6 +24,8 @@ import {
   type Loop,
   type LoopState,
   letGoGauge,
+  MAIN_SHIFT_TOOLS,
+  mayUseShiftTool,
   NOT_STARTED,
   type Note,
   type Project,
@@ -31,6 +33,7 @@ import {
   readingPath,
   renderSessionFiles,
   resumeShift,
+  type ShiftRole,
   SOURCES,
   START_TOOL,
   sessionDoctrine,
@@ -59,14 +62,14 @@ const extraTools = [
 
 // The namespace a thread is created with: the tools the project shows — the one that starts Shift where it has not
 // started — and the owner's own tools only where Shift runs.
-export function toolSpec(project: Project) {
-  const tools = shownTools(project.settings, project.started).map(tool => ({
+export function toolSpec(project: Project, role: ShiftRole = 'main') {
+  const tools = shownTools(project.settings, project.started, role).map(tool => ({
     type: 'function',
     name: tool.name,
     description: tool.description,
     inputSchema: tool.schema,
   }))
-  if (project.started && project.settings.enabled)
+  if (role === 'main' && project.started && project.settings.enabled)
     for (const tool of extraTools) tools.push({ ...tool, type: 'function', inputSchema: { type: 'object', properties: {} } })
   return { type: 'namespace', name: namespace, description: 'The project work records and the shift.', tools }
 }
@@ -240,7 +243,8 @@ export class Session {
     return result
   }
 
-  tool(name: string, raw: Fields, turn: string) {
+  tool(name: string, raw: Fields, turn: string, role: ShiftRole = 'main') {
+    if (!mayUseShiftTool(name, role)) return Promise.reject(new Error(MAIN_SHIFT_TOOLS))
     const run = this.toolsDone.then(async () => {
       const project = await projectAt(this.root, this.id)
       if (!project.started) {
@@ -252,7 +256,7 @@ export class Session {
         if (last.prompt) await dropWaiting(this.loop, this.hookFile ? undefined : project, last.waiting)
         return last.prompt ?? last.text
       }
-      const tool = shownTools(project.settings, project.started).find(tool => tool.name === name)
+      const tool = shownTools(project.settings, project.started, role).find(tool => tool.name === name)
       if (!tool) throw new Error(`Unknown tool: ${name}`)
       const file =
         name === 'shift_read' && typeof raw.path === 'string'
@@ -274,6 +278,7 @@ export class Session {
         sessionId: async () => this.id,
         now: async () => Date.now(),
         subagent: false,
+        role,
         loop: this.loop,
         loaded: async () => this.loaded,
         status: () => gaugeStatus(this.courier.gauge),

@@ -10,6 +10,16 @@ const ID = 's-0000000000000001'
 
 type On = Parameters<TestBody>[1]
 
+function stubRoleStore(on: On) {
+  const saved = new Map<string, unknown>()
+  on('store.get', (_$, { key }) => ({ value: saved.get(key) }))
+  on('store.set', (_$, { key, value }) => {
+    saved.set(key, value)
+    return { value: undefined }
+  })
+  return saved
+}
+
 function stubSession(
   on: On,
   files: Map<string, string>,
@@ -19,9 +29,15 @@ function stubSession(
   history: { role: string; content: unknown }[] = [],
   session = () => 'sess',
   window = 200_000,
+  initialRole: 'main' | 'manual' = 'main',
+  terminal?: { env: Record<string, string>; root?: string; calls?: object[] },
 ) {
-  on('env.get', () => ({ value: undefined }))
-  on('session.root', () => ({ value: '/proj' }))
+  on('env.get', (_$, { name }) => ({ value: terminal?.env[name] }))
+  on('ui.invalidate', () => ({ value: undefined }))
+  if (initialRole === 'main') {
+    on('store.get', (_$, { key }, next) => (key.startsWith('role:') ? { value: 'main' } : next({ key })))
+  }
+  on('session.root', () => ({ value: terminal?.root ?? '/proj' }))
   on('session.messages', () => ({ value: history as never }))
   on('session.id', () => ({ value: session() }))
   on('session.usage', () => ({ value: { startedAt: 0, context: { window, tokens: tokens() }, rateLimits: [] } }))
@@ -63,8 +79,14 @@ function stubSession(
     yield { stream: 'stdout', text }
     return { value: { code: 0, signal: null } }
   })
-  on('process.run', (_$: unknown, e: { argv: readonly string[] }) => {
+  on('process.run', (_$, e) => {
     const [command] = e.argv
+    if (command === 'hc' && terminal?.calls) {
+      terminal.calls.push(e)
+      return {
+        value: { exitCode: 0, stdout: '{"address":"t3","parent":"t1"}', stderr: '', isStdoutTruncated: false, isStderrTruncated: false },
+      }
+    }
     if (command === 'uname' || e.argv.includes('shift-install-task')) {
       return {
         value: {
@@ -401,6 +423,34 @@ test("wait: the letter rides along with the owner's next prompt, once", async ($
   expect(archive.entries[0]?.about).toContain('waiting for the owner')
 })
 
+test('the first SDK owner prompt keeps the full waiting letter and its receipt', async ($, on) => {
+  const files = project()
+  const large = 'Full line from the waiting letter.\n'.repeat(3500)
+  const archive = stubSession(on, files, [], undefined, undefined, undefined, undefined, undefined, 'manual')
+  stubRoleStore(on)
+  archive.entries.push({
+    id: ID,
+    about: '---\ndescription: Saved SDK fixture\nresult: shifted\nafter: wait\n---',
+    state: 'complete',
+    files: { 'board.md': BOARD, 'letter.md': LETTER.replace('HOLD-THIS', `${large}LAST-LINE-OF-WAITING-LETTER`) },
+  })
+  archive.waiting.sess = ID
+  files.set('/proj/.shift/history.db', '')
+  on('tool.register', () => ({ value: undefined as never }))
+  on('command.register', () => ({ value: undefined as never }))
+  on('prompt.submit', (_$, e) => ({ text: e.text, context: e.context }))
+  const prompt = (text: string) => $.prompt.submit({ text, origin: { kind: 'sdk' }, wait: false })
+  on('session.start', (_$, e) => e)
+  await $.session.start({ cwd: '/proj', surface: null } as never)
+  const first = await prompt('Continue working')
+  const entries = first.context ?? []
+  expect(entries.every(entry => entry.length <= 90_000)).toBe(true)
+  expect(entries.join('\n')).toContain(large)
+  expect(entries.at(-1)).toContain('LAST-LINE-OF-WAITING-LETTER')
+  expect(archive.waiting.sess).toBeUndefined()
+  expect((await prompt('Keep working')).context ?? []).toEqual([])
+})
+
 test('the guide directs agents to the project CLI without exposing task tools', async ($, on) => {
   const files = project()
   stubSession(on, files)
@@ -525,14 +575,21 @@ test('after Edit and Write the map follows, the toc and remarks come with the ne
   const map = await $.tool.call({ tool: 'mcp__shift__shift_record', action: 'read', name: 'SHIFT.md' })
   expect(String(map.result)).toContain('`docs/a.md` — A')
   expect(files.has('/proj/.shift/SHIFT.md')).toBe(false)
-  const written = await $.tool.call({ tool: 'Write', file_path: '/proj/src/x.ts', content: '// docs/gone.md' } as never)
+  const written = await $.tool.call({ tool: 'Write', file_path: '/proj/src/x.ts', content: '// docs/gone.md', agentId: 'child' } as never)
   expect(written.context).toBeUndefined()
+  await $.tool.call({
+    tool: 'Write',
+    file_path: '/proj/docs/child.md',
+    content: '---\ndescription: Child guide\n---\n# Child\n\n## New\n',
+    agentId: 'child',
+  } as never)
 
   await $.prompt.submit({ text: 'owner', origin: { kind: 'composer' }, wait: false })
   const settled = (contexts[0] ?? []).join('\n')
-  expect(settled).toContain('The mod wrote the toc of `docs/a.md`')
+  expect(settled).toContain('The mod wrote the tocs of `docs/a.md`, `docs/child.md`')
   expect(settled).toContain('`src/x.ts`: a link to `docs/gone.md` that is not there.')
   expect(files.get('/proj/docs/a.md')).toContain('<!-- toc -->\n- One\n<!-- /toc -->')
+  expect(files.get('/proj/docs/child.md')).toContain('<!-- toc -->\n- New\n<!-- /toc -->')
   await $.prompt.submit({ text: 'owner', origin: { kind: 'composer' }, wait: false })
   expect(contexts[1]).toBeUndefined()
 
@@ -591,13 +648,18 @@ test('/unshift hands the last saved letter and current board to a fresh session'
   const files = project()
   files.set('/proj/.shift/history.db', '')
   const submitted: string[] = []
-  const archive = stubSession(on, files)
+  const archive = stubSession(on, files, [], undefined, undefined, undefined, undefined, undefined, 'manual')
+  stubRoleStore(on)
+  on('tool.register', () => ({ value: undefined as never }))
+  on('command.register', () => ({ value: undefined as never }))
+  on('session.start', (_$, e) => e)
   archive.entries.push({
     id: ID,
     state: 'complete',
     about: '---\ndescription: Old shift\n---',
     files: { 'letter.md': LETTER, 'board.md': BOARD },
   })
+  archive.waiting.sess = ID
   const clock = mock.clock(on, { now: AT })
   on('prompt.submit', (_$: unknown, e: { text: string }) => {
     submitted.push(e.text)
@@ -607,7 +669,10 @@ test('/unshift hands the last saved letter and current board to a fresh session'
   const unshift = (args: string) =>
     $.command.run({ command: 'unshift', args, origin: { kind: 'composer' }, presentation: { isFullscreen: false, columns: 80 } })
 
+  await $.session.start({ cwd: '/proj', surface: null } as never)
+  expect(archive.waiting.sess).toBe(ID)
   const run = await unshift('')
+  expect(archive.waiting.sess).toBeUndefined()
   expect(run.text).toContain('s-0000000000000001')
   expect(run.context?.[0]).toContain('fixing tests')
   expect(run.context?.[0]).toContain('## Goal')
@@ -629,7 +694,10 @@ test('/unshift hands the last saved letter and current board to a fresh session'
 })
 
 test('/shift starts a turn of its own with the ask to shift and the words typed after it', async ($, on) => {
-  stubSession(on, project())
+  stubSession(on, project(), [], undefined, undefined, undefined, undefined, undefined, 'manual')
+  stubRoleStore(on)
+  on('tool.register', () => ({ value: undefined as never }))
+  on('command.register', () => ({ value: undefined as never }))
   const submitted: string[] = []
   const clock = mock.clock(on, { now: AT })
   on('prompt.submit', (_$: unknown, e: { text: string }) => {
@@ -646,6 +714,20 @@ test('/shift starts a turn of its own with the ask to shift and the words typed 
   expect(run.text).toBeUndefined()
   await clock.advance(200)
   expect(submitted).toEqual([SHIFT_NOW('hold the parser')])
+})
+
+test('/shift-tasks is available before the first prompt without starting a model turn', async ($, on) => {
+  stubSession(on, project(), [], undefined, undefined, undefined, undefined, undefined, 'manual')
+  stubRoleStore(on)
+  on('tool.register', () => ({ value: undefined as never }))
+  on('command.register', () => ({ value: undefined as never }))
+  const run = await $.command.run({
+    command: 'shift-tasks',
+    args: '',
+    origin: { kind: 'composer' },
+    presentation: { isFullscreen: false, columns: 80 },
+  })
+  expect(typeof run.text).toBe('string')
 })
 
 test('a path the engine reports as not there is missing, whatever it words the error', async () => {
@@ -716,6 +798,76 @@ test('an empty project under an EACCES directory stays unstarted', async () => {
     expect(await claudeStore(engine as never).listing?.(`${root}/ENOENT/.shift/knowledge`)).toBe('denied')
     expect((await projectOf(engine as never, 'start')).started).toBe(true)
   }
+})
+
+test('a terminal worker limits tools at startup and skips automatic delivery', async ($, on) => {
+  const files = new Map([['/proj/docs/a.md', '---\ndescription: Worker reference\n---\n# A\n']])
+  const logs: string[] = []
+  stubSession(on, files, logs, undefined, undefined, undefined, undefined, undefined, 'manual', {
+    env: { HC_TERMINAL_ID: 't3', HC_PARENT: 't1' },
+  })
+  const roles = stubRoleStore(on)
+  const registered: string[] = []
+  on('tool.register', (_$, e) => {
+    registered.push(e.name)
+    return { value: undefined as never }
+  })
+  on('session.start', (_$, e) => e)
+  on('prompt.submit', (_$, e) => ({ text: e.text, context: e.context }))
+  on('prompt.compose', () => ({ sections: [{ id: 'other', text: 'Other plugin', scope: 'session' }] }))
+  const compose = () => $.prompt.compose({ model: 'm', promptModel: 'm', surfaces: [], tools: [], outputStyle: null, traits: [] })
+  await $.session.start({ cwd: '/proj', surface: null } as never)
+  expect(registered).toEqual([])
+  expect(roles.get('role:sess')).toBe('worker')
+  expect((await $.tool.call({ tool: 'mcp__shift__shift_start' })).deny).toContain('Only the main session')
+  expect(files.size).toBe(1)
+  expect((await $.prompt.submit({ text: 'Read this.', origin: { kind: 'composer' }, wait: false })).text).toBe('Read this.')
+
+  files.set('/proj/.shift/board.md', BOARD)
+  files.set('/proj/.shift/settings.toml', '[tasks]\nprepare = "on_start"\n')
+  const before = [...files]
+  expect((await compose()).sections.map(section => section.id)).toEqual(['other'])
+  expect(registered).toEqual(['shift_read', 'doc_outline', 'docs_mentioning'])
+  expect((await $.tool.call({ tool: 'mcp__shift__doc_outline', path: 'docs/a.md' })).result).toContain('Worker reference')
+  expect((await $.tool.call({ tool: 'mcp__shift__shift_setup', section: 'tasks' })).deny).toContain('Only the main session')
+  expect(
+    (
+      await $.command.run({
+        command: 'shift-tasks',
+        args: '',
+        origin: { kind: 'composer' },
+        presentation: { isFullscreen: false, columns: 80 },
+      })
+    ).text,
+  ).toContain('Only the main session')
+  expect([...files]).toEqual(before)
+
+  expect((await $.tool.call({ tool: 'mcp__shift__shift_record', action: 'list', agentId: 'child' })).deny).toContain(
+    'Only the main session',
+  )
+  expect((await $.tool.call({ tool: 'mcp__shift__doc_outline', path: 'docs/a.md', agentId: 'child' })).result).toContain('Worker reference')
+  expect([...files]).toEqual(before)
+})
+
+test('a raw Windows terminal uses a bounded host lookup before loading the project', async ($, on) => {
+  const files = project()
+  const calls: object[] = []
+  stubSession(on, files, [], undefined, undefined, undefined, undefined, undefined, 'manual', {
+    env: { HC_TERMINAL_ID: 't3', OS: 'Windows_NT', PATH: 'C:/PROJ/bin;C:/tools;.', USERPROFILE: 'C:/Users/Worker' },
+    root: 'c:/proj',
+    calls,
+  })
+  const roles = stubRoleStore(on)
+  on('tool.register', () => ({ value: undefined as never }))
+  on('session.start', (_$, e) => e)
+  const start = () => $.session.start({ cwd: 'c:/proj', surface: null } as never)
+  await start()
+  await start()
+  expect(roles.get('role:sess')).toBe('worker')
+  expect(calls).toMatchObject([
+    { argv: ['hc', 'get', 't3', '--json'], init: { cwd: 'C:/Users/Worker', timeoutMs: 1500, env: { PATH: 'C:/tools' } } },
+  ])
+  expect((await $.tool.call({ tool: 'mcp__shift__shift_status' })).deny).toContain('Only the main')
 })
 
 test('a project that has not started Shift registers the start tool alone — no command, no doctrine, no write — until the agent starts it', async ($, on) => {
@@ -939,13 +1091,10 @@ test('a restored chat gets one section delta, the writer stays quiet, and replac
     0,
     [{ role: 'user', content: 'previous turn' }],
     () => id,
+    undefined,
+    'manual',
   )
-  const saved = new Map<string, unknown>()
-  on('store.get', (_$, e) => ({ value: saved.get(e.key) }))
-  on('store.set', (_$, e) => {
-    saved.set(e.key, e.value)
-    return { value: undefined }
-  })
+  const saved = stubRoleStore(on)
   on('tool.register', () => ({ value: undefined as never }))
   on('command.register', () => ({ value: undefined as never }))
   on('session.start', (_$, e) => e as never)
@@ -993,4 +1142,24 @@ test('a restored chat gets one section delta, the writer stays quiet, and replac
   expect(await prompt()).toContain('Queued before the interrupted upgrade.')
   expect(await prompt()).not.toContain('Queued before')
   expect(typeof (saved.get(key) as { version?: number }).version).toBe('number')
+})
+
+test('visibility decisions of other plugins survive Shift demotion', async ($, on) => {
+  const files = project()
+  stubSession(on, files, [], undefined, undefined, undefined, undefined, undefined, 'manual')
+  stubRoleStore(on).set('role:sess', 'worker')
+  on('tool.register', () => ({ value: undefined as never }))
+  on('command.register', () => ({ value: undefined as never }))
+  on('session.start', (_$, e) => e)
+  on('tool.offer' as never, (() => ({ isOffered: false })) as never)
+  const offer = (tool: string) =>
+    ($.tool as unknown as { offer(input: object): Promise<{ isOffered: boolean; breakPromptCache?: boolean }> }).offer({
+      tool,
+      provider: { kind: 'builtin' },
+      for: 'list',
+    })
+  await $.session.start({ cwd: '/proj', surface: null } as never)
+  expect(await offer('mcp__another__doc_outline')).toEqual({ isOffered: false })
+  expect((await offer('mcp__shift__doc_outline')).isOffered).toBe(false)
+  expect(await offer('mcp__shift__shift_status')).toEqual({ isOffered: false, breakPromptCache: true })
 })

@@ -2,6 +2,12 @@
 
 The adapters share the project's version number. Newest first.
 
+## 0.44.0
+
+### Added
+
+- Recognize [Herdr workers](README.md#optional-herdr-integration) from their launch context and native subagents from their host. Workers can read project documentation through compaction and resume. The main chat owns shifts and record changes.
+
 ## 0.43.0
 
 ### Upgrade note
