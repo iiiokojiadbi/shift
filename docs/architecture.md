@@ -15,6 +15,7 @@ description: How the code is built: the core's modules and their interfaces, the
 The core holds everything that does not depend on a harness; an adapter is wiring plus a few small ports. A behaviour written in an adapter is written once per harness and drifts — the second review found four such drifts in the shift loop alone — so anything two adapters would do the same way belongs in the core.
 
 ## Core and adapters
+<!-- shift:summary See which operations belong to the core, the host or the native runtime. -->
 
 The npm package resolves the native runtime for all four hosts through one launcher with pinned integrity and a shared per-version cache. Checkout plugins can use their local vendor executables. The runtime carries the original Beads release and implements a separate bbolt store at `.shift/history.db`. See the [storage boundary and acceptance checks](beads-roadmap.md) and the [development packaging commands](development.md#commands).
 
@@ -28,6 +29,7 @@ An adapter keeps only what its harness alone can do:
 - registering the core's tools and the commands: `/unshift`; `/shift` — the owner's word to shift now, a turn of its own after the one in flight with the words typed after it (`SHIFT_NOW`); and `/shift-tasks` — the project task command (`tasksView`).
 
 ## The core's modules
+<!-- shift:summary Find the module and public entry point responsible for each operation. -->
 
 Each is one place for its concern; the interface is what a caller must know.
 
@@ -62,6 +64,7 @@ Host adapters establish the role before delivering main context or dispatching t
 To integrate another orchestrator, add a source to `startupSources` in the core. Return `undefined` when that orchestrator is absent, `worker` or `main` for a verified launch, and `unverified` when present evidence cannot be resolved. Any verified worker takes precedence. An unresolved launch cannot acquire main privileges. For hosts that require literal declarations of environment variables or executable names, add the new source’s capabilities to the adapter as well. The same tool checks and per-chat persistence apply across launchers. `mayUseShiftTool` checks the caller before the tool table loads the project, including calls through a shared catalog.
 
 ## How a shift runs
+<!-- shift:summary Trace a request from the tool call through storage to the next prompt. -->
 
 ```mermaid
 sequenceDiagram
@@ -70,7 +73,7 @@ sequenceDiagram
   participant T as tools.ts
   participant L as loop.ts
   participant F as flows.ts
-  A->>H: shift(letter, after)
+  A->>H: shift(letter, after, review)
   H->>T: run(raw, call)
   T->>F: acceptShift(project) — checks, snapshot, about.md pending
   F-->>T: { result, shift }
@@ -90,6 +93,7 @@ sequenceDiagram
 A harness that parks a wait letter in durable history acknowledges `parkWait` before the core publishes the waiting outcome. Every outcome is written to the shift's `about.md` and told to the owner: an aborted turn and a let-go the harness refused are `not shifted`, a failure after the history was let go is `let go, not settled`, a turn that does not start after a settled shift is a row only and its letter waits for the owner's next message. `afterTurn` claims the pending shift in the same change that clears it, so two ends of one turn never let go twice.
 
 ## Where a change goes
+<!-- shift:summary Find the files to update for a new tool, setting, record or adapter. -->
 
 - **A new tool:** its name in `layout.ts`, its texts in `texts/tools.ts`, a row in `tools.ts`. The adapters register every row; only a Claude Code test that calls it needs its arguments in `McpToolInputs` (`types/index.d.ts`).
 - **A new settings key:** one row of `SETTING_KEYS` with the version it ships in; `shift_setup` shows it as new.
@@ -98,6 +102,7 @@ A harness that parks a wait letter in durable history acknowledges `parkWait` be
 - **A new harness:** an adapter that fills `Store`, `GaugeKeeper`, `Loop` and `LetGoHarness`, registers `TOOLS`, and delivers the doctrine, hints and the message after a shift — see `docs/adapters.md` for the slots.
 
 ## Tests
+<!-- shift:summary Choose the fixture and test suite for the boundary being changed. -->
 
 - `core/test/` — all core logic under `bun test`, over an in-memory store (`memory.ts`: `memoryStore`, `memoryProject`) and one set of fixtures (`fixtures.ts`); runs in the pre-commit hook.
 - `adapters/claude-code/tests/` — the plugin's wiring under `claude plugin test`: hooks, atoms, delivery. It imports nothing to test logic.

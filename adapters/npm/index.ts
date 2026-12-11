@@ -44,6 +44,7 @@ import {
   holdOwner,
   initialMap,
   isSaved,
+  isShiftReview,
   letGoGauge,
   MAIN_SHIFT_TOOLS,
   MOD,
@@ -58,6 +59,7 @@ import {
   SETTINGS,
   SHIFT_COMMAND,
   SHIFT_NOW_DESCRIPTION,
+  SHIFT_REVIEW_REQUIRED,
   SOURCES,
   sessionDoctrine,
   sessionFiles,
@@ -68,6 +70,7 @@ import {
   startupRole,
   TASKS_COMMAND,
   TASKS_DESCRIPTION,
+  TOOL,
   TOOLS,
   tasksView,
 } from './core/index'
@@ -439,12 +442,14 @@ export default function shift(pi: ExtensionAPI): void {
   // the docs after a write, a hint. A nested tool's write gets only the docs.
   pi.on('tool_call', async (event, ctx) => {
     if (OURS.has(event.toolName) && !mayUseShiftTool(event.toolName, role)) return { block: true, reason: MAIN_SHIFT_TOOLS }
+    if (event.toolName === TOOL && !isShiftReview(event.input.review)) return { block: true, reason: SHIFT_REVIEW_REQUIRED }
     if (!enabled || event.parentToolCallId !== undefined) return
     outside.set(event.toolCallId, await beforeTool(courierOf(ctx, once(ctx))))
   })
 
   pi.on('tool_result', async (event, ctx) => {
     if (!enabled) return
+    if (event.toolName === TOOL && !isShiftReview(event.input.review)) return
     const path = (event.toolName === 'edit' || event.toolName === 'write') && !event.isError ? event.input.path : undefined
     const written = typeof path === 'string' ? resolve(ctx.cwd, path) : undefined
     const courier = courierOf(ctx, once(ctx))

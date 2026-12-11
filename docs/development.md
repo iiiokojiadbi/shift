@@ -13,10 +13,12 @@ description: Working on the repo: tooling, the commands and what each checks, th
 <!-- /toc -->
 
 ## Tooling
+<!-- shift:summary Set up the package manager, formatter, type checker and Git hooks. -->
 
 Bun runs everything; `bun install` also installs the git hooks (lefthook). Biome lints and formats; its findings are fixed, never silenced. TypeScript is checked per package: the core, the core's tests, the Claude Code plugin, the shared Node adapter and its tests, and the Codex adapter.
 
 ## Commands
+<!-- shift:summary Look up the command for a build, sync, test or package check. -->
 
 | Command | What it does |
 |---|---|
@@ -46,6 +48,7 @@ The launcher cache lives in `shift/runtime` under the user's OS cache directory 
 The pre-commit hook runs, by the files staged, the same scripts per package — a command is written once, in `package.json`: the copy check against the index (`sync-core --staged`: a source staged without its copies fails), biome (it stages its own fixes), the core's types and tests, the plugin's validation, types and tests, the npm package's types and tests. Each job prints one line when it passes and its whole output when it fails.
 
 ## Tests
+<!-- shift:summary Choose a suite and identify the host or fixture it exercises. -->
 
 - **Core** — `core/test/*.test.ts` uses the in-memory store in `memory.ts` and records from `data.ts` and `fixtures.ts`. `archive-fixture.ts` stands in for the native archive. Test behavior through the module's interface.
 - **Claude Code** — `adapters/claude-code/tests/shift.test.ts`, the wiring only, over `tests/data.ts` — GENERATED from `core/test/data.ts`, never edit. `stubSession` fakes `$.fs`, `$.process`, the session and the UI over a map; `on('session.id')` may be registered once per test, so a test that changes the session passes it as the last argument.
@@ -54,6 +57,7 @@ The pre-commit hook runs, by the files staged, the same scripts per package — 
 - **Codex** — `bun run test:codex` starts an isolated installed CLI with a loopback fixture model. It checks the actual model inputs, the wait and continue transitions, owner input arriving during a shift and the stored digest. The resume test starts separate CLI processes and compares the saved input prefix, instructions, tools and cache key across both reattachments. The integration cases skip when the CLI is absent.
 
 ## Installing for development
+<!-- shift:summary Run a host against the checkout or install a locally packed candidate. -->
 
 - Codex from this checkout requires Bun and Codex CLI. In the project to work on, run `bun /path/to/shift/adapters/codex/index.ts`. Inside this repository, `bun run shift:codex` does the same. For a JSON-RPC client, pass `--stdio` as the first argument and negotiate the experimental API. To install the marketplace plugin from this checkout, first build the native bundle for the current platform and run `bun run build:codex`. Then use `codex plugin marketplace add .` and `codex plugin add shift@shift`.
 
@@ -75,5 +79,6 @@ The link can stay in place across rebuilds. Use the corresponding bundle and npm
 - opencode in place: link `adapters/npm` into `~/.config/opencode/plugins/` or a project's `.opencode/plugins/`; a folder loads its `server.ts`. Not beside the npm entry. The main tarball from `bun run pack:npm` loads as `"file:<path>.tgz"` in `plugins`; `plugin add` takes only the registry or git.
 
 ## Release
+<!-- shift:summary Find the procedure for publishing a verified build. -->
 
 See the [release procedure](releases.md).

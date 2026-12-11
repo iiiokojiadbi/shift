@@ -46,7 +46,11 @@ test('fresh records survive a shift with the task workspace offline and no loose
   await applyText(root, 'OWNER.md', 'none')
   await writeFile(join(root, '.shift/beads'), 'offline')
   const p = await project(root)
-  const accepted = await acceptShift(p, { input: { letter: '.shift/letter.md', after: 'wait' }, sessionId: 'first', at: 1 })
+  const accepted = await acceptShift(p, {
+    input: { letter: '.shift/letter.md', after: 'wait', review: 'no_changes_needed' },
+    sessionId: 'first',
+    at: 1,
+  })
   if (!('shift' in accepted)) throw new Error(accepted.deny)
   await settleShift(p, { shift: accepted.shift, messages: [], before: 100, after: 1 })
   expect((await resumeShift(await project(root))).prompt).toContain('HOLD-THIS')

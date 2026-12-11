@@ -119,7 +119,11 @@ try {
   const source = await loadProject(nodeStore, project, 'writer')
   const stamp = Date.now()
   const accept = (at = stamp) =>
-    acceptShift(source, { input: { after: 'continue', letter: '.shift/letter.md', about: 'Storage test' }, sessionId: 'writer', at })
+    acceptShift(source, {
+      input: { after: 'continue', review: 'no_changes_needed', letter: '.shift/letter.md', about: 'Storage test' },
+      sessionId: 'writer',
+      at,
+    })
   const accepted = await accept()
   assert.ok(accepted.shift, JSON.stringify(accepted))
   assert.deepEqual((await accept(stamp + 1)).shift, accepted.shift)
@@ -152,7 +156,7 @@ try {
   await writeRecord('board.md', BOARD.replace('## Current focus\nnone', '## Current focus\nReview the updated board.'))
   const waitSource = await loadProject(nodeStore, project, 'writer')
   const waitCall = await acceptShift(waitSource, {
-    input: { after: 'wait', letter: '.shift/letter.md', about: 'Wait for updates' },
+    input: { after: 'wait', review: 'no_changes_needed', letter: '.shift/letter.md', about: 'Wait for updates' },
     sessionId: 'writer',
     at: Date.now(),
   })
@@ -172,7 +176,7 @@ try {
   await writeRecord('letter.md', newerLetter, 'reader')
   const reader = await loadProject(nodeStore, project, 'reader')
   const newer = await acceptShift(reader, {
-    input: { after: 'continue', letter: '.shift/letter.md', about: 'Independent reader shift' },
+    input: { after: 'continue', review: 'no_changes_needed', letter: '.shift/letter.md', about: 'Independent reader shift' },
     sessionId: 'reader',
     at: Date.now(),
   })
@@ -224,7 +228,7 @@ try {
     await writeFile(join(records, 'board.md'), BOARD.replace('## Goal', `## Goal\nWork for ${chat}.`))
     await writeFile(join(records, 'letter.md'), LETTER.replace('HOLD-THIS', `Only for ${chat}`))
     const result = await acceptShift(p, {
-      input: { after: 'continue', letter: '.shift/letter.md', about: chat },
+      input: { after: 'continue', review: 'no_changes_needed', letter: '.shift/letter.md', about: chat },
       sessionId: chat,
       at: Date.now(),
     })

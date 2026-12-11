@@ -156,6 +156,7 @@ export async function acceptShift(project: Project, call: ShiftCall): Promise<{ 
 
   const shift: PendingShift = {
     after: input.after,
+    review: input.review,
     letter,
     hold: parts.get(HOLD) ?? '',
     dir: '',

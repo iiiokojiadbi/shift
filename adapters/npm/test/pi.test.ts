@@ -151,8 +151,13 @@ test('a shift lets go once the run settles and continues; an aborted run lets no
   }
   const going = load(await project(records))
   await going.on('session_start')
-  expect(await going.call('shift', { letter: '.shift/letter.md', after: 'continue', about: 'a' })).toContain('Shift accepted')
-  await expect(going.call('shift', { letter: '.shift/letter.md', after: 'continue', about: 'a' })).rejects.toThrow('already accepted')
+  await expect(going.call('shift', { letter: '.shift/letter.md', after: 'continue' })).rejects.toThrow('Pass review')
+  expect(await going.call('shift', { review: 'no_changes_needed', letter: '.shift/letter.md', after: 'continue', about: 'a' })).toContain(
+    'Shift accepted',
+  )
+  await expect(
+    going.call('shift', { review: 'no_changes_needed', letter: '.shift/letter.md', after: 'continue', about: 'a' }),
+  ).rejects.toThrow('already accepted')
   // The owner types before the history is let go: pi would send it first, so it is held for after the letter.
   expect(await going.on('input', { text: 'OWNER WORDS', source: 'interactive', streamingBehavior: 'steer' })).toEqual({ action: 'handled' })
   expect(await going.on('input', { text: '/tasks', source: 'interactive' })).toBeUndefined()
@@ -167,13 +172,13 @@ test('a shift lets go once the run settles and continues; an aborted run lets no
   // pi keeps its last keepRecentTokens whole: a history no bigger has nothing to let go, and the shift says so first.
   const small = load(await project(records), 40_000)
   await small.on('session_start')
-  await expect(small.call('shift', { letter: '.shift/letter.md', after: 'continue', about: 'a' })).rejects.toThrow(
-    'Nothing to shift yet: the history since the last let-go is about 10K tokens, and pi keeps its last 20K whole',
-  )
+  await expect(
+    small.call('shift', { review: 'no_changes_needed', letter: '.shift/letter.md', after: 'continue', about: 'a' }),
+  ).rejects.toThrow('Nothing to shift yet: the history since the last let-go is about 10K tokens, and pi keeps its last 20K whole')
 
   const stopped = load(await project(records))
   await stopped.on('session_start')
-  await stopped.call('shift', { letter: '.shift/letter.md', after: 'wait', about: 'a' })
+  await stopped.call('shift', { review: 'no_changes_needed', letter: '.shift/letter.md', after: 'wait', about: 'a' })
   await stopped.on('agent_settled', { aborted: true })
   expect(stopped.sent).toEqual([])
   expect(stopped.notes.some(note => note.includes('not made — the turn was aborted'))).toBe(true)
@@ -228,7 +233,7 @@ test("a waiting letter: pi's own let-go waits for the shift, an extension's mess
   }
   const pi = load(await project(records))
   await pi.on('session_start')
-  await pi.call('shift', { letter: '.shift/letter.md', after: 'wait', about: 'a' })
+  await pi.call('shift', { review: 'no_changes_needed', letter: '.shift/letter.md', after: 'wait', about: 'a' })
   expect(await pi.on('session_before_compact', { reason: 'threshold' })).toEqual({ cancel: true })
   expect(await pi.on('session_before_compact', { reason: 'manual' })).toBeUndefined()
   await pi.on('agent_settled', { aborted: false })
@@ -296,7 +301,7 @@ test('a working letter keeps its revision across a shift and stays on its pi bra
   await record('apply', { revision: draft.revision })
   const before = await record('read')
   expect(before).toContain(original)
-  expect(await pi.call('shift', { after: 'wait', letter: '.shift/letter.md' })).toContain('Shift accepted')
+  expect(await pi.call('shift', { review: 'no_changes_needed', after: 'wait', letter: '.shift/letter.md' })).toContain('Shift accepted')
   await pi.on('agent_settled', { aborted: false })
   expect(await record('read')).toBe(before)
   const oldTip = [...pi.saved]
@@ -326,7 +331,9 @@ test.each(['wait', 'continue'])('a sibling cannot consume a %s letter; the origi
   // pi's sendMessage returns void even if its later attempt to start the run fails before message_end.
   if (after === 'continue') pi.api.sendMessage = () => 0
   await pi.on('session_start')
-  expect(await pi.call('shift', { letter: '.shift/letter.md', after, about: 'branch A' })).toContain('Shift accepted')
+  expect(await pi.call('shift', { review: 'no_changes_needed', letter: '.shift/letter.md', after, about: 'branch A' })).toContain(
+    'Shift accepted',
+  )
   await pi.on('agent_settled', { aborted: false })
   const anchor = pi.saved.find(entry => (entry as { customType?: string }).customType === 'shift:delivery') as { data: string }
   const getWait = () => native.query(root, { action: 'waiting', session: JSON.stringify(['s1', anchor.data]) })
@@ -420,7 +427,7 @@ test('branch checkpoints keep a stable map for two observers, a resumed observer
   }
   await reader.on('session_start')
   const first = await run(reader)
-  expect(first.block).toContain('Slots · Stable')
+  expect(first.block).toContain('\n\n  - Slots\n  - Stable')
   expect((await run(writer)).block).toBe(first.block)
   const content = body.replace('one', 'new body').replace('## Stable', '## Revised')
   const call = { toolCallId: 'write1', toolName: 'write', input: { path, content } }
@@ -437,7 +444,7 @@ test('branch checkpoints keep a stable map for two observers, a resumed observer
   expect(after.message).not.toContain('API guide')
   expect((await run(resumed)).message).not.toContain('(changed)')
   await resumed.on('session_compact', { reason: 'manual' })
-  expect((await run(resumed)).block).toContain('Slots · Revised')
+  expect((await run(resumed)).block).toContain('\n\n  - Slots\n  - Revised')
 })
 
 test('a project that has not started Shift shows one tool, no doctrine and no note, and writes nothing; the start tool starts it', async () => {

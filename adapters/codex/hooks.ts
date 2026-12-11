@@ -11,6 +11,7 @@ import {
   docStamps,
   FRESH_LOOKS,
   isSaved,
+  isShiftReview,
   type Looks,
   MAIN_SHIFT_TOOLS,
   mayUseShiftTool,
@@ -25,6 +26,7 @@ import {
   resumeShift,
   SHIFT_COMMAND,
   SHIFT_NOW,
+  SHIFT_REVIEW_REQUIRED,
   type ShiftRole,
   SIZES_TOOL,
   START_TOOL,
@@ -36,6 +38,7 @@ import {
   startSession,
   startupRole,
   TASKS_COMMAND,
+  TOOL,
   TOOLS,
   tasksView,
   wrap,
@@ -345,6 +348,11 @@ export async function runHook(input: Fields, dir: string, file: string, port?: S
       }
     }
     return {}
+  }
+  if (event === 'PreToolUse' && input.tool_name === `mcp__shift__${TOOL}` && !isShiftReview(fields(input.tool_input).review)) {
+    return {
+      hookSpecificOutput: { hookEventName: event, permissionDecision: 'deny', permissionDecisionReason: SHIFT_REVIEW_REQUIRED },
+    }
   }
   const project = await projectAt(
     String(input.cwd),

@@ -1,9 +1,11 @@
 // The contract must be self-contained: ShiftAfter, Gauge, PendingShift, Looks, WaitNote and LoopState mirror the core's types of the same name.
 export type ShiftAfter = 'continue' | 'wait'
+export type ShiftReview = 'updated' | 'no_changes_needed'
 export type Gauge = { base: number | null; hinted: number | null; unassisted: boolean; growth: Record<string, number>; whole: boolean }
 
 export type PendingShift = {
   after: ShiftAfter
+  review?: ShiftReview
   letter: string
   hold: string
   dir: string
@@ -63,7 +65,7 @@ export type LoopState = { pending: PendingShift | null; note: WaitNote | null; l
 declare module 'claude-code' {
   // The mod's own tools, as `tools/list` gives them. The generated MCP entry is left out of tsconfig: it is a snapshot of whatever servers were connected at its last save.
   interface McpToolInputs {
-    mcp__shift__shift: { letter: string; after: ShiftAfter; about?: string }
+    mcp__shift__shift: { letter: string; after: ShiftAfter; review: ShiftReview; about?: string }
     mcp__shift__shift_start: Record<never, never>
     mcp__shift__shift_guide: { section?: 'flow' | 'records' | 'migration' }
     mcp__shift__shift_sizes: Record<never, never>

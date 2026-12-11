@@ -79,9 +79,7 @@ export async function setupReport(project: Project, loaded: string | null): Prom
     '',
     '## Documents',
     '',
-    settings.docs.dirs.length === 0
-      ? 'Off: `[docs] dirs = []`, the mod leaves the documents alone.'
-      : ((await docsReport(project)) ?? 'No remarks.'),
+    (await docsReport(project, 'setup')) ?? 'No remarks.',
     '',
     `## Files`,
     '',

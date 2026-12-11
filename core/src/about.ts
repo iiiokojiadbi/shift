@@ -1,6 +1,6 @@
-import { AFTER } from './layout'
+import { AFTER, SHIFT_REVIEWS } from './layout'
 import { formatK, frontmatter, isOneOf } from './markdown'
-import type { AboutMeta, ShiftAfter } from './types'
+import type { AboutMeta, ShiftAfter, ShiftReview } from './types'
 
 // about.md, a shift in brief with a strict structure: written once when the shift is accepted and again with its
 // outcome, read by the history, by the message after a shift and by a fresh process for its base. One module writes
@@ -18,6 +18,7 @@ export const OUTCOME = {
 export type About = {
   description: string | null
   after: ShiftAfter | null
+  review: ShiftReview | null
   result: string | null
   session: string | null
   // Whether the history was let go and settled.
@@ -36,6 +37,7 @@ export function renderAbout(meta: AboutMeta): string {
     `description: ${meta.about}`,
     `at: ${new Date(meta.at).toISOString()}`,
     `after: ${meta.after}`,
+    ...(meta.review === undefined ? [] : [`review: ${meta.review}`]),
     // A harness's reason may run over lines; the line keeps all of it.
     `result: ${meta.result.replace(/\s*\r?\n\s*/g, ' ')}`,
     `tokens: ${tokens}`,
@@ -49,6 +51,7 @@ export function renderAbout(meta: AboutMeta): string {
 export function readAbout(text: string): About {
   const meta = frontmatter(text)
   const after = meta.get('after') ?? meta.get('then') ?? null
+  const review = meta.get('review')
   const result = meta.get('result') ?? null
   // `tokens: 300K → 20K`, a fill under 1000 printed as it is.
   const fill = /→ (\d+)(K?)$/.exec(meta.get('tokens') ?? '')
@@ -56,6 +59,7 @@ export function readAbout(text: string): About {
   return {
     description: meta.get('description') ?? null,
     after: isOneOf(AFTER, after) ? after : null,
+    review: isOneOf(SHIFT_REVIEWS, review) ? review : null,
     result,
     session: meta.get('session') ?? null,
     shifted: result?.startsWith('shifted') ?? false,

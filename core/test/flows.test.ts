@@ -1,7 +1,8 @@
 import { expect, test } from 'bun:test'
+import { readAbout, renderAbout } from '../src/about'
 import { acceptShift, changedRecords, resumeShift, settleShift, shiftBase, shiftHistory, shiftNotMade } from '../src/flows'
 import { frontmatter } from '../src/markdown'
-import { readSaved } from '../src/saved'
+import { archiveCall, readSaved } from '../src/saved'
 import { setupReport } from '../src/setup'
 import type { PendingShift, ShiftInput } from '../src/types'
 import { BOARD, LETTER, R, ROOT } from './fixtures'
@@ -24,7 +25,7 @@ const TRAPS = [
   '',
   '**Do.** d.',
 ].join('\n')
-const INPUT: ShiftInput = { letter: '.shift/letter.md', after: 'continue', about: 'the parser fixed' }
+const INPUT: ShiftInput = { letter: '.shift/letter.md', after: 'continue', review: 'updated', about: 'the parser fixed' }
 
 function project(extra: Record<string, string> = {}, ignored = true) {
   return memoryProject(
@@ -99,7 +100,7 @@ test("records the project's git does not ignore are excluded locally, unless the
 test('the history description comes from the opening paragraph while the letter keeps its detail', async () => {
   const save = async (opening: string) => {
     const store = await project({ [`${R}/letter.md`]: LETTER.replace('fixing tests', opening) })
-    return acceptShift(store, { input: { letter: INPUT.letter, after: 'wait' }, at: AT, sessionId: 's1' })
+    return acceptShift(store, { input: { letter: INPUT.letter, after: 'wait', review: 'no_changes_needed' }, at: AT, sessionId: 's1' })
   }
   const saved = await save('Verified the fix.\r\nThe input survives restart.\r\n \r\nLonger evidence stays here.')
   if ('deny' in saved) throw new Error(saved.deny)
@@ -113,7 +114,11 @@ test('the history description comes from the opening paragraph while the letter 
   expect(details.shift.about).toBe('Done. Verified.')
   const crlf = LETTER.replace('HOLD-THIS', '~~~md\n## Where I am\nFenced example.\n~~~').replaceAll('\n', '\r\n')
   const store = await project({ [`${R}/letter.md`]: crlf })
-  const result = await acceptShift(store, { input: { letter: INPUT.letter, after: 'wait' }, at: AT, sessionId: 's1' })
+  const result = await acceptShift(store, {
+    input: { letter: INPUT.letter, after: 'wait', review: 'no_changes_needed' },
+    at: AT,
+    sessionId: 's1',
+  })
   if ('deny' in result) throw new Error(result.deny)
   expect(result.shift.about).toBe('fixing tests')
   expect(await save('x'.repeat(401))).toMatchObject({ deny: expect.stringContaining('opening paragraph') })
@@ -133,6 +138,24 @@ test('an accepted shift snapshots the records and leaves a pending about.md', as
   const about = frontmatter(saved.about)
   expect(about.get('result')).toBe('pending')
   expect(about.get('description')).toBe('the parser fixed')
+  expect(about.get('review')).toBe('updated')
+})
+
+test('a legacy pending shift settles and resumes without a review field', async () => {
+  const store = await project()
+  const meta = { about: 'Earlier pending shift', after: 'wait' as const, at: AT, sessionId: 's1' }
+  const dir = await archiveCall<string>(store, {
+    action: 'begin',
+    key: 'legacy',
+    files: { 'letter.md': LETTER, 'board.md': BOARD },
+    about: renderAbout({ ...meta, result: 'pending' }),
+  })
+  const shift: PendingShift = { ...meta, dir, letter: LETTER, hold: 'HOLD-THIS', board: `${R}/board.md`, owner: `${R}/OWNER.md` }
+  await settleShift(store, { shift, before: 100, after: 10, messages: [] })
+  const saved = await readSaved(store, dir)
+  expect(saved.about).not.toContain('review:')
+  expect(readAbout(saved.about).review).toBeNull()
+  expect((await resumeShift(store)).prompt).toContain(LETTER)
 })
 
 test('the history reads the last shifts, oldest first', async () => {
@@ -144,6 +167,7 @@ test('the history reads the last shifts, oldest first', async () => {
     await settleShift(store, { shift: result.shift, before: 100, after: 10, messages: [] })
   }
   const text = await shiftHistory(store, 2)
+  expect(text).not.toContain('review:')
   expect(text).toContain('2 of 3')
   expect(text).not.toContain('s-0000000000000001')
   expect(text.indexOf('two')).toBeLessThan(text.indexOf('three'))
@@ -160,6 +184,7 @@ test('resume restores the saved letter last', async () => {
   const resumed = await resumeShift(store)
   expect(resumed.text).toContain(shift.dir)
   expect(resumed.prompt).toContain(LETTER)
+  expect(resumed.prompt).not.toContain('review:')
   expect(resumed.prompt?.indexOf('<file path=".shift/board.md">')).toBeLessThan(resumed.prompt?.indexOf('<letter shift=') ?? 0)
 })
 
@@ -175,6 +200,7 @@ test('after the let-go: continue goes on from the letter, however many came befo
   })
   expect((await readSaved(store, DIR)).files['summary.md']).toContain('DIGEST')
   expect(frontmatter((await readSaved(store, DIR)).about).get('result')).toBe('shifted (300K → 20K), continuing')
+  expect(frontmatter((await readSaved(store, DIR)).about).get('review')).toBe('updated')
 
   // No count of shifts without the owner: the agent works on through as many as the work takes.
   for (let n = 0; n < 5; n++) expect((await settleShift(store, letGo)).after).toBe('continue')

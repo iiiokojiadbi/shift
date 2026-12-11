@@ -2,6 +2,18 @@
 
 The adapters share the project's version number. Newest first.
 
+## 0.45.0
+
+### Upgrade note
+
+Reload the plugin or reopen your session after updating. New `shift` calls require `review="updated"` or `review="no_changes_needed"` for the documentation, section summaries and owner decisions affected by the work. A shift accepted before the update can finish with its original metadata. [Upgrade guide](docs/records.md#upgrading-an-existing-project)
+
+### Changed
+
+- The project map lists sections under each file and shows when to open them. Add a one-line `<!-- shift:summary … -->` below a `##` heading in a mapped document or local knowledge file. Existing maps adopt the layout on their next refresh and preserve project-authored rules.
+- `shift_setup` lists missing section summaries on request. A saved shift records the agent's review in `about.md`.
+- Before shifting, the agent revisits affected owner decisions and removes rules whose end condition has been met. For unfinished work, its letter records the verified result, next action and how to tell when that action is complete.
+
 ## 0.44.1
 
 ### Fixed

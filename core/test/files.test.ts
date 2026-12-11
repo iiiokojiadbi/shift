@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { MAP_END, refreshDocs, renderMap } from '../src/docs'
+import { MAP_END, mapParts, refreshDocs, renderMap } from '../src/docs'
 import { acceptShift, sessionFiles } from '../src/flows'
 import { checkGlossary } from '../src/glossary'
 import { loadProject } from '../src/project'
@@ -27,12 +27,17 @@ test('the glossary: one article a word, Means present, an avoided word used nowh
 
 test('the docs map lists each document with its description and sections, and rewrites only its block', async () => {
   const store = memoryStore({
-    [`${ROOT}/docs/a.md`]: '---\ndescription: what A holds\n---\n\n# A\n\n## One\n\n```\n## not a heading\n```\n\n## Two',
+    [`${ROOT}/docs/a.md`]:
+      '---\ndescription: what A holds\n---\n\n# A\n\n## One `path` and *emphasis*\n\n<!-- shift:summary Open before editing. -->\n\n```\n## not a heading\n<!-- shift:summary Hidden. -->\n```\n\n## Two\n> Legacy quote.\n<!-- shift:summary Too late. -->',
     [`${ROOT}/docs/deep/b.md`]: '# B',
   })
   await refreshDocs(await withDocs(store, docsOf(['docs'])))
   const first = store.files.get(`${R}/SHIFT.md`) ?? ''
-  expect(first).toContain('- `docs/a.md` — what A holds\n  sections: One · Two')
+  expect(first).toContain('- `docs/a.md` — what A holds\n\n  - One `path` and *emphasis*\\\n    Open before editing.\n  - Two')
+  expect(first).not.toMatch(/not a heading|Hidden|Too late|Legacy quote/)
+  expect(Bun.markdown.html(first)).toContain('One <code>path</code> and <em>emphasis</em><br />\nOpen before editing.')
+  const entry = mapParts(first).entries.get('docs/a.md') ?? ''
+  expect(entry).toEndWith('    Open before editing.\n  - Two')
   expect(first).toContain('- `docs/deep/b.md` — no description')
 
   store.files.set(`${R}/SHIFT.md`, first.replace('# Shift', '# Shift\n\nMY RULES'))
@@ -40,13 +45,18 @@ test('the docs map lists each document with its description and sections, and re
   await refreshDocs(await withDocs(store, docsOf(['docs'])))
   const second = store.files.get(`${R}/SHIFT.md`) ?? ''
   expect(second).toContain('MY RULES')
-  expect(second).toContain('`docs/c.md` — C')
+  expect(second).toContain('  - Two\n\n- `docs/c.md` — C')
   expect(second.split(MAP_END).length).toBe(2)
 
-  const many = Array.from({ length: 400 }, (_, i) => ({ path: `docs/x/${i}.md`, description: 'd'.repeat(80), sections: ['s'], pins: [] }))
+  const many = Array.from({ length: 400 }, (_, i) => ({
+    path: `docs/x/${i}.md`,
+    description: 'd'.repeat(80),
+    sections: [{ title: 's', summary: '' }],
+    pins: [],
+  }))
   const map = renderMap(many, docsOf(['docs']), [])
-  expect(map.match(/ {2}sections: s$/gm)).toHaveLength(many.length)
-  expect(map).toContain(`- \`docs/x/399.md\` — ${'d'.repeat(80)}\n  sections: s`)
+  expect(map.match(/^ {2}- s$/gm)).toHaveLength(many.length)
+  expect(map).toContain(`- \`docs/x/399.md\` — ${'d'.repeat(80)}\n\n  - s`)
 })
 
 test('a folder with nothing to list is named as missing or empty; with no SHIFT.md and no documents nothing is written', async () => {
@@ -92,7 +102,11 @@ test('every session gets SHIFT.md, OWNER.md, GLOSSARY.md and configured files, a
 })
 
 test('older boards still shift and knowledge refusals stay actionable', async () => {
-  const call = { input: { letter: '.shift/letter.md', after: 'wait' as const, about: 'a' }, at: 0, sessionId: 's' }
+  const call = {
+    input: { letter: '.shift/letter.md', after: 'wait' as const, review: 'no_changes_needed' as const, about: 'a' },
+    at: 0,
+    sessionId: 's',
+  }
   const base = {
     [`${R}/letter.md`]: LETTER,
     [`${R}/board.md`]: BOARD,
@@ -118,7 +132,11 @@ test('saving a native shift uses only its own board and the configured owner fil
       [`${ROOT}/.infinity-shift/board.md`]: 'unrelated folder',
     }),
   )
-  const result = await acceptShift(project, { input: { letter: '.shift/letter.md', after: 'continue' }, sessionId: 's', at: 0 })
+  const result = await acceptShift(project, {
+    input: { letter: '.shift/letter.md', after: 'continue', review: 'no_changes_needed' },
+    sessionId: 's',
+    at: 0,
+  })
   if ('deny' in result) throw new Error(result.deny)
   const saved = await readSaved(project, result.shift.dir)
   expect(saved.files['OWNER.md']).toBe(current)
@@ -129,7 +147,11 @@ test('saving a native shift uses only its own board and the configured owner fil
 })
 
 test('a conflicting workspace is refused before writing its records or documentation', async () => {
-  const call = { input: { letter: '.shift/letter.md', after: 'wait' as const }, at: 0, sessionId: 's' }
+  const call = {
+    input: { letter: '.shift/letter.md', after: 'wait' as const, review: 'no_changes_needed' as const },
+    at: 0,
+    sessionId: 's',
+  }
   const skill = memoryStore({ [`${R}/sessions/example/unfinished.md`]: 'x', [`${R}/SHIFT.md`]: 'keep', [`${ROOT}/docs/a.md`]: '# A' })
   const project = await at(skill)
   expect(await acceptShift(project, call)).toMatchObject({ deny: expect.stringContaining("shift skill's") })

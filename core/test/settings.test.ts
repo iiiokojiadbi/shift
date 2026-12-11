@@ -51,7 +51,11 @@ test('no file and no record is a project that has not started: off at the defaul
 })
 
 test('a shift snapshots the settings and is refused while they do not parse', async () => {
-  const call = { input: { letter: '.shift/letter.md', after: 'wait' as const, about: 'a' }, at: 0, sessionId: 's' }
+  const call = {
+    input: { letter: '.shift/letter.md', after: 'wait' as const, review: 'no_changes_needed' as const, about: 'a' },
+    at: 0,
+    sessionId: 's',
+  }
   const files = {
     [`${R}/letter.md`]: LETTER,
     [`${R}/board.md`]: BOARD,
@@ -87,7 +91,11 @@ test('a moved OWNER.md is named where it is: in refusals, the doctrine, the guid
     [`${R}/letter.md`]: LETTER,
     [`${R}/board.md`]: BOARD,
   }
-  const call = { input: { letter: '.shift/letter.md', after: 'wait' as const, about: 'a' }, at: 0, sessionId: 's' }
+  const call = {
+    input: { letter: '.shift/letter.md', after: 'wait' as const, review: 'no_changes_needed' as const, about: 'a' },
+    at: 0,
+    sessionId: 's',
+  }
   const project = await loadProject(memoryStore(seed), ROOT)
   expect(await acceptShift(project, call)).toEqual({ deny: expect.stringContaining('No docs/OWNER.md: create it') })
   const start = await startSession(project)
@@ -505,7 +513,11 @@ test('a retry imports the newly selected source after settings change during the
   store.write = write
   const between = await loadProject(store, ROOT)
   expect((await sessionFiles(between)).map(file => file.path)).not.toContain('.shift/SHIFT.md')
-  const accepted = await acceptShift(between, { input: { letter: '.shift/letter.md', after: 'wait' }, sessionId: 'session', at: 0 })
+  const accepted = await acceptShift(between, {
+    input: { letter: '.shift/letter.md', after: 'wait', review: 'no_changes_needed' },
+    sessionId: 'session',
+    at: 0,
+  })
   if ('deny' in accepted) throw new Error(accepted.deny)
   expect((await readSaved(between, accepted.shift.dir)).files['SHIFT.md']).toBeUndefined()
   expect((await open(store)).problem).toBeNull()

@@ -41,7 +41,11 @@ async function setUp(after: 'continue' | 'wait' = 'continue') {
     },
     tell: (row, level) => rows.push([level, row]),
   }
-  const accepted = await acceptShift(project, { input: { letter: '.shift/letter.md', after, about: 'a' }, at: 0, sessionId: 's' })
+  const accepted = await acceptShift(project, {
+    input: { letter: '.shift/letter.md', after, review: 'no_changes_needed', about: 'a' },
+    at: 0,
+    sessionId: 's',
+  })
   if ('deny' in accepted) throw new Error(accepted.deny)
   await holdShift(loop, accepted.shift)
 

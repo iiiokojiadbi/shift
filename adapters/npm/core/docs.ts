@@ -7,6 +7,9 @@ import {
   lineCount,
   lineOutside,
   linkTargets,
+  type MappedSection,
+  mappedSections,
+  mapSectionRows,
   type Pin,
   pinned,
   sectionRange,
@@ -195,11 +198,14 @@ export async function settleDocs(project: Project, paths: readonly string[]): Pr
 // The documents with remarks and the root's Markdown files with a broken link, short enough to read after a shift:
 // documents without a description as one line with a count, the other remarks for the first few documents and a count
 // of the rest. Null when there are none.
-export async function docsReport(project: Project): Promise<string | null> {
+export async function docsReport(project: Project, scope: 'shift' | 'setup' = 'shift'): Promise<string | null> {
   const { store, root, settings } = project
   const docs = settings.docs
-  if (!settings.enabled || docs.dirs.length === 0) return null
-  const rootFiles = (await store.list(root, 'file')).filter(name => name.endsWith('.md'))
+  const docsOff = docs.dirs.length === 0
+  const offNote = 'Off: `[docs] dirs = []`, the mod leaves the documents alone.'
+  if (!settings.enabled) return docsOff && scope === 'setup' ? offNote : null
+  if (docsOff && scope === 'shift') return null
+  const rootFiles = docsOff ? [] : (await store.list(root, 'file')).filter(name => name.endsWith('.md'))
   const paths = new Set([...(await docPaths(store, root, docs.dirs, docs.maxDepth)), ...rootFiles])
   const undescribed: string[] = []
   const lines: string[] = []
@@ -218,7 +224,17 @@ export async function docsReport(project: Project): Promise<string | null> {
   }
   const shown = lines.slice(0, REPORT_DOCS)
   const pins = pinnedOver(kept, docs)
+  const gaps: string[] = []
+  if (scope === 'setup') {
+    for (const doc of kept) {
+      if (!doc.archived) gaps.push(...missingSummaryRows(doc.path, doc.sections))
+    }
+    for (const { name, text } of await readKnowledge(project)) {
+      gaps.push(...missingSummaryRows(`${KNOWLEDGE}/${name}`, mappedSections(text)))
+    }
+  }
   const report = [
+    ...(docsOff ? [offNote] : []),
     ...(pins === null ? [] : [`- ${pins}`]),
     ...(undescribed.length === 0
       ? []
@@ -232,9 +248,15 @@ export async function docsReport(project: Project): Promise<string | null> {
     ...(lines.length > shown.length
       ? [`- and ${lines.length - shown.length} more documents with remarks: each comes after its next edit`]
       : []),
+    ...(gaps.length ? ['Sections missing a map summary:', ...gaps] : []),
   ]
 
   return report.length === 0 ? null : report.join('\n')
+}
+
+function missingSummaryRows(path: string, sections: readonly MappedSection[]): string[] {
+  const missing = sections.filter(section => !section.summary).map(section => section.title)
+  return missing.length ? [`- \`${path}\` — ${missing.join(' · ')}`] : []
 }
 
 const NO_DESCRIPTION = 'no `description:` in its frontmatter'
@@ -303,10 +325,10 @@ function escapeRegExp(text: string): string {
 // what the docs hold without opening one. Built from the files every time, so it cannot go stale; the mod rewrites only
 // the block between its markers.
 
-export const MAP_START = `<!-- ${MOD}:docs — written by the mod from each document's description and ## headings; edit those, not this -->`
+export const MAP_START = `<!-- ${MOD}:docs — generated from document descriptions, ## headings and shift:summary comments -->`
 export const MAP_END = `<!-- /${MOD}:docs -->`
 
-export type Doc = { path: string; description: string | null; archived?: boolean; sections: string[]; pins: Pin[] }
+export type Doc = { path: string; description: string | null; archived?: boolean; sections: MappedSection[]; pins: Pin[] }
 
 // A directory link can lead back to an ancestor. Track physical paths on this branch
 // so an independently listed alias can still appear under its configured name.
@@ -413,11 +435,16 @@ export function renderMap(docs: readonly Doc[], settings: DocsSettings, missing:
     [
       `### ${folder}/`,
       '',
-      ...inside.flatMap(doc => [
-        `- \`${doc.path}\` — ${doc.archived ? '[archived] ' : ''}${doc.description ?? 'no description: add `description:` to its frontmatter'}`,
-        ...(doc.archived || doc.sections.length === 0 ? [] : [`  sections: ${doc.sections.join(' · ')}`]),
-        ...pinRows(doc.pins),
-      ]),
+      inside
+        .map(doc =>
+          [
+            `- \`${doc.path}\` — ${doc.archived ? '[archived] ' : ''}${doc.description ?? 'no description: add `description:` to its frontmatter'}`,
+            ...mapSectionRows(doc.archived ? [] : doc.sections),
+            ...(!doc.archived && doc.sections.length && doc.pins.length ? [''] : []),
+            ...pinRows(doc.pins),
+          ].join('\n'),
+        )
+        .join('\n\n'),
     ].join('\n'),
   )
   const nothing = empty.length === 0 ? [] : ['', 'Nothing to list:', ...empty]
@@ -471,11 +498,16 @@ export function mapParts(text: string) {
   const other: string[] = []
   let key: string | undefined
   for (const line of lines.slice(start + 1, end)) {
-    if (!line.trim() || line.startsWith('### ')) continue
+    if (!line.trim()) {
+      if (key) entries.set(key, `${entries.get(key)}\n`)
+      continue
+    }
     if (!line.startsWith(' ')) key = /^- `([^`]+)`/.exec(line)?.[1]
-    if (!key) other.push(line)
-    else entries.set(key, entries.has(key) ? `${entries.get(key)}\n${line}` : line)
+    if (!key) {
+      if (!line.startsWith('### ')) other.push(line)
+    } else entries.set(key, entries.has(key) ? `${entries.get(key)}\n${line}` : line)
   }
+  for (const [path, entry] of entries) entries.set(path, entry.replace(/\n+$/, ''))
   return { other: other.join('\n'), entries }
 }
 
@@ -546,9 +578,7 @@ function readDoc(path: string, text: string): Doc {
     path,
     description: meta.get('description') || null,
     archived: meta.get('archived') === 'true',
-    sections: outline(text)
-      .filter(h => h.level === 2)
-      .map(h => h.title),
+    sections: mappedSections(text),
     pins: pinned(text),
   }
 }

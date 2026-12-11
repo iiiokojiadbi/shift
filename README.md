@@ -101,7 +101,7 @@ Use `./.shift/bin/shift-task.exe` on Windows. The command prints Shift's task co
 
 ## Upgrade an existing project
 
-A session start upgrades the settings file of a started project; it never creates one. If the project already has loose Shift records or an old task directory, ask the agent to open `shift_guide(section="migration")` before cleaning up. The guide covers backup, validated import and how to verify the new records before archiving the originals. [Upgrade guide](docs/records.md#upgrading-an-existing-project)
+Update Shift in each host you use, then reload the plugin or reopen the session. The main session refreshes the working map automatically and preserves your rules. The agent adds section summaries to the documentation and knowledge topics it touches. Ask it to run `shift_setup` for the full list of gaps. Saved shifts keep their original contents. A shift already accepted by an older version can finish without `review`. New `shift` calls require it. This completes the routine update. If the project still has loose legacy records or an old task directory to migrate, ask the agent to use the separate backup and import procedure in `shift_guide(section="migration")`. [Upgrade guide](docs/records.md#upgrading-an-existing-project)
 
 ## Documentation
 

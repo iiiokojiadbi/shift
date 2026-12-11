@@ -1,6 +1,6 @@
 import { readAbout } from './about'
-import { docStamps, followWrite, refreshDocs, settleDocs } from './docs'
-import { type ChangedBy, type ConfirmedEdit, changedRecords, handBack, type Seen } from './flows'
+import { docStamps, followWrite, MAP_START, mapBounds, refreshDocs, settleDocs } from './docs'
+import { type ChangedBy, type ConfirmedEdit, changedRecords, handBack, type Seen, staleLayout } from './flows'
 import type { GaugeKeeper } from './hint'
 import { KNOWLEDGE, MOD, NAMES } from './layout'
 import { type Loop, loopHint, loopOffer, waitingNote } from './loop'
@@ -26,20 +26,26 @@ export type Looks = {
   mapNotes?: string[]
   written?: readonly string[]
   docs?: Record<string, string>
+  docsFormat?: string
 }
 
 export const FRESH_LOOKS: Looks = { seen: null, running: 0 }
 
 // Save only observations that need to survive reattachment. Running tools belong to the old process.
-export type MapCheckpoint = Pick<Looks, 'map' | 'mapNotes' | 'seen' | 'docs'>
+export type MapCheckpoint = Pick<Looks, 'map' | 'mapNotes' | 'seen' | 'docs' | 'docsFormat'>
 
 export function mapCheckpoint(looks: Looks): MapCheckpoint {
-  const { map, mapNotes, seen, docs } = looks
-  return { map, mapNotes, seen, docs }
+  const { map, mapNotes, seen, docs, docsFormat } = looks
+  return { map, mapNotes, seen, docs, docsFormat }
 }
 
 export function checkpointChanged(before: Looks, after: Looks): boolean {
-  return before.map !== after.map || before.mapNotes !== after.mapNotes || !same(before.seen, after.seen)
+  return (
+    before.map !== after.map ||
+    before.mapNotes !== after.mapNotes ||
+    before.docsFormat !== after.docsFormat ||
+    !same(before.seen, after.seen)
+  )
 }
 
 export type RecordCourier = {
@@ -221,15 +227,16 @@ export async function runEnded(courier: Courier): Promise<void> {
 
 // Advance this observer only. Queue external changes until a successful tool result or prompt can carry them.
 async function checkMap(courier: RecordCourier, done?: ToolEnd): Promise<void> {
-  const previous = (await courier.looks()).map
+  const { map: previous, docs } = await courier.looks()
   if (!previous) return
   const project = await courier.project()
   const file = done?.written && fromRoot(project.root, done.written)
   let confirmedFile = false
-  const changed = await currentMap(project, previous, (path, text) => {
+  const confirmed: ConfirmedEdit = (path, text) => {
     if (path === file && (done?.content === undefined || done.content === text)) confirmedFile = true
     return done?.shellWrite === true || (path === file && confirmedFile)
-  }).catch(() => null)
+  }
+  const changed = await currentMap(project, previous, confirmed, docs).catch(() => null)
   if (!changed || changed.prints === previous) return
   await courier.updateLooks(current => {
     // A parallel writer may have completed another file already. Only acknowledge this tool's path.
@@ -302,7 +309,7 @@ async function scripted(courier: RecordCourier): Promise<void> {
   try {
     const project = await courier.project()
     const now = await docStamps(project)
-    const before = (await courier.looks()).docs
+    const { docs: before, docsFormat } = await courier.looks()
     const changed = Object.keys(now).filter(path => before?.[path] !== now[path])
     const removed = Object.keys(before ?? {}).some(path => now[path] === undefined)
     if (before !== undefined && (changed.length > 0 || removed)) {
@@ -314,9 +321,15 @@ async function scripted(courier: RecordCourier): Promise<void> {
         ],
       }))
       await refreshDocs(project, { tocs: false })
+    } else if (docsFormat !== MAP_START && project.settings.enabled && !(await staleLayout(project))) {
+      // A running session can still have the old layout with every source stamp unchanged.
+      const map = await project.store.read(`${project.root}/${project.settings.files.shift}`)
+      const lines = map?.split('\n') ?? []
+      const { start, end } = mapBounds(lines)
+      if (end >= 0 && lines[start]?.trim() !== MAP_START) await refreshDocs(project, { tocs: false })
     }
     // Remembered once the map follows: a refresh that failed finds the same change at the next look.
-    await courier.updateLooks(current => ({ ...current, docs: now }))
+    await courier.updateLooks(current => ({ ...current, docs: now, docsFormat: MAP_START }))
   } catch {
     // A look that fails says nothing: the documents are settled at the next one, or at a shift.
   }

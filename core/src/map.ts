@@ -1,6 +1,6 @@
 import { docStamps, mapParts, refreshDocs, TOC_END, TOC_START } from './docs'
 import { type ConfirmedEdit, recordFingerprint, staleLayout } from './flows'
-import { frontmatter, headings, lineOutside, pinned, textFingerprint } from './markdown'
+import { frontmatter, lineOutside, mappedSections, mapSectionRows, pinned, textFingerprint } from './markdown'
 import type { Project } from './project'
 import type { SessionFile } from './types'
 
@@ -35,21 +35,19 @@ function documentParts(project: Project, path: string, text: string, stamp: stri
     lines.splice(from, end - from + 1)
   }
   const source = lines.join('\n')
-  const marks = headings(source).filter(h => h.level === 2)
   const archived = frontmatter(source).get('archived') === 'true'
+  const topics = archived ? [] : mappedSections(source)
   const front = lines[0]?.trimEnd() === '---' ? lines.findIndex((line, i) => i > 0 && line.trimEnd() === '---') : -1
-  const intro = lines.slice(front + 1, archived ? undefined : (marks[0]?.line ?? lines.length + 1) - 1)
-  const sections = archived
-    ? []
-    : marks.map((mark, i) => ({
-        name: mark.title,
-        hash: fingerprint(
-          lines
-            .slice(mark.line, (marks[i + 1]?.line ?? lines.length + 1) - 1)
-            .join('\n')
-            .trim(),
-        ),
-      }))
+  const intro = lines.slice(front + 1, (topics[0]?.line ?? lines.length + 1) - 1)
+  const sections = topics.map((topic, i) => ({
+    name: topic.title,
+    hash: fingerprint(
+      lines
+        .slice(topic.line, (topics[i + 1]?.line ?? lines.length + 1) - 1)
+        .join('\n')
+        .trim(),
+    ),
+  }))
   const pins = pinned(source).map(pin => ({ name: pin.section ?? '', hash: fingerprint(pin.text), text: pin.text }))
   const print: DocumentPrint = {
     stamp,
@@ -60,7 +58,17 @@ function documentParts(project: Project, path: string, text: string, stamp: stri
     sections,
     pins: pins.map(({ name, hash }) => ({ name, hash })),
   }
-  return { print, pins }
+  return { print, pins, topics }
+}
+
+// Entry-only checkpoints from older releases hashed the compact section line without blank lines.
+function legacyEntry(entry: string, current: ReturnType<typeof documentParts>): string {
+  const lines = entry.split('\n')
+  const sections = mapSectionRows(current.topics)
+  if (sections.length && lines[1] === '' && lines[2]?.startsWith('  - ')) {
+    lines.splice(1, sections.length, `  sections: ${current.topics.map(topic => topic.title).join(' · ')}`)
+  }
+  return lines.filter(line => line.trim()).join('\n')
 }
 
 // Match unchanged occurrences first: removing the first of two pins under the same heading
@@ -91,16 +99,20 @@ function compareParts(before: Part[], after: Part[]) {
 function documentDelta(label: string, entry: string, old: DocumentPrint, current: ReturnType<typeof documentParts>) {
   const detail: string[] = []
   const first = entry.split('\n', 1)[0] ?? label
-  if (old.header !== current.print.header) detail.push(`description (changed): ${first.slice(label.length + ' — '.length)}`)
+  if (old.header !== current.print.header) detail.push(`  description (changed): ${first.slice(label.length + ' — '.length)}`)
   const sections = current.print.archived ? [] : compareParts(old.sections, current.print.sections)
-  if (sections.length) detail.push(`sections: ${sections.map(s => `${s.name} (${s.status})`).join(' · ')}`)
   if (old.archived === current.print.archived && old.intro !== current.print.intro)
-    detail.push(current.print.sections.length ? 'Introduction (changed)' : 'Text (changed)')
+    detail.push(current.print.sections.length ? '  Introduction (changed)' : '  Text (changed)')
   for (const pin of compareParts(old.pins, current.print.pins)) {
     const value = current.pins[pin.index]?.text
-    detail.push(`pinned${pin.name ? ` (${pin.name})` : ''} (${pin.status})${value ? `:\n    ${value.replaceAll('\n', '\n    ')}` : ''}`)
+    detail.push(`  pinned${pin.name ? ` (${pin.name})` : ''} (${pin.status})${value ? `:\n    ${value.replaceAll('\n', '\n    ')}` : ''}`)
   }
-  return detail.length ? `${label} (changed)\n  ${detail.join('\n  ')}` : ''
+  detail.push(
+    ...mapSectionRows(
+      sections.map(({ name, status, index }) => ({ title: `${name} (${status})`, summary: current.topics[index]?.summary ?? '' })),
+    ),
+  )
+  return detail.length ? `${label} (changed)\n${detail.join('\n')}` : ''
 }
 
 export async function observeMap(
@@ -162,7 +174,9 @@ export async function observeMap(
     }
     if (!old || !current) {
       // An older checkpoint only knows the whole rendered entry and the file stamp.
-      if (was !== hash) changes.push(entry.replace(label, () => `${label} (changed)`))
+      const reformatted = current && !previous.documents && was === fingerprint(legacyEntry(entry, current))
+      const newSummary = reformatted && current.topics.some(topic => topic.summary) && legacyStamps?.[key] !== stamp
+      if ((was !== hash && !reformatted) || newSummary) changes.push(entry.replace(label, () => `${label} (changed)`))
       else if (!previous.documents && legacyStamps?.[key] && legacyStamps[key] !== stamp) changes.push(`${label} (changed)`)
       continue
     }
@@ -184,12 +198,12 @@ export async function initialMap(project: Project, files: SessionFile[]) {
   return (await observeMap(project, undefined, files, await docStamps(project))).prints
 }
 
-export async function currentMap(project: Project, previous: MapPrints, confirmed?: ConfirmedEdit) {
+export async function currentMap(project: Project, previous: MapPrints, confirmed?: ConfirmedEdit, legacyStamps?: Record<string, string>) {
   const stamps = await docStamps(project)
   if ((previous.documents && sameDocumentStamps(previous.documents, stamps)) || (await staleLayout(project)))
     return { prints: previous, note: '' }
   await refreshDocs(project, { tocs: false })
   const path = project.settings.files.shift
   const text = await project.store.read(`${project.root}/${path}`)
-  return observeMap(project, previous, text === null ? [] : [{ path, text }], stamps, confirmed)
+  return observeMap(project, previous, text === null ? [] : [{ path, text }], stamps, confirmed, legacyStamps)
 }

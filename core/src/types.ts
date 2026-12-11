@@ -1,14 +1,15 @@
-import type { AFTER, KINDS } from './layout'
+import type { AFTER, KINDS, SHIFT_REVIEWS } from './layout'
 import type { Placement } from './settings'
 
 export type ShiftAfter = (typeof AFTER)[number]
+export type ShiftReview = (typeof SHIFT_REVIEWS)[number]
 
 // The fill the stretch started from, the fill at the last hint, a harness-made let-go the agent is not told of yet,
 // the characters the stretch's history grew by, per source, and whether the count holds the whole stretch:
 // a fresh process starts with none of it and restores it once from the last shift and the history.
 export type Gauge = { base: number | null; hinted: number | null; unassisted: boolean; growth: Record<string, number>; whole: boolean }
 
-export type ShiftInput = { letter: string; after: ShiftAfter; about?: string }
+export type ShiftInput = { letter: string; after: ShiftAfter; review: ShiftReview; about?: string }
 
 export type Kind = keyof typeof KINDS
 
@@ -44,6 +45,7 @@ export type AboutMeta = {
   sessionId: string
   at: number
   after: ShiftAfter
+  review?: ShiftReview
   tokensBefore?: number | undefined
   tokensAfter?: number | undefined
   summaryChars?: number | undefined
@@ -66,6 +68,7 @@ export type Recent = { entries: HistoryEntry[]; total: number }
 // A shift accepted and waiting for the turn to end: what the let-go and the message after it need.
 export type PendingShift = {
   after: ShiftAfter
+  review?: ShiftReview
   letter: string
   hold: string
   dir: string

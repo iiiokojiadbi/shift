@@ -182,7 +182,7 @@ export const RESUME_GO = `<${MOD} note="from the mod after /${RESUME_COMMAND}">P
 
 // The owner's /shift: their word to shift now, the first hint or not, with what they typed after the command.
 export const SHIFT_NOW = (words: string) =>
-  `<${MOD} note="from the owner's /${SHIFT_COMMAND}">The owner asks you to shift now, whether a hint has come or not. Bring the step in hand to a point the letter can name, keep your records, write the letter and call ${TOOL}; choose after as the work needs.${words === '' ? '' : ` The owner's words: ${words}`}</${MOD}>`
+  `<${MOD} note="from the owner's /${SHIFT_COMMAND}">The owner asks you to shift now, whether a hint has come or not. Bring the step in hand to a point the letter can name and write the letter. Review the affected documentation, section summaries and owner decisions. Call \`${TOOL}\` with \`after\` for what comes next and \`review\` for the review outcome.${words === '' ? '' : ` The owner's words: ${words}`}</${MOD}>`
 
 // How the turn ends once a shift is accepted. The owner reads the turn's last message, not the letter or the records:
 // with `wait` it is the answer they come back to.

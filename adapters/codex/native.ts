@@ -3,14 +3,17 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import {
+  isShiftReview,
   MAIN_SHIFT_TOOLS,
   mayUseShiftTool,
   NOT_STARTED,
   READ_TOOL,
   SHIFT_FILE,
+  SHIFT_REVIEW_REQUIRED,
   type ShiftRole,
   START_TOOL,
   TASKS_DESCRIPTION,
+  TOOL,
   TOOLS,
 } from '../../core/src'
 import { projectAt } from '../npm/store'
@@ -165,6 +168,8 @@ async function serve() {
           const id = typeof meta.threadId === 'string' ? meta.threadId : ''
           if (!id) throw new Error('Missing calling thread from the host.')
           const name = String(params.name)
+          const args = fields(params.arguments)
+          if (name === TOOL && !isShiftReview(args.review)) throw new Error(SHIFT_REVIEW_REQUIRED)
           let thread: Fields | undefined
           if (await daemonSocketAvailable()) {
             if (!daemon || daemon.disconnected) daemon = new Daemon()
@@ -180,7 +185,6 @@ async function serve() {
           const standalone = !thread || (!child && fields(thread.status).type === 'notLoaded')
           const { file } = stateFile(id)
           const state = child ? undefined : await sessionState(file)
-          const args = fields(params.arguments)
           // A child in an embedded host can reread its map through its own startup receipt.
           const mapRead = name === READ_TOOL && args.path === SHIFT_FILE
           const childReceipt = standalone && state?.parentSession !== undefined

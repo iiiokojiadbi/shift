@@ -17,7 +17,7 @@ import {
   OWNER_SECTION,
   SETTINGS,
 } from './layout'
-import { blocks, dated, frontmatter, headings, missingSections, overLimit, quote, sections } from './markdown'
+import { blocks, dated, frontmatter, mappedSections, mapSectionRows, missingSections, overLimit, quote, sections, title } from './markdown'
 import type { Project } from './project'
 import { readSaved, type SavedEntry, savedEntries } from './saved'
 import type { Kind, KnowledgeFile, Work } from './types'
@@ -166,16 +166,13 @@ export function checkKnowledge({ name, text }: KnowledgeFile): string | null {
 export function knowledgeMap(files: readonly KnowledgeFile[]): string {
   return files
     .map(({ name, text }) => {
-      const marks = headings(text)
-      const title = marks.find(h => h.level === 1)?.title
-      const topics = marks.filter(h => h.level === 2).map(h => h.title)
       const about = frontmatter(text).get('about')
       return [
-        `- \`${KNOWLEDGE}/${name}\` — ${[title, about].filter(Boolean).join(' — ')}`,
-        ...(topics.length ? [`  sections: ${topics.join(' · ')}`] : []),
+        `- \`${KNOWLEDGE}/${name}\` — ${[title(text), about].filter(Boolean).join(' — ')}`,
+        ...mapSectionRows(mappedSections(text)),
       ].join('\n')
     })
-    .join('\n')
+    .join('\n\n')
 }
 
 export function recordProblem(name: string, text: string, allowLegacy = false) {

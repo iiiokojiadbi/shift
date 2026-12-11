@@ -59,7 +59,9 @@ for (const mode of ['continue', 'wait', 'continue twice', 'continue with owner',
                   namespace: 'mcp__shift',
                   name: shiftCall ? 'shift' : 'shift_status',
                   arguments: JSON.stringify(
-                    shiftCall ? { after: mode.startsWith('wait') ? 'wait' : 'continue', letter: '.shift/letter.md' } : {},
+                    shiftCall
+                      ? { after: mode.startsWith('wait') ? 'wait' : 'continue', letter: '.shift/letter.md', review: 'updated' }
+                      : {},
                   ),
                 }
               : {

@@ -86,6 +86,26 @@ export function headings(text: string): Heading[] {
   return found
 }
 
+export type MappedSection = { title: string; summary: string }
+
+export function mappedSections(text: string): (MappedSection & Pick<Heading, 'line'>)[] {
+  const lines = text.split('\n')
+  return headings(text)
+    .filter(heading => heading.level === 2)
+    .map(heading => {
+      let at = heading.line
+      while (at < lines.length && !lines[at]?.trim()) at++
+      const comment = /^ {0,3}<!-- shift:summary[ \t]+((?:(?!-->).)*?)[ \t]*-->[ \t\r]*$/.exec(lines[at] ?? '')
+      return { title: heading.title, line: heading.line, summary: comment?.[1]?.trim() ?? '' }
+    })
+}
+
+export function mapSectionRows(sections: readonly MappedSection[]): string[] {
+  return sections.length === 0
+    ? []
+    : ['', ...sections.flatMap(({ title, summary }) => (summary ? [`  - ${title}\\`, `    ${summary}`] : [`  - ${title}`]))]
+}
+
 // Zero-based line bounds including the heading and all nested sections.
 export function sectionRange(text: string, title: string) {
   const outline = headings(text)

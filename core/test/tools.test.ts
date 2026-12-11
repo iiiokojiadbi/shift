@@ -7,7 +7,7 @@ import { loadProject } from '../src/project'
 import { archiveCall } from '../src/saved'
 import { DEFAULT_SETTINGS } from '../src/settings'
 import { mayUseShiftTool, sessionDoctrine, shownTools, startSession, TOOLS, type ToolCall } from '../src/tools'
-import { OWNER, R, ROOT, TRAPS } from './fixtures'
+import { BOARD, LETTER, OWNER, R, ROOT, TRAPS } from './fixtures'
 import { memoryProject, memoryStore, started } from './memory'
 
 const loopAt = (state: LoopState): Loop => ({
@@ -78,20 +78,56 @@ test('only the main role can use privileged tools and native children cannot ele
 
 test('a run parses its arguments and refuses; only the main agent shifts, once a turn', async () => {
   const project = await memoryProject(started())
-  expect(await tool('shift').run({ letter: 'l.md', after: 'wait', about: 'a' }, callOn(project, { subagent: true }))).toEqual({
+  expect(
+    await tool('shift').run(
+      { letter: 'l.md', after: 'wait', review: 'no_changes_needed', about: 'a' },
+      callOn(project, { subagent: true }),
+    ),
+  ).toEqual({
     deny: 'Only the main agent shifts, not a subagent.',
   })
-  expect(await tool('shift').run({}, callOn(project, { loop: loopAt({ ...FRESH_LOOP, pending: {} as never }) }))).toEqual({
+  expect(
+    await tool('shift').run(
+      { letter: 'l.md', after: 'wait', review: 'no_changes_needed' },
+      callOn(project, { loop: loopAt({ ...FRESH_LOOP, pending: {} as never }) }),
+    ),
+  ).toEqual({
     deny: expect.stringContaining('already accepted'),
   })
   const early = await tool('shift').run(
-    { letter: 'l.md', after: 'wait', about: 'a' },
+    { letter: 'l.md', after: 'wait', review: 'no_changes_needed', about: 'a' },
     callOn(project, { cannotLetGo: async () => 'the history is 12K tokens.' }),
   )
   expect(early).toEqual({ deny: expect.stringContaining('Nothing to shift yet: the history is 12K tokens. Nothing was written.') })
   expect(await tool('shift_history').run({ count: 0 }, callOn(project))).toEqual({ deny: expect.stringContaining('count') })
   expect(await tool('doc_outline').run({}, callOn(project))).toEqual({ deny: expect.stringContaining('path') })
   expect(await tool('shift_status').run({}, callOn(project))).toEqual({ result: 'STATUS' })
+})
+
+test('a shift review is required before writing and leaves the usual record checks in force', async () => {
+  const project = await memoryProject({
+    [`${R}/board.md`]: '## Goal\nIncomplete board',
+    [`${R}/letter.md`]: LETTER,
+    [`${R}/OWNER.md`]: OWNER,
+    [`${ROOT}/docs/legacy.md`]: '---\ndescription: Legacy guide\n---\n# Guide\n\n## Old section\n',
+    [`${R}/knowledge/traps.md`]: TRAPS,
+  })
+  const call = callOn(project)
+  const args = { letter: '.shift/letter.md', after: 'wait' }
+  const before = [...project.files]
+  for (const review of [undefined, false, 'unchanged', ' updated ']) {
+    expect(await tool('shift').run({ ...args, review }, call)).toEqual({ deny: expect.stringContaining('Pass review') })
+  }
+  expect([...project.files]).toEqual(before)
+  expect((await call.loop.read()).pending).toBeNull()
+  expect(await tool('shift').run({ ...args, review: 'no_changes_needed' }, call)).toEqual({
+    deny: expect.stringContaining('The board lacks sections'),
+  })
+  expect((await call.loop.read()).pending).toBeNull()
+  await project.store.write(`${R}/board.md`, BOARD)
+  expect(await tool('shift').run({ ...args, review: 'no_changes_needed' }, call)).toEqual({
+    result: expect.stringContaining('Shift accepted'),
+  })
 })
 
 test("a project that has not started Shift shows the start tool alone, refuses every other tool, and starts on the owner's word", async () => {
@@ -235,7 +271,7 @@ test('a knowledge-only project delivers topics at startup and reads an entry wit
   }
   const map = (await sessionFiles(project)).find(file => file.path === '.shift/SHIFT.md')?.text
   expect(map).toContain('## Knowledge')
-  expect(map).toContain('sections: Edits')
+  expect(map).toContain('  - Edits')
   expect(map).not.toContain('third replacement')
   const read = (path: string, section?: string) => tool('shift_read').run({ path, section }, callOn(project))
   const entry = await read('knowledge/traps.md', 'The script stopped on the third replacement')

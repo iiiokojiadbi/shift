@@ -14,6 +14,7 @@ import {
   FRESH_LOOKS,
   HELD,
   holdOwner,
+  isShiftReview,
   letGoGauge,
   lookupPath,
   MAIN_SHIFT_TOOLS,
@@ -28,6 +29,7 @@ import {
   runEnded,
   SHIFT_COMMAND,
   SHIFT_NOW_DESCRIPTION,
+  SHIFT_REVIEW_REQUIRED,
   type ShiftRole,
   SOURCES,
   STARTUP_LOOKUP_TIMEOUT,
@@ -218,6 +220,7 @@ export const register: Register = on => {
     const prefix = `mcp__${PLUGIN}__`
     if (e.tool.startsWith(prefix) && !mayUseShiftTool(e.tool.slice(prefix.length), role)) return { deny: MAIN_SHIFT_TOOLS }
     if (launch !== 'main' || !(await read($, enabled))) return next(e)
+    if (e.tool === `${prefix}${TOOL}` && !isShiftReview('review' in e ? e.review : undefined)) return { deny: SHIFT_REVIEW_REQUIRED }
     const courier = courierOf($)
     const main = role === 'main'
     const before = main ? await beforeTool(courier) : []

@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, expect, test } from 'bun:test'
 import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { BOARD, LETTER, OWNER } from '../../../core/test/data'
 import plugin from '../server'
 import { nodeStore } from '../store'
 import { historyRuntime } from './native-history'
@@ -190,9 +191,9 @@ test('session hooks keep per-chat map changes across plugin reload and refresh t
   await original.tools.get('shift_start')?.execute({}, { sessionID: 'reader' })
   // The next request publishes the tools the started project shows, and reads its block.
   const first = await original.context('reader')
-  expect(first).toContain('Slots · Stable')
+  expect(first).toContain('\n\n  - Slots\n  - Stable')
   const map = await original.tools.get('shift_record')?.execute({ action: 'read', name: 'SHIFT.md' }, { sessionID: 'reader' })
-  expect(map?.content).toContain('Slots · Stable')
+  expect(map?.content).toContain('\n\n  - Slots\n  - Stable')
   expect(await original.context('writer')).toBe(first)
   const content = body.replace('one', 'changed body').replace('Stable', 'Revised')
   const call = { id: 'write', tool: 'write', sessionID: 'writer', input: { path, content } }
@@ -211,7 +212,7 @@ test('session hooks keep per-chat map changes across plugin reload and refresh t
   expect(await restarted.context('reader')).toBe(first)
   expect(await restarted.prompt('reader')).not.toContain('Slots (changed)')
   await restarted.notify('session.compaction.ended', 'reader')
-  expect(await restarted.context('reader')).toContain('Slots · Revised')
+  expect(await restarted.context('reader')).toContain('\n\n  - Slots\n  - Revised')
   await restarted.close()
 
   const cache = storage.get('context:reader') as { version?: number; block: { files: string }; checkpoint: { mapNotes: string[] } }
@@ -224,6 +225,28 @@ test('session hooks keep per-chat map changes across plugin reload and refresh t
   expect(await upgraded.prompt('reader')).not.toContain('Queued before')
   expect(storage.get('context:reader')).toHaveProperty('version')
   await upgraded.close()
+})
+
+test('the shift tool refuses an invalid review before creating a pending archive entry', async () => {
+  const root = await scratch('opencode-review')
+  await mkdir(join(root, '.shift'))
+  await writeFile(join(root, '.shift/board.md'), BOARD)
+  await writeFile(join(root, '.shift/letter.md'), LETTER)
+  await writeFile(join(root, '.shift/OWNER.md'), OWNER)
+  const host = await setup(root, new Map())
+  try {
+    const tool = host.tools.get('shift')
+    if (!tool) throw new Error('Missing shift tool')
+    const args = { letter: '.shift/letter.md', after: 'wait' }
+    const call = { sessionID: 'main' }
+    await expect(tool.execute(args, call)).rejects.toThrow('Pass review')
+    await expect(tool.execute({ ...args, review: true }, call)).rejects.toThrow('Pass review')
+    expect(native.latest(root)).toBeUndefined()
+    expect((await tool.execute({ ...args, review: 'updated' }, call)).content).toContain('Shift accepted')
+    expect(native.latest(root)?.about).toContain('review: updated')
+  } finally {
+    await host.close()
+  }
 })
 
 test('a restarted plugin ignores former folder receipts and passes each owner message through', async () => {

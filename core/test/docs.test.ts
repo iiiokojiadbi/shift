@@ -160,6 +160,29 @@ test('the setup report: every key with its value here and its version, and which
   expect(await setupReport(await at(store), null)).toContain('got "enabled = maybe"')
 })
 
+test('setup lists every missing section summary and still checks knowledge with document mapping off', async () => {
+  const seed: Record<string, string> = {
+    [SETTINGS]: '[docs]\nexclude = ["docs/skip.md"]',
+    [`${ROOT}/docs/skip.md`]: '# Skip\n## Excluded',
+    [`${ROOT}/docs/archive.md`]: '---\narchived: true\n---\n# Past\n## Archived',
+    [`${R}/knowledge/traps.md`]: '# Traps\n## Recovery\n### Details\n## Builds\n<!-- shift:summary Rebuild the native package. -->',
+  }
+  for (let i = 0; i < 12; i++) seed[`${ROOT}/docs/file${i}.md`] = '# Guide\n## Legacy\n## Current\n<!-- shift:summary Run the check. -->'
+  const store = memoryStore(started(seed))
+  const project = await at(store)
+  const report = await setupReport(project, null)
+  const gaps = report.split('Sections missing a map summary:')[1]?.split('## Files')[0] ?? ''
+  for (let i = 0; i < 12; i++) expect(gaps).toContain(`\`docs/file${i}.md\` — Legacy`)
+  expect(gaps).toContain('`.shift/knowledge/traps.md` — Recovery')
+  expect(gaps).not.toMatch(/Excluded|Archived|Current|Details|Builds/)
+  expect(await docsReport(project)).not.toContain('Sections missing a map summary')
+  store.files.set(SETTINGS, '[docs]\ndirs = []')
+  const off = await setupReport(await at(store), null)
+  expect(off).toContain('Off: `[docs] dirs = []`')
+  expect(off).toContain('`.shift/knowledge/traps.md` — Recovery')
+  expect(off).not.toContain('docs/file11.md')
+})
+
 test('the report after a shift folds the undescribed documents into one line and names at most ten others', async () => {
   const seed: Record<string, string> = {}
   for (let i = 0; i < 30; i++) seed[`${ROOT}/docs/${String(i).padStart(2, '0')}.md`] = `# D\n\nsee [x](gone-${i}.md)`
@@ -183,7 +206,7 @@ test('a document at the root named in [docs] dirs is kept like a folder of them'
   expect(note).toContain('a link to `docs/gone.md` that is not there')
   expect(store.files.get(`${ROOT}/AGENTS.md`)).toContain('# repo\n\n<!-- toc -->\n- Tree\n<!-- /toc -->')
   const map = store.files.get(`${R}/SHIFT.md`) ?? ''
-  expect(map).toContain('### ./\n\n- `AGENTS.md` — the map of the repo\n  sections: Tree')
+  expect(map).toContain('### ./\n\n- `AGENTS.md` — the map of the repo\n\n  - Tree')
   expect(map).toContain('### docs/\n\n- `docs/a.md` — what A holds')
   expect(map).toContain('Nothing to list:\n- `README.md` — no such file')
   expect(await docsMentioning(await at(store), 'docs/a.md')).toBe('No document in `docs/`, `AGENTS.md`, `README.md` mentions `a.md`.')
@@ -225,7 +248,7 @@ test('a > [!IMPORTANT] block is pinned under its document with its section, in a
   expect(await afterWrite(await at(store), `${ROOT}/docs/a.md`)).toBeNull()
   const map = store.files.get(`${R}/SHIFT.md`) ?? ''
   expect(map).toContain(
-    '- `docs/dev.md` — releases\n  sections: Release\n  pinned:\n    · Users get only tagged releases.\n  pinned (Release):\n    · Tag first,\n    · then the catalog.',
+    '- `docs/dev.md` — releases\n\n  - Release\n\n  pinned:\n    · Users get only tagged releases.\n  pinned (Release):\n    · Tag first,\n    · then the catalog.',
   )
   expect(map).toContain('every block still shows')
   expect(await docsReport(await at(store))).toContain('- Pinned: 59 characters')
@@ -235,7 +258,7 @@ test('a > [!IMPORTANT] block is pinned under its document with its section, in a
   const archived = store.files.get(`${R}/SHIFT.md`) ?? ''
   expect(archived).toContain('- `docs/dev.md` — [archived] releases\n  pinned:')
   expect(archived).toContain('  pinned (Release):\n    · Tag first,')
-  expect(archived).not.toContain('sections: Release')
+  expect(archived).not.toContain('  - Release')
   expect(await docOutline(await at(store), 'docs/dev.md')).toContain('Release')
 })
 

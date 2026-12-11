@@ -16,6 +16,7 @@ description: Each harness's slots for the shift — Claude Code, pi, opencode an
 An adapter fills the core's ports (`docs/architecture.md`) with what its harness offers. Marks: **[run]** built and run in the harness, **[types]** checked against the harness's types, **[code]** read in its sources, not run.
 
 ## Slots
+<!-- shift:summary Compare how each host supplies context, tools, measurements and shift events. -->
 
 | Slot | Claude Code | pi | opencode | Codex marketplace |
 |---|---|---|---|---|
@@ -30,6 +31,7 @@ An adapter fills the core's ports (`docs/architecture.md`) with what its harness
 The project archive stores letters and records for every adapter. The state in the table records how each harness observes and delivers them. In a started project, an independently launched worker receives the saved documentation map on its first model request and again after compaction. The main session maintains the map and receives the full session block. Only the project's main agent can make a shift. See [Optional Herdr integration](../README.md#optional-herdr-integration) for the worker launch commands.
 
 ## Before a project starts
+<!-- shift:summary Check which tools a fresh chat sees and when Shift first writes to the project. -->
 
 In a project that has not started Shift, a main chat can call `shift_start`, and the mod writes nothing in it and tells nothing: no doctrine, no session files, no hint, no note, no row, no gauge, no change to its documents or Git exclude. `shift_start` starts it on the owner's word; from then on the adapter behaves as below. Workers cannot start Shift. The host can remember the chat's role outside the project.
 
@@ -39,6 +41,7 @@ In a project that has not started Shift, a main chat can call `shift_start`, and
 - **Codex**: the hooks return nothing and write nothing in the project; a startup hook keeps the thread's project root and role in the host profile so the MCP server can check each call. The MCP catalog is the same in every project — the harness sends no thread identity with `tools/list` — so the tool names stay visible there; every call but `shift_start` is refused until the project starts. The picker skills are static too: typed in a project without Shift they answer that it is not started. The source launcher registers the namespace with the start tool alone for such a thread.
 
 ## Claude Code
+<!-- shift:summary Trace hook registration, tool visibility and context delivery across a restart. -->
 
 The adapter is a mod: a hooks module in TypeScript, `adapters/claude-code/hooks/`. It checks the launch role before main startup and remembers workers by session ID. A worker opens projects in read-only mode and skips the main chat's startup and delivery hooks.
 
@@ -66,6 +69,7 @@ The adapter is a mod: a hooks module in TypeScript, `adapters/claude-code/hooks/
 - Under an organization's guard (`sec-default@builtin`, loaded on a machine with managed settings or a `managed-mcp.json`, and for a session on a Team or Enterprise `/login`) a mod that counts as the user's runs no hook on `prompt.compose`, `session.compact`, `prompt.context`, `prompt.attachment`, `skill.prompt`, `settings.read`, or on `session.append`'s attachment, hook-context and compaction rows; `/plugin` names those hooks. For this mod that means the doctrine and the session's files never reach the prompt, an unasked let-go gets no instructions, the gauge misses a compaction, and a let-go's `/compact` settles nothing — so it falls back to `$.session.compact` and lets the history go once more, the whole message then going as the prompt. A shift is still made, at the cost of a second compaction. An organization that installs the plugin as its own keeps every hook; a machine with managed settings but without the guard in `prependPlugins` has none.
 
 ## pi
+<!-- shift:summary Follow role detection and context restoration across session branches. -->
 
 The adapter marks its project in the environment inherited by child processes. A nested pi worker started there contributes the map to its model context and keeps the tool set supplied by its launcher. An independent chat gets its role from the launcher. A session entry preserves that role across compaction and resume.
 
@@ -84,6 +88,7 @@ The adapter is `index.ts` of the npm package `adapters/npm/`, over pi 1.4.0's `E
 - Try it: `pi -e ./adapters/npm` for one run, or `pi install ./adapters/npm` (loads in place). With the npm package also installed the tools conflict and the second fails to load: `pi -ne -e <dir>` loads only the one given.
 
 ## opencode
+<!-- shift:summary Trace server events, message delivery and acknowledgments for a waiting letter. -->
 
 The adapter is `server.ts` of the npm package `adapters/npm/`, a server plugin over opencode 2.1.4's `@opencode/plugin` API.
 
@@ -103,6 +108,7 @@ The adapter is `server.ts` of the npm package `adapters/npm/`, a server plugin o
 - Try it: link `adapters/npm` into a project's `.opencode/plugins/` or the global `~/.config/opencode/plugins/`, then `opencode run -s <id> --auto -m <model> '…'` against the background service; the plugin keeps working after `run` exits, and `opencode api GET /api/session/<id>/context` shows what the model read.
 
 ## Codex
+<!-- shift:summary Follow hook and MCP calls through thread identification, compaction and resume. -->
 
 Nested edits may have a completed `FileChange` transcript event without a matching pair of tool hooks. For a recent patch the adapter reverses the recorded diff against the current file and compares the result to the previous fingerprint. This can distinguish a nested edit from another writer touching the same file before the next observation. Shell writes without a file event use the tool-hook interval.
 

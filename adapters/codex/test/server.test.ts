@@ -58,7 +58,7 @@ for (const scenario of ['continue', 'continue with steering', 'wait', 'wait with
                   call_id: 'call-shift',
                   namespace: 'shift',
                   name: 'shift',
-                  arguments: JSON.stringify({ letter: '.shift/letter.md', after: mode, about: 'Fixture checked' }),
+                  arguments: JSON.stringify({ letter: '.shift/letter.md', after: mode, review: 'updated', about: 'Fixture checked' }),
                 }
               : {
                   type: 'message',

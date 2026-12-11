@@ -58,6 +58,46 @@ async function fixture(fresh = false) {
   return { root, home, transcript, doc, hook, rawHook }
 }
 
+test('installed shift rejects a missing or invalid review before opening a shift', async () => {
+  const { root, home, rawHook } = await fixture()
+  await rawHook('SessionStart')
+  const args = { letter: '.shift/letter.md', after: 'wait' }
+  const denied = await rawHook('PreToolUse', { tool_name: 'mcp__shift__shift', tool_input: args })
+  expect(denied.hookSpecificOutput).toMatchObject({
+    permissionDecision: 'deny',
+    permissionDecisionReason: expect.stringContaining('Pass review'),
+  })
+  const inputs = [
+    { id: 1, method: 'tools/list' },
+    ...[args, { ...args, review: 'later' }].map((arguments_, i) => ({
+      id: i + 2,
+      method: 'tools/call',
+      params: { name: 'shift', arguments: arguments_, _meta: { threadId: 'scope' } },
+    })),
+  ]
+  const child = Bun.spawn(['bun', join(archive.plugin, 'runtime.js'), 'mcp'], {
+    env: { ...outsideTerminalEnv(), CODEX_HOME: home },
+    stdin: new Blob([`${inputs.map(input => JSON.stringify(input)).join('\n')}\n`]),
+    stdout: 'pipe',
+    stderr: 'pipe',
+  })
+  const [output, errors, code] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited])
+  if (code) throw new Error(errors)
+  const [catalog, ...calls] = output
+    .trim()
+    .split('\n')
+    .map(line => JSON.parse(line).result)
+  expect(catalog.tools.find((tool: { name: string }) => tool.name === 'shift').inputSchema).toMatchObject({
+    required: ['letter', 'after', 'review'],
+    properties: { review: { enum: ['updated', 'no_changes_needed'] } },
+  })
+  expect(calls).toHaveLength(2)
+  for (const call of calls) {
+    expect(call).toMatchObject({ isError: true, content: [{ text: expect.stringContaining('Pass review') }] })
+  }
+  expect(archive.latest(root)).toBeUndefined()
+})
+
 test('a project that has not started Shift gets no context, no observation and no write; its commands say so, and its root is kept outside', async () => {
   const root = await scratch('native-cold')
   const home = await scratch('native-profile-cold')
@@ -377,14 +417,7 @@ test('a live map change reports only affected fields, and compact restores a com
   const extra = join(root, 'docs/more.md')
   await writeFile(extra, '---\ndescription: Reference material\n---\n# More\n\n## Check\n')
   const live = await hook('PreToolUse')
-  for (const part of [
-    'Build (changed)',
-    'Remove (deleted)',
-    'Install (new)',
-    'docs/more.md` (new)',
-    'Reference material',
-    'sections: Check',
-  ])
+  for (const part of ['Build (changed)', 'Remove (deleted)', 'Install (new)', 'docs/more.md` (new)', 'Reference material', '  - Check'])
     expect(live).toContain(part)
   for (const part of ['Untouched', 'Procedures', 'Revised body.', 'Unrelated decision marker']) expect(live).not.toContain(part)
   await hook('PostToolUse')
@@ -398,7 +431,7 @@ test('a live map change reports only affected fields, and compact restores a com
   for (const part of ['Untouched', 'Reference material', 'Install (new)']) expect(fields).not.toContain(part)
   expect(await hook('UserPromptSubmit')).toBe('')
   const complete = await hook('SessionStart', { source: 'compact' })
-  expect(complete.split('sections: Untouched · Build · Install')).toHaveLength(2)
+  expect(complete.split('  - Untouched\n  - Build\n  - Install')).toHaveLength(2)
   expect(complete).toContain('Unrelated decision marker')
   expect(complete).not.toContain('(changed)')
   expect(await hook('UserPromptSubmit')).toBe('')
@@ -510,8 +543,8 @@ test('two threads sharing a document notify each other and silently accept their
   const first = (event: string, extra = {}) => hook(event, { session_id: 'editor-a', ...extra })
   const other = (event: string, extra = {}) => hook(event, { session_id: 'editor-b', ...extra })
   const shell = { tool_name: 'Bash', tool_use_id: 'edit' }
-  expect(await first('SessionStart')).toContain('sections: Setup')
-  expect(await other('SessionStart')).toContain('sections: Setup')
+  expect(await first('SessionStart')).toContain('  - Setup')
+  expect(await other('SessionStart')).toContain('  - Setup')
   await first('PreToolUse', shell)
   await appendFile(doc, 'Added by the first thread.\n')
   expect(await first('PostToolUse', shell)).toBe('')
@@ -522,7 +555,7 @@ test('two threads sharing a document notify each other and silently accept their
   expect(await other('UserPromptSubmit')).toBe('')
   expect(await first('UserPromptSubmit')).toContain('Setup (changed)')
   expect(await first('UserPromptSubmit')).toBe('')
-  expect(await other('SessionStart', { source: 'compact' })).toContain('sections: Setup')
+  expect(await other('SessionStart', { source: 'compact' })).toContain('  - Setup')
   expect(await first('UserPromptSubmit')).toBe('')
 })
 

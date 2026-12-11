@@ -13,8 +13,9 @@ description: Where to find Shift's design and release procedures, where code bel
 Shift lets the main project agent continue from its own records and letter after starting a fresh stretch. The optional Beads tracker has its own workspace. Start with the [work loop](docs/concept.md) for product behavior and the [README](README.md) for installation.
 
 ## Documentation
+<!-- shift:summary Find the document to update when a project interface or workflow changes. -->
 
-Update the document that owns a changed interface, workflow, design decision or release procedure in the same commit. Read the implementation when guidance is stale, and use `docs_mentioning` to find other references by filename. Keep durable facts, reasons and traps in one place and link to them. Use Git and retained shifts for work history. Give each mapped document a frontmatter `description` that says when to open it. Shift refreshes the map in `.shift/SHIFT.md` so it can direct the next stretch to the right section.
+Update the document that owns a changed interface, workflow, design decision or release procedure in the same commit. Read the implementation when guidance is stale, and use `docs_mentioning` to find other references by filename. Keep durable facts, reasons and traps in one place and link to them. Use Git and retained shifts for work history. Give each mapped document a frontmatter `description` that says when to open it. Under each active mapped document’s level-two headings, keep a one-sentence map hint as described in [Records](docs/records.md#ownermd-glossarymd-shiftmd). Shift refreshes the map in `.shift/SHIFT.md` so it can direct the next stretch to the right section.
 
 | Working on | Read |
 |---|---|
@@ -31,6 +32,7 @@ Update the document that owns a changed interface, workflow, design decision or 
 This project keeps internal Markdown and saved shifts in `.shift/history.db`, task issues in `.shift/beads/` and reusable agent lessons in local knowledge. Keep `.shift/` out of Git.
 
 ## Where changes go
+<!-- shift:summary Locate the shared logic, host wiring, native runtime or packaging code for a change. -->
 
 | Path | Responsibility |
 |---|---|
@@ -48,6 +50,7 @@ This project keeps internal Markdown and saved shifts in `.shift/history.db`, ta
 - Write code, docs, prompts, tools and project records in English. Use “shift” in model-facing instructions and interpolate limits from the constants the validation uses.
 
 ## Checks and releases
+<!-- shift:summary Run the required checks before committing and follow the release guide for publication. -->
 
 - Run `bun run check`, `bun run typecheck` and `bun run test` before committing. Run `bun run validate` when `adapters/claude-code/` changes. Fix lint findings at their source.
 - Put temporary files and reviewer probes under `/tmp/shift/`. Tests clean up their own files.

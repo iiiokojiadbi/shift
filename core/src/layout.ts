@@ -103,6 +103,7 @@ export const LETTER_SECTIONS = ['Where I am', 'Next', 'Unverified', 'Hold'] as c
 export const NEXT = LETTER_SECTIONS[1]
 export const HOLD = LETTER_SECTIONS[3]
 export const AFTER = ['continue', 'wait'] as const
+export const SHIFT_REVIEWS = ['updated', 'no_changes_needed'] as const
 // Kinds of knowledge files and the fields every `###` entry of a kind carries; a glossary is `- **term** — meaning` lines.
 export const KINDS = {
   traps: ['**Cause.**', '**Do.**'],

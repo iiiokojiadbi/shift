@@ -139,10 +139,14 @@ test('the shift tool snapshots the letter and the project records, and accepts o
   const archive = stubSession(on, files)
   mock.clock(on, { now: AT })
 
+  const invalid = await $.tool.call({ tool: 'mcp__shift__shift', letter: '.shift/letter.md', after: 'continue' } as never)
+  expect(invalid.deny).toContain('Pass review')
+  expect(archive.entries).toHaveLength(0)
   const answer = await $.tool.call({
     tool: 'mcp__shift__shift',
     letter: '.shift/letter.md',
     after: 'continue',
+    review: 'no_changes_needed',
     about: 'ABOUT',
   })
   expect(answer.deny).toBeUndefined()
@@ -153,11 +157,13 @@ test('the shift tool snapshots the letter and the project records, and accepts o
   expect(archive.entries[0]?.files['OWNER.md']).toBe(OWNER)
   expect(archive.entries[0]?.files['knowledge/traps.md']).toBe(TRAPS)
   expect(archive.entries[0]?.about).toContain('result: pending')
+  expect(archive.entries[0]?.about).toContain('review: no_changes_needed')
 
   const again = await $.tool.call({
     tool: 'mcp__shift__shift',
     letter: '.shift/letter.md',
     after: 'wait',
+    review: 'no_changes_needed',
     about: 'ABOUT',
   })
   expect(again.deny).toContain('already accepted')
@@ -172,10 +178,17 @@ test('the shift tool refuses without a board or a letter', async ($, on) => {
     tool: 'mcp__shift__shift',
     letter: '.shift/letter.md',
     after: 'wait',
+    review: 'no_changes_needed',
     about: 'ABOUT',
   })
   expect(noBoard.deny).toContain('No board')
-  const noLetter = await $.tool.call({ tool: 'mcp__shift__shift', letter: 'missing.md', after: 'wait', about: 'ABOUT' })
+  const noLetter = await $.tool.call({
+    tool: 'mcp__shift__shift',
+    letter: 'missing.md',
+    after: 'wait',
+    review: 'no_changes_needed',
+    about: 'ABOUT',
+  })
   expect(noLetter.deny).toContain('No letter')
 })
 
@@ -188,6 +201,7 @@ test('records the project would commit go to its local exclude file, and the shi
     tool: 'mcp__shift__shift',
     letter: '.shift/letter.md',
     after: 'wait',
+    review: 'no_changes_needed',
     about: 'ABOUT',
   })
   expect(answer.deny).toBeUndefined()
@@ -211,7 +225,13 @@ test('continue: after the turn the history is let go with the hold, and the lett
   })
   on('turn.complete', () => ({ text: '' }))
 
-  await $.tool.call({ tool: 'mcp__shift__shift', letter: '.shift/letter.md', after: 'continue', about: 'ABOUT' })
+  await $.tool.call({
+    tool: 'mcp__shift__shift',
+    letter: '.shift/letter.md',
+    after: 'continue',
+    review: 'no_changes_needed',
+    about: 'ABOUT',
+  })
   await $.turn.complete({ turnId: 't1', answer: 'ok', durationMs: 1, isAborted: false, reason: 'answer' })
   expect(compacted).toEqual([])
   await clock.advance(500)
@@ -224,7 +244,7 @@ test('continue: after the turn the history is let go with the hold, and the lett
   expect(submitted[0]).not.toContain('.shift/tasks/')
   expect(submitted[0]).not.toContain('«тесты зеленые перед коммитом»')
   expect(submitted[0]).not.toContain('knowledge/traps.md')
-  expect(archive.entries[0]?.files['SHIFT.md']).toContain('sections: Edits')
+  expect(archive.entries[0]?.files['SHIFT.md']).toContain('  - Edits')
   expect(submitted[0]).not.toContain('third replacement')
   expect(archive.entries[0]?.files['summary.md']).toContain('SUMMARY')
   expect(archive.entries[0]?.about).toContain('continuing')
@@ -258,7 +278,13 @@ test('continue: the message rides in the compaction history, and one line starts
   })
   on('turn.complete', () => ({ text: '' }))
 
-  await $.tool.call({ tool: 'mcp__shift__shift', letter: '.shift/letter.md', after: 'continue', about: 'ABOUT' })
+  await $.tool.call({
+    tool: 'mcp__shift__shift',
+    letter: '.shift/letter.md',
+    after: 'continue',
+    review: 'no_changes_needed',
+    about: 'ABOUT',
+  })
   await $.turn.complete({ turnId: 't1', answer: 'ok', durationMs: 1, isAborted: false, reason: 'answer' })
   await clock.advance(500)
   expect(commands.map(one => one.command)).toEqual(['compact'])
@@ -307,7 +333,13 @@ test('continue: an unrelated compaction neither takes the message nor settles th
   })
   on('turn.complete', () => ({ text: '' }))
 
-  await $.tool.call({ tool: 'mcp__shift__shift', letter: '.shift/letter.md', after: 'continue', about: 'ABOUT' })
+  await $.tool.call({
+    tool: 'mcp__shift__shift',
+    letter: '.shift/letter.md',
+    after: 'continue',
+    review: 'no_changes_needed',
+    about: 'ABOUT',
+  })
   await $.turn.complete({ turnId: 't1', answer: 'ok', durationMs: 1, isAborted: false, reason: 'answer' })
   await clock.advance(500)
 
@@ -338,7 +370,13 @@ test('continue: a /compact that does not compact lets the history go the plain w
   })
   on('turn.complete', () => ({ text: '' }))
 
-  await $.tool.call({ tool: 'mcp__shift__shift', letter: '.shift/letter.md', after: 'continue', about: 'ABOUT' })
+  await $.tool.call({
+    tool: 'mcp__shift__shift',
+    letter: '.shift/letter.md',
+    after: 'continue',
+    review: 'no_changes_needed',
+    about: 'ABOUT',
+  })
   await $.turn.complete({ turnId: 't1', answer: 'ok', durationMs: 1, isAborted: false, reason: 'answer' })
   await clock.advance(500)
 
@@ -360,7 +398,13 @@ test("the owner's message while a shift is under way is held and goes after the 
   })
   on('turn.complete', () => ({ text: '' }))
 
-  await $.tool.call({ tool: 'mcp__shift__shift', letter: '.shift/letter.md', after: 'continue', about: 'ABOUT' })
+  await $.tool.call({
+    tool: 'mcp__shift__shift',
+    letter: '.shift/letter.md',
+    after: 'continue',
+    review: 'no_changes_needed',
+    about: 'ABOUT',
+  })
   await $.turn.complete({ turnId: 't1', answer: 'ok', durationMs: 1, isAborted: false, reason: 'answer' })
   // Typed after the turn that shifted ended, before the history is let go: the engine would run it first.
   const typed = await $.prompt.submit({ text: 'OWNER WORDS', origin: { kind: 'composer' }, wait: false })
@@ -390,7 +434,7 @@ test("wait: the letter rides along with the owner's next prompt, once", async ($
   })
   on('turn.complete', () => ({ text: '' }))
 
-  await $.tool.call({ tool: 'mcp__shift__shift', letter: '.shift/letter.md', after: 'wait', about: 'ABOUT' })
+  await $.tool.call({ tool: 'mcp__shift__shift', letter: '.shift/letter.md', after: 'wait', review: 'no_changes_needed', about: 'ABOUT' })
   await $.turn.complete({ turnId: 't1', answer: 'ok', durationMs: 1, isAborted: false, reason: 'answer' })
   await clock.advance(500)
   await $.prompt.submit({ text: 'a notification', origin: { kind: 'unclassified' }, wait: false })
@@ -530,7 +574,7 @@ test('a fresh process takes the count back from the last shift and the history',
 
 test('the shift tool refuses a bad call', async ($, on) => {
   stubSession(on, project())
-  const answer = await $.tool.call({ tool: 'mcp__shift__shift', letter: '', after: 'wait', about: 'ABOUT' })
+  const answer = await $.tool.call({ tool: 'mcp__shift__shift', letter: '', after: 'wait', review: 'no_changes_needed', about: 'ABOUT' })
   expect(answer.deny).toContain('letter')
 })
 
@@ -545,7 +589,7 @@ test('the history and guide tools answer', async ($, on) => {
   const guide = await $.tool.call({ tool: 'mcp__shift__shift_guide' })
   expect(String(guide.result)).toContain('four nonempty sections')
 
-  await $.tool.call({ tool: 'mcp__shift__shift', letter: '.shift/letter.md', after: 'wait', about: 'ABOUT' })
+  await $.tool.call({ tool: 'mcp__shift__shift', letter: '.shift/letter.md', after: 'wait', review: 'no_changes_needed', about: 'ABOUT' })
   await $.turn.complete({ turnId: 't1', answer: 'ok', durationMs: 1, isAborted: false, reason: 'answer' })
   await clock.advance(500)
   const history = await $.tool.call({ tool: 'mcp__shift__shift_history' })
@@ -1155,7 +1199,7 @@ test('a restored chat gets one section delta, the writer stays quiet, and replac
   const prompt = async () => JSON.stringify(await $.prompt.submit({ text: 'go', origin: { kind: 'composer' }, wait: false }))
   await start()
   const first = await full()
-  expect(first).toContain('Slots · Stable')
+  expect(first).toContain('\n\n  - Slots\n  - Stable')
   id = 'writer'
   await start()
   const written = body.replace('one', 'different body').replace('## Stable', '## Changed')
@@ -1171,7 +1215,7 @@ test('a restored chat gets one section delta, the writer stays quiet, and replac
   expect(result).toContain('Stable (deleted)')
   expect(await prompt()).not.toContain('Slots (changed)')
   await $.session.compact({ trigger: 'auto', messages: [{ role: 'user', text: 'old', toolUses: [] }] })
-  expect(await full()).toContain('Slots · Changed')
+  expect(await full()).toContain('\n\n  - Slots\n  - Changed')
 
   const key = 'context:reader /proj'
   const cached = saved.get(key) as { version?: number; files: string; checkpoint: { mapNotes: string[] } }

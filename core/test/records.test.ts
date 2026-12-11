@@ -26,12 +26,17 @@ import { BOARD, boardWith, check, LETTER, OWNER, TRAPS, WORK } from './fixtures'
 // The checks of the records, about.md and the history, the hint rule and the texts: pure logic over plain values.
 
 test('parseShiftInput refuses an empty letter, an unknown after and a bad about', () => {
-  expect(parseShiftInput({ letter: ' ', after: 'wait', about: 'a' })).toContain('letter')
-  expect(parseShiftInput({ letter: 'l.md', after: 'later', about: 'a' })).toContain('after')
-  expect(parseShiftInput({ letter: 'l.md', after: 'wait', about: '' })).toContain('about')
-  expect(parseShiftInput({ letter: 'l.md', after: 'wait', about: 'a\nb' })).toContain('one line')
-  expect(parseShiftInput({ letter: 'l.md', after: 'wait', about: 'x'.repeat(401) })).toContain('401')
-  expect(parseShiftInput({ letter: ' l.md ', after: 'continue', about: ' a ' })).toEqual({ letter: 'l.md', after: 'continue', about: 'a' })
+  expect(parseShiftInput({ letter: ' ', after: 'wait', review: 'updated', about: 'a' })).toContain('letter')
+  expect(parseShiftInput({ letter: 'l.md', after: 'later', review: 'updated', about: 'a' })).toContain('after')
+  expect(parseShiftInput({ letter: 'l.md', after: 'wait', review: 'updated', about: '' })).toContain('about')
+  expect(parseShiftInput({ letter: 'l.md', after: 'wait', review: 'updated', about: 'a\nb' })).toContain('one line')
+  expect(parseShiftInput({ letter: 'l.md', after: 'wait', review: 'updated', about: 'x'.repeat(401) })).toContain('401')
+  expect(parseShiftInput({ letter: ' l.md ', after: 'continue', review: 'updated', about: ' a ' })).toEqual({
+    letter: 'l.md',
+    after: 'continue',
+    review: 'updated',
+    about: 'a',
+  })
 })
 
 test('the letter needs every section, none empty', () => {
@@ -78,9 +83,17 @@ test('knowledge files have a kind, an about, their entry fields and room', () =>
     '"**Source.**"',
   )
   expect(file('glossary.md', '---\nkind: glossary\nabout: terms\n---\n\n- **shift** — the boundary')).toContain('GLOSSARY.md now')
-  expect(knowledgeMap(WORK.knowledge)).toBe(
-    '- `.shift/knowledge/traps.md` — traps of edits and tests; lessons — lessons.md\n  sections: Edits',
-  )
+  expect(knowledgeMap(WORK.knowledge)).toBe('- `.shift/knowledge/traps.md` — traps of edits and tests; lessons — lessons.md\n\n  - Edits')
+})
+
+test('the knowledge map shows topic summaries and separates sibling files', () => {
+  const annotated = TRAPS.replace('## Edits', '## Edits\n<!-- shift:summary Read before retrying a replacement. -->')
+  expect(
+    knowledgeMap([
+      { name: 'traps.md', text: annotated },
+      { name: 'traps-other.md', text: TRAPS },
+    ]),
+  ).toContain('\n\n  - Edits\\\n    Read before retrying a replacement.\n\n- `.shift/knowledge/traps-other.md`')
 })
 
 test('the summarizer gets the hold and is told not to plan', () => {

@@ -20,6 +20,7 @@ import {
   type Gauge,
   gaugeStatus,
   isSaved,
+  isShiftReview,
   type Looks,
   type Loop,
   type LoopState,
@@ -34,6 +35,7 @@ import {
   readWorkerMap,
   renderSessionFiles,
   resumeShift,
+  SHIFT_REVIEW_REQUIRED,
   type ShiftRole,
   SOURCES,
   START_TOOL,
@@ -43,6 +45,7 @@ import {
   shownTools,
   startSession,
   TASKS_DESCRIPTION,
+  TOOL,
   tasksView,
   waitingNote,
 } from '../../core/src'
@@ -259,6 +262,7 @@ export class Session {
 
   tool(name: string, raw: Fields, turn: string, role: ShiftRole = 'main') {
     if (!mayUseShiftTool(name, role)) return Promise.reject(new Error(MAIN_SHIFT_TOOLS))
+    if (name === TOOL && !isShiftReview(raw.review)) return Promise.reject(new Error(SHIFT_REVIEW_REQUIRED))
     const run = this.toolsDone.then(async () => {
       const project = await projectAt(this.root, this.id)
       if (!project.started) {

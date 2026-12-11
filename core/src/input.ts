@@ -1,6 +1,13 @@
-import { ABOUT_MAX, AFTER, HISTORY_DEFAULT, HISTORY_MAX, LETTER } from './layout'
+import { ABOUT_MAX, AFTER, HISTORY_DEFAULT, HISTORY_MAX, LETTER, SHIFT_REVIEWS } from './layout'
 import { isOneOf, quote } from './markdown'
-import type { ShiftInput } from './types'
+import { REVIEW_DESCRIPTION } from './texts/tools'
+import type { ShiftInput, ShiftReview } from './types'
+
+export const SHIFT_REVIEW_REQUIRED = `Pass review as ${quote(SHIFT_REVIEWS, ' or ')}. ${REVIEW_DESCRIPTION}`
+
+export function isShiftReview(value: unknown): value is ShiftReview {
+  return isOneOf(SHIFT_REVIEWS, value)
+}
 
 // A string argument, trimmed; '' when it is missing or not a string.
 function text(raw: Record<string, unknown>, key: string): string {
@@ -17,15 +24,17 @@ function optional(raw: Record<string, unknown>, key: string): string | null {
 export function parseShiftInput(raw: Record<string, unknown>): ShiftInput | string {
   const letter = text(raw, 'letter')
   const after = raw.after
+  const review = raw.review
+  if (!isShiftReview(review)) return SHIFT_REVIEW_REQUIRED
   if (letter === '') return `letter is empty: write the letter to yourself (${LETTER}) and pass its path.`
   if (!isOneOf(AFTER, after)) return `after must be ${quote(AFTER, ' or ')}.`
 
-  if (raw.about === undefined) return { letter, after }
+  if (raw.about === undefined) return { letter, after, review }
   const about = text(raw, 'about')
   if (!about) return 'about is empty: describe what the stretch did and where you stand.'
   if (about.includes('\n')) return 'about is one line, without line breaks.'
   if (about.length > ABOUT_MAX) return `about is ${about.length} characters, the limit is ${ABOUT_MAX}. Shorten it.`
-  return { letter, after, about }
+  return { letter, after, review, about }
 }
 
 export function parseHistoryCount(raw: Record<string, unknown>): number | string {

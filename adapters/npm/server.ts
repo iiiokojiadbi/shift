@@ -37,6 +37,7 @@ import {
   gaugeStatus,
   HELD_NOTE,
   initialMap,
+  isShiftReview,
   letGoGauge,
   MAIN_SHIFT_TOOLS,
   MOD,
@@ -56,6 +57,7 @@ import {
   SETTINGS,
   SHIFT_COMMAND,
   SHIFT_NOW_DESCRIPTION,
+  SHIFT_REVIEW_REQUIRED,
   SOURCES,
   START_TOOL,
   sessionDoctrine,
@@ -610,11 +612,13 @@ const plugin: Definition = {
     // Every note to the agent mid-run goes with a tool's result: what changed in the records around a tool of the agent,
     // the docs after a write, a hint. A subagent's write gets only the docs.
     await ctx.tool.hook('execute.before', async event => {
+      if (event.tool === TOOL && !isShiftReview((event.input as Record<string, unknown>).review)) return
       if (await apart(event.sessionID)) return
       outside.set(event.id, await beforeTool(courierOf(event.sessionID)))
     })
 
     await ctx.tool.hook('execute.after', async event => {
+      if (event.tool === TOOL && !isShiftReview((event.input as Record<string, unknown>).review)) return
       const { sessionID } = event
       const done = event.status === 'completed' ? event.result : null
       const path = done !== null && WRITING.has(event.tool) ? (event.input as { path?: unknown }).path : undefined
@@ -671,6 +675,8 @@ const plugin: Definition = {
           execute: async (input, call) => {
             const role = await sessionRole(call.sessionID)
             if (!mayUseShiftTool(tool.name, role)) throw new Error(MAIN_SHIFT_TOOLS)
+            const raw = input as Record<string, unknown>
+            if (tool.name === TOOL && !isShiftReview(raw.review)) throw new Error(SHIFT_REVIEW_REQUIRED)
             const session = role === 'main' ? await state(call.sessionID) : undefined
             // What the project is now, not what this chat cached when it opened: a project started since then runs.
             const project = await projectAt(root, call.sessionID)
@@ -679,7 +685,7 @@ const plugin: Definition = {
             // A tool runs only in a run: one begun before the plugin reloaded has no start the plugin heard.
             if (session) session.busy = true
             const run = session?.runs
-            const done = await tool.run(input as Record<string, unknown>, {
+            const done = await tool.run(raw, {
               project: async () => project,
               sessionId: async () => call.sessionID,
               now: async () => Date.now(),

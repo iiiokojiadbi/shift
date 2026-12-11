@@ -10,6 +10,7 @@ description: What the design stands on from outside: similar mechanisms in other
 <!-- /toc -->
 
 ## Similar things in other harnesses
+<!-- shift:summary Compare context resets, checkpoints and selective folding across hosts. -->
 
 The examples below are research observations. For the interfaces Shift currently uses, see [adapters](adapters.md).
 
@@ -18,6 +19,7 @@ The examples below are research observations. For the interfaces Shift currently
 - **billion-context** — the model folds ranges into summaries, early context is kept in layers. The hint and doctrine techniques come from here; targeted folding does not — it is out of scope. The analysis and figures are in `docs/archive/fold-mod-brief.md`.
 
 ## Lessons from billion-context
+<!-- shift:summary Review the observations behind Shift’s hints and the tests they suggest. -->
 
 Read at `e518363`: the article, `CHANGELOG.md`, the core (`kernel/src/compress.ts`, `nudge-text.ts`, `compression-rules.ts`). Almost all of their conclusions come from incident analyses of one user; the controlled data is one 27B model, three runs.
 

@@ -11,19 +11,23 @@ import {
   READ_TOOL,
   RECORD_TOOL,
   SETUP_TOOL,
+  SHIFT_REVIEWS,
   SIZES_TOOL,
   START_TOOL,
   STATUS_TOOL,
   TOOL,
 } from '../layout'
 
-export const TOOL_DESCRIPTION = `Make a shift: the stretch's history is let go, and you continue from your letter to yourself (after: continue) or wait for the owner (after: wait). Before the call the board and the letter must be ready — how is in ${GUIDE_TOOL}, read once per project. After the call, end the turn: one line with continue; with wait, your whole answer to the owner — it is all they read. Only the main agent shifts: a subagent's call is refused.`
+export const REVIEW_DESCRIPTION =
+  'Confirm you reviewed the documentation, section summaries and owner decisions affected by this work. Use updated if you brought them up to date, or no_changes_needed if they were already current.'
+
+export const TOOL_DESCRIPTION = `Make a shift: the stretch's history is let go, and you continue from your letter to yourself (after: continue) or wait for the owner (after: wait). Before the call, prepare the board and letter and confirm your review of the affected documentation and owner decisions. Read ${GUIDE_TOOL} once per project. After the call, end the turn: one line with continue; with wait, your whole answer to the owner — it is all they read. Only the main agent shifts: a subagent's call is refused.`
 
 export const GUIDE_SECTIONS = ['flow', 'records', 'migration'] as const
 export const GUIDE_DESCRIPTION = `Read once before your first shift in a project. Use section "flow" for the shift, letter, refusals and saved history. Use "records" for documentation and keeping records. Use "migration" for upgrading an existing project and retiring old files.`
 
 export const SETUP_DESCRIPTION =
-  "How the mod is set up in this project: every key of settings.toml with its value here, its default and the mod's version it came in; the records by every check a shift makes; the files loaded into every session and whether this session's copy is older than them; the documents with remarks; the layout of .shift/. Call it when setting a project up, after the mod or the settings changed, or when the session's files look stale."
+  "Show the project's effective settings, defaults and the version that introduced each key, the record checks a shift makes, the files loaded into the session and any changes since they were loaded, document remarks and the layout of .shift/. Call without a section to list every missing map summary in active mapped documents and local knowledge."
 
 export const TASKS_DESCRIPTION = 'Show the project-local Beads command for listing tasks'
 
@@ -95,12 +99,13 @@ export const TOOL_SCHEMA = {
       enum: [...AFTER],
       description: 'continue — you go on right after the shift; wait — you wait for the owner.',
     },
+    review: { type: 'string', enum: [...SHIFT_REVIEWS], description: REVIEW_DESCRIPTION },
     about: {
       type: 'string',
       description: `Optional legacy description. Omit when using the opening paragraph of the letter.`,
     },
   },
-  required: ['letter', 'after'],
+  required: ['letter', 'after', 'review'],
 }
 
 // What the model and the owner read of each tool: the label a harness shows, the description, the line of the
@@ -171,8 +176,7 @@ export const TOOL_TEXTS: Record<string, ToolText> = {
   [SETUP_TOOL]: {
     label: 'Shift setup',
     description: `${SETUP_DESCRIPTION} Use section runtime to check the bundled executable or tasks to prepare and locate the project command.`,
-    brief:
-      "how the mod is set up here: the settings with their values and the version each came in, the session's files and whether they changed since the session read them, the documents with remarks.",
+    brief: 'report project setup, record checks and missing map summaries on request.',
     schema: { type: 'object', properties: { section: { type: 'string', enum: ['runtime', 'tasks', 'sbd'] } } },
   },
   [OUTLINE_TOOL]: {

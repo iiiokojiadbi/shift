@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test'
 import { afterTool, afterWrite, atPrompt, beforeTool, type Courier, FRESH_LOOKS, type Looks, runEnded } from '../src/delivery'
+import { docStamps, MAP_END, MAP_START, refreshDocs } from '../src/docs'
 import { acceptShift, sessionFiles, settleShift } from '../src/flows'
 import type { GaugeKeeper } from '../src/hint'
 import { FRESH_LOOP, type Loop, type LoopState } from '../src/loop'
@@ -114,6 +115,64 @@ test('parallel named writes acknowledge their own files and retain an external s
   expect(retry.notes).toEqual(dropped.notes)
   await retry.delivered()
   expect((await prompt()).notes.join('\n')).not.toContain('Usage (changed)')
+})
+
+test('a live prompt refreshes a legacy map with unchanged source stamps and preserves the owner text', async () => {
+  const { project, courier, kept, put } = await setUp()
+  const path = `${ROOT}/docs/a.md`
+  const source = '---\ndescription: A guide\n---\n# Guide\n\n## A\n\n## B\n'
+  await project.store.write(path, source)
+  const olderMap = [
+    '# Shift',
+    '',
+    'Owner rules above.',
+    '',
+    "<!-- shift:docs — written by the mod from each document's description and ## headings; edit those, not this -->",
+    '',
+    '## Documents',
+    '',
+    '### docs/',
+    '',
+    '- `docs/a.md` — A guide',
+    '  sections: A · B',
+    MAP_END,
+    '',
+    'Owner rules below.',
+    '',
+  ].join('\n')
+  await put('SHIFT.md', olderMap)
+  const file = { path: project.settings.files.shift, text: olderMap }
+  const prints = await initialMap(project, [file])
+  // Exercise the older checkpoint that contains entry hashes only.
+  delete prints.documents
+  const stamps = await docStamps(project)
+  kept.looks = { ...kept.looks, docs: stamps, map: prints }
+
+  const prompt = () => atPrompt(courier, { runStarts: true, owner: true })
+  const migration = await prompt()
+  expect(migration.notes).toEqual([])
+  await migration.delivered()
+  const shift = `${R}/SHIFT.md`
+  const migrated = (await project.store.read(shift)) ?? ''
+  expect(migrated).toStartWith(`# Shift\n\nOwner rules above.\n\n${MAP_START}\n`)
+  expect(migrated).toContain('- `docs/a.md` — A guide\n\n  - A\n  - B\n')
+  expect(migrated).toEndWith(`${MAP_END}\n\nOwner rules below.\n`)
+  expect(migrated).not.toMatch(/sections:|\[sections\]|\*\*/)
+  expect(await project.store.read(path)).toBe(source)
+  expect(await docStamps(project)).toEqual(stamps)
+
+  const shiftStamp = (await project.store.stamps(R))['SHIFT.md']
+  await refreshDocs(project, { tocs: false })
+  expect(await project.store.read(shift)).toBe(migrated)
+  expect((await project.store.stamps(R))['SHIFT.md']).toBe(shiftStamp)
+  expect((await prompt()).notes).toEqual([])
+
+  await project.store.write(path, source.replace('## B', '## B\n<!-- shift:summary Read before retrying. -->'))
+  const changed = await prompt()
+  expect(changed.notes.join('\n')).toContain('  - B (changed)\\\n    Read before retrying.')
+  expect(changed.notes.join('\n')).not.toContain('A (changed)')
+  await changed.delivered()
+  expect((await prompt()).notes).toEqual([])
 })
 
 test('a tool that threw is only counted down; a run that ended clears what a dead process left counted', async () => {
@@ -245,7 +304,11 @@ test('a broken task store cannot interrupt a shift, prompt or archive report', a
     throw new Error(`Unexpected archive action: ${req.action}`)
   }
   expect((await sessionFiles(project)).map(f => f.path)).not.toContain('beads:claimed')
-  const accepted = await acceptShift(project, { input: { letter: '.shift/letter.md', after: 'continue' }, sessionId: 'writer', at: 1 })
+  const accepted = await acceptShift(project, {
+    input: { letter: '.shift/letter.md', after: 'continue', review: 'no_changes_needed' },
+    sessionId: 'writer',
+    at: 1,
+  })
   if ('deny' in accepted) throw new Error(accepted.deny)
   const settled = await settleShift(project, { shift: accepted.shift, messages: [], before: 400, after: 20 })
   expect(settled.note.context).toContain(`<letter shift="${id}">\n${LETTER.trim()}`)
