@@ -294,8 +294,7 @@ test('a broken task store cannot interrupt a shift, prompt or archive report', a
   const id = 's-0000000000000001'
   const store = project.store
   const calls: string[] = []
-  store.beads = async (_root, args, stdin) => {
-    if (args[0] !== 'shift-history') throw new Error('Private task database unavailable')
+  store.archive = async (_root, stdin) => {
     const req = JSON.parse(stdin ?? '{}')
     calls.push(req.action)
     if (req.action === 'begin') return JSON.stringify(id)

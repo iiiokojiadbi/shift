@@ -178,7 +178,7 @@ export async function promptRecords(
   const project = await courier.project()
   const session = project.actor
   const durableWait =
-    running === 0 && parkedWait && session && project.store.beads && (await hasArchive(project))
+    running === 0 && parkedWait && session && project.store.archive && (await hasArchive(project))
       ? await archiveCall<string>(project, { action: 'waiting', session: project.deliveryKey ?? session })
       : ''
   let waiting = parkedWait && durableWait !== alreadyDelivered ? durableWait : ''

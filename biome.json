@@ -12,7 +12,13 @@
       "!**/.claude-plugin/types",
       "!adapters/*/hooks/core",
       "!adapters/npm/core",
-      "!adapters/codex/plugin/runtime.js"
+      "!adapters/codex/plugin/runtime.js",
+      "!workspace/project.mjs",
+      "!workspace/app.js",
+      "!adapters/*/archive",
+      "!adapters/*/workspace",
+      "!adapters/codex/plugin/archive",
+      "!adapters/codex/plugin/workspace"
     ]
   },
   "formatter": {

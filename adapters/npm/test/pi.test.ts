@@ -8,13 +8,13 @@ import { historyRuntime } from './native-history'
 import { cleanup, scratch } from './scratch'
 
 let native: Awaited<ReturnType<typeof historyRuntime>>
-const bundled = nodeStore.beads
+const bundled = nodeStore.archive
 beforeAll(async () => {
   native = await historyRuntime()
-  nodeStore.beads = async (root, args, input) => native.run(root, args, input)
+  nodeStore.archive = async (root, input) => native.run(root, input)
 }, 60000)
 afterAll(async () => {
-  nodeStore.beads = bundled
+  nodeStore.archive = bundled
   await cleanup()
 })
 
@@ -124,11 +124,49 @@ test('a project without docs shows no docs tools, neither as tools nor in the do
   expect(await pi.call('shift_record', { action: 'list' })).toContain('No current records')
   const run = { systemPromptOptions: { sections: {} as Record<string, string>, contextFiles: [] }, messageType: 'user' }
   await pi.on('before_agent_start', run)
-  expect(run.systemPromptOptions.sections.shift).toContain('shift-task')
+  expect(run.systemPromptOptions.sections.shift).toContain('sft case list')
   expect(run.systemPromptOptions.sections.shift).not.toContain('doc_outline')
   expect([...pi.tools.keys()].filter(name => name.startsWith('task_'))).toEqual([])
-  expect(await pi.call('shift_guide', { section: 'records' })).toContain('Beads')
+  expect(await pi.call('shift_guide', { section: 'records' })).toContain('tracker')
   expect(pi.tools.get('shift_guide')?.executionMode).toBeUndefined()
+})
+
+test('pi saves its prepared sections when the owner registers the project', async () => {
+  const root = await project({
+    '.shift/board.md': '## Goal\n\nFixture goal\n\n## Current focus\n\nnone\n',
+    '.shift/OWNER.md': '# Pi owner fixture',
+    '.shift/knowledge/fixture.md': '# File\n\n## Wanted\nExact response.  \n\n## Omitted\nDo not include.\n',
+  })
+  const pi = load(root)
+  await pi.on('session_start')
+  const event = () => ({
+    systemPromptOptions: { sections: { other: 'Other extension' } as Record<string, string>, contextFiles: [] },
+    messageType: 'user',
+    text: 'Owner input',
+  })
+  await pi.on('before_agent_start', event())
+  const args = { path: 'knowledge/fixture.md', section: 'Wanted' }
+  expect(await pi.call('shift_read', args)).toBe('## Wanted\nExact response.')
+  expect(native.query(root, { action: 'context-list' })).toEqual([])
+  await writeFile(join(root, '.shift/workspace-id'), '3ae6434e-2939-48f5-bc7d-f64660177371')
+  const run = event()
+  await pi.on('before_agent_start', run)
+  await pi.on('before_agent_start', event())
+  const rows = native.query<{ id: string }[]>(root, { action: 'context-list' })
+  expect(rows).toMatchObject([{ host: 'pi', role: 'main', session: 's1', source: 'prompt' }])
+  const context = native.query<{ doctrine: string; files: string }>(root, { action: 'context-read', id: rows[0]?.id })
+  expect(run.systemPromptOptions.sections.shift).toBe(context.doctrine)
+  expect(context.files).toContain('Pi owner fixture')
+  expect(JSON.stringify(context)).not.toContain('Other extension')
+  expect(JSON.stringify(context)).not.toContain('Owner input')
+
+  const result = await pi.call('shift_read', args)
+  await expect(pi.call('shift_read', { ...args, section: 'Missing' })).rejects.toThrow('Section missing')
+  const reads = native.query<{ id: string }[]>(root, { action: 'context-list', kind: 'read' })
+  expect(reads).toMatchObject([
+    { kind: 'read', host: 'pi', role: 'main', session: 's1', source: 'shift-read', path: '.shift/knowledge/fixture.md', heading: 'Wanted' },
+  ])
+  expect(native.query(root, { action: 'context-read', id: reads[0]?.id })).toEqual({ ...reads[0], text: result })
 })
 
 test('the status counts what the history grew from; settings that turn the mod off take every tool out', async () => {
@@ -509,22 +547,15 @@ test('a task command from an earlier project is not offered once the project has
   await chat.on('session_start')
   const run = { systemPromptOptions: { sections: {} as Record<string, string>, contextFiles: [] }, messageType: 'user' }
   await chat.on('before_agent_start', run)
-  expect(run.systemPromptOptions.sections.shift).toContain('.shift/bin/shift-task')
-  // A folder where the launcher was is not one: the instructions fall back to the setup tool.
-  await rm(join(root, '.shift/bin/shift-task'))
-  await mkdir(join(root, '.shift/bin/shift-task'))
-  run.systemPromptOptions.sections = {}
-  await chat.on('before_agent_start', run)
-  expect(run.systemPromptOptions.sections.shift).toContain('shift_setup(section="tasks")')
-  expect(run.systemPromptOptions.sections.shift).not.toContain('.shift/bin/shift-task')
-  run.systemPromptOptions.sections = {}
+  expect(run.systemPromptOptions.sections.shift).toContain('sft case list')
+  expect(existsSync(join(root, '.shift/bin/shift-task'))).toBe(false)
   // The records go, and a new project is started in the same root: the launcher of the old one is not there.
   await rename(join(root, '.shift'), join(root, '.shift.away'))
   await chat.on('before_agent_start', run)
   expect(await chat.call('shift_start')).toContain('Shift is started')
   run.systemPromptOptions.sections = {}
   await chat.on('before_agent_start', run)
-  expect(run.systemPromptOptions.sections.shift).toContain('shift_setup(section="tasks")')
+  expect(run.systemPromptOptions.sections.shift).toContain('sft case list')
   expect(run.systemPromptOptions.sections.shift).not.toContain('.shift/bin/shift-task')
 })
 

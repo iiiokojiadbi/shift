@@ -1,5 +1,4 @@
 // Generated from core/src by scripts/sync-core.ts — edit the source, not this copy.
-import { type TaskCommandPath, taskInstructions } from '../beads'
 import { TOC_END, TOC_START } from '../docs'
 import {
   ABOUT_MAX,
@@ -54,17 +53,31 @@ We are checking what happens when a device retries a sync. Keep the original cou
 When revising an older board, read its Decisions and Dead ends. Keep an active constraint in Current focus. Preserve durable design in the appropriate document and reusable lessons according to the project's knowledge rules. Keep owner policy in the owner record. Earlier boards remain available in saved shifts.`
 
 const REVIEW_OWNER =
-  'Before shifting and when a decision changes, review only the owner rules affected by the work or decision. Remove a rule whose stated condition has clearly been met. Replace a rule in place when the owner supersedes it. Ask the owner about an uncertain rule when the answer would change what you do.'
+  'Before shifting and when a decision changes, review only the owner rules affected by the work or decision. Remove a rule whose stated condition has clearly been met. When the owner revises a decision, edit the existing rule in place. Ask the owner about an uncertain rule when the answer would change what you do.'
+const TASK_TRACKING =
+  'Task tracking and separate task statuses are optional. Use the tracker the project has chosen. Use sft case list in projects that choose the Shift board.'
+const OWNER_PLACEMENT = `\`${OWNER}\` is the owner's record of decisions every new main chat needs to know. If the project has chosen a tracker, keep case-specific decisions on the card for that case. Without a chosen tracker, use \`## Case — <name>\` or its local equivalent, such as \`## Дело — <name>\`, only for temporary owner decisions about a case. End each of those decisions with \`Until <observable outcome>\`.`
+const OWNER_FORMAT =
+  'Write each rule as a bullet followed by Permanent or Until <observable outcome>. The optional prefix [tasks ID] · or [tasks ID, ID] · points to related cards.'
+const CLOSE_CASE = `When a case ends, move any general rule that still applies from the temporary case section to a general section of \`${OWNER}\`. Preserve useful reasoning or knowledge under the project's documentation rules. Remove expired decisions and delete the case section once empty. Do this as part of closing the case without separate approval.`
 const SECTION_SUMMARIES = `When you create or edit a \`##\` section in an active mapped document or a local knowledge file, put a one-line summary on the next nonblank line after the heading. Use \`<!-- shift:summary Read before changing delivery during a shift. -->\` and say when to open the section. When revising a section, check the summary against the finished text and update it if the meaning changed. When a section matches your situation, open it with \`${READ_TOOL}\` before acting.`
 const NEXT_CONTENT = 'the known result so far, the next concrete action and how to tell when that action is complete'
 
-const OWNER_RULES = `\`${OWNER}\` holds decisions in force across the project, grouped under ## headings, up to ${OWNER_MAX_LINES} lines. Write "none" when empty. Quote wording that determines the rule. Each decision takes two lines:
-- Keep the preview private.
-  [tasks preview-3] · Until the owner approves public access
+const OWNER_RULES = `${OWNER_PLACEMENT}
+
+Group rules under ## headings, up to ${OWNER_MAX_LINES} lines. Write "none" when empty. Quote wording that determines the rule. ${OWNER_FORMAT}
+
+\`\`\`md
+## Project tools
 - Use the project launcher.
   Permanent
 
-The second line is Permanent or Until followed by an observable event. The optional prefix [tasks ID] · or [tasks ID, ID] · points to related issues. Tasks keep their own decisions and evidence. ${REVIEW_OWNER} A closed issue alone settles only a condition explicitly tied to its closure. Keep an uncertain rule in force until it is clarified. Remove exact duplicates of standing instructions. Keep one-off requests in the letter or the issue. An existing free-form record can cross its first shift and later shifts while it matches the latest saved OWNER. Convert the whole record on edit.`
+## Case — Private preview
+- Keep the preview private.
+  Until the owner approves public access
+\`\`\`
+
+${CLOSE_CASE} ${REVIEW_OWNER} A closed issue settles an expiry condition when the rule names that closure. Keep an uncertain rule in force until it is clarified. Remove exact duplicates of standing instructions. Keep one-off requests in the letter or the issue. An existing free-form record can cross its first shift and later shifts while it matches the latest saved OWNER. Convert the whole record on edit.`
 
 const KNOWLEDGE_KINDS = `- \`traps\` — what behaves not as expected: \`### <symptom>\`, then ${KINDS.traps.join(' and ')};
 - \`lessons\` — an approach that worked or failed: \`### <approach>\`, then ${KINDS.lessons.join(' and ')};
@@ -103,14 +116,14 @@ Those documents the mod keeps as you write them. After an Edit or a Write the ma
 // ones shown in this project, in the order given.
 const LETTER_OPENING = `Open "Where I am" with one paragraph of 2–3 short sentences (up to ${ABOUT_MAX} characters). Say what you worked on, what you found or verified, and where that leaves the work. This paragraph becomes the description in later shift history.`
 
-export function doctrineBody(tools: readonly string[], command?: TaskCommandPath | null): string {
+export function doctrineBody(tools: readonly string[]): string {
   return `# Shift
 
 The project's main session owns the shift. Delegated agents return their work to that session. You work in stretches and decide yourself when to shift: the stretch's history is let go, and you continue from where you stopped. You do not change — only what is in front of you does. So everything you need next must be in your records, and a thought you have not written down yet goes into a letter to yourself.
 
 ## Board and letter
 
-\`${BOARD}\` holds stage goals and the current shared focus. Read the board when starting work in an existing project. Write the next step in the letter. Use the built-in tracker when work needs its own status, dependencies or discussion. ${taskInstructions(command)} Update a task, owner rule, board or glossary term when it changes. No board — create it. Before starting the next item, record the outcome of this one. Follow the project's knowledge rules in \`${SHIFT_FILE}\`. For internal records use shift_record (file-backed projects use their paths): read and replace a unique passage, or checkout Markdown, edit the returned path, then apply its revision. Import validates all candidate records before saving them together. To retire a current knowledge record, move any loose original first, then use delete with its revision. At shift time, check the records and write the letter. ${LETTER_OPENING} For unfinished work, record ${NEXT_CONTENT} in Next.
+\`${BOARD}\` holds stage goals and the current shared focus. Read the board when starting work in an existing project. Write the next step in the letter. ${TASK_TRACKING} Update a task, owner rule, board or glossary term when it changes. No board — create it. Before starting the next item, record the outcome of this one. Follow the project's knowledge rules in \`${SHIFT_FILE}\`. For internal records use shift_record (file-backed projects use their paths): read and replace a unique passage, or checkout Markdown, edit the returned path, then apply its revision. Import validates all candidate records before saving them together. To retire a current knowledge record, move any loose original first, then use delete with its revision. At shift time, check the records and write the letter. ${LETTER_OPENING} For unfinished work, record ${NEXT_CONTENT} in Next.
 
 Update project documentation alongside changes to interfaces, workflows or design. When you find stale guidance, verify it against the code and fix it before moving on. ${tools.includes(MENTIONS_TOOL) ? `Use \`${MENTIONS_TOOL}\` to find additional filename references. ` : ''}Shift refreshes the documentation map each time you shift.
 
@@ -120,7 +133,7 @@ ${SECTION_SUMMARIES}
 
 When continuing a tracked issue, include its ID in the letter. Under Goal, use an unordered list of stage outcomes by default. Under Current focus, describe the work underway and any temporary condition other chats need. Update the board when that shared picture changes. On return, check whether the letter's Next still fits the current board. For tracked work, keep issue-specific decisions and evidence on the issue. Dates belong to the mod's snapshots.
 
-\`${OWNER}\` is the owner's standing decisions. On the owner's word, find the rule on that subject, check its scope and revise it in place. Write each decision as a bullet followed by Permanent or Until <observable event>, optionally prefixed with "[tasks ID] · ". ${REVIEW_OWNER} Quote wording that determines its meaning. Keep project terms in \`${GLOSSARY}\`. Read \`${SHIFT_FILE}\` for the project's knowledge rules, documentation, knowledge topics and pinned advice. Keep knowledge local in \`${KNOWLEDGE}/\` until the owner chooses its placement.
+${OWNER_PLACEMENT} ${OWNER_FORMAT} ${CLOSE_CASE} ${REVIEW_OWNER} Quote wording that determines its meaning. Keep project terms in \`${GLOSSARY}\`. Read \`${SHIFT_FILE}\` for the project's knowledge rules, documentation, knowledge topics and pinned advice. Keep knowledge local in \`${KNOWLEDGE}/\` until the owner chooses its placement.
 
 Read \`${GUIDE_TOOL}\` before your first shift in this project. For documentation and records use section "records". For the letter, a refusal or how to continue, use "flow". For plugin updates and projects with legacy files, use "migration".
 
@@ -136,9 +149,9 @@ ${tools.map(name => `- \`${name}\` — ${TOOL_TEXTS[name]?.brief ?? ''}`).join('
 }
 
 // In a tag that names the mod: the agent tells this section from the owner's own instructions.
-export function doctrine(tools: readonly string[], command?: TaskCommandPath | null): string {
+export function doctrine(tools: readonly string[]): string {
   return `<${MOD} note="how the ${MOD} mod works: its tools, its records and when to shift">
-${doctrineBody(tools, command)}
+${doctrineBody(tools)}
 </${MOD}>`
 }
 
@@ -150,12 +163,12 @@ const DOC_WRITING = `When you change what someone using or maintaining the proje
 4. When the owner gives a decision, find earlier wording on the same subject. Name the scope (project, harness, task or field), fold refinements into the existing rule, and keep a quote where its wording matters. Recover an ambiguous reference from its source when possible. Ask if the evidence leaves two meanings that would lead to different actions.
 5. When a design is superseded and its rationale is still useful, mark the reference \`archived: true\` and describe when to consult it. Keep current instructions in the active document. Read the resulting map entry as a new agent would: can you find the right document and tell when its instructions apply? Edit the description, heading or section summary that needs clarification.`
 
-export const GRAPH_LAYOUT = `Default internal Markdown records live in .shift/history.db. Each chat writes its own letter. Record paths in the guide identify their logical names. An explicit project file source, or commit = true, stays file-backed. .shift/beads/ holds this project's private active and closed tasks. .shift/history.db stores letters and versioned project records for retained shifts. Copy the whole project with all writers stopped to transfer both stores and configured files.`
+export const GRAPH_LAYOUT = `Default internal Markdown records live in .shift/history.db. Each chat writes its own letter. Record paths in the guide identify their logical names. An explicit project file source, or commit = true, stays file-backed. .shift/history.db stores letters and versioned project records for retained shifts. Copy the whole project with all writers stopped to transfer both stores and configured files.`
 
 export const GUIDE_RECORDS = [
   '## What goes where',
   GRAPH_LAYOUT,
-  'Write the next step in the letter. Use Beads when work needs its own status, dependencies or discussion.',
+  `Write the next step in the letter. ${TASK_TRACKING}`,
   BOARD_RULES,
   OWNER_RULES,
   GLOSSARY_RULES,
@@ -172,7 +185,7 @@ Use shift_record(action="checkout", name="letter.md"), edit its returned path an
 - Unverified: what still needs evidence.
 - Hold: reasoning and details to carry through the shift.
 
-Call shift with the letter path, after and review. ${REVIEW_DESCRIPTION} Choose continue for autonomous work and wait for the owner's input. After acceptance end the turn with one line for continue, or your complete answer to the owner for wait. If refused, correct the named record and call again. Shift checks the board, owner rules, glossary, knowledge, settings, letter and recorded progress. The guide’s records section describes their formats. Read the restored letter with the board and current project records. When using the tracker, use the project command confirmed in your session instructions or by shift_setup(section="tasks"). Run its prime subcommand.
+Call shift with the letter path, after and review. ${REVIEW_DESCRIPTION} Choose continue for autonomous work and wait for the owner's input. After acceptance end the turn with one line for continue, or your complete answer to the owner for wait. If refused, correct the named record and call again. Shift checks the board, owner rules, glossary, knowledge, settings, letter and recorded progress. The guide’s records section describes their formats. Read the restored letter with the board and current project records. When the letter names a card, open it in the project’s chosen tracker. For the Shift board, use sft case show with its ID.
 
 List saved shifts with shift_history. For an older page, pass the oldest listed ID as before. Use its stable IDs to read a record, compare any pair, export or delete a completed entry. Search saved records locally with action="search" and query. The history window retains [history] full + brief shifts. Completed shifts supply the earlier descriptions and full letters, in that order. Continue from the current letter, delivered last. Read any retained letter by ID. Pending letters stay protected. To resume from a fresh chat use the unshift action.`
 

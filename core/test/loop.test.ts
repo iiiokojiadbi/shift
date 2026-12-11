@@ -107,7 +107,7 @@ test('a failure note that cannot start the next turn waits for the owner instead
 
 test('a failure whose about.md cannot be written is still told, and says so', async () => {
   const { project, loop, rows } = await setUp()
-  project.store.beads = async () => {
+  project.store.archive = async () => {
     throw new Error('disk full')
   }
   await afterTurn(project, loop, harness(digest), true)

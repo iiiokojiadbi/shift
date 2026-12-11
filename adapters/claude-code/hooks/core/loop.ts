@@ -321,7 +321,7 @@ export async function archivedWait(project: Project, id: string) {
   return render(letter, await handBack(project, id, project.actor))
 }
 async function waitingId(project?: Project) {
-  return project?.actor && project.store.beads && (await hasArchive(project))
+  return project?.actor && project.store.archive && (await hasArchive(project))
     ? archiveCall<string>(project, { action: 'waiting', session: project.deliveryKey ?? project.actor })
     : ''
 }

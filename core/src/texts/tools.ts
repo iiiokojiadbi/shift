@@ -28,7 +28,7 @@ export const GUIDE_DESCRIPTION = `Read once before your first shift in a project
 export const SETUP_DESCRIPTION =
   "Show the project's effective settings, defaults and the version that introduced each key, the record checks a shift makes, the files loaded into the session and any changes since they were loaded, document remarks and the layout of .shift/. Call without a section to list every missing map summary in active mapped documents and local knowledge."
 
-export const TASKS_DESCRIPTION = 'Show the project-local Beads command for listing tasks'
+export const TASKS_DESCRIPTION = 'Show how to open cases in the project tracker'
 
 export const SHIFT_NOW_DESCRIPTION = 'Ask the agent to shift now; words typed after it go to the agent with the ask'
 
@@ -174,7 +174,7 @@ export const TOOL_TEXTS: Record<string, ToolText> = {
   },
   [SETUP_TOOL]: {
     label: 'Shift setup',
-    description: `${SETUP_DESCRIPTION} Use section runtime to check the bundled executable or tasks to prepare and locate the project command.`,
+    description: `${SETUP_DESCRIPTION} Use section runtime for archive information or tasks for the project task command.`,
     brief: 'report project setup, record checks and missing map summaries on request.',
     schema: { type: 'object', properties: { section: { type: 'string', enum: ['runtime', 'tasks', 'sbd'] } } },
   },

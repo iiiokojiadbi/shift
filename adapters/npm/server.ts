@@ -45,6 +45,7 @@ import {
   mayUseShiftTool,
   NAMES,
   OWNER_NOT_STARTED,
+  observeContext,
   RESUME_COMMAND,
   RESUME_DESCRIPTION,
   readWorkerMap,
@@ -97,7 +98,6 @@ type WaitOffer = { messageID: string; waiting: string; prefix: string; length: n
 
 // What the plugin keeps of one session; the plugin is one per project, shared by its sessions.
 type Session = {
-  command: import('./core/beads').TaskCommandPath | null
   // The project's settings turn the mod on for it, read as the session first comes; the rows that start it, told once.
   enabled: boolean
   // false in a project that has not started Shift: the one tool that starts it is shown, nothing else.
@@ -221,7 +221,6 @@ const plugin: Definition = {
       const old = !!saved?.block && saved.version !== SESSION_FILES_VERSION
       const files = old ? renderSessionFiles(await sessionFiles(current, { refresh: false })) : saved?.block?.files
       const fresh: Session = {
-        command: begun.command,
         enabled: begun.enabled,
         started: begun.started,
         rows: begun.rows,
@@ -384,7 +383,7 @@ const plugin: Definition = {
     }
 
     async function confirmWait(sessionID: string, session: Session, offer: WaitOffer, project: Project): Promise<void> {
-      if (offer.waiting && project.store.beads && (await hasArchive(project))) await acknowledgeWait(project, offer.waiting)
+      if (offer.waiting && project.store.archive && (await hasArchive(project))) await acknowledgeWait(project, offer.waiting)
       const loop = loopOf(sessionID)
       let deliveredFiles: readonly string[] = [NAMES.letter]
       await loop.update(current => {
@@ -511,8 +510,12 @@ const plugin: Definition = {
       if (role !== 'main') {
         for (const name of OURS) if (!mayUseShiftTool(name, role)) delete event.tools?.[name]
         if (role === 'worker') {
-          const map = await readWorkerMap(await projectAt(root, event.sessionID))
-          if (map !== null) event.system.push({ type: 'text', text: map })
+          const project = await projectAt(root, event.sessionID)
+          const map = await readWorkerMap(project)
+          if (map !== null) {
+            event.system.push({ type: 'text', text: map })
+            await observeContext(project, 'opencode', event.sessionID, 'prompt', { role: 'worker', map })
+          }
         }
         return
       }
@@ -523,12 +526,13 @@ const plugin: Definition = {
       if (session.block === undefined) {
         if (!(await staleLayout(project))) await refreshDocs(project, { tocs: false })
         const files = await sessionFiles(project, { refresh: false })
-        session.block = { doctrine: sessionDoctrine(project.settings, session.command).doctrine, files: renderSessionFiles(files) }
+        session.block = { doctrine: sessionDoctrine(project.settings).doctrine, files: renderSessionFiles(files) }
         session.looks = { ...session.looks, map: await initialMap(project, files), mapNotes: [] }
         await saveContext(event.sessionID, session)
       }
       event.system.push({ type: 'text', text: session.block.doctrine })
       if (session.block.files !== null) event.system.push({ type: 'text', text: session.block.files })
+      await observeContext(project, 'opencode', event.sessionID, 'prompt', { role: 'main', ...session.block })
     })
 
     // A compaction the agent asked for holds what its letter says; any other gets the summarizer's instructions.
@@ -688,6 +692,7 @@ const plugin: Definition = {
             const done = await tool.run(raw, {
               project: async () => project,
               sessionId: async () => call.sessionID,
+              host: 'opencode',
               now: async () => Date.now(),
               role,
               subagent: false,

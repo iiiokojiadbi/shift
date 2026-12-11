@@ -20,6 +20,7 @@ import {
   MAIN_SHIFT_TOOLS,
   mayUseShiftTool,
   OWNER_NOT_STARTED,
+  observeContext,
   type Project,
   RESUME_COMMAND,
   RESUME_DESCRIPTION,
@@ -123,7 +124,7 @@ async function registerCommands($: EngineInterface) {
 async function begin($: EngineInterface, project: Project, settle = true): Promise<void> {
   // A session that did not run Shift before reads the block anew: what it kept is of the project it left.
   const resume = await read($, enabled)
-  const start = await startSession(project, undefined, settle)
+  const start = await startSession(project, settle)
   for (const row of start.rows) $.ui.log(row.text)
   await update($, enabled, () => start.enabled)
   await update($, started, () => start.started)
@@ -187,6 +188,7 @@ export const register: Register = on => {
       if (!child) await registerTools($, project, role)
       const map = await readWorkerMap(project)
       if (map === null) return composed
+      await observeContext(project, 'claude-code', project.actor, 'prompt', { role: 'worker', map })
       return { ...composed, sections: [...composed.sections, { id: `${PLUGIN}:map`, text: map, scope: 'session' }] }
     }
     // A resume, a /clear or a branch resets the state without a session start, and a new root is another project:
@@ -206,6 +208,7 @@ export const register: Register = on => {
     const text: string = (await read($, doctrineText)) ?? sessionDoctrine((await projectOf($)).settings).doctrine
     const own = [{ id: `${PLUGIN}:doctrine`, text, scope: 'session' as const }]
     if (loaded !== null) own.push({ id: `${PLUGIN}:files`, text: loaded, scope: 'session' })
+    await observeContext(current, 'claude-code', current.actor, 'prompt', { role: 'main', doctrine: text, files: loaded })
 
     return { ...composed, sections: [...composed.sections, ...own] }
   })
@@ -263,8 +266,10 @@ export const register: Register = on => {
         .run(e as unknown as Record<string, unknown>, {
           project: () => projectOf($),
           sessionId: () => $.session.id(),
+          host: 'claude-code',
           now: () => $.clock.now(),
           subagent: e.agentId !== undefined,
+          childSession: e.agentId,
           role,
           loop: loopOf($),
           loaded: () => read($, files),

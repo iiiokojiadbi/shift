@@ -134,7 +134,6 @@ test("a project that has not started Shift shows the start tool alone, refuses e
   const store = memoryStore()
   const cold = await loadProject(store, ROOT)
   expect(await startSession(cold)).toEqual({
-    command: null,
     enabled: false,
     started: false,
     rows: [],
@@ -195,6 +194,25 @@ test('a session starts with the rows for the owner, the tools shown and the doct
   expect(off).toMatchObject({ enabled: false, tools: [], rows: [] })
 })
 
+test('automatic workspace startup requires a started, opted-in project and a startup event', async () => {
+  const flag = `${ROOT}/.shift/web.enabled`
+  for (const [seed, startup, expected] of [
+    [started(), true, []],
+    [{ [flag]: '' }, true, []],
+    [started({ [flag]: '' }), false, []],
+    [started({ [flag]: '', [`${ROOT}/.shift/settings.toml`]: 'enabled = false' }), true, []],
+    [started({ [flag]: '' }), true, [ROOT]],
+  ] as const) {
+    const project = await memoryProject(seed)
+    const opened: string[] = []
+    project.store.openWorkspace = async root => {
+      opened.push(root)
+    }
+    await startSession(project, false, startup)
+    expect(opened).toEqual([...expected])
+  }
+})
+
 test('a doctrine built without a session start names the files where the settings put them, and only the tools shown', () => {
   const settings = {
     ...DEFAULT_SETTINGS,
@@ -235,38 +253,17 @@ test('size table shows only sizes and the three newest available letters', async
   }
 })
 
-test('only a confirmed local task command can be recommended on startup, setup or task listing', async () => {
+test('opening task help leaves legacy task data alone', async () => {
   const project = await memoryProject(started())
-  let probes = 0
-  let answer = './.shift/bin/shift-task.exe'
-  project.store.beads = async (_root, args) => {
-    probes++
-    expect(args).toEqual(['shift-install-task'])
-    if (answer === '') throw new Error('foreign executable')
-    return answer
-  }
-  const setup = () => tool('shift_setup').run({ section: 'tasks' }, callOn(project))
-  expect((await startSession(project)).doctrine).toContain('shift_setup(section="tasks")')
-  expect(probes).toBe(0)
-  expect(await setup()).toEqual({ result: expect.stringContaining('./.shift/bin/shift-task.exe prime') })
-  expect(probes).toBe(1)
-  project.settings.tasks.prepare = 'on_start'
-  expect((await startSession(project)).doctrine).toContain('./.shift/bin/shift-task.exe prime')
-  expect(await tasksView(project)).toContain('./.shift/bin/shift-task.exe list')
-  expect(await setup()).toEqual({ result: expect.stringContaining('./.shift/bin/shift-task.exe prime') })
-  for (answer of ['', './unrelated']) {
-    const start = await startSession(project)
-    expect(start.command).toBeNull()
-    expect(start.doctrine).not.toContain('./.shift/bin/shift-task prime')
-    expect(start.doctrine).toContain('shift_setup(section="tasks")')
-    expect(await setup()).toHaveProperty('deny')
-    expect(await tasksView(project)).not.toContain('./.shift/bin/shift-task list')
-  }
+  const start = await startSession(project)
+  expect(start.doctrine).not.toContain('shift-task')
+  expect(await tasksView(project)).toContain('sft case list')
+  expect(project.files.has('/p/.shift/bin/shift-task')).toBe(false)
 })
 
 test('a knowledge-only project delivers topics at startup and reads an entry without the tracker', async () => {
   const project = await memoryProject({ [`${R}/settings.toml`]: '[docs]\ndirs = []', [`${R}/knowledge/traps.md`]: TRAPS })
-  project.store.beads = async () => {
+  project.store.archive = async () => {
     throw new Error('tracker offline')
   }
   const map = (await sessionFiles(project)).find(file => file.path === '.shift/SHIFT.md')?.text

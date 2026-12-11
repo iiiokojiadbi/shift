@@ -11,8 +11,8 @@ export const hasArchive = (p: Project) => p.store.exists(`${p.root}/${ARCHIVE_DB
 
 export type SavedEntry = { id: string; about: string; state: string; files: Record<string, string> }
 export async function archiveCall<T>(p: Project, request: Record<string, unknown>): Promise<T> {
-  if (!p.store.beads) throw new Error('This adapter has no bundled history runtime.')
-  return JSON.parse(await p.store.beads(p.root, ['shift-history'], JSON.stringify(request)))
+  if (!p.store.archive) throw new Error('This adapter has no bundled history runtime.')
+  return JSON.parse(await p.store.archive(p.root, JSON.stringify(request)))
 }
 export async function savedEntries(
   p: Project,

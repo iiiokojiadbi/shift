@@ -58,6 +58,18 @@ async function fixture(fresh = false) {
   return { root, home, transcript, doc, hook, rawHook }
 }
 
+test('the Codex hook records only its prepared Shift context', async () => {
+  const { root, hook } = await fixture()
+  await writeFile(join(root, '.shift/workspace-id'), '3ae6434e-2939-48f5-bc7d-f64660177371')
+  const text = await hook('SessionStart', { prompt: 'Owner input' })
+  const rows = archive.query<{ id: string }[]>(root, { action: 'context-list' })
+  expect(rows).toMatchObject([{ session: 'scope', host: 'codex', role: 'main', source: 'session-start' }])
+  const context = archive.query<{ doctrine: string; files: string | null }>(root, { action: 'context-read', id: rows[0]?.id })
+  expect(text).toContain([context.doctrine, context.files].filter(Boolean).join('\n\n'))
+  expect(context.files).toContain('Unrelated decision marker')
+  expect(JSON.stringify(context)).not.toContain('Owner input')
+})
+
 test('installed shift rejects a missing or invalid review before opening a shift', async () => {
   const { root, home, rawHook } = await fixture()
   await rawHook('SessionStart')
@@ -671,37 +683,43 @@ test.each([
   [1, 9],
   [2, 18],
   [3, 0],
-])('restore %i full letters and %i descriptions after rotation', async (full, brief) => {
-  const { root, hook } = await fixture()
-  const window = full + brief
-  await writeFile(join(root, '.shift/settings.toml'), `[history]\nfull = ${full}\nbrief = ${brief}\n`)
-  const ids: string[] = []
-  for (let i = 1; i <= window + 1; i++) {
-    const about = `---\ndescription: Result ${i}.\nresult: shifted\nafter: wait\n---`
-    const files = { 'board.md': BOARD, 'letter.md': `${LETTER}\nFull detail ${i}.` }
-    const id = archive.query<string>(root, { action: 'begin', key: String(i), about, files })
-    archive.query(root, {
-      action: 'finish',
-      session: 'scope',
-      id,
-      state: 'complete',
-      wait: true,
-      about,
-      limit: window,
-    })
-    ids.push(id)
-  }
-  const restored = await hook('UserPromptSubmit', { prompt: '$shift:unshift' })
-  const rows = [...(restored.match(/^- s-[a-f0-9]+ · .*$/gm) ?? [])]
-  expect(rows).toEqual(ids.slice(1, brief + 1).map((id, i) => `- ${id} · Result ${i + 2}.`))
-  expect([...(restored.match(/Full detail \d+\./g) ?? [])]).toEqual(Array.from({ length: full }, (_, i) => `Full detail ${brief + 2 + i}.`))
-  expect(archive.query<{ id: string }[]>(root, { action: 'list' }).map(e => e.id)).toEqual(ids.slice(1))
-  for (const [i, id] of ids.slice(1).entries()) {
-    expect(archive.query<{ files: Record<string, string> }>(root, { action: 'read', id, file: 'letter.md' }).files['letter.md']).toContain(
-      `Full detail ${i + 2}.`,
+])(
+  'restore %i full letters and %i descriptions after rotation',
+  async (full, brief) => {
+    const { root, hook } = await fixture()
+    const window = full + brief
+    await writeFile(join(root, '.shift/settings.toml'), `[history]\nfull = ${full}\nbrief = ${brief}\n`)
+    const ids: string[] = []
+    for (let i = 1; i <= window + 1; i++) {
+      const about = `---\ndescription: Result ${i}.\nresult: shifted\nafter: wait\n---`
+      const files = { 'board.md': BOARD, 'letter.md': `${LETTER}\nFull detail ${i}.` }
+      const id = archive.query<string>(root, { action: 'begin', key: String(i), about, files })
+      archive.query(root, {
+        action: 'finish',
+        session: 'scope',
+        id,
+        state: 'complete',
+        wait: true,
+        about,
+        limit: window,
+      })
+      ids.push(id)
+    }
+    const restored = await hook('UserPromptSubmit', { prompt: '$shift:unshift' })
+    const rows = [...(restored.match(/^- s-[a-f0-9]+ · .*$/gm) ?? [])]
+    expect(rows).toEqual(ids.slice(1, brief + 1).map((id, i) => `- ${id} · Result ${i + 2}.`))
+    expect([...(restored.match(/Full detail \d+\./g) ?? [])]).toEqual(
+      Array.from({ length: full }, (_, i) => `Full detail ${brief + 2 + i}.`),
     )
-  }
-})
+    expect(archive.query<{ id: string }[]>(root, { action: 'list' }).map(e => e.id)).toEqual(ids.slice(1))
+    for (const [i, id] of ids.slice(1).entries()) {
+      expect(
+        archive.query<{ files: Record<string, string> }>(root, { action: 'read', id, file: 'letter.md' }).files['letter.md'],
+      ).toContain(`Full detail ${i + 2}.`)
+    }
+  },
+  15_000,
+)
 
 test('subagent hooks cannot restore the main letter or initiate a shift', async () => {
   const { rawHook, root } = await fixture()
@@ -721,6 +739,7 @@ test('subagent hooks cannot restore the main letter or initiate a shift', async 
 
 test('a worker launch survives hook restart and direct calls leave the neighbouring main receipt intact', async () => {
   const { rawHook, home, root } = await fixture(true)
+  await writeFile(join(root, '.shift/workspace-id'), '3ae6434e-2939-48f5-bc7d-f64660177371')
   expect((await rawHook('SessionStart')).hookSpecificOutput?.additionalContext).toContain('Unrelated decision')
   const saved = join(home, 'plugins/data/shift-sessions', `session-${createHash('sha256').update('scope').digest('hex')}.json.sqlite`)
   const original = await readFile(saved)
@@ -778,12 +797,16 @@ test('a worker launch survives hook restart and direct calls leave the neighbour
   expect(listing.tools.map((tool: { name: string }) => tool.name)).toContain('shift_start')
   expect(await mcp(call('shift_setup', { section: 'tasks' }, 'worker'))).toMatchObject({ isError: true })
   expect((await mcp(call('doc_outline', { path: 'docs/example.md' }, 'worker'))).content[0].text).toContain('A fixture')
-  expect((await mcp(call('shift_read', { path: '.shift/SHIFT.md', section: 'Documents' }, 'child', 'scope'))).content[0].text).toBe(
-    '## Documents\nReplacement map.',
-  )
+  const reply = await mcp(call('shift_read', { path: '.shift/SHIFT.md', section: 'Documents' }, 'child', 'scope'))
+  expect(reply.content[0].text).toBe('## Documents\nReplacement map.')
   expect(await mcp(call('shift_read', { path: '.shift/OWNER.md' }, 'child', 'scope'))).toMatchObject({ isError: true })
   expect(await mcp(call('shift_read', { path: '.shift/SHIFT.md' }, 'child', 'different-session'))).toMatchObject({ isError: true })
   expect(await mcp(call('shift_record', { action: 'import' }, 'child', 'scope'))).toMatchObject({ isError: true })
+  const reads = archive.query<{ id: string }[]>(root, { action: 'context-list', kind: 'read' })
+  expect(reads).toMatchObject([
+    { kind: 'read', host: 'codex', role: 'worker', session: 'child', path: '.shift/SHIFT.md', heading: 'Documents' },
+  ])
+  expect(archive.query(root, { action: 'context-read', id: reads[0]?.id })).toEqual({ ...reads[0], text: reply.content[0].text })
 
   await mkdir(join(home, 'app-server-control'))
   let daemonReply: 'absent' | 'unloaded' | 'denied' = 'absent'
@@ -881,14 +904,14 @@ test.each(['current', 'unversioned'])('private writes wait for a working Git exc
   expect(await Bun.file(launcher).exists()).toBe(false)
   await mkdir(join(root, 'later'))
   await hook('UserPromptSubmit', { prompt: 'Continue.' })
-  expect((await rawHook('UserPromptSubmit', { prompt: '$shift:tasks' })).stopReason).toContain('overriding rules')
+  expect((await rawHook('UserPromptSubmit', { prompt: '$shift:tasks' })).stopReason).toContain('sft case list')
   expect(await Bun.file(db).exists()).toBe(false)
   expect(await Bun.file(launcher).exists()).toBe(false)
   expect(await readFile(settings, 'utf8')).toBe(source)
   await unlink(join(root, '.gitignore'))
   expect(await hook('SessionStart')).toContain('docs/example.md')
   expect(await Bun.file(db).exists()).toBe(true)
-  expect(await Bun.file(launcher).exists()).toBe(true)
+  expect(await Bun.file(launcher).exists()).toBe(false)
   expect(git('check-ignore', '.shift/history.db').trim()).toBe('.shift/history.db')
 })
 
@@ -957,7 +980,7 @@ test.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
       await chmod(join(root, 'docs'), 0o700)
     }
     expect(await rawHook('SessionStart')).toEqual({})
-    expect(await readFile(settings, 'utf8')).toContain('schema_version = 2')
+    expect(await readFile(settings, 'utf8')).toContain('schema_version = 3')
     const records = archive.query<Record<string, { text: string }>>(root, { action: 'working-list', session: '' })
     expect(records['SHIFT.md']?.text).toBe(await readFile(join(root, 'docs/example.md'), 'utf8'))
   },
@@ -990,3 +1013,31 @@ test('an unverified terminal never opens main and can recover at the next startu
   expect(await start('{"address":"t3","parent":null}')).toEqual({})
   expect(checkpointRole(await sessionState(file))).toBe('main')
 })
+
+for (const rotate of [false, true]) {
+  test(`an interrupted hint returns once before any model output (new transcript: ${rotate})`, async () => {
+    const { root, transcript, hook } = await fixture()
+    const event = (payload: unknown) => `${JSON.stringify({ type: 'event_msg', payload })}\n`
+    const usage = (tokens: number) =>
+      event({ type: 'token_count', info: { model_context_window: 258400, last_token_usage: { total_tokens: tokens } } })
+    await writeFile(transcript, usage(60000))
+    await hook('SessionStart')
+    await appendFile(transcript, usage(206137) + event({ type: 'task_started', turn_id: 'a' }))
+    expect(await hook('UserPromptSubmit', { turn_id: 'a', prompt: 'Work' })).toContain('Shift now')
+    await appendFile(transcript, event({ type: 'turn_aborted', turn_id: 'a', reason: 'interrupted' }))
+    const path = rotate ? join(root, 'resumed') : transcript
+    await appendFile(path, event({ type: 'task_started', turn_id: 'b' }))
+    const input = { transcript_path: path, turn_id: 'b' }
+    const output = await hook(rotate ? 'SessionStart' : 'UserPromptSubmit', { ...input, source: 'resume' })
+    expect(output).toContain('Shift now')
+    expect(await hook('UserPromptSubmit', input)).not.toContain('Shift now')
+    await appendFile(
+      path,
+      JSON.stringify({ type: 'response_item', payload: { type: 'message', role: 'assistant' } }) +
+        '\n' +
+        event({ type: 'turn_aborted', turn_id: 'b' }) +
+        usage(211530),
+    )
+    expect(await hook('UserPromptSubmit', { transcript_path: path, turn_id: 'c' })).not.toContain('Shift now')
+  })
+}

@@ -1,5 +1,5 @@
 import type { EngineInterface } from 'claude-code'
-import { beadsExecutable, loadProject, type Project, type Store } from './core/index'
+import { loadProject, type Project, type Store } from './core/index'
 
 function fsErrorCode(error: unknown): string | undefined {
   const cause = error as { code?: string; message?: string } | null
@@ -13,25 +13,28 @@ function fsErrorCode(error: unknown): string | undefined {
 export function claudeStore($: EngineInterface): Store {
   return {
     nativeRecords: true,
-    beads: async (root, args, stdin) => {
-      const argv = [...(await runtimeCommand($)), root, ...args]
-      if (args[0] === 'shift-history') {
-        const child = $.process.spawn({ argv, ...(stdin === undefined ? {} : { input: stdin }) })
-        const stdout: string[] = [],
-          stderr: string[] = []
-        for (;;) {
-          const piece = await child.next()
-          if (piece.done) {
-            if (piece.value.code !== 0) throw new Error(stderr.join('').trim() || 'Storage process failed.')
-            return stdout.join('')
-          }
-          ;(piece.value.stream === 'stdout' ? stdout : stderr).push(piece.value.text)
+    openWorkspace: async root => {
+      const child = $.process.spawn({ argv: ['node', `${$.plugin.root}/workspace/cli.mjs`, 'web', '--project', root, '--no-open'] })
+      for (;;) {
+        const part = await child.next()
+        if (part.done) {
+          if (part.value.code !== 0) throw new Error('Workspace startup failed.')
+          return
         }
       }
-      const run = await $.process.run(argv, stdin === undefined ? {} : { stdin })
-      if (run.exitCode !== 0) throw new Error(run.stderr.trim() || `Beads exited with ${run.exitCode}.`)
-      if (run.isStdoutTruncated) throw new Error('Bundled runtime output exceeded the host process limit.')
-      return run.stdout
+    },
+    archive: async (root, request) => {
+      const child = $.process.spawn({ argv: ['node', `${$.plugin.root}/archive/cli.mjs`, `${root}/.shift/history.db`], input: request })
+      const stdout: string[] = [],
+        stderr: string[] = []
+      for (;;) {
+        const piece = await child.next()
+        if (piece.done) {
+          if (piece.value.code !== 0) throw new Error(stderr.join('').trim() || 'Storage process failed.')
+          return stdout.join('')
+        }
+        ;(piece.value.stream === 'stdout' ? stdout : stderr).push(piece.value.text)
+      }
     },
     read: path =>
       $.fs.read(path).then(
@@ -84,18 +87,6 @@ export function claudeStore($: EngineInterface): Store {
       return ran === null ? null : { code: ran.exitCode, stdout: ran.stdout, stderr: ran.stderr }
     },
   }
-}
-
-async function runtimeCommand($: EngineInterface): Promise<string[]> {
-  // The npm plugin uses the shared lazy runtime. A checkout or Git-source plugin carries its vendor executable.
-  if (await $.fs.exists(`${$.plugin.root}/native-runtime.json`)) return ['node', `${$.plugin.root}/native.cjs`]
-  const windows = (await $.env.get('OS')) === 'Windows_NT'
-  const [os, arch] = windows
-    ? ['Windows_NT', (await $.env.get('PROCESSOR_ARCHITECTURE')) ?? '']
-    : (await $.process.run(['uname', '-sm'])).stdout.trim().split(/\s+/)
-  const name = beadsExecutable(os ?? '', arch ?? '')
-  if (!name) throw new Error(`No embedded Beads build for ${os}/${arch}.`)
-  return [`${$.plugin.root}/vendor/${name}`]
 }
 
 // The session's project, loaded once for the hook or tool call at hand.

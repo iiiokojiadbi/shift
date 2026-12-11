@@ -10,7 +10,6 @@ export type Settings = {
   // Where knowledge goes; null until the owner said, and then it stays in the records' knowledge folder.
   knowledge: Placement | null
   history: { full: number; brief: number }
-  tasks: { prepare: 'on_demand' | 'on_start' }
   hints: { soft: boolean }
   // true lets the project's git take the records in; false keeps them out, the mod excludes them itself.
   commit: boolean
@@ -44,7 +43,6 @@ export const DEFAULT_SETTINGS: Settings = {
   enabled: true,
   knowledge: null,
   history: { full: 1, brief: 9 },
-  tasks: { prepare: 'on_demand' },
   hints: { soft: true },
   commit: false,
   files: { shift: SHIFT_FILE, owner: OWNER, glossary: GLOSSARY, always: [] },
@@ -70,7 +68,6 @@ const KINDS = {
   limit: (value: Value) => (typeof value === 'number' && Number.isSafeInteger(value) && value > 0 ? null : 'a safe whole number above 0'),
   count: (value: Value) =>
     typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? null : 'a safe whole number of 0 or more',
-  prepare: (value: Value) => (value === 'on_start' || value === 'on_demand' ? null : '"on_start" or "on_demand"'),
   placement: (value: Value) => ((PLACEMENTS as readonly unknown[]).includes(value) ? null : `one of ${quote(PLACEMENTS)}`),
 }
 
@@ -80,7 +77,7 @@ type Key = {
   key: string
   since: string
   kind: keyof typeof KINDS
-  at: [keyof Settings] | ['files' | 'docs' | 'history' | 'tasks' | 'hints', string]
+  at: [keyof Settings] | ['files' | 'docs' | 'history' | 'hints', string]
   about: string
 }
 
@@ -121,13 +118,6 @@ export const SETTING_KEYS: readonly Key[] = [
     kind: 'count',
     at: ['history', 'brief'],
     about: 'Number of earlier descriptions (integer >= 0). The archive retains full + brief completed shifts.',
-  },
-  {
-    key: 'tasks.prepare',
-    since: 'schema 2',
-    kind: 'prepare',
-    at: ['tasks', 'prepare'],
-    about: 'Prepare the optional tracker on first request ("on_demand") or at session start ("on_start").',
   },
   {
     key: 'hints.soft',
@@ -212,7 +202,7 @@ export const SETTING_KEYS: readonly Key[] = [
 function slot(settings: Settings, { at }: Key): [Record<string, unknown>, string] {
   const [first, second] = at
 
-  return second === undefined ? [settings, first] : [settings[first as 'files' | 'docs' | 'history' | 'tasks' | 'hints'], second]
+  return second === undefined ? [settings, first] : [settings[first as 'files' | 'docs' | 'history' | 'hints'], second]
 }
 
 // The settings a file gives and the keys it sets itself; what is wrong with it otherwise.
@@ -220,7 +210,7 @@ export type ParsedSettings = { settings: Settings; set: ReadonlySet<string> }
 
 // An index in this table is the source schema. Each step sees the original
 // keys, including retired ones. Cleanup and validation run after the last step.
-const MIGRATIONS = [migrateUnversioned, migrateHistoryWindow]
+const MIGRATIONS = [migrateUnversioned, migrateHistoryWindow, retireTaskLauncher]
 export const SETTINGS_SCHEMA = MIGRATIONS.length
 
 const EXAMPLES: Record<string, string> = {
@@ -272,6 +262,16 @@ function migrateUnversioned(sections: Sections): { legacyMap?: string } | string
     sections.set('docs', docs)
   }
   return { legacyMap: former }
+}
+
+function retireTaskLauncher(sections: Sections): Record<string, never> {
+  const rows = sections.get('tasks')
+  if (rows) {
+    const comments = rows.filter(row => !row.raw.startsWith('# Shift: Prepare the optional tracker on first request')).flatMap(commentsOf)
+    sections.get('')?.push(...comments)
+    sections.delete('tasks')
+  }
+  return {}
 }
 
 function migrateHistoryWindow(sections: Sections): Record<string, never> | string {
@@ -340,7 +340,6 @@ export function settingsDocument(text: string, upgrade: boolean): Document | str
   const settings: Settings = {
     ...DEFAULT_SETTINGS,
     history: { ...DEFAULT_SETTINGS.history },
-    tasks: { ...DEFAULT_SETTINGS.tasks },
     hints: { ...DEFAULT_SETTINGS.hints },
     files: { ...DEFAULT_SETTINGS.files },
     docs: { ...DEFAULT_SETTINGS.docs },

@@ -1,0 +1,125 @@
+import { closeSync, lstatSync, mkdirSync, openSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { archiveFormat } from './bbolt.mjs'
+import { contextCall } from './context.mjs'
+import { publishArchive, useLegacy } from './migration.mjs'
+import { mayCreate, missingArchive, readActions, transact } from './operations.mjs'
+import { draftOperation } from './records.mjs'
+import { archiveStore, legacyStore, migrationKey, openStore, readStore } from './store.mjs'
+
+const writeActions = new Set(['begin', 'finish', 'received', 'delete', 'working-write', 'working-delete', 'migrate'])
+
+function request(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('expected an archive request object')
+  const r = {}
+  for (const key of ['action', 'before', 'text', 'revision', 'file', 'compare', 'session', 'query', 'id', 'key', 'about', 'state']) {
+    r[key] = raw[key] ?? ''
+    if (typeof r[key] !== 'string') throw new Error(`${key} must be a string`)
+    r[key] = r[key].toWellFormed()
+  }
+  for (const key of ['deferRotation', 'completedOnly', 'upcoming', 'wait']) {
+    r[key] = raw[key] ?? false
+    if (typeof r[key] !== 'boolean') throw new Error(`${key} must be a boolean`)
+  }
+  for (const key of ['letters', 'limit']) {
+    r[key] = raw[key] ?? 0
+    if (!Number.isInteger(r[key])) throw new Error(`${key} must be an integer`)
+  }
+  for (const key of ['expected', 'files', 'changes']) {
+    r[key] = raw[key] ?? (key === 'expected' ? undefined : {})
+    if (r[key] === undefined) continue
+    if (typeof r[key] !== 'object' || Array.isArray(r[key])) throw new Error(`${key} must be an object`)
+    r[key] = Object.fromEntries(
+      Object.entries(r[key]).map(([name, value]) => {
+        if (key !== 'changes') {
+          if (value != null && typeof value !== 'string') throw new Error(`${key} values must be strings`)
+          return [name.toWellFormed(), (value ?? '').toWellFormed()]
+        }
+        if (value != null && (typeof value !== 'object' || Array.isArray(value))) throw new Error('expected a working record change')
+        const revision = value?.revision ?? ''
+        const text = value?.text ?? ''
+        if (typeof revision !== 'string' || typeof text !== 'string') throw new Error('working revision and text must be strings')
+        return [name.toWellFormed(), { revision: revision.toWellFormed(), text: text.toWellFormed() }]
+      }),
+    )
+  }
+  return r
+}
+
+function privateDirectory(path, create) {
+  if (create) {
+    try {
+      mkdirSync(path, { mode: 0o700 })
+    } catch (error) {
+      if (error.code !== 'EEXIST') throw error
+    }
+  }
+  const info = lstatSync(path, { throwIfNoEntry: false })
+  if (info && !info.isDirectory()) throw new Error(`expected a private directory at ${path}`)
+}
+
+function detect(path) {
+  const info = lstatSync(path, { throwIfNoEntry: false })
+  if (!info) return 'missing'
+  const directory = info.isDirectory()
+  const data = directory ? join(path, 'data.mdb') : path
+  if (!(directory ? lstatSync(data, { throwIfNoEntry: false }) : info)?.isFile()) {
+    throw new Error('expected a regular shift archive or a directory containing data.mdb')
+  }
+  const fd = openSync(data, 'r')
+  try {
+    const format = archiveFormat(fd)
+    return directory ? (format === 'lmdb' ? 'lmdb-directory' : 'unknown') : format
+  } finally {
+    closeSync(fd)
+  }
+}
+
+export async function archiveCall(path, raw) {
+  if (['context-put', 'context-list', 'context-read'].includes(raw?.action)) return contextCall(path, raw)
+  const r = request(raw)
+  if (r.action.startsWith('draft-')) {
+    privateDirectory(dirname(path), true)
+    return draftOperation(path, r)
+  }
+  const readOnly = readActions.has(r.action)
+  if (!readOnly && !writeActions.has(r.action)) throw new Error('unknown archive operation')
+  privateDirectory(dirname(path), Boolean(mayCreate(r)))
+  for (;;) {
+    const format = detect(path)
+    if (format === 'missing') {
+      if (readOnly) return missingArchive(r.action)
+      if (!mayCreate(r)) throw new Error('no saved shift or missing initial records')
+      await publishArchive(path)
+      continue
+    }
+    if (format === 'bbolt' || format === 'retired') {
+      if (!readOnly && process.platform === 'win32') {
+        throw new Error(
+          'Convert an offline copy of this bbolt archive on Linux or macOS, then put the converted file in the history.db directory as data.mdb.',
+        )
+      }
+      const legacy = await useLegacy(path, !readOnly, snapshot => transact(legacyStore(snapshot), r))
+      if (legacy.retry) continue
+      return legacy.result
+    }
+    if (format !== 'lmdb' && format !== 'lmdb-directory') throw new Error('unrecognized shift archive')
+    if (format === 'lmdb' && process.platform === 'win32') {
+      throw new Error('Move the offline LMDB file into the history.db directory as data.mdb before opening it on Windows.')
+    }
+
+    const db = openStore(path, readOnly || r.action === 'migrate')
+    try {
+      if (r.action === 'migrate') {
+        return readStore(db, transaction => {
+          archiveStore(db, transaction)
+          return db.get(migrationKey, { transaction }) ?? null
+        })
+      }
+      if (readOnly) return readStore(db, transaction => transact(archiveStore(db, transaction), r))
+      return db.transactionSync(() => transact(archiveStore(db), r))
+    } finally {
+      await db.close()
+    }
+  }
+}

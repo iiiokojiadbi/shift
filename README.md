@@ -9,7 +9,7 @@ Shift lets a coding agent carry a long project across context resets. The agent 
 
 ## Install
 
-All four hosts use the same release of `@iiiokojiadbi/shift`.
+All four hosts use the same release of `@iiiokojiadbi/shift`. Install Node.js 22.12 or newer for archive operations and the workspace CLI. npm supplies the native LMDB dependency. Marketplace checkouts can fetch the dependencies pinned in the plugin lockfile on first use.
 
 ### Codex
 
@@ -20,7 +20,7 @@ codex plugin marketplace add iiiokojiadbi/agent-plugins
 codex plugin add shift@shift
 ```
 
-If `shift` already points to the old Git source, close Codex clients using Shift, then run `codex plugin marketplace remove shift` before the two commands above. The new catalog resolves `latest` on npm and carries no Shift source history. Reopen with `codex resume` and review changed hooks in `/hooks`. Existing threads and project records stay in place. In an existing project that used the task tracker, run `$shift:tasks` or call `shift_setup(section="tasks")` to refresh the project launcher. Its old path may point to a removed plugin version. The tracker data stays in `.shift/beads/`.
+If `shift` already points to the old Git source, close Codex clients using Shift, then run `codex plugin marketplace remove shift` before the two commands above. The new catalog resolves `latest` on npm and carries no Shift source history. Reopen with `codex resume` and review changed hooks in `/hooks`. Existing threads and project records stay in place.
 
 For future updates, close the clients and run `codex plugin marketplace upgrade shift`. Agent-initiated shifts use the local app server. If its daemon is stopped, run `codex app-server daemon start` and reopen the client.
 
@@ -45,8 +45,6 @@ pi install npm:@iiiokojiadbi/shift
 opencode plugin add @iiiokojiadbi/shift
 ```
 
-The native runtime is available for Linux and macOS on x64 and arm64, and for Windows on x64. If the package manager installed the matching optional dependency, Shift can use it offline. Otherwise the first operation that needs the runtime installs the exact platform version through npm. Node.js and npm must be on PATH for a cold installation. The resulting cache is shared across hosts for the same user and release. [Platform and cache details](docs/development.md#commands)
-
 ## Start in a project
 
 Open a session in the project and give the agent work. Shift stays out of a project until you ask for it: it writes nothing there, adds nothing to the agent's prompt and sends no reminders. Say "start Shift" and the agent starts it — commented settings in `.shift/settings.toml` and an empty board — then sees the documentation map and record instructions. The agent maintains its board and chooses when to shift. A final reminder tells it when the current stretch should end.
@@ -55,7 +53,7 @@ Open a session in the project and give the agent work. Shift stays out of a proj
 |---|---|---|
 | Ask for a shift now | `$shift:shift` | `/shift` |
 | Pick up a saved shift in a fresh session | `$shift:unshift` | `/unshift` |
-| Find the project task command | `$shift:tasks` | `/shift-tasks` |
+| Find the built-in task command | `$shift:tasks` | `/shift-tasks` |
 | Show Shift's estimated context size | `$shift:sizes` | Ask the agent to call `shift_sizes` |
 
 In the Codex message box, type `$shift` and select an action. The aliases `//shift`, `//unshift`, `//shift-tasks` and `//shift_sizes` also work. You can append a request to a shift or restore action. A letter from a shift that is waiting for you comes with your next message.
@@ -84,24 +82,22 @@ Codex gives a built-in subagent the map when it starts. After its own compaction
 ## What carries forward
 
 - The **board** gives the stage goals and current shared focus. The current **letter** gives the agent's next step, what remains to verify and what to hold.
-- The **documentation map** points to project docs and local lessons. Standing **owner decisions** and the **glossary** are available when the session starts and after a shift.
+- The **documentation map** points to project docs and local lessons. Every new main chat receives the owner decisions it needs from **OWNER.md**, along with the **glossary**.
 - By default, the agent receives the current letter and nine earlier descriptions. It can read the full records of any retained shift by ID. Change `[history] full` and `brief` for a different window.
 
 Current internal records are Markdown in `.shift/history.db`, alongside the saved shifts. Shift keeps this directory private by default. The agent can replace an exact passage or check out a temporary Markdown draft and apply it against its revision. Project documentation stays in its own files. [Records and settings](docs/records.md)
 
 ## Optional task tracker
 
-The next step belongs in the letter. When work needs its own status, dependencies or discussion, prepare the built-in Beads tracker with `shift_setup(section="tasks")` or the task command above. From the project root, run:
+The next step belongs in the letter. Task tracking and separate statuses are optional. Use whichever tracker the project has chosen, and keep decisions about a case on its card. With no chosen tracker, keep temporary owner decisions in a `## Case — <name>` section of `OWNER.md` with an observable `Until` condition. At case closure, move any still-applicable general rule to a general section. Preserve useful knowledge under the project's documentation rules, remove expired entries and delete the case section once empty. [Owner decisions and case cleanup](docs/records.md#ownermd-glossarymd-shiftmd)
 
-```sh
-./.shift/bin/shift-task prime
-```
+To use the local Shift board, install the same package globally with `npm install -g @iiiokojiadbi/shift`. Run `sft web` inside a started project. From another directory it opens the project catalog. The agent can create a case with `sft case create "Title"`, read it with `sft case show CASE-1 --json` and add a note with `sft case comment CASE-1 "Verified result"`. Keep the case ID in the letter across shifts.
 
-Use `./.shift/bin/shift-task.exe` on Windows. The command prints Shift's task conventions followed by the bundled Beads workflow. Tasks live separately under `.shift/beads/`. When a letter continues a tracked issue, include its ID.
+The Russian web interface shows active cases, the archive, current owner decisions, the documentation map and saved shifts. Bookmark the project address printed by `sft web` or open the local catalog at `127.0.0.1:42583`. Use `sft web enable` in a project to start the shared server with a main session. `sft web disable` turns off automatic startup. The server listens on loopback, accepts local requests without a login and exits after ten minutes of inactivity. [Workspace guide](docs/workspace.md)
 
 ## Upgrade an existing project
 
-Update Shift in each host you use, then reload the plugin or reopen the session. The main session refreshes the working map automatically and preserves your rules. The agent adds section summaries to the documentation and knowledge topics it touches. Ask it to run `shift_setup` for the full list of gaps. Saved shifts keep their original contents. A shift already accepted by an older version can finish without `review`. New `shift` calls require it. This completes the routine update. If the project still has loose legacy records or an old task directory to migrate, ask the agent to use the separate backup and import procedure in `shift_guide(section="migration")`. [Upgrade guide](docs/records.md#upgrading-an-existing-project)
+Update Shift in each host you use, then reload the plugin or reopen the session. The main session refreshes the working map automatically and preserves your rules. The agent adds section summaries to the documentation and knowledge topics it touches. Ask it to run `shift_setup` for the full list of gaps. Saved shifts keep their original contents. A shift already accepted by an older version can finish without `review`. New `shift` calls require it. Back up the entire project and stop older clients before upgrading a bbolt archive. Use an independent copy without hard links. On Windows and Linux with musl, [convert the archive offline](docs/records.md#upgrade-the-archive). If the project still has loose legacy records or an old task directory to migrate, ask the agent to use the separate backup and import procedure in `shift_guide(section="migration")`. [Upgrade guide](docs/records.md#upgrading-an-existing-project)
 
 ## Documentation
 

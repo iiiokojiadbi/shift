@@ -86,7 +86,7 @@ function checkSettings(project: Pick<Project, 'problem'>): string | null {
 export function checkBoard(board: string): string | null {
   const headings = sections(board)
   if (headings.has(OWNER_SECTION)) {
-    return `The board has an "## ${OWNER_SECTION}" section: owner decisions live in ${OWNER}. Move its lines there as they are, remove the section from the board, and call again.`
+    return `The board has an "## ${OWNER_SECTION}" section. Decisions every new main chat needs live in ${OWNER}. Move case-specific decisions to their cards if the project has chosen a tracker. For temporary case decisions without a tracker, use a case heading in ${OWNER}. Then remove the section from the board and call again.`
   }
   // Existing boards stay usable until their next editorial revision.
   const legacy = headings.has('Decisions') && headings.has('Dead ends')
@@ -104,14 +104,14 @@ export function checkBoard(board: string): string | null {
 }
 
 export function checkOwner(owner: string | null, { allowLegacy = false } = {}): string | null {
-  if (owner === null) return `No ${OWNER}: create it with the owner's decisions in force for the whole project, or "none".`
+  if (owner === null) return `No ${OWNER}: create it with the owner's decisions every new main chat needs to know, or "none".`
   if (owner.trim() === '') return `${OWNER} is empty. No decisions yet — write "none".`
   const general =
     overLimit(
       OWNER,
       owner,
       OWNER_MAX_LINES,
-      'it has become a log. Merge rules that say the same, drop revoked ones, move what binds one task into that task.',
+      'it has become a log. Merge duplicate rules and remove expired or revoked ones. If the project has chosen a tracker, keep case-specific decisions on their cards.',
     ) ?? dated(OWNER, owner, "The owner's decisions have no dates: a newer word rewrites the older line.")
   if (general) return general
 
@@ -126,7 +126,7 @@ export function checkOwner(owner: string | null, { allowLegacy = false } = {}): 
     if (!/^- \S/.test(line)) return `${OWNER} line ${index + 1}: write a decision as "- <rule>" or "none" for an empty record.`
     const scope = lines[++index] ?? ''
     if (!/^(?:\[tasks [\w.-]+(?:, [\w.-]+)*\] · )?(?:Permanent|Until \S.*)$/.test(scope))
-      return `${OWNER} line ${index + 1}: follow the decision with "Permanent" or "Until <observable event>". Optionally prefix it with "[tasks ID, ID] · ".`
+      return `${OWNER} line ${index + 1}: follow the decision with "Permanent" or "Until <observable outcome>". Use "Until" for temporary case decisions. Optionally prefix it with "[tasks ID, ID] · ".`
     rules++
   }
   return rules ? null : `${OWNER}: write a decision or "none".`

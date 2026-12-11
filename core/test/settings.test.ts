@@ -126,7 +126,7 @@ test('a start writes usable defaults once, an empty board, and leaves optional c
   expect(begun.problem).toBeNull()
   expect(begun.started).toBe(true)
   expect(begun.settings).toEqual(DEFAULT_SETTINGS)
-  expect(begun.settingsText).toContain('schema_version = 2')
+  expect(begun.settingsText).toContain('schema_version = 3')
   for (const key of SETTING_KEYS) expect(begun.settingsText).toContain(`# Shift: ${key.about}\n`)
   expect(begun.set.has('knowledge')).toBe(false)
   expect(begun.set.has('files.owner')).toBe(false)
@@ -153,7 +153,7 @@ test('a start keeps a board someone else created meanwhile, and changes nothing 
   if ('deny' in begun) throw new Error(begun.deny)
   expect(begun).toMatchObject({ created: false })
   expect(begun.project.started).toBe(true)
-  expect(begun.project.settingsText).toContain('schema_version = 2')
+  expect(begun.project.settingsText).toContain('schema_version = 3')
   expect(await raced.read(`${R}/board.md`)).toBe(BOARD)
   const other = memoryStore({ [`${R}/board.md`]: BOARD })
   const already = await startProject(await loadProject(other, ROOT))
@@ -351,7 +351,7 @@ test.each(['', 'schema_version = 0\n'])('upgrade from schema zero retains choice
 })
 
 test('a current sparse file keeps its layout and leaves newly unsupported entries until startup', async () => {
-  const text = 'schema_version = 2\r\nenabled = false # keep\r\n'
+  const text = 'schema_version = 3\r\nenabled = false # keep\r\n'
   const store = memoryStore({ [settingsPath]: text })
   const annotated = (await open(store)).settingsText
   expect(annotated).toContain('enabled = false # keep\r\n')
@@ -363,7 +363,7 @@ test('a current sparse file keeps its layout and leaves newly unsupported entrie
 })
 
 test.each([
-  'schema_version = 3\nfuture = 5',
+  'schema_version = 4\nfuture = 5',
   'schema_version = -1',
   'schema_version = 1.5',
   'enabled = "no"',
@@ -473,7 +473,7 @@ test('settings migration keeps owner comments, including notes on removed keys',
   const text = (await open(store)).settingsText
   for (const comment of [
     '# Shift: team convention',
-    'schema_version = 2 # owned by team 1',
+    'schema_version = 3 # owned by team 1',
     '# former option',
     '# table note',
     '# additional note',
@@ -533,7 +533,7 @@ test('a restart finishes publishing the rules after the settings upgrade committ
     await write(path, text, expected)
   }
   expect((await open(store)).problem).toContain('interrupted')
-  expect(store.files.get(settingsPath)).toContain('schema_version = 2')
+  expect(store.files.get(settingsPath)).toContain('schema_version = 3')
   store.write = write
   expect((await open(store)).problem).toBeNull()
   expect(store.files.get(`${R}/SHIFT.md`)).toBe('saved rules')

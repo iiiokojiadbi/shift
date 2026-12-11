@@ -3,19 +3,18 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "beads:bundle": "bun scripts/bundle-beads.ts",
-    "beads:check": "bun scripts/check-beads.ts",
-    "beads:stage": "bun scripts/stage-beads.ts",
     "sync-core": "bun scripts/sync-core.ts",
-    "check": "bun scripts/sync-core.ts --check && bun run build:codex --check && biome check .",
+    "build:workspace": "bun scripts/build-workspace.ts",
+    "check": "bun scripts/sync-core.ts --check && bun run build:codex --check && bun run build:workspace --check && biome check .",
     "fix": "biome check --write .",
-    "test:beads": "bun scripts/test-beads.ts",
-    "test": "bun run test:beads && bun run test:core && bun run test:npm && bun run test:claude-code && bun run test:codex",
+    "test": "bun run test:archive && bun run test:workspace && bun run test:core && bun run test:npm && bun run test:claude-code && bun run test:codex",
     "test:core": "bun test core/test",
     "test:npm": "bun test adapters/npm/test",
     "test:claude-code": "claude plugin test adapters/claude-code",
     "validate": "claude plugin validate adapters/claude-code",
     "pack:npm": "bun scripts/pack-npm.ts",
+    "preview": "bun scripts/preview.ts build",
+    "preview:select": "bun scripts/preview.ts select",
     "release:npm": "bun scripts/release-npm.ts",
     "typecheck": "bun run types:core && bun run types:claude-code && bun run types:npm && bun run types:codex",
     "types:core": "tsc -p core && tsc -p core/test",
@@ -26,7 +25,9 @@
     "test:codex": "bun test adapters/codex/test",
     "types:codex": "tsc -p adapters/codex",
     "build:codex": "bun scripts/build-codex.ts",
-    "shift:sizes": "bun scripts/shift-sizes.ts"
+    "shift:sizes": "bun scripts/shift-sizes.ts",
+    "test:archive": "node --test runtime/archive/test/*.test.mjs",
+    "test:workspace": "node --test workspace/test/*.test.mjs && bun test workspace/test/web.test.ts"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.6.2",
@@ -37,5 +38,9 @@
     "gpt-tokenizer": "^4.1.2",
     "lefthook": "^2.2.2",
     "typescript": "^7.0.2"
+  },
+  "dependencies": {
+    "fs-ext-extra-prebuilt": "2.2.17",
+    "lmdb": "3.5.12"
   }
 }

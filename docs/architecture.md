@@ -15,9 +15,16 @@ description: How the code is built: the core's modules and their interfaces, the
 The core holds everything that does not depend on a harness; an adapter is wiring plus a few small ports. A behaviour written in an adapter is written once per harness and drifts — the second review found four such drifts in the shift loop alone — so anything two adapters would do the same way belongs in the core.
 
 ## Core and adapters
-<!-- shift:summary See which operations belong to the core, the host or the native runtime. -->
+<!-- shift:summary Locate work shared by the core, supplied by the host or handled by the archive and local workspace. -->
 
-The npm package resolves the native runtime for all four hosts through one launcher with pinned integrity and a shared per-version cache. Checkout plugins can use their local vendor executables. The runtime carries the original Beads release and implements a separate bbolt store at `.shift/history.db`. See the [storage boundary and acceptance checks](beads-roadmap.md) and the [development packaging commands](development.md#commands).
+All four hosts send JSON archive requests to the bundled Node entry in `archive/cli.mjs`. LMDB holds versioned records, saved shifts and pending letters. The optional case board and web server live in `workspace/`. Registered projects keep a separate bounded context database. When a host identifies the caller, the shared `shift_read` implementation records the successful tool result there. Browser document views call the mapped-file reader directly. [Workspace guide](workspace.md)
+
+The workspace CLI and HTTP routes use `workspace/project.ts` to load one project per operation and pass it to the record readers. The CLI can discover a project above its working directory. The server checks the exact registered root and its UUID on every project request, including conditional reads.
+
+- `workspace/cli.mjs` is the executable. The modules in `cli/` handle commands and output.
+- `storage/` separates catalog registration and case operations. Both use the same transaction queue per physical LMDB path.
+- `server/lifecycle.mjs` starts, reuses and stops the loopback process. `server/routes.mjs` handles requests, including origin checks and board responses.
+- `web/` owns the browser views. The editor and board projection share the checklist parser in `workspace/criteria.mjs`. The release inventory in `scripts/workspace-files.ts` includes the nested Node modules and the generated browser bundle.
 
 `core/src/` is pure TypeScript with no harness imports. A harness may load only files inside its plugin folder, so `scripts/sync-core.ts` copies `core/src/` into `adapters/claude-code/hooks/core/` and `adapters/npm/core/`, which pi's and opencode's entries share; the copies are never edited, and the pre-commit hook fails on a stale one. The Codex launcher runs from the checkout and imports the core directly.
 
@@ -26,7 +33,7 @@ An adapter keeps only what its harness alone can do:
 - measuring the history (tokens, window, the harness's own let-go threshold);
 - letting the history go and starting a turn;
 - delivering text: the doctrine, a hint, the message after a shift, the owner's rows;
-- registering the core's tools and the commands: `/unshift`; `/shift` — the owner's word to shift now, a turn of its own after the one in flight with the words typed after it (`SHIFT_NOW`); and `/shift-tasks` — the project task command (`tasksView`).
+- registering the core's tools and the commands: `/unshift`; `/shift` — the owner's word to shift now, a turn of its own after the one in flight with the words typed after it (`SHIFT_NOW`); and `/shift-tasks` for the chosen tracker.
 
 ## The core's modules
 <!-- shift:summary Find the module and public entry point responsible for each operation. -->
@@ -38,8 +45,8 @@ Each is one place for its concern; the interface is what a caller must know.
 | `project.ts` | one project as an operation sees it | `loadProject(store, root) → Project`: the store, the root, the parsed settings, what is wrong with `settings.toml`, the keys it sets, whether the project started Shift. A project with no record and settings at their defaults loads as not started: off at the defaults, nothing written at any lifecycle. `startProject(project)` is the owner's word to start it: the settings a session start used to create, kept out of Git, and an empty board. A broken file refuses a shift. Ordinary reads honor a valid off switch when retired settings are awaiting cleanup. The session-start lifecycle initializes the versioned file. `map-import.ts` stages legacy map rules until the settings write succeeds. Project readers see only published rules, while startup reads the raw marker to recover the import. An upgrade I/O failure retains the settings already parsed and pauses automatic documentation writes and archive rotation. Every other load is read-only. Every flow takes a `Project`, loaded once per hook or tool call |
 | `sizes.ts` | on-demand size table | measures the session and continuation renderers, counts the documentation and knowledge map inside its file, and reports historical letters separately |
 | `working.ts`, `editing.ts` | current internal records | The project store resolves logical paths against one archive view per operation. Revision checks guard edits and snapshot acceptance. File-backed sources retain their regular store operations. The native runtime owns private draft paths and the working-record transaction. See [Records](records.md). |
-| `saved.ts` | native archive operations | `archiveCall` sends a JSON request to `shift-history` over stdin. `savedEntries`, `readSaved` and `historyAction` expose retained shifts. The runtime owns allocation, deduplication, pending delivery and rotation. |
-| `beads.ts` | task launcher installation | Selects the bundled executable name, checks Git exclusion, prepares the project launcher and provides its verified path. |
+| `saved.ts` | native archive operations | `archiveCall` sends a JSON request to the Node archive CLI over stdin. `savedEntries`, `readSaved` and `historyAction` expose retained shifts. The runtime owns allocation, deduplication, pending delivery and rotation. |
+| `runtime/archive/` | transactional archive | Reads legacy bbolt files, verifies conversion and stores records and shifts in LMDB. |
 | `store.ts` | the storage port and the records over it | `Store` provides file and Git operations plus optional native runtime access. `readRecords(project)` follows the project's configured sources and reads the map inside `.shift/`. |
 | `layout.ts` | names and limits | `NAMES` — every record's file name once; the paths built from it; `atPlaces(text, files)` renders the configured owner and glossary locations while keeping the map at its internal path |
 | `tools.ts` | the tool table | `TOOLS` — a row per tool: its texts (`texts/tools.ts`), whether it writes or belongs to the docs, and `run(raw, call) → { result, started? } \| { deny }`; the `shift_start` row starts a project that has not, every other row refuses in one; the `call` carries the harness's `Loop` and `cannotLetGo` (why the harness would not let this history go now, so a shift is refused before anything is written), so the `shift` row refuses a second shift a turn and holds the accepted one itself — an adapter only registers rows and passes the answer on. `shownTools(settings, started)` (the start tool alone where the project has not started), `sessionDoctrine(settings)` (the doctrine with the tools shown, at the settings' places — also an adapter's fallback before a session start), `startSession(project)` (the rows for the owner, the tools shown, the doctrine) |
@@ -108,4 +115,4 @@ A harness that parks a wait letter in durable history acknowledges `parkWait` be
 - `adapters/claude-code/tests/` — the plugin's wiring under `claude plugin test`: hooks, atoms, delivery. It imports nothing to test logic.
 - `adapters/npm/test/` — pi and opencode wiring, shared storage and native records in temporary projects.
 - `adapters/codex/test/` — native hooks and MCP, the source launcher, and end-to-end runs of the installed marketplace entry against a fixture model.
-- `runtime/beads/` — Go race tests for task workspace preparation and the archive. The [development commands](development.md#commands) also cover the bundled upstream executable.
+- `runtime/archive/test/` covers storage and upgrade behavior. `workspace/test/` covers independent CLI and web clients.

@@ -171,7 +171,7 @@ export function resumePrompt(letter: string, back: HandedBack, outcome: string |
     letter,
     back,
     [
-      `Past shifts — ${HISTORY_TOOL}; archived tasks — the project Beads command in your session instructions; how a shift works — ${GUIDE_TOOL}.`,
+      `Past shifts — ${HISTORY_TOOL}; archived tasks — the project tracker; how a shift works — ${GUIDE_TOOL}.`,
       `Check "${NEXT}" against what is on disk now and continue from the first step not done; the owner's accompanying request takes priority.`,
     ],
   )

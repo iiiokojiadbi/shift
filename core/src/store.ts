@@ -8,7 +8,8 @@ import type { KnowledgeFile, Recent, Work } from './types'
 export type Store = {
   nativeRecords?: boolean
   // The installed adapter owns the executable and the child process environment.
-  beads?(root: string, args: readonly string[], stdin?: string): Promise<string>
+  openWorkspace?(root: string): Promise<void>
+  archive?(root: string, request: string): Promise<string>
   // The file's text; null when it is missing or unreadable.
   read(path: string): Promise<string | null>
   // Stores that follow directory links supply their physical identity for recursive walks.

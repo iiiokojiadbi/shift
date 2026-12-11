@@ -66,6 +66,7 @@ async function readable(store: Store, path: string): Promise<boolean> {
 // Whether the project keeps anything of Shift's. One listing of the folder tells; a folder that exists but lists no
 // file — unreadable, or holding only folders — is read file by file, so that a record that is there still counts.
 async function hasRecords(store: Store, root: string): Promise<boolean> {
+  if (await store.exists(`${root}/${ARCHIVE_DB}/data.mdb`)) return true
   const dir = `${root}/${DIR}`
   const listed = await store.stamps(dir).catch(() => null)
   if (listed === null || (Object.keys(listed).length === 0 && (await store.exists(dir).catch(() => false)))) {

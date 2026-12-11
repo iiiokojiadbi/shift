@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { basename, dirname, resolve } from 'node:path'
+import { resolve } from 'node:path'
 import type {
   CompactionEntry,
   CompactionResult,
@@ -51,6 +51,7 @@ import {
   mapCheckpoint,
   mayUseShiftTool,
   OWNER_NOT_STARTED,
+  observeContext,
   RESUME_COMMAND,
   RESUME_DESCRIPTION,
   readWorkerMap,
@@ -74,7 +75,7 @@ import {
   TOOLS,
   tasksView,
 } from './core/index'
-import { nodeStore, projectAt, startupPort } from './store'
+import { projectAt, startupPort } from './store'
 
 const OURS: ReadonlySet<string> = new Set(TOOLS.map(tool => tool.name))
 // pi's tools that only read: nothing to look at after them.
@@ -94,24 +95,28 @@ export default function shift(pi: ExtensionAPI): void {
   const binding = (cwd: string) => `${process.pid}:${resolve(cwd)}`
   const child = inherited !== undefined && inherited !== '' && !inherited.startsWith(`${process.pid}:`)
   let role: ShiftRole = child ? 'worker' : 'unverified'
-  let workerMap: string | null | undefined
+  let workerContext: { project: Project; map: string | null } | undefined
   pi.on('context_with_system', async (event, ctx) => {
     if (role !== 'worker') return
     const first = event.messages[0]
     if (first?.role !== 'system') return
-    const map = workerMap === undefined ? await branchProject(ctx).then(readWorkerMap) : workerMap
-    workerMap = map
+    if (!workerContext) {
+      const project = await branchProject(ctx)
+      workerContext = { project, map: await readWorkerMap(project) }
+    }
+    const { project, map } = workerContext
     if (map !== null) {
+      await observeContext(project, 'pi', ctx.sessionManager.getSessionId(), 'prompt', { role: 'worker', map })
       return { messages: [{ ...first, sections: { ...first.sections, shift_map: map } }, ...event.messages.slice(1)] }
     }
   })
   if (child) {
     // Child processes only contribute context. They keep their own tools and commands.
     pi.on('before_agent_start', () => {
-      workerMap = undefined
+      workerContext = undefined
     })
     pi.on('session_compact', () => {
-      workerMap = undefined
+      workerContext = undefined
     })
     return
   }
@@ -123,7 +128,6 @@ export default function shift(pi: ExtensionAPI): void {
   let ownerTyped = false
   // false when the project's settings turn the mod off, and false until the project starts Shift; read at each
   // session start.
-  let command: import('./core/beads').TaskCommandPath | null = null
   let enabled = true
   let started = true
   // The documents' tocs and the map are refreshed at the first run of a session, before anything looks at them.
@@ -211,6 +215,7 @@ export default function shift(pi: ExtensionAPI): void {
         const done = await tool.run(params as Record<string, unknown>, {
           project: () => branchProject(ctx),
           sessionId: async () => ctx.sessionManager.getSessionId(),
+          host: 'pi',
           now: async () => Date.now(),
           subagent: false,
           role,
@@ -240,7 +245,6 @@ export default function shift(pi: ExtensionAPI): void {
 
   async function enterMain(ctx: ExtensionContext) {
     const start = await startSession(await branchProject(ctx, 'start'))
-    command = start.command
     enabled = start.enabled
     started = start.started
     for (const row of start.rows) tell(ctx, row.text, row.level)
@@ -260,7 +264,6 @@ export default function shift(pi: ExtensionAPI): void {
     started = nowStarted
     enabled = nowEnabled
     // What the session cached of the project it left — its map, the records it saw, its task command — is read anew.
-    command = null
     mapFile = undefined
     loadedBlock = null
     looks = { ...looks, map: undefined, mapNotes: [] }
@@ -384,7 +387,7 @@ export default function shift(pi: ExtensionAPI): void {
   pi.on('before_agent_start', async (event, ctx) => {
     if (role !== 'main') {
       const project = await branchProject(ctx)
-      workerMap = role === 'worker' ? await readWorkerMap(project) : undefined
+      workerContext = role === 'worker' ? { project, map: await readWorkerMap(project) } : undefined
       show(project)
       return
     }
@@ -393,10 +396,10 @@ export default function shift(pi: ExtensionAPI): void {
     if (!enabled) return
     // A task command from an earlier project, or one the owner removed or replaced: the instructions name the setup
     // tool instead. It is a file in its folder, not anything that sits at its path.
-    if (command !== null && !Object.hasOwn(await nodeStore.stamps(dirname(resolve(ctx.cwd, command))), basename(command))) command = null
     await confirmLetter(ctx)
     // The doctrine at the settings' places: a shift may have moved a record.
-    event.systemPromptOptions.sections[MOD] = sessionDoctrine(loadedProject.settings, command).doctrineBody
+    const doctrine = sessionDoctrine(loadedProject.settings).doctrineBody
+    event.systemPromptOptions.sections[MOD] = doctrine
     // A session's first run refreshes the tocs and the map before the documents' stamps are first looked at.
     if (mapFile === undefined) {
       const files = await sessionFiles(loadedProject)
@@ -419,6 +422,7 @@ export default function shift(pi: ExtensionAPI): void {
       ...event.systemPromptOptions.contextFiles.filter(file => !ours.has(file.path)),
       ...others.map(file => ({ path: file.path, content: file.text })),
     ]
+    await observeContext(loadedProject, 'pi', ctx.sessionManager.getSessionId(), 'prompt', { role: 'main', doctrine, files: loadedBlock })
     if (told.notes.length === 0) return
 
     const content = withImages(told.notes.join('\n\n'), told.attachments)
@@ -501,7 +505,7 @@ export default function shift(pi: ExtensionAPI): void {
 
   // Any compaction starts a new stretch; one the agent did not ask for is told to it at its next look.
   pi.on('session_compact', event => {
-    workerMap = undefined
+    workerContext = undefined
     if (!enabled) return
     gauge = letGoGauge(event.reason !== 'manual')
     mapFile = undefined

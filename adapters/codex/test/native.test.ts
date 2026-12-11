@@ -195,7 +195,7 @@ trust_level = "trusted"
         await rpc.call('turn/start', { threadId, input: pick(sizes ? 'sizes' : 'tasks') })
         await reportDone.promise
         expect(requests).toHaveLength(0)
-        expect(notices.join('\n')).toContain(sizes ? 'Session + continue' : 'shift-task')
+        expect(notices.join('\n')).toContain(sizes ? 'Session + continue' : 'sft case list')
         await rpc.call('turn/start', { threadId, input: pick('shift') })
         if (mode === 'wait') {
           const deadline = Date.now() + 6000

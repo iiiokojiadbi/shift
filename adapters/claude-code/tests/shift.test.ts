@@ -71,9 +71,14 @@ function stubSession(
       }),
     }
   })
-  const archive = emptyArchive()
+  const archive = Object.assign(emptyArchive(), { contexts: [] as Record<string, unknown>[] })
   on('process.spawn', async function* (_$, request) {
-    if (!request.argv.includes('shift-history')) throw new Error('Unexpected native process.')
+    if (!request.argv.some(arg => arg.endsWith('/archive/cli.mjs'))) throw new Error('Unexpected native process.')
+    const input = JSON.parse(request.input ?? '{}') as Record<string, unknown>
+    if (input.action === 'context-put') {
+      archive.contexts.push(input)
+      throw new Error('Context observation failed.')
+    }
     const text = archiveFixture(archive, request.input ?? '')
     if (archive.entries.length || archive.working) files.set('/proj/.shift/history.db', '')
     yield { stream: 'stdout', text }
@@ -85,17 +90,6 @@ function stubSession(
       terminal.calls.push(e)
       return {
         value: { exitCode: 0, stdout: '{"address":"t3","parent":"t1"}', stderr: '', isStdoutTruncated: false, isStderrTruncated: false },
-      }
-    }
-    if (command === 'uname' || e.argv.includes('shift-install-task')) {
-      return {
-        value: {
-          exitCode: 0,
-          stdout: command === 'uname' ? 'Linux x86_64' : './.shift/bin/shift-task',
-          stderr: '',
-          isStdoutTruncated: false,
-          isStderrTruncated: false,
-        },
       }
     }
     if (command === 'git' && e.argv.includes('rev-parse')) {
@@ -499,7 +493,7 @@ test('the guide directs agents to the project CLI without exposing task tools', 
   const files = project()
   stubSession(on, files)
   const guide = await $.tool.call({ tool: 'mcp__shift__shift_guide', section: 'flow' })
-  expect(String(guide.result)).toContain('shift_setup(section="tasks")')
+  expect(String(guide.result)).toContain('sft case show')
   expect(String(guide.result)).not.toContain('task_open')
   expect(String(guide.result)).not.toContain('shift_migrate')
 })
@@ -909,10 +903,34 @@ test('a terminal worker receives only the current map, including after compactio
   expect(logs).toEqual([])
 })
 
+test('a context observation failure leaves the prepared Claude sections in place', async ($, on) => {
+  const files = project()
+  files.set('/proj/.shift/workspace-id', '3ae6434e-2939-48f5-bc7d-f64660177371')
+  const archive = stubSession(on, files)
+  on('tool.register', () => ({ value: undefined as never }))
+  on('command.register', () => ({ value: undefined as never }))
+  on('session.start', (_$, e) => e)
+  on('prompt.compose', () => ({ sections: [{ id: 'other', text: 'Other plugin', scope: 'session' }] }))
+  await $.session.start({ cwd: '/proj', surface: null } as never)
+  const prepared = await $.prompt.compose({ model: 'm', promptModel: 'm', surfaces: [], tools: [], outputStyle: null, traits: [] } as never)
+  expect(archive.contexts).toEqual([
+    {
+      action: 'context-put',
+      host: 'claude-code',
+      session: 'sess',
+      role: 'main',
+      source: 'prompt',
+      doctrine: prepared.sections.find(section => section.id === 'shift:doctrine')?.text,
+      files: prepared.sections.find(section => section.id === 'shift:files')?.text,
+    },
+  ])
+  expect(JSON.stringify(archive.contexts)).not.toContain('Other plugin')
+})
+
 test('a native child in a main session gets its own current map', async ($, on) => {
   const files = project()
   files.set('/proj/.shift/settings.toml', 'commit = true\n')
-  stubSession(on, files, [], undefined, undefined, undefined, undefined, undefined, 'manual')
+  const archive = stubSession(on, files, [], undefined, undefined, undefined, undefined, undefined, 'manual')
   const roles = stubRoleStore(on)
   on('tool.register', () => ({ value: undefined as never }))
   on('command.register', () => ({ value: undefined as never }))
@@ -928,6 +946,23 @@ test('a native child in a main session gets its own current map', async ($, on) 
   const initial = (await compose(child)).sections
   expect(initial.map(section => section.id)).toEqual(['other', 'shift:map'])
   expect(initial[1]?.text).toContain('# Child map')
+  files.set('/proj/.shift/workspace-id', '3ae6434e-2939-48f5-bc7d-f64660177371')
+  const read = { tool: 'mcp__shift__shift_read', path: '.shift/SHIFT.md', ...child }
+  const reply = await $.tool.call(read as never)
+  expect(reply.result).toBe('# Child map')
+  expect((await $.tool.call({ ...read, section: 'Missing' } as never)).deny).toContain('Section missing')
+  expect(archive.contexts.filter(row => row.kind === 'read')).toEqual([
+    {
+      action: 'context-put',
+      kind: 'read',
+      host: 'claude-code',
+      session: 'child',
+      role: 'worker',
+      source: 'shift-read',
+      path: '.shift/SHIFT.md',
+      text: reply.result,
+    },
+  ])
   await $.session.compact({ trigger: 'auto', messages: [{ role: 'user', text: 'long history', toolUses: [] }], ...child })
   files.set('/proj/.shift/SHIFT.md', '# Child map after compaction')
   expect((await compose(child)).sections[1]?.text).toContain('# Child map after compaction')
@@ -994,7 +1029,7 @@ test('a project that has not started Shift registers the start tool alone — no
   // A project this call started is settled as at a session's start: its documentation map is there at the next prompt.
   expect((await compose()).sections.find(section => section.id === 'shift:files')?.text).toContain('The cold guide')
   // The board is an internal record: the settings are the only file the start wrote.
-  expect(files.get('/proj/.shift/settings.toml')).toContain('schema_version = 2')
+  expect(files.get('/proj/.shift/settings.toml')).toContain('schema_version = 3')
   expect(files.has('/proj/.shift/history.db')).toBe(true)
   expect(files.has('/proj/.shift/board.md')).toBe(false)
 })

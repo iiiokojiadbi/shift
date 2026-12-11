@@ -232,6 +232,9 @@ test('owner decisions carry an explicit duration and optional task references', 
   for (const line of ['Permanent', 'Until the owner approves access', '[tasks trial-1, trial-2.1] · Until both trials finish']) {
     expect(checkOwner(`## Access\n- Keep the preview private.\n  ${line}`)).toBeNull()
   }
+  for (const heading of ['Case — Preview', 'Дело — Закрытый просмотр']) {
+    expect(checkOwner(`## ${heading}\n- Keep the preview private.\n  Until the owner approves access`)).toBeNull()
+  }
   const legacy = '- Keep the preview private.'
   expect(checkOwner(legacy, { allowLegacy: true })).toBeNull()
   expect(checkOwner(legacy)).toContain('Permanent')

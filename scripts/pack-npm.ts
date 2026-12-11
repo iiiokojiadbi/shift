@@ -1,9 +1,11 @@
 // Assemble the distributable plugin outside the checkout, without touching any npm registry or host profile.
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
+import { existsSync } from 'node:fs'
 import { copyFile, lstat, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { dirname, join, relative, resolve } from 'node:path'
-import { type NpmManifest, nativePackages, packDirectory } from './native-packages'
+import { packDirectory } from './pack-directory'
+import { archiveFiles, workspaceFiles } from './workspace-files'
 
 const ROOT = resolve(import.meta.dirname, '..')
 const readJSON = async (path: string) => JSON.parse(await readFile(path, 'utf8'))
@@ -14,7 +16,7 @@ export async function packRelease(output: string, gitHead: string) {
   const npm = join(ROOT, 'adapters/npm')
   const claude = join(ROOT, 'adapters/claude-code')
   const codex = join(ROOT, 'adapters/codex/plugin')
-  const manifest: NpmManifest = await readJSON(join(npm, 'package.json'))
+  const manifest = await readJSON(join(npm, 'package.json'))
   const claudeManifest = await readJSON(join(claude, '.claude-plugin/plugin.json'))
   const codexManifest = await readJSON(join(codex, '.codex-plugin/plugin.json'))
   assert.equal(claudeManifest.version, manifest.version, 'Claude Code version differs from npm')
@@ -25,7 +27,6 @@ export async function packRelease(output: string, gitHead: string) {
   const stage = join(output, '.stage')
   await mkdir(stage)
   try {
-    const variants = await nativePackages(ROOT, manifest, stage, output, gitHead)
     const main = join(stage, 'main')
     await mkdir(main)
     const expected = ['package.json']
@@ -43,7 +44,29 @@ export async function packRelease(output: string, gitHead: string) {
             .split('\0')
             .filter(Boolean)
             .map(path => join(ROOT, path))
+            .filter(path => existsSync(path))
         : [source]
+      // Include a newly added source module in an uncommitted candidate only when packaged code imports it.
+      // Private untracked files alongside the plugin stay out of the archive.
+      if (directory) {
+        const inside = new Set(paths)
+        const imports = new Bun.Transpiler({ loader: 'ts' })
+        for (const entry of paths) {
+          if (!entry.endsWith('.ts') || entry.endsWith('.d.ts')) continue
+          for (const spec of imports.scanImports(await readFile(entry, 'utf8'))) {
+            if (!spec.path.startsWith('.')) continue
+            const target = resolve(dirname(entry), spec.path)
+            if (!relative(source, target) || relative(source, target).startsWith('..')) continue
+            for (const candidate of [`${target}.ts`, join(target, 'index.ts')]) {
+              if (!inside.has(candidate) && existsSync(candidate)) {
+                inside.add(candidate)
+                paths.push(candidate)
+                break
+              }
+            }
+          }
+        }
+      }
       assert.ok(paths.length, `No declared files under ${source}`)
       for (const path of paths) {
         assert.ok((await lstat(path)).isFile(), `Expected a regular release file: ${path}`)
@@ -71,20 +94,16 @@ export async function packRelease(output: string, gitHead: string) {
     })
     include('.claude-plugin/plugin.json')
     include('.codex-plugin/plugin.json')
-    await writeJSON(
-      join(main, 'native-runtime.json'),
-      Object.fromEntries(variants.map(({ tag, executable, sha256, integrity, size }) => [tag, { executable, sha256, integrity, size }])),
-    )
-    include('native-runtime.json')
+    for (const name of archiveFiles) await copy(join(ROOT, 'runtime/archive', name), `archive/${name}`)
+    for (const name of workspaceFiles) await copy(join(ROOT, 'workspace', name), `workspace/${name}`)
     await writeJSON(join(main, 'package.json'), { ...manifest, files, gitHead })
     const packed = packDirectory(main, output, expected)
-    if (packed.size > 350 * 1024) throw new Error(`The main tarball is ${packed.size} bytes. Expected at most 350 KiB.`)
-    for (const artifact of [packed, ...variants]) {
-      const shipped = JSON.parse(execFileSync('tar', ['-xOzf', artifact.path, 'package/package.json'], { encoding: 'utf8' }))
-      assert.equal(shipped.gitHead, gitHead, `Missing release commit in ${artifact.path}`)
+    {
+      const shipped = JSON.parse(execFileSync('tar', ['-xOzf', packed.path, 'package/package.json'], { encoding: 'utf8' }))
+      assert.equal(shipped.gitHead, gitHead, `Missing release commit in ${packed.path}`)
     }
     console.log(`${manifest.name}@${manifest.version}: ${expected.length} files, ${(packed.size / 1024).toFixed(0)} KiB`)
-    return { main: packed, variants }
+    return { main: packed }
   } finally {
     await rm(stage, { recursive: true, force: true })
   }

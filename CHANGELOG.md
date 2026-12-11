@@ -2,6 +2,29 @@
 
 The adapters share the project's version number. Newest first.
 
+## 0.50.0
+
+### Upgrade note
+
+Install Node.js 22.12 or newer, close older Shift clients and back up the project including its private `.shift/` directory before updating. Reload the plugin in every host. Use independent backups without hard links. On Linux with glibc and on macOS the first write to a bbolt archive converts it to LMDB and preserves the original as `history.db.bbolt`. Users on Windows or Linux with musl who have a bbolt archive need to [convert a copy offline](docs/records.md#upgrade-the-archive) before resuming writes.
+
+Bundled Beads support has been retired. Existing `.shift/beads/` data stays in place. The new board starts empty. Keep a compatible Beads installation if you need to revisit those tasks.
+
+### Added
+
+- Install `@iiiokojiadbi/shift` globally to get `sft`. Run `sft web` in a project to open its [local workspace](docs/workspace.md#open-a-project) or outside a project to see the catalog. The loopback server is shared, requires no login and stops after ten minutes of inactivity.
+- Use the optional [case board](docs/workspace.md#work-on-a-case) from the browser or `sft case`. Cases keep stable IDs, criteria, decisions, comments and summaries through edits and archiving. Open a case from a saved letter or follow its linked shift.
+- Browse owner decisions, mapped documents and saved shifts. For registered projects, [session context](docs/workspace.md#read-the-context) distinguishes blocks prepared for a session from text returned by successful `shift_read` calls.
+
+### Changed
+
+- All four hosts use the same Node.js archive runtime. The release no longer ships separate platform builds of Shift or requires Go to build.
+- Keep decisions about a case in the project's chosen tracker. Without a tracker, temporary owner rules can live in a case section until the work ends.
+
+### Fixed
+
+- Codex retries a reminder when the transcript shows that the turn was interrupted before the agent responded, including after a restart with a new transcript.
+
 ## 0.45.0
 
 ### Upgrade note

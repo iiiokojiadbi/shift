@@ -7,14 +7,14 @@ import { nodeStore } from '../store'
 import { historyRuntime } from './native-history'
 import { cleanup, scratch } from './scratch'
 
-const bundled = nodeStore.beads
+const bundled = nodeStore.archive
 let native: Awaited<ReturnType<typeof historyRuntime>>
 beforeAll(async () => {
   native = await historyRuntime()
-  nodeStore.beads = async (root, args, input) => native.run(root, args, input)
+  nodeStore.archive = async (root, input) => native.run(root, input)
 }, 60000)
 afterAll(async () => {
-  nodeStore.beads = bundled
+  nodeStore.archive = bundled
   await cleanup()
 })
 
@@ -152,6 +152,7 @@ test('a native child loses owner tools at the first prompt and cannot claim the 
     const ownerState = structuredClone(storage)
     await writeFile(join(root, '.shift/SHIFT.md'), '# Current map')
     await writeFile(join(root, '.shift/OWNER.md'), '# Private owner')
+    await writeFile(join(root, '.shift/workspace-id'), '3ae6434e-2939-48f5-bc7d-f64660177371')
     const tools = Object.fromEntries([...host.tools.keys(), 'external'].map(name => [name, {}]))
     const system = [{ type: 'text', text: 'Other plugin' }]
     await host.send('context', { sessionID: 'child', tools, system })
@@ -160,6 +161,17 @@ test('a native child loses owner tools at the first prompt and cannot claim the 
       { type: 'text', text: expect.stringContaining('# Current map') },
     ])
     expect(JSON.stringify(system)).not.toContain('# Private owner')
+    const observed = native.query<{ id: string }[]>(root, { action: 'context-list' })
+    expect(observed).toMatchObject([{ session: 'child', host: 'opencode', role: 'worker', source: 'prompt' }])
+    expect(native.query(root, { action: 'context-read', id: observed[0]?.id })).toEqual({ ...observed[0], map: system[1]?.text })
+    const read = host.tools.get('shift_read')
+    if (!read) throw new Error('Missing shift_read')
+    const result = await read.execute({ path: '.shift/SHIFT.md' }, { sessionID: 'child' })
+    expect(result.content).toBe('# Current map')
+    await expect(read.execute({ path: '.shift/OWNER.md' }, { sessionID: 'child' })).rejects.toThrow('document path')
+    const reads = native.query<{ id: string }[]>(root, { action: 'context-list', kind: 'read' })
+    expect(reads).toMatchObject([{ kind: 'read', session: 'child', host: 'opencode', role: 'worker', path: '.shift/SHIFT.md' }])
+    expect(native.query(root, { action: 'context-read', id: reads[0]?.id })).toEqual({ ...reads[0], text: result.content })
     expect(Object.keys(tools).sort()).toEqual(['doc_outline', 'docs_mentioning', 'external', 'shift_read'])
     expect(await host.prompt('child')).toBe('go')
     for (const name of ['shift_record', 'shift', 'shift_setup']) {
@@ -502,7 +514,7 @@ test('each main chat upgrades settings and refreshes the shared catalog in a run
     await writeFile(path, 'schema_version = 1\nenabled = false\nretired = true\n')
     expect(await server.context('second')).toBe('')
     const migrated = await readFile(path, 'utf8')
-    expect(migrated).toContain('schema_version = 2')
+    expect(migrated).toContain('schema_version = 3')
     expect(migrated).not.toContain('retired')
     expect(server.tools.size).toBe(0)
     await writeFile(path, 'enabled = true\n[docs]\ndirs = []')

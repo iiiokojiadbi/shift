@@ -1,5 +1,4 @@
 import { OUTCOME, readAbout, renderAbout, shiftFill } from './about'
-import { installTaskCommand, taskInstructions } from './beads'
 import { docsReport, isDoc, refreshDocs, withMap, withToc } from './docs'
 import { renderHistory, renderSummary } from './history'
 import { ABOUT_MAX, BOARD, DIR, GUIDE_TOOL, HOLD, KNOWLEDGE, LETTER, LETTER_SECTIONS, NAMES, SETTINGS } from './layout'
@@ -355,13 +354,8 @@ export async function staleLayout({ store, root }: Project): Promise<string | nu
   return null
 }
 
-// The display command points to the same private CLI used for ordinary task work.
-export async function tasksView(project: Project): Promise<string> {
-  try {
-    return `Run ${await installTaskCommand(project)} list from the project root to see tasks.`
-  } catch (error) {
-    return `${taskInstructions()}\n${String(error)}`
-  }
+export async function tasksView(_project: Project): Promise<string> {
+  return 'Use the project’s chosen tracker. For the Shift board, run sft case list from the project root.'
 }
 
 export { keepRecordsOut } from './privacy'

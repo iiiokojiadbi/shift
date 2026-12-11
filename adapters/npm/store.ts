@@ -1,21 +1,10 @@
 import { execFile } from 'node:child_process'
 import type { Stats } from 'node:fs'
 import { access, chmod, link, mkdir, readdir, readFile, readlink, realpath, rename, stat, unlink, writeFile } from 'node:fs/promises'
-import { createRequire } from 'node:module'
 import { homedir } from 'node:os'
 import { basename, delimiter, dirname, resolve } from 'node:path'
 import { promisify } from 'node:util'
-import {
-  beadsExecutable,
-  loadProject,
-  lookupPath,
-  type Project,
-  STARTUP_LOOKUP_TIMEOUT,
-  type StartupRolePort,
-  type Store,
-} from './core/index'
-
-declare const SHIFT_MARKETPLACE: boolean
+import { loadProject, lookupPath, type Project, STARTUP_LOOKUP_TIMEOUT, type StartupRolePort, type Store } from './core/index'
 
 let writes = 0
 
@@ -40,21 +29,19 @@ export function startupPort(root: string): StartupRolePort {
 // in its server under Bun.
 export const nodeStore: Store = {
   nativeRecords: true,
-  beads: async (root, args, stdin) => {
-    const executable = beadsExecutable(process.platform, process.arch)
-    if (!executable) throw new Error(`No embedded Beads build for ${process.platform}/${process.arch}.`)
-    const bundled = typeof SHIFT_MARKETPLACE !== 'undefined' && SHIFT_MARKETPLACE
-    const vendor = resolve(import.meta.dirname, 'vendor', executable)
-    let path = vendor
-    if (!bundled || (await nodeStore.exists(resolve(import.meta.dirname, 'native-runtime.json')))) {
-      const nativeRuntime: (name: string) => Promise<string> = createRequire(import.meta.url)('./native.cjs')
-      path = await nativeRuntime(executable)
-    }
-    const child = promisify(execFile)(path, [root, ...args], { timeout: 30_000, maxBuffer: 64 * 1024 * 1024 })
-    if (stdin !== undefined) {
-      child.child.stdin?.on('error', () => undefined)
-      child.child.stdin?.end(stdin)
-    }
+  openWorkspace: async root => {
+    await promisify(execFile)('node', [resolve(import.meta.dirname, 'workspace/cli.mjs'), 'web', '--project', root, '--no-open'], {
+      timeout: 150000,
+    })
+  },
+  archive: async (root, request) => {
+    const entry = resolve(import.meta.dirname, 'archive/cli.mjs')
+    const child = promisify(execFile)('node', [entry, resolve(root, '.shift/history.db')], {
+      timeout: 150_000,
+      maxBuffer: 64 * 1024 * 1024,
+    })
+    child.child.stdin?.on('error', () => undefined)
+    child.child.stdin?.end(request)
     return (await child).stdout
   },
   read: path => readFile(path, 'utf8').catch(() => null),

@@ -29,6 +29,7 @@ import {
   mayUseShiftTool,
   NOT_STARTED,
   type Note,
+  observeContext,
   type Project,
   type Reading,
   readingPath,
@@ -104,7 +105,6 @@ export class Session {
   private prints?: MapPrints
   private mapOffset?: number
   private loaded: string | null = null
-  private command: import('../../core/src/beads').TaskCommandPath | null = null
   private settingsStarted = false
   private prepared = false
   private enabled = false
@@ -183,7 +183,6 @@ export class Session {
     let initialFiles: Awaited<ReturnType<typeof sessionFiles>> | undefined
     if (first) {
       const started = await startSession(project)
-      this.command = started.command
       for (const row of started.rows) this.tell(row.text)
       initialFiles = await sessionFiles(project)
       this.looks.docs = await docStamps(project)
@@ -193,11 +192,9 @@ export class Session {
     const block = renderSessionFiles(files)
     const edits = await recentEdits(project, { session_id: this.id, transcript_path: this.path }, this.mapOffset)
     const changes = await observeMap(project, first ? undefined : this.prints, files, this.looks.docs ?? {}, edits.confirmed)
-    const parts = [
-      first ? sessionDoctrine(project.settings, this.command).doctrine : '',
-      first ? block : changes.note,
-      ...notes.notes,
-    ].filter(Boolean)
+    const doctrine = first ? sessionDoctrine(project.settings).doctrine : ''
+    const parts = [doctrine, first ? block : changes.note, ...notes.notes].filter(Boolean)
+    if (first) await observeContext(project, 'codex', this.id, 'prompt', { role: 'main', doctrine, files: block })
     return {
       params: parts.length
         ? { ...params, additionalContext: { ...fields(params.additionalContext), shift: { kind: 'untrusted', value: parts.join('\n\n') } } }
@@ -243,8 +240,10 @@ export class Session {
     this.observe(async () => {
       if (replaced) this.workerMapDelivered = false
       if (this.workerMapDelivered) return
-      const map = await readWorkerMap(await projectAt(this.root))
+      const project = await projectAt(this.root)
+      const map = await readWorkerMap(project)
       if (map === null) return
+      await observeContext(project, 'codex', this.id, 'worker-context', { role: 'worker', map })
       await this.inject(map)
       this.workerMapDelivered = true
     })
@@ -294,6 +293,7 @@ export class Session {
       const done = await tool.run(raw, {
         project: async () => project,
         sessionId: async () => this.id,
+        host: 'codex',
         now: async () => Date.now(),
         subagent: false,
         role,
@@ -413,7 +413,9 @@ export class Session {
             const block = renderSessionFiles(files)
             this.prints = (await observeMap(project, undefined, files, await docStamps(project))).prints
             this.mapOffset = undefined
-            await this.inject([sessionDoctrine(project.settings, this.command).doctrine, block].filter(Boolean).join('\n\n'))
+            const doctrine = sessionDoctrine(project.settings).doctrine
+            await observeContext(project, 'codex', this.id, 'compaction', { role: 'main', doctrine, files: block })
+            await this.inject([doctrine, block].filter(Boolean).join('\n\n'))
             this.loaded = block
             this.prepared = true
           })

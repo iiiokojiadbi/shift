@@ -57,7 +57,7 @@ await mkdir(base, { recursive: true })
 const dir = await mkdtemp(join(base, 'release-npm-'))
 try {
   const artifacts = join(dir, 'artifacts')
-  const { main, variants } = await packRelease(artifacts, commit)
+  const { main } = await packRelease(artifacts, commit)
   show('bun', ['scripts/check-packed-npm.ts', artifacts])
 
   const registry = (...args: string[]) => run('npm', ['--cache', join(dir, 'npm-cache'), '--prefer-online', ...args])
@@ -83,11 +83,9 @@ try {
   if (latest && Bun.semver.order(latest, manifest.version) > 0)
     throw new Error(`${manifest.name}@${latest} already supersedes ${reference}.`)
   const mainPresent = available(reference, main.integrity)
-  let missing = variants.filter(variant => !available(variant.reference, variant.integrity))
-  if (mainPresent && missing.length > 0) throw new Error(`${reference} is already published with missing platform variants.`)
   if (!publish) {
     if (mainPresent) throw new Error(`${reference} already exists. Bump the version before the next release.`)
-    console.log(`Dry run passed for ${reference}. ${missing.length} platform versions are new. Nothing uploaded.`)
+    console.log(`Dry run passed for ${reference}. Nothing uploaded.`)
   } else {
     const tagged = checkTag()
     if (tagged && !mainPresent) throw new Error(`${tag} is already published, but ${reference} is absent from npm.`)
@@ -106,13 +104,6 @@ try {
         ...(otp ? ['--otp', otp] : []),
       ])
     }
-    for (const variant of missing) upload(variant.path, variant.tag)
-    for (let attempt = 0; attempt < 60 && missing.length > 0; attempt++) {
-      if (attempt > 0) await Bun.sleep(10_000)
-      missing = missing.filter(variant => !available(variant.reference, variant.integrity))
-    }
-    if (missing.length)
-      throw new Error(`Platform versions still processing: ${missing.map(variant => variant.reference).join(', ')}. Retry when visible.`)
     if (!mainPresent) upload(main.path, 'latest')
 
     let visible = false

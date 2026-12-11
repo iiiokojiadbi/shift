@@ -9,6 +9,7 @@ description: How Shift stores records and tasks, upgrades an existing project, a
 - Starting a project
 - Upgrading an existing project
   - Update the installed plugin
+  - Upgrade the archive
   - Migrate loose legacy records
 - Board and project tasks
 - OWNER.md, GLOSSARY.md, SHIFT.md
@@ -23,7 +24,7 @@ A record describes current state. Its sections, line limit and date check keep i
 The short doctrine comes in the system prompt. Read `shift_guide` once per project before the first shift. Its `records` section explains where knowledge goes and how to revise project records. Its `migration` section contains the upgrade instructions below.
 
 ## Layout
-<!-- shift:summary Locate working records, retained shifts, task data and the project launcher. -->
+<!-- shift:summary Locate working records, retained shifts and the optional case database. -->
 
 Internal records are Markdown stored in `.shift/history.db`. Logical names such as `board.md` and `knowledge/traps.md` identify the current text. The board, owner rules, glossary, knowledge and documentation map are shared. Each chat edits its own working letter; pi distinguishes branches. Completed snapshots retain the text accepted at that shift.
 
@@ -31,8 +32,8 @@ Internal records are Markdown stored in `.shift/history.db`. Logical names such 
 .shift/
 ├── settings.toml     versioned project settings
 ├── drafts/           temporary Markdown from active checkouts
-├── bin/              project-local shift-task launcher
-├── beads/            optional private task workspace
+├── cases/            optional LMDB case board
+├── beads/            retained legacy task data, when present
 └── history.db        current record revisions and saved shifts
 ```
 
@@ -50,7 +51,7 @@ A project counts as started when it keeps any record of Shift's — the board, a
 Folders alone — `.shift/bin`, `.shift/beads`, `.shift/shifts` — are not records. A project that has only those is not started; once it is, `shift_guide(section="migration")` covers adopting them.
 
 ## Upgrading an existing project
-<!-- shift:summary Update the installed plugin or migrate a project with loose legacy records. -->
+<!-- shift:summary Upgrade the plugin, convert a legacy bbolt archive safely or import loose records. -->
 
 ### Update the installed plugin
 
@@ -59,6 +60,14 @@ Update the Shift package in each host you use, then reload the plugin or reopen 
 Saved shifts retain their original snapshots. A pending shift accepted by an earlier version can finish without a `review` value. Each new `shift` call requires `review="updated"` or `review="no_changes_needed"`.
 
 At session start, Shift upgrades `settings.toml` in a project that has started and creates the file if it is missing. It fills defaults and help comments, preserves supported values including `enabled = false`, and drops retired keys. With private records, it checks that Git ignores `.shift/` before migrating. An unreadable or invalid settings file, a newer schema or a Git exclusion conflict needs attention. A project that has never started Shift stays as it is. [Starting a project](#starting-a-project)
+
+### Upgrade the archive
+
+Close older clients. Keep a complete backup of the project. Use an independent copy of the database. Shift refuses to migrate a bbolt file with hard links because retiring its contents would also change the linked copies. On Linux with glibc and on macOS, the first write to a legacy bbolt archive transfers it to LMDB under a compatible lock, verifies the converted records and keeps the original bytes in `history.db.bbolt`. Reading a legacy archive leaves its format in place. Old task data under `.shift/beads/` remains independent.
+
+On Linux with musl, the marketplace installation has no prebuilt lock binding for legacy reads or migration. Convert a separate copy on a Linux system with glibc and the same architecture using the command below. After verification, with all clients closed, replace the musl project's `history.db` with the converted file and keep the original backup.
+
+On Windows, fresh archives use the directory `history.db`. For a legacy bbolt file, stop all writers and convert a disposable copy on a Linux system with glibc and the same architecture. Pass `{"action":"migrate"}` on standard input to `node <installed-package>/archive/cli.mjs <copy>/history.db`; keep the returned digest and counts. Check the working records and waiting letters on the copy. With all clients closed, retain the original Windows file in the backup and place the verified LMDB file in a new `history.db` directory as `data.mdb`. The database creates its own lock file when opened. Reopen and verify the project before resuming writes.
 
 This completes the routine update. Continue below only if the project has loose legacy files to migrate.
 
@@ -70,12 +79,14 @@ If the old settings pointed to an external map with `[files] shift`, startup cop
 2. Run `shift_record(action="import")` for existing internal `board.md`, `letter.md`, `OWNER.md`, `GLOSSARY.md`, `SHIFT.md` and top-level `knowledge/*.md`. The tool validates the missing records as a batch. If it refuses, fix the named source or explicitly archive an obsolete record, then retry. Existing database revisions and loose sources are preserved. A loose letter imported this way seeds chats until they write their own. With `commit = true`, edit the configured files directly. In every project, explicit file sources stay in use at their configured paths.
 3. Review the content before cleanup. Keep the board's current goals and focus. Move lasting decisions and lessons to the appropriate records. If a legacy `knowledge/glossary.md` blocks import, merge its terms into the configured glossary and move the old file out of `.shift/`. If it already exists in the database, retire its loose source first, then use `shift_record(action="delete", name="knowledge/glossary.md", revision=...)` with its current revision. Preserve unresolved owner rules and update the record to the current format when editing it. If the board, owner record or letter is missing, use the guide's `records` and `flow` sections to rebuild it from the project's current evidence.
 4. Read records back with `shift_record(action="read", name=...)` and compare with the loose sources, including sources the import skipped because the database already had a record. Reconcile differences before retiring either version. For `SHIFT.md`, compare the project-authored rules because Shift regenerates the map. Run `shift_setup` again. Move verified loose duplicates into the private archive. Check references to an external map before retiring that copy. Keep `settings.toml`, `history.db`, recoverable drafts, configured files and the optional `bin/` and `beads/` directories.
-5. Archive the old `shifts/`, `briefs/` and `archive/` after checking their contents. Read those loose snapshots in the private archive. `shift_history` lists shifts saved in the database. Review `TASKS.md` and `tasks/` separately. If using Beads, prepare it with `shift_setup(section="tasks")`, migrate useful tasks with their status, links and notes, and check them by ID before retiring the old task files. Projects that do not need a tracker can archive the old tasks after reviewing any outstanding work. Keep other files until you know their purpose.
+5. Archive the old `shifts/`, `briefs/` and `archive/` after checking their contents. Read those loose snapshots in the private archive. `shift_history` lists shifts saved in the database. Review `TASKS.md` and `tasks/` separately. Move useful items to the chosen tracker only after checking their IDs and outstanding work. Projects that do not need a tracker can archive the old tasks after reviewing any outstanding work. Keep other files until you know their purpose.
 
 ## Board and project tasks
 <!-- shift:summary Decide what belongs on the shared board, in a task or in the next letter. -->
 
-For unfinished work, use the letter’s existing sections to record what has been verified, what to do or observe next, and which result will finish the task. Use the built-in tracker when work needs its own status, dependencies or discussion. On first use, request the launcher with `shift_setup(section="tasks")` or `/shift-tasks`. Run `./.shift/bin/shift-task prime` from the project root for the shared Shift task workflow. Each adapter prints the project preface followed by the bundled Beads command's original workflow, generated on each call. The preface explains how the optional tracker fits Shift; use the Beads section for its commands. On the first `prime`, the launcher supplies the preface at `.shift/beads/.beads/PRIME.md`. Later versions refresh an untouched default and preserve a project-authored preface. Use `prime --export` for the upstream text alone. Beads handles memory selection once for the entire response. Task data and any Beads memories stay local to that tracker. `shift-task ready` finds available work, `shift-task show <id>` reads an issue and `shift-task comments <id>` reads its discussion. Tasks, claims, dependencies, labels and comments belong to Beads. Put the issue ID and the next concrete step in the working letter when a chat needs to resume a particular issue.
+For unfinished work, use the letter’s existing sections to record what has been verified, what to do or observe next, and which result will finish the task. Task tracking and separate task statuses are optional. Use the tracker the project has chosen and keep case-specific decisions on the case card. Put the card ID and next concrete step in the working letter when a chat needs to resume a tracked case.
+
+Use `sft case list` and `sft case show <ID>` for the optional project board. Each case keeps its source, criteria, decisions, comments and final summary under a stable project-local ID. [Workspace guide](workspace.md)
 
 The shared board returns in full. Read it when starting work in an existing project. Under `## Goal`, use an unordered list by default, one stage outcome per bullet. A single goal in prose is also valid. Under `## Current focus`, describe what is underway toward those goals, including temporary conditions that affect other chats. Review the focus when circumstances change. The letter carries the individual next step. Durable design belongs in its document, owner policy in the owner record, and reusable lessons with project knowledge.
 
@@ -86,7 +97,13 @@ Existing boards with Goal, Decisions and Dead ends can still be used for a shift
 
 The main session receives all three files at startup and after each shift. An independently launched worker receives the saved `.shift/SHIFT.md`, including the project's knowledge rules and documentation map, at startup and after compaction. `shift_setup` reports the size of each file and the doctrine in characters and estimated tokens.
 
-- **OWNER.md** — the owner's project-wide decisions. Each bullet takes a second line, `Permanent` or `Until <observable event>`, optionally prefixed with `[tasks ID, ID] · `. When the owner changes a decision, the main agent revises the affected rule in place. Before a shift, it checks rules touched by this stretch and removes any whose stated end condition has been observed. An ambiguous rule stays in effect. Ask the owner when the ambiguity affects the next action. A task link provides context and never triggers an automatic deletion or a Beads query during a shift. Replace superseded rules and remove exact duplicates when revising the record. An existing free-form record may cross its first shift and subsequent shifts while it matches the most recent snapshot. Both setup and shift check this condition. Convert the whole record on edit. On the board they crowded out the work — the first migrated project had 31 such lines — and a line in AGENTS.md asking to read them was only text.
+- **OWNER.md** holds the owner's decisions every new main chat needs to know. Write each rule as a bullet with a second line of `Permanent` or `Until <observable outcome>`. The optional prefix `[tasks ID, ID] · ` links a rule to related cards.
+
+  Keep case-specific decisions on the case card when the project has chosen a tracker. With no chosen tracker, use a level-two section such as `## Case — Private preview` or a localized heading such as `## Дело — Закрытый просмотр` only for temporary owner decisions about that case. Give each of those rules an `Until <observable outcome>` line.
+
+  At case completion, move any general rule that still applies from the temporary case section to a general section in OWNER.md. Preserve useful reasoning or knowledge according to the project's documentation rules. Remove expired decisions and delete the case section once empty. The agent does this as part of closing the case without separate approval.
+
+  Before a shift and when a decision changes, review only the affected owner rules. Revise the existing rule in place when the owner changes it. A card closing fulfills an expiry condition when the rule names that closure. Keep an ambiguous rule in effect and ask the owner when its meaning or expiry affects the next action. Remove exact duplicates when revising the record. An existing free-form record can still shift while it matches the most recent snapshot. Setup and shift check this condition. Convert the whole record on edit.
 - **GLOSSARY.md** — one article per term: `## <term>`, then `Variants`, `Means` (what it is, not what it does), `Avoid` (words not to use for it, so one thing has one name), `Where`, and `Unconfirmed` while an inferred meaning is not checked with the owner. The format follows a glossary kept as a model prompt in another project, with `Avoid` from a domain-modeling practice.
 - **SHIFT.md** — how the project keeps its knowledge, on the owner's word, and the map of its documents the mod writes between its markers. It comes from a project where a script wrote such a map into AGENTS.md; there the map grew to two thirds of a 72 KB AGENTS.md. The mod rebuilds the map at a main session's start, at a shift and after a write of a document, and keeps a toc in each when asked. The tocs and the checks of the files written — by Edit or Write, or by a script, found by the documents' stamps — wait for the next message: an agent writing a set of documents linked to each other was told of every link to a sibling not written yet, and of every toc, one note per file.
 
@@ -119,7 +136,7 @@ The map stays inside `.shift` in every project. Its logical name is `.shift/SHIF
 
 Starting Shift creates `.shift/settings.toml` with project defaults; a session start upgrades it. The top-level integer `schema_version` describes the file format independently of the plugin release. An unversioned file and an explicit version 0 use the same migration to schema 1. It retains supported values, fills missing defaults, transfers a former external map as described above and drops unsupported keys and tables, including the obsolete `[docs] max_chars`. Existing choices such as `enabled = false`, an explicit owner path and `knowledge = "split"` keep their meaning. Optional examples in the generated file are comments: uncommenting an owner or glossary path selects a physical file, and choosing a knowledge placement records the owner's decision.
 
-Schema 2 replaces `history_limit` with `[history] full` and `brief`. The old effective limit N (1 through 10) becomes one full letter and N minus one descriptions. New projects start at 1 + 9. An unversioned project runs both migrations. Shift places an English help comment immediately above each setting and commented example. Existing values and owner comments are retained.
+Schema 2 replaces `history_limit` with `[history] full` and `brief`. The old effective limit N (1 through 10) becomes one full letter and N minus one descriptions. New projects start at 1 + 9. Schema 3 removes the retired tracker preparation setting. An unversioned project runs all migrations. Shift places an English help comment immediately above each setting and commented example. Existing values and owner comments are retained.
 
 An already current file may omit defaults. At the next session start unknown settings are removed and missing help comments are supplied. Repeated starts preserve the resulting file byte for byte. A newer schema, an unreadable file, a malformed line or an invalid supported value leaves the file in place and reports the problem. Ordinary tool calls read settings without upgrading them. Paths are project-relative. The syntax supports flat tables, booleans, numbers, quoted strings and single-line string arrays. The default `shift_setup` report shows effective values and which settings are explicit.
 
@@ -134,11 +151,11 @@ The opening paragraph of “Where I am” supplies the history description. Put 
 
 An explicit restore picks the letter waiting for that chat, even if another chat saved a newer shift. With no waiting letter it picks the latest saved shift in the project.
 
-`shift_history` lists retained IDs, including unsuccessful attempts. Each page reads up to 50 entries. Pass its oldest ID as `before` for the preceding page. Use `action="read"` with an ID and record name, `compare` with two retained IDs in either order, `export` to retrieve a complete snapshot as JSON, or `search` with text to find saved shift records. `delete` removes an eligible shift. Use `shift-task history <id>` for issue revisions.
+`shift_history` lists retained IDs, including unsuccessful attempts. Each page reads up to 50 entries. Pass its oldest ID as `before` for the preceding page. Use `action="read"` with an ID and record name, `compare` with two retained IDs in either order, `export` to retrieve a complete snapshot as JSON, or `search` with text to find saved shift records. `delete` removes an eligible shift.
 
 Acceptance saves the letter and records before the harness lets go. The saved shift’s `about.md` includes the agent’s `review` value. Earlier snapshots can lack this field. A single transaction records completion, protects waiting letters and rotates the oldest completed shifts. The history window holds ten completed shifts by default. When shift 11 completes, the window contains shifts 2 through 11. The agent receives letter 11 in full and short descriptions of shifts 2 through 10, oldest first. Their full records can be opened by ID. Set `[history] full = 2` and `brief = 18` to retain twenty shifts. After shift 21, descriptions 2 through 19 appear first, followed by the full text of letter 20 as historical context, then the current letter 21. Only the current board and session records are delivered. Only completed shifts fill earlier full and brief slots. With a short history the most recent available letters fill the full slots first. Pending, unsettled and undelivered letters remain recoverable. A completed continue stays protected from rotation until its host accepts the message or records it in replacement history. Identical record contents share a SHA-256 key. Every retained snapshot names all its contents, so deleting a shift leaves the others independently readable. If settings cannot be read, including when a parent directory denies access, settlement and delivery receipts still succeed with rotation deferred. Rotation resumes at the next completion or receipt with valid settings. Freed database pages are reused for future writes.
 
-To transfer a project, stop writers and copy the whole `.shift/` directory along with any project files selected by settings. The next session restores the saved letter. Use the project launcher to open issues in the transferred task database. Diverged copies have independent histories.
+To transfer a project, stop writers and copy the whole `.shift/` directory along with any project files selected by settings. The next session restores the saved letter. Use `sft case list` to open the transferred case board. Diverged copies have independent histories.
 
 ## What the mod refuses
 <!-- shift:summary Identify the record or project condition that prevents a shift. -->

@@ -1,8 +1,51 @@
-import { open } from 'node:fs/promises'
+import { createReadStream } from 'node:fs'
+import { open, stat } from 'node:fs/promises'
+import { createInterface } from 'node:readline'
 import { FRESH_GAUGE, type Gauge, letGoGauge, type Reading, renderStatus, shiftHint } from '../../core/src'
 import { fields } from './protocol'
 
-export type Sample = { gauge: Gauge; reading: Reading; offset: number }
+const SAMPLE_BYTES = 256 * 1024
+
+type Offer = { transcript: string; offset: number; turn?: string; text: string }
+export type Sample = { gauge: Gauge; reading: Reading; offset: number; transcript?: string; offer?: Offer }
+
+// A resumed thread may already be writing a different rollout. Look just past the
+// hook that offered the hint, before trusting a cancellation from a later turn.
+async function offeredHint(offer: Offer) {
+  const info = await stat(offer.transcript).catch(() => null)
+  if (!info || info.size < offer.offset) return 'unknown'
+  if (info.size === offer.offset) return 'pending'
+  const stream = createReadStream(offer.transcript, { start: offer.offset, end: info.size - 1, encoding: 'utf8' })
+  try {
+    for await (const line of createInterface({ input: stream, crlfDelay: Infinity })) {
+      // The final JSONL record can still be in flight. Resume at its start on the next hook.
+      const after = offer.offset + Buffer.byteLength(line) + 1
+      if (after > info.size) break
+      offer.offset = after
+      if (!line.includes('"event_msg"') && !line.includes('"response_item"') && !line.includes('"compacted"')) continue
+      try {
+        const row = JSON.parse(line)
+        const item = fields(row.payload)
+        if (row.type === 'compacted') return 'settled'
+        if (
+          row.type === 'response_item' &&
+          (item.role === 'assistant' || item.type === 'function_call' || item.type === 'custom_tool_call')
+        )
+          return 'settled'
+        if (row.type !== 'event_msg') continue
+        if (item.type === 'task_complete' || item.type === 'task_started') return 'settled'
+        if (item.type === 'turn_aborted') return !offer.turn || offer.turn === item.turn_id ? 'retry' : 'settled'
+      } catch {
+        // Ignore malformed records.
+      }
+    }
+    return 'pending'
+  } catch {
+    return 'unknown'
+  } finally {
+    stream.destroy()
+  }
+}
 
 // Token events give usable capacity. Keep reminder targets separate from the unknown automatic threshold.
 function windowTargets(window: number) {
@@ -36,26 +79,34 @@ export function status({ gauge, reading }: Sample, softHints = true) {
   return renderStatus(gauge, { ...reading, hintTargets: windowTargets(reading.window), softHints })
 }
 
-// Hook processes share only the latest reading and its byte offset. Long tool results are skipped by
-// seeking to the tail. An incomplete last record is picked up on the next call.
-export async function sample(state: Sample, transcript: string, reset: boolean, softHints = true) {
+// The checkpoint ties the reading and the outstanding hint to their own rollout offsets.
+// Skip long tool results by seeking to the tail and retry an incomplete last record on the next call.
+export async function sample(state: Sample, transcript: string, reset: boolean, softHints = true, turn?: string) {
   const handle = await open(transcript, 'r').catch(() => null)
   if (!handle) return null
   let hint: string | null = null
   try {
     const { size } = await handle.stat()
+    if (state.transcript && state.transcript !== transcript) state.offset = 0
+    state.transcript = transcript
     if (reset) {
+      delete state.offer
       state.gauge = letGoGauge(false)
       state.offset = size
       state.reading.tokens = undefined
     }
-    const start = Math.max(size < state.offset ? 0 : state.offset, size - 256 * 1024)
+    if (state.offer) {
+      const result = await offeredHint(state.offer)
+      if (result === 'retry') hint = state.offer.text
+      if (result !== 'pending' || state.offer.transcript !== transcript) delete state.offer
+    }
+    const start = Math.max(size < state.offset ? 0 : state.offset, size - SAMPLE_BYTES)
     const bytes = Buffer.alloc(size - start)
     if (bytes.length) {
       const { bytesRead } = await handle.read(bytes, 0, bytes.length, start)
       const newline = bytes.subarray(0, bytesRead).lastIndexOf(10)
-      if (newline < 0) return null
-      for (const line of bytes.toString('utf8', 0, newline).split('\n')) {
+
+      for (const line of bytes.toString('utf8', 0, newline + 1).split('\n')) {
         if (!line.includes('"token_count"')) continue
         try {
           const payload = fields(JSON.parse(line).payload)
@@ -63,6 +114,10 @@ export async function sample(state: Sample, transcript: string, reset: boolean, 
           const info = fields(payload.info)
           const tokens = fields(info.last_token_usage).total_tokens
           if (typeof tokens !== 'number' || typeof info.model_context_window !== 'number' || info.model_context_window <= 0) continue
+          if (info.model_context_window !== state.reading.window || tokens < (state.gauge.hinted ?? 0)) {
+            hint = null
+            delete state.offer
+          }
           Object.assign(state, usageReading(state.reading, state.gauge, tokens, info.model_context_window))
           const next = shiftHint(state.gauge, { ...state.reading, softHints })
           state.gauge = next.gauge
@@ -73,6 +128,7 @@ export async function sample(state: Sample, transcript: string, reset: boolean, 
       }
       state.offset = start + newline + 1
     }
+    if (hint) state.offer = { transcript, offset: size, text: hint, ...(turn ? { turn } : {}) }
   } finally {
     await handle.close()
   }

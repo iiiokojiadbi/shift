@@ -16,6 +16,7 @@ import {
   MAIN_SHIFT_TOOLS,
   mayUseShiftTool,
   OWNER_NOT_STARTED,
+  observeContext,
   type Project,
   promptRecords,
   RESUME_COMMAND,
@@ -64,8 +65,6 @@ type HookState = {
   editOffset?: number
   offered?: ContextReceipt & { dir: string; marker: string; turn?: string }
   context?: ContextReceipt
-  taskCommandWarning?: string
-  taskCommand?: import('../../core/src/beads').TaskCommandPath | null
   doctrineHash?: string
   shells?: string[]
   turn?: string
@@ -177,9 +176,7 @@ async function contextFor(input: Fields, project: Project, state: HookState, res
     return { notes: [mapNote, ...notes.map(wrap)], waiting: '' }
   }
   state.shells = []
-  const prepareCommand = event === 'SessionStart' || state.taskCommand === undefined
-  const start = await startSession(project, prepareCommand ? undefined : state.taskCommand)
-  state.taskCommand = start.command
+  const start = await startSession(project, true, event === 'SessionStart')
   const transcript = typeof input.transcript_path === 'string' ? input.transcript_path : undefined
   const resume = event === 'SessionStart' && input.source === 'resume'
   const kept =
@@ -190,9 +187,7 @@ async function contextFor(input: Fields, project: Project, state: HookState, res
   const fresh = !state.map || (event === 'SessionStart' && !kept)
   const doctrineHash = fingerprint(start.doctrine)
   // A cached command skips the probe. Retain its last warning until the next probe.
-  if (prepareCommand) state.taskCommandWarning = start.rows.find(row => row.taskCommandWarning)?.text
   const warnings = start.rows.map(row => row.text)
-  if (!prepareCommand && state.taskCommandWarning) warnings.push(state.taskCommandWarning)
   const changedWarnings = warnings.filter(row => fresh || !state.warnings?.includes(row))
   state.warnings = warnings
   // An empty folder has no document stamp; creating or removing it still changes the map.
@@ -224,7 +219,10 @@ async function contextFor(input: Fields, project: Project, state: HookState, res
   await records.delivered()
   state.map = changes.prints
   if (fresh) {
-    const block = [start.doctrine, renderSessionFiles(files)].filter(Boolean).join('\n\n')
+    const loaded = renderSessionFiles(files)
+    const block = [start.doctrine, loaded].filter(Boolean).join('\n\n')
+    const source = event === 'SessionStart' ? 'session-start' : 'prompt'
+    await observeContext(project, 'codex', project.actor, source, { role: 'main', doctrine: start.doctrine, files: loaded })
     const offset = transcript
       ? await stat(transcript).then(
           s => s.size,
@@ -340,10 +338,22 @@ export async function runHook(input: Fields, dir: string, file: string, port?: S
     if (!child && ([SHIFT_COMMAND, RESUME_COMMAND, SIZES_TOOL, TASKS_COMMAND].some(name => name === command) || queuedShift(prompt)))
       return { continue: false, stopReason: MAIN_SHIFT_TOOLS }
     if (role === 'worker' && (event === 'SessionStart' || event === 'SubagentStart')) {
-      const map = await readWorkerMap(await projectAt(root))
+      const project = await projectAt(root)
+      const map = await readWorkerMap(project)
       if (map !== null) {
         if (event === 'SubagentStart' && typeof input.agent_id === 'string' && input.agent_id && typeof input.session_id === 'string')
           await bindRole(dir, stateFile(input.agent_id, dir).file, root, 'worker', input.session_id)
+        const identifier = event === 'SubagentStart' ? (input.agent_id ?? input.session_id) : input.session_id
+        await observeContext(
+          project,
+          'codex',
+          typeof identifier === 'string' ? identifier : undefined,
+          event === 'SubagentStart' ? 'subagent-start' : 'session-start',
+          {
+            role: 'worker',
+            map,
+          },
+        )
         return { hookSpecificOutput: { hookEventName: event, additionalContext: map } }
       }
     }
@@ -482,7 +492,13 @@ export async function runHook(input: Fields, dir: string, file: string, port?: S
     }
     if (command === SHIFT_COMMAND) notes.push(SHIFT_NOW(''))
     if (project.settings.enabled && input.hook_event_name !== 'PreToolUse' && typeof input.transcript_path === 'string') {
-      const hint = await sample(state.usage, input.transcript_path, input.source === 'compact', project.settings.hints.soft)
+      const hint = await sample(
+        state.usage,
+        input.transcript_path,
+        input.source === 'compact',
+        project.settings.hints.soft,
+        typeof input.turn_id === 'string' ? input.turn_id : undefined,
+      )
       if (hint) notes.push(wrap({ kind: 'hint', body: hint }))
     }
     db.query('INSERT OR REPLACE INTO checkpoint VALUES (1, ?)').run(JSON.stringify(state))

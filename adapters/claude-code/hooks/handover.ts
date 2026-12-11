@@ -98,6 +98,6 @@ async function compactWithMessage($: EngineInterface, instructions: string, mess
 async function refresh($: EngineInterface, project: Project): Promise<void> {
   // The tocs are not refreshed here: a document a script changed gets its toc with the next prompt's note.
   await loadFiles($, project, false)
-  const start = await startSession(project)
+  const start = await startSession(project, true, false)
   await update($, doctrineText, () => start.doctrine)
 }

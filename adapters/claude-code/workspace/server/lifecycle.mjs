@@ -1,0 +1,96 @@
+import { spawn } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import { createServer } from 'node:http'
+import { release } from 'node:os'
+import { resolve } from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
+import { fileURLToPath } from 'node:url'
+import { stateDirectory } from '../storage/catalog.mjs'
+import { routes } from './routes.mjs'
+export function workspaceEndpoint(directory = process.env.SHIFT_WORKSPACE_HOME, configuredPort = process.env.SHIFT_WEB_PORT) {
+  const catalog = createHash('sha256')
+    .update(resolve(directory || stateDirectory()))
+    .digest('hex')
+  // Separate catalogs can run alongside the default workspace.
+  const port = Number(configuredPort || (directory ? 20000 + (Number.parseInt(catalog.slice(0, 8), 16) % 30000) : 42583))
+  if (!Number.isInteger(port) || port < 1 || port > 65535) throw Error('SHIFT_WEB_PORT must be a TCP port')
+  return { catalog, port, origin: `http://127.0.0.1:${port}` }
+}
+
+export async function openWorkspace(project, openBrowser = true) {
+  const { catalog, origin } = workspaceEndpoint()
+  async function ready() {
+    try {
+      const res = await fetch(`${origin}/api/health`, { redirect: 'error', signal: AbortSignal.timeout(400) })
+      const status = res.ok && (await res.json().catch(() => null))
+      if (status?.service === 'shift' && status.catalog === catalog) return true
+      throw Error('The workspace port is occupied by another service')
+    } catch (error) {
+      if (error.cause?.code === 'ECONNREFUSED' || error.name === 'TimeoutError') return false
+      throw error
+    }
+  }
+  if (!(await ready())) {
+    const child = spawn(process.execPath, [fileURLToPath(new URL('../cli.mjs', import.meta.url)), 'serve'], {
+      stdio: 'ignore',
+      detached: true,
+      windowsHide: true,
+    })
+    child.unref()
+    let connected = false
+    for (let i = 0; i < 80; i++) {
+      await delay(75)
+      if (await ready()) {
+        connected = true
+        break
+      }
+    }
+    if (!connected) throw Error('Workspace server did not start')
+  }
+  const url = project ? `${origin}/?project=${project.id}` : `${origin}/`
+  if (openBrowser) {
+    const windows = ['rundll32.exe', 'url.dll,FileProtocolHandler', url]
+    const desktop = [process.platform === 'darwin' ? 'open' : 'xdg-open', url]
+    const wsl = process.platform === 'linux' && /microsoft/i.test(release())
+    const launchers = process.platform === 'win32' ? [windows] : wsl ? [windows, desktop] : [desktop]
+    for (const [command, ...args] of launchers) {
+      const child = spawn(command, args, { stdio: 'ignore', detached: true })
+      try {
+        await new Promise((resolve, reject) => child.once('spawn', resolve).once('error', reject))
+        child.unref()
+        break
+      } catch (error) {
+        if (error.code !== 'ENOENT') throw error
+      }
+    }
+  }
+  return { origin, project: project?.name ?? null, url }
+}
+
+export async function serve() {
+  const { catalog, port, origin } = workspaceEndpoint()
+  let lastRequest = Date.now(),
+    pending = 0
+  const handle = routes({ catalog, port, origin })
+  const server = createServer(async (req, res) => {
+    pending++
+    lastRequest = Date.now()
+    try {
+      await handle(req, res)
+    } finally {
+      pending--
+    }
+  })
+  server.requestTimeout = 15000
+  server.on('error', error => {
+    if (error.code !== 'EADDRINUSE') {
+      console.error(error.message)
+      process.exitCode = 1
+    }
+  })
+  server.listen(port, '127.0.0.1')
+  const idle = setInterval(() => {
+    if (!pending && Date.now() - lastRequest > 600000) server.close()
+  }, 30000)
+  idle.unref()
+}

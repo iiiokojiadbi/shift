@@ -10,7 +10,7 @@ description: Where to find Shift's design and release procedures, where code bel
 - Checks and releases
 <!-- /toc -->
 
-Shift lets the main project agent continue from its own records and letter after starting a fresh stretch. The optional Beads tracker has its own workspace. Start with the [work loop](docs/concept.md) for product behavior and the [README](README.md) for installation.
+Shift lets the main project agent continue from its own records and letter after starting a fresh stretch. The optional case board has its own LMDB database. Start with the [work loop](docs/concept.md) for product behavior and the [README](README.md) for installation.
 
 ## Documentation
 <!-- shift:summary Find the document to update when a project interface or workflow changes. -->
@@ -21,7 +21,7 @@ Update the document that owns a changed interface, workflow, design decision or 
 |---|---|
 | The shift loop and agent-facing language | [Concept](docs/concept.md) |
 | Records, settings, file placement and upgrades | [Records](docs/records.md) |
-| Task and shift storage boundaries and acceptance cases | [Storage checks](docs/beads-roadmap.md) |
+| Task and shift storage boundaries and acceptance cases | [Storage checks](docs/workspace.md) |
 | Context measurement, thresholds and reminders | [Hints](docs/hints.md) |
 | Shared modules, interfaces and ownership | [Architecture](docs/architecture.md) |
 | Host-specific wiring, delivery and restart behavior | [Adapters](docs/adapters.md) |
@@ -29,7 +29,7 @@ Update the document that owns a changed interface, workflow, design decision or 
 | Release preparation, changelog, publishing and catalogs | [Releases](docs/releases.md) |
 | Design evidence and superseded proposals | [Research](docs/research.md) and [archive](docs/archive/) |
 
-This project keeps internal Markdown and saved shifts in `.shift/history.db`, task issues in `.shift/beads/` and reusable agent lessons in local knowledge. Keep `.shift/` out of Git.
+This project keeps internal Markdown and saved shifts in `.shift/history.db` and reusable agent lessons in local knowledge. The private map in `.shift/SHIFT.md` identifies the project's task tracker. Keep `.shift/` out of Git.
 
 ## Where changes go
 <!-- shift:summary Locate the shared logic, host wiring, native runtime or packaging code for a change. -->
@@ -41,13 +41,14 @@ This project keeps internal Markdown and saved shifts in `.shift/history.db`, ta
 | `adapters/codex/` | Marketplace plugin, hooks, MCP server and protocol tests |
 | `adapters/claude-code/` | Plugin wiring, state contract and adapter tests |
 | `adapters/npm/` | pi and opencode entry points, the Node file store, and the shared npm runtime loader |
-| `runtime/beads/` | Native launcher, isolated task workspace and transactional record archive |
+| `runtime/archive/` | LMDB record archive and bbolt migration |
+| `workspace/` | Case board, project catalog, local server and CLI |
 | `scripts/` | Core sync, runtime builds, packaging and release checks |
 
 - Put behavior shared by adapters in the core over a port. Keep host wiring, state placement, measurement, the host call and delivery in the adapter.
 - A flow takes the loaded `Project`. Load it once per hook or tool call using the adapter's project helper.
 - Edit shared logic in `core/src/`, then run `bun run sync-core`. Regenerate after `bun run fix` touches the core. The [upgrade chapter](docs/records.md#upgrading-an-existing-project) generates the bundled guide.
-- Write code, docs, prompts, tools and project records in English. Use “shift” in model-facing instructions and interpolate limits from the constants the validation uses.
+- Write code, repository docs, prompts, tools and internal Shift records in English. Follow the owner's language choice for task tracker entries. Use “shift” in model-facing instructions and interpolate limits from the constants the validation uses.
 
 ## Checks and releases
 <!-- shift:summary Run the required checks before committing and follow the release guide for publication. -->

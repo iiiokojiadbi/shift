@@ -1,0 +1,246 @@
+import { contentID, currentRecords, workingOperation } from './records.mjs'
+
+export const readActions = new Set(['page', 'working-list', 'list', 'read', 'waiting', 'search'])
+
+export function missingArchive(action) {
+  if (action === 'working-list') return {}
+  if (action === 'page') return { entries: [], total: 0 }
+  if (action === 'list') return []
+  throw new Error('no saved shifts')
+}
+
+export function mayCreate(r) {
+  return r.action === 'working-write' || (r.action === 'begin' && r.key && r.about && r.files['letter.md'] && r.files['board.md'])
+}
+
+const byteOrder = (a, b) => Buffer.compare(Buffer.from(a), Buffer.from(b))
+
+function initialID(r) {
+  const lines = r.about.split('\n')
+  const time = lines.findIndex(line => line.startsWith('at: '))
+  if (time >= 0) lines[time] = 'at:'
+  const stable = lines.join('\n')
+  // Match the original Go JSON encoding so a replay across a migration has the same identity.
+  const quote = value =>
+    JSON.stringify(value).replace(/[<>&\u2028\u2029]/g, char => `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`)
+  const files = Object.keys(r.files)
+    .sort(byteOrder)
+    .map(name => `${quote(name)}:${quote(r.files[name])}`)
+    .join(',')
+  return contentID(`{"About":${quote(stable)},"Files":{${files}}}`)
+}
+
+function publicEntry(entry, files) {
+  const { key: _key, initial: _initial, receipt: _receipt, completion, ...rest } = entry
+  return { ...rest, ...(completion ? { completion: Number(completion) } : {}), files }
+}
+
+function sameRecords(left, right) {
+  return Object.keys(left).length === Object.keys(right).length && Object.entries(left).every(([key, value]) => own(right, key) === value)
+}
+
+const own = (object, key) => (Object.hasOwn(object, key) ? object[key] : undefined)
+
+function getShift(store, id) {
+  const entry = store.shifts.get(id)
+  if (!entry) throw new Error('unknown shift')
+  return entry
+}
+
+function readContent(store, name, digest) {
+  const body = digest === undefined ? undefined : store.contents.get(digest)
+  if (body === undefined || contentID(body) !== digest) throw new Error(`damaged content for ${name}`)
+  return body
+}
+
+function save(store, entry, files) {
+  const digests = Object.entries(files).map(([name, body]) => {
+    const digest = contentID(body)
+    if (!store.contents.has(digest)) store.contents.set(digest, body)
+    return [name, digest]
+  })
+  entry.files = { ...entry.files, ...Object.fromEntries(digests) }
+  store.shifts.set(entry.id, entry)
+}
+
+function expiredEntries(store, limit, releaseSession = '') {
+  const held = new Set([...store.waiting.entries()].filter(([session]) => session !== releaseSession).map(([, id]) => id))
+  const completed = [...store.shifts.entries()]
+    .map(([, entry]) => entry)
+    .filter(entry => entry.state === 'complete')
+    .sort((a, b) => Number(a.completion > b.completion) - Number(a.completion < b.completion))
+  return completed.slice(0, Math.max(0, completed.length - limit)).filter(entry => !held.has(entry.id))
+}
+
+function rotate(store, limit) {
+  for (const entry of expiredEntries(store, limit)) store.shifts.delete(entry.id)
+  const referenced = new Set()
+  for (const [, entry] of store.shifts.entries()) {
+    for (const digest of Object.values(entry.files)) referenced.add(digest)
+  }
+  // Materialize the keys before deleting from the same transaction.
+  for (const digest of [...store.contents.keys()]) {
+    if (!referenced.has(digest)) store.contents.delete(digest)
+  }
+}
+
+function receipt(store, r) {
+  if (!r.session) throw new Error('session is required')
+  const current = store.waiting.get(r.session)
+  if (r.action === 'received' && current !== undefined && current === r.id) {
+    if (!r.deferRotation && r.limit < 1) throw new Error('missing retention limit')
+    const entry = getShift(store, current)
+    store.shifts.set(current, { ...entry, receipt: { session: r.session, at: new Date().toISOString() } })
+    store.waiting.delete(r.session)
+    if (!r.deferRotation) rotate(store, r.limit)
+  }
+  return current ?? ''
+}
+
+function begin(store, r) {
+  if (!mayCreate(r)) throw new Error('missing shift records')
+  const initial = initialID(r)
+  for (const [, entry] of store.shifts.entries(true)) {
+    if (entry.key === r.key || (entry.state === 'pending' && entry.initial === initial)) {
+      if (entry.initial !== initial) throw new Error('shift request key already used for different records')
+      return entry.id
+    }
+  }
+  if (r.expected !== undefined) {
+    const revisions = Object.fromEntries(Object.entries(currentRecords(store, r.session)).map(([name, record]) => [name, record.revision]))
+    if (!sameRecords(revisions, r.expected)) throw new Error('working records changed before saving; read them and retry')
+  }
+  const prior = store.shifts.get(r.compare)
+  if (prior) {
+    const original = { ...prior.files }
+    delete original['summary.md']
+    const current = Object.fromEntries(Object.entries(r.files).map(([name, body]) => [name, contentID(body)]))
+    if (sameRecords(original, current)) return ''
+  }
+  const id = `s-${store.next('shifts').toString(16).padStart(16, '0')}`
+  save(store, { id, key: r.key, initial, state: 'pending', about: r.about, files: {} }, r.files)
+  return id
+}
+
+function finish(store, r) {
+  if ((!r.deferRotation && r.limit < 1) || !['complete', 'failed', 'unsettled'].includes(r.state) || !r.about) {
+    throw new Error('invalid shift outcome')
+  }
+  const entry = getShift(store, r.id)
+  if (entry.state === 'complete' || entry.state === 'failed') {
+    if (
+      r.state !== entry.state ||
+      r.about !== entry.about ||
+      Object.entries(r.files).some(([name, body]) => own(entry.files, name) !== contentID(body))
+    ) {
+      throw new Error('completed shift is immutable')
+    }
+    return entry.id
+  }
+  if (entry.state === 'unsettled' && r.state === 'failed') throw new Error('cannot discard an unsettled letter')
+  if (Object.keys(r.files).some(name => name !== 'summary.md')) throw new Error('only the digest can be added on completion')
+
+  entry.state = r.state
+  entry.about = r.about
+  if (r.state === 'complete') entry.completion = store.next('shifts')
+  save(store, entry, r.files)
+  if (r.state === 'complete') {
+    if (r.session) {
+      if (r.wait) store.waiting.set(r.session, entry.id)
+      else store.waiting.delete(r.session)
+    }
+    if (!r.deferRotation) rotate(store, r.limit)
+  }
+  return entry.id
+}
+
+function list(store, r) {
+  let skip = new Set()
+  if (r.limit > 0 && (r.id || r.upcoming)) {
+    const current = store.shifts.get(r.id)
+    const reserve = r.upcoming || current?.state === 'pending' || current?.state === 'unsettled'
+    const held = current && store.waiting.get(r.session) === current.id
+    if (reserve || held) skip = new Set(expiredEntries(store, r.limit - Number(reserve), r.session).map(entry => entry.id))
+  }
+  const entries = []
+  for (const [id, entry] of store.shifts.entries(true)) {
+    if (skip.has(id) || (r.before && byteOrder(id, r.before) >= 0) || (r.completedOnly && entry.state !== 'complete')) continue
+    const files = entries.length < r.letters ? { 'letter.md': readContent(store, 'letter.md', own(entry.files, 'letter.md')) } : null
+    entries.push(publicEntry(entry, files))
+  }
+  return entries.reverse()
+}
+
+function page(store, r) {
+  if (r.limit < 1 || r.limit > 50) throw new Error('page size must be between 1 and 50')
+  const entries = []
+  let total = 0
+  for (const [id, entry] of store.shifts.entries(true)) {
+    if (r.before && byteOrder(id, r.before) >= 0) continue
+    total++
+    if (entries.length < r.limit) entries.push(publicEntry(entry, null))
+  }
+  return { entries: entries.reverse(), total }
+}
+
+function search(store, r) {
+  const lower = value => value.replaceAll('İ', 'i').replaceAll('Σ', 'σ').toLowerCase()
+  const query = lower(r.query.trim())
+  if (!query || r.limit < 1 || r.limit > 50) throw new Error('pass search text and a limit between 1 and 50')
+  const matches = []
+  for (const [, entry] of store.shifts.entries(true)) {
+    for (const name of ['about.md', ...Object.keys(entry.files)].sort(byteOrder)) {
+      const body = name === 'about.md' ? entry.about : store.contents.get(entry.files[name])
+      if (body === undefined) throw new Error(`missing content for ${name}`)
+      if (lower(body).includes(query)) matches.push(`${entry.id} · ${name}`)
+      if (matches.length === r.limit) return matches
+    }
+  }
+  return matches
+}
+
+export function transact(store, r) {
+  if (r.action === 'waiting' || r.action === 'received') return receipt(store, r)
+  if (!store.initialized) {
+    if (r.action === 'working-list' || r.action === 'page' || r.action === 'list') return missingArchive(r.action)
+    if (r.action !== 'begin' && r.action !== 'working-write') throw new Error('no saved shift')
+    store.initialize()
+  }
+  switch (r.action) {
+    case 'working-list':
+    case 'working-write':
+    case 'working-delete':
+      return workingOperation(store, r)
+    case 'begin':
+      return begin(store, r)
+    case 'finish':
+      return finish(store, r)
+    case 'list':
+      return list(store, r)
+    case 'page':
+      return page(store, r)
+    case 'search':
+      return search(store, r)
+    case 'read': {
+      const entry = getShift(store, r.id)
+      const files = Object.fromEntries(
+        Object.entries(entry.files)
+          .filter(([name]) => !r.file || r.file === name)
+          .map(([name, digest]) => [name, readContent(store, name, digest)]),
+      )
+      return { ...entry, ...(entry.completion ? { completion: Number(entry.completion) } : {}), files }
+    }
+    case 'delete': {
+      const entry = getShift(store, r.id)
+      for (const [, id] of store.waiting.entries()) {
+        if (id === entry.id) throw new Error('the waiting letter is protected')
+      }
+      if (entry.state === 'pending' || entry.state === 'unsettled') throw new Error('the pending letter is protected')
+      store.shifts.delete(r.id)
+      rotate(store, Infinity)
+      return r.id
+    }
+    default:
+      throw new Error('unknown archive operation')
+  }
+}

@@ -1,7 +1,6 @@
-import { installTaskCommand, type TaskCommandPath, taskInstructions } from './beads'
-import { docOutline, docsMentioning, readMapped } from './docs'
+import { docOutline, docsMentioning, readingPath, readMapped } from './docs'
 import { editRecord } from './editing'
-import { acceptShift, keepRecordsOut, sessionFiles, shiftHistory, staleLayout } from './flows'
+import { acceptShift, keepRecordsOut, sessionFiles, shiftHistory, staleLayout, tasksView } from './flows'
 import { parseHistoryCount, parsePath, parseShiftInput } from './input'
 import {
   atPlaces,
@@ -20,6 +19,7 @@ import {
   TOOL,
 } from './layout'
 import { holdShift, type Loop } from './loop'
+import { type ContextHost, observeContext } from './observed-context'
 import { type Project, startProject } from './project'
 import type { ShiftRole } from './role'
 import { MAIN_SHIFT_TOOLS } from './role'
@@ -46,9 +46,12 @@ export function mayUseShiftTool(name: string, role: ShiftRole): boolean {
 export type ToolCall = {
   project: () => Promise<Project>
   sessionId: () => Promise<string>
+  host?: ContextHost
   now: () => Promise<number>
   // Host child identity takes precedence over the role of the chat.
   subagent: boolean
+  // A native child whose tools execute in its parent's session has its own host identifier.
+  childSession?: string | undefined
   role?: ShiftRole
   // The shift loop: a shift accepted is held in it until the turn ends, and only one a turn.
   loop: Loop
@@ -89,7 +92,11 @@ const ROWS: readonly Row[] = [
       if ('deny' in started) return started
       const word = 'noBoard' in started ? NO_BOARD : started.created ? STARTED : ALREADY_STARTED
 
-      return { result: await sessionBlock(started.project, word), started: true, created: 'noBoard' in started ? false : started.created }
+      return {
+        result: await sessionBlock(started.project, word, call.host),
+        started: true,
+        created: 'noBoard' in started ? false : started.created,
+      }
     },
   },
   {
@@ -156,7 +163,19 @@ const ROWS: readonly Row[] = [
       if (!path) return { deny: 'Provide a knowledge or document path from the map.' }
       if (raw.section !== undefined && (typeof raw.section !== 'string' || !raw.section.trim())) return { deny: 'Name a section heading.' }
       try {
-        return { result: await readMapped(await call.project(), path, raw.section) }
+        const project = await call.project()
+        const result = await readMapped(project, path, raw.section)
+        if (call.host) {
+          const { dirs, maxDepth } = project.settings.docs
+          await observeContext(project, call.host, call.subagent ? call.childSession : project.actor, 'shift-read', {
+            kind: 'read',
+            role: call.role === 'worker' ? 'worker' : 'main',
+            path: readingPath(path, dirs, maxDepth),
+            ...(raw.section === undefined ? {} : { heading: raw.section }),
+            text: result,
+          })
+        }
+        return { result }
       } catch (error) {
         return { deny: String(error) }
       }
@@ -170,21 +189,9 @@ const ROWS: readonly Row[] = [
     run: async (raw, call) => {
       const project = await call.project()
       if (raw.section === undefined) return { result: await setupReport(project, await call.loaded()) }
-      if (raw.section === 'tasks' || raw.section === 'sbd') {
-        try {
-          const stale = await staleLayout(project)
-          return stale ? { deny: stale } : { result: taskInstructions(await installTaskCommand(project)) }
-        } catch (error) {
-          return { deny: String(error) }
-        }
-      }
-      if (raw.section !== 'runtime') return { deny: 'Expected section runtime or tasks.' }
-      if (!project.store.beads) return { deny: 'This adapter has no private task runtime.' }
-      try {
-        return { result: (await project.store.beads(project.root, ['version'])).trim() }
-      } catch (error) {
-        return { deny: String(error) }
-      }
+      if (raw.section === 'tasks' || raw.section === 'sbd') return { result: await tasksView(project) }
+      if (raw.section === 'runtime') return { result: 'LMDB archive' }
+      return { deny: 'Expected section runtime or tasks.' }
     },
   },
   {
@@ -231,7 +238,7 @@ export const TOOLS: readonly Tool[] = ROWS.map(row => {
     if (!project.settings.enabled) return { deny: DISABLED }
     if (role !== 'main' && row.docs && project.settings.docs.dirs.length === 0) return { deny: 'No documentation is configured for Shift.' }
 
-    return run(raw, { ...call, project: async () => project })
+    return run(raw, { ...call, role, project: async () => project })
   }
 
   return { ...text, writes: false, docs: false, ...row, run: guarded }
@@ -248,19 +255,19 @@ export function shownTools(settings: Settings, started = true, role: ShiftRole =
 
 // What the agent is told when it starts Shift, or finds it running: the word, then the doctrine and the session's
 // files as the next session start will give them, so the rest of this turn follows the same rules.
-async function sessionBlock(project: Project, word: string): Promise<string> {
+async function sessionBlock(project: Project, word: string, host?: ContextHost): Promise<string> {
   const files = renderSessionFiles(await sessionFiles(project, { refresh: false }))
-
-  return [word, sessionDoctrine(project.settings, null).doctrineBody, files].filter(Boolean).join('\n\n')
+  const doctrine = sessionDoctrine(project.settings).doctrineBody
+  if (host) await observeContext(project, host, project.actor, 'shift-start', { role: 'main', doctrine, files })
+  return [word, doctrine, files].filter(Boolean).join('\n\n')
 }
 
 // What a session starts with: whether the mod is on, the rows for the owner, the tools to register and the doctrine.
 export type SessionStart = {
-  command: TaskCommandPath | null
   enabled: boolean
   // false in a project that has not started Shift: the one tool to start it is shown, nothing else.
   started: boolean
-  rows: { text: string; level: 'info' | 'warning'; taskCommandWarning?: true }[]
+  rows: { text: string; level: 'info' | 'warning' }[]
   tools: Tool[]
   // The doctrine for the system prompt, with and without its tag.
   doctrine: string
@@ -272,41 +279,39 @@ export type SessionStart = {
 // project that runs — the tools, the commands, the doctrine — without what a session's start does to the project.
 // The doctrine with the tools the project shows, at the places its settings give: in its tag, and the body alone for a
 // harness that puts it under a heading of its own. An adapter that has none kept yet builds it here, not from the table.
-export function sessionDoctrine(settings: Settings, command?: TaskCommandPath | null): { doctrine: string; doctrineBody: string } {
+export function sessionDoctrine(settings: Settings): { doctrine: string; doctrineBody: string } {
   const names = shownTools(settings).map(tool => tool.name)
 
   return {
-    doctrine: atPlaces(doctrine(names, command), settings.files),
-    doctrineBody: atPlaces(doctrineBody(names, command), settings.files),
+    doctrine: atPlaces(doctrine(names), settings.files),
+    doctrineBody: atPlaces(doctrineBody(names), settings.files),
   }
 }
 
-export async function startSession(project: Project, knownCommand?: TaskCommandPath | null, settle = true): Promise<SessionStart> {
+export async function startSession(project: Project, settle = true, openWorkspace = true): Promise<SessionStart> {
   const { settings, problem } = project
   const rows: SessionStart['rows'] = []
   if (problem !== null) rows.push({ text: `${MOD}: ${problem} The mod stays ${settings.enabled ? 'on' : 'off'}.`, level: 'warning' })
-  let command = knownCommand ?? null
   const result = (): SessionStart => ({
     enabled: settings.enabled,
     started: project.started,
     rows,
-    command,
     tools: shownTools(settings, project.started),
-    ...sessionDoctrine(settings, command),
+    ...sessionDoctrine(settings),
   })
   // Nothing is checked, written or told in a project that has not started Shift.
-  if (!project.started) return { ...result(), command: null, doctrine: '', doctrineBody: '' }
+  if (!project.started) return { ...result(), doctrine: '', doctrineBody: '' }
   if (!settings.enabled) return result()
 
-  const stale = await staleLayout(project)
-  if (stale !== null) rows.push({ text: `${MOD}: ${stale}`, level: 'warning' })
-  else if (settle && !problem && settings.tasks.prepare === 'on_start' && knownCommand === undefined && project.store.beads) {
+  if (openWorkspace && !problem && project.store.openWorkspace && (await project.store.exists(`${project.root}/${DIR}/web.enabled`))) {
     try {
-      command = await installTaskCommand(project)
+      await project.store.openWorkspace(project.root)
     } catch (error) {
-      rows.push({ text: `Could not prepare the project shift-task command: ${String(error)}`, level: 'warning', taskCommandWarning: true })
+      rows.push({ text: `Shift workspace: ${String(error)}`, level: 'warning' })
     }
   }
+  const stale = await staleLayout(project)
+  if (stale !== null) rows.push({ text: `${MOD}: ${stale}`, level: 'warning' })
   if (settle && (await project.store.exists(`${project.root}/${DIR}`))) {
     const kept = await keepRecordsOut(project)
     if ('deny' in kept) rows.push({ text: kept.deny, level: 'warning' })

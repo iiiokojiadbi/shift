@@ -16,12 +16,12 @@ For opencode:
 opencode plugin add @iiiokojiadbi/shift
 ```
 
-Keep optional dependencies enabled so npm can install the platform build of Shift. Open a session in a project and give the agent work. Use `/shift` to ask it to shift now, `/unshift` to pick up a saved shift in a new session, or `/shift-tasks` to find the optional task command.
+Install Node.js 22.12 or newer. Open a session in a project and give the agent work. Use `/shift` to ask it to shift now, `/unshift` to pick up a saved shift in a new session, or `/shift-tasks` to find the optional task command.
 
 ## Project files
 
 Shift creates commented settings in `.shift/settings.toml` and keeps current Markdown records and recent shifts in `.shift/history.db` by default. Project docs stay in their own files and appear by topic in the documentation map. For an older project, ask the agent to read `shift_guide(section="migration")`. [Records and upgrade guide](https://github.com/iiiokojiadbi/shift/blob/main/docs/records.md)
 
-The optional Beads tracker stores tasks separately in `.shift/beads/`. After preparing it with `/shift-tasks`, run `./.shift/bin/shift-task prime` from the project root, or `./.shift/bin/shift-task.exe prime` on Windows. It shows Shift's task conventions and the full bundled Beads workflow.
+Use `sft web` for the optional local case board. A global installation of the same npm package makes the CLI available to the owner and agent.
 
 [Project documentation](https://github.com/iiiokojiadbi/shift) · [Changelog](https://github.com/iiiokojiadbi/shift/blob/main/CHANGELOG.md)

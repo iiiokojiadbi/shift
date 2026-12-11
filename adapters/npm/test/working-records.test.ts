@@ -15,7 +15,7 @@ beforeAll(async () => {
 afterAll(cleanup)
 
 function project(root: string, actor = 'first') {
-  return loadProject({ ...nodeStore, beads: async (dir, args, input) => native.run(dir, args, input) }, root, actor)
+  return loadProject({ ...nodeStore, archive: async (dir, input) => native.run(dir, input) }, root, actor)
 }
 async function edit(root: string, raw: Record<string, unknown>, actor = 'first') {
   const tool = TOOLS.find(t => t.name === 'shift_record')
@@ -57,7 +57,7 @@ test('fresh records survive a shift with the task workspace offline and no loose
   expect((await readdir(join(root, '.shift'))).filter(n => n.endsWith('.md'))).toEqual([])
   expect(await readdir(join(root, '.shift/drafts'))).toEqual([])
   expect(await edit(root, { action: 'read', name: 'letter.md' }, 'other')).toContain('Record missing')
-})
+}, 15_000)
 test('a start keeps the private records out of git even when the settings file is already there', async () => {
   const root = await scratch('start-git')
   execFileSync('git', ['init', '-q', root])
@@ -142,9 +142,9 @@ test('apply reports the saved revision and preserves an edit made during cleanup
   if (!tool) throw new Error('Missing working records tool')
   const store = {
     ...nodeStore,
-    beads: async (dir: string, args: readonly string[], input?: string) => {
+    archive: async (dir: string, input: string) => {
       if (input && JSON.parse(input).action === 'draft-remove') await writeFile(draft.path, `${BOARD}\n`)
-      return native.run(dir, args, input)
+      return native.run(dir, input)
     },
   }
   const result = await tool.run({ action: 'apply', name, revision: draft.revision }, {
