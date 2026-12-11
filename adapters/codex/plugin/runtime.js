@@ -1562,8 +1562,11 @@ function readingPath(input, dirs, maxDepth = DOCS_MAX_DEPTH) {
 }
 async function readMapped(project, input, section) {
   const path = readingPath(input, project.settings.docs.dirs, project.settings.docs.maxDepth);
-  if (!isInside(path) || /[\\:]/.test(path) || path.includes("\x00") || !path.endsWith(".md") || dirname(path) !== KNOWLEDGE && (excludedDoc(project.settings, path) || !isDoc(path, project.settings.docs.dirs, project.settings.docs.maxDepth))) {
-    throw new Error("Use a local knowledge file or a document path from the project map.");
+  const map = path === project.settings.files.shift;
+  const knowledge = dirname(path) === KNOWLEDGE;
+  const doc = !excludedDoc(project.settings, path) && isDoc(path, project.settings.docs.dirs, project.settings.docs.maxDepth);
+  if (!isInside(path) || /[\\:]/.test(path) || path.includes("\x00") || !path.endsWith(".md") || !map && !knowledge && !doc) {
+    throw new Error(`Use ${project.settings.files.shift}, a local knowledge file, or a document path from the project map.`);
   }
   const text = await project.store.read(`${project.root}/${path}`);
   if (text === null)
@@ -2104,6 +2107,13 @@ async function sessionFiles(project, { refresh = true } = {}) {
   const paths = [...new Set([settings.files.shift, settings.files.owner, settings.files.glossary, ...settings.files.always])];
   const loaded = await Promise.all(paths.map(async (path) => ({ path, text: await store.read(`${root}/${path}`) })));
   return loaded.filter((file) => file.text !== null);
+}
+async function readWorkerMap(project) {
+  if (!project.started || !project.settings.enabled || await staleLayout(project) !== null)
+    return null;
+  const path = project.settings.files.shift;
+  const text = await project.store.read(`${project.root}/${path}`);
+  return text === null ? null : renderSessionFiles([{ path, text }]);
 }
 async function staleLayout({ store, root }) {
   if (await store.exists(`${root}/${DIR}/sessions`) && !await store.exists(`${root}/${BOARD}`)) {
@@ -3467,8 +3477,8 @@ var TOOL_TEXTS = {
   },
   [READ_TOOL]: {
     label: "Read knowledge or documentation",
-    brief: "read a mapped file, topic or single entry by heading.",
-    description: "Read a project document or local knowledge file from the map in SHIFT.md. Pass an exact heading to read its text and nested entries. Omit section for the whole file.",
+    brief: "read the project map, a mapped file, or a section by heading.",
+    description: "Read the project map at .shift/SHIFT.md or a project document or local knowledge file it lists. Pass an exact heading to read its text and nested entries. Omit section for the whole file.",
     schema: { type: "object", properties: { path: { type: "string" }, section: { type: "string" } }, required: ["path"] }
   },
   [RECORD_TOOL]: {
@@ -4440,7 +4450,7 @@ async function sample(state, transcript, reset, softHints = true) {
 
 // adapters/codex/hooks.ts
 import { Database as Database2 } from "bun:sqlite";
-import { createHash as createHash3 } from "crypto";
+import { createHash as createHash4 } from "crypto";
 import { createReadStream as createReadStream2 } from "fs";
 import { mkdir as mkdir2, readFile as readFile2, stat as stat2 } from "fs/promises";
 import { createInterface as createInterface2 } from "readline";
@@ -4958,8 +4968,18 @@ async function mapAtTool(project, previous, edits, shellWrite) {
   return shellWrite && !evidence.confirmed ? { prints: update.prints, note: "" } : update;
 }
 
+// adapters/codex/profile.ts
+import { createHash as createHash3 } from "crypto";
+import { homedir as homedir2 } from "os";
+import { join as join2 } from "path";
+function stateFile(id, dir = join2(process.env.CODEX_HOME ?? join2(homedir2(), ".codex"), "plugins", "data", "shift-sessions")) {
+  if (!id)
+    throw new Error("Missing session identity.");
+  return { dir, file: join2(dir, `session-${createHash3("sha256").update(id).digest("hex")}.json`) };
+}
+
 // adapters/codex/hooks.ts
-var fingerprint = (text) => createHash3("sha256").update(text).digest("hex");
+var fingerprint = (text) => createHash4("sha256").update(text).digest("hex");
 async function retainedContext(path, receipt, marker) {
   const stream = createReadStream2(path, { start: receipt.offset, encoding: "utf8" });
   const escapedMarker = JSON.stringify(marker).slice(1, -1);
@@ -5140,10 +5160,10 @@ var pickerCommands = new Map([
 function checkpointRole(state) {
   return savedShiftRole(state?.role) ?? (state?.mainThread || state?.turn ? "main" : "unverified");
 }
-async function bindRole(dir, file, root, proposal) {
+async function bindRole(dir, file, root, proposal, parentSession) {
   const known = await sessionState(file);
   const previous = checkpointRole(known);
-  if (known?.root === root && (previous === "worker" || known.role === proposal))
+  if (known?.root === root && (previous === "worker" || known.role === proposal) && (parentSession === undefined || known.parentSession === parentSession))
     return previous;
   await mkdir2(dir, { recursive: true, mode: 448 });
   const db = new Database2(`${file}.sqlite`);
@@ -5156,6 +5176,8 @@ async function bindRole(dir, file, root, proposal) {
     const role = saved === "worker" ? saved : proposal;
     const binding = state?.root === root ? state : { root, looks: { ...FRESH_LOOKS }, usage: freshSample() };
     binding.role = role;
+    if (parentSession !== undefined)
+      binding.parentSession = parentSession;
     db.query("INSERT OR REPLACE INTO checkpoint VALUES (1, ?)").run(JSON.stringify(binding));
     db.exec("COMMIT");
     return role;
@@ -5164,8 +5186,8 @@ async function bindRole(dir, file, root, proposal) {
   }
 }
 async function runHook(input, dir, file, port) {
-  const child = typeof input.agent_id === "string" && input.agent_id !== "";
   const event = input.hook_event_name;
+  const child = event === "SubagentStart" || typeof input.agent_id === "string" && input.agent_id !== "";
   const root = String(input.cwd);
   const known = child ? undefined : await sessionState(file);
   const opening = event === "SessionStart" || event === "UserPromptSubmit" && !known;
@@ -5188,6 +5210,14 @@ async function runHook(input, dir, file, port) {
       };
     if (!child && ([SHIFT_COMMAND, RESUME_COMMAND, SIZES_TOOL, TASKS_COMMAND].some((name) => name === command) || queuedShift(prompt)))
       return { continue: false, stopReason: MAIN_SHIFT_TOOLS };
+    if (role === "worker" && (event === "SessionStart" || event === "SubagentStart")) {
+      const map = await readWorkerMap(await projectAt(root));
+      if (map !== null) {
+        if (event === "SubagentStart" && typeof input.agent_id === "string" && input.agent_id && typeof input.session_id === "string")
+          await bindRole(dir, stateFile(input.agent_id, dir).file, root, "worker", input.session_id);
+        return { hookSpecificOutput: { hookEventName: event, additionalContext: map } };
+      }
+    }
     return {};
   }
   const project = await projectAt(String(input.cwd), typeof input.session_id === "string" ? input.session_id : undefined, undefined, opening ? "start" : undefined);
@@ -5311,8 +5341,8 @@ async function runHook(input, dir, file, port) {
 // adapters/codex/host.ts
 import { execFile as execFile2 } from "child_process";
 import { readFile as readFile3, readlink as readlink2 } from "fs/promises";
-import { homedir as homedir2 } from "os";
-import { basename as basename3, join as join2 } from "path";
+import { homedir as homedir3 } from "os";
+import { basename as basename3, join as join3 } from "path";
 import { promisify as promisify2 } from "util";
 var valuedOptions = new Set([
   "-c",
@@ -5361,7 +5391,7 @@ async function linuxProcess(pid) {
 function commandWords(command) {
   return (command.match(/(?:[^\s"]+|"[^"]*")+/g) ?? []).map((arg) => arg.replaceAll('"', ""));
 }
-var processOptions = { cwd: homedir2(), timeout: STARTUP_LOOKUP_TIMEOUT, maxBuffer: 1024 * 1024, windowsHide: true };
+var processOptions = { cwd: homedir3(), timeout: STARTUP_LOOKUP_TIMEOUT, maxBuffer: 1024 * 1024, windowsHide: true };
 var inspect = promisify2(execFile2);
 async function windowsHostCommand() {
   const script = [
@@ -5374,7 +5404,7 @@ async function windowsHostCommand() {
     "}"
   ].join(`
 `);
-  const shell = join2(process.env.SystemRoot ?? "C:\\Windows", "System32/WindowsPowerShell/v1.0/powershell.exe");
+  const shell = join3(process.env.SystemRoot ?? "C:\\Windows", "System32/WindowsPowerShell/v1.0/powershell.exe");
   const child = inspect(shell, ["-NoProfile", "-NonInteractive", "-Command", script], processOptions);
   child.child.stdin?.end(String(process.ppid));
   const { stdout } = await child;
@@ -5432,23 +5462,12 @@ function hookStartupPort(root) {
 // adapters/codex/plugin/.codex-plugin/plugin.json
 var plugin_default = {
   name: "shift",
-  version: "0.44.0",
+  version: "0.44.1",
   description: "Keep the project's work records and documentation map, and continue a long task from a letter after a shift.",
   skills: "./skills/",
   hooks: "./hooks/hooks.json",
   mcpServers: "./mcp-servers.json"
 };
-
-// adapters/codex/profile.ts
-import { createHash as createHash4 } from "crypto";
-import { homedir as homedir3 } from "os";
-import { join as join3 } from "path";
-function stateFile(id) {
-  if (!id)
-    throw new Error("Missing session identity.");
-  const dir = join3(process.env.CODEX_HOME ?? join3(homedir3(), ".codex"), "plugins", "data", "shift-sessions");
-  return { dir, file: join3(dir, `session-${createHash4("sha256").update(id).digest("hex")}.json`) };
-}
 
 // adapters/codex/session.ts
 import { createReadStream as createReadStream3 } from "fs";
@@ -5494,6 +5513,7 @@ class Session {
   prepared = false;
   enabled = false;
   observation = Promise.resolve();
+  workerMapDelivered = false;
   shells = new Set;
   startedTools = new Map;
   activeTurn;
@@ -5619,6 +5639,20 @@ class Session {
   async afterShift(method, params) {
     await this.barrier?.promise;
     return this.request(method, params);
+  }
+  workerContext(replaced = false) {
+    this.observe(async () => {
+      if (replaced)
+        this.workerMapDelivered = false;
+      if (this.workerMapDelivered)
+        return;
+      const map = await readWorkerMap(await projectAt(this.root));
+      if (map === null)
+        return;
+      await this.inject(map);
+      this.workerMapDelivered = true;
+    });
+    return this.observation;
   }
   async startOwner(params) {
     const prepared = await this.prompt(params, true);
@@ -6059,10 +6093,15 @@ async function serve() {
           }
           const child = thread !== undefined && childThread(thread);
           const standalone = !thread || !child && fields(thread.status).type === "notLoaded";
-          if (standalone && typeof meta.sessionId === "string" && meta.sessionId !== id)
-            throw new Error("Shift cannot verify a call whose thread and session identities differ.");
           const { file } = stateFile(id);
           const state = child ? undefined : await sessionState(file);
+          const args = fields(params.arguments);
+          const mapRead = name === READ_TOOL && args.path === SHIFT_FILE;
+          const childReceipt = standalone && state?.parentSession !== undefined;
+          if (childReceipt && (!mapRead || typeof meta.sessionId === "string" && meta.sessionId !== state?.parentSession && meta.sessionId !== id))
+            throw new Error("This child session can only reread its Shift map outside the shared server.");
+          if (!childReceipt && standalone && typeof meta.sessionId === "string" && meta.sessionId !== id)
+            throw new Error("Shift cannot verify a call whose thread and session identities differ.");
           const role = child ? "worker" : checkpointRole(state);
           if (!mayUseShiftTool(name, role))
             throw new Error(MAIN_SHIFT_TOOLS);
@@ -6115,7 +6154,7 @@ async function serve() {
             }, (text) => console.error(text), file);
             sessions.set(id, session);
           }
-          const text = await session.tool(name, fields(params.arguments), turn, role);
+          const text = await session.tool(name, args, turn, role);
           return reply(packet.id, { content: [{ type: "text", text }] });
         } catch (error) {
           return reply(packet.id, { isError: true, content: [{ type: "text", text: String(error) }] });

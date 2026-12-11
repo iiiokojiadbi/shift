@@ -149,10 +149,16 @@ test('a native child loses owner tools at the first prompt and cannot claim the 
     expect(storage.has('context:child')).toBe(false)
     await host.context('main')
     const ownerState = structuredClone(storage)
+    await writeFile(join(root, '.shift/SHIFT.md'), '# Current map')
+    await writeFile(join(root, '.shift/OWNER.md'), '# Private owner')
     const tools = Object.fromEntries([...host.tools.keys(), 'external'].map(name => [name, {}]))
-    const system: unknown[] = []
+    const system = [{ type: 'text', text: 'Other plugin' }]
     await host.send('context', { sessionID: 'child', tools, system })
-    expect(system).toEqual([])
+    expect(system).toEqual([
+      { type: 'text', text: 'Other plugin' },
+      { type: 'text', text: expect.stringContaining('# Current map') },
+    ])
+    expect(JSON.stringify(system)).not.toContain('# Private owner')
     expect(Object.keys(tools).sort()).toEqual(['doc_outline', 'docs_mentioning', 'external', 'shift_read'])
     expect(await host.prompt('child')).toBe('go')
     for (const name of ['shift_record', 'shift', 'shift_setup']) {
@@ -161,6 +167,10 @@ test('a native child loses owner tools at the first prompt and cannot claim the 
       await expect(tool.execute({}, { sessionID: 'child' })).rejects.toThrow('Only the main')
     }
     await host.commands.get('shift')?.execute({ sessionID: 'child', prompt: { text: '' } })
+    await writeFile(join(root, '.shift/SHIFT.md'), '# Map after let-go')
+    await host.notify('session.compaction.ended', 'child', { reason: 'auto' })
+    expect(await host.context('child')).toContain('# Map after let-go')
+    expect((await readdir(join(root, '.shift'))).sort()).toContain('SHIFT.md')
     expect(storage).toEqual(ownerState)
     expect(await host.prompt('main')).toContain('Main-only letter.')
   } finally {
@@ -493,6 +503,7 @@ test('a dedicated worker server scopes its first chat and a shared server ignore
   try {
     expect(worker.tools.has('shift_start')).toBe(false)
     expect(await worker.prompt('worker', 'Read this.')).toBe('Read this.')
+    expect(await worker.context('worker')).toBe('')
     expect(storage.get('role:worker')).toBe('worker')
     expect(await readdir(root)).not.toContain('.shift')
     const start = main.tools.get('shift_start')
@@ -502,13 +513,14 @@ test('a dedicated worker server scopes its first chat and a shared server ignore
     await mkdir(join(root, 'docs'))
     await writeFile(join(root, 'docs', 'a.md'), '---\ndescription: Reference\n---\n# A\n')
     await writeFile(join(root, '.shift', 'settings.toml'), '[docs]\ndirs = ["docs"]\n')
+    await writeFile(join(root, '.shift', 'SHIFT.md'), '# Existing terminal map')
     expect(await worker.prompt('worker', 'Read it again.')).toBe('Read it again.')
     const restarted = await setup(root, storage, 0, { serverArgv: service })
     try {
       const tools = Object.fromEntries([...restarted.tools.keys(), 'external'].map(name => [name, {}]))
       const system: unknown[] = []
       await restarted.send('context', { sessionID: 'worker', tools, system })
-      expect(system).toEqual([])
+      expect(system).toEqual([{ type: 'text', text: expect.stringContaining('# Existing terminal map') }])
       expect(Object.keys(tools).sort()).toEqual(['doc_outline', 'docs_mentioning', 'external', 'shift_read'])
       await expect(restarted.tools.get('shift_record')?.execute({ action: 'list' }, { sessionID: 'worker' })).rejects.toThrow(
         'Only the main',

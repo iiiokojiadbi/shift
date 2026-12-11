@@ -263,15 +263,11 @@ export function readingPath(input: string, dirs: readonly string[], maxDepth = D
 
 export async function readMapped(project: Project, input: string, section?: string): Promise<string> {
   const path = readingPath(input, project.settings.docs.dirs, project.settings.docs.maxDepth)
-  if (
-    !isInside(path) ||
-    /[\\:]/.test(path) ||
-    path.includes('\0') ||
-    !path.endsWith('.md') ||
-    (dirname(path) !== KNOWLEDGE &&
-      (excludedDoc(project.settings, path) || !isDoc(path, project.settings.docs.dirs, project.settings.docs.maxDepth)))
-  ) {
-    throw new Error('Use a local knowledge file or a document path from the project map.')
+  const map = path === project.settings.files.shift
+  const knowledge = dirname(path) === KNOWLEDGE
+  const doc = !excludedDoc(project.settings, path) && isDoc(path, project.settings.docs.dirs, project.settings.docs.maxDepth)
+  if (!isInside(path) || /[\\:]/.test(path) || path.includes('\0') || !path.endsWith('.md') || (!map && !knowledge && !doc)) {
+    throw new Error(`Use ${project.settings.files.shift}, a local knowledge file, or a document path from the project map.`)
   }
   const text = await project.store.read(`${project.root}/${path}`)
   if (text === null) throw new Error(`No file at ${path}.`)

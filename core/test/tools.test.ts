@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { sessionFiles, tasksView } from '../src/flows'
+import { readWorkerMap, sessionFiles, tasksView } from '../src/flows'
 import { EMPTY_BOARD } from '../src/layout'
 import { FRESH_LOOP, type Loop, type LoopState } from '../src/loop'
 import type { Project } from '../src/project'
@@ -244,4 +244,31 @@ test('a knowledge-only project delivers topics at startup and reads an entry wit
   expect(await read('knowledge/traps.md')).toEqual({ result: TRAPS })
   expect(await read('knowledge/../OWNER.md')).toHaveProperty('deny')
   expect(await read('docs/manual.md')).toHaveProperty('deny')
+})
+
+test('workers read the active map and its sections from the archive without opening private records', async () => {
+  const disk = memoryStore({
+    [`${R}/settings.toml`]: '[docs]\ndirs = ["docs", ".shift/docs"]\n',
+    [`${R}/docs/ref.md`]: '# Configured reference',
+    [`${R}/SHIFT.md`]: '# Loose map',
+    [`${R}/OWNER.md`]: '# Private owner',
+  })
+  disk.nativeRecords = true
+  const map = '# Shift\n\n## Documents\nCurrent map.\n\n## Knowledge\nSeparate section.\n'
+  const p = await loadProject(disk, ROOT)
+  await p.working?.put({
+    'SHIFT.md': { text: map, revision: '' },
+    'letter.md': { text: '# Private letter', revision: '' },
+  })
+  const before = [...disk.files]
+  const project = await loadProject(disk, ROOT)
+  const read = (path: string, section?: string) => tool('shift_read').run({ path, section }, callOn(project, { role: 'worker' }))
+  expect(await readWorkerMap(project)).toContain(map.trim())
+  expect(await readWorkerMap(project)).not.toContain('Private')
+  expect(await read('.shift/SHIFT.md')).toEqual({ result: map })
+  expect(await read('.shift/SHIFT.md', 'Documents')).toEqual({ result: '## Documents\nCurrent map.' })
+  expect(await read('.shift/docs/ref.md')).toEqual({ result: '# Configured reference' })
+  for (const path of ['.shift/letter.md', '.shift/OWNER.md', '.shift/board.md', '.shift/GLOSSARY.md', '.shift//OWNER.md'])
+    expect(await read(path)).toHaveProperty('deny')
+  expect([...disk.files]).toEqual(before)
 })

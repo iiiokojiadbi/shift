@@ -11,7 +11,7 @@ import type { Project } from './project'
 import { checkLetter, checkWork, checkWritten, ownerRevisionProblem } from './records'
 import { archiveCall, hasArchive, readSaved, retention, type SavedEntry, savedEntries, savedFiles } from './saved'
 import { readRecords, recentShifts } from './store'
-import { ACCEPTED, continuePrompt, deliveredFiles, EXCLUDED, resumePrompt, waitContext } from './texts/prompts'
+import { ACCEPTED, continuePrompt, deliveredFiles, EXCLUDED, renderSessionFiles, resumePrompt, waitContext } from './texts/prompts'
 import { CONTINUING, NOT_MADE, UNSETTLED, WAITING } from './texts/rows'
 import type { HandedBack, PendingShift, SessionFile, Settled, ShiftInput, WaitNote, Work } from './types'
 
@@ -336,6 +336,14 @@ export async function sessionFiles(project: Project, { refresh = true }: { refre
   const paths = [...new Set([settings.files.shift, settings.files.owner, settings.files.glossary, ...settings.files.always])]
   const loaded = await Promise.all(paths.map(async path => ({ path, text: await store.read(`${root}/${path}`) })))
   return loaded.filter((file): file is SessionFile => file.text !== null)
+}
+
+// Workers read the published map without opening the main session lifecycle.
+export async function readWorkerMap(project: Project): Promise<string | null> {
+  if (!project.started || !project.settings.enabled || (await staleLayout(project)) !== null) return null
+  const path = project.settings.files.shift
+  const text = await project.store.read(`${project.root}/${path}`)
+  return text === null ? null : renderSessionFiles([{ path, text }])
 }
 
 // Avoid writing the documentation map into another tool’s workspace at the same path.

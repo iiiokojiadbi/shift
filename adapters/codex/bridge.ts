@@ -68,6 +68,8 @@ export class Bridge {
       }
       const binding = this.sessions.get(String(params.threadId))
       const session = binding?.session
+      if (binding?.role === 'worker' && session && method && ['turn/start', 'thread/queue/start', 'thread/queue/add'].includes(method))
+        await session.workerContext()
       if (binding?.role === 'main' && session && (method === 'turn/start' || method === 'turn/steer')) {
         this.toClient({ id, result: await session.ownerRequest(method, params) })
         return
@@ -107,6 +109,8 @@ export class Bridge {
       return
     }
     if (method && session && binding.role === 'main') session.event(method, params)
+    if (binding?.role === 'worker' && method === 'item/completed' && fields(params.item).type === 'contextCompaction')
+      void session?.workerContext(true)
     this.toClient(packet)
   }
 

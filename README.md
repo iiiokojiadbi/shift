@@ -77,7 +77,9 @@ For example, run `hc run --bg --name reviewer codex --no-daemon` from your main 
 
 To check the relationship, run `hc get <terminal-id> --json` and inspect `parent`. A terminal ID in that field identifies the parent. A top-level terminal has `parent: null`. If the terminal lookup fails, Shift withholds its tools for that launch. Check that the host can run `hc get` for the terminal, then reopen the chat.
 
-In a project with Shift enabled, workers can read via `shift_read`, `doc_outline` and `docs_mentioning` where configured. They keep their role through compaction and resume. The main chat receives Shift's records and letters and can change them or make a shift. A host that forks the parent's history can copy previously delivered text into a child. A shared tool picker can list main-only tools. Shift checks access when each tool runs.
+In a project with Shift enabled, a Herdr worker receives the saved documentation map (`.shift/SHIFT.md`) with its first task and again after compaction. It can open a mapped document with `shift_read`, inspect its headings with `doc_outline`, or find references with `docs_mentioning` where configured. The main chat owns the board, letters and shifts. Workers keep their role through compaction and resume.
+
+Codex gives a built-in subagent the map when it starts. After its own compaction the subagent can reopen the map with `shift_read(path=".shift/SHIFT.md")`. A host that forks the parent's history can copy previously delivered text into a child. A shared tool picker can list main-only tools. Shift checks access when each tool runs.
 
 ## What carries forward
 

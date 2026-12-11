@@ -12,6 +12,18 @@
         ]
       }
     ],
+    "SubagentStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bun --no-env-file --cwd \"$PLUGIN_ROOT\" runtime.js hook",
+            "commandWindows": "bun --no-env-file --cwd \"%PLUGIN_ROOT%\" runtime.js hook",
+            "additionalContextLimit": 100000
+          }
+        ]
+      }
+    ],
     "UserPromptSubmit": [
       {
         "hooks": [

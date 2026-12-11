@@ -25,6 +25,8 @@ test('the source launcher binds a worker before sending a turn and carries its r
   const home = await scratch('bridge-profile')
   await mkdir(join(root, '.shift'))
   await writeFile(join(root, '.shift/board.md'), '## Goal\nWork.')
+  await writeFile(join(root, '.shift/SHIFT.md'), '# Worker map')
+  await writeFile(join(root, '.shift/OWNER.md'), '# Main decisions')
   const before = { CODEX_HOME: process.env.CODEX_HOME, HC_TERMINAL_ID: process.env.HC_TERMINAL_ID, HC_PARENT: process.env.HC_PARENT }
   Object.assign(process.env, { CODEX_HOME: home, HC_TERMINAL_ID: 't3', HC_PARENT: 't1' })
   const requests: Packet[] = []
@@ -52,6 +54,18 @@ test('the source launcher binds a worker before sending a turn and carries its r
     const params = { threadId: 'source', input: [textInput('Original task.')] }
     await bridge.client({ id: 2, method: 'thread/queue/add', params })
     expect(requests.at(-1)?.params).toEqual(params)
+    const injected = () => requests.filter(request => request.method === 'thread/inject_items')
+    expect(injected()).toHaveLength(1)
+    expect(JSON.stringify(injected()[0]?.params)).toContain('# Worker map')
+    expect(JSON.stringify(injected()[0]?.params)).not.toContain('# Main decisions')
+    await bridge.client({ id: 4, method: 'turn/start', params })
+    expect(injected()).toHaveLength(1)
+
+    await writeFile(join(root, '.shift/SHIFT.md'), '# Worker map after compaction')
+    await bridge.server({ method: 'item/completed', params: { threadId: 'source', item: { type: 'contextCompaction' } } })
+    await bridge.client({ id: 5, method: 'turn/start', params })
+    expect(injected()).toHaveLength(2)
+    expect(JSON.stringify(injected()[1]?.params)).toContain('# Worker map after compaction')
     await bridge.client({ id: 3, method: 'thread/fork', params: { threadId: 'source' } })
     expect(checkpointRole(await sessionState(stateFile('fork').file))).toBe('worker')
     await bridge.server({

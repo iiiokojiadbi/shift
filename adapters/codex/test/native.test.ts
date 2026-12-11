@@ -167,7 +167,13 @@ trust_level = "trusted"
         ws.send(JSON.stringify({ method: 'initialized' }))
         const inventory = await rpc.call('hooks/list', { cwds: [root] })
         const hooks = fields((inventory.data as unknown[])[0]).hooks as FieldsForHook[]
-        expect(hooks).toHaveLength(4)
+        expect(hooks.map(hook => hook.eventName).sort()).toEqual([
+          'postToolUse',
+          'preToolUse',
+          'sessionStart',
+          'subagentStart',
+          'userPromptSubmit',
+        ])
         // Review the fixture hooks in this disposable profile just as /hooks does.
         const value = Object.fromEntries(hooks.map(h => [h.key, { trusted_hash: h.currentHash }]))
         await rpc.call('config/batchWrite', { edits: [{ keyPath: 'hooks.state', value, mergeStrategy: 'upsert' }], reloadUserConfig: true })
@@ -248,7 +254,7 @@ trust_level = "trusted"
     18000,
   )
 
-type FieldsForHook = { key: string; currentHash: string }
+type FieldsForHook = { key: string; currentHash: string; eventName: string }
 
 test.skipIf(!Bun.which('codex'))(
   'resuming a persisted thread preserves the model request prefix and delivers only changes',

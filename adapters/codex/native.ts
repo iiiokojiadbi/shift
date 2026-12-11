@@ -2,7 +2,17 @@ import { stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
-import { MAIN_SHIFT_TOOLS, mayUseShiftTool, NOT_STARTED, type ShiftRole, START_TOOL, TASKS_DESCRIPTION, TOOLS } from '../../core/src'
+import {
+  MAIN_SHIFT_TOOLS,
+  mayUseShiftTool,
+  NOT_STARTED,
+  READ_TOOL,
+  SHIFT_FILE,
+  type ShiftRole,
+  START_TOOL,
+  TASKS_DESCRIPTION,
+  TOOLS,
+} from '../../core/src'
 import { projectAt } from '../npm/store'
 import { status } from './gauge'
 import { checkpointRole, runHook, sessionState } from './hooks'
@@ -167,13 +177,20 @@ async function serve() {
             }
           }
           const child = thread !== undefined && childThread(thread)
-          // The host can pass the parent's sessionId on a child call. Without thread/read, only a binding for the
-          // calling thread itself identifies a standalone main or worker. A daemon can also read an unloaded rollout.
           const standalone = !thread || (!child && fields(thread.status).type === 'notLoaded')
-          if (standalone && typeof meta.sessionId === 'string' && meta.sessionId !== id)
-            throw new Error('Shift cannot verify a call whose thread and session identities differ.')
           const { file } = stateFile(id)
           const state = child ? undefined : await sessionState(file)
+          const args = fields(params.arguments)
+          // A child in an embedded host can reread its map through its own startup receipt.
+          const mapRead = name === READ_TOOL && args.path === SHIFT_FILE
+          const childReceipt = standalone && state?.parentSession !== undefined
+          if (
+            childReceipt &&
+            (!mapRead || (typeof meta.sessionId === 'string' && meta.sessionId !== state?.parentSession && meta.sessionId !== id))
+          )
+            throw new Error('This child session can only reread its Shift map outside the shared server.')
+          if (!childReceipt && standalone && typeof meta.sessionId === 'string' && meta.sessionId !== id)
+            throw new Error('Shift cannot verify a call whose thread and session identities differ.')
           const role: ShiftRole = child ? 'worker' : checkpointRole(state)
           if (!mayUseShiftTool(name, role)) throw new Error(MAIN_SHIFT_TOOLS)
           const root = child ? thread?.cwd : state?.root
@@ -227,7 +244,7 @@ async function serve() {
             )
             sessions.set(id, session)
           }
-          const text = await session.tool(name, fields(params.arguments), turn, role)
+          const text = await session.tool(name, args, turn, role)
           return reply(packet.id, { content: [{ type: 'text', text }] })
         } catch (error) {
           return reply(packet.id, { isError: true, content: [{ type: 'text', text: String(error) }] })

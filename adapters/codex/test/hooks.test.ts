@@ -693,21 +693,31 @@ test('a worker launch survives hook restart and direct calls leave the neighbour
   const original = await readFile(saved)
   const dir = join(home, 'plugins/data/shift-sessions')
   const worker = join(dir, `session-${createHash('sha256').update('worker').digest('hex')}.json`)
-  expect(
-    await runHook({ cwd: root, session_id: 'worker', hook_event_name: 'SessionStart' }, dir, worker, {
-      env: name => (name === 'HC_TERMINAL_ID' ? 't3' : name === 'HC_PARENT' ? 't1' : undefined),
-      run: async () => {
-        throw new Error('The snapshot should be enough.')
-      },
-    }),
-  ).toEqual({})
+  const writeMap = (text: string) => {
+    const current = archive.query<Record<string, { revision: string }>>(root, { action: 'working-list' })
+    archive.query(root, { action: 'working-write', changes: { 'SHIFT.md': { revision: current['SHIFT.md']?.revision ?? '', text } } })
+  }
+  writeMap('# Map\n\n## Documents\nOriginal map.\n')
+  const settings = await readFile(join(root, '.shift/settings.toml'))
+  await bindRole(dir, worker, root, 'worker')
+  expect(await rawHook('SessionStart', { session_id: 'worker' })).toMatchObject({
+    hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: expect.stringContaining('Original map.') },
+  })
   expect(checkpointRole(await sessionState(worker))).toBe('worker')
   expect(await rawHook('PreToolUse', { session_id: 'worker', tool_name: 'mcp__shift__shift_start' })).toMatchObject({
     hookSpecificOutput: { permissionDecision: 'deny' },
   })
   expect(await rawHook('UserPromptSubmit', { session_id: 'worker', prompt: 'Read this.' })).toEqual({})
-  expect(await rawHook('SessionStart', { session_id: 'worker', source: 'resume' })).toEqual({})
-  expect(await rawHook('SessionStart', { session_id: 'worker', source: 'compact' })).toEqual({})
+  const resume = await rawHook('SessionStart', { session_id: 'worker', source: 'resume' })
+  expect(resume.hookSpecificOutput?.additionalContext).not.toContain('Unrelated decision')
+  writeMap('# Map\n\n## Documents\nReplacement map.\n')
+  expect((await rawHook('SessionStart', { session_id: 'worker', source: 'compact' })).hookSpecificOutput?.additionalContext).toContain(
+    'Replacement map.',
+  )
+  expect(await rawHook('SubagentStart', { agent_id: 'child' })).toMatchObject({
+    hookSpecificOutput: { hookEventName: 'SubagentStart', additionalContext: expect.stringContaining('Replacement map.') },
+  })
+  expect(await readFile(join(root, '.shift/settings.toml'))).toEqual(settings)
   expect(await rawHook('UserPromptSubmit', { session_id: 'worker', prompt: '$shift:tasks' })).toMatchObject({ continue: false })
   expect(await rawHook('PreToolUse', { session_id: 'worker', tool_name: 'mcp__other__tool' })).toEqual({})
   expect(await rawHook('PreToolUse', { agent_id: 'child', tool_name: 'mcp__shift__shift_record' })).toMatchObject({
@@ -735,6 +745,11 @@ test('a worker launch survives hook restart and direct calls leave the neighbour
   expect(listing.tools.map((tool: { name: string }) => tool.name)).toContain('shift_start')
   expect(await mcp(call('shift_setup', { section: 'tasks' }, 'worker'))).toMatchObject({ isError: true })
   expect((await mcp(call('doc_outline', { path: 'docs/example.md' }, 'worker'))).content[0].text).toContain('A fixture')
+  expect((await mcp(call('shift_read', { path: '.shift/SHIFT.md', section: 'Documents' }, 'child', 'scope'))).content[0].text).toBe(
+    '## Documents\nReplacement map.',
+  )
+  expect(await mcp(call('shift_read', { path: '.shift/OWNER.md' }, 'child', 'scope'))).toMatchObject({ isError: true })
+  expect(await mcp(call('shift_read', { path: '.shift/SHIFT.md' }, 'child', 'different-session'))).toMatchObject({ isError: true })
   expect(await mcp(call('shift_record', { action: 'import' }, 'child', 'scope'))).toMatchObject({ isError: true })
 
   await mkdir(join(home, 'app-server-control'))

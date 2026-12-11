@@ -31,6 +31,7 @@ import {
   type Project,
   type Reading,
   readingPath,
+  readWorkerMap,
   renderSessionFiles,
   resumeShift,
   type ShiftRole,
@@ -105,6 +106,7 @@ export class Session {
   private prepared = false
   private enabled = false
   private observation = Promise.resolve()
+  private workerMapDelivered = false
   private readonly shells = new Set<string>()
   private readonly startedTools = new Map<string, Note[]>()
   private activeTurn?: string
@@ -232,6 +234,18 @@ export class Session {
   async afterShift(method: string, params: Fields) {
     await this.barrier?.promise
     return this.request(method, params)
+  }
+
+  workerContext(replaced = false): Promise<void> {
+    this.observe(async () => {
+      if (replaced) this.workerMapDelivered = false
+      if (this.workerMapDelivered) return
+      const map = await readWorkerMap(await projectAt(this.root))
+      if (map === null) return
+      await this.inject(map)
+      this.workerMapDelivered = true
+    })
+    return this.observation
   }
 
   private async startOwner(params: Fields) {

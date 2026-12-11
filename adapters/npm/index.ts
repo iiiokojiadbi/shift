@@ -52,6 +52,7 @@ import {
   OWNER_NOT_STARTED,
   RESUME_COMMAND,
   RESUME_DESCRIPTION,
+  readWorkerMap,
   renderSessionFiles,
   resumeShift,
   SETTINGS,
@@ -88,8 +89,29 @@ export default function shift(pi: ExtensionAPI): void {
   // Pi workers run in child processes and inherit the main process environment.
   const inherited = process.env.SHIFT_PI_MAIN
   const binding = (cwd: string) => `${process.pid}:${resolve(cwd)}`
-  if (inherited && !inherited.startsWith(`${process.pid}:`)) return
-  let role: ShiftRole = 'unverified'
+  const child = inherited !== undefined && inherited !== '' && !inherited.startsWith(`${process.pid}:`)
+  let role: ShiftRole = child ? 'worker' : 'unverified'
+  let workerMap: string | null | undefined
+  pi.on('context_with_system', async (event, ctx) => {
+    if (role !== 'worker') return
+    const first = event.messages[0]
+    if (first?.role !== 'system') return
+    const map = workerMap === undefined ? await branchProject(ctx).then(readWorkerMap) : workerMap
+    workerMap = map
+    if (map !== null) {
+      return { messages: [{ ...first, sections: { ...first.sections, shift_map: map } }, ...event.messages.slice(1)] }
+    }
+  })
+  if (child) {
+    // Child processes only contribute context. They keep their own tools and commands.
+    pi.on('before_agent_start', () => {
+      workerMap = undefined
+    })
+    pi.on('session_compact', () => {
+      workerMap = undefined
+    })
+    return
+  }
   let launched: Promise<ShiftRole> | undefined
   const roleEntry = `${MOD}:role`
   let loop: LoopState = FRESH_LOOP
@@ -303,7 +325,7 @@ export default function shift(pi: ExtensionAPI): void {
   // Tools are registered before the project is known, so an off project only takes them out of the active set.
   // A wait note survives a reload: the last wait entry on the branch says whether one is still undelivered.
   pi.on('session_start', async (_event, ctx) => {
-    // Native workers inherit this marker and skip registering Shift in their child processes.
+    // Native workers inherit this marker and skip registering Shift tools in their child processes.
     process.env.SHIFT_PI_MAIN = binding(ctx.cwd)
     const entries = ctx.sessionManager.getEntries()
     const saved = entries.findLast(entry => entry.type === 'custom' && entry.customType === roleEntry)
@@ -358,7 +380,9 @@ export default function shift(pi: ExtensionAPI): void {
   // The doctrine every run; between turns a hint, and after a wait the letter, follow the owner's message.
   pi.on('before_agent_start', async (event, ctx) => {
     if (role !== 'main') {
-      show(await branchProject(ctx))
+      const project = await branchProject(ctx)
+      workerMap = role === 'worker' ? await readWorkerMap(project) : undefined
+      show(project)
       return
     }
     const project = once(ctx)
@@ -472,6 +496,7 @@ export default function shift(pi: ExtensionAPI): void {
 
   // Any compaction starts a new stretch; one the agent did not ask for is told to it at its next look.
   pi.on('session_compact', event => {
+    workerMap = undefined
     if (!enabled) return
     gauge = letGoGauge(event.reason !== 'manual')
     mapFile = undefined

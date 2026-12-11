@@ -800,7 +800,7 @@ test('an empty project under an EACCES directory stays unstarted', async () => {
   }
 })
 
-test('a terminal worker limits tools at startup and skips automatic delivery', async ($, on) => {
+test('a terminal worker receives only the current map, including after compaction', async ($, on) => {
   const files = new Map([['/proj/docs/a.md', '---\ndescription: Worker reference\n---\n# A\n']])
   const logs: string[] = []
   stubSession(on, files, logs, undefined, undefined, undefined, undefined, undefined, 'manual', {
@@ -813,9 +813,11 @@ test('a terminal worker limits tools at startup and skips automatic delivery', a
     return { value: undefined as never }
   })
   on('session.start', (_$, e) => e)
+  on('session.compact', () => ({ messages: [{ role: 'user', text: 'digest', toolUses: [] }] }))
   on('prompt.submit', (_$, e) => ({ text: e.text, context: e.context }))
   on('prompt.compose', () => ({ sections: [{ id: 'other', text: 'Other plugin', scope: 'session' }] }))
-  const compose = () => $.prompt.compose({ model: 'm', promptModel: 'm', surfaces: [], tools: [], outputStyle: null, traits: [] })
+  const compose = (child = {}) =>
+    $.prompt.compose({ model: 'm', promptModel: 'm', surfaces: [], tools: [], outputStyle: null, traits: [], ...child })
   await $.session.start({ cwd: '/proj', surface: null } as never)
   expect(registered).toEqual([])
   expect(roles.get('role:sess')).toBe('worker')
@@ -825,9 +827,15 @@ test('a terminal worker limits tools at startup and skips automatic delivery', a
 
   files.set('/proj/.shift/board.md', BOARD)
   files.set('/proj/.shift/settings.toml', '[tasks]\nprepare = "on_start"\n')
-  const before = [...files]
+  files.set('/proj/.shift/OWNER.md', 'Private decisions.')
   expect((await compose()).sections.map(section => section.id)).toEqual(['other'])
-  expect(registered).toEqual(['shift_read', 'doc_outline', 'docs_mentioning'])
+  files.set('/proj/.shift/SHIFT.md', '# Current map')
+  const before = [...files]
+  expect((await compose()).sections).toEqual([
+    { id: 'other', text: 'Other plugin', scope: 'session' },
+    { id: 'shift:map', text: expect.stringContaining('# Current map'), scope: 'session' },
+  ])
+  expect([...new Set(registered)]).toEqual(['shift_read', 'doc_outline', 'docs_mentioning'])
   expect((await $.tool.call({ tool: 'mcp__shift__doc_outline', path: 'docs/a.md' })).result).toContain('Worker reference')
   expect((await $.tool.call({ tool: 'mcp__shift__shift_setup', section: 'tasks' })).deny).toContain('Only the main session')
   expect(
@@ -847,6 +855,40 @@ test('a terminal worker limits tools at startup and skips automatic delivery', a
   )
   expect((await $.tool.call({ tool: 'mcp__shift__doc_outline', path: 'docs/a.md', agentId: 'child' })).result).toContain('Worker reference')
   expect([...files]).toEqual(before)
+
+  await $.session.compact({ trigger: 'auto', messages: [{ role: 'user', text: 'long history', toolUses: [] }] })
+  files.set('/proj/.shift/SHIFT.md', '# Map after compaction')
+  const compacted = (await compose()).sections.map(section => section.text).join('\n')
+  expect(compacted).toContain('# Map after compaction')
+  expect(compacted).not.toContain('# Current map')
+  expect(compacted).not.toContain('Private decisions.')
+  expect(logs).toEqual([])
+})
+
+test('a native child in a main session gets its own current map', async ($, on) => {
+  const files = project()
+  files.set('/proj/.shift/settings.toml', 'commit = true\n')
+  stubSession(on, files, [], undefined, undefined, undefined, undefined, undefined, 'manual')
+  const roles = stubRoleStore(on)
+  on('tool.register', () => ({ value: undefined as never }))
+  on('command.register', () => ({ value: undefined as never }))
+  on('session.start', (_$, e) => e)
+  on('session.compact', () => ({ messages: [{ role: 'user', text: 'digest', toolUses: [] }] }))
+  on('prompt.compose', () => ({ sections: [{ id: 'other', text: 'Other plugin', scope: 'session' }] }))
+  const compose = (child = {}) =>
+    $.prompt.compose({ model: 'm', promptModel: 'm', surfaces: [], tools: [], outputStyle: null, traits: [], ...child })
+  await $.session.start({ cwd: '/proj', surface: null } as never)
+  expect((await compose()).sections.map(section => section.id)).toContain('shift:doctrine')
+  const child = { agentId: 'child' }
+  files.set('/proj/.shift/SHIFT.md', '# Child map')
+  const initial = (await compose(child)).sections
+  expect(initial.map(section => section.id)).toEqual(['other', 'shift:map'])
+  expect(initial[1]?.text).toContain('# Child map')
+  await $.session.compact({ trigger: 'auto', messages: [{ role: 'user', text: 'long history', toolUses: [] }], ...child })
+  files.set('/proj/.shift/SHIFT.md', '# Child map after compaction')
+  expect((await compose(child)).sections[1]?.text).toContain('# Child map after compaction')
+  expect(roles.get('role:sess')).toBeUndefined()
+  expect((await compose()).sections.map(section => section.id)).toContain('shift:doctrine')
 })
 
 test('a raw Windows terminal uses a bounded host lookup before loading the project', async ($, on) => {

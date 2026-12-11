@@ -2,6 +2,13 @@
 
 The adapters share the project's version number. Newest first.
 
+## 0.44.1
+
+### Fixed
+
+- Workers receive the saved project documentation map with their first task. Independently launched workers receive the current map again after compaction in all four hosts.
+- Built-in Codex subagents receive the map at startup and can reopen it after compaction with `shift_read(path=".shift/SHIFT.md")`.
+
 ## 0.44.0
 
 ### Added

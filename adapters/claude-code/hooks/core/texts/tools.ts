@@ -119,9 +119,9 @@ export const TOOL_TEXTS: Record<string, ToolText> = {
   },
   [READ_TOOL]: {
     label: 'Read knowledge or documentation',
-    brief: 'read a mapped file, topic or single entry by heading.',
+    brief: 'read the project map, a mapped file, or a section by heading.',
     description:
-      'Read a project document or local knowledge file from the map in SHIFT.md. Pass an exact heading to read its text and nested entries. Omit section for the whole file.',
+      'Read the project map at .shift/SHIFT.md or a project document or local knowledge file it lists. Pass an exact heading to read its text and nested entries. Omit section for the whole file.',
     schema: { type: 'object', properties: { path: { type: 'string' }, section: { type: 'string' } }, required: ['path'] },
   },
   [RECORD_TOOL]: {

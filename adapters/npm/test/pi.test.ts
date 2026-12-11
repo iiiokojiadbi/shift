@@ -521,12 +521,27 @@ test('a task command from an earlier project is not offered once the project has
   expect(run.systemPromptOptions.sections.shift).not.toContain('.shift/bin/shift-task')
 })
 
-test('a pi worker under the main project process registers no Shift tool', () => {
+test('a pi child process receives the map while keeping its own tools and system sections', async () => {
   const saved = process.env.SHIFT_PI_MAIN
   try {
     process.env.SHIFT_PI_MAIN = `parent:${process.cwd()}`
-    expect(load(process.cwd()).tools.has('shift')).toBe(false)
-    expect(load(dirname(process.cwd())).tools.size).toBe(0)
+    const root = await project({ '.shift/SHIFT.md': '# Original map', '.shift/OWNER.md': '# Private owner' })
+    const child = load(root)
+    expect(child.tools.size).toBe(0)
+    expect(child.active()).toEqual(['read', 'bash'])
+    const messages = [{ role: 'system', content: 'Original prompt', sections: { external: 'Other plugin' }, timestamp: 0 }]
+    expect(await child.on('context_with_system', { messages })).toEqual({
+      messages: [{ ...messages[0], sections: { external: 'Other plugin', shift_map: expect.stringContaining('# Original map') } }],
+    })
+    await writeFile(join(root, '.shift/SHIFT.md'), '# Updated map')
+    await child.on('session_compact', { reason: 'threshold' })
+    const context = JSON.stringify(await child.on('context_with_system', { messages }))
+    expect(context).toContain('# Updated map')
+    expect(context).not.toContain('# Original map')
+    expect(context).not.toContain('# Private owner')
+    expect(child.saved).toEqual([])
+    expect((await readdir(join(root, '.shift'))).sort()).toEqual(['OWNER.md', 'SHIFT.md'])
+    expect(await load(await scratch('pi-child-cold')).on('context_with_system', { messages })).toBeUndefined()
   } finally {
     if (saved === undefined) delete process.env.SHIFT_PI_MAIN
     else process.env.SHIFT_PI_MAIN = saved
@@ -551,10 +566,13 @@ test('a terminal worker starts scoped, survives reopening, and leaves the main b
     const main = load(root)
     await main.on('session_start')
     expect(await main.call('shift_start')).toContain('Shift is started')
+    await writeFile(join(root, '.shift/SHIFT.md'), '# Worker reference map')
     const run = { systemPromptOptions: { sections: {}, contextFiles: [] }, messageType: 'user' }
     const files = (await readdir(join(root, '.shift'))).sort()
     expect(await worker.on('before_agent_start', run)).toBeUndefined()
     expect(run.systemPromptOptions).toEqual({ sections: {}, contextFiles: [] })
+    const messages = [{ role: 'system', content: 'Original prompt', timestamp: 0 }]
+    expect(JSON.stringify(await worker.on('context_with_system', { messages }))).toContain('# Worker reference map')
     expect(worker.active()).toEqual(['read', 'bash', 'shift_read', 'doc_outline', 'docs_mentioning'])
     expect(await worker.call('shift_read', { path: 'docs/a.md' })).toContain('# A')
     await expect(worker.call('shift_status')).rejects.toThrow('Only the main')
@@ -571,6 +589,7 @@ test('a terminal worker starts scoped, survives reopening, and leaves the main b
     expect(await reopened.call('doc_outline', { path: 'docs/a.md' })).toContain('Worker reference')
     await writeFile(join(root, '.shift/settings.toml'), 'enabled = false\n')
     await worker.on('before_agent_start', run)
+    expect(await worker.on('context_with_system', { messages })).toBeUndefined()
     expect(worker.active()).toEqual(['read', 'bash'])
     await expect(worker.call('shift_read', { path: 'docs/a.md' })).rejects.toThrow('enabled = false')
   } finally {

@@ -19,6 +19,7 @@ import {
   promptRecords,
   RESUME_COMMAND,
   type RecordCourier,
+  readWorkerMap,
   refreshDocs,
   renderSessionFiles,
   resumeShift,
@@ -44,6 +45,7 @@ import { recentEdits } from './edits'
 import { freshSample, type Sample, sample } from './gauge'
 import { queuedShift, readHandover, readyHandover, replacedSince, wakeInput } from './handover'
 import { type MapPrints, mapAtTool, observeMap } from './map'
+import { stateFile } from './profile'
 import { contextBody, type Fields, fields } from './protocol'
 
 type ContextReceipt = { offset: number; length: number; hash: string }
@@ -53,6 +55,7 @@ type HookState = {
   root: string
   mainThread?: true
   role?: ShiftRole
+  parentSession?: string
   looks: Looks
   mapOffset?: number
   editOffset?: number
@@ -273,10 +276,15 @@ export function checkpointRole(state: HookState | undefined): ShiftRole {
 }
 
 // The hook and stdio MCP share the thread's root and role. A worker receipt survives later launches.
-export async function bindRole(dir: string, file: string, root: string, proposal: ShiftRole): Promise<ShiftRole> {
+export async function bindRole(dir: string, file: string, root: string, proposal: ShiftRole, parentSession?: string): Promise<ShiftRole> {
   const known = await sessionState(file)
   const previous = checkpointRole(known)
-  if (known?.root === root && (previous === 'worker' || known.role === proposal)) return previous
+  if (
+    known?.root === root &&
+    (previous === 'worker' || known.role === proposal) &&
+    (parentSession === undefined || known.parentSession === parentSession)
+  )
+    return previous
 
   await mkdir(dir, { recursive: true, mode: 0o700 })
   const db = new Database(`${file}.sqlite`)
@@ -289,6 +297,7 @@ export async function bindRole(dir: string, file: string, root: string, proposal
     const role = saved === 'worker' ? saved : proposal
     const binding = state?.root === root ? state : { root, looks: { ...FRESH_LOOKS }, usage: freshSample() }
     binding.role = role
+    if (parentSession !== undefined) binding.parentSession = parentSession
     db.query('INSERT OR REPLACE INTO checkpoint VALUES (1, ?)').run(JSON.stringify(binding))
     db.exec('COMMIT')
     return role
@@ -299,8 +308,8 @@ export async function bindRole(dir: string, file: string, root: string, proposal
 
 // A startup hook binds the role before opening the project's main lifecycle. Other hooks use that receipt.
 export async function runHook(input: Fields, dir: string, file: string, port?: StartupRolePort) {
-  const child = typeof input.agent_id === 'string' && input.agent_id !== ''
   const event = input.hook_event_name
+  const child = event === 'SubagentStart' || (typeof input.agent_id === 'string' && input.agent_id !== '')
   const root = String(input.cwd)
   const known = child ? undefined : await sessionState(file)
   const opening = event === 'SessionStart' || (event === 'UserPromptSubmit' && !known)
@@ -327,6 +336,14 @@ export async function runHook(input: Fields, dir: string, file: string, port?: S
       }
     if (!child && ([SHIFT_COMMAND, RESUME_COMMAND, SIZES_TOOL, TASKS_COMMAND].some(name => name === command) || queuedShift(prompt)))
       return { continue: false, stopReason: MAIN_SHIFT_TOOLS }
+    if (role === 'worker' && (event === 'SessionStart' || event === 'SubagentStart')) {
+      const map = await readWorkerMap(await projectAt(root))
+      if (map !== null) {
+        if (event === 'SubagentStart' && typeof input.agent_id === 'string' && input.agent_id && typeof input.session_id === 'string')
+          await bindRole(dir, stateFile(input.agent_id, dir).file, root, 'worker', input.session_id)
+        return { hookSpecificOutput: { hookEventName: event, additionalContext: map } }
+      }
+    }
     return {}
   }
   const project = await projectAt(

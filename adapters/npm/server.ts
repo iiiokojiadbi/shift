@@ -46,6 +46,7 @@ import {
   OWNER_NOT_STARTED,
   RESUME_COMMAND,
   RESUME_DESCRIPTION,
+  readWorkerMap,
   refreshDocs,
   renderSessionFiles,
   restoredLoop,
@@ -507,6 +508,10 @@ const plugin: Definition = {
       const role = await sessionRole(event.sessionID)
       if (role !== 'main') {
         for (const name of OURS) if (!mayUseShiftTool(name, role)) delete event.tools?.[name]
+        if (role === 'worker') {
+          const map = await readWorkerMap(await projectAt(root, event.sessionID))
+          if (map !== null) event.system.push({ type: 'text', text: map })
+        }
         return
       }
       const session = await state(event.sessionID)
