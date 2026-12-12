@@ -7,7 +7,8 @@ import { projects } from '../storage/catalog.mjs'
 import { caseCommand } from './cases.mjs'
 import { commands, fields, help, optionsFor } from './help.mjs'
 import { ideaCommand } from './ideas.mjs'
-import { output } from './output.mjs'
+import { itemCommand } from './items.mjs'
+import { output, receipt } from './output.mjs'
 
 // A leading Markdown bullet is not a short option. Keep "--" and all other CLI parsing intact.
 function markdownArgs(args) {
@@ -32,7 +33,7 @@ export async function execute() {
       project: { type: 'string' },
       revision: { type: 'string' },
       'no-open': { type: 'boolean' },
-      ...Object.fromEntries(['archive', 'open', 'clear-points'].map(name => [name, { type: 'boolean' }])),
+      ...Object.fromEntries(['archive', 'open', 'clear-points', 'check', 'uncheck', 'delete'].map(name => [name, { type: 'boolean' }])),
       ...Object.fromEntries(
         [...fields, 'previous', 'reply', 'search', 'order', 'point', 'from', 'link', 'unlink', 'group', 'until', 'recipient'].map(name => [
           name,
@@ -85,14 +86,19 @@ export async function execute() {
       const current = await editRecord(project, key)
       const updated = addDecision(current.text, page, values.group, text, values.until, values.recipient)
       const saved = await editRecord(project, key, undefined, { revision: current.revision, text: updated })
-      result = decisionPage(saved.text, page, true)
+      result = values.json ? decisionPage(saved.text, page, true) : { page, group: values.group.trim(), revision: saved.revision }
     }
-  } else if (group === 'idea') result = await ideaCommand(root, key, rest[0], values)
-  else if (key === 'contexts' && values.kind !== undefined) {
+  } else if (subgroup) {
+    const item = key === 'case item' || key === 'idea item'
+    if (item) result = await itemCommand(root, group, rest, values)
+    else if (group === 'idea') result = await ideaCommand(root, key, rest[0], values)
+    else result = await caseCommand(root, key, rest, values)
+    const reading = key.endsWith(' list') || key.endsWith(' show') || (item && result.items)
+    if (!values.json && !reading && key !== 'case prefix') return receipt(result)
+  } else if (key === 'contexts' && values.kind !== undefined) {
     if (rest.length || !['read', 'prepared'].includes(values.kind))
       throw Error('Use sft contexts --kind read or --kind prepared without an ID.')
     result = (await projectView(project, key)).filter(row => (row.kind ?? 'prepared') === values.kind)
-  } else if (group === 'case') result = await caseCommand(root, key, rest, values)
-  else result = await projectView(project, key, rest[0], rest[1])
+  } else result = await projectView(project, key, rest[0], rest[1])
   return output(result, values.json)
 }

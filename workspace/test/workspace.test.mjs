@@ -355,8 +355,13 @@ test('a CLI writer cannot replace a loose record while another process is publis
   }
   await editRecord(project, 'decisions', undefined, { text: '- First\n  Permanent', revision })
   const { stdout } = await exec(process.execPath, [cli, 'decisions', 'permanent', 'Last', '--group', 'Rules'], { cwd: dir })
-  assert.match(stdout, /First[\s\S]*Last/)
-  assert.doesNotMatch(stdout, /Second/)
+  const receipt = JSON.parse(stdout)
+  assert.equal(receipt.group, 'Rules')
+  assert.equal(receipt.page, 'permanent')
+  const current = await editRecord(project, 'decisions')
+  assert.equal(receipt.revision, current.revision)
+  assert.match(current.text, /First[\s\S]*Last/)
+  assert.doesNotMatch(current.text, /Second/)
 })
 
 test('loose record editing recovers after a process exits while holding the file lock', async t => {
@@ -374,8 +379,10 @@ test('loose record editing recovers after a process exits while holding the file
  `
   await assert.rejects(exec(process.execPath, ['--input-type=module', '-e', probe], { cwd: dir }), { code: 77 })
   const { stdout } = await exec(process.execPath, [cli, 'decisions', 'permanent', 'Recovered', '--group', 'Rules'], { cwd: dir })
-  assert.match(stdout, /Recovered/)
-  assert.doesNotMatch(stdout, /Broken/)
+  assert.equal(JSON.parse(stdout).group, 'Rules')
+  const saved = await readFile(join(dir, '.shift/OWNER.md'), 'utf8')
+  assert.match(saved, /Recovered/)
+  assert.doesNotMatch(saved, /Broken/)
 })
 
 test('a bare command explains the next action without touching a project', async () => {
@@ -424,7 +431,7 @@ test('CLI searches the same idea groups and applies revision-checked changes as 
   await assert.rejects(save(), /Revision conflict/)
   assert.deepEqual(await run('idea', 'show', '1'), updated)
   drop.input.revision = 1
-  assert.deepEqual(await save(), [{ ...updated, revision: 3, text: 'Renamed' }])
+  assert.deepEqual(await save(), [{ ...updated, revision: 3, text: 'Renamed' }, { id: 2 }])
   await assert.rejects(run('idea', 'delete', '1', '--revision', '2'), /Revision conflict/)
   assert.deepEqual((await run('idea', 'edit', '1', '--revision', '3', '--clear-points')).points, [])
   await run('idea', 'delete', '1', '--revision', '4')
@@ -446,4 +453,68 @@ test('CLI searches the same idea groups and applies revision-checked changes as 
   const epic = await run('case', 'create', 'Epic', '--kind', 'epic', '--link', `CASE-1:${reply.revision}`)
   assert.equal((await run('case', 'show', 'CASE-1')).parent, epic.id)
   await assert.rejects(run('case', 'prefix', 'ABC', '--previous', 'OLD'), /conflict/)
+})
+
+test('CLI writes return small receipts and numbered edits check the revision before changing one item', async t => {
+  const base = join(tmpdir(), 'shift')
+  await mkdir(base, { recursive: true })
+  const cwd = await mkdtemp(join(base, 'cli-items-'))
+  t.after(() => rm(cwd, { recursive: true, force: true }))
+  await mkdir(join(cwd, '.shift'))
+  await writeFile(join(cwd, '.shift/board.md'), '# Stage')
+  const run = async (...args) =>
+    JSON.parse((await exec(process.execPath, [cli, ...args], { cwd, env: { ...process.env, HOME: cwd, USERPROFILE: cwd } })).stdout)
+  const body = 'Repeated text. '.repeat(400)
+  const card = await run(
+    'case',
+    'create',
+    'One',
+    '--description',
+    body,
+    '--criteria',
+    '* [X] Old\r\n\r\n- [ ] Two\r\n',
+    '--decision',
+    '- A\n  - Nested\n- B',
+  )
+  assert.deepEqual(card, { id: 'CASE-1', revision: 1 })
+  const { id } = card
+  assert.deepEqual(await run('case', 'edit', id, '--revision', '1', '--status', 'Done'), { id, revision: 2 })
+  assert.deepEqual(await run('case', 'comment', id, body), { id, revision: 3 })
+  const item = (...args) => run('case', 'item', id, ...args)
+  const checks = (...args) => item('criteria', ...args)
+  assert.deepEqual((await checks()).items, [
+    { number: 1, text: 'Old', done: true },
+    { number: 2, text: 'Two', done: false },
+  ])
+  await assert.rejects(checks('2', '--check'), /Missing revision/)
+  await assert.rejects(checks('2', '--check', '--revision', '2'), /Revision conflict/)
+  await assert.rejects(checks('1', '--delete', '--check', '--revision', '3'), /--delete/)
+  await assert.rejects(checks('0', '--delete', '--revision', '3'), /Unknown item/)
+  await assert.rejects(checks('new', 'Bad\nnew line', '--revision', '3'), /one line/)
+  assert.deepEqual(await checks('2', '--check', '--revision', '3'), { id, revision: 4 })
+  const full = await checks('1', 'Renamed', '--revision', '4', '--json')
+  assert.equal(full.criteria, '* [x] Renamed\r\n\r\n- [x] Two\r\n')
+  assert.equal(full.description, body)
+  assert.equal(full.comments[0].text, body)
+  await checks('1', '--uncheck', '--revision', '5')
+  assert.equal((await checks()).items[0].done, false)
+  await assert.rejects(item('decision', '2', '--check', '--revision', '6'), /criteria only/)
+  assert.deepEqual(await item('decision', '2', 'C', '--revision', '6'), { id, revision: 7 })
+  assert.deepEqual((await item('decision')).items, [
+    { number: 1, text: 'A\n- Nested' },
+    { number: 2, text: 'C' },
+  ])
+  await item('decision', 'new', 'D', '--revision', '7')
+  await item('decision', '2', '--delete', '--revision', '8')
+  assert.equal((await run('case', 'show', id)).decision, '- A\n  - Nested\n- D')
+  assert.deepEqual(await run('idea', 'create', 'Plan', '--point', 'One'), { id: 1, revision: 1 })
+  const point = (...args) => run('idea', 'item', '1', ...args)
+  await point('new', 'Two', '--revision', '1')
+  await assert.rejects(point('1', '--delete', '--revision', '1'), /Revision conflict/)
+  await point('1', '--delete', '--revision', '2')
+  assert.deepEqual((await point()).items, [{ number: 1, text: 'Two' }])
+  await run('idea', 'create', 'Unrelated')
+  await writeFile(join(cwd, 'edits.json'), JSON.stringify([{ action: 'create', input: { text: 'New' } }]))
+  assert.deepEqual(await run('idea', 'save', '--from', 'edits.json'), [{ id: 3, revision: 1 }])
+  assert.deepEqual(await run('idea', 'save', '--from', 'edits.json', '--json'), [{ id: 4, revision: 1, text: 'New', points: [] }])
 })

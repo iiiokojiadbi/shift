@@ -69,7 +69,16 @@ declare module 'claude-code' {
     mcp__shift__shift_start: Record<never, never>
     mcp__shift__shift_guide: { section?: 'flow' | 'records' | 'migration' }
     mcp__shift__shift_sizes: Record<never, never>
-    mcp__shift__shift_record: { action: string; name?: string; revision?: string; find?: string; replacement?: string; section?: string }
+    mcp__shift__shift_record: {
+      action: string
+      name?: string
+      revision?: string
+      numbered?: boolean
+      lines?: string
+      find?: string
+      replacement?: string
+      section?: string
+    }
     mcp__shift__shift_history: {
       action?: 'list' | 'read' | 'compare' | 'export' | 'delete' | 'search'
       count?: number

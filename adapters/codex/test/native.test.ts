@@ -12,12 +12,13 @@ beforeAll(async () => {
   archive = await historyRuntime()
 }, 60000)
 afterAll(cleanup)
-for (const mode of ['continue', 'wait', 'continue twice', 'continue with owner', 'wait with owner'])
+for (const mode of ['continue', 'wait', 'continue twice', 'continue with owner', 'wait with owner', 'continue with display command'])
   test.skipIf(!Bun.which('codex'))(
     `installed marketplace plugin returns the map and letter on ${mode}`,
     async () => {
       const twice = mode === 'continue twice'
       const racing = mode.endsWith('with owner')
+      const display = mode === 'continue with display command'
       const ownerText = 'Owner reply at the end of the shift.'
       const png =
         'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAAFUlEQVR4nGNgYPhPIhrVMKph2GoAAJLb/wFh5Z4RAAAAAElFTkSuQmCC'
@@ -148,13 +149,14 @@ trust_level = "trusted"
         ws.onmessage = e => {
           const packet: Packet = JSON.parse(String(e.data))
           if (rpc.take(packet)) return
-          if (racing && packet.method === 'item/completed' && fields(packet.params?.item).type === 'contextCompaction')
+          if ((racing || display) && packet.method === 'item/completed' && fields(packet.params?.item).type === 'contextCompaction')
             compactTurn = packet.params?.turnId
           if (packet.method === 'turn/completed') {
             reportDone.resolve()
             if (compactTurn && fields(packet.params?.turn).id === compactTurn) {
               compactTurn = undefined
-              void rpc.call('turn/start', { threadId, input: [textInput(ownerText), { type: 'image', url: png }] }).catch(end.reject)
+              const input = display ? pick('tasks') : [textInput(ownerText), { type: 'image', url: png }]
+              void rpc.call('turn/start', { threadId, input }).catch(end.reject)
             }
           }
           if (packet.id !== undefined && packet.method === 'mcpServer/elicitation/request' && packet.params?.serverName === 'shift') {
@@ -195,7 +197,7 @@ trust_level = "trusted"
         await rpc.call('turn/start', { threadId, input: pick(sizes ? 'sizes' : 'tasks') })
         await reportDone.promise
         expect(requests).toHaveLength(0)
-        expect(notices.join('\n')).toContain(sizes ? 'Session + continue' : 'sft case list')
+        expect(notices.join('\n')).toContain(sizes ? 'Session + continue' : 'to see your cases or sft web to open the Shift board')
         await rpc.call('turn/start', { threadId, input: pick('shift') })
         if (mode === 'wait') {
           const deadline = Date.now() + 6000
@@ -216,11 +218,16 @@ trust_level = "trusted"
         ])
         expect(requests[0]).toContain('The owner asks you to shift now')
         expect(requests[0]).not.toContain('Estimated text tokens (4 characters per token).')
-        expect(requests[0]).not.toContain('to see tasks.')
+        expect(requests.join('')).not.toContain('to see your cases or sft web to open the Shift board')
         expect(requests[0]?.split('Acceptance marker').length).toBe(2)
         expect(requests[0]?.split('how the shift mod works:').length).toBe(2)
         expect(requests[2]).toContain('HOLD-THIS')
+        if (display) expect(notices.join('\n')).toContain('to see your cases or sft web to open the Shift board')
         if (racing) {
+          // The owner's turn has already received the letter. No automatic
+          // continuation should remain for the prompt hook to stop next.
+          const queue = await rpc.call('thread/queue/list', { threadId })
+          expect(queue.data).toEqual([])
           const firstOwnerRequest = requests.find(input => input.includes(ownerText))
           expect(firstOwnerRequest).toBe(requests[3])
           expect(firstOwnerRequest?.split(ownerText)).toHaveLength(2)

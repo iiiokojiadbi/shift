@@ -441,7 +441,7 @@ var TURN_END = {
 var ACCEPTED = (dir, after) => `Shift accepted, read its records with shift_history ID ${dir}. ${TURN_END[after]}. After the turn the stretch's history is let go, and you continue from the letter${after === "wait" ? " with the owner's next message" : ""}.`;
 var NOT_STARTED = `Shift is not started in this project. Its tools work only after ${START_TOOL}, which is for the owner's explicit request to start using Shift here.`;
 var OFF_START = `Shift is off in this project: ${SETTINGS} has enabled = false. It is the owner's switch — ask them to turn it on.`;
-var STARTED = `Shift is started in this project: ${BOARD} is an empty board. Its other tools are shown from your next message on; until then go by the instructions below. Read the board — it says "none" — and write the current goal and focus into it as soon as ${RECORD_TOOL} is available, then go on with the owner's task. Starting Shift is not a reason to write a letter, to shift or to prepare the task tracker.`;
+var STARTED = `Shift is started in this project: ${BOARD} is an empty board. Its other tools are shown from your next message on; until then go by the instructions below. Read the board — it says "none" — and write the current goal and focus into it as soon as ${RECORD_TOOL} is available, then go on with the owner's task. Starting Shift is not a reason to write a letter, to shift or to create a case.`;
 var ALREADY_STARTED = "Shift is already running in this project; the start wrote nothing. Its instructions and current records follow.";
 var NO_BOARD = `Shift is already running in this project, and it has no board; the start wrote nothing. Create ${BOARD} with the current goal and focus — the format is in ${GUIDE_TOOL}, section "records" — then go on. Its instructions and current records follow.`;
 var DISABLED = `Shift is off in this project: ${SETTINGS} has enabled = false.`;
@@ -1138,7 +1138,7 @@ function checkSettings(project) {
 function checkBoard(board) {
   const headings = sections(board);
   if (headings.has(OWNER_SECTION)) {
-    return `The board has an "## ${OWNER_SECTION}" section. Decisions every new main chat needs live in ${OWNER}. Move case-specific decisions to their cards if the project has chosen a tracker. For temporary case decisions without a tracker, use a case heading in ${OWNER}. Then remove the section from the board and call again.`;
+    return `The board has an "## ${OWNER_SECTION}" section. Decisions every new main chat needs live in ${OWNER}. Move case-specific decisions to their Shift cards. Then remove the section from the board and call again.`;
   }
   const legacy = headings.has("Decisions") && headings.has("Dead ends");
   const boardMissing = missingSections(board, legacy ? ["Goal"] : BOARD_SECTIONS, "The board");
@@ -1191,7 +1191,7 @@ function checkOwner(owner, { allowLegacy = false } = {}) {
     return `No ${OWNER}: create it with the owner's decisions every new main chat needs to know, or "none".`;
   if (owner.trim() === "")
     return `${OWNER} is empty. No decisions yet — write "none".`;
-  const general = overLimit(OWNER, owner, OWNER_MAX_LINES, "it has become a log. Merge duplicate rules and remove expired or revoked ones. If the project has chosen a tracker, keep case-specific decisions on their cards.") ?? dated(OWNER, owner, "The owner's decisions have no dates: a newer word rewrites the older line.");
+  const general = overLimit(OWNER, owner, OWNER_MAX_LINES, "it has become a log. Merge duplicate rules and remove expired or revoked ones. Keep case-specific decisions on their Shift cards.") ?? dated(OWNER, owner, "The owner's decisions have no dates: a newer word rewrites the older line.");
   if (general)
     return general;
   const lines = owner.split(`
@@ -1210,7 +1210,7 @@ function checkOwner(owner, { allowLegacy = false } = {}) {
       return `${OWNER} line ${index + 1}: write a decision as "- <rule>" or "none" for an empty record.`;
     const scope = lines[++index] ?? "";
     if (!decisionScope(scope))
-      return `${OWNER} line ${index + 1}: follow the decision with "Permanent", "Permanent main", "Permanent worker" or "Until <observable outcome>". Use "Until" for temporary case decisions. Optionally prefix it with "[tasks ID, ID] · ".`;
+      return `${OWNER} line ${index + 1}: follow the decision with "Permanent", "Permanent main", "Permanent worker" or "Until <observable outcome>". Use "Until" for temporary project rules. Optionally prefix it with "[tasks ID, ID] · ".`;
     rules++;
   }
   return rules ? null : `${OWNER}: write a decision or "none".`;
@@ -1818,11 +1818,11 @@ async function staleLayout({ store, root }) {
   return null;
 }
 async function tasksView(_project) {
-  return "Use the project’s chosen tracker. For the Shift board, run sft case list from the project root. Run sft for all commands, sft case --help for cards or sft idea --help for ideas.";
+  return "Run sft case list in the project to see your cases or sft web to open the Shift board. For help, run sft case --help or sft idea --help.";
 }
 
 // adapters/npm/core/hint.ts
-var UNASSISTED_HINT = `The harness let the history go by itself, without your shift: there is no letter, only its digest is in memory. Before going on, read the board \`${BOARD}\`. If resuming a tracked issue, check it with the project tracker.`;
+var UNASSISTED_HINT = `The harness let the history go by itself, without your shift: there is no letter, only its digest is in memory. Before going on, read the board \`${BOARD}\`. If resuming a case, read its current card with sft case show ID --json.`;
 
 // adapters/npm/core/loop.ts
 async function holdShift(loop, shift) {
@@ -1910,15 +1910,17 @@ var TOOL_TEXTS = {
   [RECORD_TOOL]: {
     label: "Working records",
     brief: "read, edit and import current Markdown records.",
-    description: "Read current Markdown by logical name. Replace one exact passage at its revision. For long edits checkout a temporary file, edit it and apply using the returned revision. Use drafts to recover a draft or discard to remove it. Import validates existing internal files before adopting them together. Delete removes a current knowledge record at its revision after its loose source has been retired.",
+    description: 'Read current Markdown by logical name. Replace at the current revision with replacement and either lines or a unique literal find. For a full letter use list to get its revision, then replace with lines="all". For a draft, checkout a temporary file, edit it and apply using the returned revision. Use drafts to recover a draft or discard to remove it. Import validates existing internal files before adopting them together. Delete removes a current knowledge record at its revision after its loose source has been retired.',
     schema: {
       type: "object",
       properties: {
         action: { type: "string", enum: ["list", "read", "replace", "checkout", "apply", "drafts", "discard", "delete", "import"] },
         name: { type: "string", description: "board.md, letter.md, OWNER.md, GLOSSARY.md, SHIFT.md or knowledge/<name>.md" },
-        revision: { type: "string" },
+        revision: { type: "string", description: 'Current revision from list or read. Use "new" only for a missing record.' },
+        numbered: { type: "boolean", description: "Read with 1-based line numbers, excluding the revision header." },
+        lines: { type: "string", description: 'Replace whole lines "7", "7-12" inclusive, or "all". Omit find and section.' },
         find: { type: "string" },
-        replacement: { type: "string" },
+        replacement: { type: "string", description: "New Markdown without line numbers. An empty string deletes the selection." },
         section: { type: "string" }
       },
       required: ["action"]
@@ -1951,7 +1953,7 @@ var TOOL_TEXTS = {
   },
   [SETUP_TOOL]: {
     label: "Shift setup",
-    description: `${SETUP_DESCRIPTION} Use section runtime for archive information or tasks for the project task command.`,
+    description: `${SETUP_DESCRIPTION} Use section runtime for archive information or tasks for Shift board commands.`,
     brief: "report project setup, record checks and missing map summaries on request.",
     schema: { type: "object", properties: { section: { type: "string", enum: ["runtime", "tasks", "sbd"] } } }
   },
@@ -2410,7 +2412,7 @@ If the old settings pointed to an external map with \`[files] shift\`, startup c
 2. Run \`shift_record(action="import")\` for existing internal \`board.md\`, \`letter.md\`, \`OWNER.md\`, \`GLOSSARY.md\`, \`SHIFT.md\` and top-level \`knowledge/*.md\`. The tool validates the missing records as a batch. If it refuses, fix the named source or explicitly archive an obsolete record, then retry. Existing database revisions and loose sources are preserved. A loose letter imported this way seeds chats until they write their own. With \`commit = true\`, edit the configured files directly. In every project, explicit file sources stay in use at their configured paths.
 3. Review the content before cleanup. Keep the board's current goals and focus. Move lasting decisions and lessons to the appropriate records. If a legacy \`knowledge/glossary.md\` blocks import, merge its terms into the configured glossary and move the old file out of \`.shift/\`. If it already exists in the database, retire its loose source first, then use \`shift_record(action="delete", name="knowledge/glossary.md", revision=...)\` with its current revision. Preserve unresolved owner rules and update the record to the current format when editing it. If the board, owner record or letter is missing, use the guide's \`records\` and \`flow\` sections to rebuild it from the project's current evidence.
 4. Read records back with \`shift_record(action="read", name=...)\` and compare with the loose sources, including sources the import skipped because the database already had a record. Reconcile differences before retiring either version. For \`SHIFT.md\`, compare the project-authored rules because Shift regenerates the map. Run \`shift_setup\` again. Move verified loose duplicates into the private archive. Check references to an external map before retiring that copy. Keep \`settings.toml\`, \`history.db\`, recoverable drafts, configured files and the optional \`bin/\` and \`beads/\` directories.
-5. Archive the old \`shifts/\`, \`briefs/\` and \`archive/\` after checking their contents. Read those loose snapshots in the private archive. \`shift_history\` lists shifts saved in the database. Review \`TASKS.md\` and \`tasks/\` separately. Move useful items to the chosen tracker only after checking their IDs and outstanding work. Projects that do not need a tracker can archive the old tasks after reviewing any outstanding work. Keep other files until you know their purpose.`;
+5. Archive the old \`shifts/\`, \`briefs/\` and \`archive/\` after checking their contents. Read those loose snapshots in the private archive. \`shift_history\` lists shifts saved in the database. Review \`TASKS.md\` and \`tasks/\` separately. Check IDs and outstanding work before creating any corresponding cases on the Shift board. Keep historical tasks in their original archive. Keep other files until you know their purpose.`;
 
 // adapters/npm/core/texts/doctrine.ts
 function described(names, texts) {
@@ -2438,10 +2440,10 @@ We are checking what happens when a device retries a sync. Keep the original cou
 
 When revising an older board, read its Decisions and Dead ends. Keep an active constraint in Current focus. Preserve durable design in the appropriate document and reusable lessons according to the project's knowledge rules. Keep owner policy in the owner record. Earlier boards remain available in saved shifts.`;
 var REVIEW_OWNER = "Before shifting and when a decision changes, review only the owner rules affected by the work or decision. Remove a rule whose stated condition has clearly been met. When the owner revises a decision, edit the existing rule in place. Ask the owner about an uncertain rule when the answer would change what you do.";
-var TASK_TRACKING = "Use the project’s chosen tracker. For the optional Shift board, use the sft CLI. Check cases.language with sft settings --json. Find work with sft case list, read sft case show ID --json, then update the card with its current revision and record the verified result. Use sft idea for thoughts before committing to work. Run sft for the command map and sft case edit --help for flags and examples.";
-var OWNER_PLACEMENT = `\`${OWNER}\` is the owner's record of project rules. If the project has chosen a tracker, keep case-specific decisions on the card for that case. Without a chosen tracker, use \`## Case — <name>\` or its local equivalent, such as \`## Дело — <name>\`, only for temporary owner decisions about a case. End each of those decisions with \`Until <observable outcome>\`.`;
+var TASK_TRACKING = "Track cases and ideas in Shift with the sft CLI. Check cases.language with sft settings --json. Find work with sft case list, read sft case show ID --json, then update the card with its current revision and record the verified result. Use sft idea for thoughts before committing to work. For one list item use sft case item or sft idea item. Writes return a short receipt. Request --json only when you need the full result. Run sft for the command map and sft case edit --help for flags and examples.";
+var OWNER_PLACEMENT = `\`${OWNER}\` holds project-wide owner rules. Keep decisions and evidence specific to a case on its Shift card.`;
 var OWNER_FORMAT = "Write each rule as a bullet followed by Permanent or Until <observable outcome>. Permanent defaults to all. Keep one recipient per group of permanent rules. Repeat Permanent main or Permanent worker on each rule in a targeted group. Read the complete owner record before editing it, since the session copy omits rules for the other role. The optional prefix [tasks ID] · or [tasks ID, ID] · points to related cards.";
-var CLOSE_CASE = `When a case ends, move any general rule that still applies from the temporary case section to a general section of \`${OWNER}\`. Preserve useful reasoning or knowledge under the project's documentation rules. Remove expired decisions and delete the case section once empty. Do this as part of closing the case without separate approval.`;
+var CLOSE_CASE = `When closing a case, preserve any lasting project rule in \`${OWNER}\` and useful knowledge according to the project's documentation rules. Remove expired rules and empty groups without separate approval.`;
 var SECTION_SUMMARIES = `When you create or edit a \`##\` section in an active mapped document or a local knowledge file, put a one-line summary on the next nonblank line after the heading. Use \`<!-- shift:summary Read before changing delivery during a shift. -->\` and say when to open the section. When revising a section, check the summary against the finished text and update it if the meaning changed. When a section matches your situation, open it with \`${READ_TOOL}\` before acting.`;
 var NEXT_CONTENT = "the known result so far, the next concrete action and how to tell when that action is complete";
 var OWNER_RULES = `${OWNER_PLACEMENT}
@@ -2453,12 +2455,12 @@ Group rules under ## headings, up to ${OWNER_MAX_LINES} lines. Write "none" when
 - Use the project launcher.
   Permanent
 
-## Case — Private preview
+## Release policy
 - Keep the preview private.
   Until the owner approves public access
 \`\`\`
 
-${CLOSE_CASE} ${REVIEW_OWNER} A closed issue settles an expiry condition when the rule names that closure. Keep an uncertain rule in force until it is clarified. Remove exact duplicates of standing instructions. Keep one-off requests in the letter or the issue. An existing free-form record can cross its first shift and later shifts while it matches the latest saved OWNER. Convert the whole record on edit.`;
+${CLOSE_CASE} ${REVIEW_OWNER} A closed case settles an expiry condition when the rule names that closure. Keep an uncertain rule in force until it is clarified. Remove exact duplicates of standing instructions. Keep one-off requests in the letter or on the case card. An existing free-form record can cross its first shift and later shifts while it matches the latest saved OWNER. Convert the whole record on edit.`;
 var KNOWLEDGE_KINDS = `- \`traps\` — what behaves not as expected: \`### <symptom>\`, then ${KINDS.traps.join(" and ")};
 - \`lessons\` — an approach that worked or failed: \`### <approach>\`, then ${KINDS.lessons.join(" and ")};
 - \`runbook\` — what is run and with what: \`### <task>\`, a command block, then ${KINDS.runbook.join(" and ")};
@@ -2496,7 +2498,7 @@ The project's main session owns the shift. Delegated agents return their work to
 
 ## Board and letter
 
-\`${BOARD}\` holds stage goals and the current shared focus. Read the board when starting work in an existing project. Write the next step in the letter. Update a task, owner rule, board or glossary term when it changes. No board — create it. Before starting the next item, record the outcome of this one. Follow the project's knowledge rules in \`${SHIFT_FILE}\`. For internal records use shift_record (file-backed projects use their paths): read and replace a unique passage, or checkout Markdown, edit the returned path, then apply its revision. Import validates all candidate records before saving them together. To retire a current knowledge record, move any loose original first, then use delete with its revision. At shift time, check the records and write the letter. ${LETTER_OPENING} For unfinished work, record ${NEXT_CONTENT} in Next.
+\`${BOARD}\` holds stage goals and the current shared focus. Read the board when starting work in an existing project. Write the next step in the letter. Update a task, owner rule, board or glossary term when it changes. No board — create it. Before starting the next item, record the outcome of this one. Follow the project's knowledge rules in \`${SHIFT_FILE}\`. For internal records use shift_record (file-backed projects use their paths): read with numbered=true and replace lines at that revision, or replace a unique passage. For a full letter, get its revision with list and replace with lines="all" and the new text only. Import validates all candidate records before saving them together. To retire a current knowledge record, move any loose original first, then use delete with its revision. At shift time, check the records and write the letter. ${LETTER_OPENING} For unfinished work, record ${NEXT_CONTENT} in Next.
 
 ${TASK_TRACKING}
 
@@ -2506,7 +2508,7 @@ ${SECTION_SUMMARIES}
 
 \`${SHIFT_FILE}\`, \`${OWNER}\`, \`${GLOSSARY}\` come into the session. The board and letter return after a shift. The map stays in ${SHIFT_FILE}. The settings can place the owner record and glossary elsewhere in the project.
 
-When continuing a tracked issue, include its ID in the letter. Under Goal, use an unordered list of stage outcomes by default. Under Current focus, describe the work underway and any temporary condition other chats need. Update the board when that shared picture changes. On return, check whether the letter's Next still fits the current board. For tracked work, keep issue-specific decisions and evidence on the issue. Dates belong to the mod's snapshots.
+When continuing a case, include its ID in the letter. Under Goal, use an unordered list of stage outcomes by default. Under Current focus, describe the work underway and any temporary condition other chats need. Update the board when that shared picture changes. On return, check whether the letter's Next still fits the current board. Dates belong to the mod's snapshots.
 
 ${OWNER_PLACEMENT} ${OWNER_FORMAT} ${CLOSE_CASE} ${REVIEW_OWNER} Quote wording that determines its meaning. Keep project terms in \`${GLOSSARY}\`. Read \`${SHIFT_FILE}\` for the project's knowledge rules, documentation, knowledge topics and pinned advice. Keep knowledge local in \`${KNOWLEDGE}/\` until the owner chooses its placement.
 
@@ -2539,6 +2541,7 @@ var GRAPH_LAYOUT = `Default internal Markdown records live in .shift/history.db.
 var GUIDE_RECORDS = [
   "## What goes where",
   GRAPH_LAYOUT,
+  'For a targeted edit, call shift_record(action="read", name="board.md", numbered=true), then replace at that revision with lines="7" or lines="7-12" (inclusive) and replacement containing only the new Markdown. A unique find can target part of a line instead. Read again after a conflict.',
   `Write the next step in the letter. ${TASK_TRACKING}`,
   BOARD_RULES,
   OWNER_RULES,
@@ -2551,13 +2554,13 @@ var GUIDE_RECORDS = [
 `);
 var GUIDE_FLOW = `## How to shift
 
-Use shift_record(action="checkout", name="letter.md"), edit its returned path and apply the revision before calling shift. Use drafts to recover an interrupted edit. A conflict keeps the file for reconciliation. In file-backed projects edit the configured paths directly. Check the board and current project records. ${REVIEW_OWNER} At the final hint, prepare the letter at ${LETTER} with four nonempty sections under level-two Markdown headings. Write "none" for a section with nothing to record:
+Get the letter revision with shift_record(action="list"). Use shift_record(action="replace", name="letter.md", revision=..., lines="all", replacement=...) with the new letter. Use revision="new" for a missing letter. On conflict, read the current letter and reconcile. For a draft, checkout the record, edit its returned path and apply its revision. Use drafts to recover an interrupted edit. A conflict keeps the file for reconciliation. In file-backed projects edit the configured paths directly. Check the board and current project records. ${REVIEW_OWNER} At the final hint, prepare the letter at ${LETTER} with four nonempty sections under level-two Markdown headings. Write "none" for a section with nothing to record:
 - Where I am: ${LETTER_OPENING}
-- Next: For unfinished work, record ${NEXT_CONTENT}. Include the issue ID when continuing tracked work.
+- Next: For unfinished work, record ${NEXT_CONTENT}. Include the case ID when continuing a case.
 - Unverified: what still needs evidence.
 - Hold: reasoning and details to carry through the shift.
 
-Call shift with the letter path, after and review. ${REVIEW_DESCRIPTION} Choose continue for autonomous work and wait for the owner's input. After acceptance end the turn with one line for continue, or your complete answer to the owner for wait. If refused, correct the named record and call again. Shift checks the board, owner rules, glossary, knowledge, settings, letter and recorded progress. The guide’s records section describes their formats. Read the restored letter with the board and current project records. When the letter names a card, open it in the project’s chosen tracker. For the Shift board, use sft case show with its ID.
+Call shift with the letter path, after and review. ${REVIEW_DESCRIPTION} Choose continue for autonomous work and wait for the owner's input. After acceptance end the turn with one line for continue, or your complete answer to the owner for wait. If refused, correct the named record and call again. Shift checks the board, owner rules, glossary, knowledge, settings, letter and recorded progress. The guide’s records section describes their formats. Read the restored letter with the board and current project records. When the letter names a case, read its current card with sft case show ID --json.
 
 List saved shifts with shift_history. For an older page, pass the oldest listed ID as before. Use its stable IDs to read a record, compare any pair, export or delete a completed entry. Search saved records locally with action="search" and query. The history window retains [history] full + brief shifts. Completed shifts supply the earlier descriptions and full letters, in that order. Continue from the current letter, delivered last. Read any retained letter by ID. Pending letters stay protected. To resume from a fresh chat use the unshift action.`;
 var GUIDE = `${GUIDE_FLOW.trimEnd()}
@@ -2572,6 +2575,34 @@ function field(raw, name) {
   if (typeof value !== "string")
     throw new Error(`Expected a string for ${name}.`);
   return value;
+}
+function recordLines(text) {
+  return text.match(/[^\n]*\n|[^\n]+$/g) ?? [];
+}
+function replaceLines(text, lines, replacement) {
+  if (lines === "all")
+    return replacement;
+  const range = /^([1-9]\d*)(?:-([1-9]\d*))?$/.exec(lines);
+  if (!range)
+    throw new Error('Expected lines like "7", "7-12" or "all".');
+  const rows = recordLines(text);
+  const first = Number(range[1]);
+  const last = Number(range[2] ?? range[1]);
+  if (last < first || last > rows.length)
+    throw new Error(`Invalid lines for this record (${rows.length} lines). Read with numbered=true and retry.`);
+  const end = rows[last - 1] ?? "";
+  const start = rows[first - 1] ?? "";
+  const sample = start.endsWith(`
+`) ? start : rows[first - 2];
+  const eol = sample?.endsWith(`\r
+`) ? `\r
+` : `
+`;
+  const body = replacement.replace(/\r?\n/g, eol);
+  const suffix = body && !body.endsWith(`
+`) && end.endsWith(`
+`) ? eol : "";
+  return rows.slice(0, first - 1).join("") + body + suffix + rows.slice(last).join("");
 }
 function replacePassage(text, find, replacement, section) {
   let start = 0, end = text.length;
@@ -2616,9 +2647,13 @@ async function editRecord(p, raw) {
     throw new Error("Map import is pending. Retry at the next session start.");
   if (!r.revision && await w.disk.exists(`${p.root}/${DIR}/${name}`))
     throw new Error("Existing Markdown record. Use import to adopt the internal files, or edit the original file.");
-  if (action === "read")
-    return r.revision ? `${r.revision}
-${r.text}` : "Record missing. Use checkout to create it.";
+  if (action === "read") {
+    if (!r.revision)
+      return 'Record missing. Use checkout or replace with lines="all" and revision="new" to create it.';
+    const text = raw.numbered === true ? recordLines(r.text).map((line, i) => `${i + 1} | ${line}`).join("") : r.text;
+    return `${r.revision}
+${text}`;
+  }
   const session = w.session;
   if (!session)
     throw new Error("A session identity is required to edit records.");
@@ -2647,19 +2682,20 @@ ${r.text}` : "Record missing. Use checkout to create it.";
   if (action !== "apply" && action !== "replace")
     throw new Error("Unknown record action.");
   let next;
-  let diff = "";
   if (action === "apply") {
     next = await draft("read", revision);
   } else {
-    const find = field(raw, "find"), replacement = field(raw, "replacement");
-    if (revision !== r.revision)
+    const replacement = field(raw, "replacement");
+    if (!version || revision !== r.revision)
       throw new Error("Record changed. Read its current revision and retry.");
-    next = replacePassage(r.text, find, replacement, raw.section === undefined ? undefined : field(raw, "section"));
-    diff = `
-` + find.split(`
-`).map((s) => `- ${s}`).concat(replacement.split(`
-`).map((s) => `+ ${s}`)).join(`
-`);
+    if (raw.lines !== undefined) {
+      if (raw.find !== undefined || raw.section !== undefined)
+        throw new Error("Use lines without find or section.");
+      next = replaceLines(r.text, field(raw, "lines"), replacement);
+    } else {
+      const find = field(raw, "find");
+      next = replacePassage(r.text, find, replacement, raw.section === undefined ? undefined : field(raw, "section"));
+    }
   }
   const bad = recordProblem(name, next);
   if (bad)
@@ -2669,7 +2705,7 @@ ${r.text}` : "Record missing. Use checkout to create it.";
   const saved = written[name];
   if (!saved)
     throw new Error("Missing record after write.");
-  const result = `${name} ${saved.revision}${diff}`;
+  const result = `${name} ${saved.revision}`;
   if (action === "apply") {
     try {
       await draft("remove", revision, next);
@@ -9836,7 +9872,8 @@ async function editRecord2(project, section, id, change) {
     throw Error("Expected UTF-8 Markdown");
   const name = project.working?.key(path);
   const record = name && (await project.working?.all())?.[name];
-  const revision = createHash("sha256").update(JSON.stringify([path, record ? record.revision : "file", base])).digest("hex");
+  const version = (text, rev) => createHash("sha256").update(JSON.stringify([path, rev ?? "file", text])).digest("hex");
+  const revision = version(base, record ? record.revision : undefined);
   if (!change)
     return { text: base ?? "", revision };
   if (change.revision !== revision)
@@ -9844,7 +9881,7 @@ async function editRecord2(project, section, id, change) {
   if (typeof change.text !== "string" || !change.text.trim() || change.text.includes("\x00"))
     throw Error("Expected nonempty Markdown");
   if (change.text === base)
-    return { text: base };
+    return { text: base, revision };
   const problem = owner ? checkOwner(change.text) : knowledge ? checkKnowledge({ name: basename(path), text: change.text }) : null;
   if (problem)
     throw Error(problem);
@@ -9859,7 +9896,8 @@ async function editRecord2(project, section, id, change) {
   } finally {
     release?.();
   }
-  return { text };
+  const saved = name && (await project.working?.all())?.[name];
+  return { text, revision: version(text, saved ? saved.revision : undefined) };
 }
 // core/src/layout.ts
 var DIR2 = ".shift";

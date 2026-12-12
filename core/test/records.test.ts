@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { replacePassage } from '../src/editing'
+import { replaceLines, replacePassage } from '../src/editing'
 import {
   addGrowth,
   checkLetter,
@@ -217,6 +217,21 @@ test('about.md is read back by one reader: the base of a fill under 1K too, only
   expect(shiftFill(about(OUTCOME.continuing('300K → 20K'), '300K → 20K'), 's2')).toBeNull()
   expect(shiftFill(about(OUTCOME.unsettled('disk'), '300K → 20K'), 's1')).toBeNull()
   expect(readAbout(about(OUTCOME.pending, 'unknown'))).toMatchObject({ description: 'd', after: 'wait', shifted: false, tokensAfter: null })
+})
+
+test('line ranges count physical lines and preserve neighboring bytes', () => {
+  const body = 'one\r\n\r\nsame\r\nsame\r\nlast'
+  expect(replaceLines(body, '3', 'два')).toBe('one\r\n\r\nдва\r\nsame\r\nlast')
+  expect(replaceLines(body, '2-4', 'alpha\nbeta\n')).toBe('one\r\nalpha\r\nbeta\r\nlast')
+  expect(replaceLines(body, '1-2', '')).toBe('same\r\nsame\r\nlast')
+  expect(replaceLines(body, '5', 'end')).toBe('one\r\n\r\nsame\r\nsame\r\nend')
+  expect(replaceLines('a\nb\n', '2', 'c')).toBe('a\nc\n')
+  expect(replaceLines('a\nb\n', '2', '\n')).toBe('a\n\n')
+  expect(replaceLines('a\nb', '2', '')).toBe('a\n')
+  expect(replaceLines(body, 'all', 'fresh\n')).toBe('fresh\n')
+  for (const lines of ['', '0', '-1', '1-', '1.2', '2-1', '3', '1-3', '1-2-3', '1\n', '9007199254740993'])
+    expect(() => replaceLines('a\nb\n', lines, 'x')).toThrow('lines')
+  expect(() => replaceLines('', '1', 'x')).toThrow('lines')
 })
 
 test('literal replacement uses one Markdown section and rejects ambiguous matches', () => {

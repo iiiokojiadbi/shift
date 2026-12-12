@@ -10,6 +10,8 @@ Update the global CLI and the host plugins together. If a browser tab still uses
 
 ### Added
 
+- Edit numbered criteria, case decisions and idea points with `sft case item` and `sft idea item`.
+- Replace a line, a range or a whole letter with `shift_record` without sending the previous text back. All replacements return only the record name and revision. [Numbered reads](docs/records.md#layout) and revision checks keep edits tied to the version the agent saw.
 - Capture [ideas](docs/workspace.md#capture-an-idea) as groups of notes before creating cases. Search and edit them from the browser or with `sft idea`.
 - Group cases under epics, choose a project prefix for future IDs, attach multiple sources and quote, edit or remove comments. Use `sft` for a grouped command list, then open a command’s help for examples.
 - Edit Markdown visually on cards, in mapped documents and in owner decisions. Choose a recipient for each permanent group. Existing groups without a recipient and new groups default to `all`.
@@ -17,12 +19,14 @@ Update the global CLI and the host plugins together. If a browser tab still uses
 
 ### Changed
 
-- The main agent gets a short guide to finding work with `sft`, checking the current revision and recording the result.
+- CLI writes return compact receipts. Scripts that read the saved card or idea should pass `--json`. Batch idea saves return only the requested changes, in input order.
+- Shift directs agents to its own board for cases and ideas. Task help shows how to open the board with `sft web` or list cases with `sft case list`. The main agent checks the current revision and records the verified result on the card.
 - Workers receive short instructions, applicable owner decisions and the project glossary alongside the map. Their Shift tools remain read-only. See [worker context limits](docs/workflow.md#optional-herdr-integration).
 - The board keeps its filters and scroll position when cards move. Each column scrolls independently. All cases nests visible cases under their epic.
 
 ### Fixed
 
+- When a message starts a turn immediately after a shift in Codex, Shift lets that turn take the letter before queuing an automatic continuation. This avoids a redundant “Hook stopped” notice.
 - Concurrent workspace edits to the same Markdown revision report a conflict. Reloading a tab with unsaved card edits prompts for confirmation.
 - Links from letters open the referenced case. A link to another section can open the full document from a section view.
 

@@ -161,7 +161,7 @@ export function renderStatus(current: Gauge, { tokens, window, threshold, hintTa
   return lines.join('\n')
 }
 
-export const UNASSISTED_HINT = `The harness let the history go by itself, without your shift: there is no letter, only its digest is in memory. Before going on, read the board \`${BOARD}\`. If resuming a tracked issue, check it with the project tracker.`
+export const UNASSISTED_HINT = `The harness let the history go by itself, without your shift: there is no letter, only its digest is in memory. Before going on, read the board \`${BOARD}\`. If resuming a case, read its current card with sft case show ID --json.`
 
 // The gauge as an adapter keeps it, and what only the harness knows; how it is kept is the core's. A fresh process
 // (a restart, a reload, a resumed session) starts with none of the stretch counted and restores it once.

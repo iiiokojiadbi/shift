@@ -1,5 +1,5 @@
-import { criteria } from '../criteria.mjs'
-import { decisionItems } from './markdown'
+import { criteria } from './criteria.mjs'
+import { decisionItems } from './markdown-source'
 
 export type ListField = 'criteria' | 'decision'
 export interface ListItem {
@@ -11,11 +11,13 @@ export interface ListItem {
 
 export function caseList(field: ListField, source: string) {
   const checks = field === 'criteria' ? criteria(source) : []
+  const decisions = field === 'decision' ? decisionItems(source) : []
   const initial: ListItem[] =
     field === 'criteria'
       ? checks.map(({ text, done }, id) => ({ id, text, done }))
-      : decisionItems(source).map((text, id) => ({ id, text, done: false }))
-  const lines = source.split('\n')
+      : decisions.map(({ text }, id) => ({ id, text, done: false }))
+  const eol = source.includes('\r\n') ? '\r\n' : '\n'
+  const lines = source.split(/\r?\n/)
 
   function serialize(items: ListItem[]) {
     const rows = items.filter(item => !item.removed && item.text.trim())
@@ -24,7 +26,16 @@ export function caseList(field: ListField, source: string) {
       rows.every(({ id, text, done }, index) => id === index && text === initial[id]?.text && done === initial[id]?.done)
     )
       return source
-    if (field === 'decision') return rows.map(item => `- ${item.text.replaceAll('\n', '\n  ')}`).join('\n')
+    if (field === 'decision') {
+      const ordered = rows.every((row, i) => !i || row.id > (rows[i - 1]?.id ?? -1))
+      return rows
+        .map(item => {
+          const old = decisions[item.id]
+          if (ordered && old?.raw && old.text === item.text) return old.raw
+          return `- ${item.text.replace(/\r?\n/g, `${eol}  `)}`
+        })
+        .join(eol)
+    }
 
     const rendered = rows.map(({ id, text, done }) => {
       const old = checks[id]
@@ -37,9 +48,9 @@ export function caseList(field: ListField, source: string) {
       checks.forEach(({ index }, i) => {
         result[index] = rendered[i] ?? ''
       })
-      return result.join('\n')
+      return result.join(eol)
     }
-    return rendered.join('\n')
+    return rendered.join(eol)
   }
   return { initial, serialize }
 }

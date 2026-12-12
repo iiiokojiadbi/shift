@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import { privateDirectory, transact } from './transactions.mjs'
 
 // Capture an idea and its points as one revision, independent of the board sequence and ETag.
-export async function ideas(root, action, input = {}) {
+export async function ideas(root, action, input = {}, { changesOnly = false } = {}) {
   const store = join(privateDirectory(root), 'ideas')
   if (!existsSync(store)) {
     if (action === 'list') return []
@@ -20,8 +20,8 @@ export async function ideas(root, action, input = {}) {
     if (action !== 'save') return change(db, action, input)
     // A page can touch several groups. One stale revision must roll back every edit.
     if (!Array.isArray(input)) throw Error('Expected idea changes')
-    for (const edit of input) change(db, edit.action, edit.input)
-    return list()
+    const changes = input.map(edit => change(db, edit.action, edit.input))
+    return changesOnly ? changes : list()
   })
 }
 

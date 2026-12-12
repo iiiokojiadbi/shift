@@ -652,10 +652,16 @@ test('one MCP connection follows the hook project for import, edit and knowledge
     if (!board) throw new Error('Missing imported board')
     expect(
       await call({ action: 'replace', name: 'board.md', revision: board.revision, find: BOARD, replacement: `${BOARD}\nProject B focus.` }),
-    ).toContain('Project B focus')
+    ).toMatch(/^board\.md r-[\da-f]+$/)
     expect(list()['board.md']?.text).toContain('Project B focus')
+    const changed = list()['board.md']
+    if (!changed) throw new Error('Missing edited board')
+    expect(
+      await call({ action: 'replace', name: 'board.md', revision: changed.revision, lines: '4-5', replacement: 'Final focus.' }),
+    ).toMatch(/^board\.md r-[\da-f]+$/)
+    expect(list()['board.md']?.text).toBe(BOARD.replace('none', 'Final focus.'))
     await hook('SessionStart', { cwd: root })
-    expect(await call({ action: 'read', name: 'board.md' })).not.toContain('Project B focus')
+    expect(await call({ action: 'read', name: 'board.md' })).not.toContain('Final focus.')
   } finally {
     child.stdin.end()
     child.kill()

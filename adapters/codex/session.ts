@@ -114,6 +114,7 @@ export class Session {
   private readonly startedTools = new Map<string, Note[]>()
   private activeTurn?: string
   private turnEnd = deferred<void>()
+  private promptProgress?: ReturnType<typeof deferred<void>>
   private replay: Promise<unknown> = Promise.resolve()
   private toolsDone: Promise<unknown> = Promise.resolve()
   private acceptingTurn?: string
@@ -383,7 +384,9 @@ export class Session {
     if (method === 'turn/completed' && this.activeTurn === fields(params.turn).id) {
       this.activeTurn = undefined
       this.turnEnd.resolve()
+      this.promptProgress?.resolve()
     }
+    if (method === 'hook/completed' && fields(params.run).eventName === 'userPromptSubmit') this.promptProgress?.resolve()
     // A session served by the hooks always keeps its reading: the shift it settles is measured from it. A launcher's
     // own session counts only where Shift runs.
     if ((this.hookFile || this.enabled) && method === 'thread/tokenUsage/updated') {
@@ -495,6 +498,13 @@ export class Session {
           },
           continueWith: async text => {
             if (receipt && phase() && !text.startsWith('<shift note=')) {
+              // A competing turn can start before its prompt hook claims the letter.
+              // Let that hook run first. A display command ends with the letter still ready.
+              while (this.activeTurn && phase() === 'ready') {
+                this.promptProgress = deferred<void>()
+                await this.promptProgress.promise
+                this.promptProgress = undefined
+              }
               if (phase() === 'ready')
                 await this.request('thread/queue/add', {
                   threadId: this.id,
@@ -543,6 +553,8 @@ export class Session {
   }
 
   close() {
+    this.activeTurn = undefined
+    this.promptProgress?.resolve()
     this.turnEnd.resolve()
     this.transition?.done.reject(new Error('The app server disconnected during the shift.'))
     this.barrier?.resolve()

@@ -14,6 +14,7 @@
       "!adapters/npm/core",
       "!adapters/codex/plugin/runtime.js",
       "!workspace/project.mjs",
+      "!workspace/cli/case-list.mjs",
       "!workspace/app.js",
       "!workspace/style.css",
       "!adapters/*/archive",

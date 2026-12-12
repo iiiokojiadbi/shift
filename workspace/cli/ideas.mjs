@@ -25,7 +25,7 @@ export async function ideaCommand(root, key, arg, values) {
   if (key === 'idea save') {
     if (!values.from) throw Error('Supply --from FILE or --from -. See sft idea save --help.')
     const edits = parseIdeaChanges(JSON.parse(await readInput(values.from)))
-    return (await run('save', edits)).reverse()
+    return ideas(root, 'save', edits, { changesOnly: true })
   }
   if (key === 'idea create') return run('create', { text: arg, points: values.point })
   const id = number(arg, 'idea ID')

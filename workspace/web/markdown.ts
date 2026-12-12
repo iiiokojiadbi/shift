@@ -1,15 +1,12 @@
 import { findAndReplace } from 'hast-util-find-and-replace'
 import { toDom } from 'hast-util-to-dom'
 import sanitize from 'rehype-sanitize'
-import frontmatter from 'remark-frontmatter'
-import gfm from 'remark-gfm'
-import parse from 'remark-parse'
 import rehype from 'remark-rehype'
-import { unified } from 'unified'
 import { visit } from 'unist-util-visit'
+import { markdownSource } from '../markdown-source'
 
 // Only the sanitizer prefixes IDs, keeping the generated footnote links and targets in sync.
-const processor = unified().use(parse).use(frontmatter).use(gfm).use(rehype, { clobberPrefix: '' }).use(sanitize)
+const processor = markdownSource().use(rehype, { clobberPrefix: '' }).use(sanitize)
 
 export function markdown(text: string, linkCases: boolean | string[] = false) {
   const safe = processor.runSync(processor.parse(text))
@@ -82,25 +79,6 @@ export function noteBlocks(text: string) {
 export function fragment(text: string, linkCases: boolean | string[] = false) {
   const tree = markdown(text, linkCases)
   return tree.children.length ? toDom(tree, { fragment: true }) : document.createDocumentFragment()
-}
-
-// A legacy prose decision (including any examples or embedded lists) is a single editable item.
-export function decisionItems(text: string) {
-  if (!text.trim()) return []
-  const { children } = processor.parse(text)
-  if (!children.every(node => node.type === 'list')) return [text]
-  return children.flatMap(list =>
-    list.children.map(item => {
-      const raw = text.slice(item.position?.start.offset, item.position?.end.offset)
-      const marker = /^(?:[-+*]|\d+[.)])[ \t]+/.exec(raw)?.[0] ?? ''
-      const indent = ' '.repeat(marker.length + (item.position?.start.column ?? 1) - 1)
-      return raw
-        .slice(marker.length)
-        .split('\n')
-        .map((line, i) => (i && line.startsWith(indent) ? line.slice(indent.length) : line))
-        .join('\n')
-    }),
-  )
 }
 
 export function markdownBlocks(text: string) {

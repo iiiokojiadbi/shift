@@ -1,5 +1,5 @@
 ---
-description: Start a project, restore a letter, delegate to workers and choose where to track work.
+description: Start a project, restore a letter, delegate to workers and track work on the Shift board.
 ---
 
 # Working with Shift
@@ -8,7 +8,7 @@ description: Start a project, restore a letter, delegate to workers and choose w
 - Start in a project
   - Optional Herdr integration
 - What carries forward
-- Optional task tracker
+- Cases and ideas
   - Using the Shift board
 <!-- /toc -->
 
@@ -21,10 +21,12 @@ Open a session in the project and give the agent work. Shift stays out of a proj
 |---|---|---|
 | Ask for a shift now | `$shift:shift` | `/shift` |
 | Pick up a saved shift in a fresh session | `$shift:unshift` | `/unshift` |
-| Find the built-in task command | `$shift:tasks` | `/shift-tasks` |
+| Show Shift board commands | `$shift:tasks` | `/shift-tasks` |
 | Show Shift's estimated context size | `$shift:sizes` | Ask the agent to call `shift_sizes` |
 
-In the Codex message box, type `$shift` and select an action. The aliases `//shift`, `//unshift`, `//shift-tasks` and `//shift_sizes` also work. You can append a request to a shift or restore action. A letter from a shift that is waiting for you comes with your next message.
+In the Codex message box, type `$shift` to open the skill picker. Choose an entry such as `tasks (shift)`, press Enter to insert `$shift:tasks`, then Enter to submit. The tasks and sizes reports run locally. “Hook stopped” above a report means the hook displayed it without starting a model request. The `/` menu is for built-in commands.
+
+You can append a request to a shift or restore action. A letter from a shift that is waiting for you comes with your next message.
 
 ### Optional Herdr integration
 
@@ -54,12 +56,12 @@ Codex gives a built-in subagent the same worker context when it starts. After it
 - The **documentation map** points to project docs and local lessons. Every new main chat receives the owner decisions it needs from **OWNER.md**, along with the **glossary**. In [Decisions](workspace.md#edit-documentation-and-owner-decisions), choose `main`, `all` or `worker` for each group of permanent decisions. New groups and groups without a recipient default to `all`.
 - By default, the agent receives the current letter and nine earlier descriptions. It can read the full records of any retained shift by ID. Change `[history] full` and `brief` for a different window.
 
-Current internal records are Markdown in `.shift/history.db`, alongside the saved shifts. Shift keeps this directory private by default. The agent can replace an exact passage or check out a temporary Markdown draft and apply it against its revision. Project documentation stays in its own files. [Records and settings](records.md)
+Current internal records are Markdown in `.shift/history.db`, alongside the saved shifts. Shift keeps this directory private by default. The agent can replace a line range, an exact passage or a complete record at its current revision. A temporary Markdown draft supports longer edits. Project documentation stays in its own files. [Records and settings](records.md)
 
-## Optional task tracker
-<!-- shift:summary Choose where to keep case decisions and open the local workspace. -->
+## Cases and ideas
+<!-- shift:summary Open the local workspace and follow a case from the first idea to a verified result. -->
 
-The next step belongs in the letter. Task tracking and separate statuses are optional. Use whichever tracker the project has chosen, and keep decisions about a case on its card. With no chosen tracker, keep temporary owner decisions in a `## Case — <name>` section of `OWNER.md` with an observable `Until` condition. At case closure, move any still-applicable general rule to a general section. Preserve useful knowledge under the project's documentation rules, remove expired entries and delete the case section once empty. [Owner decisions and case cleanup](records.md#ownermd-glossarymd-shiftmd)
+Use the Shift board for cases and ideas. Keep case decisions and verified results on the card, project rules in [OWNER.md](records.md#ownermd-glossarymd-shiftmd) and the next step in the letter. You can shift without creating a case.
 
 ### Using the Shift board
 
@@ -69,7 +71,7 @@ Run `sft` for the command map. Use `sft idea` to capture thoughts before opening
 
 1. Check the writing language with `sft settings --json` and find existing work with `sft case list`.
 2. Use `sft case create "Title"` for new work. Read the current card with `sft case show ID --json`.
-3. Use the returned revision to update fields. Keep decisions and verified results on the card. Run `sft case edit --help` for flags and examples.
+3. Use the returned revision to update fields. For one criterion or decision, run `sft case item --help`. Writes print short receipts by default. Keep decisions and verified results on the card. Run `sft case edit --help` for flags and examples.
 4. Carry the case ID in the letter so the agent can reopen it after a shift.
 
 See [the workspace guide](workspace.md#work-on-a-case) for epics, sources, checklists and comments. The agent uses `shift_read` for the documentation map and mapped sections, and `shift_record` for internal records such as OWNER. The browser can edit [working documents and decisions](workspace.md#edit-documentation-and-owner-decisions). The map, session context and saved shifts are read-only in the browser.

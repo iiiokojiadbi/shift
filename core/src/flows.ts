@@ -363,7 +363,7 @@ export async function staleLayout({ store, root }: Project): Promise<string | nu
 }
 
 export async function tasksView(_project: Project): Promise<string> {
-  return 'Use the project’s chosen tracker. For the Shift board, run sft case list from the project root. Run sft for all commands, sft case --help for cards or sft idea --help for ideas.'
+  return 'Run sft case list in the project to see your cases or sft web to open the Shift board. For help, run sft case --help or sft idea --help.'
 }
 
 export { keepRecordsOut } from './privacy'

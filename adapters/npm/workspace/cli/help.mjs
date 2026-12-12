@@ -34,6 +34,13 @@ export const commands = {
     1,
     'case edit CASE-1 --revision 2 --status "In Progress"',
   ],
+  'case item': [
+    'ID criteria|decision [N|new [TEXT]]',
+    'List numbered items or edit one at its revision',
+    2,
+    4,
+    'case item CASE-1 criteria 2 --check --revision 3',
+  ],
   'case comment': ['ID TEXT', 'Append a comment', 2, 2, 'case comment CASE-1 "Verified the saved letter"'],
   'case archive': ['ID --revision N', 'Move a case to the archive', 1, 1, 'case archive CASE-1 --revision 3'],
   'case restore': ['ID --revision N', 'Restore an archived case', 1, 1, 'case restore CASE-1 --revision 4'],
@@ -48,6 +55,7 @@ export const commands = {
   ],
   'idea delete': ['ID --revision N', 'Delete an idea and its points', 1, 1, 'idea delete 1 --revision 2'],
   'idea edit': ['ID --revision N', 'Rename a group or replace its points', 1, 1, 'idea edit 1 --revision 1 --point "Check links"'],
+  'idea item': ['ID [N|new [TEXT]]', 'List numbered points or edit one at its revision', 1, 3, 'idea item 1 2 "Updated" --revision 1'],
   'idea save': ['--from FILE', 'Apply several changes in one transaction', 0, 0, 'idea save --from changes.json'],
   decisions: [
     '[permanent [[RULE] --group NAME [--recipient main|all|worker]] | temporary [RULE --group NAME --until EVENT]]',
@@ -63,6 +71,8 @@ export const commands = {
 }
 export const fields = ['title', 'description', 'source', 'criteria', 'decision', 'summary', 'status', 'kind', 'parent']
 export function optionsFor(key) {
+  if (key === 'case item') return ['revision', 'check', 'uncheck', 'delete']
+  if (key === 'idea item') return ['revision', 'delete']
   if (key === 'case comment') return ['reply', 'revision']
   if (key === 'case prefix') return ['previous']
   if (key === 'idea list') return ['search']
@@ -88,6 +98,7 @@ const sections = [
       'case show',
       'case create',
       'case edit',
+      'case item',
       'case comment',
       'case edit-comment',
       'case delete-comment',
@@ -96,13 +107,16 @@ const sections = [
       'case prefix',
     ],
   ],
-  ['IDEAS', ['idea list', 'idea show', 'idea create', 'idea edit', 'idea delete', 'idea save']],
+  ['IDEAS', ['idea list', 'idea show', 'idea create', 'idea edit', 'idea item', 'idea delete', 'idea save']],
   ['PROJECT KNOWLEDGE', ['decisions', 'map', 'document']],
   ['SESSION RECORDS', ['contexts', 'history']],
 ]
 const hints = {
   project: 'PATH   Use another started project.',
-  json: '       Return structured data.',
+  json: '       Return full structured results. Writes normally print a short receipt.',
+  check: '       Mark a criterion complete.',
+  uncheck: '     Reopen a criterion.',
+  delete: '      Delete the numbered item.',
   previous: 'PREFIX   Refuse if the current prefix has changed.',
   reply: 'NUMBER   Quote this comment by its one-based number. Also pass --revision.',
   revision: 'REV   Use the revision you read. On conflict, read again and merge your changes.',
@@ -148,6 +162,7 @@ export function help(key = '') {
     return lines
       .concat([
         'Run sft COMMAND --help for flags and examples. Use --project PATH or --json on any command.',
+        'Writes print short receipts. Use --json for the full result.',
         'Before writing, check sft settings --json for cases.language. Read the current revision before editing.',
         'Example: sft case show CASE-1 --json  →  sft case edit CASE-1 --revision 2 --status "In Progress"',
       ])
@@ -176,10 +191,23 @@ export function help(key = '') {
 }
 const examples = {
   'case comment': ['sft case comment CASE-1 "Checked" --reply 1 --revision 3'],
-  'case edit': ['Read first: sft case show CASE-1 --json'],
-  'idea edit': ['Read first: sft idea show 1 --json'],
+  'case edit': ['Read first: sft case show CASE-1 --json', 'For one criterion or decision: sft case item --help'],
+  'idea edit': ['Read first: sft idea show 1 --json', 'For one point: sft idea item --help'],
+  'case item': [
+    'Read numbers and revision: sft case item CASE-1 criteria',
+    'Use the displayed number (starting at 1) or new to append. Pass --revision N for every change.',
+    'sft case item CASE-1 decision new "Keep the original" --revision 3',
+    'sft case item CASE-1 criteria 2 "Run tests" --revision 4',
+    'sft case item CASE-1 decision 1 --delete --revision 5',
+  ],
+  'idea item': [
+    'Read numbers and revision: sft idea item 1',
+    'Use the displayed number (starting at 1) or new to append. Pass --revision N for every change.',
+    'sft idea item 1 new "Check storage" --revision 2',
+    'sft idea item 1 2 --delete --revision 3',
+  ],
   'idea save': [
-    'Pass an array of changes. Updates replace a whole group. A conflict cancels the batch.',
+    'Pass an array of changes. Updates replace a whole group. A conflict cancels the batch. Results follow input order, one per change.',
     '[{"action":"create","input":{"text":"Next","points":["Check"]}},{"action":"update","input":{"id":1,"revision":2,"text":"Renamed","points":[]}},{"action":"delete","input":{"id":2,"revision":1}}]',
   ],
   decisions: [

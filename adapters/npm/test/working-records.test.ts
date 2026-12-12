@@ -58,6 +58,31 @@ test('fresh records survive a shift with the task workspace offline and no loose
   expect(await readdir(join(root, '.shift/drafts'))).toEqual([])
   expect(await edit(root, { action: 'read', name: 'letter.md' }, 'other')).toContain('Record missing')
 }, 15_000)
+test('line edits use the observed revision, return a receipt and validate the complete record', async () => {
+  const root = await scratch('working-lines')
+  await begin(root)
+  const name = 'letter.md'
+  const replace = { action: 'replace', name, lines: 'all', replacement: LETTER, revision: 'new' }
+  const receipt = await edit(root, replace)
+  expect(receipt).toMatch(/^letter\.md r-[\da-f]+$/)
+  expect(await edit(root, { action: 'list' })).toContain(receipt)
+  const revision = receipt.slice(name.length + 1)
+  const read = { action: 'read', name }
+  expect(await edit(root, { ...read, numbered: true })).toContain(`${revision}\n1 | ## Where I am\n2 | fixing tests`)
+  await expect(edit(root, replace)).rejects.toThrow('changed')
+  const change = { ...replace, revision, lines: '2-4', replacement: 'Testing.\n## Next\nCheck the result.' }
+  await expect(edit(root, { ...change, find: 'fixing tests' })).rejects.toThrow('without find')
+  await expect(edit(root, { ...change, section: 'Next' })).rejects.toThrow('without find')
+  await expect(edit(root, { ...change, replacement: '' })).rejects.toThrow('Next')
+  const saved = await edit(root, change)
+  expect(saved).toMatch(/^letter\.md r-[\da-f]+$/)
+  await expect(edit(root, change)).rejects.toThrow('changed')
+  await expect(edit(root, { ...replace, revision })).rejects.toThrow('changed')
+  const next = LETTER.replace(/fixing tests[\s\S]*?plugin test/, change.replacement)
+  expect(await edit(root, read)).toBe(`${saved.slice(name.length + 1)}\n${next}`)
+  expect(await edit(root, read, 'other')).toContain('Record missing')
+}, 15000)
+
 test('a start keeps the private records out of git even when the settings file is already there', async () => {
   const root = await scratch('start-git')
   execFileSync('git', ['init', '-q', root])

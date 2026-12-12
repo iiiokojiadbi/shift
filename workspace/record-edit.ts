@@ -80,13 +80,15 @@ export async function editRecord(project: Project, section: string, id?: string,
   if (base?.includes('\ufffd') || base?.includes('\0')) throw Error('Expected UTF-8 Markdown')
   const name = project.working?.key(path)
   const record = name && (await project.working?.all())?.[name]
-  const revision = createHash('sha256')
-    .update(JSON.stringify([path, record ? record.revision : 'file', base]))
-    .digest('hex')
+  const version = (text: string | null, rev?: string) =>
+    createHash('sha256')
+      .update(JSON.stringify([path, rev ?? 'file', text]))
+      .digest('hex')
+  const revision = version(base, record ? record.revision : undefined)
   if (!change) return { text: base ?? '', revision }
   if (change.revision !== revision) throw Error(conflict)
   if (typeof change.text !== 'string' || !change.text.trim() || change.text.includes('\0')) throw Error('Expected nonempty Markdown')
-  if (change.text === base) return { text: base }
+  if (change.text === base) return { text: base, revision }
   const problem = owner ? checkOwner(change.text) : knowledge ? checkKnowledge({ name: basename(path), text: change.text }) : null
   if (problem) throw Error(problem)
   const text = !owner && !knowledge && project.settings.docs.toc ? (withToc(change.text) ?? change.text) : change.text
@@ -100,5 +102,6 @@ export async function editRecord(project: Project, section: string, id?: string,
   } finally {
     release?.()
   }
-  return { text }
+  const saved = name && (await project.working?.all())?.[name]
+  return { text, revision: version(text, saved ? saved.revision : undefined) }
 }

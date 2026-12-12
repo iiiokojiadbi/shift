@@ -79,11 +79,12 @@ Ideas live in a separate LMDB database under `.shift/ideas/`. They have no statu
 ```sh
 sft idea create "Release" --point "Check notes" --point "Test install"
 sft idea list --search install
-sft idea show 1 --json
-sft idea edit 1 --revision 1 --point "Verify upgrade" --point "Test install"
+sft idea item 1
+sft idea item 1 1 "Verify upgrade" --revision 1
+sft idea item 1 new "Check links" --revision 2
 ```
 
-Use the ID and revision returned in your project. Repeated `--point` values replace the list in order. Rename with `--title` alone to keep all points, use `--clear-points` to empty the list, or delete a group with `sft idea delete ID --revision N`. For a multi-group edit, run `sft idea save --help` for the JSON format. Use `--from FILE` or pipe the array to `--from -`. A conflict rolls back the entire batch.
+Use the ID and revision returned in your project. `sft idea item ID` lists numbered points. Supply a number and text to replace one, `new` to append, or a number and `--delete` to remove one. Pass the group revision for every change. Repeated `--point` values replace the list in order. Rename with `--title` alone to keep all points, use `--clear-points` to empty the list, or delete a group with `sft idea delete ID --revision N`. For a multi-group edit, run `sft idea save --help` for the JSON format. Use `--from FILE` or pipe the array to `--from -`. A conflict rolls back the entire batch. The CLI returns one result per operation in input order. Even with `--json`, unrelated groups are omitted. Use `sft idea list` to read the whole page.
 
 ## Work on a case
 <!-- shift:summary Edit Markdown blocks, link project records and cases, and resolve concurrent changes from the browser and CLI. -->
@@ -119,7 +120,19 @@ Choose **+** beside Source to add a link, issue number or quotation. Click a tag
 
 Type in the faint last row of Acceptance criteria or Case decisions. As soon as you enter text, a new empty row appears below it. Empty rows are never saved. Check off criteria to update the board count on save. Decisions are plain list items. Click the text to edit it. Hover over a row or focus its controls to delete or drag it. Deleting marks a row in gray until Save. Select Restore item to undo just that removal. With the drag handle focused, use the up and down arrows to reorder. Enter moves to the empty row. Shift+Enter adds a paragraph within a decision. Ctrl+A (Cmd+A on macOS) selects the current item. Escape cancels the item edit.
 
-The CLI still reads and writes text. Enter one criterion per line, using `- [x]` for completed items and `- [ ]` for open ones. Use a Markdown list for separate decisions and indent continuation lines. The editor keeps an older free-form decision together as one item. Saving unrelated fields preserves the original text.
+Case and idea writes return a short JSON receipt with the ID and new revision. A deleted idea returns its ID and `deleted: true`. Request `--json` for the full saved item. The receipt gives you the revision for the next edit. On conflict, read the current state again before retrying.
+
+Use `sft case item ID criteria` or `sft case item ID decision` to read one numbered list and its revision. Numbers start at 1. Blank checklist lines do not count. A nested decision belongs to its parent. Pass the number and new text to replace an item, `new` to append or `--delete` to remove it. Editing criterion text preserves its check state. Use `--check` or `--uncheck` to change that state.
+
+```sh
+sft case item CASE-1 criteria
+sft case item CASE-1 criteria 1 --check --revision 1
+sft case item CASE-1 decision new "Keep the backup" --revision 2
+sft case item CASE-1 decision 1 "Keep two backups" --revision 3
+sft case item CASE-1 decision 1 --delete --revision 4
+```
+
+For a complete list replacement, use `sft case edit` with `--criteria` or `--decision`. Enter one criterion per line, using `- [x]` for completed items and `- [ ]` for open ones. Use a Markdown list for separate decisions and indent continuation lines. The editor keeps an older free-form decision together as one item. Saving unrelated fields preserves the original text.
 
 Comments save separately. Click a comment to edit it in place. The check mark in the comment header saves the edit and the cross cancels it. Post with the button or Ctrl+Enter (Cmd+Enter on macOS). A reply quotes the original text. Editing or deleting a comment checks the card revision. Send or cancel an unfinished comment before saving the card. Closing the card asks before discarding unsaved work.
 
@@ -146,7 +159,7 @@ To quote a comment, use `sft case comment ID "Reply" --reply NUMBER --revision N
 
 An epic accepts repeated `--link ID` arguments on create or edit and `--unlink ID` on edit. Use `ID:REV` in place of a child ID to reject a concurrent child edit, for example `--link CASE-5:2`. Read its `children` with `sft case show ID --json`. To revise a comment, read the current revision and count comments from one. Use `sft case edit-comment ID NUMBER TEXT --revision N` or `sft case delete-comment ID NUMBER --revision N`.
 
-Use `sft case --help` for the case commands and `sft case edit --help` for editable fields, statuses and an example. A visible board, archive, session context list or activity log refreshes when you return to the browser tab and every 15 seconds while you watch. An open case editor keeps its draft. Read the revision before editing fields. A conflict keeps the other writer's changes and leaves the editor open. Read the latest version and reconcile the edit. Independent comments append transactionally. The board is optional. The agent follows whichever tracker the project chooses.
+Use `sft case --help` for the case commands and `sft case edit --help` for editable fields, statuses and an example. A visible board, archive, session context list or activity log refreshes when you return to the browser tab and every 15 seconds while you watch. An open case editor keeps its draft. Read the revision before editing fields. A conflict keeps the other writer's changes and leaves the editor open. Read the latest version and reconcile the edit. Independent comments append transactionally. The agent works on the same cases through `sft`. A shift can proceed without opening the board.
 
 ## Edit documentation and owner decisions
 <!-- shift:summary Edit documents, assign recipients to groups of permanent decisions and handle conflicting changes in the browser and CLI. -->
@@ -161,7 +174,7 @@ Hover over a rule to add a rule or group directly below it. Drag the handle to m
 
 Each permanent group has one recipient. Click the label beside the heading to choose `main`, `all` or `worker`, then save. The choice covers existing and future rules in that group. New groups and older groups without a recipient start at `all`. Rules before the first heading form one group. Temporary rules apply to both roles. See [delivery limits](records.md#ownermd-glossarymd-shiftmd).
 
-Use `sft decisions` for the original Markdown. Add a category to read just that page. To append a rule, supply its text and group. Permanent rules inherit the group recipient. To change it for an existing group, omit the rule text and supply `--group` and `--recipient`. Temporary rules require an end condition.
+Use `sft decisions` for the original Markdown. Add a category to read just that page. To append a rule, supply its text and group. Permanent rules inherit the group recipient. To change it for an existing group, omit the rule text and supply `--group` and `--recipient`. Temporary rules require an end condition. A write returns the page, group and saved revision. Add `--json` to receive the updated page instead.
 
 ```sh
 sft decisions permanent

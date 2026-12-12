@@ -860,7 +860,7 @@ test('a conflict on one idea preserves the whole draft for recovery', { skip: !e
   await page.locator('[name=idea]').fill('Draft')
   await page.locator('[data-idea="1"] h2').click()
   await page.locator('[name=ideaText]').fill('Local')
-  const remote = run('idea', 'edit', String(idea.id), '--title', 'Remote', '--revision', String(idea.revision))
+  const remote = run('idea', 'item', String(idea.id), '1', 'Remote', '--revision', String(idea.revision))
   await page.getByRole('button', { name: 'Сохранить', exact: true }).click()
   await page
     .locator('#error')

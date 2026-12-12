@@ -260,8 +260,11 @@ test('opening task help leaves legacy task data alone', async () => {
   expect(start.doctrine).toContain('sft case show ID --json')
   expect(start.doctrine).toContain('sft case edit --help')
   expect(start.doctrine).toContain('sft settings --json')
-  expect(await tasksView(project)).toContain('sft case list')
-  expect(await tasksView(project)).toContain('sft idea --help')
+  const help = await tasksView(project)
+  expect(help).toContain('sft case list')
+  expect(help).toContain('sft web')
+  expect(help).toContain('sft idea --help')
+  for (const text of [help, start.doctrine]) expect(text).not.toMatch(/chosen tracker|without a tracker|## Case —/i)
   expect(project.files.has('/p/.shift/bin/shift-task')).toBe(false)
 })
 

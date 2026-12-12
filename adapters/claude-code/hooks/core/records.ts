@@ -86,7 +86,7 @@ function checkSettings(project: Pick<Project, 'problem'>): string | null {
 export function checkBoard(board: string): string | null {
   const headings = sections(board)
   if (headings.has(OWNER_SECTION)) {
-    return `The board has an "## ${OWNER_SECTION}" section. Decisions every new main chat needs live in ${OWNER}. Move case-specific decisions to their cards if the project has chosen a tracker. For temporary case decisions without a tracker, use a case heading in ${OWNER}. Then remove the section from the board and call again.`
+    return `The board has an "## ${OWNER_SECTION}" section. Decisions every new main chat needs live in ${OWNER}. Move case-specific decisions to their Shift cards. Then remove the section from the board and call again.`
   }
   // Existing boards stay usable until their next editorial revision.
   const legacy = headings.has('Decisions') && headings.has('Dead ends')
@@ -149,7 +149,7 @@ export function checkOwner(owner: string | null, { allowLegacy = false } = {}): 
       OWNER,
       owner,
       OWNER_MAX_LINES,
-      'it has become a log. Merge duplicate rules and remove expired or revoked ones. If the project has chosen a tracker, keep case-specific decisions on their cards.',
+      'it has become a log. Merge duplicate rules and remove expired or revoked ones. Keep case-specific decisions on their Shift cards.',
     ) ?? dated(OWNER, owner, "The owner's decisions have no dates: a newer word rewrites the older line.")
   if (general) return general
 
@@ -164,7 +164,7 @@ export function checkOwner(owner: string | null, { allowLegacy = false } = {}): 
     if (!/^- \S/.test(line)) return `${OWNER} line ${index + 1}: write a decision as "- <rule>" or "none" for an empty record.`
     const scope = lines[++index] ?? ''
     if (!decisionScope(scope))
-      return `${OWNER} line ${index + 1}: follow the decision with "Permanent", "Permanent main", "Permanent worker" or "Until <observable outcome>". Use "Until" for temporary case decisions. Optionally prefix it with "[tasks ID, ID] · ".`
+      return `${OWNER} line ${index + 1}: follow the decision with "Permanent", "Permanent main", "Permanent worker" or "Until <observable outcome>". Use "Until" for temporary project rules. Optionally prefix it with "[tasks ID, ID] · ".`
     rules++
   }
   return rules ? null : `${OWNER}: write a decision or "none".`

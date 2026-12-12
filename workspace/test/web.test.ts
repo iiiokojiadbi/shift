@@ -1,8 +1,8 @@
 import { expect, test } from 'bun:test'
 import { visit } from 'unist-util-visit'
+import { caseList } from '../case-list'
 import { criteria } from '../criteria.mjs'
 import { addDecision, decisionPage, saveDecisionPage } from '../decisions'
-import { caseList } from '../web/case-list'
 import { changedFields, startDraft } from '../web/draft'
 import en from '../web/locales/en'
 import ru from '../web/locales/ru'
@@ -146,6 +146,18 @@ test('decision rows keep paragraphs and nested lists together across Markdown ro
   expect(numbered.initial.map(row => row.text)).toEqual(['One\n- Inner', 'Two'])
   expect(numbered.serialize(numbered.initial.toReversed())).toBe('- Two\n- One\n  - Inner')
   expect(serialize([])).toBe('')
+})
+
+test('editing a neighboring decision preserves indented code, tabs and legacy prose', () => {
+  for (const raw of ['-     **literal**', '- \t    literal', '1.     **literal**']) {
+    const list = caseList('decision', `${raw}\n- Old`)
+    const rows = list.initial.map(item => (item.id === 1 ? { ...item, text: 'New' } : item))
+    expect(list.serialize(rows)).toBe(`${raw}\n- New`)
+    expect(list.serialize([...rows, { id: 2, text: 'More', done: false }])).toBe(`${raw}\n- New\n- More`)
+  }
+  const legacy = caseList('decision', 'Notes\n\n- nested\n')
+  const rows = [...legacy.initial, { id: 1, text: 'Next', done: false }]
+  expect(caseList('decision', legacy.serialize(rows)).initial).toEqual(rows)
 })
 
 test('owner categories share groups, keep task references and clear the final rule', () => {

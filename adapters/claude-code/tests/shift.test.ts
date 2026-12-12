@@ -128,6 +128,21 @@ function project(): Map<string, string> {
   ])
 }
 
+test('numbered letter edits use the registered tool and return only the saved revision', async ($, on) => {
+  const files = project()
+  files.delete('/proj/.shift/letter.md')
+  stubSession(on, files)
+  const tool = 'mcp__shift__shift_record'
+  const name = 'letter.md'
+  const created = await $.tool.call({ tool, name, action: 'replace', lines: 'all', revision: 'new', replacement: LETTER })
+  expect(created.result).toBe('letter.md 1')
+  const read = await $.tool.call({ tool, name, action: 'read', numbered: true })
+  expect(String(read.result)).toContain('2 | fixing tests')
+  const saved = await $.tool.call({ tool, name, action: 'replace', lines: '2', revision: '1', replacement: 'Done.' })
+  expect(saved.result).toBe('letter.md 2')
+  expect(String((await $.tool.call({ tool, name, action: 'read' })).result)).toContain('## Where I am\nDone.')
+})
+
 test('the shift tool snapshots the letter and the project records, and accepts once', async ($, on) => {
   const files = project()
   const archive = stubSession(on, files)

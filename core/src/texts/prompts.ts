@@ -180,7 +180,7 @@ export function resumePrompt(letter: string, back: HandedBack, outcome: string |
     letter,
     back,
     [
-      `Past shifts — ${HISTORY_TOOL}; archived tasks — the project tracker; how a shift works — ${GUIDE_TOOL}.`,
+      `Past shifts — ${HISTORY_TOOL}; archived cases — sft case list --archive; how a shift works — ${GUIDE_TOOL}.`,
       `Check "${NEXT}" against what is on disk now and continue from the first step not done; the owner's accompanying request takes priority.`,
     ],
   )
@@ -212,7 +212,7 @@ export const OWNER_NOT_STARTED = `Shift is not started in this project. Ask the 
 // The owner's own off switch stands: starting is not turning it on.
 export const OFF_START = `Shift is off in this project: ${SETTINGS} has enabled = false. It is the owner's switch — ask them to turn it on.`
 
-export const STARTED = `Shift is started in this project: ${BOARD} is an empty board. Its other tools are shown from your next message on; until then go by the instructions below. Read the board — it says "none" — and write the current goal and focus into it as soon as ${RECORD_TOOL} is available, then go on with the owner's task. Starting Shift is not a reason to write a letter, to shift or to prepare the task tracker.`
+export const STARTED = `Shift is started in this project: ${BOARD} is an empty board. Its other tools are shown from your next message on; until then go by the instructions below. Read the board — it says "none" — and write the current goal and focus into it as soon as ${RECORD_TOOL} is available, then go on with the owner's task. Starting Shift is not a reason to write a letter, to shift or to create a case.`
 
 export const ALREADY_STARTED =
   'Shift is already running in this project; the start wrote nothing. Its instructions and current records follow.'

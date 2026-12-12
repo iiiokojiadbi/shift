@@ -63,6 +63,8 @@ try {
   assert.equal(card.status, 'Hold')
   assert.equal(cli('case', 'show', card.id).title, 'Pack smoke')
   assert.equal(cli('case', 'list', '--open', '--criteria', 'none')[0].id, card.id)
+  assert.equal(cli('case', 'item', card.id, 'decision', 'new', 'Keep', '--revision', '1').decision, '- Keep')
+  assert.equal(cli('case', 'item', card.id, 'decision').items[0].text, 'Keep')
   const idea = cli('idea', 'create', 'Pack check', '--point', 'Find me')
   assert.equal(cli('idea', 'list', '--search', 'find')[0].id, idea.id)
   assert.equal(cli('decisions'), 'Verbatim rule')

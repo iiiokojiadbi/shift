@@ -60,6 +60,6 @@ npm install -g @iiiokojiadbi/shift
 sft web
 ```
 
-Run it inside a started project to open that project, or elsewhere to browse the catalog. Read the agent’s letters, inspect its session context and work together on ideas and cases. The server runs locally. Run `sft` for the command map. Shift also works with your existing tracker.
+Run it inside a started project to open that project, or elsewhere to browse the catalog. Read the agent’s letters, inspect its session context and work together on ideas and cases. The server runs locally. Run `sft` for the command map. Run `sft case list` to see the same cases in your terminal.
 
 [Workspace](docs/workspace.md) · [Records and privacy](docs/records.md) · [How a shift works](docs/concept.md) · [Host behavior](docs/adapters.md) · [Contributing](AGENTS.md) · [MIT License](LICENSE)

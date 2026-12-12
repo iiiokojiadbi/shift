@@ -13,6 +13,29 @@ function field(raw: Record<string, unknown>, name: string): string {
   return value
 }
 
+// Keep each terminator with its line. A trailing newline adds no selectable row.
+function recordLines(text: string) {
+  return text.match(/[^\n]*\n|[^\n]+$/g) ?? []
+}
+
+export function replaceLines(text: string, lines: string, replacement: string) {
+  if (lines === 'all') return replacement
+  const range = /^([1-9]\d*)(?:-([1-9]\d*))?$/.exec(lines)
+  if (!range) throw new Error('Expected lines like "7", "7-12" or "all".')
+  const rows = recordLines(text)
+  const first = Number(range[1])
+  const last = Number(range[2] ?? range[1])
+  if (last < first || last > rows.length)
+    throw new Error(`Invalid lines for this record (${rows.length} lines). Read with numbered=true and retry.`)
+  const end = rows[last - 1] ?? ''
+  const start = rows[first - 1] ?? ''
+  const sample = start.endsWith('\n') ? start : rows[first - 2]
+  const eol = sample?.endsWith('\r\n') ? '\r\n' : '\n'
+  const body = replacement.replace(/\r?\n/g, eol)
+  const suffix = body && !body.endsWith('\n') && end.endsWith('\n') ? eol : ''
+  return rows.slice(0, first - 1).join('') + body + suffix + rows.slice(last).join('')
+}
+
 export function replacePassage(text: string, find: string, replacement: string, section?: string) {
   let start = 0,
     end = text.length
@@ -59,7 +82,16 @@ export async function editRecord(p: Project, raw: Record<string, unknown>) {
   if (`${DIR}/${name}` === SHIFT_FILE && pendingMap(r.text)) throw new Error('Map import is pending. Retry at the next session start.')
   if (!r.revision && (await w.disk.exists(`${p.root}/${DIR}/${name}`)))
     throw new Error('Existing Markdown record. Use import to adopt the internal files, or edit the original file.')
-  if (action === 'read') return r.revision ? `${r.revision}\n${r.text}` : 'Record missing. Use checkout to create it.'
+  if (action === 'read') {
+    if (!r.revision) return 'Record missing. Use checkout or replace with lines="all" and revision="new" to create it.'
+    const text =
+      raw.numbered === true
+        ? recordLines(r.text)
+            .map((line, i) => `${i + 1} | ${line}`)
+            .join('')
+        : r.text
+    return `${r.revision}\n${text}`
+  }
   const session = w.session
   if (!session) throw new Error('A session identity is required to edit records.')
   const draft = <T>(op: string, revision: string, text = '') =>
@@ -85,21 +117,18 @@ export async function editRecord(p: Project, raw: Record<string, unknown>) {
   }
   if (action !== 'apply' && action !== 'replace') throw new Error('Unknown record action.')
   let next: string
-  let diff = ''
   if (action === 'apply') {
     next = await draft<string>('read', revision)
   } else {
-    const find = field(raw, 'find'),
-      replacement = field(raw, 'replacement')
-    if (revision !== r.revision) throw new Error('Record changed. Read its current revision and retry.')
-    next = replacePassage(r.text, find, replacement, raw.section === undefined ? undefined : field(raw, 'section'))
-    diff =
-      '\n' +
-      find
-        .split('\n')
-        .map(s => `- ${s}`)
-        .concat(replacement.split('\n').map(s => `+ ${s}`))
-        .join('\n')
+    const replacement = field(raw, 'replacement')
+    if (!version || revision !== r.revision) throw new Error('Record changed. Read its current revision and retry.')
+    if (raw.lines !== undefined) {
+      if (raw.find !== undefined || raw.section !== undefined) throw new Error('Use lines without find or section.')
+      next = replaceLines(r.text, field(raw, 'lines'), replacement)
+    } else {
+      const find = field(raw, 'find')
+      next = replacePassage(r.text, find, replacement, raw.section === undefined ? undefined : field(raw, 'section'))
+    }
   }
   const bad = recordProblem(name, next)
   if (bad) throw new Error(bad)
@@ -109,7 +138,7 @@ export async function editRecord(p: Project, raw: Record<string, unknown>) {
   const written = await w.put({ [name]: { text: next, revision: expected } })
   const saved = written[name]
   if (!saved) throw new Error('Missing record after write.')
-  const result = `${name} ${saved.revision}${diff}`
+  const result = `${name} ${saved.revision}`
   if (action === 'apply') {
     try {
       await draft('remove', revision, next)

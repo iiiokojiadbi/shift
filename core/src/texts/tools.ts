@@ -28,7 +28,7 @@ export const GUIDE_DESCRIPTION = `Read once before your first shift in a project
 export const SETUP_DESCRIPTION =
   "Show the project's effective settings, defaults and the version that introduced each key, the record checks a shift makes, the files loaded into the session and any changes since they were loaded, document remarks and the layout of .shift/. Call without a section to list every missing map summary in active mapped documents and local knowledge."
 
-export const TASKS_DESCRIPTION = 'Show how to open cases in the project tracker'
+export const TASKS_DESCRIPTION = 'Show how to list cases and open the Shift board with sft'
 
 export const SHIFT_NOW_DESCRIPTION = 'Ask the agent to shift now; words typed after it go to the agent with the ask'
 
@@ -132,15 +132,17 @@ export const TOOL_TEXTS: Record<string, ToolText> = {
     label: 'Working records',
     brief: 'read, edit and import current Markdown records.',
     description:
-      'Read current Markdown by logical name. Replace one exact passage at its revision. For long edits checkout a temporary file, edit it and apply using the returned revision. Use drafts to recover a draft or discard to remove it. Import validates existing internal files before adopting them together. Delete removes a current knowledge record at its revision after its loose source has been retired.',
+      'Read current Markdown by logical name. Replace at the current revision with replacement and either lines or a unique literal find. For a full letter use list to get its revision, then replace with lines="all". For a draft, checkout a temporary file, edit it and apply using the returned revision. Use drafts to recover a draft or discard to remove it. Import validates existing internal files before adopting them together. Delete removes a current knowledge record at its revision after its loose source has been retired.',
     schema: {
       type: 'object',
       properties: {
         action: { type: 'string', enum: ['list', 'read', 'replace', 'checkout', 'apply', 'drafts', 'discard', 'delete', 'import'] },
         name: { type: 'string', description: 'board.md, letter.md, OWNER.md, GLOSSARY.md, SHIFT.md or knowledge/<name>.md' },
-        revision: { type: 'string' },
+        revision: { type: 'string', description: 'Current revision from list or read. Use "new" only for a missing record.' },
+        numbered: { type: 'boolean', description: 'Read with 1-based line numbers, excluding the revision header.' },
+        lines: { type: 'string', description: 'Replace whole lines "7", "7-12" inclusive, or "all". Omit find and section.' },
         find: { type: 'string' },
-        replacement: { type: 'string' },
+        replacement: { type: 'string', description: 'New Markdown without line numbers. An empty string deletes the selection.' },
         section: { type: 'string' },
       },
       required: ['action'],
@@ -174,7 +176,7 @@ export const TOOL_TEXTS: Record<string, ToolText> = {
   },
   [SETUP_TOOL]: {
     label: 'Shift setup',
-    description: `${SETUP_DESCRIPTION} Use section runtime for archive information or tasks for the project task command.`,
+    description: `${SETUP_DESCRIPTION} Use section runtime for archive information or tasks for Shift board commands.`,
     brief: 'report project setup, record checks and missing map summaries on request.',
     schema: { type: 'object', properties: { section: { type: 'string', enum: ['runtime', 'tasks', 'sbd'] } } },
   },

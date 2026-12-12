@@ -23,3 +23,9 @@ export function output(result, json) {
     )
     .join('\n')
 }
+
+// A write only needs to return enough information for the next edit.
+export function receipt(result) {
+  const saved = ({ id, revision }) => (revision === undefined ? { id, deleted: true } : { id, revision })
+  return JSON.stringify(Array.isArray(result) ? result.map(saved) : saved(result))
+}
