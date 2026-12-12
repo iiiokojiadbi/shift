@@ -1,5 +1,6 @@
 import { render } from '@solidjs/web'
 import { createMemo, createSignal, For, Show } from 'solid-js'
+import { visibleCards } from '../visibility.mjs'
 import { Action, Choice, Segments } from './components/controls'
 import { type configure, date, locale, t } from './i18n'
 import { icon, run } from './ui.js'
@@ -32,22 +33,6 @@ function reference(row: Card) {
   return relation ? `${row.id} · ${relation}` : row.id
 }
 
-function visibleCards(props: BoardProps, filters: Filters) {
-  return props.data
-    .filter(row => {
-      if (filters.state && row.status === 'Done') return false
-      if (props.page !== 'cases' && filters.status && row.status !== filters.status) return false
-      return !filters.criteria || (filters.criteria === 'todo' ? row.done < row.total : !!row.total === (filters.criteria === 'any'))
-    })
-    .sort((a, b) =>
-      filters.order === 'title'
-        ? a.title.localeCompare(b.title, locale())
-        : filters.order === 'recent'
-          ? (b.updatedAt || '').localeCompare(a.updatedAt || '')
-          : Number(a.id.split('-').at(-1)) - Number(b.id.split('-').at(-1)),
-    )
-}
-
 // Only group visible pairs. A filtered or archived epic must never hide its cases.
 function outline(rows: Card[], group: boolean) {
   const children = new Map<string, Card[]>()
@@ -67,7 +52,7 @@ function Board(props: BoardProps) {
   const board = () => props.page === 'cases'
   const filters = () => props.filters
   const names = createMemo(() => props.preferences.names)
-  const rows = createMemo(() => visibleCards(props, filters()))
+  const rows = createMemo(() => visibleCards(props.data, { ...filters(), status: board() ? '' : filters().status }, locale()) as Card[])
   const change = props.remember
   function filter(key: keyof Filters, label: Parameters<typeof t>[0], choices: () => Record<string, string>) {
     return (

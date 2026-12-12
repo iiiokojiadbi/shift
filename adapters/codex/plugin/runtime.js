@@ -2206,7 +2206,7 @@ async function staleLayout({ store, root }) {
   return null;
 }
 async function tasksView(_project) {
-  return "Use the project\u2019s chosen tracker. For the Shift board, run sft case list from the project root.";
+  return "Use the project\u2019s chosen tracker. For the Shift board, run sft case list from the project root. Run sft for all commands, sft case --help for cards or sft idea --help for ideas.";
 }
 
 // core/src/hint.ts
@@ -3720,7 +3720,7 @@ We are checking what happens when a device retries a sync. Keep the original cou
 
 When revising an older board, read its Decisions and Dead ends. Keep an active constraint in Current focus. Preserve durable design in the appropriate document and reusable lessons according to the project's knowledge rules. Keep owner policy in the owner record. Earlier boards remain available in saved shifts.`;
 var REVIEW_OWNER = "Before shifting and when a decision changes, review only the owner rules affected by the work or decision. Remove a rule whose stated condition has clearly been met. When the owner revises a decision, edit the existing rule in place. Ask the owner about an uncertain rule when the answer would change what you do.";
-var TASK_TRACKING = "Task tracking and separate task statuses are optional. Use the tracker the project has chosen. Use sft case list in projects that choose the Shift board.";
+var TASK_TRACKING = "Use the project\u2019s chosen tracker. For the optional Shift board, use the sft CLI. Check cases.language with sft settings --json. Find work with sft case list, read sft case show ID --json, then update the card with its current revision and record the verified result. Use sft idea for thoughts before committing to work. Run sft for the command map and sft case edit --help for flags and examples.";
 var OWNER_PLACEMENT = `\`${OWNER}\` is the owner's record of project rules. If the project has chosen a tracker, keep case-specific decisions on the card for that case. Without a chosen tracker, use \`## Case \u2014 <name>\` or its local equivalent, such as \`## \u0414\u0435\u043B\u043E \u2014 <name>\`, only for temporary owner decisions about a case. End each of those decisions with \`Until <observable outcome>\`.`;
 var OWNER_FORMAT = "Write each rule as a bullet followed by Permanent or Until <observable outcome>. Permanent defaults to all. Keep one recipient per group of permanent rules. Repeat Permanent main or Permanent worker on each rule in a targeted group. Read the complete owner record before editing it, since the session copy omits rules for the other role. The optional prefix [tasks ID] \xB7 or [tasks ID, ID] \xB7 points to related cards.";
 var CLOSE_CASE = `When a case ends, move any general rule that still applies from the temporary case section to a general section of \`${OWNER}\`. Preserve useful reasoning or knowledge under the project's documentation rules. Remove expired decisions and delete the case section once empty. Do this as part of closing the case without separate approval.`;
@@ -3778,7 +3778,9 @@ The project's main session owns the shift. Delegated agents return their work to
 
 ## Board and letter
 
-\`${BOARD}\` holds stage goals and the current shared focus. Read the board when starting work in an existing project. Write the next step in the letter. ${TASK_TRACKING} Update a task, owner rule, board or glossary term when it changes. No board \u2014 create it. Before starting the next item, record the outcome of this one. Follow the project's knowledge rules in \`${SHIFT_FILE}\`. For internal records use shift_record (file-backed projects use their paths): read and replace a unique passage, or checkout Markdown, edit the returned path, then apply its revision. Import validates all candidate records before saving them together. To retire a current knowledge record, move any loose original first, then use delete with its revision. At shift time, check the records and write the letter. ${LETTER_OPENING} For unfinished work, record ${NEXT_CONTENT} in Next.
+\`${BOARD}\` holds stage goals and the current shared focus. Read the board when starting work in an existing project. Write the next step in the letter. Update a task, owner rule, board or glossary term when it changes. No board \u2014 create it. Before starting the next item, record the outcome of this one. Follow the project's knowledge rules in \`${SHIFT_FILE}\`. For internal records use shift_record (file-backed projects use their paths): read and replace a unique passage, or checkout Markdown, edit the returned path, then apply its revision. Import validates all candidate records before saving them together. To retire a current knowledge record, move any loose original first, then use delete with its revision. At shift time, check the records and write the letter. ${LETTER_OPENING} For unfinished work, record ${NEXT_CONTENT} in Next.
+
+${TASK_TRACKING}
 
 Update project documentation alongside changes to interfaces, workflows or design. When you find stale guidance, verify it against the code and fix it before moving on. ${tools.includes(MENTIONS_TOOL) ? `Use \`${MENTIONS_TOOL}\` to find additional filename references. ` : ""}Shift refreshes the documentation map each time you shift.
 

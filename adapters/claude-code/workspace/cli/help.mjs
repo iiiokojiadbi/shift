@@ -1,0 +1,190 @@
+import { statuses } from '../storage/cases.mjs'
+export const commands = {
+  web: ['[enable|disable] [--no-open]', 'Open the workspace or enable/disable automatic startup', 0, 1, 'web enable'],
+  settings: ['', 'Show project settings or global defaults', 0, 0, 'settings --json'],
+  projects: ['', 'List registered Shift projects', 0, 0, 'projects --json'],
+  'case prefix': ['[PREFIX]', 'Read or set the project prefix for new cards', 0, 1, 'case prefix SHIFT'],
+  'case edit-comment': [
+    'ID NUMBER TEXT --revision N',
+    'Replace a comment by its one-based number',
+    3,
+    3,
+    'case edit-comment CASE-1 1 "Updated" --revision 2',
+  ],
+  'case delete-comment': [
+    'ID NUMBER --revision N',
+    'Remove a comment by its one-based number',
+    2,
+    2,
+    'case delete-comment CASE-1 1 --revision 3',
+  ],
+  'case list': ['[--archive]', 'Filter or sort active or archived cases', 0, 0, 'case list --archive'],
+  'case show': ['ID', 'Read a case, its decisions and comments', 1, 1, 'case show CASE-1 --json'],
+  'case create': [
+    'TITLE [--description TEXT]',
+    'Create a case',
+    1,
+    1,
+    'case create "Verify the archive" --criteria "Read the saved letter"',
+  ],
+  'case edit': [
+    'ID --revision N [--title TEXT] [--status STATUS]',
+    'Change fields from the revision you read',
+    1,
+    1,
+    'case edit CASE-1 --revision 2 --status "In Progress"',
+  ],
+  'case comment': ['ID TEXT', 'Append a comment', 2, 2, 'case comment CASE-1 "Verified the saved letter"'],
+  'case archive': ['ID --revision N', 'Move a case to the archive', 1, 1, 'case archive CASE-1 --revision 3'],
+  'case restore': ['ID --revision N', 'Restore an archived case', 1, 1, 'case restore CASE-1 --revision 4'],
+  'idea list': ['[--search TEXT]', 'List ideas or search headings and points', 0, 0, 'idea list --search storage'],
+  'idea show': ['ID', 'Read an idea, its points and revision', 1, 1, 'idea show 1 --json'],
+  'idea create': [
+    'TITLE [--point MD]',
+    'Capture a thought without opening a case',
+    1,
+    1,
+    'idea create "Release" --point "Check notes" --point "Check links"',
+  ],
+  'idea delete': ['ID --revision N', 'Delete an idea and its points', 1, 1, 'idea delete 1 --revision 2'],
+  'idea edit': ['ID --revision N', 'Rename a group or replace its points', 1, 1, 'idea edit 1 --revision 1 --point "Check links"'],
+  'idea save': ['--from FILE', 'Apply several changes in one transaction', 0, 0, 'idea save --from changes.json'],
+  decisions: [
+    '[permanent [[RULE] --group NAME [--recipient main|all|worker]] | temporary [RULE --group NAME --until EVENT]]',
+    'Read rules, add one or choose a group recipient',
+    0,
+    2,
+    'decisions temporary "Keep the old path" --group Storage --until "Migration is verified"',
+  ],
+  map: ['', 'Read the documentation map', 0, 0, 'map'],
+  document: ['PATH [HEADING]', 'Read a mapped document or section', 1, 2, 'document docs/guide.md "Getting started"'],
+  contexts: ['[ID]', 'Inspect prepared blocks and successful Shift document reads', 0, 1, 'contexts --json'],
+  history: ['[SHIFT-ID]', 'Read saved shifts or one snapshot', 0, 1, 'history s-0000000000000001'],
+}
+export const fields = ['title', 'description', 'source', 'criteria', 'decision', 'summary', 'status', 'kind', 'parent']
+export function optionsFor(key) {
+  if (key === 'case comment') return ['reply', 'revision']
+  if (key === 'case prefix') return ['previous']
+  if (key === 'idea list') return ['search']
+  if (key === 'idea create') return ['point']
+  if (key === 'idea edit') return ['revision', 'title', 'point', 'clear-points']
+  if (key === 'idea delete') return ['revision']
+  if (key === 'idea save') return ['from']
+  if (key === 'contexts') return ['kind']
+  if (key === 'decisions') return ['group', 'until', 'recipient']
+  if (key === 'case create') return [...fields.filter(field => field !== 'title'), 'link']
+  if (key === 'case edit') return ['revision', ...fields, 'link', 'unlink']
+  if (['case archive', 'case restore', 'case edit-comment', 'case delete-comment'].includes(key)) return ['revision']
+  if (key === 'case list') return ['archive', 'open', 'status', 'criteria', 'order']
+  if (key === 'web') return ['no-open']
+  return []
+}
+const sections = [
+  ['WORKSPACE', ['projects', 'settings', 'web']],
+  [
+    'CASES AND EPICS',
+    [
+      'case list',
+      'case show',
+      'case create',
+      'case edit',
+      'case comment',
+      'case edit-comment',
+      'case delete-comment',
+      'case archive',
+      'case restore',
+      'case prefix',
+    ],
+  ],
+  ['IDEAS', ['idea list', 'idea show', 'idea create', 'idea edit', 'idea delete', 'idea save']],
+  ['PROJECT KNOWLEDGE', ['decisions', 'map', 'document']],
+  ['SESSION RECORDS', ['contexts', 'history']],
+]
+const hints = {
+  project: 'PATH   Use another started project.',
+  json: '       Return structured data.',
+  previous: 'PREFIX   Refuse if the current prefix has changed.',
+  reply: 'NUMBER   Quote this comment by its one-based number. Also pass --revision.',
+  revision: 'REV   Use the revision you read. On conflict, read again and merge your changes.',
+  source: 'TEXT   Repeat for several sources. Pass "" to clear them.',
+  title: 'TEXT   Replace the title.',
+  description: 'MD   Replace the Markdown description.',
+  criteria: 'MD   Replace the checklist. Use one "- [ ] item" or "- [x] item" per line.',
+  decision: 'MD   Replace the list of decisions using Markdown bullets.',
+  summary: 'MD   Replace the final result.',
+  kind: 'case|epic   Only cases accept comments and criteria.',
+  parent: 'ID   Assign a case to an epic. Pass "" to detach it.',
+  link: 'ID[:REV]   Attach an unassigned case to this epic. Repeat for more cases.',
+  unlink: 'ID[:REV]   Detach a case from this epic. Repeat for more cases.',
+  archive: '      List archived cases instead of active ones.',
+  open: '         Exclude Done.',
+  order: 'number|title|recent   Sort the results.',
+  search: 'TEXT   Match the heading or any point, ignoring case.',
+  point: 'MD   Repeat for each point in order. Replaces the entire list on edit.',
+  'clear-points': '   Remove every point while keeping the heading.',
+  group: 'NAME   Choose the heading for the decision.',
+  until: 'EVENT   Required end condition for a temporary decision.',
+  recipient: 'main|all|worker   Set the whole permanent group. Omit the rule to change an existing group.',
+  'no-open': '    Print the URL without opening a browser.',
+  from: 'FILE   Read from a file or from stdin with --from -.',
+}
+
+export function help(key = '') {
+  if (!key || key === 'case' || key === 'idea') {
+    const lines = []
+    for (const [title, names] of sections) {
+      if (key && !names[0].startsWith(`${key} `)) continue
+      lines.push(title)
+      const rows = names.map(name => {
+        const [args, hint] = commands[name]
+        const usage = key ? `sft ${name} ${args}`.trim() : `sft ${name}`
+        return { usage, hint }
+      })
+      const width = key ? Math.max(...rows.map(row => row.usage.length)) : 23
+      for (const { usage, hint } of rows) lines.push(`  ${usage.padEnd(width)}  ${hint}`)
+      lines.push('')
+    }
+    if (key) return lines.concat([`Run sft ${key} COMMAND --help for flags and examples.`]).join('\n')
+    return lines
+      .concat([
+        'Run sft COMMAND --help for flags and examples. Use --project PATH or --json on any command.',
+        'Before writing, check sft settings --json for cases.language. Read the current revision before editing.',
+        'Example: sft case show CASE-1 --json  →  sft case edit CASE-1 --revision 2 --status "In Progress"',
+      ])
+      .join('\n')
+  }
+  if (!Object.hasOwn(commands, key)) throw Error(`Unknown command "${key}". Run sft for the command map.`)
+  const [args, hint, , , example] = commands[key]
+  const flag = name => {
+    if (name === 'status') return `STATUS   ${statuses.join(' | ')}`
+    if (name === 'criteria' && key === 'case list') return 'any|todo|none   With criteria, unfinished criteria or no criteria.'
+    if (name === 'kind' && key === 'contexts') return 'prepared|read   Session context or the document activity log.'
+    return hints[name]
+  }
+  return [
+    hint,
+    `Usage: sft ${key} ${args}`.trimEnd(),
+    '',
+    ...[...optionsFor(key), 'project', 'json'].map(name => {
+      const [arg, detail] = flag(name).split(/ {2,}/)
+      return `  ${`--${name} ${arg}`.padEnd(29)} ${detail}`
+    }),
+    '',
+    `Example: sft ${example}`,
+    ...(examples[key] ?? []),
+  ].join('\n')
+}
+const examples = {
+  'case comment': ['sft case comment CASE-1 "Checked" --reply 1 --revision 3'],
+  'case edit': ['Read first: sft case show CASE-1 --json'],
+  'idea edit': ['Read first: sft idea show 1 --json'],
+  'idea save': [
+    'Pass an array of changes. Updates replace a whole group. A conflict cancels the batch.',
+    '[{"action":"create","input":{"text":"Next","points":["Check"]}},{"action":"update","input":{"id":1,"revision":2,"text":"Renamed","points":[]}},{"action":"delete","input":{"id":2,"revision":1}}]',
+  ],
+  decisions: [
+    'sft decisions permanent --group Storage --recipient main',
+    'Read and revise the working OWNER.md with shift_record, or edit its configured file.',
+  ],
+  document: ['In an agent session use shift_read for mapped files and shift_record for internal records.'],
+}

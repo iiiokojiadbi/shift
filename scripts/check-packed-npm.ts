@@ -27,6 +27,9 @@ try {
   run('npm', ['install', '--no-audit', '--no-fund', '--ignore-scripts', resolve(output, tarball)])
   const root = join(dir, 'node_modules/@iiiokojiadbi/shift'),
     man = await json(join(root, 'package.json'))
+  const readme = await readFile(join(root, 'README.md'), 'utf8')
+  assert.ok(readme.includes(`/blob/${man.gitHead}/README.ru.md`))
+  assert.ok(readme.includes(`/blob/${man.gitHead}/docs/install.md`))
   assert.match(man.gitHead, /^[a-f0-9]{40}$/)
   for (const file of ['.claude-plugin/plugin.json', '.codex-plugin/plugin.json'])
     assert.equal((await json(join(root, file))).version, man.version)
@@ -59,6 +62,9 @@ try {
   const card = cli('case', 'create', 'Pack smoke')
   assert.equal(card.status, 'Hold')
   assert.equal(cli('case', 'show', card.id).title, 'Pack smoke')
+  assert.equal(cli('case', 'list', '--open', '--criteria', 'none')[0].id, card.id)
+  const idea = cli('idea', 'create', 'Pack check', '--point', 'Find me')
+  assert.equal(cli('idea', 'list', '--search', 'find')[0].id, idea.id)
   assert.equal(cli('decisions'), 'Verbatim rule')
   assert.deepEqual(cli('history'), [])
   assert.equal(

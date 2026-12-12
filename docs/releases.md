@@ -36,7 +36,7 @@ With the owner's approval, run `bun run release:npm --publish`. Add `--otp <code
 
 If the registry is still processing an upload, check visibility before retrying from the same commit. The gate checks existing artifacts against that commit and reuses matching uploads.
 
-Update isolated installs before asking users to restart. For pi, run `pi update npm:@iiiokojiadbi/shift`. For opencode, run `opencode plugin update` and restart its server to load the new generation. If the registry is still processing, `opencode plugin check` shows when the release is visible. See the README for [Codex](../README.md#codex) and [Claude Code](../README.md#claude-code) updates.
+Update isolated installs before asking users to restart. For pi, run `pi update npm:@iiiokojiadbi/shift`. For opencode, run `opencode plugin update` and restart its server to load the new generation. If the registry is still processing, `opencode plugin check` shows when the release is visible. Follow the update steps for [Codex](install.md#codex) and [Claude Code](install.md#claude-code).
 
 ## Publish the GitHub release
 <!-- shift:summary Point the release tag at the verified commit and attach its changelog notes. -->
@@ -68,4 +68,4 @@ The separate `iiiokojiadbi/agent-plugins` repository serves both catalogs. It co
 }
 ```
 
-Omit a version so the host follows `latest`. Change the public catalog entries after the first unified release has passed isolated verification. Subsequent releases require no catalog change. The [installation instructions](../README.md#codex) cover the one-time Codex source migration. For Claude Code, refresh the marketplace and plugin, then restart.
+Omit a version so the host follows `latest`. Change the public catalog entries after the first unified release has passed isolated verification. Subsequent releases require no catalog change. The [installation instructions](install.md#codex) cover the one-time Codex source migration. For Claude Code, refresh the marketplace and plugin, then restart.

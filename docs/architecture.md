@@ -21,7 +21,7 @@ All four hosts send JSON archive requests to the bundled Node entry in `archive/
 
 The workspace CLI and HTTP routes use `workspace/project.ts` to load one project per operation and pass it to the record readers. The CLI can discover a project above its working directory. The server checks the exact registered root and its UUID on every project request, including conditional reads.
 
-- `workspace/cli.mjs` is the executable. The modules in `cli/` handle commands and output.
+- `workspace/cli.mjs` is the executable. The modules in `cli/` handle commands, help and output. The same command table supplies the argument counts and help text. The browser and CLI share case filters in `visibility.mjs` and write through the same storage modules.
 - `record-edit.ts` binds each edit to the resolved project path and content revision. It restricts documents to the mapped reader's scope, validates owner rules and knowledge, then writes through the project store with the expected text. LMDB checks its own revision in the write transaction. The server serializes competing saves to a file by rejecting an overlapping write. The map and retained snapshots have no write route.
 - `storage/` separates catalog registration, case operations and idea capture. All three use the same transaction queue per physical LMDB path.
 - `server/lifecycle.mjs` starts, reuses and stops the loopback process. `server/routes.mjs` handles requests, including origin checks and board responses.

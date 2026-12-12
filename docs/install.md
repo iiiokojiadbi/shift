@@ -1,0 +1,84 @@
+---
+description: Install or update the package in a host, migrate an older marketplace and check an existing project.
+---
+
+# Installation and updates
+
+<!-- toc -->
+- Install
+  - Codex
+  - Claude Code
+  - pi
+  - opencode
+  - Workspace CLI
+- Upgrade an existing project
+<!-- /toc -->
+
+## Install
+<!-- shift:summary Choose the commands for your host and verify the installed version. -->
+
+For existing projects, read the [upgrade checklist](#upgrade-an-existing-project) before updating.
+
+All four hosts use the same release of `@iiiokojiadbi/shift`. Install Node.js 22.12 or newer for archive operations and the workspace CLI. npm supplies the native LMDB dependency. Marketplace checkouts can fetch the dependencies pinned in the plugin lockfile on first use.
+
+### Codex
+
+Install Bun and make it available on PATH. Add the lightweight catalog and install Shift.
+
+```sh
+codex plugin marketplace add iiiokojiadbi/agent-plugins
+codex plugin add shift@shift
+```
+
+If `shift` already points to the old Git source, close Codex clients using Shift, then run `codex plugin marketplace remove shift` before the two commands above. The new catalog resolves `latest` on npm and carries no Shift source history. Reopen with `codex resume` and review changed hooks in `/hooks`. Existing threads and project records stay in place.
+
+For future updates, close Codex clients using Shift and run both commands. An unchanged marketplace can report that it is up to date while the installed plugin still uses an older npm release. The second command installs the latest package.
+
+```sh
+codex plugin marketplace upgrade shift
+codex plugin add shift@shift
+```
+
+Check the installed version with `codex plugin list -m shift --json`, then reopen Codex and review changed hooks in `/hooks`. Updating the global `sft` CLI is separate.
+
+Agent-initiated shifts use the local app server. If its daemon is stopped, run `codex app-server daemon start` and reopen the client.
+
+### Claude Code
+
+```sh
+claude plugin marketplace add iiiokojiadbi/agent-plugins
+claude plugin install shift@iiiokojiadbi
+```
+
+For an existing installation, run `claude plugin marketplace update iiiokojiadbi` and `claude plugin update shift@iiiokojiadbi`. Restart the session after installing or updating.
+
+### pi
+
+```sh
+pi install npm:@iiiokojiadbi/shift
+```
+
+Update with `pi update npm:@iiiokojiadbi/shift`.
+
+### opencode
+
+```sh
+opencode plugin add @iiiokojiadbi/shift
+```
+
+Update with `opencode plugin update` and restart the server.
+
+### Workspace CLI
+
+Install or update separately with `npm install -g @iiiokojiadbi/shift@latest`. Run `sft` for help and [open the workspace](workspace.md#open-a-project) with `sft web`.
+
+## Upgrade an existing project
+<!-- shift:summary Read before reopening a project created with an older version of Shift. -->
+
+1. Stop older clients and back up the entire project, including its private `.shift/` directory. For a bbolt archive, use an independent copy without hard links. On Windows and Linux with musl, [convert the archive offline](records.md#upgrade-the-archive) before resuming writes.
+2. Update the plugin in each host you use. Update the [workspace CLI](#workspace-cli) separately if installed. Reload the plugin or reopen the session.
+3. The main session refreshes the working map and preserves your rules. The agent adds section summaries as it edits documentation. Ask it to run `shift_setup` for a list of missing summaries.
+
+Saved shifts keep their original contents. A shift accepted by an older version can finish without `review`. New `shift` calls require it.
+
+For loose legacy records or an old task directory, use the separate backup and import procedure in `shift_guide(section="migration")`. See the [upgrade guide](records.md#upgrading-an-existing-project).

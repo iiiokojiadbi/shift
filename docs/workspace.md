@@ -33,7 +33,7 @@ Run `sft settings --json` outside a project for the global defaults or inside a 
 
 After an in-place upgrade, a server started with 0.50.0 may serve the new browser client without the settings API. The client displays a warning and uses the built-in defaults. Save open edits, close the workspace tabs, allow eleven minutes for the idle server to exit and run `sft web` again. Invalid settings on a current server still produce an error.
 
-Each file must declare its own `schema_version`. The workspace has a separate format because the plugin upgrades `settings.toml` and removes keys it does not know. Reading workspace preferences never creates, upgrades or rewrites a file. An unsupported version, unknown key or invalid value reports the file and stops loading the affected settings and creating cases. CLI reads of existing cases remain available.
+Each file must declare its own `schema_version`. The workspace has a separate format because the plugin upgrades `settings.toml` and removes keys it does not know. Reading workspace preferences never creates, upgrades or rewrites a file. An unsupported version, unknown key or invalid value reports the file and stops loading the affected settings and creating cases. CLI reads of existing cases remain available except for `sft case list --order title`, which needs the configured sorting language.
 
 These are the built-in defaults.
 
@@ -65,7 +65,7 @@ language = "en"
 - `cases.language` tells an agent reading `sft settings --json` which language to write in. It does not translate existing content or enforce the language of text entered by a user.
 - Include every status once when reordering columns. The IDs above correspond to the stored and CLI values `Hold`, `To Do`, `In Progress` and `Done`. Existing cards retain their status. An explicit new case status takes precedence over `default_status`.
 
-Open Project settings next to the theme control to set the prefix for future cards. Run `sft case prefix` to see it and `sft case prefix SHIFT` to change it. This project-local value lives with the sequence in the case database. Use 1–12 ASCII letters and digits, starting with a letter. Shift uppercases the prefix. The default is `CASE`. Changing it after `CASE-4` gives the next card `SHIFT-5`. Existing IDs, links and the numeric sort order stay intact.
+Open Project settings next to the theme control to set the prefix for future cards. Run `sft case prefix` to see it and `sft case prefix SHIFT` to change it. Use `--previous CASE` when setting a prefix to check the expected old value. This project-local value lives with the sequence in the case database. Use 1–12 ASCII letters and digits, starting with a letter. Shift uppercases the prefix. The default is `CASE`. Changing it after `CASE-4` gives the next card `SHIFT-5`. Existing IDs, links and the numeric sort order stay intact.
 
 ## Capture an idea
 <!-- shift:summary Capture groups and list items on one page, search the outline and save changes together. -->
@@ -74,10 +74,32 @@ Open **Ideas** in its own sidebar section below Archive. The page contains headi
 
 **Save** or Ctrl+Enter (Cmd+Enter on macOS) applies all edits together, including changes hidden by the search. You can restore a removed group or point until you save. If another window changed a group you edited, the whole save is rejected and the draft remains open. Copy the edits before reopening Ideas to see the new revision.
 
-Ideas live in a separate LMDB database under `.shift/ideas/`. They have no status, case ID or effect on the board. They are available through the web workspace.
+Ideas live in a separate LMDB database under `.shift/ideas/`. They have no status, case ID or effect on the board. The CLI and browser use the same IDs, revisions and atomic save.
+
+```sh
+sft idea create "Release" --point "Check notes" --point "Test install"
+sft idea list --search install
+sft idea show 1 --json
+sft idea edit 1 --revision 1 --point "Verify upgrade" --point "Test install"
+```
+
+Use the ID and revision returned in your project. Repeated `--point` values replace the list in order. Rename with `--title` alone to keep all points, use `--clear-points` to empty the list, or delete a group with `sft idea delete ID --revision N`. For a multi-group edit, run `sft idea save --help` for the JSON format. Use `--from FILE` or pipe the array to `--from -`. A conflict rolls back the entire batch.
 
 ## Work on a case
 <!-- shift:summary Edit Markdown blocks, link project records and cases, and resolve concurrent changes from the browser and CLI. -->
+
+Run `sft` without arguments for a command map, `sft case` or `sft idea` for a group, and `sft case edit --help` for individual flags. For agent work, use the following entry points.
+
+| Browser | Agent |
+|---|---|
+| Board, All cases and Archive | `sft case list`, `--archive`, `--open`, `--status "In Progress"`, `--criteria any\|todo\|none`, `--order number\|recent\|title` |
+| Case or epic, linked cases, sources, checklist, decisions and result | `sft case show ID --json`, then `sft case edit ID --revision N` with the changed fields |
+| Comments | `sft case comment`, `edit-comment`, `delete-comment` |
+| Ideas | [`sft idea`](#capture-an-idea) |
+| Documentation map and sections | `shift_read`, `doc_outline`, `docs_mentioning`. Edit ordinary Markdown at its project path. |
+| Decisions and internal knowledge | `shift_record` for [internal records](records.md#layout). Edit configured file sources directly. |
+| Saved shifts | `shift_history` |
+| Session context and Activity log | `sft contexts --kind prepared` and `sft contexts --kind read`. Open either with `sft contexts ID`. |
 
 Open the board to drag a case between columns, or use its status selector on a small screen. Each column scrolls its cards independently, keeping the status and count visible. On phones the columns stack vertically. The card moves when the server confirms the change. Filters, other cards and the scroll position stay in place. The board, list and archive share one filter bar. The list and archive also offer a status filter. Sort by ID, last update or title. Older cases have no update timestamp until their next edit.
 
@@ -91,7 +113,7 @@ Click the title or focus it and press Enter to rename it. Enter finishes the tit
 
 Click the faint line at the end of a description, summary or comment to keep writing, or use **+** there to choose a new block. Hover over an existing block to show its controls beside the first line. Use **+** to insert a block, drag the grip to move it or click the grip to duplicate, move or delete it. Select text for formatting. Ideas and their points have the same block controls. Acceptance criteria use the editor’s task list and decisions use its bullet list. Both allow inline formatting. They have no block picker or slash commands. The comment editor offers the same block controls and slash commands as the description. Paste reads plain-text Markdown. Use Ctrl+Z or Cmd+Z to undo within the visual editor.
 
-Slash commands are English in every locale. Type `/` and a command, then press Enter. Use `/text`, `/h1` through `/h3`, `/bullet`, `/number`, `/task`, `/quote`, `/code`, `/table` or `/divider`. Use `/case`, `/epic`, `/idea`, `/doc`, `/section` or `/shift` to choose a project reference. The alias `/ideas` also opens the idea picker. These links are local to the project. Save edits before following one. A reference in prose leaves epic membership unchanged.
+Slash commands are English in every locale. Type `/` and a command, then press Enter. Use `/text`, `/h1` through `/h3`, `/bullet`, `/number`, `/task`, `/quote`, `/code`, `/table` or `/divider`. Use `/case`, `/epic`, `/idea`, `/doc`, `/section` or `/shift` to choose a project reference. The alias `/ideas` also opens the idea picker. These links are local to the project. In Markdown from the CLI, use `[CASE-1](#case/CASE-1)`, `[Idea](#idea/1)`, `[Guide](#doc/docs%2Fguide.md)` or `[Letter](#shift/s-0000000000000001)`. Encode document paths and optional section names separately with a slash between them. Save edits before following one. A reference in prose leaves epic membership unchanged.
 
 Choose **+** beside Source to add a link, issue number or quotation. Click a tag to edit it. The arrow beside a URL opens it in a new tab. Enter commits a tag to the draft. Shift+Enter inserts a line break. Repeat `--source` to set multiple tags from the CLI or pass `--source ""` to remove them all. The `source` field holds the first tag for compatibility. When there are several, `sources` holds the full list. An older multiline value remains a single tag.
 
@@ -120,7 +142,9 @@ sft case create "Check the archive" --parent CASE-4
 sft case edit CASE-5 --revision 1 --parent ""
 ```
 
-An epic accepts repeated `--link ID` arguments on create or edit and `--unlink ID` on edit. Read its `children` with `sft case show ID --json`. To revise a comment, read the current revision and count comments from one. Use `sft case edit-comment ID NUMBER TEXT --revision N` or `sft case delete-comment ID NUMBER --revision N`.
+To quote a comment, use `sft case comment ID "Reply" --reply NUMBER --revision N`. The CLI quotes the same Markdown as the browser. A changed revision cancels the reply. Ordinary comments append without a revision.
+
+An epic accepts repeated `--link ID` arguments on create or edit and `--unlink ID` on edit. Use `ID:REV` in place of a child ID to reject a concurrent child edit, for example `--link CASE-5:2`. Read its `children` with `sft case show ID --json`. To revise a comment, read the current revision and count comments from one. Use `sft case edit-comment ID NUMBER TEXT --revision N` or `sft case delete-comment ID NUMBER --revision N`.
 
 Use `sft case --help` for the case commands and `sft case edit --help` for editable fields, statuses and an example. A visible board, archive, session context list or activity log refreshes when you return to the browser tab and every 15 seconds while you watch. An open case editor keeps its draft. Read the revision before editing fields. A conflict keeps the other writer's changes and leaves the editor open. Read the latest version and reconcile the edit. Independent comments append transactionally. The board is optional. The agent follows whichever tracker the project chooses.
 

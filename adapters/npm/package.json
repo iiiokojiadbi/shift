@@ -1,7 +1,7 @@
 {
   "name": "@iiiokojiadbi/shift",
   "version": "0.50.0",
-  "description": "The agent decides by itself when to shift: it keeps a work board, writes a letter to itself, and continues from where it stopped.",
+  "description": "Persistent project memory for coding agents. Before context runs out, your agent writes a letter to its future self. It picks up with your decisions, what it verified and what comes next.",
   "license": "MIT",
   "type": "module",
   "homepage": "https://github.com/iiiokojiadbi/shift#readme",

@@ -2,6 +2,30 @@
 
 The adapters share the project's version number. Newest first.
 
+## Unreleased
+
+### Upgrade note
+
+Update the global CLI and the host plugins together. If a browser tab still uses the 0.50.0 server, save open edits, close the tabs and let the server exit before reopening [the workspace](docs/workspace.md#configure-the-workspace). Move any durable information from the old linked shift field to the case before editing it. The next edit removes that field. Markdown links to retained shifts still work.
+
+### Added
+
+- Capture [ideas](docs/workspace.md#capture-an-idea) as groups of notes before creating cases. Search and edit them from the browser or with `sft idea`.
+- Group cases under epics, choose a project prefix for future IDs, attach multiple sources and quote, edit or remove comments. Use `sft` for a grouped command list, then open a command’s help for examples.
+- Edit Markdown visually on cards, in mapped documents and in owner decisions. Choose a recipient for each permanent group. Existing groups without a recipient and new groups default to `all`.
+- Set [workspace defaults and project overrides](docs/workspace.md#configure-the-workspace) and switch between English and Russian. Browse prepared session context by file and find document reads in the activity log.
+
+### Changed
+
+- The main agent gets a short guide to finding work with `sft`, checking the current revision and recording the result.
+- Workers receive short instructions, applicable owner decisions and the project glossary alongside the map. Their Shift tools remain read-only. See [worker context limits](docs/workflow.md#optional-herdr-integration).
+- The board keeps its filters and scroll position when cards move. Each column scrolls independently. All cases nests visible cases under their epic.
+
+### Fixed
+
+- Concurrent workspace edits to the same Markdown revision report a conflict. Reloading a tab with unsaved card edits prompts for confirmation.
+- Links from letters open the referenced case. A link to another section can open the full document from a section view.
+
 ## 0.50.0
 
 ### Upgrade note
@@ -48,13 +72,13 @@ Reload the plugin or reopen your session after updating. New `shift` calls requi
 
 ### Added
 
-- Recognize [Herdr workers](README.md#optional-herdr-integration) from their launch context and native subagents from their host. Workers can read project documentation through compaction and resume. The main chat owns shifts and record changes.
+- Recognize [Herdr workers](docs/workflow.md#optional-herdr-integration) from their launch context and native subagents from their host. Workers can read project documentation through compaction and resume. The main chat owns shifts and record changes.
 
 ## 0.43.0
 
 ### Upgrade note
 
-If Codex still uses the old Shift marketplace, switch once to `iiiokojiadbi/agent-plugins` by following the [Codex migration instructions](README.md#codex).
+If Codex still uses the old Shift marketplace, switch once to `iiiokojiadbi/agent-plugins` by following the [Codex migration instructions](docs/install.md#codex).
 
 ### Changed
 

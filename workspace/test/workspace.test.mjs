@@ -312,6 +312,7 @@ test('the CLI manages card sources, epic links, comment revisions and per-projec
   assert.equal(epic.id, 'TEST-2')
   await assert.rejects(run('comment', epic.id, 'Wrong'), /Comments/)
   await assert.rejects(run('edit', epic.id, '--revision', '1', '--criteria', 'No'), /criteria/)
+  await assert.rejects(run('edit', epic.id, '--revision', '1', '--criteria', ''), /criteria/)
   await assert.rejects(cases(root, 'prefix', { prefix: 'NEW', previous: 'CASE' }), /conflict/)
   assert.deepEqual(await cases(root, 'references', { ids: ['OTHER-1', first.id, epic.id] }), [first.id, epic.id])
   await run('edit', epic.id, '--revision', '1', '--unlink', first.id)
@@ -375,4 +376,74 @@ test('loose record editing recovers after a process exits while holding the file
   const { stdout } = await exec(process.execPath, [cli, 'decisions', 'permanent', 'Recovered', '--group', 'Rules'], { cwd: dir })
   assert.match(stdout, /Recovered/)
   assert.doesNotMatch(stdout, /Broken/)
+})
+
+test('a bare command explains the next action without touching a project', async () => {
+  const run = (...args) => exec(process.execPath, [cli, ...args], { cwd: tmpdir() })
+  const map = (await run()).stdout
+  for (const item of ['CASES AND EPICS', 'IDEAS', 'PROJECT KNOWLEDGE', 'SESSION RECORDS', 'sft idea edit', 'sft case list', '--json'])
+    assert.ok(map.includes(item))
+  for (const group of ['case', 'idea']) {
+    assert.equal((await run(group)).stdout, (await run('help', group)).stdout)
+    assert.match((await run(group)).stdout, /--help/)
+    await assert.rejects(run(group, 'edit'), /Example: sft .* edit/)
+  }
+  assert.match((await run('idea', 'edit', '--help')).stdout, /--point MD/)
+  assert.match((await run('case', 'list', '--help')).stdout, /any\|todo\|none/)
+})
+
+test('CLI searches the same idea groups and applies revision-checked changes as a page', async t => {
+  const base = join(tmpdir(), 'shift')
+  await mkdir(base, { recursive: true })
+  const cwd = await mkdtemp(join(base, 'cli-ideas-'))
+  t.after(() => rm(cwd, { recursive: true, force: true }))
+  await mkdir(join(cwd, '.shift'))
+  await writeFile(join(cwd, '.shift/board.md'), '# Stage')
+  const run = async (...args) =>
+    JSON.parse(
+      (await exec(process.execPath, [cli, ...args, '--json'], { cwd, env: { ...process.env, HOME: cwd, USERPROFILE: cwd } })).stdout,
+    )
+  const first = await run('idea', 'create', 'One', '--point', 'ABC', '--point', 'Second')
+  const next = await run('idea', 'create', 'Two')
+  assert.deepEqual(await run('idea', 'list', '--search', 'abc'), [first])
+  assert.deepEqual(await run('idea', 'list'), [first, next])
+  const updated = await run('idea', 'edit', '1', '--revision', '1', '--point', 'Only')
+  assert.deepEqual(updated, { ...first, revision: 2, points: ['Only'] })
+  const edit = { action: 'update', input: { ...updated, text: 'Renamed' } }
+  await assert.rejects(run('idea', 'delete', '2', '--revision', '1', '--project', ''), /nonempty path/)
+  const drop = { action: 'delete', input: { id: 2, revision: 1 } }
+  const invalid = { action: 'update', input: { id: 1, revision: 2, title: 'Unexpected', point: ['Invalid'] } }
+  await writeFile(join(cwd, 'bad.json'), JSON.stringify([drop, invalid]))
+  await assert.rejects(run('idea', 'save', '--from', 'bad.json'), /Invalid idea changes/)
+  assert.deepEqual(await run('idea', 'list'), [updated, next])
+  drop.input.revision = 3
+  const save = async () => {
+    await writeFile(join(cwd, 'edits.json'), JSON.stringify([edit, drop]))
+    return run('idea', 'save', '--from', 'edits.json')
+  }
+  await assert.rejects(save(), /Revision conflict/)
+  assert.deepEqual(await run('idea', 'show', '1'), updated)
+  drop.input.revision = 1
+  assert.deepEqual(await save(), [{ ...updated, revision: 3, text: 'Renamed' }])
+  await assert.rejects(run('idea', 'delete', '1', '--revision', '2'), /Revision conflict/)
+  assert.deepEqual((await run('idea', 'edit', '1', '--revision', '3', '--clear-points')).points, [])
+  await run('idea', 'delete', '1', '--revision', '4')
+  assert.deepEqual(await run('idea', 'list'), [])
+  await run('case', 'create', 'Z', '--criteria', '- [ ] test')
+  await run('case', 'create', 'A', '--status', 'Done', '--criteria', '- [x] finished')
+  await run('case', 'create', 'B')
+  const list = async (...args) => (await run('case', 'list', ...args)).map(item => item.title)
+  assert.deepEqual(await list('--criteria', 'todo'), ['Z'])
+  assert.deepEqual(await list('--criteria', 'any', '--order', 'title'), ['A', 'Z'])
+  assert.deepEqual(await list('--open', '--criteria', 'none'), ['B'])
+  assert.deepEqual(await list('--status', 'Done'), ['A'])
+  await assert.rejects(list('--criteria', 'wrong'), /Choose --criteria/)
+  const quoted = await run('case', 'comment', 'CASE-1', 'Line one\nLine two')
+  const reply = await run('case', 'comment', 'CASE-1', 'OK', '--reply', '1', '--revision', String(quoted.revision))
+  assert.equal(reply.comments[1].text, '> Line one\n> Line two\n\nOK')
+  await assert.rejects(run('case', 'comment', 'CASE-1', 'Stale', '--reply', '1', '--revision', String(quoted.revision)), /conflict/)
+  await assert.rejects(run('case', 'create', 'Epic', '--kind', 'epic', '--link', 'CASE-1:1'), /conflict/)
+  const epic = await run('case', 'create', 'Epic', '--kind', 'epic', '--link', `CASE-1:${reply.revision}`)
+  assert.equal((await run('case', 'show', 'CASE-1')).parent, epic.id)
+  await assert.rejects(run('case', 'prefix', 'ABC', '--previous', 'OLD'), /conflict/)
 })

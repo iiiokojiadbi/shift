@@ -1,0 +1,75 @@
+---
+description: Start a project, restore a letter, delegate to workers and choose where to track work.
+---
+
+# Working with Shift
+
+<!-- toc -->
+- Start in a project
+  - Optional Herdr integration
+- What carries forward
+- Optional task tracker
+  - Using the Shift board
+<!-- /toc -->
+
+## Start in a project
+<!-- shift:summary Find the command for a manual shift, a restore or a context size estimate. -->
+
+Open a session in the project and give the agent work. Shift stays out of a project until you ask for it: it writes nothing there, adds nothing to the agent's prompt and sends no reminders. Say "start Shift" and the agent starts it — commented settings in `.shift/settings.toml` and an empty board — then sees the documentation map and record instructions. The agent maintains its board and chooses when to shift. A final reminder tells it when the current stretch should end.
+
+| Action | Codex | Other hosts |
+|---|---|---|
+| Ask for a shift now | `$shift:shift` | `/shift` |
+| Pick up a saved shift in a fresh session | `$shift:unshift` | `/unshift` |
+| Find the built-in task command | `$shift:tasks` | `/shift-tasks` |
+| Show Shift's estimated context size | `$shift:sizes` | Ask the agent to call `shift_sizes` |
+
+In the Codex message box, type `$shift` and select an action. The aliases `//shift`, `//unshift`, `//shift-tasks` and `//shift_sizes` also work. You can append a request to a shift or restore action. A letter from a shift that is waiting for you comes with your next message.
+
+### Optional Herdr integration
+
+Herdr is optional. A chat started outside Herdr or in a top-level Herdr terminal is a main session and can make shifts. A chat launched in a child terminal is a worker from startup. Send the task as usual. Shift also recognizes the host’s built-in subagents. [Herdr Core](https://github.com/herdrdev/herdr-core)
+
+Install Shift in each host you use and make `hc` available on PATH. From the main Herdr terminal, launch a worker with its usual role template. If you write your own template or launch the program directly, use the following commands.
+
+| Host | Worker command inside a template |
+|---|---|
+| Codex | `codex --no-daemon` |
+| opencode | `opencode --standalone` |
+| Claude Code | `claude` |
+| pi | `pi` |
+
+For example, run `hc run --bg --name reviewer codex --no-daemon` from your main Herdr terminal to start a Codex worker. Keep the usual shared server for your main chat. The Codex and opencode flags give a new worker its own host process so Shift can identify its terminal. If you omit the flag and connect a fresh chat to a shared server, Shift has no client terminal to check and the chat defaults to main.
+
+To check the relationship, run `hc get <terminal-id> --json` and inspect `parent`. A terminal ID in that field identifies the parent. A top-level terminal has `parent: null`. If the terminal lookup fails, Shift withholds its tools for that launch. Check that the host can run `hc get` for the terminal, then reopen the chat.
+
+In a project with Shift enabled, a Herdr worker receives short instructions, the saved documentation map (`SHIFT.md`), applicable [owner decisions](records.md#ownermd-glossarymd-shiftmd) and project terms (`GLOSSARY.md`) with its first task and again after compaction. It can open a mapped document with `shift_read`, inspect its headings with `doc_outline`, or find references with `docs_mentioning` where configured. The main chat owns the board, letters and shifts. Workers keep their role through compaction and resume.
+
+Codex gives a built-in subagent the same worker context when it starts. After its own compaction, Codex skips this delivery. The subagent can reopen the map with `shift_read(path=".shift/SHIFT.md")`. A host that forks the parent's history can copy previously delivered text into a child. A shared tool picker can list main-only tools. Shift checks access when each tool runs.
+
+## What carries forward
+<!-- shift:summary Check what a new stretch receives and how many descriptions it can see. -->
+
+- The **board** gives the stage goals and current shared focus. The current **letter** gives the agent's next step, what remains to verify and what to hold.
+- The **documentation map** points to project docs and local lessons. Every new main chat receives the owner decisions it needs from **OWNER.md**, along with the **glossary**. In [Decisions](workspace.md#edit-documentation-and-owner-decisions), choose `main`, `all` or `worker` for each group of permanent decisions. New groups and groups without a recipient default to `all`.
+- By default, the agent receives the current letter and nine earlier descriptions. It can read the full records of any retained shift by ID. Change `[history] full` and `brief` for a different window.
+
+Current internal records are Markdown in `.shift/history.db`, alongside the saved shifts. Shift keeps this directory private by default. The agent can replace an exact passage or check out a temporary Markdown draft and apply it against its revision. Project documentation stays in its own files. [Records and settings](records.md)
+
+## Optional task tracker
+<!-- shift:summary Choose where to keep case decisions and open the local workspace. -->
+
+The next step belongs in the letter. Task tracking and separate statuses are optional. Use whichever tracker the project has chosen, and keep decisions about a case on its card. With no chosen tracker, keep temporary owner decisions in a `## Case — <name>` section of `OWNER.md` with an observable `Until` condition. At case closure, move any still-applicable general rule to a general section. Preserve useful knowledge under the project's documentation rules, remove expired entries and delete the case section once empty. [Owner decisions and case cleanup](records.md#ownermd-glossarymd-shiftmd)
+
+### Using the Shift board
+
+Install the [optional CLI](install.md#workspace-cli). Run `sft web` inside a started project to open it or elsewhere for the catalog. The server is local, accepts requests without a login and stops after ten minutes of inactivity. See [workspace settings](workspace.md#configure-the-workspace) for defaults and project overrides.
+
+Run `sft` for the command map. Use `sft idea` to capture thoughts before opening a case. For a case, the main agent follows the same steps you see on the board.
+
+1. Check the writing language with `sft settings --json` and find existing work with `sft case list`.
+2. Use `sft case create "Title"` for new work. Read the current card with `sft case show ID --json`.
+3. Use the returned revision to update fields. Keep decisions and verified results on the card. Run `sft case edit --help` for flags and examples.
+4. Carry the case ID in the letter so the agent can reopen it after a shift.
+
+See [the workspace guide](workspace.md#work-on-a-case) for epics, sources, checklists and comments. The agent uses `shift_read` for the documentation map and mapped sections, and `shift_record` for internal records such as OWNER. The browser can edit [working documents and decisions](workspace.md#edit-documentation-and-owner-decisions). The map, session context and saved shifts are read-only in the browser.

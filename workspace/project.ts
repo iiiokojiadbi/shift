@@ -9,6 +9,7 @@ import { nodeStore } from '../adapters/npm/store'
 
 import { workspaceSettings } from './settings'
 
+export { parseIdeaChanges } from './idea-input'
 export { statusValues } from './options'
 export { editRecord } from './record-edit'
 export { workspaceSettings }

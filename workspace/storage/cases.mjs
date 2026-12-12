@@ -80,7 +80,8 @@ function changeSources(row, sources) {
 
 function changeComment(row, action, input) {
   if (row.kind === 'epic') throw Error('Comments are only available on cases')
-  const { index, text } = input
+  const { index } = input
+  let { text } = input
   if (action !== 'comment' && (!Number.isInteger(index) || !row.comments[index])) throw Error('Comment not found')
   if (action === 'deleteComment') {
     row.comments.splice(index, 1)
@@ -88,6 +89,14 @@ function changeComment(row, action, input) {
   }
   if (typeof text !== 'string' || !text.trim()) throw Error('A comment needs text')
   const now = new Date().toISOString()
+  if (action === 'comment' && input.replyTo !== undefined) {
+    const item = row.comments[input.replyTo]
+    if (!Number.isInteger(input.replyTo) || !item) throw Error('Comment not found')
+    text = `${item.text
+      .split(/\r?\n/)
+      .map(line => `> ${line}`)
+      .join('\n')}\n\n${text}`
+  }
   if (action === 'comment') row.comments.push({ text, at: now })
   else Object.assign(row.comments[index], { text, editedAt: now })
 }
@@ -179,7 +188,8 @@ export async function cases(root, action, input = {}) {
       if (!row) throw Error('Case not found')
       previous = { kind: row.kind, parent: row.parent }
       normalize(row)
-      if (action !== 'comment' && row.revision !== input.revision) throw Error('Revision conflict: reload the case before editing')
+      if ((action !== 'comment' || input.replyTo !== undefined) && row.revision !== input.revision)
+        throw Error('Revision conflict: reload the case before editing')
     }
     if (action !== 'update' && action !== 'create') {
       changeComment(row, action, input)
@@ -197,7 +207,7 @@ export async function cases(root, action, input = {}) {
           throw Error(`Unknown or invalid case field: ${key}`)
         row[key] = value
       }
-      if (row.kind === 'epic' && input.criteria) throw Error('Acceptance criteria are only available on cases')
+      if (row.kind === 'epic' && input.criteria !== undefined) throw Error('Acceptance criteria are only available on cases')
       checkHierarchy(db, row, previous)
       if (!row.title.trim() || !statuses.includes(row.status)) throw Error('A case needs a title and a valid status')
     }

@@ -14,7 +14,11 @@ export const archiveFiles = [
 ]
 export const workspaceFiles = [
   'cli.mjs',
+  'cli/cases.mjs',
   'cli/commands.mjs',
+  'cli/help.mjs',
+  'cli/ideas.mjs',
+  'visibility.mjs',
   'cli/output.mjs',
   'criteria.mjs',
   'storage/cases.mjs',

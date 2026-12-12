@@ -81,6 +81,15 @@ export async function packRelease(output: string, gitHead: string) {
     for (const name of manifest.files) {
       await copy(join(name === 'README.md' || name === 'LICENSE' ? ROOT : npm, name), name)
     }
+    // npm has no sibling documentation tree. Link to the files for this exact build.
+    const readme = join(main, 'README.md')
+    await writeFile(
+      readme,
+      (await readFile(readme, 'utf8')).replace(
+        /\]\((?=[A-Za-z0-9_.-]+(?:\/|\)|#))/g,
+        `](https://github.com/iiiokojiadbi/shift/blob/${gitHead}/`,
+      ),
+    )
     for (const name of ['hooks', 'types']) await copy(join(claude, name), name)
     for (const name of ['hooks', 'skills']) await copy(join(codex, name), `codex/${name}`)
     for (const name of ['runtime.js', 'mcp-servers.json']) await copy(join(codex, name), name)
