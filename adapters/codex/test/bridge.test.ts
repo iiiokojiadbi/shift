@@ -26,7 +26,8 @@ test('the source launcher binds a worker before sending a turn and carries its r
   await mkdir(join(root, '.shift'))
   await writeFile(join(root, '.shift/board.md'), '## Goal\nWork.')
   await writeFile(join(root, '.shift/SHIFT.md'), '# Worker map')
-  await writeFile(join(root, '.shift/OWNER.md'), '# Main decisions')
+  await writeFile(join(root, '.shift/OWNER.md'), '# Shared decisions')
+  await writeFile(join(root, '.shift/GLOSSARY.md'), '# Shared term')
   const before = { CODEX_HOME: process.env.CODEX_HOME, HC_TERMINAL_ID: process.env.HC_TERMINAL_ID, HC_PARENT: process.env.HC_PARENT }
   Object.assign(process.env, { CODEX_HOME: home, HC_TERMINAL_ID: 't3', HC_PARENT: 't1' })
   const requests: Packet[] = []
@@ -57,7 +58,9 @@ test('the source launcher binds a worker before sending a turn and carries its r
     const injected = () => requests.filter(request => request.method === 'thread/inject_items')
     expect(injected()).toHaveLength(1)
     expect(JSON.stringify(injected()[0]?.params)).toContain('# Worker map')
-    expect(JSON.stringify(injected()[0]?.params)).not.toContain('# Main decisions')
+    expect(JSON.stringify(injected()[0]?.params)).toContain('# Shared decisions')
+    expect(JSON.stringify(injected()[0]?.params)).toContain('# Shared term')
+    expect(JSON.stringify(injected()[0]?.params)).not.toContain('## Goal')
     await bridge.client({ id: 4, method: 'turn/start', params })
     expect(injected()).toHaveLength(1)
 

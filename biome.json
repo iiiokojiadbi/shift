@@ -15,6 +15,7 @@
       "!adapters/codex/plugin/runtime.js",
       "!workspace/project.mjs",
       "!workspace/app.js",
+      "!workspace/style.css",
       "!adapters/*/archive",
       "!adapters/*/workspace",
       "!adapters/codex/plugin/archive",

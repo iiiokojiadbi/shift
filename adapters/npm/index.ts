@@ -54,7 +54,7 @@ import {
   observeContext,
   RESUME_COMMAND,
   RESUME_DESCRIPTION,
-  readWorkerMap,
+  readWorkerContext,
   renderSessionFiles,
   resumeShift,
   SETTINGS,
@@ -95,19 +95,19 @@ export default function shift(pi: ExtensionAPI): void {
   const binding = (cwd: string) => `${process.pid}:${resolve(cwd)}`
   const child = inherited !== undefined && inherited !== '' && !inherited.startsWith(`${process.pid}:`)
   let role: ShiftRole = child ? 'worker' : 'unverified'
-  let workerContext: { project: Project; map: string | null } | undefined
+  let workerContext: { project: Project; block: Awaited<ReturnType<typeof readWorkerContext>> } | undefined
   pi.on('context_with_system', async (event, ctx) => {
     if (role !== 'worker') return
     const first = event.messages[0]
     if (first?.role !== 'system') return
     if (!workerContext) {
       const project = await branchProject(ctx)
-      workerContext = { project, map: await readWorkerMap(project) }
+      workerContext = { project, block: await readWorkerContext(project) }
     }
-    const { project, map } = workerContext
-    if (map !== null) {
-      await observeContext(project, 'pi', ctx.sessionManager.getSessionId(), 'prompt', { role: 'worker', map })
-      return { messages: [{ ...first, sections: { ...first.sections, shift_map: map } }, ...event.messages.slice(1)] }
+    const { project, block } = workerContext
+    if (block !== null) {
+      await observeContext(project, 'pi', ctx.sessionManager.getSessionId(), 'prompt', block.observation)
+      return { messages: [{ ...first, sections: { ...first.sections, shift_map: block.text } }, ...event.messages.slice(1)] }
     }
   })
   if (child) {
@@ -387,7 +387,7 @@ export default function shift(pi: ExtensionAPI): void {
   pi.on('before_agent_start', async (event, ctx) => {
     if (role !== 'main') {
       const project = await branchProject(ctx)
-      workerContext = role === 'worker' ? { project, map: await readWorkerMap(project) } : undefined
+      workerContext = role === 'worker' ? { project, block: await readWorkerContext(project) } : undefined
       show(project)
       return
     }

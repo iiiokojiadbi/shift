@@ -25,7 +25,7 @@ import {
   RESUME_COMMAND,
   RESUME_DESCRIPTION,
   RESUME_GO,
-  readWorkerMap,
+  readWorkerContext,
   resumeShift,
   runEnded,
   SHIFT_COMMAND,
@@ -186,10 +186,11 @@ export const register: Register = on => {
       if (role !== 'worker') return composed
       const project = await projectOf($)
       if (!child) await registerTools($, project, role)
-      const map = await readWorkerMap(project)
-      if (map === null) return composed
-      await observeContext(project, 'claude-code', project.actor, 'prompt', { role: 'worker', map })
-      return { ...composed, sections: [...composed.sections, { id: `${PLUGIN}:map`, text: map, scope: 'session' }] }
+      const block = await readWorkerContext(project)
+      if (block === null) return composed
+      const session = child ? ('agentId' in e && typeof e.agentId === 'string' ? e.agentId : undefined) : project.actor
+      await observeContext(project, 'claude-code', session, 'prompt', block.observation)
+      return { ...composed, sections: [...composed.sections, { id: `${PLUGIN}:map`, text: block.text, scope: 'session' }] }
     }
     // A resume, a /clear or a branch resets the state without a session start, and a new root is another project:
     // the switch, the tools, the doctrine and the files are read again for what runs now. So is a project that started

@@ -7,6 +7,7 @@ export function output(result, json) {
       [
         item.id,
         item.status,
+        item.kind === 'epic' ? 'epic' : item.parent,
         item.title ?? item.name ?? item.about,
         item.root,
         item.host,

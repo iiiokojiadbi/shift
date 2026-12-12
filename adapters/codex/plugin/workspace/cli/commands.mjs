@@ -1,7 +1,7 @@
 import { rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { parseArgs } from 'node:util'
-import { projectView, workspaceProject } from '../project.mjs'
+import { addDecision, decisionPage, editRecord, projectView, workspaceProject, workspaceSettings } from '../project.mjs'
 import { openWorkspace, serve } from '../server/lifecycle.mjs'
 import { cases, statuses } from '../storage/cases.mjs'
 import { projects } from '../storage/catalog.mjs'
@@ -9,7 +9,23 @@ import { output } from './output.mjs'
 
 const commands = {
   web: ['[enable|disable] [--no-open]', 'Open this project or the global overview', 0, 1, 'web enable'],
+  settings: ['', 'Read effective workspace settings for this project or the global defaults', 0, 0, 'settings --json'],
   projects: ['', 'List registered Shift projects', 0, 0, 'projects --json'],
+  'case prefix': ['[PREFIX]', 'Read or set the project prefix for new cards', 0, 1, 'case prefix SHIFT'],
+  'case edit-comment': [
+    'ID NUMBER TEXT --revision N',
+    'Replace a comment by its one-based number',
+    3,
+    3,
+    'case edit-comment CASE-1 1 "Updated" --revision 2',
+  ],
+  'case delete-comment': [
+    'ID NUMBER --revision N',
+    'Remove a comment by its one-based number',
+    2,
+    2,
+    'case delete-comment CASE-1 1 --revision 3',
+  ],
   'case list': ['[--archive]', 'List active or archived cases', 0, 0, 'case list --archive'],
   'case show': ['ID', 'Read a case, its decisions and comments', 1, 1, 'case show CASE-1 --json'],
   'case create': [
@@ -29,17 +45,24 @@ const commands = {
   'case comment': ['ID TEXT', 'Append a comment', 2, 2, 'case comment CASE-1 "Verified the saved letter"'],
   'case archive': ['ID --revision N', 'Move a case to the archive', 1, 1, 'case archive CASE-1 --revision 3'],
   'case restore': ['ID --revision N', 'Restore an archived case', 1, 1, 'case restore CASE-1 --revision 4'],
-  decisions: ['', 'Read the current owner decisions', 0, 0, 'decisions'],
+  decisions: [
+    '[permanent [[RULE] --group NAME [--recipient main|all|worker]] | temporary [RULE --group NAME --until EVENT]]',
+    'Read decisions, add a rule or set a permanent group recipient',
+    0,
+    2,
+    'decisions temporary "Keep the old path" --group Storage --until "Migration is verified"',
+  ],
   map: ['', 'Read the documentation map', 0, 0, 'map'],
   document: ['PATH [HEADING]', 'Read a mapped document or section', 1, 2, 'document docs/guide.md "Getting started"'],
   contexts: ['[ID]', 'Inspect prepared blocks and successful Shift document reads', 0, 1, 'contexts --json'],
   history: ['[SHIFT-ID]', 'Read saved shifts or one snapshot', 0, 1, 'history s-0000000000000001'],
 }
-const fields = ['title', 'description', 'source', 'criteria', 'decision', 'summary', 'status', 'shiftId']
+const fields = ['title', 'description', 'source', 'criteria', 'decision', 'summary', 'status', 'kind', 'parent']
 function optionsFor(key) {
-  if (key === 'case create') return fields.filter(field => field !== 'title')
-  if (key === 'case edit') return ['revision', ...fields]
-  if (key === 'case archive' || key === 'case restore') return ['revision']
+  if (key === 'decisions') return ['group', 'until', 'recipient']
+  if (key === 'case create') return [...fields.filter(field => field !== 'title'), 'link']
+  if (key === 'case edit') return ['revision', ...fields, 'link', 'unlink']
+  if (['case archive', 'case restore', 'case edit-comment', 'case delete-comment'].includes(key)) return ['revision']
   if (key === 'case list') return ['archive']
   if (key === 'web') return ['no-open']
   return []
@@ -60,11 +83,31 @@ function help(key = '') {
     `Usage: sft ${key} ${args}`.trimEnd(),
     `Options: ${[...options, '--project PATH', '--json'].join(', ')}`,
     ...(options.includes('--status') ? [`Statuses: ${statuses.join(', ')}`] : []),
+    ...(options.includes('--kind')
+      ? [
+          'Kinds: case, epic. Use --parent ID to link a case to an epic or --parent "" to detach it.',
+          'Use --link ID on an epic to add a case. Repeat --source for multiple sources. Use --source "" to clear them.',
+          'Use one checkbox per line in --criteria and Markdown bullets in --decision. Comments and criteria are for cases only.',
+        ]
+      : []),
     `Example: sft ${example}`,
   ].join('\n')
 }
+// A leading Markdown bullet is not a short option. Keep "--" and all other CLI parsing intact.
+function markdownArgs(args) {
+  const result = []
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i]
+    if (arg === '--') return result.concat(args.slice(i))
+    if (fields.includes(arg.slice(2)) && arg.startsWith('--') && /^-\s/.test(args[i + 1])) result.push(`${arg}=${args[++i]}`)
+    else result.push(arg)
+  }
+  return result
+}
+
 export async function execute() {
   const { values, positionals } = parseArgs({
+    args: markdownArgs(process.argv.slice(2)),
     allowPositionals: true,
     options: {
       help: { type: 'boolean', short: 'h' },
@@ -73,7 +116,12 @@ export async function execute() {
       revision: { type: 'string' },
       'no-open': { type: 'boolean' },
       archive: { type: 'boolean' },
-      ...Object.fromEntries(fields.map(name => [name, { type: 'string' }])),
+      ...Object.fromEntries(
+        [...fields, 'link', 'unlink', 'group', 'until', 'recipient'].map(name => [
+          name,
+          { type: 'string', multiple: ['source', 'link', 'unlink'].includes(name) },
+        ]),
+      ),
     },
   })
   const [group, ...rest] = positionals
@@ -90,7 +138,9 @@ export async function execute() {
   if (key === 'projects' && !values.project) return output(await projects(), values.json)
   const project = await workspaceProject(values.project || process.cwd())
   const root = project?.root
-  if (!root && (values.project || !['web', 'projects'].includes(key))) throw Error('Select a started Shift project with --project PATH.')
+  if (!root && (values.project || !['web', 'projects', 'settings'].includes(key)))
+    throw Error('Select a started Shift project with --project PATH.')
+  if (key === 'settings') return output(workspaceSettings(root), values.json)
   let result
   if (key === 'projects') result = await projects()
   else if (key === 'web' && rest.length) {
@@ -103,18 +153,52 @@ export async function execute() {
   } else if (key === 'web') {
     result = await openWorkspace(root ? await projects(root) : null, !values['no-open'])
     if (!values.json) return result.url
+  } else if (key === 'decisions') {
+    const [page, text] = rest
+    if (page !== undefined && !['permanent', 'temporary'].includes(page)) throw Error('Choose permanent or temporary.')
+    if (text === undefined && !(page === 'permanent' && values.recipient !== undefined)) {
+      if (values.group !== undefined || values.until !== undefined || values.recipient !== undefined)
+        throw Error('Supply a rule with --group or --until.')
+      const source = await projectView(project, key)
+      result = page ? decisionPage(source, page, true) : source
+      if (result === null) throw Error('Read the legacy record with sft decisions.')
+    } else {
+      const current = await editRecord(project, key)
+      const updated = addDecision(current.text, page, values.group, text, values.until, values.recipient)
+      const saved = await editRecord(project, key, undefined, { revision: current.revision, text: updated })
+      result = decisionPage(saved.text, page, true)
+    }
   } else if (group === 'case') {
     const action = key.slice(5),
       [id, text] = rest
     const input = Object.fromEntries(fields.filter(f => values[f] !== undefined).map(f => [f, values[f]]))
+    if (values.source) {
+      delete input.source
+      input.sources = values.source.length === 1 && values.source[0] === '' ? [] : values.source
+    }
+    if (values.link || values.unlink)
+      input.relations = [
+        ...(values.link ?? []).map(id => ({ id, linked: true })),
+        ...(values.unlink ?? []).map(id => ({ id, linked: false })),
+      ]
     if (action === 'edit' && !Object.keys(input).length) throw Error('Supply a field to change. See sft case edit --help.')
     if (input.status && !statuses.includes(input.status)) throw Error(`Choose a status from: ${statuses.join(', ')}`)
-    if (['edit', 'archive', 'restore'].includes(action)) {
+    if (action === 'prefix') result = await cases(root, 'prefix', { prefix: id })
+    else if (['edit', 'archive', 'restore', 'edit-comment', 'delete-comment'].includes(action)) {
       if (!values.revision || !/^[1-9]\d*$/.test(values.revision))
         throw Error(`Read the current revision with sft case show ${id} --json, then supply --revision N.`)
       Object.assign(input, { id, revision: Number(values.revision) })
-      if (action !== 'edit') input.archived = action === 'archive'
-      result = await cases(root, 'update', input)
+      if (action.endsWith('-comment')) {
+        if (!/^[1-9]\d*$/.test(text)) throw Error('Comment numbers start at 1')
+        result = await cases(root, action === 'edit-comment' ? 'editComment' : 'deleteComment', {
+          ...input,
+          index: Number(text) - 1,
+          text: rest[2],
+        })
+      } else {
+        if (action !== 'edit') input.archived = action === 'archive'
+        result = await cases(root, 'update', input)
+      }
     } else if (action === 'comment') result = await cases(root, action, { id, text })
     else if (action === 'create') result = await cases(root, action, { ...input, title: id || input.title })
     else result = await cases(root, action, { id, archived: values.archive })

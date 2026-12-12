@@ -48,7 +48,7 @@ import {
   observeContext,
   RESUME_COMMAND,
   RESUME_DESCRIPTION,
-  readWorkerMap,
+  readWorkerContext,
   refreshDocs,
   renderSessionFiles,
   restoredLoop,
@@ -511,10 +511,10 @@ const plugin: Definition = {
         for (const name of OURS) if (!mayUseShiftTool(name, role)) delete event.tools?.[name]
         if (role === 'worker') {
           const project = await projectAt(root, event.sessionID)
-          const map = await readWorkerMap(project)
-          if (map !== null) {
-            event.system.push({ type: 'text', text: map })
-            await observeContext(project, 'opencode', event.sessionID, 'prompt', { role: 'worker', map })
+          const block = await readWorkerContext(project)
+          if (block !== null) {
+            event.system.push({ type: 'text', text: block.text })
+            await observeContext(project, 'opencode', event.sessionID, 'prompt', block.observation)
           }
         }
         return

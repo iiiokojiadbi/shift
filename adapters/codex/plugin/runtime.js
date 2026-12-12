@@ -393,6 +393,18 @@ function placement(knowledge, owner) {
     return `split by the boundary in ${owner}: the owner set knowledge = "split"`;
   return `here until the owner sets knowledge in ${SETTINGS}; ask them once`;
 }
+function renderWorkerContext(records) {
+  const doctrine = `<${MOD} note="worker instructions">
+Follow the owner's decisions and use the project glossary. Check the documentation map and open relevant sections with shift_read when available. Report results, conflicts and any needed record changes to the main session. Only the main session manages Shift records and makes shifts.
+</${MOD}>`;
+  const files = records.length ? records.map((each) => fileBlock(each.path, each.text)).join(`
+
+`) : null;
+  const observation = { role: "worker", doctrine, files };
+  return { observation, text: files === null ? doctrine : `${doctrine}
+
+${files}` };
+}
 function renderSessionFiles(files) {
   if (files.length === 0)
     return null;
@@ -1223,6 +1235,46 @@ function checkBoard(board) {
     return boardMissing;
   return overLimit("The board", board, BOARD_MAX_LINES, "it has become a diary. Keep the stage goals and shared focus. Put the next step in the letter.") ?? dated("the board", board, "The board has no dates \u2014 each shift's time is recorded by itself.");
 }
+function decisionScope(line) {
+  const match = /^(\[tasks [\w.-]+(?:, [\w.-]+)*\] \u00B7 )?(?:Permanent(?: (main|worker|all))?|Until (\S.*))$/.exec(line);
+  if (!match)
+    return null;
+  return { tasks: match[1] ?? "", recipient: match[2] ?? "all", until: match[3] ?? "" };
+}
+function ownerForSession(text, role) {
+  const lines = text.split(`
+`);
+  const selected = [];
+  let heading;
+  let omitted = false;
+  for (let i = 0;i < lines.length; i++) {
+    const raw = lines[i] ?? "";
+    const line = raw.trim();
+    if (line.startsWith("## ")) {
+      heading = raw;
+      continue;
+    }
+    if (!line)
+      continue;
+    const scope = line.startsWith("- ") && decisionScope(lines[i + 1]?.trim() ?? "");
+    if (scope && scope.recipient !== "all" && scope.recipient !== role) {
+      omitted = true;
+      i++;
+      continue;
+    }
+    if (heading) {
+      if (selected.length)
+        selected.push("");
+      selected.push(heading, "");
+      heading = undefined;
+    }
+    selected.push(raw);
+  }
+  if (!omitted)
+    return text;
+  return selected.some((line) => line.trim().startsWith("- ")) ? selected.join(`
+`) : "none";
+}
 function checkOwner(owner, { allowLegacy = false } = {}) {
   if (owner === null)
     return `No ${OWNER}: create it with the owner's decisions every new main chat needs to know, or "none".`;
@@ -1246,8 +1298,8 @@ function checkOwner(owner, { allowLegacy = false } = {}) {
     if (!/^- \S/.test(line))
       return `${OWNER} line ${index + 1}: write a decision as "- <rule>" or "none" for an empty record.`;
     const scope = lines[++index] ?? "";
-    if (!/^(?:\[tasks [\w.-]+(?:, [\w.-]+)*\] \u00B7 )?(?:Permanent|Until \S.*)$/.test(scope))
-      return `${OWNER} line ${index + 1}: follow the decision with "Permanent" or "Until <observable outcome>". Use "Until" for temporary case decisions. Optionally prefix it with "[tasks ID, ID] \xB7 ".`;
+    if (!decisionScope(scope))
+      return `${OWNER} line ${index + 1}: follow the decision with "Permanent", "Permanent main", "Permanent worker" or "Until <observable outcome>". Use "Until" for temporary case decisions. Optionally prefix it with "[tasks ID, ID] \xB7 ".`;
     rules++;
   }
   return rules ? null : `${OWNER}: write a decision or "none".`;
@@ -1574,7 +1626,7 @@ function readingPath(input, dirs, maxDepth = DOCS_MAX_DEPTH) {
     return `${DIR}/${input}`;
   return input.replace(/^\.\//, "");
 }
-async function readMapped(project, input, section) {
+async function readMapped(project, input, section, role) {
   const path = readingPath(input, project.settings.docs.dirs, project.settings.docs.maxDepth);
   const map = path === project.settings.files.shift;
   const knowledge = dirname(path) === KNOWLEDGE;
@@ -1582,9 +1634,10 @@ async function readMapped(project, input, section) {
   if (!isInside(path) || /[\\:]/.test(path) || path.includes("\x00") || !path.endsWith(".md") || !map && !knowledge && !doc) {
     throw new Error(`Use ${project.settings.files.shift}, a local knowledge file, or a document path from the project map.`);
   }
-  const text = await project.store.read(`${project.root}/${path}`);
-  if (text === null)
+  const source = await project.store.read(`${project.root}/${path}`);
+  if (source === null)
     throw new Error(`No file at ${path}.`);
+  const text = role && path === project.settings.files.owner ? ownerForSession(source, role) : source;
   if (section === undefined)
     return text;
   const { first, after } = sectionRange(text, section);
@@ -2125,21 +2178,26 @@ async function shiftBase(project, sessionId) {
   return last ? shiftFill(last.about, sessionId) : null;
 }
 async function sessionFiles(project, { refresh = true } = {}) {
-  const { store, root, settings } = project;
-  if (!settings.enabled || await staleLayout(project) !== null)
+  if (!project.settings.enabled || await staleLayout(project) !== null)
     return [];
   if (refresh)
     await refreshDocs(project);
-  const paths = [...new Set([settings.files.shift, settings.files.owner, settings.files.glossary, ...settings.files.always])];
-  const loaded = await Promise.all(paths.map(async (path) => ({ path, text: await store.read(`${root}/${path}`) })));
-  return loaded.filter((file) => file.text !== null);
+  return sharedRecords(project, "main");
 }
-async function readWorkerMap(project) {
+async function readWorkerContext(project) {
   if (!project.started || !project.settings.enabled || await staleLayout(project) !== null)
     return null;
-  const path = project.settings.files.shift;
-  const text = await project.store.read(`${project.root}/${path}`);
-  return text === null ? null : renderSessionFiles([{ path, text }]);
+  return renderWorkerContext(await sharedRecords(project, "worker"));
+}
+async function sharedRecords({ store, root, settings }, role) {
+  const { shift, owner, glossary } = settings.files;
+  const extras = role === "main" ? settings.files.always : [];
+  const paths = [...new Set([shift, owner, glossary, ...extras])];
+  const loaded = await Promise.all(paths.map(async (path) => {
+    const text = await store.read(`${root}/${path}`);
+    return { path, text: path === owner && text !== null ? ownerForSession(text, role) : text };
+  }));
+  return loaded.filter((file) => file.text !== null);
 }
 async function staleLayout({ store, root }) {
   if (await store.exists(`${root}/${DIR}/sessions`) && !await store.exists(`${root}/${BOARD}`)) {
@@ -3663,8 +3721,8 @@ We are checking what happens when a device retries a sync. Keep the original cou
 When revising an older board, read its Decisions and Dead ends. Keep an active constraint in Current focus. Preserve durable design in the appropriate document and reusable lessons according to the project's knowledge rules. Keep owner policy in the owner record. Earlier boards remain available in saved shifts.`;
 var REVIEW_OWNER = "Before shifting and when a decision changes, review only the owner rules affected by the work or decision. Remove a rule whose stated condition has clearly been met. When the owner revises a decision, edit the existing rule in place. Ask the owner about an uncertain rule when the answer would change what you do.";
 var TASK_TRACKING = "Task tracking and separate task statuses are optional. Use the tracker the project has chosen. Use sft case list in projects that choose the Shift board.";
-var OWNER_PLACEMENT = `\`${OWNER}\` is the owner's record of decisions every new main chat needs to know. If the project has chosen a tracker, keep case-specific decisions on the card for that case. Without a chosen tracker, use \`## Case \u2014 <name>\` or its local equivalent, such as \`## \u0414\u0435\u043B\u043E \u2014 <name>\`, only for temporary owner decisions about a case. End each of those decisions with \`Until <observable outcome>\`.`;
-var OWNER_FORMAT = "Write each rule as a bullet followed by Permanent or Until <observable outcome>. The optional prefix [tasks ID] \xB7 or [tasks ID, ID] \xB7 points to related cards.";
+var OWNER_PLACEMENT = `\`${OWNER}\` is the owner's record of project rules. If the project has chosen a tracker, keep case-specific decisions on the card for that case. Without a chosen tracker, use \`## Case \u2014 <name>\` or its local equivalent, such as \`## \u0414\u0435\u043B\u043E \u2014 <name>\`, only for temporary owner decisions about a case. End each of those decisions with \`Until <observable outcome>\`.`;
+var OWNER_FORMAT = "Write each rule as a bullet followed by Permanent or Until <observable outcome>. Permanent defaults to all. Keep one recipient per group of permanent rules. Repeat Permanent main or Permanent worker on each rule in a targeted group. Read the complete owner record before editing it, since the session copy omits rules for the other role. The optional prefix [tasks ID] \xB7 or [tasks ID, ID] \xB7 points to related cards.";
 var CLOSE_CASE = `When a case ends, move any general rule that still applies from the temporary case section to a general section of \`${OWNER}\`. Preserve useful reasoning or knowledge under the project's documentation rules. Remove expired decisions and delete the case section once empty. Do this as part of closing the case without separate approval.`;
 var SECTION_SUMMARIES = `When you create or edit a \`##\` section in an active mapped document or a local knowledge file, put a one-line summary on the next nonblank line after the heading. Use \`<!-- shift:summary Read before changing delivery during a shift. -->\` and say when to open the section. When revising a section, check the summary against the finished text and update it if the meaning changed. When a section matches your situation, open it with \`${READ_TOOL}\` before acting.`;
 var NEXT_CONTENT = "the known result so far, the next concrete action and how to tell when that action is complete";
@@ -4057,7 +4115,7 @@ var ROWS = [
         return { deny: "Name a section heading." };
       try {
         const project = await call.project();
-        const result = await readMapped(project, path, raw.section);
+        const result = await readMapped(project, path, raw.section, call.role === "main" ? "main" : "worker");
         if (call.host) {
           const { dirs, maxDepth } = project.settings.docs;
           await observeContext(project, call.host, call.subagent ? call.childSession : project.actor, "shift-read", {
@@ -5360,16 +5418,13 @@ async function runHook(input, dir, file, port) {
       return { continue: false, stopReason: MAIN_SHIFT_TOOLS };
     if (role === "worker" && (event === "SessionStart" || event === "SubagentStart")) {
       const project = await projectAt(root);
-      const map = await readWorkerMap(project);
-      if (map !== null) {
+      const block = await readWorkerContext(project);
+      if (block !== null) {
         if (event === "SubagentStart" && typeof input.agent_id === "string" && input.agent_id && typeof input.session_id === "string")
           await bindRole(dir, stateFile(input.agent_id, dir).file, root, "worker", input.session_id);
-        const identifier = event === "SubagentStart" ? input.agent_id ?? input.session_id : input.session_id;
-        await observeContext(project, "codex", typeof identifier === "string" ? identifier : undefined, event === "SubagentStart" ? "subagent-start" : "session-start", {
-          role: "worker",
-          map
-        });
-        return { hookSpecificOutput: { hookEventName: event, additionalContext: map } };
+        const identifier = child ? input.agent_id : input.session_id;
+        await observeContext(project, "codex", typeof identifier === "string" ? identifier : undefined, event === "SubagentStart" ? "subagent-start" : "session-start", block.observation);
+        return { hookSpecificOutput: { hookEventName: event, additionalContext: block.text } };
       }
     }
     return {};
@@ -5671,7 +5726,7 @@ class Session {
   prepared = false;
   enabled = false;
   observation = Promise.resolve();
-  workerMapDelivered = false;
+  workerContextDelivered = false;
   shells = new Set;
   startedTools = new Map;
   activeTurn;
@@ -5799,16 +5854,16 @@ class Session {
   workerContext(replaced = false) {
     this.observe(async () => {
       if (replaced)
-        this.workerMapDelivered = false;
-      if (this.workerMapDelivered)
+        this.workerContextDelivered = false;
+      if (this.workerContextDelivered)
         return;
       const project = await projectAt(this.root);
-      const map = await readWorkerMap(project);
-      if (map === null)
+      const block = await readWorkerContext(project);
+      if (block === null)
         return;
-      await observeContext(project, "codex", this.id, "worker-context", { role: "worker", map });
-      await this.inject(map);
-      this.workerMapDelivered = true;
+      await observeContext(project, "codex", this.id, "worker-context", block.observation);
+      await this.inject(block.text);
+      this.workerContextDelivered = true;
     });
     return this.observation;
   }

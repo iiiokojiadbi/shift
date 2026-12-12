@@ -17,7 +17,7 @@ import {
 import { basename, dirname, fromRoot, isInside, normalize, resolvePath } from './paths'
 import { keepRecordsOut } from './privacy'
 import type { Project } from './project'
-import { knowledgeMap } from './records'
+import { knowledgeMap, ownerForSession } from './records'
 import type { DocsSettings, Settings } from './settings'
 import { readKnowledge, type Store } from './store'
 
@@ -282,7 +282,7 @@ export function readingPath(input: string, dirs: readonly string[], maxDepth = D
   return input.replace(/^\.\//, '')
 }
 
-export async function readMapped(project: Project, input: string, section?: string): Promise<string> {
+export async function readMapped(project: Project, input: string, section?: string, role?: 'main' | 'worker'): Promise<string> {
   const path = readingPath(input, project.settings.docs.dirs, project.settings.docs.maxDepth)
   const map = path === project.settings.files.shift
   const knowledge = dirname(path) === KNOWLEDGE
@@ -290,8 +290,9 @@ export async function readMapped(project: Project, input: string, section?: stri
   if (!isInside(path) || /[\\:]/.test(path) || path.includes('\0') || !path.endsWith('.md') || (!map && !knowledge && !doc)) {
     throw new Error(`Use ${project.settings.files.shift}, a local knowledge file, or a document path from the project map.`)
   }
-  const text = await project.store.read(`${project.root}/${path}`)
-  if (text === null) throw new Error(`No file at ${path}.`)
+  const source = await project.store.read(`${project.root}/${path}`)
+  if (source === null) throw new Error(`No file at ${path}.`)
+  const text = role && path === project.settings.files.owner ? ownerForSession(source, role) : source
   if (section === undefined) return text
   const { first, after } = sectionRange(text, section)
   return text.split('\n').slice(first, after).join('\n').trimEnd()

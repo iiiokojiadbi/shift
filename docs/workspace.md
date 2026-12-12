@@ -1,34 +1,107 @@
 ---
-description: Open when using the local case board, registering a workspace or interpreting the documents and delivery evidence in the owner view.
+description: Open when capturing ideas, using the local case board, registering a workspace or interpreting the documents and delivery evidence in the owner view.
 ---
 
 # Local workspace
 
 <!-- toc -->
 - Open a project
+- Configure the workspace
+- Capture an idea
 - Work on a case
+- Edit documentation and owner decisions
 - Read the context
 <!-- /toc -->
 
 ## Open a project
 <!-- shift:summary Select a project, open the global catalog or enable startup with the main agent. -->
 
-Install the shared npm package globally to expose `sft`. Run `sft web` from a project using Shift or pass `--project PATH`. Outside a project the command opens the global catalog. The catalog records the project UUID in `.shift/workspace-id`. After moving a project, run the command in its new location to reconnect the same ID. Select Projects to open another registered project in the same window. The project tabs remember the last section you visited. Switching between projects keeps an unfinished case edit in that window until you reload. Use `--no-open` when a graphical browser is unavailable. Run `sft projects --json` for registered locations.
+Install the shared npm package globally to expose `sft`. Run `sft web` from a project using Shift or pass `--project PATH`. Outside a project the command opens the global catalog. The catalog records the project UUID in `.shift/workspace-id`. After moving a project, run the command in its new location to reconnect the same ID. Use `--no-open` when a graphical browser is unavailable. Run `sft projects --json` for registered locations.
+
+Select Projects at the top of the sidebar to open another registered project in the same window. The catalog uses the full window and keeps open project tabs in the header. Returning to a project restores the sidebar. On desktop, collapsing the sidebar keeps the icons visible. Hover over an icon or focus it with Tab to see its group over the current view. A document folder shows just that folder and its files. Select an item directly from the preview or press Escape to dismiss it. Previewing a folded section leaves it folded. On small screens, open the menu from the header.
+
+The project tabs remember the last section you visited. The sidebar marks the active section. When you switch projects, the current view stays available while the next one loads. Finish or discard card edits before switching projects.
 
 The default catalog address is `http://127.0.0.1:42583/`. The project URL includes its ID in `?project=...`. Bookmark either address and reopen it while the server is running. The terminal prints the same URL it opens in the browser. With `--json`, use the `url` field.
 
 The server runs as a detached process bound to IPv4 loopback. Local clients can read registered projects and edit cases without signing in. The first client starts the server and further clients reuse it. The catalog lives in the user's private state directory. `SHIFT_WORKSPACE_HOME` selects a separate catalog with its own port. Set `SHIFT_WEB_PORT` to override the port. `sft web enable` opts the current project into startup with a main session. The server exits after ten minutes without an API request. A visible browser tab keeps it available. A worker can use the documentation while the workspace is closed.
 
+## Configure the workspace
+<!-- shift:summary Set shared defaults, project preferences and the prefix for new card IDs. -->
+
+Run `sft settings --json` outside a project for the global defaults or inside a started project for its effective settings. Use `--project PATH` to select another project. Shift reads two optional files in order. `~/.shift/workspace.toml` sets your defaults and `<project>/.shift/workspace.toml` overrides only the fields you specify. The web catalog uses the global settings. Reopen the project or reload the page after editing a file.
+
+After an in-place upgrade, a server started with 0.50.0 may serve the new browser client without the settings API. The client displays a warning and uses the built-in defaults. Save open edits, close the workspace tabs, allow eleven minutes for the idle server to exit and run `sft web` again. Invalid settings on a current server still produce an error.
+
+Each file must declare its own `schema_version`. The workspace has a separate format because the plugin upgrades `settings.toml` and removes keys it does not know. Reading workspace preferences never creates, upgrades or rewrites a file. An unsupported version, unknown key or invalid value reports the file and stops loading the affected settings and creating cases. CLI reads of existing cases remain available.
+
+These are the built-in defaults.
+
+```toml
+schema_version = 1
+
+[ui]
+language = "ru"
+theme = "light"
+
+[cases]
+language = "ru"
+default_status = "todo"
+
+[board]
+statuses = ["hold", "todo", "in_progress", "done"]
+```
+
+For an English interface in one project, keep just these lines in the project file.
+
+```toml
+schema_version = 1
+
+[ui]
+language = "en"
+```
+
+- Select RU or EN in the upper-right corner of the header to change the interface language. The switch updates labels in place and keeps your current filters and document view. The browser remembers language and theme separately for each project and for the catalog, including after a reload. These choices override the configured defaults in that browser without editing either file.
+- `cases.language` tells an agent reading `sft settings --json` which language to write in. It does not translate existing content or enforce the language of text entered by a user.
+- Include every status once when reordering columns. The IDs above correspond to the stored and CLI values `Hold`, `To Do`, `In Progress` and `Done`. Existing cards retain their status. An explicit new case status takes precedence over `default_status`.
+
+Open Project settings next to the theme control to set the prefix for future cards. Run `sft case prefix` to see it and `sft case prefix SHIFT` to change it. This project-local value lives with the sequence in the case database. Use 1–12 ASCII letters and digits, starting with a letter. Shift uppercases the prefix. The default is `CASE`. Changing it after `CASE-4` gives the next card `SHIFT-5`. Existing IDs, links and the numeric sort order stay intact.
+
+## Capture an idea
+<!-- shift:summary Capture groups and list items on one page, search the outline and save changes together. -->
+
+Open **Ideas** in its own sidebar section below Archive. The page contains headings and bullet lists. Each existing idea keeps its ID, title and points. Groups appear in creation order. Type in **New group** at the bottom and press Enter to begin the list, or save just the heading. Enter after a plain point inserts the next point. Enter on an empty point takes you to the next group heading. Click **New point** under a group to add to it. Click any text to edit it in place. The visual editor supports Markdown formatting and slash commands. Search matches the group title and its points.
+
+**Save** or Ctrl+Enter (Cmd+Enter on macOS) applies all edits together, including changes hidden by the search. You can restore a removed group or point until you save. If another window changed a group you edited, the whole save is rejected and the draft remains open. Copy the edits before reopening Ideas to see the new revision.
+
+Ideas live in a separate LMDB database under `.shift/ideas/`. They have no status, case ID or effect on the board. They are available through the web workspace.
+
 ## Work on a case
-<!-- shift:summary Check board updates, search, filters and concurrent edits from the browser and CLI. -->
+<!-- shift:summary Edit Markdown blocks, link project records and cases, and resolve concurrent changes from the browser and CLI. -->
 
-Open the board to drag a case between columns, or use its status selector on a small screen. The list and archive offer a status filter. Sort by ID, last update or title. Older cases have no update timestamp until their next edit. Use Ctrl+K or Cmd+K to search active cases, mapped paths, owner headings and registered projects.
+Open the board to drag a case between columns, or use its status selector on a small screen. Each column scrolls its cards independently, keeping the status and count visible. On phones the columns stack vertically. The card moves when the server confirms the change. Filters, other cards and the scroll position stay in place. The board, list and archive share one filter bar. The list and archive also offer a status filter. Sort by ID, last update or title. Older cases have no update timestamp until their next edit.
 
-The board, list and archive request card summaries. Each refresh sends the last view’s ETag. If the LMDB transaction ID is unchanged, the server skips the case scan and replies with an empty HTTP 304 response. Searching also matches the description, source, criteria, decision and summary of active cases. The browser requests these matches only while you search.
+All cases groups each visible epic with its matching cases. The selected order applies at the top level and within each group. When the epic is archived or a filter hides it, its matching cases appear at the top level with the parent ID. The board and archive keep their flat layout.
 
-Open a card to read its current revision and comments. Choose Edit to change its description, criteria, decisions and summary. Enter one criterion per line. A checked item starts with `[x]`, an open one with `[ ]`. Toggle items in the card and save to update the count on the board. Comments save separately. Use the projects icon in the card header to keep a draft while switching projects. Closing the card discards unsaved edits.
+The board, list and archive request card summaries. Each refresh sends the last view’s ETag. If the LMDB transaction ID is unchanged, the server skips the case scan and replies with an empty HTTP 304 response.
 
-The optional database lives under `.shift/cases/`. IDs are local to each project. Hold is the first column. Archiving and restoring preserve the ID and comments. The final summary is a separate field the owner can copy. Open a linked shift from its case. In a retained letter, select a project-local case ID to open the current card, including an archived one. Rotating a shift does not remove the card.
+A case can stand alone or belong to one epic in the same project. Set Kind to Epic to group work. Choose unassigned cases directly on a new or existing epic, or select a saved epic on a case. Saving an epic applies its pending links and removals in the same transaction. A conflicting child edit cancels the entire save. Criteria and comment writing are for ordinary cases. Changing a case into an epic hides existing criteria and comments without deleting them. Open a linked case from its epic or follow the reverse link from a case. Archiving preserves existing links and does not archive the children. Archived epics cannot accept new children. Detach all children, including archived ones, before changing an epic into a case. Existing cards without a kind are ordinary cases.
+
+Click the title or focus it and press Enter to rename it. Enter finishes the title edit and Escape cancels it. Use Save to commit changes to the card. On desktop the two columns scroll independently. The browser shows formatting as you write, with no separate preview or source mode. The CLI and browser share one Markdown string per field. Opening and closing an unchanged card preserves its source. Unsupported blocks, including frontmatter, HTML comments and paragraphs with footnotes, keep their original text behind a read-only label or rendered representation. A visually edited block may change its Markdown spacing.
+
+Click the faint line at the end of a description, summary or comment to keep writing, or use **+** there to choose a new block. Hover over an existing block to show its controls beside the first line. Use **+** to insert a block, drag the grip to move it or click the grip to duplicate, move or delete it. Select text for formatting. Ideas and their points have the same block controls. Acceptance criteria use the editor’s task list and decisions use its bullet list. Both allow inline formatting. They have no block picker or slash commands. The comment editor offers the same block controls and slash commands as the description. Paste reads plain-text Markdown. Use Ctrl+Z or Cmd+Z to undo within the visual editor.
+
+Slash commands are English in every locale. Type `/` and a command, then press Enter. Use `/text`, `/h1` through `/h3`, `/bullet`, `/number`, `/task`, `/quote`, `/code`, `/table` or `/divider`. Use `/case`, `/epic`, `/idea`, `/doc`, `/section` or `/shift` to choose a project reference. The alias `/ideas` also opens the idea picker. These links are local to the project. Save edits before following one. A reference in prose leaves epic membership unchanged.
+
+Choose **+** beside Source to add a link, issue number or quotation. Click a tag to edit it. The arrow beside a URL opens it in a new tab. Enter commits a tag to the draft. Shift+Enter inserts a line break. Repeat `--source` to set multiple tags from the CLI or pass `--source ""` to remove them all. The `source` field holds the first tag for compatibility. When there are several, `sources` holds the full list. An older multiline value remains a single tag.
+
+Type in the faint last row of Acceptance criteria or Case decisions. As soon as you enter text, a new empty row appears below it. Empty rows are never saved. Check off criteria to update the board count on save. Decisions are plain list items. Click the text to edit it. Hover over a row or focus its controls to delete or drag it. Deleting marks a row in gray until Save. Select Restore item to undo just that removal. With the drag handle focused, use the up and down arrows to reorder. Enter moves to the empty row. Shift+Enter adds a paragraph within a decision. Ctrl+A (Cmd+A on macOS) selects the current item. Escape cancels the item edit.
+
+The CLI still reads and writes text. Enter one criterion per line, using `- [x]` for completed items and `- [ ]` for open ones. Use a Markdown list for separate decisions and indent continuation lines. The editor keeps an older free-form decision together as one item. Saving unrelated fields preserves the original text.
+
+Comments save separately. Click a comment to edit it in place. The check mark in the comment header saves the edit and the cross cancels it. Post with the button or Ctrl+Enter (Cmd+Enter on macOS). A reply quotes the original text. Editing or deleting a comment checks the card revision. Send or cancel an unfinished comment before saving the card. Closing the card asks before discarding unsaved work.
+
+The optional database lives under `.shift/cases/`. IDs are local to each project. Hold is the first column by default. Archiving and restoring preserve the ID and comments. The final summary is a separate Markdown field. Keep lasting decisions and results on the card. A `/shift` link only works while the snapshot is retained. The browser and CLI ignore the former shift ID field on older cards. The next edit removes it without changing Markdown links. In a retained letter, select a project-local case ID to open the current card, including an archived one. Rotating a shift does not remove the card.
 
 ```sh
 sft case create "Verify the migration" --source "Owner request" --criteria "Recover the waiting letter"
@@ -39,11 +112,51 @@ sft case archive CASE-1 --revision 3
 sft case list --archive
 ```
 
-Use `sft case --help` for the case commands and `sft case edit --help` for editable fields, statuses and an example. A visible board, archive or session context list refreshes when you return to the browser tab and every 15 seconds while you watch. An open case editor keeps its draft. Read the revision before editing fields. A conflict keeps the other writer's changes and leaves the editor open. Read the latest version and reconcile the edit. Independent comments append transactionally. The board is optional. The agent follows whichever tracker the project chooses.
+Use the IDs returned by the create commands. This example assumes the epic receives `CASE-4` and the child receives `CASE-5` at revision 1.
+
+```sh
+sft case create "Prepare release" --kind epic
+sft case create "Check the archive" --parent CASE-4
+sft case edit CASE-5 --revision 1 --parent ""
+```
+
+An epic accepts repeated `--link ID` arguments on create or edit and `--unlink ID` on edit. Read its `children` with `sft case show ID --json`. To revise a comment, read the current revision and count comments from one. Use `sft case edit-comment ID NUMBER TEXT --revision N` or `sft case delete-comment ID NUMBER --revision N`.
+
+Use `sft case --help` for the case commands and `sft case edit --help` for editable fields, statuses and an example. A visible board, archive, session context list or activity log refreshes when you return to the browser tab and every 15 seconds while you watch. An open case editor keeps its draft. Read the revision before editing fields. A conflict keeps the other writer's changes and leaves the editor open. Read the latest version and reconcile the edit. Independent comments append transactionally. The board is optional. The agent follows whichever tracker the project chooses.
+
+## Edit documentation and owner decisions
+<!-- shift:summary Edit documents, assign recipients to groups of permanent decisions and handle conflicting changes in the browser and CLI. -->
+
+Editable documents and Decisions open directly in the visual editor. Save and Cancel have a fixed place above the text. Selecting text and following links leave the record unchanged. Opening a section from the map keeps that section in view while editing. Save checks the full revision and preserves the surrounding text. Use the project file or record tools for frontmatter, map hints and other protected blocks. Select Save or press Ctrl+Enter (Cmd+Enter on macOS) to write changes. Cancel asks before dropping unsaved edits.
+
+Save writes the existing mapped Markdown file, or the working owner or knowledge record in the project's configured store. Linked paths are unavailable for editing. The document table of contents follows the project setting. The map follows the normal Shift refresh cycle.
+
+**Decisions** has two pages, **Permanent** and **Temporary**. Both use the same [owner record](records.md#ownermd-glossarymd-shiftmd). A group can have rules on both pages. Editing or deleting a group on one page leaves the other page's rules in place. Open the appropriate page and use `/h2` for a group and `/bullet` for a rule. A plain paragraph also becomes a rule on save. On Temporary, click the question under each rule or press Shift+Enter, then describe the event that ends it. The workspace writes the duration line automatically. A legacy free-form record remains readable under Permanent. Convert it with the record tools before using the two pages.
+
+Hover over a rule to add a rule or group directly below it. Drag the handle to move that rule, or click it to duplicate or remove the rule. Moving a permanent rule to another group gives it the destination recipient. A temporary rule keeps its end condition.
+
+Each permanent group has one recipient. Click the label beside the heading to choose `main`, `all` or `worker`, then save. The choice covers existing and future rules in that group. New groups and older groups without a recipient start at `all`. Rules before the first heading form one group. Temporary rules apply to both roles. See [delivery limits](records.md#ownermd-glossarymd-shiftmd).
+
+Use `sft decisions` for the original Markdown. Add a category to read just that page. To append a rule, supply its text and group. Permanent rules inherit the group recipient. To change it for an existing group, omit the rule text and supply `--group` and `--recipient`. Temporary rules require an end condition.
+
+```sh
+sft decisions permanent
+sft decisions permanent "Keep examples beside each rule" --group Documentation
+sft decisions permanent --group Documentation --recipient main
+sft decisions temporary "Keep the old link" --group Documentation --until "All references use the new path"
+```
+
+The browser validates [owner decisions](records.md#ownermd-glossarymd-shiftmd) and local knowledge on save. If a record changed elsewhere, the draft stays open. Copy your changes and reopen the editor to merge them with the new version. A save request may contain up to 1 MiB of JSON.
 
 ## Read the context
-<!-- shift:summary Find the exact text returned by a document read, the context prepared for a session or the receipt for a delivered letter. -->
+<!-- shift:summary Find document reads in the activity log, prepared context for a session or the receipt for a delivered letter. -->
 
-Decisions displays the configured owner record verbatim, including each rule's duration. Documentation displays the working map with its hints and pins. Open a path or use `sft document PATH HEADING` to read the mapped source. History displays the retained snapshot under its stable ID. An archived map describes the documentation at that time. Open the working map to navigate current files. After registration, Context shows the Shift blocks a host prepared for identified sessions and their main or worker role. A successful `shift_read` also records the requested path, optional section and exact text the tool returned for the identified session. Opening a document in the owner view does not count as an agent read. An explicit letter receipt identifies the session whose adapter acknowledged delivery. Entries without a receipt have unknown delivery status. A snapshot alone does not record a model's reading or reasoning.
+Ideas, shifts, session context, the activity log, the working map, documents and decisions share a reading column. It stays centered in the window when there is room for the sidebar and adapts to the available space on narrower screens.
+
+The browser renders tables, lists and code, skips embedded HTML and shows image descriptions without fetching images. The generated map and historical snapshots are read-only. Use the CLI for exact Markdown, including frontmatter and map hints. Relative Markdown links in a project document use the same mapped-file reader as the CLI. Documentation displays the working map with its hints and pins. Open a path or use `sft document PATH HEADING` to read the mapped source. History lists the newest saved shifts first, with their descriptions, stable IDs, times and token counts when available. Select a shift to see the stored letter, board and records. An archived map describes the documentation at that time. Open the working map to navigate current files.
+
+After registration, **Session context** shows the Shift blocks a host prepared for identified sessions and their main or worker role. Open a snapshot to read the instructions and each prepared file in separate panels. File labels omit the leading `.shift/` for internal records. The saved paths stay intact. A worker snapshot shows its short instructions and the available map, owner decisions and glossary. Older worker snapshots show only the map that was prepared at the time.
+
+**Activity log** lists successful `shift_read` calls separately. Each entry records the requested path, optional section and exact text the tool returned for the identified session. Opening a document in the owner view does not count as an agent read. An explicit letter receipt identifies the session whose adapter acknowledged delivery. Entries without a receipt have unknown delivery status. A snapshot alone does not record a model's reading or reasoning.
 
 Registered projects retain up to eight prepared blocks and eight successful reads per session, host and role, with a shared project limit of 100 entries or 32 MiB. Repeated reads have their own entries. Identical consecutive prepared blocks and individual entries larger than 4 MiB are skipped. Use `sft contexts --json` to list recent observations and `sft contexts ID` to inspect the saved text.

@@ -50,15 +50,11 @@ function observedContent(view, kind) {
       throw new Error('invalid context read')
     return { metadata: { path, ...(heading === undefined ? {} : { heading }) }, body: { text } }
   }
-  if (
-    view.role === 'main' &&
-    typeof view.doctrine === 'string' &&
-    view.doctrine &&
-    (view.files === null || typeof view.files === 'string')
-  ) {
+  // Older adapters send only a map for workers. Keep those snapshots in their original shape.
+  if (view.role === 'worker' && typeof view.map === 'string' && view.map) return { metadata: {}, body: { map: view.map } }
+  if (typeof view.doctrine === 'string' && view.doctrine && (view.files === null || typeof view.files === 'string')) {
     return { metadata: {}, body: { doctrine: view.doctrine, files: view.files } }
   }
-  if (view.role === 'worker' && typeof view.map === 'string' && view.map) return { metadata: {}, body: { map: view.map } }
   throw new Error('invalid prepared context')
 }
 

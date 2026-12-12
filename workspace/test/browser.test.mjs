@@ -1,0 +1,2390 @@
+import assert from 'node:assert/strict'
+import { execFileSync, spawn } from 'node:child_process'
+import { once } from 'node:events'
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
+import { createServer } from 'node:net'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import test from 'node:test'
+import { setTimeout as delay } from 'node:timers/promises'
+import { fileURLToPath } from 'node:url'
+import { chromium } from 'playwright-core'
+import { workspaceEndpoint } from '../server/lifecycle.mjs'
+
+const executablePath = process.env.SHIFT_TEST_BROWSER
+const cli = fileURLToPath(new URL('../cli.mjs', import.meta.url))
+async function workspace(t) {
+  const base = join(tmpdir(), 'shift')
+  await mkdir(base, { recursive: true })
+  const cwd = await mkdtemp(join(base, 'browser-'))
+  // A port derived from the temporary path can already be reserved by the host.
+  const probe = createServer().listen(0, '127.0.0.1')
+  await once(probe, 'listening')
+  const port = String(probe.address().port)
+  await new Promise(resolve => probe.close(resolve))
+  const env = { ...process.env, HOME: cwd, USERPROFILE: cwd, SHIFT_WORKSPACE_HOME: join(cwd, 'state'), SHIFT_WEB_PORT: port }
+  await mkdir(join(cwd, '.shift'))
+  await writeFile(join(cwd, '.shift/board.md'), '# Project')
+  const run = (...args) => JSON.parse(execFileSync(process.execPath, [cli, ...args, '--json'], { cwd, env, encoding: 'utf8' }))
+  const server = spawn(process.execPath, [cli, 'serve'], { cwd, env, stdio: 'inherit' })
+  const ended = once(server, 'exit')
+  t.after(async () => {
+    server.kill()
+    await ended
+    await rm(cwd, { recursive: true, force: true })
+  })
+  const browser = await chromium.launch({ executablePath })
+  t.after(() => browser.close())
+  const page = await browser.newPage()
+  page.setDefaultTimeout(5000)
+  const { origin } = workspaceEndpoint(env.SHIFT_WORKSPACE_HOME, port)
+  for (let i = 0; i < 100; i++) {
+    if (server.exitCode !== null) throw Error('Workspace server exited during startup')
+    if ((await fetch(`${origin}/api/health`, { signal: AbortSignal.timeout(400) }).catch(() => null))?.ok) break
+    await delay(30)
+  }
+  return { cwd, page, run, url: run('web', '--no-open').url }
+}
+
+test('moving a case and refreshing external edits keep the board, filters and unchanged cards mounted', {
+  skip: !executablePath,
+}, async t => {
+  const { page, run, url } = await workspace(t)
+  const first = run('case', 'create', 'Move me')
+  const other = run('case', 'create', 'Keep me', '--status', 'Done')
+  await page.goto(url)
+  const target = page.locator('[data-status=Done]')
+  await target.getByText(other.title).waitFor()
+  const mounted = await page.evaluateHandle(() => [
+    document.querySelector('.board'),
+    document.querySelector('.filters'),
+    document.querySelector('[data-status=Done] .card'),
+  ])
+  const checkMounted = async () => assert.ok(await mounted.evaluate(nodes => nodes.every(node => node.isConnected)))
+  await page.route('**/cases?view=board', async route => {
+    await delay(120)
+    await route.continue()
+  })
+  await page.locator('.card', { hasText: first.title }).dragTo(target)
+  await target.getByText(first.title).waitFor()
+  await checkMounted()
+  const moved = run('case', 'show', first.id)
+  assert.equal(moved.status, 'Done')
+  run('case', 'edit', first.id, '--revision', String(moved.revision), '--title', 'CLI change')
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
+  await target.getByText('CLI change').waitFor()
+  await checkMounted()
+})
+
+test('the sidebar opens projects and leaves browser shortcuts alone', { skip: !executablePath }, async t => {
+  const { page, url } = await workspace(t)
+  await page.goto(url)
+  const header = page.locator('header')
+  const language = header.getByRole('button', { pressed: true })
+  await language.waitFor()
+  assert.equal(await language.textContent(), 'RU')
+  const projects = page.locator('#sidebar #projects button')
+  await projects.waitFor()
+  assert.equal(await projects.textContent(), 'Проекты')
+  assert.equal(await page.getByRole('searchbox').count(), 0)
+  assert.equal(await header.locator('#projects').count(), 0)
+  await header.getByRole('button', { name: 'Свернуть меню' }).click()
+  for (const modifier of ['ctrlKey', 'metaKey']) {
+    const handled = await page.evaluate(
+      key => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', [key]: true, cancelable: true })),
+      modifier,
+    )
+    assert.ok(handled)
+    assert.ok(await projects.isVisible())
+    assert.equal(await header.locator('#collapse button').getAttribute('aria-expanded'), 'false')
+  }
+  await header.getByRole('button', { name: 'English' }).click()
+  assert.equal(await projects.textContent(), 'Projects')
+  assert.equal(await language.textContent(), 'EN')
+  await page.setViewportSize({ width: 320, height: 640 })
+  assert.ok(await projects.isHidden())
+  assert.ok(await header.evaluate(node => node.scrollWidth <= node.clientWidth))
+  await header.locator('#collapse button').click()
+  await projects.click()
+  await page.locator('.entry.project').waitFor()
+  assert.ok(await page.locator('#sidebar').isHidden())
+  assert.ok(await header.locator('#collapse').isHidden())
+  assert.ok(await language.evaluate(node => node.getBoundingClientRect().top < 30))
+  await header.locator('#open-projects button').click()
+  await page.locator('.board').waitFor()
+  assert.equal(await language.textContent(), 'EN')
+  await header.getByRole('button', { name: 'Русский' }).press('Enter')
+  assert.equal(await projects.textContent(), 'Проекты')
+  assert.equal(await language.textContent(), 'RU')
+  assert.ok(await language.evaluate(node => node === document.activeElement))
+})
+
+test('collapsed navigation previews the nearest group over the board without moving it', { skip: !executablePath }, async t => {
+  const { page, url, cwd } = await workspace(t)
+  await writeFile(join(cwd, '.shift/SHIFT.md'), '# Map\n<!-- shift:docs — generated -->\n- `docs/guide.md` — Guide\n<!-- /shift:docs -->\n')
+  await page.goto(url)
+  const toggle = page.locator('#collapse button')
+  const rail = page.locator('#sidebar')
+  const list = page.locator('[data-page=list]')
+  await list.waitFor()
+  const full = await rail.boundingBox()
+  await toggle.click()
+  const compact = await rail.boundingBox()
+  const shortcut = await page.locator('#projects button').boundingBox()
+  assert.ok(shortcut.x + shortcut.width < (await toggle.boundingBox()).x)
+  const board = await page.locator('.board').boundingBox()
+  assert.ok(compact.width < full.width)
+  const reveal = async row => {
+    const icon = row.locator('svg').first()
+    const before = await icon.boundingBox()
+    assert.ok((await row.boundingBox()).width < compact.width)
+    await icon.hover()
+    const open = await row.boundingBox()
+    assert.ok(open.x + open.width > board.x)
+    await page.mouse.move(open.x + open.width - 8, open.y + open.height / 2, { steps: 6 })
+    assert.deepEqual(await row.boundingBox(), open)
+    assert.deepEqual(await icon.boundingBox(), before)
+    assert.deepEqual(await page.locator('.board').boundingBox(), board)
+    assert.deepEqual(await rail.boundingBox(), compact)
+  }
+  await reveal(page.locator('#projects button'))
+  const folder = page.locator('#nav .folder')
+  const file = page.locator('#nav .folder + .nav-items button')
+  const map = page.locator('[data-page=map]')
+  const docs = page.locator('.tree-head').first()
+  await reveal(docs)
+  assert.equal((await map.boundingBox()).width, (await docs.boundingBox()).width)
+  await page.mouse.move(500, 20)
+  await reveal(folder)
+  assert.ok(await file.isVisible())
+  const siblings = page.locator('.tree-head').last()
+  const nextIcon = await siblings.locator('svg').first().boundingBox()
+  assert.ok((await file.boundingBox()).x > nextIcon.x + nextIcon.width)
+  assert.ok((await map.boundingBox()).width < compact.width)
+  assert.ok((await docs.boundingBox()).width < compact.width)
+  await file.hover()
+  await page.mouse.move(500, 20)
+  assert.ok(await file.isHidden())
+  await reveal(folder)
+  await page.mouse.down()
+  await page.mouse.up()
+  await file.waitFor()
+  await page.mouse.move(500, 20)
+  await reveal(file)
+  await reveal(list)
+  const archive = page.locator('[data-page=archive]')
+  for (const member of [archive, page.locator('#nav h3'), page.locator('[data-page=cases]')]) {
+    assert.equal((await member.boundingBox()).width, (await list.boundingBox()).width)
+  }
+  await page.mouse.down()
+  await page.mouse.up()
+  await page.locator('[data-page=list][aria-current=true]').waitFor()
+  await page.mouse.move(500, 20)
+  assert.ok((await list.boundingBox()).width < compact.width)
+  await list.focus()
+  await page.keyboard.press('Tab')
+  assert.ok(await archive.evaluate(node => node === document.activeElement))
+  assert.ok((await archive.boundingBox()).width > compact.width)
+  await page.keyboard.press('Tab')
+  const ideas = page.locator('[data-page=ideas]')
+  assert.ok(await ideas.evaluate(node => node === document.activeElement && !node.closest('.nav-group')))
+  assert.ok((await ideas.boundingBox()).width > compact.width)
+  assert.ok((await archive.boundingBox()).width < compact.width)
+  await toggle.click()
+  assert.deepEqual(await rail.boundingBox(), full)
+})
+
+test('a folded section can preview a folder and open a file without changing the layout', { skip: !executablePath }, async t => {
+  const { page, url, cwd } = await workspace(t)
+  await mkdir(join(cwd, 'docs'))
+  await writeFile(join(cwd, 'docs/guide.md'), '## Example\n\nOpened from the folder')
+  await writeFile(join(cwd, '.shift/SHIFT.md'), '# Map\n<!-- shift:docs — generated -->\n- `docs/guide.md` — Guide\n<!-- /shift:docs -->\n')
+  await page.goto(url)
+  const docs = page.locator('.tree-head').first()
+  const folder = page.locator('#nav .folder')
+  const file = page.locator('#nav .folder + .nav-items button')
+  await docs.click()
+  await page.locator('#collapse button').click()
+  await page.locator('[data-page=journal]').focus()
+  for (const row of [docs, page.locator('[data-page=map]'), folder, file]) {
+    await page.keyboard.press('Tab')
+    assert.ok(await row.evaluate(node => node === document.activeElement))
+  }
+  await page.keyboard.press('Escape')
+  assert.ok(await docs.evaluate(node => node === document.activeElement))
+  assert.ok(await folder.isHidden())
+  await docs.hover()
+  const trigger = await folder.boundingBox()
+  await folder.hover()
+  assert.deepEqual(await folder.boundingBox(), trigger)
+  assert.ok(await page.locator('[data-page=map]').isHidden())
+  await file.click()
+  await page.getByText('Opened from the folder').waitFor()
+  await page.locator('#collapse button').click()
+  assert.ok(await folder.isHidden())
+  await docs.click()
+  assert.ok(await folder.isVisible())
+  assert.ok(await file.isHidden())
+})
+
+test('the catalog replaces project navigation and preserves the compact menu on return', { skip: !executablePath }, async t => {
+  const { page, url } = await workspace(t)
+  await page.goto(url)
+  const toggle = page.locator('#collapse button')
+  await toggle.click()
+  await page.locator('#projects button').click()
+  await page.locator('.entry.project').waitFor()
+  assert.ok(await page.locator('#sidebar').isHidden())
+  assert.ok(await toggle.isHidden())
+  assert.equal((await page.locator('header').boundingBox()).x, 0)
+  await page.locator('#open-projects button').click()
+  await page.locator('.board').waitFor()
+  assert.ok(await page.locator('#sidebar').isVisible())
+  assert.equal(await toggle.getAttribute('aria-expanded'), 'false')
+})
+
+test('ideas, shifts, context, journal and documents share a viewport-centered reading column', { skip: !executablePath }, async t => {
+  const { page, url, cwd } = await workspace(t)
+  await mkdir(join(cwd, 'docs'))
+  await writeFile(join(cwd, 'docs/guide.md'), `## Guide\n\n${'long'.repeat(80)}`)
+  await writeFile(join(cwd, '.shift/SHIFT.md'), '# Map\n<!-- shift:docs — generated -->\n- `docs/guide.md` — Guide\n<!-- /shift:docs -->\n')
+  const resize = width => page.setViewportSize({ width, height: 800 })
+  const column = async (selector, centered = true) => {
+    const panel = page.locator(selector)
+    await panel.waitFor()
+    const { x, width } = await panel.boundingBox()
+    const rail = await page.locator('#sidebar').boundingBox()
+    assert.ok(width <= 768)
+    assert.ok(x >= (rail?.width || 0) + 12)
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+    if (centered) assert.equal(x + width / 2, page.viewportSize().width / 2)
+    return { x, width }
+  }
+  await resize(1920)
+  await page.goto(url)
+  await page.locator('[data-page=map]').click()
+  const map = await column('#content article')
+  for (const key of ['list', 'archive', 'ideas', 'history', 'contexts', 'journal']) {
+    await page.locator(`[data-page=${key}]`).click()
+    await page.locator(`[data-page=${key}][aria-current=true]`).waitFor()
+    assert.deepEqual(await column('#content'), map)
+    await page.locator('#collapse button').click()
+    assert.deepEqual(await column('#content'), map)
+    await page.locator('#collapse button').click()
+    await resize(320)
+    await column('#content')
+    await resize(1920)
+  }
+  await page.locator('[data-page=map]').click()
+  await page.locator('article button').click()
+  await page.locator('article h2', { hasText: 'Guide' }).waitFor()
+  assert.deepEqual(await column('article'), map)
+  assert.deepEqual(await column('#content:has(article) > div:last-child > div'), map)
+  const back = await page.locator('.back').boundingBox()
+  const path = await page.locator('.detail-nav small').boundingBox()
+  assert.ok(path.x >= back.x + back.width + 8)
+  assert.equal(back.y + back.height / 2, path.y + path.height / 2)
+  const toggle = page.locator('#collapse button')
+  await toggle.click()
+  assert.deepEqual(await column('article'), map)
+  assert.equal(await page.getByRole('button', { name: 'Исходник', exact: true }).count(), 0)
+  assert.deepEqual(await column('#content article'), map)
+  await toggle.click()
+  await resize(1280)
+  await column('#content article')
+  await resize(1024)
+  await column('#content article', false)
+  await toggle.click()
+  await column('#content article')
+  await resize(320)
+  await column('#content article')
+  await column('article')
+  await resize(1920)
+  await page.locator('[data-page=cases]').click()
+  await page.locator('.board').waitFor()
+  assert.ok((await page.locator('.board').boundingBox()).width > map.width)
+})
+
+test('reload shows the saved project language on the first visible frame and keeps the catalog independent', {
+  skip: !executablePath,
+}, async t => {
+  const { page, cwd, url } = await workspace(t)
+  await writeFile(join(cwd, '.shift/workspace.toml'), 'schema_version=1\n[ui]\nlanguage="en"')
+  await page.addInitScript(() => {
+    const seen = new Set()
+    window.initialFrames = seen
+    function sample() {
+      const label = selector => {
+        const node = document.querySelector(selector)
+        return node?.checkVisibility() ? node.textContent : ''
+      }
+      const title = label('#project-name')
+      const language = label('#language [aria-pressed=true]')
+      if (title || language) seen.add(`${title}/${language}`)
+      if (!document.querySelector('.board, .entry.project')) requestAnimationFrame(sample)
+    }
+    requestAnimationFrame(sample)
+  })
+  await page.route('**/api/**', async route => {
+    await delay(80)
+    await route.continue()
+  })
+  const language = page.locator('#language [aria-pressed=true]')
+  const check = async expected => {
+    await page.locator('.board').waitFor()
+    assert.equal(await language.textContent(), expected)
+    const name = await page.locator('#project-name').textContent()
+    await page.waitForFunction(() => window.initialFrames.size > 0)
+    assert.deepEqual(await page.evaluate(() => [...window.initialFrames]), [`${name}/${expected}`])
+  }
+  await page.goto(url)
+  await check('EN')
+  await page.locator('button[lang=ru]').click()
+  await page.reload()
+  await check('RU')
+  await page.locator('#projects button').click()
+  await page.locator('.entry.project').waitFor()
+  assert.equal(await language.textContent(), 'EN')
+  await page.reload()
+  await page.locator('.entry.project').click()
+  await page.locator('.board').waitFor()
+  assert.equal(await language.textContent(), 'RU')
+})
+
+test('translations and case views keep shared controls mounted and never clear the pending view', { skip: !executablePath }, async t => {
+  const { page, run, url } = await workspace(t)
+  const first = run('case', 'create', 'Active')
+  await page.goto(url)
+  await page.locator('.card').first().waitFor()
+  const requests = []
+  page.on('request', req => {
+    if (req.url().includes('/api/')) requests.push(req.url())
+  })
+  const controls = await page.evaluateHandle(() => [
+    ...document.querySelectorAll('header button, #projects button, [data-page], .filters, .filters button'),
+  ])
+  const card = await page.locator('.card').elementHandle()
+  await page.locator('button[lang=en]').click()
+  await page.getByRole('button', { name: 'New case' }).waitFor()
+  assert.equal(await page.locator('[data-status="To Do"] h3').textContent(), 'To Do1')
+  assert.equal(await page.locator('[data-page=cases]').textContent(), 'Board')
+  assert.equal(await page.locator('.filters [data-slot=select-trigger]').first().textContent(), 'All criteria')
+  assert.deepEqual(requests, [])
+  assert.ok(await card.evaluate(node => node.isConnected))
+  const disconnected = (archive = false) =>
+    controls.evaluate(
+      (nodes, inArchive) =>
+        nodes.filter(node => !node.isConnected && !(inArchive && node.matches('.new-case'))).map(node => node.outerHTML.slice(0, 100)),
+      archive,
+    )
+  assert.deepEqual(await disconnected(), [])
+  const go = async (key, current) => {
+    let release
+    const hold = new Promise(resolve => {
+      release = resolve
+    })
+    const ready = page.waitForRequest('**/cases?view=board*')
+    await page.route(
+      '**/cases?view=board*',
+      async route => {
+        await hold
+        await route.continue()
+      },
+      { times: 1 },
+    )
+    await page.locator(`[data-page=${key}]`).click()
+    await ready
+    try {
+      assert.ok(await current.isVisible())
+    } finally {
+      release()
+    }
+  }
+  await go('list', card)
+  await page.locator('#content .entry').waitFor()
+  assert.deepEqual(await disconnected(), [])
+  await go('archive', page.getByText(first.title, { exact: true }))
+  await page.locator('#content .empty').waitFor()
+  assert.deepEqual(await disconnected(true), [])
+  await page.locator('[data-page=cases]').click()
+  await page.locator('.board').waitFor()
+  assert.equal(await page.locator('#content > .heading').count(), 0)
+})
+
+test('a superseded section cannot replace the current view or report a stale error', { skip: !executablePath }, async t => {
+  const { page, url } = await workspace(t)
+  await page.goto(url)
+  await page.locator('.board').waitFor()
+  for (const status of [200, 400]) {
+    let release
+    const hold = new Promise(resolve => {
+      release = resolve
+    })
+    const ready = page.waitForRequest('**/history')
+    await page.route(
+      '**/history',
+      async route => {
+        await hold
+        await route.fulfill({ status, json: status === 200 ? [] : { error: 'Old request' } })
+      },
+      { times: 1 },
+    )
+    const history = page.locator('[data-page=history]')
+    await history.click()
+    await ready
+    try {
+      await page.locator('[data-page=list]').click()
+      await page.locator('[data-page=list][aria-current=true]').waitFor()
+    } finally {
+      release()
+    }
+    await page.waitForFunction(() => !document.querySelector('[data-page=history]').disabled)
+    assert.equal(await page.locator('#error').textContent(), '')
+    assert.ok(await page.locator('.filters').isVisible())
+    await page.locator('[data-page=cases]').click()
+    await page.locator('.board').waitFor()
+  }
+})
+
+test('language keeps the current document mounted without fetching it again', { skip: !executablePath }, async t => {
+  const { page, url, cwd } = await workspace(t)
+  await writeFile(join(cwd, '.shift/OWNER.md'), '## Rules\n\nA decision')
+  await page.goto(url)
+  await page.locator('[data-page=decisions]').click()
+  assert.equal(await page.getByRole('button', { name: 'Исходник', exact: true }).count(), 0)
+  const source = await page.locator('#content article').elementHandle()
+  await page.route('**/decisions', route => route.abort())
+  await page.locator('button[lang=en]').click()
+  await page.locator('button[lang=en][aria-pressed=true]').waitFor()
+  assert.equal(await page.getByRole('button', { name: 'Edit', exact: true }).count(), 0)
+  assert.ok(await source.isVisible())
+  assert.equal(await page.locator('#content > .heading').count(), 0)
+})
+
+test('the current project stays visible until the next project is ready', { skip: !executablePath }, async t => {
+  const { page, url, run, cwd } = await workspace(t)
+  run('case', 'create', 'First project case')
+  const other = join(cwd, 'other')
+  await mkdir(join(other, '.shift'), { recursive: true })
+  await writeFile(join(other, '.shift/board.md'), '# Other')
+  await writeFile(
+    join(other, '.shift/workspace.toml'),
+    'schema_version=1\n[ui]\nlanguage="en"\n[board]\nstatuses=["todo","in_progress","hold","done"]',
+  )
+  const second = run('web', '--project', other, '--no-open')
+  run('case', 'create', 'Second project case', '--project', other)
+  await page.goto(url)
+  await page.locator('.card').waitFor()
+  await page.locator('#projects button').click()
+  await page.locator('.entry.project').filter({ hasText: 'other' }).click()
+  await page.getByText('Second project case', { exact: true }).waitFor()
+  assert.equal(await page.locator('.column').first().getAttribute('data-status'), 'To Do')
+  assert.equal(await page.locator('#projects button').textContent(), 'Projects')
+  const mounted = await page.evaluateHandle(() => [
+    ...document.querySelectorAll('#theme button, #projects button, #language button, .filters, .filters button, [data-page=cases]'),
+  ])
+  let resume
+  const hold = new Promise(resolve => {
+    resume = resolve
+  })
+  const ready = page.waitForRequest('**/cases?view=board')
+  await page.route('**/cases?view=board', async route => {
+    await hold
+    await route.continue()
+  })
+  await page.locator('#open-projects button').click()
+  await ready
+  try {
+    assert.equal(page.url(), second.url)
+    assert.equal(await page.locator('#project-name').textContent(), 'other')
+    assert.ok(await page.getByText('Second project case', { exact: true }).isVisible())
+  } finally {
+    resume()
+  }
+  await page.getByText('First project case', { exact: true }).waitFor()
+  assert.equal(page.url(), url)
+  assert.ok(await mounted.evaluate(nodes => nodes.every(node => node.isConnected)))
+  assert.equal(await page.locator('.column').first().getAttribute('data-status'), 'Hold')
+  assert.equal(await page.locator('#projects button').textContent(), 'Проекты')
+  assert.equal(await page.locator('[data-page=cases]').textContent(), 'Доска')
+  assert.equal(await page.getByText('Second project case', { exact: true }).count(), 0)
+})
+
+test('board columns fill the available height and scroll cards independently', { skip: !executablePath }, async t => {
+  const { page, url } = await workspace(t)
+  await page.route('**/cases?view=board', route =>
+    route.fulfill({
+      json: Array.from({ length: 40 }, (_, i) => ({
+        id: `CASE-${i + 1}`,
+        revision: 1,
+        title: `Card ${i + 1}`,
+        status: i % 2 ? 'Done' : 'Hold',
+      })),
+    }),
+  )
+  await page.goto(url)
+  const column = page.locator('[data-status=Hold]')
+  await column.locator('.card').first().waitFor()
+  for (const [width, height] of [
+    [1440, 900],
+    [1120, 650],
+    [960, 850],
+    [768, 960],
+  ]) {
+    await page.setViewportSize({ width, height })
+    const bounds = await page.locator('.column').evaluateAll(nodes => nodes.map(node => node.getBoundingClientRect().bottom))
+    assert.equal(height - Math.max(...bounds), width > 800 ? 16 : 12)
+    assert.equal(await page.evaluate(() => document.documentElement.scrollHeight), height)
+  }
+  for (const width of [1280, 390]) {
+    await page.setViewportSize({ width, height: 800 })
+    const heading = column.locator('h3')
+    const before = await heading.boundingBox()
+    const list = column.locator('.cards')
+    await list.evaluate(node => {
+      node.scrollTop = node.scrollHeight
+    })
+    assert.ok(await list.evaluate(node => node.scrollTop > 0))
+    assert.deepEqual(await heading.boundingBox(), before)
+    assert.equal(await page.locator('[data-status=Done] .cards').evaluate(node => node.scrollTop), 0)
+    assert.ok(await list.evaluate(node => node.lastElementChild.getBoundingClientRect().bottom <= node.getBoundingClientRect().bottom + 1))
+  }
+})
+
+test('a section link can open a sibling heading in the full document', { skip: !executablePath }, async t => {
+  const { page, cwd, url } = await workspace(t)
+  await mkdir(join(cwd, 'docs'))
+  await writeFile(
+    join(cwd, 'docs/guide.md'),
+    '## Rules\n\n[See examples](#examples)\n\n## Examples\n\n[More](#examples-1)\n\n## Examples\n\nDetails',
+  )
+  await writeFile(
+    join(cwd, '.shift/SHIFT.md'),
+    '# Map\n<!-- shift:docs — generated -->\n- `docs/guide.md` — Guide\n\n  - Rules\n<!-- /shift:docs -->\n',
+  )
+  await page.goto(url)
+  await page.locator('[data-page=map]').click()
+  await page.getByRole('button', { name: 'Rules', exact: true }).click()
+  const link = page.getByRole('link', { name: 'See examples' })
+  await link.waitFor()
+  assert.equal(await page.getByText('Details').count(), 0)
+  await link.click()
+  assert.equal(await page.locator('article [data-focus]').textContent(), 'Examples')
+  await page.getByRole('link', { name: 'More' }).click()
+  await page.locator('article h2[data-focus] + p').filter({ hasText: 'Details' }).waitFor()
+})
+
+test('case validation focuses the title and saving prevents lost edits', { skip: !executablePath }, async t => {
+  const { page, run, url } = await workspace(t)
+  const row = run('case', 'create', 'Edit me', '--criteria', '[ ] Test')
+  await page.goto(url)
+  await page.getByText(row.title).click()
+  const heading = page.locator('[data-slot=dialog-title] button')
+  assert.equal(await page.locator('textarea[name=title]').count(), 0)
+  await heading.click()
+  const title = page.getByRole('textbox', { name: 'Название', exact: true })
+  const save = page.getByRole('button', { name: 'Сохранить', exact: true })
+  await title.fill('')
+  await save.click()
+  await page.locator('#modal-error').waitFor()
+  assert.ok(await title.evaluate(input => input === document.activeElement))
+  await title.fill('Saved title')
+  let release
+  const hold = new Promise(resolve => {
+    release = resolve
+  })
+  await page.route('**/cases', async route => {
+    await hold
+    await route.continue()
+  })
+  const writing = page.waitForRequest(req => req.method() === 'POST')
+  await save.click()
+  await writing
+  try {
+    assert.ok(await title.isDisabled())
+  } finally {
+    release()
+  }
+  await page.getByText('Saved title', { exact: true }).waitFor()
+  assert.equal(run('case', 'show', row.id).title, 'Saved title')
+})
+
+test('only a server without settings routes falls back to defaults after an upgrade', { skip: !executablePath }, async t => {
+  const { page, url, run } = await workspace(t)
+  const row = run('case', 'create', 'Existing board')
+  const missing = route => route.fulfill({ status: 404, json: { error: 'Unknown project' } })
+  await page.route('**/settings', missing)
+  await page.goto(url)
+  await page.getByText(row.title).waitFor()
+  assert.match(await page.locator('#notice').textContent(), /sft web/)
+  await page.goto(new URL(url).origin)
+  await page.locator('.entry.project').waitFor()
+  assert.match(await page.locator('#notice').textContent(), /sft web/)
+  await page.unroute('**/settings', missing)
+  await page.route('**/settings', route => route.fulfill({ status: 400, json: { error: 'Invalid workspace.toml' } }))
+  await page.goto(url)
+  await page.getByText('Invalid workspace.toml').waitFor()
+  assert.equal(await page.locator('.board').count(), 0)
+})
+
+test('a missing shift linked in Markdown leaves the case board and a visible error', { skip: !executablePath }, async t => {
+  const { page, run, url } = await workspace(t)
+  const row = run('case', 'create', 'Linked', '--description', '[Old snapshot](#shift/s-0000000000000001)')
+  await page.goto(url)
+  await page.getByText(row.title).click()
+  assert.equal(await page.locator('[name=shiftId]').count(), 0)
+  assert.equal(await page.getByLabel('Связь со сдвигом').count(), 0)
+  await page.getByRole('link', { name: 'Old snapshot' }).click()
+  await page.locator('#error').waitFor()
+  assert.ok(await page.locator('.board').isVisible())
+})
+
+test('all cases nests visible children with their epic across sorting, filters and archiving', { skip: !executablePath }, async t => {
+  const { page, run, url } = await workspace(t)
+  const epic = run('case', 'create', 'Plan', '--kind', 'epic', '--status', 'Done')
+  run('case', 'create', 'Other')
+  run('case', 'create', 'Beta', '--parent', epic.id)
+  run('case', 'create', 'Alpha', '--parent', epic.id)
+  await page.goto(url)
+  await page.locator('[data-page=list]').click()
+  const rows = page.locator('.case-row')
+  await rows.first().waitFor()
+  const titles = () => rows.locator('strong').allTextContents()
+  assert.deepEqual(await titles(), ['Plan', 'Beta', 'Alpha', 'Other'])
+  const group = page.getByRole('group', { name: epic.id, exact: true })
+  assert.deepEqual(await group.locator('small').allTextContents(), ['CASE-3', 'CASE-4'])
+  assert.ok((await group.boundingBox()).x > (await rows.first().boundingBox()).x)
+  await page.locator('.filters [aria-label="Сортировка"]').click()
+  await page.getByRole('option', { name: 'По названию' }).click()
+  await rows.first().getByText('Other').waitFor()
+  assert.deepEqual(await titles(), ['Other', 'Plan', 'Alpha', 'Beta'])
+  await page.locator('.filters').getByText('Незавершенные').click()
+  await group.waitFor({ state: 'hidden' })
+  assert.deepEqual(await titles(), ['Alpha', 'Beta', 'Other'])
+  assert.equal(await rows.first().locator('small').textContent(), 'CASE-4 · CASE-1')
+  await page.locator('.filters').getByText('Все дела').click()
+  await group.waitFor()
+  await page.setViewportSize({ width: 320, height: 760 })
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+  await group.getByText('Beta').click()
+  await page.locator('[data-slot=dialog-title]', { hasText: 'Beta' }).waitFor()
+  await page.keyboard.press('Escape')
+  await page.getByRole('dialog').waitFor({ state: 'hidden' })
+  run('case', 'archive', epic.id, '--revision', '1')
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
+  await group.waitFor({ state: 'hidden' })
+  assert.deepEqual(await titles(), ['Alpha', 'Beta', 'Other'])
+})
+
+test('owner navigation hides groups and keeps both directions of a legacy footnote', { skip: !executablePath }, async t => {
+  const { page, cwd, url } = await workspace(t)
+  const owner = join(cwd, '.shift/OWNER.md')
+  await writeFile(owner, '## [Other](docs/guide.md)\n\nText[^1]\n\n[^1]: Source')
+  await page.goto(url)
+  await page.locator('[data-page=decisions]').click()
+  await page.locator('article h2', { hasText: 'Other' }).waitFor()
+  assert.equal(await page.getByRole('button', { name: 'Other', exact: true }).count(), 0)
+  await page.locator('article sup a').click()
+  await page.locator('article li[data-focus]').waitFor()
+  await page.locator('article li a').click()
+  await page.locator('article sup a[data-focus]').waitFor()
+  await writeFile(owner, '')
+  await page.locator('[data-page=decisions]').click()
+  await page.locator('article [name=record] p:has(br)').waitFor()
+  assert.equal(await page.getByRole('button', { name: 'Исходник', exact: true }).count(), 0)
+  assert.equal(await page.locator('#content pre').count(), 0)
+})
+
+test('a late move acknowledgement does not discard a concurrent create or roll back a move', {
+  skip: !executablePath,
+  timeout: 20000,
+}, async t => {
+  const { page, run, url } = await workspace(t)
+  const row = run('case', 'create', 'First')
+  await page.goto(url)
+  await page.getByText(row.title).waitFor()
+  const waiting = new Map()
+  await page.route('**/cases*', async route => {
+    const method = route.request().method()
+    const gate = waiting.get(method)
+    if (!gate) return route.continue()
+    waiting.delete(method)
+    const response = await route.fetch()
+    gate.loaded()
+    await gate.gated
+    await route.fulfill({ response })
+  })
+  function holdResponse(method) {
+    let release, loaded
+    const gated = new Promise(resolve => {
+      release = resolve
+    })
+    const ready = new Promise(resolve => {
+      loaded = resolve
+    })
+    waiting.set(method, { loaded, gated })
+    return { ready, release }
+  }
+  const move = holdResponse('POST')
+  await page.locator('.card').dragTo(page.locator('[data-status=Done]'))
+  await move.ready
+  await page.getByRole('button', { name: 'Новое дело' }).click()
+  await page.getByRole('textbox', { name: 'Название', exact: true }).fill('Second')
+  const afterCreate = holdResponse('GET')
+  await page.getByRole('button', { name: 'Создать', exact: true }).click()
+  await afterCreate.ready
+  move.release()
+  await page.locator('[data-status=Done] .card').waitFor()
+  afterCreate.release()
+  await page.getByText('Second', { exact: true }).waitFor()
+  run('case', 'edit', 'CASE-2', '--revision', '1', '--title', 'Renamed')
+  const poll = holdResponse('GET')
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
+  await poll.ready
+  const hold = page.locator('[data-status=Hold]')
+  await page.locator('[data-status=Done] .card').dragTo(hold)
+  await hold.getByText(row.title).waitFor()
+  poll.release()
+  await page.getByText('Renamed', { exact: true }).waitFor()
+  assert.ok(await hold.getByText(row.title).isVisible())
+})
+
+test('ideas form one editable outline with keyboard entry, search and reversible removal', { skip: !executablePath }, async t => {
+  const { page, run, url } = await workspace(t)
+  await page.goto(url)
+  const button = name => page.getByRole('button', { name, exact: true })
+  const point = page.locator('[name=point]')
+  const capture = page.locator('[name=idea]')
+  const save = button('Сохранить')
+  await page.locator('[data-page=ideas]').click()
+  await capture.fill('Idea A')
+  await capture.press('Enter')
+  assert.ok(await point.evaluate(el => el === document.activeElement))
+  await page.keyboard.insertText('First')
+  await page.keyboard.press('Enter')
+  await page.keyboard.insertText('Second')
+  await page.keyboard.press('Enter')
+  await page.keyboard.press('Enter')
+  assert.ok(await capture.evaluate(el => el === document.activeElement))
+  await page.keyboard.insertText('Idea B')
+  await page.keyboard.press('Enter')
+  await page.keyboard.insertText('Another')
+  await page.locator('[data-page=cases]').click()
+  await page
+    .locator('#error')
+    .getByText(/Сохраните/)
+    .waitFor()
+  assert.equal(await point.textContent(), 'Another')
+  await point.press('Control+Enter')
+  await page.locator('[data-idea="2"]').waitFor()
+  await page.reload()
+  const row = page.locator('[data-idea="1"]')
+  await row.waitFor()
+  assert.equal(await row.locator('h2').textContent(), 'Idea A')
+  await row.getByText('First', { exact: true }).waitFor()
+  await page.getByText('Another', { exact: true }).waitFor()
+  await row.getByText('Second', { exact: true }).click()
+  assert.ok(await point.evaluate(el => el === document.activeElement))
+  await point.fill('Corrected second')
+  await row.getByRole('button', { name: 'Убрать пункт' }).first().click()
+  await button('Вернуть пункт').click()
+  await row.getByRole('button', { name: 'Убрать пункт' }).first().click()
+  await row.getByText('Idea A').click()
+  await page.locator('[name=ideaText]').fill('Changed')
+  await page.locator('[data-idea="2"]').getByRole('button', { name: 'Удалить группу' }).click()
+  await button('Вернуть группу').click()
+  await page.getByText('Another', { exact: true }).waitFor()
+  let release
+  const wait = new Promise(resolve => {
+    release = resolve
+  })
+  await page.route(
+    '**/ideas',
+    async route => {
+      await wait
+      await route.continue()
+    },
+    { times: 1 },
+  )
+  await save.click()
+  const search = page.locator('[name=ideaSearch]')
+  await search.fill('seCOnd')
+  release()
+  await save.waitFor({ state: 'hidden' })
+  assert.equal(await search.inputValue(), 'seCOnd')
+  assert.ok(await search.evaluate(el => el === document.activeElement))
+  assert.equal(await page.getByText('Idea B').count(), 0)
+  await row.getByText('Corrected second').waitFor()
+  assert.equal(await row.getByText('First').count(), 0)
+  await search.fill('')
+  await row.getByRole('button', { name: 'Удалить группу' }).click()
+  await save.click()
+  await row.waitFor({ state: 'hidden' })
+  await page.reload()
+  await page.getByText('Idea B').waitFor()
+  assert.equal(await row.count(), 0)
+  assert.deepEqual(run('case', 'list'), [])
+})
+
+test('ideas keep existing Markdown and stable links when adding points with the mouse', { skip: !executablePath }, async t => {
+  const { page, url, cwd } = await workspace(t)
+  const { ideas } = await import('../storage/ideas.mjs')
+  const text = '## Legacy\n\nA **formatted** second paragraph'
+  const first = await ideas(cwd, 'create', { text, points: ['> Existing'] })
+  await page.goto(url)
+  await page.locator('[data-page=ideas]').click()
+  const row = page.locator(`[data-idea="${first.id}"]`)
+  await row.locator('strong').waitFor()
+  await row.getByRole('button', { name: 'Новый пункт…' }).click()
+  await page.locator('[name=point]').fill('Another point')
+  await page.locator('[name=idea]').fill('New heading')
+  await page.getByRole('article').getByRole('button', { name: 'Новый пункт…' }).last().click()
+  await page.locator('[name=point]').fill('First point')
+  await page.setViewportSize({ width: 320, height: 720 })
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+  await page.getByRole('button', { name: 'Сохранить', exact: true }).click()
+  await page.locator('[data-idea="2"]').waitFor()
+  await row.locator('blockquote').waitFor()
+  assert.deepEqual(await ideas(cwd, 'list'), [
+    { id: 2, revision: 1, text: 'New heading', points: ['First point'] },
+    { ...first, revision: 2, points: ['> Existing', 'Another point'] },
+  ])
+})
+
+test('a conflict on one idea preserves the whole draft for recovery', { skip: !executablePath }, async t => {
+  const { page, url } = await workspace(t)
+  await page.goto(url)
+  await page.locator('[data-page=ideas]').click()
+  await page.locator('[name=idea]').fill('Draft')
+  await page.route('**/ideas', route => route.fulfill({ status: 409, json: { error: 'Revision conflict' } }), { times: 1 })
+  await page.getByRole('button', { name: 'Сохранить', exact: true }).click()
+  await page
+    .locator('#error')
+    .getByText(/Идея изменилась/)
+    .waitFor()
+  assert.equal(await page.locator('[name=idea]').textContent(), 'Draft')
+  await page.getByRole('button', { name: 'Отмена', exact: true }).click()
+  await page.getByRole('button', { name: 'Не сохранять' }).click()
+  await page.locator('[name=idea] p:has(br)').waitFor()
+})
+
+async function formatText(field, text, key) {
+  await field.fill(text)
+  await field.getByText(text, { exact: true }).dblclick()
+  await field.press(key)
+}
+
+test('a card renders Markdown comments, formats, quotes, edits and deletes without losing field edits', {
+  skip: !executablePath,
+}, async t => {
+  const { page, run, url } = await workspace(t)
+  const row = run('case', 'create', 'Case', '--description', '**Strong**')
+  await page.goto(url)
+  await page.locator('.card').click()
+  const dialog = page.getByRole('dialog')
+  const button = name => dialog.getByRole('button', { name, exact: true })
+  const note = dialog.locator('[name=comment]')
+  await dialog.locator('strong', { hasText: 'Strong' }).waitFor()
+  assert.ok(!(await button('К проектам с черновиком').count()))
+  assert.equal(await button('Текст').count(), 0)
+  await formatText(note, 'Remark', 'Control+b')
+  await dialog.locator('strong', { hasText: 'Remark' }).waitFor()
+  await button('Добавить комментарий').click()
+  await button('Ответить с цитатой').click()
+  await note.locator('blockquote strong').waitFor()
+  await note.press('Control+End')
+  await page.keyboard.insertText('Answer')
+  await note.press('Control+Enter')
+  await dialog.locator('blockquote strong').waitFor()
+  assert.equal(run('case', 'show', row.id).comments[1].text, '> **Remark**\n\nAnswer')
+  await dialog.locator('[data-editable] strong', { hasText: 'Remark' }).first().click()
+  assert.ok(await note.evaluate(el => el === document.activeElement))
+  await formatText(note, 'Corrected', 'Control+i')
+  await note.press('Control+b')
+  await button('Сохранить комментарий').click()
+  await dialog.locator('em', { hasText: 'Corrected' }).waitFor()
+  page.once('dialog', d => d.accept())
+  await button('Удалить комментарий').last().click()
+  await dialog.locator('blockquote').waitFor({ state: 'hidden' })
+  const description = dialog.locator('[name=description]')
+  await description.fill('Updated')
+  await description.getByText('Updated', { exact: true }).dblclick()
+  await description.press('Control+b')
+  await description.press('Control+Alt+2')
+  await dialog.locator('h2', { hasText: 'Updated' }).waitFor()
+  await button('Сохранить').click()
+  await dialog.waitFor({ state: 'hidden' })
+  const result = run('case', 'show', row.id)
+  assert.equal(result.description, '## Updated')
+  assert.equal(result.comments.length, 1)
+  assert.equal(result.comments[0].text, '*Corrected*')
+  assert.ok(result.comments[0].editedAt)
+})
+
+test('the card links a case to an epic, with navigation in both directions', { skip: !executablePath }, async t => {
+  const { page, run, url } = await workspace(t)
+  const epic = run('case', 'create', 'Plan', '--kind', 'epic')
+  await page.goto(url)
+  await page.locator('.new-case').click()
+  const dialog = page.getByRole('dialog')
+  await dialog.locator('textarea[name=title]').fill('Part')
+  await dialog.locator('[data-slot=select-trigger][aria-label="Замысел"]').click()
+  await page.getByRole('option', { name: /Plan/ }).click()
+  await dialog.getByRole('button', { name: 'Создать' }).click()
+  await page.getByText('Part', { exact: true }).click()
+  assert.equal(run('case', 'show', 'CASE-2').parent, epic.id)
+  await page.getByRole('button', { name: 'Открыть замысел' }).click()
+  await dialog.locator('[data-slot=dialog-title]', { hasText: 'Plan' }).waitFor()
+  await dialog.getByRole('button', { name: /CASE-2/ }).click()
+  await dialog.locator('[data-slot=dialog-title]', { hasText: 'Part' }).waitFor()
+})
+
+test('card columns scroll independently only when needed and keep Markdown criteria interactive', { skip: !executablePath }, async t => {
+  const { page, run, url } = await workspace(t)
+  await page.setViewportSize({ width: 1366, height: 850 })
+  const small = run('case', 'create', 'Short', '--criteria', '[ ] **Check**')
+  const big = run('case', 'create', 'Large', '--kind', 'epic', '--description', 'Line\n\n'.repeat(65))
+  for (let i = 0; i < 14; i++) run('case', 'create', `Child ${i}${' with a long title '.repeat(4)}`, '--parent', big.id)
+  await page.goto(url)
+  await page.getByText('Short', { exact: true }).click()
+  const dialog = page.getByRole('dialog')
+  const columns = dialog.locator('fieldset')
+  await dialog.locator('li[data-item]').getByRole('checkbox').click()
+  const overflow = el => el.scrollHeight - el.clientHeight
+  assert.equal(await dialog.evaluate(overflow), 0)
+  assert.deepEqual(await columns.evaluateAll(nodes => nodes.map(n => n.scrollHeight - n.clientHeight)), [0, 0])
+  await dialog.getByRole('button', { name: 'Сохранить', exact: true }).click()
+  await dialog.waitFor({ state: 'hidden' })
+  assert.equal(run('case', 'show', small.id).criteria, '[x] **Check**')
+  await page.getByText('Large', { exact: true }).click()
+  await columns.first().waitFor()
+  const before = await dialog.locator('[data-slot=dialog-title]').boundingBox()
+  assert.equal(await dialog.evaluate(overflow), 0)
+  for (const side of [columns.first(), columns.last()]) {
+    assert.ok((await side.evaluate(overflow)) > 0)
+    await side.evaluate(el => {
+      el.scrollTop = 80
+    })
+    assert.equal(await side.evaluate(el => el.scrollTop), 80)
+    assert.deepEqual(await dialog.locator('[data-slot=dialog-title]').boundingBox(), before)
+  }
+  assert.equal(await columns.first().evaluate(el => el.scrollTop), 80)
+  await page.setViewportSize({ width: 320, height: 680 })
+  assert.ok(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth))
+  const metadata = columns.last().locator('small').last()
+  await metadata.scrollIntoViewIfNeeded()
+  assert.ok(await metadata.evaluate(el => el.getBoundingClientRect().bottom <= innerHeight))
+})
+
+test('posting a comment does not authorize replacing a concurrent title edit', { skip: !executablePath }, async t => {
+  const { page, run, url } = await workspace(t)
+  const item = run('case', 'create', 'Race')
+  await page.goto(url)
+  await page.locator('.card').click()
+  await page.locator('[data-slot=dialog-title] button').click()
+  await page.locator('[name=title]').fill('Local')
+  run('case', 'edit', item.id, '--revision', '1', '--title', 'Remote')
+  await page.locator('[name=comment]').fill('Still applies')
+  await page.getByRole('button', { name: 'Добавить комментарий' }).click()
+  await page.getByText('Still applies', { exact: true }).waitFor()
+  await page.getByRole('button', { name: 'Сохранить', exact: true }).click()
+  await page.locator('#modal-error').waitFor()
+  assert.equal(await page.locator('[name=title]').inputValue(), 'Local')
+  const saved = run('case', 'show', item.id)
+  assert.equal(saved.title, 'Remote')
+  assert.equal(saved.comments[0].text, 'Still applies')
+})
+
+test('a legacy server keeps ordinary card editing and reports unavailable ideas', { skip: !executablePath }, async t => {
+  const { page, run, url } = await workspace(t)
+  const row = run('case', 'create', 'Legacy')
+  delete row.kind
+  delete row.parent
+  await page.route('**/cases?view=editor*', r => r.fulfill({ json: row }))
+  await page.route('**/ideas', r => r.fulfill({ status: 404, json: { error: 'Unknown project' } }))
+  await page.goto(url)
+  await page.locator('.card').click()
+  await page.locator('[data-slot=dialog-title] button').click()
+  await page.locator('[name=title]').fill('Renamed')
+  const posted = page.waitForRequest(req => req.method() === 'POST')
+  await page.getByRole('button', { name: 'Сохранить', exact: true }).click()
+  assert.deepEqual((await posted).postDataJSON().input, { id: row.id, revision: row.revision, title: 'Renamed' })
+  await page.getByText('Renamed', { exact: true }).waitFor()
+  await page.locator('[data-page=ideas]').click()
+  await page.getByText(/перезапустите сервер/).waitFor()
+  await page.reload()
+  await page.getByText(/перезапустите сервер/).waitFor()
+  await page.locator('[data-page=cases]').click()
+  await page.getByText('Renamed', { exact: true }).waitFor()
+})
+
+test('case lists add, check, reorder and remove individual items without editing Markdown', { skip: !executablePath }, async t => {
+  const { page, run, url } = await workspace(t)
+  const errors = []
+  page.on('pageerror', error => errors.push(error.message))
+  await page.goto(url)
+  await page.locator('.new-case').click()
+  const dialog = page.getByRole('dialog')
+  const action = name => dialog.getByRole('button', { name, exact: true })
+  const checks = dialog.getByRole('list', { name: 'Критерии приемки' }).locator('li[data-item]')
+  const decisions = dialog.getByRole('list', { name: 'Решения по делу' }).locator('li[data-item]')
+  const grip = row => row.getByRole('button', { name: /Переместить пункт/ })
+  const add = async (label, name, text) => {
+    assert.equal(await action(label).count(), 0)
+    const input = dialog.locator(`[name="${name}"]`)
+    const placeholder = input.locator('li[data-placeholder]')
+    await placeholder.locator('p').click()
+    await page.keyboard.insertText(text)
+    assert.ok(await input.evaluate(el => el === document.activeElement))
+    assert.equal(await placeholder.count(), 1)
+    await page.keyboard.press(text.includes('\n') ? 'Control+Enter' : 'Enter')
+    assert.ok(await placeholder.evaluate(el => el.contains(window.getSelection().focusNode)))
+  }
+  await dialog.locator('textarea[name=title]').fill('Lists')
+  await add('Добавить критерий', 'criteria', 'Same')
+  await checks.first().getByRole('checkbox').click()
+  await add('Добавить критерий', 'criteria', 'Same')
+  await add('Добавить критерий', 'criteria', 'Another')
+  await checks.first().hover()
+  await grip(checks.first()).dragTo(checks.last())
+  await checks.nth(1).getByText('Another', { exact: true }).waitFor()
+  await checks.last().getByRole('checkbox', { checked: true }).waitFor()
+  await checks.first().hover()
+  await checks.first().getByRole('button', { name: 'Убрать пункт' }).click()
+  await checks.first().getByRole('button', { name: 'Вернуть пункт' }).click()
+  await checks.first().getByRole('button', { name: 'Убрать пункт' }).click()
+  await checks.nth(1).hover()
+  await checks.nth(1).locator('p').dblclick()
+  await page.keyboard.insertText('First')
+  await page.keyboard.press('Shift+Home')
+  await page.keyboard.press('Control+b')
+  await page.keyboard.press('Enter')
+  await checks.nth(1).locator('strong').waitFor()
+  await add('Добавить решение', 'decision', 'Earlier')
+  await add('Добавить решение', 'decision', 'More\ncontext')
+  await grip(decisions.last()).press('ArrowUp')
+  await decisions.first().getByText('context', { exact: true }).waitFor()
+  assert.equal(await decisions.getByRole('checkbox').count(), 0)
+  await formatText(dialog.locator('[name=summary]'), 'Result', 'Control+b')
+  await action('Создать').click()
+  await dialog.waitFor({ state: 'hidden' })
+  const created = run('case', 'show', 'CASE-1')
+  assert.equal(created.criteria, '- [ ] **First**\n- [x] Same')
+  assert.equal(created.decision, '- More\n  \n  context\n- Earlier')
+  assert.equal(created.summary, '**Result**')
+  await page.reload()
+  await page.locator('.card .progress', { hasText: '1/2' }).click()
+  await dialog.locator('strong', { hasText: 'Result' }).waitFor()
+  await decisions.last().hover()
+  await decisions.last().getByRole('button', { name: 'Убрать пункт' }).click()
+  await decisions.first().locator('p').first().click()
+  await page.keyboard.press('Control+a')
+  await page.keyboard.insertText('Updated')
+  await checks.first().getByRole('checkbox').click()
+  await action('Сохранить').click()
+  await dialog.waitFor({ state: 'hidden' })
+  await page.locator('.card .progress', { hasText: '2/2' }).waitFor()
+  assert.equal(run('case', 'show', 'CASE-1').decision, '- Updated')
+  assert.deepEqual(errors, [])
+})
+
+test('case lists preserve older text and cancel blank or discarded items without changing the revision', {
+  skip: !executablePath,
+}, async t => {
+  const { page, run, url } = await workspace(t)
+  const item = run('case', 'create', 'Legacy', '--criteria', '* [X] First\r\n\r\nSecond', '--decision', 'Intro\r\n\r\n- Nested')
+  await page.goto(url)
+  await page.locator('.card').click()
+  const dialog = page.getByRole('dialog')
+  const empty = dialog.locator('[name=criteria] li[data-placeholder] p')
+  await empty.click()
+  await page.keyboard.insertText('Cancel')
+  await page.keyboard.press('Escape')
+  await empty.click()
+  await page.keyboard.insertText('Erase')
+  await page.keyboard.press('Control+Shift+ArrowLeft')
+  await page.keyboard.press('Backspace')
+  assert.equal(await dialog.locator('li[data-placeholder]').count(), 2)
+  assert.equal(await dialog.locator('[name=criteria] li[data-item]').count(), 2)
+  const row = dialog.getByRole('list', { name: 'Решения по делу' }).locator('li[data-item]')
+  assert.equal(await row.count(), 1)
+  await row.hover()
+  await row.getByText('Intro').dblclick()
+  await page.keyboard.insertText('Changed')
+  await page.keyboard.press('Escape')
+  await row.getByText('Intro').waitFor()
+  await dialog.getByRole('button', { name: 'Сохранить', exact: true }).click()
+  await dialog.waitFor({ state: 'hidden' })
+  assert.deepEqual(run('case', 'show', item.id), item)
+})
+
+test('long titles and criteria wrap in place, checks do not duplicate text, and a discarded row is recoverable', {
+  skip: !executablePath,
+}, async t => {
+  const { page, run, url } = await workspace(t)
+  const title = 'Test '.repeat(62).trim()
+  const text = 'Long criterion '.repeat(12).trim()
+  const item = run('case', 'create', title, '--criteria', `- [ ] **${text}**\nSecond`)
+  await page.goto(url)
+  await page.locator('[data-page=list]').click()
+  const id = page.locator('.case-row small')
+  assert.ok(await id.evaluate(el => el.clientHeight < 2 * parseFloat(getComputedStyle(el).lineHeight)))
+  await id.click()
+  const dialog = page.getByRole('dialog')
+  const button = name => page.getByRole('button', { name, exact: true })
+  const titleButton = dialog.locator('[data-slot=dialog-title] button')
+  const box = await titleButton.boundingBox()
+  const description = await dialog.locator('fieldset section').first().boundingBox()
+  const aligned = rect => Math.abs(rect.x - description.x) < 1 && rect.x + rect.width <= description.x + description.width + 1
+  assert.ok(aligned(box))
+  assert.ok(
+    await titleButton.evaluate(el => {
+      const range = document.createRange()
+      range.selectNodeContents(el.querySelector('span'))
+      const prefix = el.querySelector('small').getBoundingClientRect()
+      const rects = range.getClientRects()
+      return (
+        rects.length > 1 &&
+        rects[0].top < prefix.bottom &&
+        rects[0].left > prefix.right &&
+        Array.from(rects).some(rect => rect.top > prefix.bottom && Math.abs(rect.left - prefix.left) < 1)
+      )
+    }),
+  )
+  await titleButton.click()
+  const field = dialog.locator('[name=title]')
+  const editBox = await field.boundingBox()
+  assert.ok(aligned(editBox))
+  assert.ok(Math.abs(editBox.height - box.height) < 2)
+  assert.equal(await field.inputValue(), title)
+  await field.fill('Revised')
+  const row = dialog.locator('li[data-item]').first()
+  for (let n = 0; n < 5; n++) {
+    await row.getByRole('checkbox').click()
+    assert.equal(await row.locator('p').textContent(), text)
+  }
+  await row.hover()
+  await row.locator('p').click()
+  assert.ok(await row.locator('p').evaluate(el => el.clientHeight > 40))
+  await page.keyboard.press('Enter')
+  await row.getByRole('button', { name: 'Убрать пункт' }).click()
+  assert.ok(await row.getByRole('checkbox').isDisabled())
+  await button('Закрыть').click()
+  await button('Продолжить редактирование').click()
+  await button('Вернуть пункт').click()
+  assert.ok(await row.getByRole('checkbox').isChecked())
+  assert.equal(await field.inputValue(), 'Revised')
+  await button('Сохранить').click()
+  await dialog.waitFor({ state: 'hidden' })
+  const saved = run('case', 'show', item.id)
+  assert.equal(saved.criteria, `- [x] **${text}**\nSecond`)
+  assert.equal(saved.title, 'Revised')
+})
+
+test('project prefixes, multiple sources and epic membership work from either side of the board', { skip: !executablePath }, async t => {
+  const { page, run, url } = await workspace(t)
+  const first = run('case', 'create', 'First', '--source', 'One\nTwo')
+  const button = name => page.getByRole('button', { name, exact: true })
+  const dialog = page.getByRole('dialog')
+  await page.goto(url)
+  await button('Настройки проекта').click()
+  await dialog.locator('[name=prefix]').fill('task')
+  await button('Сохранить').click()
+  await dialog.waitFor({ state: 'hidden' })
+  assert.equal(run('case', 'prefix').prefix, 'TASK')
+  await page.locator('.new-case').click()
+  await dialog.locator('[name=title]').fill('Epic')
+  const select = async (label, name) => {
+    await dialog.locator(`[data-slot=select-trigger][aria-label="${label}"]`).click()
+    await page.getByRole('option', { name }).click()
+  }
+  await select('Тип', 'Замысел')
+  await dialog.getByText('Решения по замыслу').waitFor()
+  assert.equal(await dialog.getByText('Критерии приемки').count(), 0)
+  await select('Связать с делом', /CASE-1/)
+  await button('Добавить источник').click()
+  await dialog.locator('[name=source]').fill('https://example.org/issue')
+  await dialog.locator('[name=source]').press('Enter')
+  await button('Добавить источник').click()
+  await dialog.locator('[name=source]').fill('Other')
+  await button('Создать').click()
+  await dialog.waitFor({ state: 'hidden' })
+  const epic = run('case', 'show', 'TASK-2')
+  assert.deepEqual(epic.sources, ['https://example.org/issue', 'Other'])
+  assert.deepEqual(epic.children, [first.id])
+  assert.equal(run('case', 'show', first.id).parent, epic.id)
+  await page.getByText('Epic', { exact: true }).click()
+  await dialog.getByRole('link', { name: 'https://example.org/issue' }).waitFor()
+  assert.equal(await dialog.locator('[name=comment]').count(), 0)
+  await button('Отвязать дело').click()
+  await button('Сохранить').click()
+  await dialog.waitFor({ state: 'hidden' })
+  assert.equal(run('case', 'show', first.id).parent, '')
+  await page.getByText('First', { exact: true }).click()
+  await dialog.getByText('One Two', { exact: true }).click()
+  const source = dialog.locator('[name=source]')
+  assert.equal(await source.inputValue(), 'One\nTwo')
+  await source.fill('Changed')
+  await button('Закрыть').click()
+  await button('Не сохранять').click()
+  await dialog.waitFor({ state: 'hidden' })
+  assert.equal(run('case', 'show', first.id).source, 'One\nTwo')
+})
+
+test('visual Markdown preserves unsupported blocks and their original source when another paragraph changes', {
+  skip: !executablePath,
+}, async t => {
+  const { page, run, url } = await workspace(t)
+  const source = [
+    '---',
+    'description: Keep',
+    '---',
+    '',
+    '## Report',
+    '<!-- shift:summary Open this section. -->',
+    '',
+    'Before',
+    '',
+    'Reference[^x].',
+    '',
+    '[^x]: Keep this note.',
+    '',
+    '![Chart](./chart.png)',
+    '',
+    '| A | B |',
+    '|---|---|',
+    '| x | y |',
+    '',
+  ].join('\r\n')
+  const row = run('case', 'create', 'Protected', `--description=${source}`)
+  await page.goto(url)
+  await page.locator('.card').click()
+  const visual = page.locator('[contenteditable=true][name=description]')
+  await visual.getByRole('heading', { name: 'Report' }).waitFor()
+  await visual.locator('table').waitFor()
+  assert.doesNotMatch(await visual.textContent(), /shift:summary|description: Keep|\[\^x\]/)
+  const save = page.getByRole('button', { name: 'Сохранить', exact: true })
+  await save.click()
+  await page.getByRole('dialog').waitFor({ state: 'hidden' })
+  assert.equal(run('case', 'show', row.id).revision, row.revision)
+  await page.locator('.card').click()
+  await visual.getByText('Before', { exact: true }).click()
+  await page.keyboard.press('End')
+  await page.keyboard.insertText(' changed')
+  await save.click()
+  await page.getByRole('dialog').waitFor({ state: 'hidden' })
+  assert.equal(run('case', 'show', row.id).description, source.replace('Before', 'Before changed'))
+})
+
+test('visual Markdown adds blocks from the gutter and slash menu, reorders and undoes without editing source', {
+  skip: !executablePath,
+}, async t => {
+  const { page, run, url } = await workspace(t)
+  const row = run('case', 'create', 'Visual', '--description', 'First')
+  await page.goto(url)
+  await page.locator('.card').click()
+  const text = page.locator('[contenteditable=true][name=description]')
+  const button = name => page.getByRole('button', { name, exact: true })
+  await text.hover()
+  await button('Добавить блок').first().click()
+  await page.getByText('/h2', { exact: true }).waitFor()
+  await button('Заголовок 2').click()
+  await page.keyboard.insertText('Next')
+  await text.locator('h2', { hasText: 'Next' }).waitFor()
+  await page.keyboard.press('Enter')
+  await page.keyboard.insertText('/quote')
+  await page.keyboard.press('Enter')
+  await page.keyboard.insertText('Quote')
+  await text.locator('blockquote', { hasText: 'Quote' }).waitFor()
+  await text.locator('h2').hover()
+  await button('Действия с блоком').first().click()
+  await button('Дублировать блок').click()
+  assert.equal(await text.locator('h2').count(), 2)
+  await page.keyboard.press('Control+z')
+  assert.equal(await text.locator('h2').count(), 1)
+  await text.locator('h2').hover()
+  await button('Действия с блоком').first().dragTo(text.locator('p').first())
+  await text.locator('h2:first-child').waitFor()
+  await button('Сохранить').click()
+  await page.getByRole('dialog').waitFor({ state: 'hidden' })
+  assert.equal(run('case', 'show', row.id).description, '## Next\n\nFirst\n\n> Quote')
+})
+
+test('visual Markdown selection formats text and links to another case using its stable ID', { skip: !executablePath }, async t => {
+  const { page, run, url } = await workspace(t)
+  run('case', 'create', 'Target')
+  const item = run('case', 'create', 'Origin', '--description', 'Select')
+  await page.goto(url)
+  await page.getByText('Origin', { exact: true }).click()
+  const text = page.locator('[contenteditable=true][name=description]')
+  const button = name => page.getByRole('button', { name, exact: true })
+  await text.getByText('Select').dblclick()
+  await button('Полужирный').click()
+  await text.locator('strong').waitFor()
+  await page.keyboard.press('End')
+  await page.keyboard.press('Enter')
+  await page.keyboard.insertText('/case')
+  await page.keyboard.press('Enter')
+  await button('CASE-1 · Target').click()
+  await text.getByRole('link', { name: 'CASE-1' }).waitFor()
+  await button('Сохранить').click()
+  await page.getByRole('dialog').waitFor({ state: 'hidden' })
+  assert.equal(run('case', 'show', item.id).description, '**Select**\n\n[CASE-1](#case/CASE-1)')
+  await page.getByText('Origin', { exact: true }).click()
+  await text.getByRole('link', { name: 'CASE-1' }).click()
+  await page.locator('[data-slot=dialog-title]', { hasText: 'Target' }).waitFor()
+})
+
+test('visual Markdown pastes a table, edits a cell and keeps raw HTML inert', { skip: !executablePath }, async t => {
+  const { page, run, url } = await workspace(t)
+  const row = run('case', 'create', 'Grid')
+  await page.goto(url)
+  await page.locator('.card').click()
+  const text = page.locator('[contenteditable=true][name=description]')
+  await text.click()
+  await text.evaluate(el => {
+    const data = new DataTransfer()
+    data.setData('text/plain', '| Name | Count |\n| --- | --- |\n| A | 1 |\n\n<img src="/bad.png">')
+    data.setData('text/html', '<img src="/wrong.png">')
+    el.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }))
+  })
+  await text.locator('td').first().click()
+  await page.keyboard.press('End')
+  await page.keyboard.insertText('B')
+  await page.getByRole('button', { name: 'Сохранить', exact: true }).click()
+  await page.getByRole('dialog').waitFor({ state: 'hidden' })
+  const saved = run('case', 'show', row.id).description
+  assert.match(saved, /AB/)
+  assert.ok(saved.includes('<img src="/bad.png">'))
+  await page.locator('.card').click()
+  await text.getByText('AB').waitFor()
+  assert.equal(await text.locator('img').count(), 0)
+})
+
+test('visual Markdown formats short items and sends a formatted reply from the block editor', { skip: !executablePath }, async t => {
+  const { page, run, url } = await workspace(t)
+  const item = run('case', 'create', 'Formatting')
+  await page.goto(url)
+  await page.locator('.card').click()
+  const button = name => page.getByRole('button', { name, exact: true })
+  await page.locator('[name=criteria] li[data-placeholder] p').click()
+  await page.keyboard.insertText('Check')
+  const criterion = page.locator('[name=criteria]')
+  await criterion.getByText('Check', { exact: true }).dblclick()
+  await button('Полужирный').click()
+  await criterion.press('Enter')
+  await page.locator('li[data-item] strong').waitFor()
+  const note = page.locator('[contenteditable=true][name=comment]')
+  await note.click()
+  await page.keyboard.insertText('Note')
+  await note.getByText('Note').dblclick()
+  await button('Курсив').click()
+  await note.press('Control+Enter')
+  await button('Ответить с цитатой').click()
+  await note.locator('blockquote em').waitFor()
+  await page.keyboard.insertText('Reply')
+  await note.press('Control+Enter')
+  await page.locator('section blockquote em').waitFor()
+  await button('Сохранить').click()
+  await page.getByRole('dialog').waitFor({ state: 'hidden' })
+  const saved = run('case', 'show', item.id)
+  assert.equal(saved.criteria, '- [ ] **Check**')
+  assert.equal(saved.comments[1].text, '> *Note*\n\nReply')
+  await page.locator('[data-page=ideas]').click()
+  const capture = page.locator('[name=idea]')
+  await capture.fill('Idea')
+  await capture.getByText('Idea', { exact: true }).dblclick()
+  await button('Курсив').click()
+  await capture.press('Control+Enter')
+  await page.locator('[data-idea] em').waitFor()
+})
+
+test('visual Markdown uses English shortcuts in Russian, with a mapped section picker and literal code', {
+  skip: !executablePath,
+}, async t => {
+  const { page, run, url, cwd } = await workspace(t)
+  await mkdir(join(cwd, 'docs'))
+  await writeFile(join(cwd, 'docs/guide.md'), '## Rules\n\nSection body')
+  await writeFile(
+    join(cwd, '.shift/SHIFT.md'),
+    '# Map\n<!-- shift:docs — generated -->\n- `docs/guide.md` — Guide\n\n  - Rules\n<!-- /shift:docs -->\n',
+  )
+  const row = run('case', 'create', 'Links')
+  await page.goto(url)
+  await page.locator('.card').click()
+  const text = page.locator('[contenteditable=true][name=description]')
+  await text.click()
+  await page.keyboard.insertText('/дело')
+  assert.equal(await page.getByText('/case', { exact: true }).count(), 0)
+  await page.keyboard.press('Control+a')
+  await page.keyboard.type('/section')
+  await page.keyboard.press('Enter')
+  await page.getByRole('button', { name: 'Rules · docs/guide.md' }).click()
+  await page.keyboard.press('End')
+  await page.keyboard.press('Enter')
+  await page.keyboard.type('/code')
+  await page.keyboard.press('Enter')
+  await page.keyboard.type('/case')
+  await text.locator('pre code', { hasText: '/case' }).waitFor()
+  await page.getByRole('button', { name: 'Сохранить', exact: true }).click()
+  await page.getByRole('dialog').waitFor({ state: 'hidden' })
+  const result = run('case', 'show', row.id)
+  assert.match(result.description, /^\[Rules\]\(#doc\/docs%2Fguide.md\/Rules\)/)
+  await page.locator('.card').click()
+  await text.getByRole('link', { name: 'Rules' }).click()
+  await page.getByText('Section body').waitFor()
+})
+
+test('workspace Markdown saves mapped files conditionally and validates the archived owner record', { skip: !executablePath }, async t => {
+  const { cwd, url, run } = await workspace(t)
+  const root = new URL(url)
+  const api = section => `${root.origin}/api/project/${root.searchParams.get('project')}/${section}`
+  const begin = section => fetch(`${api(section)}${section.includes('?') ? '&' : '?'}view=edit`)
+  const save = (section, revision, text) =>
+    fetch(api(section), {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ action: 'replace', input: { revision, text } }),
+    })
+  await mkdir(join(cwd, 'docs'))
+  const path = join(cwd, 'docs/guide.md')
+  await writeFile(path, '## Original')
+  const file = 'document?id=docs/guide.md'
+  const first = await (await begin(file)).json()
+  assert.equal(first.text, '## Original')
+  await writeFile(path, '## External')
+  assert.equal((await save(file, first.revision, '## Revised')).status, 409)
+  assert.equal(await readFile(path, 'utf8'), '## External')
+  const { revision } = await (await begin(file)).json()
+  const results = await Promise.all(['One', 'Two'].map(name => save(file, revision, `## ${name}`)))
+  assert.deepEqual(results.map(r => r.status).sort(), [200, 409])
+  if (process.platform !== 'win32') {
+    await symlink(join(cwd, '.shift/board.md'), join(cwd, 'docs/link.md'))
+    assert.equal((await begin('document?id=docs/link.md')).status, 400)
+  }
+  for (const id of ['.shift/board.md', '.shift/SHIFT.md', 'docs/../README.md', 'docs/missing.md']) {
+    assert.equal((await begin(`document?id=${id}`)).status, 400)
+  }
+  const owner = await (await begin('decisions')).json()
+  assert.equal((await save('decisions', owner.revision, '- Bad')).status, 400)
+  const rule = '## Rules\n\n- Check before saving.\n  Permanent'
+  assert.equal((await save('decisions', owner.revision, rule)).status, 200)
+  assert.equal(run('decisions'), rule)
+  await assert.rejects(readFile(join(cwd, '.shift/OWNER.md')), { code: 'ENOENT' })
+  assert.equal((await save('decisions', owner.revision, 'none')).status, 409)
+  assert.equal((await save('history', owner.revision, 'none')).status, 405)
+})
+
+// Draft and saved text share the same layout. Seeing the edited line alone
+// cannot tell us that the server accepted the revision.
+async function saveRecord(page) {
+  const [response] = await Promise.all([
+    page.waitForResponse(r => r.request().method() === 'POST' && /\/(document|decisions)$/.test(new URL(r.url()).pathname)),
+    page.locator('#content').getByRole('button', { name: 'Сохранить', exact: true }).click(),
+  ])
+  assert.equal(response.status(), 200)
+  await page.locator('article:not([inert]) [name=record]').waitFor()
+}
+
+test('workspace Markdown edits a section in place, keeps drafts on conflict and saves owner rules', {
+  skip: !executablePath,
+}, async t => {
+  const { page, url, cwd, run } = await workspace(t)
+  const file = join(cwd, 'docs/guide.md')
+  await mkdir(join(cwd, 'docs'))
+  const map =
+    '# Map\n<!-- shift:docs — generated -->\n- `docs/guide.md` — Guide\n\n  - Rules\\\n    When to use them.\n<!-- /shift:docs -->\n'
+  const original = '---\ndescription: Project\n---\n\n## Rules\n<!-- shift:summary Keep this. -->\n\nStart\n\n## Elsewhere\n\nKeep.'
+  await writeFile(file, original)
+  await writeFile(join(cwd, '.shift/SHIFT.md'), map)
+  await writeFile(join(cwd, '.shift/OWNER.md'), '## Rules\n\n- First rule\n  Permanent\n- Next rule\n  Until tested')
+  await page.goto(url)
+  const button = name => page.locator('#content').getByRole('button', { name, exact: true })
+  await page.locator('[data-page=map]').click()
+  assert.equal(await button('Исходник').count(), 0)
+  await button('Rules').click()
+  assert.equal(await button('Изменить').count(), 0)
+  const start = page.locator('article').getByText('Start', { exact: true })
+  const box = await start.boundingBox()
+  await page.mouse.move(box.x, box.y + 8)
+  await page.mouse.down()
+  await page.mouse.move(box.x + 35, box.y + 8, { steps: 5 })
+  await page.mouse.up()
+  assert.ok(await page.evaluate(() => window.getSelection().toString().includes('Sta')))
+  assert.ok(await button('Сохранить').isDisabled())
+  await start.click()
+  const editor = page.locator('[contenteditable=true][name=record]')
+  await editor.waitFor()
+  assert.equal(await editor.evaluate(el => el === document.activeElement && window.getSelection().anchorNode.textContent === 'Start'), true)
+  await page.keyboard.press('End')
+  await page.keyboard.insertText(' updated')
+  await saveRecord(page)
+  await page.locator('article').getByText('Start updated').waitFor()
+  const saved = original.replace('Start', 'Start updated')
+  assert.equal(await readFile(file, 'utf8'), saved)
+  await page.locator('article').getByText('Start updated').click()
+  await editor.waitFor()
+  await page.keyboard.press('End')
+  await page.keyboard.insertText(' Draft')
+  await writeFile(file, 'External change')
+  await button('Сохранить').click()
+  await page.locator('[role=alert]:visible').waitFor()
+  await editor.getByText('Start updated Draft').waitFor()
+  assert.equal(await readFile(file, 'utf8'), 'External change')
+  await button('Отмена').click()
+  await page.getByRole('button', { name: 'Не сохранять', exact: true }).click()
+  await page.locator('[data-page=decisions]').click()
+  await page.locator('article li').first().click()
+  await editor
+    .locator('li')
+    .first()
+    .click({ position: { x: 5, y: 5 } })
+  await page.keyboard.press('Home')
+  await page.keyboard.insertText('Updated ')
+  await saveRecord(page)
+  await page.locator('article li', { hasText: 'Updated' }).waitFor()
+  assert.equal(run('decisions'), '## Rules\n\n- Updated First rule\n  Permanent\n- Next rule\n  Until tested')
+})
+
+test('workspace Markdown offers blocks in ideas and points, with fixed rows and no command menu in case lists', {
+  skip: !executablePath,
+}, async t => {
+  const { page, run, url } = await workspace(t)
+  const item = run('case', 'create', 'List')
+  await page.goto(url)
+  const button = name => page.getByRole('button', { name, exact: true })
+  const write = async (name, command, text) => {
+    const area = page.locator(`[name="${name}"][contenteditable=true]`)
+    await area.click()
+    await page.keyboard.type(command)
+    await page.keyboard.press('Enter')
+    await page.keyboard.insertText(text)
+    return area
+  }
+  await page.locator('[data-page=ideas]').click()
+  const capture = await write('idea', '/h2', 'Plan')
+  await capture.locator('h2').waitFor()
+  await capture.press('Control+Enter')
+  await page.locator('[data-idea] h2').first().waitFor()
+  await button('Новый пункт…').click()
+  const point = await write('point', '/quote', 'Try it')
+  await point.locator('blockquote').waitFor()
+  await button('Сохранить').click()
+  await page.locator('li blockquote', { hasText: 'Try it' }).waitFor()
+  await page.locator('[data-page=cases]').click()
+  await page.locator('.card').click()
+  for (const [name, text] of [
+    ['decision', '/quote'],
+    ['criteria', '/case'],
+  ]) {
+    const placeholder = page.locator(`[name="${name}"] li[data-placeholder] p`)
+    await placeholder.click()
+    await page.keyboard.type(text)
+    assert.equal(await page.locator('.md-popup:popover-open').count(), 0)
+    assert.equal(await page.locator(`[data-list]:has([name="${name}"]) .md-rail`).count(), 0)
+    await page.keyboard.press('Enter')
+    await page.keyboard.type('Next')
+    assert.equal(await placeholder.count(), 1)
+  }
+  await button('Сохранить').click()
+  await page.getByRole('dialog').waitFor({ state: 'hidden' })
+  const saved = run('case', 'show', item.id)
+  assert.equal(saved.decision, '- /quote\n- Next')
+  assert.equal(saved.criteria, '- [ ] /case\n- [ ] Next')
+})
+
+test('the journal separates reads from prepared context on open, back and refresh', { skip: !executablePath }, async t => {
+  const { page, url } = await workspace(t)
+  const meta = { at: new Date().toISOString(), host: 'pi', role: 'main', session: 'example' }
+  const rows = [
+    { ...meta, id: 'c-1', doctrine: 'Legacy snapshot' },
+    { ...meta, id: 'c-2', kind: 'prepared', doctrine: 'Current snapshot' },
+    { ...meta, id: 'c-3', kind: 'read', path: 'docs/check.md', heading: 'Guide', text: 'Read result' },
+  ]
+  await page.route('**/contexts*', route => {
+    const id = new URL(route.request().url()).searchParams.get('id')
+    return route.fulfill({ json: id ? rows.find(row => row.id === id) : rows })
+  })
+  await page.goto(url)
+  const go = async key => {
+    await page.locator(`[data-page=${key}]`).click()
+    await page.locator(`[data-page=${key}][aria-current=true]`).waitFor()
+  }
+  const events = page.locator('.entry.context')
+  await go('contexts')
+  assert.equal(await events.count(), 2)
+  assert.equal(await events.filter({ hasText: 'docs/check.md' }).count(), 0)
+  await go('journal')
+  assert.equal(await events.count(), 1)
+  await events.filter({ hasText: 'docs/check.md' }).click()
+  await page.locator('article', { hasText: 'Read result' }).waitFor()
+  await page.locator('.back').click()
+  await events.first().waitFor()
+  assert.equal(await events.count(), 1)
+  assert.equal(await page.locator('[data-page=journal]').getAttribute('aria-current'), 'true')
+  rows.push({ ...meta, id: 'c-4', kind: 'read', path: 'docs/new.md' })
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
+  await events.filter({ hasText: 'docs/new.md' }).waitFor()
+  assert.equal(await events.count(), 2)
+  await go('contexts')
+  await events.first().click()
+  await page.locator('article', { hasText: 'Legacy snapshot' }).waitFor()
+})
+
+test('workspace Markdown shows immutable context and saved files without source controls', { skip: !executablePath }, async t => {
+  const { page, url } = await workspace(t)
+  const context = '<file path=".shift/OWNER.md">\n## Inside\n\n**Text**\n</file>'
+  const snap = {
+    id: 'c-1',
+    at: new Date().toISOString(),
+    host: 'pi',
+    role: 'worker',
+    source: 'prompt',
+    session: 'session',
+    doctrine: '<shift note="worker instructions">\nFollow the project rules.\n</shift>',
+    files: [context, '<file path="docs/terms.md">\n# Glossary\n</file>'].join('\n\n'),
+  }
+  const about = '---\ndescription: A saved shift\nat: 2026-12-01T12:30:00Z\ntokens: 162K → 8K\nsession: demo-main\n---\n'
+  const board = '## Status\n\n- **Done**'
+  await page.route('**/contexts*', route => route.fulfill({ json: route.request().url().includes('?') ? snap : [snap] }))
+  await page.route('**/history*', route =>
+    route.fulfill({
+      json: route.request().url().includes('?')
+        ? { about, files: { 'board.md': board, 'letter.md': '# Letter', 'settings.toml': 'schema = 3' } }
+        : [
+            { id: 's-1', about },
+            { id: 's-0', about: 'Earlier shift' },
+          ],
+    }),
+  )
+  await page.goto(url)
+  const controls = page.locator('#content')
+  const button = name => controls.getByRole('button', { name, exact: true })
+  await page.locator('[data-page=contexts]').click()
+  await page.locator('.entry.context').click()
+  await controls.locator('article', { hasText: 'Follow the project rules.' }).waitFor()
+  await controls.locator('article strong', { hasText: 'Text' }).waitFor()
+  await controls.locator('article h1', { hasText: 'Glossary' }).waitFor()
+  assert.deepEqual(await controls.locator(':scope > h3').allTextContents(), ['Инструкция', 'OWNER.md', 'docs/terms.md'])
+  assert.equal(await controls.locator('article').count(), 3)
+  assert.equal(await button('Изменить').count(), 0)
+  assert.equal(await button('Исходник').count(), 0)
+  await page.locator('[data-page=history]').click()
+  const row = page.locator('.entry.shift', { hasText: 'A saved shift' })
+  assert.doesNotMatch(await row.textContent(), /description:|---/)
+  await page.locator('.entry.shift', { hasText: 'Earlier shift' }).waitFor()
+  await row.click()
+  await controls.getByText('A saved shift', { exact: true }).waitFor()
+  await controls.getByText(/162K → 8K/).waitFor()
+  assert.equal(await controls.locator('article:empty').count(), 0)
+  await controls.locator('article strong', { hasText: 'Done' }).waitFor()
+  assert.equal(await button('Изменить').count(), 0)
+  assert.equal(await button('Исходник').count(), 0)
+  await controls.locator('article h1', { hasText: 'Letter' }).waitFor()
+})
+
+test('empty editors keep block controls beside the first line and reachable before any pointer move', {
+  skip: !executablePath,
+}, async t => {
+  const { page, url } = await workspace(t)
+  await page.goto(url)
+  const check = async name => {
+    const field = page.locator(`[contenteditable=true][name=${name}]`)
+    await field.focus()
+    const plus = field.locator('..').locator('.md-rail button').first()
+    const box = await field.boundingBox()
+    const button = await plus.boundingBox()
+    assert.ok(Math.abs(button.y - box.y) < 3, `${name} line at ${box.y} and controls at ${button.y}`)
+    await page.mouse.move(box.x + 25, box.y + 10)
+    await page.mouse.move(button.x + 8, button.y + 10, { steps: 12 })
+    assert.equal(await plus.evaluate(node => getComputedStyle(node.parentElement).opacity), '1')
+    await page.mouse.down()
+    await page.mouse.up()
+    await page.locator('.md-popup:popover-open input').waitFor()
+    await page.keyboard.press('Escape')
+  }
+  await page.locator('[data-page=ideas]').click()
+  await check('idea')
+  await page.locator('[data-page=cases]').click()
+  await page.locator('.new-case').click()
+  await check('description')
+  await check('summary')
+})
+
+test('editor hints leave the caret clear even when the task checkbox changes width', { skip: !executablePath }, async t => {
+  const { page, url } = await workspace(t)
+  await page.goto(url)
+  await page.locator('.new-case').click()
+  await page.locator('[name=criteria] input').evaluate(el => {
+    el.style.width = '24px'
+  })
+  for (const name of ['description', 'criteria', 'decision', 'summary']) {
+    const line = page.locator(`[name=${name}] p`)
+    await line.click()
+    const gap = await line.evaluate(el => {
+      const hint = getComputedStyle(el, '::before')
+      if (hint.content === 'none') return 0
+      const caret = document.createRange()
+      caret.selectNode(el.querySelector('br'))
+      return el.getBoundingClientRect().left + parseFloat(hint.left) - caret.getBoundingClientRect().left
+    })
+    assert.ok(gap >= 2 && gap <= 5, `${name} hint gap: ${gap}px`)
+  }
+})
+
+test('continue after a code block without Enter and send a task list comment with the button', { skip: !executablePath }, async t => {
+  const { page, run, url } = await workspace(t)
+  const description = 'Before\n\n```js\nexample()\n```'
+  const row = run('case', 'create', 'Continue', '--description', description, '--summary', 'Ready')
+  await page.goto(url)
+  const button = name => page.getByRole('button', { name, exact: true })
+  const append = page.locator('[name=description] ~ button')
+  await page.locator('.card').click()
+  await append.click()
+  await button('Закрыть').click()
+  await page.getByRole('dialog').waitFor({ state: 'hidden' })
+  assert.deepEqual(run('case', 'show', row.id), row)
+  await page.locator('.card').click()
+  await append.click()
+  await page.keyboard.insertText('After')
+  await page.locator('[name=description] > p', { hasText: 'After' }).waitFor()
+  const note = page.locator('[name=comment]')
+  await note.click()
+  await page.keyboard.type('/task')
+  await page.keyboard.press('Enter')
+  await page.keyboard.insertText('Check')
+  await note.getByRole('checkbox').click()
+  await button('Добавить комментарий').click()
+  await button('Ответить с цитатой').waitFor()
+  await button('Сохранить').click()
+  await page.getByRole('dialog').waitFor({ state: 'hidden' })
+  const saved = run('case', 'show', row.id)
+  assert.equal(saved.description, `${description}\n\nAfter`)
+  assert.equal(saved.comments[0].text, '- [x] Check')
+})
+
+test('a new OWNER bullet with a hard break keeps the duration of both decisions', { skip: !executablePath }, async t => {
+  const { page, run, cwd, url } = await workspace(t)
+  const initial = '# Owner\n\n## Policy\n\n- Existing rule\n  Until merged'
+  await writeFile(join(cwd, '.shift/OWNER.md'), initial)
+  await page.goto(url)
+  await page.locator('[data-page=temporary]').click()
+  await page.locator('article li').click()
+  const editor = page.locator('[name=record]')
+  await editor.press('Control+End')
+  await page.keyboard.press('Enter')
+  await page.keyboard.insertText('Another rule')
+  await page.keyboard.press('Shift+Enter')
+  await page.keyboard.insertText('reviewed')
+  await saveRecord(page)
+  await page.locator('article li', { hasText: 'Another rule' }).waitFor()
+  assert.equal(run('decisions'), `${initial}\n- Another rule\n  Until reviewed`)
+})
+
+test('block actions align with the first line of headings, nested content and the continuation hint', {
+  skip: !executablePath,
+}, async t => {
+  const { page, run, url } = await workspace(t)
+  const description = [
+    '# Title',
+    `## ${'Long heading '.repeat(16)}`,
+    'Text',
+    '> Quote',
+    '- [ ] Item',
+    '| Table |\n| --- |\n| Body |',
+    '```\nCode\n```',
+  ].join('\n\n')
+  run('case', 'create', 'Align', '--description', description)
+  await page.goto(url)
+  await page.locator('.card').click()
+  const editor = page.locator('[name=description]')
+  const controls = editor.locator('..').locator('.md-rail button:visible')
+  for (const selector of ['h1', 'h2', '> p', 'blockquote p', 'li p', 'th p', 'pre code', '~ button']) {
+    const line = page.locator(`[name=description] ${selector}`).first()
+    await line.hover({ position: { x: 4, y: 6 } })
+    const center = await line.evaluate(el => {
+      const range = document.createRange()
+      range.selectNodeContents(el)
+      const rect = range.getClientRects()[0]
+      return rect.top + rect.height / 2
+    })
+    const offsets = await controls.evaluateAll(
+      (buttons, center) =>
+        buttons.map(b => {
+          const box = b.querySelector('svg').getBoundingClientRect()
+          return box.top + box.height / 2 - center
+        }),
+      center,
+    )
+    assert.equal(offsets.length, selector === '~ button' ? 1 : 2)
+    assert.ok(
+      offsets.every(offset => Math.abs(offset) < 1),
+      `${selector} offsets ${offsets}`,
+    )
+  }
+  await controls.first().click()
+  await page.getByRole('button', { name: 'Заголовок 2', exact: true }).click()
+  await page.keyboard.insertText('At the end')
+  await editor.locator('h2:last-child', { hasText: 'At the end' }).waitFor()
+})
+
+test('idea references align block actions with the underlined first line', { skip: !executablePath }, async t => {
+  const { page, run, url } = await workspace(t)
+  run('case', 'create', 'Idea link')
+  await page.route('**/ideas', route => route.fulfill({ json: [{ id: 1, text: 'тест' }] }))
+  await page.goto(url)
+  await page.locator('.card').click()
+  const field = page.locator('[name=description]')
+  await field.click()
+  for (const command of ['/idea', '/ideas']) {
+    await page.keyboard.insertText(command)
+    await field.press('Enter')
+    await page.locator('.md-popup:popover-open').getByRole('button', { name: 'тест' }).click()
+    const link = field.locator('a[href="#idea/1"]')
+    await link.hover()
+    assert.equal(await field.textContent(), 'тест')
+    const offsets = await link.evaluate(node => {
+      const line = node.getClientRects()[0]
+      const center = line.top + (line.height + Number.parseFloat(getComputedStyle(node).textUnderlineOffset)) / 2
+      return Array.from(node.closest('[role=textbox]').parentElement.querySelectorAll('.md-rail svg'), svg => {
+        const box = svg.getBoundingClientRect()
+        return box.top + box.height / 2 - center
+      })
+    })
+    assert.equal(offsets.length, 2)
+    assert.ok(offsets.every(value => Math.abs(value) < 1))
+    await field.fill('')
+  }
+})
+
+test('command lists scroll inside the frame and stop at the last command', { skip: !executablePath }, async t => {
+  const { page, url } = await workspace(t)
+  await page.goto(url)
+  await page.locator('.new-case').click()
+  const editor = page.locator('[name=description]')
+  const panel = page.locator('.md-popup:popover-open')
+  for (const mode of ['search', 'slash']) {
+    if (mode === 'search') {
+      await editor.hover()
+      await editor.locator('..').locator('.md-rail button').first().click()
+    } else {
+      await editor.click()
+      await page.keyboard.type('/')
+    }
+    const list = panel.locator('> div')
+    await list.hover()
+    await page.mouse.wheel(0, 1600)
+    await page.waitForFunction(() => {
+      const entries = document.querySelector('.md-popup:popover-open > div')
+      return entries && entries.scrollHeight - entries.clientHeight - entries.scrollTop < 1
+    })
+    const last = list.locator('button').last()
+    assert.equal(await last.locator('code').textContent(), '/idea')
+    await last.hover()
+    const frame = await panel.boundingBox()
+    const entries = await list.boundingBox()
+    const item = await last.boundingBox()
+    assert.ok(Math.abs(entries.y + entries.height - item.y - item.height) < 1)
+    assert.ok(frame.y + frame.height - entries.y - entries.height >= 5)
+    await page.mouse.move(frame.x + 50, frame.y + frame.height - 2)
+    assert.ok(await panel.isVisible())
+    await page.keyboard.press('ArrowUp')
+    assert.equal(await last.getAttribute('data-current'), '')
+    await page.keyboard.press('ArrowDown')
+    const first = await list.locator('button').first().boundingBox()
+    assert.ok(Math.abs(first.y - entries.y) < 1)
+    await page.keyboard.press('Escape')
+  }
+})
+
+test('owner navigation shows two pages and both block menus offer only group and rule', { skip: !executablePath }, async t => {
+  const { page, run, cwd, url } = await workspace(t)
+  const initial = '# Решения\n\n## Работа с делами\n\n- Сохранить итог.\n  Permanent'
+  await writeFile(join(cwd, '.shift/OWNER.md'), initial)
+  await page.goto(url)
+  const permanent = page.locator('[data-page=decisions]')
+  await permanent.click()
+  assert.deepEqual(await permanent.locator('..').locator('button').allTextContents(), ['Постоянные', 'Временные'])
+  await page.locator('article li').click()
+  const editor = page.locator('[name=record]')
+  await editor.press('Control+End')
+  await page.keyboard.press('Enter')
+  await page.keyboard.press('Enter')
+  await page.keyboard.type('/')
+  const menu = page.locator('.md-popup:visible code')
+  await menu.first().waitFor()
+  assert.deepEqual(await menu.allTextContents(), ['/h2', '/bullet'])
+  await page.keyboard.type('h2')
+  await page.keyboard.press('Enter')
+  await page.keyboard.insertText('Тест')
+  await page.keyboard.press('Enter')
+  await page.keyboard.type('/bullet')
+  await page.keyboard.press('Enter')
+  await page.keyboard.insertText('проверка')
+  await page.locator('#content .md-rail button').first().click()
+  await menu.first().waitFor()
+  assert.deepEqual(await menu.allTextContents(), ['/h2', '/bullet'])
+  await page.keyboard.press('Escape')
+  await saveRecord(page)
+  await page.locator('article li', { hasText: 'проверка' }).waitFor()
+  assert.equal(run('decisions'), `${initial}\n\n## Тест\n\n- проверка\n  Permanent`)
+  assert.doesNotMatch(await page.locator('article').textContent(), /Permanent/)
+})
+
+test('owner decisions infer the duration, edit a condition and preserve a concurrent CLI change', { skip: !executablePath }, async t => {
+  const { page, run, cwd, url } = await workspace(t)
+  await writeFile(join(cwd, '.shift/OWNER.md'), 'none')
+  await page.goto(url)
+  const editor = page.locator('[name=record]')
+  const button = name => page.getByRole('button', { name, exact: true })
+  await page.locator('[data-page=temporary]').click()
+  await page.locator('article').click()
+  await editor.click()
+  await page.keyboard.insertText('Второе')
+  await button('Сохранить').click()
+  await page.locator('[role=alert]', { hasText: 'Второе' }).waitFor()
+  assert.equal(run('decisions'), 'none')
+  await button('Когда правило перестанет действовать?').click()
+  await page.keyboard.insertText('готово')
+  await saveRecord(page)
+  await page.locator('article li', { hasText: 'Второе' }).waitFor()
+  assert.equal(run('decisions'), '- Второе\n  Until готово')
+  await page.locator('article li').click()
+  await editor.press('Control+End')
+  await page.keyboard.insertText(' к показу')
+  await saveRecord(page)
+  await page.locator('article li', { hasText: 'к показу' }).waitFor()
+  assert.equal(run('decisions'), '- Второе\n  Until готово к показу')
+  await page.locator('[data-page=decisions]').click()
+  await page.locator('[data-page=decisions][aria-current=true]').waitFor()
+  await page.locator('article [name=record] p:has(br)').click()
+  await editor.click()
+  await page.keyboard.insertText('Первое')
+  await button('Напишите новое правило…').click()
+  await page.keyboard.insertText('Еще одно')
+  await saveRecord(page)
+  await page.locator('article li', { hasText: 'Первое' }).waitFor()
+  assert.equal(run('decisions', 'permanent'), '- Первое\n- Еще одно')
+  await page.locator('article li').first().click()
+  await editor.press('Control+End')
+  await page.keyboard.insertText(' правка')
+  run('decisions', 'temporary', 'CLI', '--group', 'Deploy', '--until', 'done')
+  await button('Сохранить').click()
+  await page.locator('[role=alert]:visible').waitFor()
+  await editor.getByText(/правка/).waitFor()
+  assert.match(run('decisions', 'temporary'), /Until done/)
+  assert.doesNotMatch(run('decisions'), /правка/)
+})
+
+test('a grouped owner edit keeps linked tasks, formatted conditions and the other category', { skip: !executablePath }, async t => {
+  const { page, cwd, url, run } = await workspace(t)
+  const initial =
+    '# Owner\r\n\r\n## [Deploy](docs/deploy.md)\r\n\r\n- First\r\n  [tasks CASE-5] · Permanent\r\n- **Second**\r\n  [tasks CASE-2, CASE-3] · Until `done`\r\n'
+  await writeFile(join(cwd, '.shift/OWNER.md'), initial)
+  await page.goto(url)
+  await page.locator('[data-page=temporary]').click()
+  await page.locator('article li').click()
+  const editor = page.locator('[name=record]')
+  await editor.press('Control+End')
+  await page.keyboard.press('ArrowRight')
+  await page.keyboard.insertText('now')
+  await saveRecord(page)
+  await page.locator('article li', { hasText: 'now' }).waitFor()
+  assert.equal(run('decisions'), initial.replace('`done`', '`done` now'))
+  await page.locator('[data-page=decisions]').click()
+  await page.locator('article li', { hasText: 'First' }).click()
+  await editor.press('Control+End')
+  await page.keyboard.insertText(' updated')
+  await saveRecord(page)
+  await page.locator('article li', { hasText: 'updated' }).waitFor()
+  assert.equal(run('decisions'), initial.replace('`done`', '`done` now').replace('First', 'First updated'))
+})
+
+test('owner headings and rules keep their positions when editing starts', { skip: !executablePath }, async t => {
+  const { page, cwd, url } = await workspace(t)
+  await writeFile(join(cwd, '.shift/OWNER.md'), '## First\n\n- First rule\n  Permanent\n\n## Second\n\n- Second rule\n  Permanent')
+  await page.goto(url)
+  await page.locator('[data-page=decisions]').click()
+  const positions = () =>
+    page.locator('#content h2, #content li').evaluateAll(nodes =>
+      nodes.map(node => {
+        const range = document.createRange()
+        range.selectNodeContents(node.querySelector('p') ?? node)
+        const { x, y } = range.getBoundingClientRect()
+        return [x, y]
+      }),
+    )
+  await page.locator('#content li').last().waitFor()
+  const before = await positions()
+  await page.locator('#content li').last().click()
+  await page.locator('[name=record]:focus').waitFor()
+  assert.deepEqual(await positions(), before)
+})
+
+async function textOrigin(locator) {
+  return locator.evaluate(node => {
+    const range = document.createRange()
+    range.selectNodeContents(document.createTreeWalker(node, NodeFilter.SHOW_TEXT).nextNode())
+    const { x, y } = range.getClientRects()[0]
+    return [x, y]
+  })
+}
+
+test('idea, point and comment stay under the pointer on entry', { skip: !executablePath }, async t => {
+  const { page, url, run } = await workspace(t)
+  const item = run('case', 'create', 'Case')
+  run('case', 'comment', item.id, '**Remark**')
+  await page.goto(url)
+  await page.locator('[data-page=ideas]').click()
+  await page.locator('[name=idea]').fill('Idea A')
+  await page.locator('[name=idea]').press('Control+Enter')
+  const positions = []
+  const before = []
+  const track = async (read, edit) => {
+    before.push(await textOrigin(read))
+    await read.click()
+    positions.push(await textOrigin(edit))
+  }
+  await track(page.locator('[data-idea]').getByText('Idea A', { exact: true }), page.locator('[name=ideaText] p'))
+  await page.getByRole('button', { name: 'Новый пункт…' }).click()
+  await page.locator('[name=point]').fill('Record')
+  await page.getByRole('button', { name: 'Сохранить', exact: true }).click()
+  await track(page.locator('[data-editable]').getByText('Record', { exact: true }), page.locator('[name=point] p'))
+  await page.locator('[data-page=cases]').click()
+  await page.locator('.card').click()
+  await track(page.locator('[data-editable] strong'), page.locator('[name=comment] strong'))
+  assert.deepEqual(positions, before)
+})
+
+test('long titles and multiline source tags keep their bounds on click', { skip: !executablePath }, async t => {
+  const { page, url, run } = await workspace(t)
+  run(
+    'case',
+    'create',
+    'Long title that wraps over multiple lines '.repeat(3),
+    '--source',
+    'First\nSecond phrase which wraps in a narrow column and ends here',
+  )
+  await page.goto(url)
+  await page.locator('.card').click()
+  for (const width of [1280, 390]) {
+    await page.setViewportSize({ width, height: 800 })
+    const title = page.locator('[data-title]')
+    const bounds = () => Promise.all([title.boundingBox(), textOrigin(title.locator('small'))])
+    const original = await bounds()
+    await title.locator('button').click()
+    assert.deepEqual(await bounds(), original)
+    await page.locator('[name=title]').press('Escape')
+    const source = page.locator('#overlay section[data-editable]', { hasText: 'Second phrase' })
+    await source.scrollIntoViewIfNeeded()
+    const before = await source.boundingBox()
+    await source.click()
+    const editor = page.locator('[name=source]')
+    assert.deepEqual(await editor.boundingBox(), before)
+    await editor.press('Escape')
+  }
+})
+
+test('the visual document keeps text in place and follows protected footnotes both ways', { skip: !executablePath }, async t => {
+  const { page, cwd, url } = await workspace(t)
+  await mkdir(join(cwd, 'docs'))
+  const file = join(cwd, 'docs/guide.md')
+  const source = '## Guide\n\nOpening\n\nText[^1]\n\n[^1]: Source'
+  await writeFile(file, source)
+  await writeFile(join(cwd, '.shift/SHIFT.md'), '# Map\n<!-- shift:docs — generated -->\n- `docs/guide.md` — Guide\n<!-- /shift:docs -->\n')
+  await page.goto(url)
+  await page.locator('[data-page=map]').click()
+  await page.locator('#content button', { hasText: 'docs/guide.md' }).click()
+  const text = page.locator('article p', { hasText: 'Opening' })
+  const original = await textOrigin(text)
+  await text.click()
+  assert.deepEqual(await textOrigin(text), original)
+  await page.locator('article sup a').click()
+  await page.locator('article [data-focus] a[data-footnote-backref]').click()
+  await page.locator('article [data-focus] sup a').waitFor()
+  await text.click()
+  await page.keyboard.press('End')
+  await page.keyboard.insertText(' edit')
+  await saveRecord(page)
+  await page.locator('article sup a').waitFor()
+  assert.equal(await readFile(file, 'utf8'), source.replace('Opening', 'Opening edit'))
+})
+
+test('dirty cards guard reload and older servers cannot corrupt multiple sources', { skip: !executablePath }, async t => {
+  const { page, url, run } = await workspace(t)
+  const row = run('case', 'create', 'Legacy tags', '--source', 'First', '--source', 'Second')
+  await page.route('**/cases?view=editor*', route => route.fulfill({ json: row }))
+  await page.goto(url)
+  await page.locator('.card').click()
+  await page.getByText('Second', { exact: true }).click()
+  assert.equal(await page.locator('[name=source]').count(), 0)
+  assert.equal(await page.getByRole('button', { name: 'Убрать источник' }).count(), 0)
+  const canLeave = () => page.evaluate(() => window.dispatchEvent(new Event('beforeunload', { cancelable: true })))
+  assert.equal(await canLeave(), true)
+  await page.locator('[name=description]').fill('Local draft')
+  assert.equal(await canLeave(), false)
+  await page.getByRole('button', { name: 'Сохранить', exact: true }).click()
+  await page.getByRole('dialog').waitFor({ state: 'hidden' })
+  assert.equal(await canLeave(), true)
+  assert.deepEqual(run('case', 'show', row.id).sources, row.sources)
+})
+
+test('a stale section opens the full document and Backspace preserves its protected hint', { skip: !executablePath }, async t => {
+  const { page, url, cwd } = await workspace(t)
+  await mkdir(join(cwd, 'docs'))
+  const file = join(cwd, 'docs/guide.md')
+  const source = '---\ndescription: Example\n---\n\n## New\n<!-- shift:summary Keep this. -->\n\nText\n'
+  await writeFile(file, source)
+  await writeFile(
+    join(cwd, '.shift/SHIFT.md'),
+    '# Map\n<!-- shift:docs — generated -->\n- `docs/guide.md` — Guide\n\n  - Old\n<!-- /shift:docs -->\n',
+  )
+  await page.goto(url)
+  await page.locator('[data-page=map]').click()
+  await page.locator('#content').getByRole('button', { name: 'Old' }).click()
+  const doc = page.locator('[name=record]')
+  await doc.getByText('Text', { exact: true }).click()
+  await page.keyboard.press('Home')
+  await page.keyboard.press('Backspace')
+  assert.equal(await doc.locator('[data-source-block]').count(), 2)
+  await doc.locator('[data-source-block]').last().hover()
+  assert.ok(await page.locator('.md-rail button').last().isHidden())
+  await page.keyboard.press('End')
+  await page.keyboard.insertText(' updated')
+  await saveRecord(page)
+  assert.equal(await readFile(file, 'utf8'), source.replace('Text', 'Text updated'))
+})
+
+test('a CLI issue number in an expiry condition keeps its whole group editable', { skip: !executablePath }, async t => {
+  const { page, url, run } = await workspace(t)
+  run('decisions', 'temporary', 'Confirm this', '--group', 'Rules', '--until', '#123 is closed')
+  run('decisions', 'temporary', 'Deploy', '--group', 'Rules', '--until', 'ready')
+  await page.goto(url)
+  await page.locator('[data-page=temporary]').click()
+  await page.locator('article li', { hasText: 'Deploy' }).click()
+  await page.keyboard.press('Control+End')
+  await page.keyboard.insertText(' now')
+  await saveRecord(page)
+  assert.match(run('decisions'), /Until #123 is closed[\s\S]*Until ready now/)
+})
+
+test('an explicit Markdown case link in a retained letter opens the matching card', { skip: !executablePath }, async t => {
+  const { page, url, run } = await workspace(t)
+  const { id } = run('case', 'create', 'From letter')
+  const snap = { id: 's-1', about: 'Snapshot', caseIds: [id], files: { 'letter.md': `[Open card](#case/${id})` } }
+  await page.route('**/history*', route => route.fulfill({ json: route.request().url().includes('?') ? snap : [snap] }))
+  await page.goto(url)
+  await page.locator('[data-page=history]').click()
+  await page.locator('.entry.shift').click()
+  await page.getByText('Open card').click()
+  await page.getByRole('dialog').getByText('From letter', { exact: true }).waitFor()
+})
+
+test('permanent group recipients expand around the current choice and cover new rules', { skip: !executablePath }, async t => {
+  const { page, url, run } = await workspace(t)
+  run('decisions', 'permanent', 'First', '--group', 'Group')
+  run('decisions', 'permanent', 'Second', '--group', 'Group')
+  run('decisions', 'permanent', 'Another', '--group', 'Others', '--recipient', 'worker')
+  run('decisions', 'temporary', 'Temp', '--group', 'Group', '--until', 'approved')
+  await page.goto(url)
+  await page.locator('[data-page=decisions]').click()
+  const editor = page.locator('[name=record]')
+  const pickers = editor.locator('[aria-haspopup=listbox]')
+  const first = pickers.first()
+  const choose = async (target, current, next) => {
+    assert.equal(await target.textContent(), current)
+    const before = await target.boundingBox()
+    await target.click()
+    const items = page.getByRole('option')
+    await items.first().waitFor()
+    assert.deepEqual(await items.allTextContents(), ['main', 'all', 'worker'])
+    const selected = await page.getByRole('option', { name: current, exact: true }).boundingBox()
+    assert.ok(Math.abs(before.x - selected.x) < 1 && Math.abs(before.y - selected.y) < 1, JSON.stringify({ before, selected }))
+    await page.getByRole('option', { name: next, exact: true }).click()
+    await page.getByRole('listbox').waitFor({ state: 'hidden' })
+    assert.equal(await target.textContent(), next)
+  }
+  await first.waitFor()
+  assert.deepEqual(await pickers.allTextContents(), ['all', 'worker'])
+  await page.locator('header').getByRole('button', { name: 'English' }).click()
+  assert.equal(await first.getAttribute('aria-label'), 'Group recipient · all')
+  await page.locator('header').getByRole('button', { name: 'Русский' }).click()
+  assert.equal(await first.getAttribute('aria-label'), 'Получатель группы · all')
+  await choose(first, 'all', 'main')
+  await page.keyboard.press('Control+z')
+  assert.deepEqual(await pickers.allTextContents(), ['all', 'worker'])
+  await page.keyboard.press('Control+Shift+z')
+  assert.deepEqual(await pickers.allTextContents(), ['main', 'worker'])
+  await choose(first, 'main', 'worker')
+  await choose(first, 'worker', 'main')
+  await saveRecord(page)
+  assert.match(
+    run('decisions'),
+    /First\n {2}Permanent main\n- Second\n {2}Permanent main\n- Temp\n {2}Until approved[\s\S]*Another\n {2}Permanent worker/,
+  )
+  await page.reload()
+  await first.waitFor()
+  assert.deepEqual(await pickers.allTextContents(), ['main', 'worker'])
+  await editor.locator('li').first().click()
+  await page.keyboard.press('End')
+  await page.keyboard.press('Enter')
+  await page.keyboard.insertText('Middle')
+  assert.deepEqual(await pickers.allTextContents(), ['main', 'worker'])
+  await saveRecord(page)
+  assert.match(
+    run('decisions'),
+    /First\n {2}Permanent main\n- Middle\n {2}Permanent main\n- Temp\n {2}Until approved\n- Second\n {2}Permanent main/,
+  )
+  await page.locator('[data-page=temporary]').click()
+  await editor.locator('li', { hasText: 'Temp' }).waitFor()
+  assert.equal(await pickers.count(), 0)
+})
+
+test('the owner gutter stays in place between a group heading and an empty view', { skip: !executablePath }, async t => {
+  const { page, url, run } = await workspace(t)
+  run('decisions', 'permanent', 'First', '--group', 'Group')
+  await page.goto(url)
+  const rail = page.locator('#content .md-rail')
+  const first = async (view, selector) => {
+    if (await page.locator('#sidebar').isHidden()) await page.locator('#collapse button').click()
+    await page.locator(`[data-page=${view}]`).click()
+    const block = page.locator(`[name=record] > ${selector}:first-child`)
+    await block.hover()
+    await rail.waitFor()
+    const before = await rail.boundingBox()
+    assert.ok(before)
+    await block.click()
+    assert.deepEqual(await rail.boundingBox(), before)
+    return before
+  }
+  for (const width of [1280, 390]) {
+    await page.setViewportSize({ width, height: 800 })
+    const filled = await first('decisions', 'h2')
+    assert.deepEqual(await first('temporary', 'p'), filled)
+    assert.deepEqual(await first('decisions', 'h2'), filled)
+    assert.deepEqual(await first('temporary', 'p'), filled)
+  }
+})
+
+test('owner list controls follow a single rule for insert, drag, duplicate and delete', { skip: !executablePath }, async t => {
+  const { page, cwd, url, run } = await workspace(t)
+  const long = 'A long decision '.repeat(13).trim()
+  const source = `## Group\n\n- ${long}\n  Permanent main\n- Second\n  Permanent main\n- Third\n  Permanent main`
+  await writeFile(join(cwd, '.shift/OWNER.md'), source)
+  await page.goto(url)
+  await page.locator('[data-page=decisions]').click()
+  const items = page.locator('[name=record] li')
+  const recipients = page.locator('[name=record] [aria-haspopup=listbox]')
+  const rail = page.locator('#content .md-rail')
+  const grip = rail.locator('button').last()
+  await items.first().waitFor()
+  assert.equal(await items.locator('[aria-haspopup=listbox]').count(), 0)
+  assert.equal(await page.locator('[name=record] h2 [aria-haspopup=listbox]').count(), 1)
+  for (const item of await items.all()) {
+    await item.hover()
+    const box = await item.boundingBox()
+    assert.equal((await rail.boundingBox()).y, box.y)
+  }
+  await items.nth(1).hover()
+  await grip.dragTo(items.first())
+  assert.deepEqual(await recipients.allTextContents(), ['main'])
+  await items.nth(1).hover()
+  await rail.locator('button').first().click()
+  await page.locator('.md-popup:visible').getByText('/bullet').click()
+  await page.keyboard.insertText('Inserted')
+  assert.equal(await items.count(), 4)
+  const action = async label => {
+    await items.nth(1).hover()
+    await grip.click()
+    await page.locator('.md-popup:visible').getByRole('button', { name: label }).click()
+  }
+  await action('Дублировать блок')
+  assert.equal(await items.count(), 5)
+  await action('Удалить блок')
+  await items.nth(2).hover()
+  await rail.locator('button').first().click()
+  await page.locator('.md-popup:visible').getByText('/h2').click()
+  await page.keyboard.insertText('Next group')
+  assert.deepEqual(await recipients.allTextContents(), ['main', 'all'])
+  await saveRecord(page)
+  assert.equal(
+    run('decisions'),
+    `## Group\n\n- Second\n  Permanent main\n- ${long}\n  Permanent main\n- Inserted\n  Permanent main\n\n## Next group\n\n- Third\n  Permanent`,
+  )
+})
+
+test('temporary owner list controls move the condition with its rule', { skip: !executablePath }, async t => {
+  const { page, cwd, url, run } = await workspace(t)
+  const first = '- First\n  Until reviewed'
+  const second = '- Second\n  Until #123 closes'
+  const third = '- Third\n  Until ready'
+  await writeFile(join(cwd, '.shift/OWNER.md'), `## Group\n\n${first}\n${second}\n${third}`)
+  await page.goto(url)
+  await page.locator('[data-page=temporary]').click()
+  const items = page.locator('[name=record] li')
+  const rail = page.locator('#content .md-rail')
+  await items.nth(1).hover()
+  assert.equal((await rail.boundingBox()).y, (await items.nth(1).boundingBox()).y)
+  await rail.locator('button').last().dragTo(items.last())
+  await saveRecord(page)
+  assert.equal(run('decisions'), `## Group\n\n${first}\n${third}\n${second}`)
+})
+
+test('unnamed and migrated permanent groups start shared and a moved rule adopts its destination', { skip: !executablePath }, async t => {
+  const { page, cwd, run, url } = await workspace(t)
+  await writeFile(
+    join(cwd, '.shift/OWNER.md'),
+    '# Rules\n\n- No heading\n  Permanent\n- Same group\n  Permanent\n\n## Expiry\n\n- Temporary\n  Until done\n\n## Legacy\n\n- Old\n  Permanent\n\n## Agents\n\n- Other\n  Permanent worker',
+  )
+  await page.goto(url)
+  await page.locator('[data-page=decisions]').click()
+  const editor = page.locator('[name=record]')
+  const labels = editor.locator('[aria-haspopup=listbox]')
+  await labels.first().waitFor()
+  assert.deepEqual(await labels.allTextContents(), ['all', 'all', 'worker'])
+  await labels.first().click()
+  await page.getByRole('option', { name: 'main' }).click()
+  await saveRecord(page)
+  assert.match(run('decisions'), /No heading\n {2}Permanent main\n- Same group\n {2}Permanent main/)
+  await editor.locator('li', { hasText: 'Old' }).hover()
+  await page
+    .locator('#content .md-rail button')
+    .last()
+    .dragTo(editor.locator('li', { hasText: 'Other' }))
+  await saveRecord(page)
+  const saved = run('decisions')
+  assert.match(saved, /Other\n {2}Permanent worker\n- Old\n {2}Permanent worker/)
+  assert.match(saved, /Temporary\n {2}Until done/)
+  assert.deepEqual(await labels.allTextContents(), ['main', 'worker'])
+  run('decisions', 'permanent', '--group', 'Agents', '--recipient', 'main')
+  run('decisions', 'permanent', 'Added', '--group', 'Agents')
+  assert.match(run('decisions'), /Other\n {2}Permanent main\n- Old\n {2}Permanent main\n- Added\n {2}Permanent main/)
+})
+
+test('reset filters shares the second row with new case', { skip: !executablePath }, async t => {
+  const { page, url, run } = await workspace(t)
+  run('case', 'create', 'Open')
+  run('case', 'create', 'Finished', '--status', 'Done')
+  await page.setViewportSize({ width: 1600, height: 800 })
+  await page.goto(url)
+  await page.locator('[data-page=list]').click()
+  await page.locator('.case-row').last().waitFor()
+  const create = page.locator('.filters .new-case')
+  const reset = page.locator('.filters .reset')
+  const before = await create.boundingBox()
+  await page.locator('.filters').getByText('Незавершенные').click()
+  await reset.waitFor()
+  assert.deepEqual(await create.boundingBox(), before)
+  for (const width of [1600, 1024, 390, 320]) {
+    await page.setViewportSize({ width, height: 790 })
+    const left = await reset.boundingBox()
+    const right = await create.boundingBox()
+    assert.equal(left.y, right.y)
+    assert.ok(left.x + left.width < right.x)
+    assert.ok(right.x + right.width <= width)
+    await page.waitForFunction(() => document.documentElement.scrollWidth <= innerWidth)
+  }
+  await reset.click()
+  await reset.waitFor({ state: 'hidden' })
+  assert.equal(await page.locator('.case-row').count(), 2)
+})

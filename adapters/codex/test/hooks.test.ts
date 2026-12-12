@@ -740,7 +740,14 @@ test('subagent hooks cannot restore the main letter or initiate a shift', async 
 test('a worker launch survives hook restart and direct calls leave the neighbouring main receipt intact', async () => {
   const { rawHook, home, root } = await fixture(true)
   await writeFile(join(root, '.shift/workspace-id'), '3ae6434e-2939-48f5-bc7d-f64660177371')
-  expect((await rawHook('SessionStart')).hookSpecificOutput?.additionalContext).toContain('Unrelated decision')
+  await writeFile(
+    join(root, '.shift/OWNER.md'),
+    '- Unrelated decision\n  Permanent\n- Lead rule\n  Permanent main\n- Helper rule\n  Permanent worker',
+  )
+  const mainBlock = (await rawHook('SessionStart')).hookSpecificOutput?.additionalContext
+  expect(mainBlock).toContain('Unrelated decision')
+  expect(mainBlock).toContain('Lead rule')
+  expect(mainBlock).not.toContain('Helper rule')
   const saved = join(home, 'plugins/data/shift-sessions', `session-${createHash('sha256').update('scope').digest('hex')}.json.sqlite`)
   const original = await readFile(saved)
   const dir = join(home, 'plugins/data/shift-sessions')
@@ -749,6 +756,7 @@ test('a worker launch survives hook restart and direct calls leave the neighbour
     const current = archive.query<Record<string, { revision: string }>>(root, { action: 'working-list' })
     archive.query(root, { action: 'working-write', changes: { 'SHIFT.md': { revision: current['SHIFT.md']?.revision ?? '', text } } })
   }
+  await writeFile(join(root, '.shift/GLOSSARY.md'), 'Shared term.')
   writeMap('# Map\n\n## Documents\nOriginal map.\n')
   const settings = await readFile(join(root, '.shift/settings.toml'))
   await bindRole(dir, worker, root, 'worker')
@@ -761,7 +769,11 @@ test('a worker launch survives hook restart and direct calls leave the neighbour
   })
   expect(await rawHook('UserPromptSubmit', { session_id: 'worker', prompt: 'Read this.' })).toEqual({})
   const resume = await rawHook('SessionStart', { session_id: 'worker', source: 'resume' })
-  expect(resume.hookSpecificOutput?.additionalContext).not.toContain('Unrelated decision')
+  expect(resume.hookSpecificOutput?.additionalContext).toContain('Unrelated decision')
+  expect(resume.hookSpecificOutput?.additionalContext).toContain('Helper rule')
+  expect(resume.hookSpecificOutput?.additionalContext).not.toContain('Lead rule')
+  expect(resume.hookSpecificOutput?.additionalContext).toContain('Shared term.')
+  expect(resume.hookSpecificOutput?.additionalContext).toContain('worker instructions')
   writeMap('# Map\n\n## Documents\nReplacement map.\n')
   expect((await rawHook('SessionStart', { session_id: 'worker', source: 'compact' })).hookSpecificOutput?.additionalContext).toContain(
     'Replacement map.',
@@ -802,6 +814,12 @@ test('a worker launch survives hook restart and direct calls leave the neighbour
   expect(await mcp(call('shift_read', { path: '.shift/OWNER.md' }, 'child', 'scope'))).toMatchObject({ isError: true })
   expect(await mcp(call('shift_read', { path: '.shift/SHIFT.md' }, 'child', 'different-session'))).toMatchObject({ isError: true })
   expect(await mcp(call('shift_record', { action: 'import' }, 'child', 'scope'))).toMatchObject({ isError: true })
+  const [snapshot] = archive.query<{ id: string }[]>(root, { action: 'context-list', kind: 'prepared', session: 'child' })
+  expect(archive.query(root, { action: 'context-read', id: snapshot?.id })).toMatchObject({
+    role: 'worker',
+    doctrine: expect.stringContaining('worker instructions'),
+    files: expect.stringContaining('Shared term.'),
+  })
   const reads = archive.query<{ id: string }[]>(root, { action: 'context-list', kind: 'read' })
   expect(reads).toMatchObject([
     { kind: 'read', host: 'codex', role: 'worker', session: 'child', path: '.shift/SHIFT.md', heading: 'Documents' },

@@ -1,0 +1,281 @@
+import { render } from '@solidjs/web'
+import type { Editor } from '@tiptap/core'
+import { Plugin, PluginKey } from '@tiptap/pm/state'
+import { Decoration, DecorationSet } from '@tiptap/pm/view'
+import { createSignal, onSettled, Show } from 'solid-js'
+import { sectionRange } from '../../../core/src/markdown'
+import { type Duration, decisionPage, permanentRecipients, saveDecisionPage } from '../../decisions'
+import { ownerError } from '../composer/owner'
+import { Visual } from '../composer/visual'
+import { t } from '../i18n'
+import { fragment } from '../markdown'
+import { api, run } from '../ui'
+import { Action, Confirmation } from './controls'
+import styles from './reader.module.css'
+
+interface Reader {
+  text: string
+  presentation?: string
+  mapTargets?: (() => Promise<void>)[]
+  follow?: (href: string) => Promise<void>
+  edit?: {
+    path: string
+    owner?: Duration
+    guard: (check: () => boolean) => void
+    revision: string
+  }
+  path?: string
+  section?: string
+  anchor?: string
+  openDocument?: (path: string, anchor: string) => Promise<void>
+  caseIds?: string[]
+  openCase?: (id: string) => Promise<void>
+}
+
+function slug(value: string) {
+  return value
+    .trim()
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}_ -]/gu, '')
+    .replaceAll(' ', '-')
+}
+function article(props: Reader) {
+  const node = document.createElement('article')
+  node.className = styles.article || ''
+  node.append(fragment(props.presentation ?? props.text, props.caseIds ?? !!props.openCase))
+  navigation(node, props)
+  return node
+}
+
+function navigation(node: HTMLElement, props: Reader, editor?: Editor, initial = true) {
+  const focus = new PluginKey<DecorationSet>('heading')
+  if (editor)
+    editor.registerPlugin(
+      new Plugin({
+        key: focus,
+        state: {
+          init: () => DecorationSet.empty,
+          apply: (tr, current) => tr.getMeta(focus) ?? current.map(tr.mapping, tr.doc),
+        },
+        props: { decorations: state => focus.getState(state) },
+      }),
+    )
+  function highlight(anchor: string) {
+    const headings = new Map<string, Element>()
+    for (const heading of node.querySelectorAll('h1,h2,h3,h4,h5,h6')) {
+      const base = slug(heading.textContent || '')
+      let key = base
+      for (let index = 1; headings.has(key); index++) key = `${base}-${index}`
+      headings.set(key, heading)
+    }
+    const target = node.querySelector(`[id="${CSS.escape(anchor)}"]`) ?? headings.get(slug(anchor))
+    if (!target) return false
+    if (editor) {
+      const { doc, tr } = editor.state
+      let parent = target
+      while (parent.parentElement && parent.parentElement !== node) parent = parent.parentElement
+      const pos = editor.view.posAtDOM(node, Array.prototype.indexOf.call(node.childNodes, parent))
+      const block = doc.nodeAt(pos)
+      if (block) {
+        const mark = Decoration.node(pos, pos + block.nodeSize, { 'data-focus': '' })
+        editor.view.dispatch(tr.setMeta(focus, DecorationSet.create(doc, [mark])))
+      }
+    } else {
+      node.querySelector('[data-focus]')?.removeAttribute('data-focus')
+      target.setAttribute('data-focus', '')
+    }
+    target.scrollIntoView({ block: 'center' })
+    return true
+  }
+  if (initial && props.anchor)
+    requestAnimationFrame(() => {
+      if (node.isConnected) highlight(props.anchor || '')
+    })
+  if (props.mapTargets) {
+    for (const link of node.querySelectorAll<HTMLAnchorElement>('a[href]')) {
+      const target = props.mapTargets[Number(/^#mapped-(\d+)$/.exec(link.getAttribute('href') || '')?.[1])]
+      if (!target) continue
+      const button = document.createElement('button')
+      button.textContent = link.textContent
+      button.onclick = () => run(target)
+      link.replaceWith(button)
+    }
+  }
+  node.addEventListener('click', e => {
+    const href = (e.target as Element).closest('a')?.getAttribute('href')
+    if (!href || /^https?:\/\//i.test(href)) return
+    e.preventDefault()
+    if (!href.startsWith('#') && (!props.openDocument || !/^[^:?#\\]+\.md(?:#.*)?$/i.test(href) || href.startsWith('/'))) return
+    const url = new URL(href, new URL(props.path || '', 'https://workspace.invalid/'))
+    const id = url.hash.slice(1)
+    void run(async () => {
+      if (props.follow && /^#(case|idea|shift|doc)\//.test(href)) return props.follow(href)
+      if (href.startsWith('#')) {
+        const caseId = id.replace(/^case\//, '')
+        if (props.openCase && (props.caseIds?.includes(caseId) ?? /^CASE-[1-9]\d*$/.test(caseId))) await props.openCase(caseId)
+        else {
+          const anchor = decodeURIComponent(id)
+          if (!highlight(anchor) && props.section && props.path) await props.openDocument?.(props.path, anchor)
+        }
+      } else await props.openDocument?.(decodeURIComponent(url.pathname.slice(1)), decodeURIComponent(id))
+    })
+  })
+}
+
+// A section is a view onto the full revision. Keep both sides, including the
+// original newlines, when the edited section is put back.
+function excerpt(source: string, heading: string) {
+  const { first, after } = sectionRange(source, heading)
+  const lines = source.split('\n')
+  const start = lines.slice(0, first).join('\n').length + (first ? 1 : 0)
+  const text = lines.slice(first, after).join('\n').trimEnd()
+  return { text, replace: (value: string) => source.slice(0, start) + value + source.slice(start + text.length) }
+}
+
+function TextView(props: Reader) {
+  const edit = props.edit
+  if (!edit) return article(props)
+  const owner = edit.owner
+  let original = props.text
+  let revision: string | undefined = edit.revision
+  function currentSection() {
+    if (!props.section) return
+    try {
+      return excerpt(original, props.section)
+    } catch {
+      // The map can lag a renamed or duplicated heading. Keep the full file usable.
+      return undefined
+    }
+  }
+  let part = currentSection()
+  const initial = owner ? decisionPage(original, owner) : (part?.text ?? original)
+  if (initial === null)
+    return (
+      <>
+        <p role="alert">{t('ownerLegacy')}</p>
+        {owner === 'permanent' && article(props)}
+      </>
+    )
+  const [base, setBase] = createSignal(initial)
+  const [value, setValue] = createSignal(initial)
+  const [generation, reset] = createSignal(1)
+  const [busy, setBusy] = createSignal(false)
+  const [problem, setProblem] = createSignal('')
+  const [discard, setDiscard] = createSignal(false)
+  const readRecipients = () => (owner === 'permanent' ? permanentRecipients(original) : undefined)
+  const [originalRecipients, setOriginalRecipients] = createSignal(readRecipients())
+  const [audience, setAudience] = createSignal(originalRecipients()?.flat())
+  const dirty = () => base() !== value() || audience()?.join() !== originalRecipients()?.flat().join()
+  edit.guard(() => {
+    if (busy()) return false
+    if (dirty()) throw Error(t('saveBeforeLink'))
+    return true
+  })
+  onSettled(() => {
+    function leave(event: BeforeUnloadEvent) {
+      if (!dirty()) return
+      event.preventDefault()
+      event.returnValue = true
+    }
+    window.addEventListener('beforeunload', leave)
+    return () => window.removeEventListener('beforeunload', leave)
+  })
+  async function save() {
+    if (!edit || busy() || !dirty()) return
+    setBusy(true)
+    let text = value()
+    try {
+      if (owner) text = saveDecisionPage(original, owner, text, audience())
+      if (part) text = part.replace(text)
+      // Older workspace servers return only the saved text. Check it again
+      // before using a fresh revision for the next write.
+      if (!revision) {
+        const current = await api(`${edit.path}${edit.path.includes('?') ? '&' : '?'}view=edit`)
+        if (current.text !== original || !current.revision) throw Error(t('documentConflict'))
+        revision = current.revision
+      }
+      const result = await api(edit.path, { action: 'replace', input: { text, revision } })
+      revision = result.revision
+      original = result.text
+      if (part) part = currentSection()
+      const saved = owner ? decisionPage(original, owner) : (part?.text ?? original)
+      const next = saved ?? value()
+      setBase(next)
+      restore(next)
+    } catch (error) {
+      if (error instanceof Error && error.message.startsWith('Revision conflict')) throw Error(t('documentConflict'))
+      if (edit.owner && error instanceof Error) {
+        const message = ownerError(error, text)
+        if (message !== error.message) {
+          setProblem(message)
+          return
+        }
+      }
+      throw error
+    } finally {
+      setBusy(false)
+    }
+  }
+  function restore(text: string) {
+    const current = readRecipients()
+    setOriginalRecipients(current)
+    setAudience(current?.flat())
+    setDiscard(false)
+    setValue(text)
+    setProblem('')
+    reset(n => n + 1)
+  }
+  function shortcut(e: KeyboardEvent) {
+    if ((e.ctrlKey || e.metaKey) && e.key === 'Enter' && !e.isComposing) {
+      e.preventDefault()
+      void run(save)
+    }
+  }
+  return (
+    <div class={styles.reader}>
+      <div class={styles.mode}>
+        <Show when={problem()}>
+          <span role="alert">{problem()}</span>
+        </Show>
+        <Action label={t('cancel')} disabled={busy() || !dirty()} action={() => setDiscard(true)} />
+        <Action label={t('save')} primary disabled={busy() || !dirty()} action={save} />
+      </div>
+      <article class={styles.draft} inert={busy()}>
+        <Show keyed when={generation()}>
+          {_key => (
+            <Visual
+              name="record"
+              owner={owner}
+              initialRecipients={originalRecipients()}
+              recipientsChanged={setAudience}
+              ready={editor => navigation(editor.view.dom, props, editor, generation() === 1)}
+              label={t('document')}
+              value={base()}
+              change={text => {
+                setProblem('')
+                setValue(text)
+              }}
+              onKeyDown={shortcut}
+            />
+          )}
+        </Show>
+      </article>
+      <Show when={discard()}>
+        <Confirmation
+          title={t('discardTitle')}
+          message={t('discardRecord')}
+          cancelLabel={t('stay')}
+          acceptLabel={t('discard')}
+          cancel={() => setDiscard(false)}
+          accept={() => restore(base())}
+        />
+      </Show>
+    </div>
+  )
+}
+
+export function reader(content: HTMLElement, props: Reader) {
+  const root = document.createElement('div')
+  content.append(root)
+  return render(() => <TextView {...props} />, root)
+}

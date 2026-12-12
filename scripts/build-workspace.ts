@@ -1,4 +1,5 @@
 // Checkout plugins are independently installable directories. Keep their local runtime identical to the npm artifact.
+import { execFileSync } from 'node:child_process'
 import { chmod, mkdir, readFile, writeFile } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { archiveFiles, workspaceFiles } from './workspace-files'
@@ -14,9 +15,10 @@ async function sync(target: string, data: Uint8Array | string) {
   await writeFile(path, bytes)
   if (target.endsWith('workspace/cli.mjs')) await chmod(path, 0o755)
 }
-const web = await Bun.build({ entrypoints: [join(root, 'workspace/web/main.js')], target: 'browser', format: 'esm' })
-if (!web.success || web.outputs.length !== 1) throw Error(web.logs.join('\n'))
-await sync('workspace/app.js', await web.outputs[0].text())
+const web = JSON.parse(
+  execFileSync('node', ['scripts/build-web.mjs'], { cwd: root, encoding: 'utf8', maxBuffer: 8 * 1024 * 1024 }),
+) as Record<string, string>
+for (const [name, data] of Object.entries(web)) await sync(`workspace/${name}`, data)
 const result = await Bun.build({ entrypoints: [join(root, 'workspace/project.ts')], target: 'node', format: 'esm', minify: false })
 if (!result.success) throw Error(result.logs.join('\n'))
 await sync('workspace/project.mjs', await result.outputs[0].text())

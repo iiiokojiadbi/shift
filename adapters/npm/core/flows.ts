@@ -7,10 +7,10 @@ import { formatK, frontmatter, openingParagraph, sections, textFingerprint } fro
 import { basename, dirname, join, resolvePath } from './paths'
 import { keepRecordsOut } from './privacy'
 import type { Project } from './project'
-import { checkLetter, checkWork, checkWritten, ownerRevisionProblem } from './records'
+import { checkLetter, checkWork, checkWritten, ownerForSession, ownerRevisionProblem } from './records'
 import { archiveCall, hasArchive, readSaved, retention, type SavedEntry, savedEntries, savedFiles } from './saved'
 import { readRecords, recentShifts } from './store'
-import { ACCEPTED, continuePrompt, deliveredFiles, EXCLUDED, renderSessionFiles, resumePrompt, waitContext } from './texts/prompts'
+import { ACCEPTED, continuePrompt, deliveredFiles, EXCLUDED, renderWorkerContext, resumePrompt, waitContext } from './texts/prompts'
 import { CONTINUING, NOT_MADE, UNSETTLED, WAITING } from './texts/rows'
 import type { HandedBack, PendingShift, SessionFile, Settled, ShiftInput, WaitNote, Work } from './types'
 
@@ -325,25 +325,33 @@ export async function shiftBase(project: Project, sessionId: string): Promise<nu
 }
 
 // Rebuild older cached blocks that could contain an unpublished documentation map.
-export const SESSION_FILES_VERSION = 6
+export const SESSION_FILES_VERSION = 7
 
 // What comes into every session: SHIFT.md with a fresh map of the docs, OWNER.md, GLOSSARY.md, with
 // paths from the project's root; none when the mod is off here. `refresh: false` reads them as they are, writing nothing.
 export async function sessionFiles(project: Project, { refresh = true }: { refresh?: boolean } = {}): Promise<SessionFile[]> {
-  const { store, root, settings } = project
-  if (!settings.enabled || (await staleLayout(project)) !== null) return []
+  if (!project.settings.enabled || (await staleLayout(project)) !== null) return []
   if (refresh) await refreshDocs(project)
-  const paths = [...new Set([settings.files.shift, settings.files.owner, settings.files.glossary, ...settings.files.always])]
-  const loaded = await Promise.all(paths.map(async path => ({ path, text: await store.read(`${root}/${path}`) })))
-  return loaded.filter((file): file is SessionFile => file.text !== null)
+  return sharedRecords(project, 'main')
 }
 
-// Workers read the published map without opening the main session lifecycle.
-export async function readWorkerMap(project: Project): Promise<string | null> {
+// Workers read published records without refreshing the map or loading main-only extras.
+export async function readWorkerContext(project: Project) {
   if (!project.started || !project.settings.enabled || (await staleLayout(project)) !== null) return null
-  const path = project.settings.files.shift
-  const text = await project.store.read(`${project.root}/${path}`)
-  return text === null ? null : renderSessionFiles([{ path, text }])
+  return renderWorkerContext(await sharedRecords(project, 'worker'))
+}
+
+async function sharedRecords({ store, root, settings }: Project, role: 'main' | 'worker'): Promise<SessionFile[]> {
+  const { shift, owner, glossary } = settings.files
+  const extras = role === 'main' ? settings.files.always : []
+  const paths = [...new Set([shift, owner, glossary, ...extras])]
+  const loaded = await Promise.all(
+    paths.map(async path => {
+      const text = await store.read(`${root}/${path}`)
+      return { path, text: path === owner && text !== null ? ownerForSession(text, role) : text }
+    }),
+  )
+  return loaded.filter((file): file is SessionFile => file.text !== null)
 }
 
 // Avoid writing the documentation map into another tool’s workspace at the same path.

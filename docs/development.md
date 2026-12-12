@@ -17,7 +17,7 @@ description: Working on the repo: tooling, the commands and what each checks, th
 ## Tooling
 <!-- shift:summary Set up the package manager, formatter, type checker and Git hooks. -->
 
-Bun runs everything; `bun install` also installs the git hooks (lefthook). Biome lints and formats; its findings are fixed, never silenced. TypeScript is checked per package: the core, the core's tests, the Claude Code plugin, the shared Node adapter and its tests, and the Codex adapter.
+Run `bun install` to install dependencies and Git hooks (lefthook). Bun runs the build scripts. The workspace build runs Vite under Node.js (20.19+ on the 20 line or 22.12+). Biome lints and formats source files. TypeScript checks the core, adapters and workspace separately.
 
 ## Commands
 <!-- shift:summary Look up the command for a build, sync, test or package check. -->
@@ -26,10 +26,10 @@ Bun runs everything; `bun install` also installs the git hooks (lefthook). Biome
 |---|---|
 | `bun run sync-core` | embeds the upgrade guide, copies `core/src/` into the Claude Code and npm packages, and copies `data.ts` and `archive-fixture.ts` into the Claude Code tests. `--check` reads the working tree. `--staged` checks the Git index |
 | `bun run shift:sizes [project]` | counts session and continuation text with o200k_base locally and lists the last three saved letters separately. Reports paths and token counts only |
-| `bun run check` | checks generated core copies, the bundled Codex runtime and Biome |
+| `bun run check` | checks generated core copies, the bundled Codex runtime, workspace assets and Biome |
 | `bun run build:codex` | builds `adapters/codex/plugin/runtime.js` from the Codex adapter, shared store and core |
 | `bun run fix` | biome with fixes |
-| `bun run typecheck` | `tsc` over every package: `types:core`, `types:claude-code`, `types:npm`, `types:codex` |
+| `bun run typecheck` | `tsc` over every package: `types:core`, `types:claude-code`, `types:npm`, `types:codex`, `types:workspace` |
 | `bun run test` | archive migration and workspace tests (`test:archive`, `test:workspace`), core tests (`test:core`), and the npm, Claude Code and Codex adapter suites (`test:npm`, `test:claude-code`, `test:codex`) |
 | `bun run pack:npm /tmp/shift/<new-directory>` | assembles the main npm tarball outside the checkout without registry access |
 | `bun run preview` | regenerates the checkout builds and saves a private, versioned [local preview](#installing-for-development) without changing the selected build |
@@ -37,7 +37,9 @@ Bun runs everything; `bun install` also installs the git hooks (lefthook). Biome
 | `bun scripts/check-packed-npm.ts <pack-output>` | installs the tarball in a temporary profile and exercises its CLI and archive |
 | `bun run validate` | `claude plugin validate` of the Claude Code plugin: the hooks module and its state contract |
 
-Edit the browser modules in `workspace/web/` and the HTML and CSS in `workspace/`. Run `bun run build:workspace` to regenerate `workspace/app.js`, the standalone Node entry and the checkout plugins. The archive tests use a compressed legacy fixture. Pinned npm dependencies supply the native LMDB and legacy file-lock bindings. Regular builds and tests use Node.js and Bun.
+Edit `workspace/index.html` and the browser sources under `workspace/web/`. Start with the standard `@ui-sdk/core/web.css` theme, use CSS Modules for component layout and share values through `tokens.css`. Keep UI SDK imports inside `web/components/`. To add a language, add the ID to `workspace/options.ts`, copy the English catalog into `web/locales/`, translate its values and register the catalog and language name in `web/i18n.ts`. The workspace tests check matching keys and interpolation fields.
+
+Run `bun run build:workspace` to regenerate `workspace/app.js`, `workspace/style.css`, `workspace/project.mjs` and the checkout plugin copies. The installed CLI serves those assets directly. The archive tests use a compressed legacy fixture. Pinned npm dependencies supply the native LMDB and legacy file-lock bindings. Regular builds and tests use Node.js and Bun.
 
 `bun run sync-core` also embeds the [project upgrade instructions](records.md#upgrading-an-existing-project) in `shift_guide(section="migration")`. Update that chapter with changes to upgrade behavior, sync it and rebuild the Codex runtime. The copy checks cover the Markdown source and the generated text.
 
@@ -46,6 +48,7 @@ The pre-commit hook runs, by the files staged, the same scripts per package — 
 ## Tests
 <!-- shift:summary Choose a suite and identify the host or fixture it exercises. -->
 
+- **Workspace** — Run `bun run build:workspace` before exercising the generated client. Set `SHIFT_TEST_BROWSER` to the path of a local Chromium executable and run `bun run test:workspace` for the CLI, HTTP, Markdown and browser checks. Without that variable the browser cases skip. Playwright Core uses the local browser and a disposable project, including a separate catalog and loopback server. The drag test checks that filters and unrelated cards stay mounted through a move and an external edit.
 - **Core** — `core/test/*.test.ts` uses the in-memory store in `memory.ts` and records from `data.ts` and `fixtures.ts`. `archive-fixture.ts` stands in for the native archive. Test behavior through the module's interface.
 - **Claude Code** — `adapters/claude-code/tests/shift.test.ts`, the wiring only, over `tests/data.ts` — GENERATED from `core/test/data.ts`, never edit. `stubSession` fakes `$.fs`, `$.process`, the session and the UI over a map; `on('session.id')` may be registered once per test, so a test that changes the session passes it as the last argument.
 - **pi and opencode** — `adapters/npm/test/` covers both adapters, the shared file store and native working records. For real files use `scratch()` and `afterAll(cleanup)` from `adapters/npm/test/scratch.ts`.

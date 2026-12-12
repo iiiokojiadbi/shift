@@ -21,7 +21,7 @@ import {
   promptRecords,
   RESUME_COMMAND,
   type RecordCourier,
-  readWorkerMap,
+  readWorkerContext,
   refreshDocs,
   renderSessionFiles,
   resumeShift,
@@ -339,22 +339,19 @@ export async function runHook(input: Fields, dir: string, file: string, port?: S
       return { continue: false, stopReason: MAIN_SHIFT_TOOLS }
     if (role === 'worker' && (event === 'SessionStart' || event === 'SubagentStart')) {
       const project = await projectAt(root)
-      const map = await readWorkerMap(project)
-      if (map !== null) {
+      const block = await readWorkerContext(project)
+      if (block !== null) {
         if (event === 'SubagentStart' && typeof input.agent_id === 'string' && input.agent_id && typeof input.session_id === 'string')
           await bindRole(dir, stateFile(input.agent_id, dir).file, root, 'worker', input.session_id)
-        const identifier = event === 'SubagentStart' ? (input.agent_id ?? input.session_id) : input.session_id
+        const identifier = child ? input.agent_id : input.session_id
         await observeContext(
           project,
           'codex',
           typeof identifier === 'string' ? identifier : undefined,
           event === 'SubagentStart' ? 'subagent-start' : 'session-start',
-          {
-            role: 'worker',
-            map,
-          },
+          block.observation,
         )
-        return { hookSpecificOutput: { hookEventName: event, additionalContext: map } }
+        return { hookSpecificOutput: { hookEventName: event, additionalContext: block.text } }
       }
     }
     return {}

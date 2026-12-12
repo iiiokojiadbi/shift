@@ -1,0 +1,22 @@
+:root {
+  color-scheme: light;
+  --bg: var(--ui-background);
+  --panel: var(--ui-background);
+  --ink: var(--ui-foreground);
+  --sub: var(--ui-muted-foreground);
+  --mute: var(--ui-muted-foreground);
+  --line: var(--ui-border);
+  --border: var(--ui-input);
+  --pale: var(--ui-muted);
+  --active: var(--ui-muted);
+  --accent: var(--ui-primary);
+  --rail: 272px;
+  color: var(--ink);
+  background: var(--bg);
+}
+body {
+  font: var(--ui-font-size) / var(--ui-line-height) var(--ui-font-sans);
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+}

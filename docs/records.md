@@ -24,7 +24,7 @@ A record describes current state. Its sections, line limit and date check keep i
 The short doctrine comes in the system prompt. Read `shift_guide` once per project before the first shift. Its `records` section explains where knowledge goes and how to revise project records. Its `migration` section contains the upgrade instructions below.
 
 ## Layout
-<!-- shift:summary Locate working records, retained shifts and the optional case database. -->
+<!-- shift:summary Locate working records, retained shifts and the optional case and idea databases. -->
 
 Internal records are Markdown stored in `.shift/history.db`. Logical names such as `board.md` and `knowledge/traps.md` identify the current text. The board, owner rules, glossary, knowledge and documentation map are shared. Each chat edits its own working letter; pi distinguishes branches. Completed snapshots retain the text accepted at that shift.
 
@@ -33,6 +33,7 @@ Internal records are Markdown stored in `.shift/history.db`. Logical names such 
 ├── settings.toml     versioned project settings
 ├── drafts/           temporary Markdown from active checkouts
 ├── cases/            optional LMDB case board
+├── ideas/            project ideas and their points
 ├── beads/            retained legacy task data, when present
 └── history.db        current record revisions and saved shifts
 ```
@@ -86,18 +87,20 @@ If the old settings pointed to an external map with `[files] shift`, startup cop
 
 For unfinished work, use the letter’s existing sections to record what has been verified, what to do or observe next, and which result will finish the task. Task tracking and separate task statuses are optional. Use the tracker the project has chosen and keep case-specific decisions on the case card. Put the card ID and next concrete step in the working letter when a chat needs to resume a tracked case.
 
-Use `sft case list` and `sft case show <ID>` for the optional project board. Each case keeps its source, criteria, decisions, comments and final summary under a stable project-local ID. [Workspace guide](workspace.md)
+Use `sft case list` and `sft case show <ID>` for the optional project board. Ideas and their points stay separate from tracked work. An epic groups related cases by ID. Each case keeps its sources, criteria, decisions, comments and final summary under a stable project-local ID. [Workspace guide](workspace.md)
 
 The shared board returns in full. Read it when starting work in an existing project. Under `## Goal`, use an unordered list by default, one stage outcome per bullet. A single goal in prose is also valid. Under `## Current focus`, describe what is underway toward those goals, including temporary conditions that affect other chats. Review the focus when circumstances change. The letter carries the individual next step. Durable design belongs in its document, owner policy in the owner record, and reusable lessons with project knowledge.
 
 Existing boards with Goal, Decisions and Dead ends can still be used for a shift. When revising one, carry forward any constraints that still affect current work and move lasting knowledge to its destination. Saved snapshots retain their original board text.
 
 ## OWNER.md, GLOSSARY.md, SHIFT.md
-<!-- shift:summary Maintain owner decisions, shared terms and the documentation map. -->
+<!-- shift:summary Choose recipients for groups of permanent rules and maintain shared terms and the documentation map. -->
 
-The main session receives all three files at startup and after each shift. An independently launched worker receives the saved `.shift/SHIFT.md`, including the project's knowledge rules and documentation map, at startup and after compaction. `shift_setup` reports the size of each file and the doctrine in characters and estimated tokens.
+The main session receives all three files at startup and after each shift. At startup and after compaction, an independently launched worker receives a short instruction and the available map, owner decisions and glossary from the project's configured paths. A missing map does not suppress the other records. Shift leaves map updates, extra files from `[files] always`, the board and letters to the main session. See [adapters](adapters.md#slots) for native child behavior. `shift_setup` reports the size of each file and the doctrine in characters and estimated tokens.
 
-- **OWNER.md** holds the owner's decisions every new main chat needs to know. Write each rule as a bullet with a second line of `Permanent` or `Until <observable outcome>`. The optional prefix `[tasks ID, ID] · ` links a rule to related cards.
+- **OWNER.md** holds the owner's project decisions. Write each rule as a bullet with a second line of `Permanent` or `Until <observable outcome>`. Group permanent rules by recipient. To target one role, use the same `Permanent main` or `Permanent worker` on each permanent rule in that group. Plain `Permanent` defaults to `all`, so existing shared groups need no conversion. Temporary decisions always go to both roles. The optional prefix `[tasks ID, ID] · ` links a rule to related cards.
+
+  Shift filters new session blocks. The complete record remains available for editing and in saved shifts. A host can copy previous messages into a child, and processes with file access can still read project data. Update every host before using targeted rules. Older versions may send the full record and reject the new duration syntax.
 
   Keep case-specific decisions on the case card when the project has chosen a tracker. With no chosen tracker, use a level-two section such as `## Case — Private preview` or a localized heading such as `## Дело — Закрытый просмотр` only for temporary owner decisions about that case. Give each of those rules an `Until <observable outcome>` line.
 
@@ -133,6 +136,8 @@ The map stays inside `.shift` in every project. Its logical name is `.shift/SHIF
 
 ## Settings
 <!-- shift:summary Look up configuration keys, defaults and settings migrations. -->
+
+For board order, case defaults and interface language, see [workspace settings](workspace.md#configure-the-workspace).
 
 Starting Shift creates `.shift/settings.toml` with project defaults; a session start upgrades it. The top-level integer `schema_version` describes the file format independently of the plugin release. An unversioned file and an explicit version 0 use the same migration to schema 1. It retains supported values, fills missing defaults, transfers a former external map as described above and drops unsupported keys and tables, including the obsolete `[docs] max_chars`. Existing choices such as `enabled = false`, an explicit owner path and `knowledge = "split"` keep their meaning. Optional examples in the generated file are comments: uncommenting an owner or glossary path selects a physical file, and choosing a knowledge placement records the owner's decision.
 

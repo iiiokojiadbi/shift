@@ -18,6 +18,7 @@ export const workspaceFiles = [
   'cli/output.mjs',
   'criteria.mjs',
   'storage/cases.mjs',
+  'storage/ideas.mjs',
   'storage/catalog.mjs',
   'storage/transactions.mjs',
   'server/lifecycle.mjs',

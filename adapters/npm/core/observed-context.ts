@@ -3,7 +3,7 @@ import { DIR } from './layout'
 import type { Project } from './project'
 
 export type ContextHost = 'pi' | 'opencode' | 'codex' | 'claude-code'
-export type PreparedContext = { role: 'main'; doctrine: string; files: string | null } | { role: 'worker'; map: string }
+export type PreparedContext = { role: 'main' | 'worker'; doctrine: string; files: string | null }
 type ObservedRead = { kind: 'read'; role: 'main' | 'worker'; path: string; heading?: string; text: string }
 
 // Record only the prepared Shift sections or the successful result of its read tool.

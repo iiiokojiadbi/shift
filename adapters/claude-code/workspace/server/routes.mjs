@@ -1,7 +1,8 @@
 import { readFileSync } from 'node:fs'
-import { projectView, workspaceProject } from '../project.mjs'
+import { editRecord, projectView, workspaceProject, workspaceSettings } from '../project.mjs'
 import { cases } from '../storage/cases.mjs'
 import { projectIdentity, projects, registeredProject } from '../storage/catalog.mjs'
+import { ideas } from '../storage/ideas.mjs'
 
 export function routes({ catalog, port, origin }) {
   const hosts = new Set([new URL(origin).host, new URL(`http://localhost:${port}`).host])
@@ -19,6 +20,10 @@ export function routes({ catalog, port, origin }) {
       if (!hosts.has(req.headers.host) || (req.headers.origin && req.headers.origin !== `http://${req.headers.host}`))
         return send(403, { error: 'Forbidden origin' })
       const url = new URL(req.url, origin)
+      if (req.method === 'GET' && url.pathname === '/favicon.ico') {
+        res.writeHead(204)
+        return res.end()
+      }
       const asset = Object.hasOwn(files, url.pathname) && files[url.pathname]
       if (asset && req.method === 'GET') {
         res.writeHead(200, {
@@ -32,7 +37,8 @@ export function routes({ catalog, port, origin }) {
       }
       if (req.method === 'GET' && url.pathname === '/api/health') return send(200, { service: 'shift', catalog })
       if (req.method === 'GET' && url.pathname === '/api/projects') return send(200, await projects())
-      const match = /^\/api\/project\/([a-f0-9-]+)\/(cases|decisions|map|document|history|contexts)$/.exec(url.pathname)
+      if (req.method === 'GET' && url.pathname === '/api/settings') return send(200, workspaceSettings())
+      const match = /^\/api\/project\/([a-f0-9-]+)\/(settings|cases|ideas|decisions|map|document|history|contexts)$/.exec(url.pathname)
       const project = match && (await registeredProject(match[1]))
       if (!project) return send(404, { error: 'Unknown project' })
       const current = await workspaceProject(project.root, { exact: true })
@@ -40,15 +46,18 @@ export function routes({ catalog, port, origin }) {
         return send(409, { error: 'Project unavailable at its registered path' })
       const section = match[2],
         id = url.searchParams.get('id')
+      const editable = section === 'document' || section === 'decisions'
       if (req.method === 'GET') {
+        if (editable && url.searchParams.get('view') === 'edit') return send(200, await editRecord(current, section, id))
+        if (section === 'cases' && url.searchParams.get('view') === 'prefix') return send(200, await cases(project.root, 'prefix'))
+        if (section === 'ideas') return send(200, await ideas(project.root, 'list'))
+        if (section === 'cases' && url.searchParams.get('view') === 'editor') return send(200, await cases(project.root, 'editor', { id }))
         if (section === 'cases' && !id && url.searchParams.get('view') === 'board') {
-          const query = url.searchParams.get('q')?.trim().toLowerCase()
           const { tag, rows } = await cases(project.root, 'board', {
             archived: url.searchParams.get('archive') === 'true',
             previous: req.headers['if-none-match'],
-            query,
           })
-          if (!query) res.setHeader('ETag', tag)
+          res.setHeader('ETag', tag)
           if (rows === null) {
             res.writeHead(304, { 'Cache-Control': 'no-store' })
             return res.end()
@@ -59,20 +68,33 @@ export function routes({ catalog, port, origin }) {
           section === 'cases'
             ? await cases(project.root, id ? 'show' : 'list', { id, archived: url.searchParams.get('archive') === 'true' })
             : await projectView(current, section, id, url.searchParams.get('heading') || undefined)
+        if (section === 'history' && id && data?.files?.['letter.md']) {
+          const ids = [...new Set(data.files['letter.md'].match(/\b[A-Z][A-Z0-9]{0,11}-[1-9]\d*\b/g) || [])]
+          data.caseIds = ids.length ? await cases(project.root, 'references', { ids }).catch(() => []) : []
+        }
         return send(200, data)
       }
-      if (req.method !== 'POST' || section !== 'cases') return send(405, { error: 'Unsupported method' })
+      if (req.method !== 'POST' || (!editable && !['cases', 'ideas'].includes(section))) return send(405, { error: 'Unsupported method' })
       if (req.headers['content-type']?.split(';')[0].trim().toLowerCase() !== 'application/json')
         return send(415, { error: 'Expected application/json' })
       let length = 0
       const chunks = []
       for await (const chunk of req) {
         length += chunk.length
-        if (length > 1024 * 1024) return send(413, { error: 'Case exceeds 1 MiB' })
+        if (length > 1024 * 1024) return send(413, { error: 'Request exceeds 1 MiB' })
         chunks.push(chunk)
       }
       const { action, input } = JSON.parse(Buffer.concat(chunks).toString())
-      if (!['create', 'update', 'comment'].includes(action)) return send(400, { error: 'Unknown operation' })
+      if (editable) {
+        if (action !== 'replace' || !input || url.searchParams.has('heading')) return send(400, { error: 'Invalid document operation' })
+        return send(200, await editRecord(current, section, id, input))
+      }
+      if (section === 'ideas') {
+        if (!['create', 'update', 'delete', 'save'].includes(action)) return send(400, { error: 'Unknown operation' })
+        return send(200, await ideas(project.root, action, input))
+      }
+      if (!['create', 'update', 'comment', 'editComment', 'deleteComment', 'prefix'].includes(action))
+        return send(400, { error: 'Unknown operation' })
       return send(200, await cases(project.root, action, input))
     } catch (error) {
       return send(error.message.startsWith('Revision conflict') ? 409 : 400, { error: error.message })

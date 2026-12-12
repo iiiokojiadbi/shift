@@ -1,5 +1,7 @@
 import { mapBounds } from '../../core/src/docs'
-import { button, date, el, heading } from './ui.js'
+import { frontmatter } from '../../core/src/markdown'
+import { t } from './i18n'
+import { button, date, el } from './ui.js'
 
 export function mapLinks(text) {
   const lines = text.split('\n'),
@@ -15,85 +17,150 @@ export function mapLinks(text) {
   })
 }
 
-export function renderMap(text, open) {
-  const body = el('pre')
-  for (const { line, path, section } of mapLinks(text)) {
-    if (!path) {
-      body.append(`${line}\n`)
-      continue
-    }
-    const label = section || path
-    const at = line.indexOf(label)
-    body.append(
-      line.slice(0, at),
-      button(label, () => open(path, section)),
-      `${line.slice(at + label.length)}\n`,
-    )
-  }
-  return body
+export function renderMap(content, text, open, reader) {
+  const mapTargets = []
+  const presentation = mapLinks(text)
+    .map(({ line, path, section }) => {
+      if (!path) return line
+      const label = section || path
+      const target = mapTargets.push(() => open.document(path, section)) - 1
+      const link = `[${label.replaceAll(/[\\[\]]/g, '\\$&')}](#mapped-${target})`
+      return line.replace(section || `\`${path}\``, () => link)
+    })
+    .join('\n')
+  return reader(content, { text, presentation, mapTargets, follow: open.reference })
 }
 
-export function renderRecords(content, key, data, open) {
-  if (key === 'decisions') {
-    content.append(heading('Решения владельца'), el('pre', data || 'Правила пока не записаны.'))
-  } else if (key === 'map') {
-    content.append(heading('Документация'), renderMap(data || 'Карта пока не составлена.', open.document))
-  } else if (key === 'contexts') {
-    content.append(heading('Контекст сессий'))
-    if (!data.length) content.append(el('p', 'В этом проекте пока нет сохраненного контекста сессий.', 'empty'))
+function displayPath(path) {
+  return path?.replace(/^\.shift\//, '')
+}
+
+function shiftSummary(row, detail = false) {
+  const meta = frontmatter(row.about)
+  const description = meta.get('description') || (meta.size ? '' : row.about)
+  const at = meta.get('at')
+  const tokens = meta.get('tokens')
+  const summary = document.createDocumentFragment()
+  summary.append(el('strong', description || row.id))
+  const info = () =>
+    [
+      !detail && description && row.id,
+      at && Number.isFinite(Date.parse(at)) && date(at),
+      tokens && tokens !== 'unknown' && t('shiftTokens', { tokens }),
+      detail && meta.get('session'),
+      row.state && row.state !== 'complete' && (meta.get('result') || row.state),
+    ]
+      .filter(Boolean)
+      .join(' · ')
+  if (info()) summary.append(el('small', info))
+  return summary
+}
+
+export function renderRecords(content, key, data, open, reader) {
+  if (key === 'map') {
+    if (data) return renderMap(content, data, open, reader)
+    content.append(el('pre', () => t('noMap')))
+  } else if (key === 'contexts' || key === 'journal') {
+    if (!data.length) content.append(el('p', () => t(key === 'journal' ? 'noEvents' : 'noContext'), 'empty'))
     for (const item of data) {
-      const b = button('', () => open.context(item.id), null, 'entry context')
+      const b = button('', () => open.context(item.id, key), null, 'entry context')
       const main = el('div')
       main.append(
-        el('strong', [item.kind === 'read' ? 'Чтение' : 'Контекст', item.host, item.role].join(' · ')),
-        el('small', [item.session, item.path, item.heading].filter(Boolean).join(' · ')),
+        el('strong', () => [item.kind === 'read' ? t('read') : t('context'), item.host, item.role].join(' · ')),
+        el('small', [item.session, displayPath(item.path), item.heading].filter(Boolean).join(' · ')),
       )
-      b.append(main, el('small', date(item.at)))
+      b.append(
+        main,
+        el('small', () => date(item.at)),
+      )
       content.append(b)
     }
   } else if (key === 'history') {
-    content.append(heading('Сдвиги'))
-    if (!data.length) content.append(el('p', 'Сохраненных сдвигов пока нет.', 'empty'))
-    for (const row of data) {
+    if (!data.length) content.append(el('p', () => t('noHistory'), 'empty'))
+    for (const row of data.toReversed()) {
       const b = button('', () => open.shift(row.id), null, 'entry shift')
-      b.append(el('strong', row.id), el('span', row.about))
+      b.append(shiftSummary(row))
       content.append(b)
     }
   }
 }
-export function renderContext(content, snapshot) {
-  if (!snapshot) throw Error('Снимок больше не хранится.')
+function snapshotReaders(content, reader) {
+  const cleanups = []
+  return {
+    append(text, props = {}) {
+      if (text) cleanups.push(reader(content, { text, ...props }))
+      else content.append(el('pre', ''))
+    },
+    dispose() {
+      for (const cleanup of cleanups) cleanup()
+    },
+  }
+}
+
+function unwrap(text) {
+  return text.replace(/^<shift note="[^"\n]+">\r?\n([\s\S]*)\r?\n<\/shift>\s*$/, '$1')
+}
+
+// Main sessions wrap the file sequence in a shift note. Workers send it directly.
+// Only split complete envelopes. A document can itself quote a file block.
+export function contextFiles(text) {
+  const files = []
+  const lines = unwrap(text).trim().split(/\r?\n/)
+  let path,
+    start,
+    depth = 0
+  for (const [i, line] of lines.entries()) {
+    const opening = /^<file path="([^"]+)">$/.exec(line)
+    if (opening) {
+      if (depth === 0) {
+        path = opening[1]
+        start = i + 1
+      }
+      depth++
+    } else if (line === '</file>' && depth) {
+      depth--
+      if (!depth) files.push({ path, text: lines.slice(start, i).join('\n') })
+    } else if (!depth && line.trim()) return []
+  }
+  return depth ? [] : files
+}
+
+export function renderContext(content, snapshot, reader) {
+  if (!snapshot) throw Error(t('expired'))
+  const views = snapshotReaders(content, reader)
   content.append(
-    heading(snapshot.kind === 'read' ? 'Чтение через shift_read' : 'Контекст сессии'),
     el('p', [snapshot.host, snapshot.role, snapshot.session].join(' · ')),
-    el('small', `${snapshot.source} · ${date(snapshot.at)}`),
+    el('small', () => `${snapshot.source} · ${date(snapshot.at)}`),
   )
   if (snapshot.kind === 'read') {
-    content.append(el('h3', [snapshot.path, snapshot.heading].filter(Boolean).join(' · ')), el('pre', snapshot.text))
-    return
-  }
-  for (const [name, label] of Object.entries({ doctrine: 'Инструкция', files: 'Записи', map: 'Карта' }))
-    if (snapshot[name]) content.append(el('h3', label), el('pre', snapshot[name]))
-}
-export function renderShift(content, snap, open) {
-  content.append(
-    heading(snap.id),
-    el('pre', snap.about),
-    el(
-      'p',
-      snap.receipt
-        ? `Адаптер подтвердил получение письма · ${snap.receipt.session} · ${snap.receipt.at}`
-        : 'Подтверждение доставки письма отсутствует.',
-    ),
-  )
-  for (const [name, text] of Object.entries(snap.files)) {
-    const body = el('pre', text)
-    if (name === 'letter.md') {
-      body.replaceChildren()
-      for (const part of text.split(/(\bCASE-[1-9]\d*\b)/g)) {
-        body.append(/^CASE-[1-9]\d*$/.test(part) ? button(part, () => open(part)) : part)
+    content.append(el('h3', [displayPath(snapshot.path), snapshot.heading].filter(Boolean).join(' · ')))
+    views.append(snapshot.text)
+  } else {
+    for (const name of ['doctrine', 'files', 'map']) {
+      const text = snapshot[name]
+      if (!text) continue
+      const files = name === 'files' ? contextFiles(text) : []
+      if (files.length) {
+        for (const file of files) {
+          content.append(el('h3', displayPath(file.path)))
+          views.append(file.text)
+        }
+      } else {
+        content.append(el('h3', () => t(name)))
+        views.append(text, { presentation: unwrap(text) })
       }
     }
-    content.append(el('h3', name), body)
   }
+  return views.dispose
+}
+export function renderShift(content, snap, open, reader) {
+  const views = snapshotReaders(content, reader)
+  content.append(shiftSummary(snap, true))
+  content.append(el('p', () => (snap.receipt ? `${t('delivered')} · ${snap.receipt.session} · ${date(snap.receipt.at)}` : t('unknown'))))
+  for (const [name, text] of Object.entries(snap.files)) {
+    content.append(el('h3', displayPath(name)))
+    if (name.endsWith('.md')) views.append(text, name === 'letter.md' ? { openCase: open, caseIds: snap.caseIds } : {})
+    else content.append(el('pre', text))
+  }
+  return views.dispose
 }

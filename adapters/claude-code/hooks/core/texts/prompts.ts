@@ -69,7 +69,16 @@ function placement(knowledge: Placement | null, owner: string): string {
   return `here until the owner sets knowledge in ${SETTINGS}; ask them once`
 }
 
-// The files loaded into every session, each in its tag; they change during the session only on disk.
+export function renderWorkerContext(records: readonly SessionFile[]) {
+  const doctrine = `<${MOD} note="worker instructions">
+Follow the owner's decisions and use the project glossary. Check the documentation map and open relevant sections with shift_read when available. Report results, conflicts and any needed record changes to the main session. Only the main session manages Shift records and makes shifts.
+</${MOD}>`
+  const files = records.length ? records.map(each => fileBlock(each.path, each.text)).join('\n\n') : null
+  const observation = { role: 'worker' as const, doctrine, files }
+  return { observation, text: files === null ? doctrine : `${doctrine}\n\n${files}` }
+}
+
+// The files loaded into a main session, each in its tag.
 export function renderSessionFiles(files: readonly SessionFile[]): string | null {
   if (files.length === 0) return null
 

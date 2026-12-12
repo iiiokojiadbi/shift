@@ -151,7 +151,8 @@ test('a native child loses owner tools at the first prompt and cannot claim the 
     await host.context('main')
     const ownerState = structuredClone(storage)
     await writeFile(join(root, '.shift/SHIFT.md'), '# Current map')
-    await writeFile(join(root, '.shift/OWNER.md'), '# Private owner')
+    await writeFile(join(root, '.shift/OWNER.md'), '# Owner rule\n- Lead rule\n  Permanent main\n- Helper rule\n  Permanent worker')
+    await writeFile(join(root, '.shift/GLOSSARY.md'), '# Shared term')
     await writeFile(join(root, '.shift/workspace-id'), '3ae6434e-2939-48f5-bc7d-f64660177371')
     const tools = Object.fromEntries([...host.tools.keys(), 'external'].map(name => [name, {}]))
     const system = [{ type: 'text', text: 'Other plugin' }]
@@ -160,10 +161,15 @@ test('a native child loses owner tools at the first prompt and cannot claim the 
       { type: 'text', text: 'Other plugin' },
       { type: 'text', text: expect.stringContaining('# Current map') },
     ])
-    expect(JSON.stringify(system)).not.toContain('# Private owner')
+    expect(system[1]?.text).toContain('# Owner rule')
+    expect(system[1]?.text).toContain('Helper rule')
+    expect(system[1]?.text).not.toContain('Lead rule')
+    expect(system[1]?.text).toContain('# Shared term')
     const observed = native.query<{ id: string }[]>(root, { action: 'context-list' })
     expect(observed).toMatchObject([{ session: 'child', host: 'opencode', role: 'worker', source: 'prompt' }])
-    expect(native.query(root, { action: 'context-read', id: observed[0]?.id })).toEqual({ ...observed[0], map: system[1]?.text })
+    const block = native.query<{ doctrine: string; files: string }>(root, { action: 'context-read', id: observed[0]?.id })
+    expect(block.doctrine).toContain('worker instructions')
+    expect(system[1]?.text).toBe([block.doctrine, block.files].join('\n\n'))
     const read = host.tools.get('shift_read')
     if (!read) throw new Error('Missing shift_read')
     const result = await read.execute({ path: '.shift/SHIFT.md' }, { sessionID: 'child' })
@@ -549,6 +555,7 @@ test('a dedicated worker server scopes its first chat and a shared server ignore
     await writeFile(join(root, 'docs', 'a.md'), '---\ndescription: Reference\n---\n# A\n')
     await writeFile(join(root, '.shift', 'settings.toml'), '[docs]\ndirs = ["docs"]\n')
     await writeFile(join(root, '.shift', 'SHIFT.md'), '# Existing terminal map')
+    await writeFile(join(root, '.shift', 'OWNER.md'), '# Terminal rule')
     expect(await worker.prompt('worker', 'Read it again.')).toBe('Read it again.')
     const restarted = await setup(root, storage, 0, { serverArgv: service })
     try {
@@ -556,6 +563,7 @@ test('a dedicated worker server scopes its first chat and a shared server ignore
       const system: unknown[] = []
       await restarted.send('context', { sessionID: 'worker', tools, system })
       expect(system).toEqual([{ type: 'text', text: expect.stringContaining('# Existing terminal map') }])
+      expect(JSON.stringify(system)).toContain('# Terminal rule')
       expect(Object.keys(tools).sort()).toEqual(['doc_outline', 'docs_mentioning', 'external', 'shift_read'])
       await expect(restarted.tools.get('shift_record')?.execute({ action: 'list' }, { sessionID: 'worker' })).rejects.toThrow(
         'Only the main',

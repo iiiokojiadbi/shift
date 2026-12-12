@@ -563,7 +563,11 @@ test('a pi child process receives the map while keeping its own tools and system
   const saved = process.env.SHIFT_PI_MAIN
   try {
     process.env.SHIFT_PI_MAIN = `parent:${process.cwd()}`
-    const root = await project({ '.shift/SHIFT.md': '# Original map', '.shift/OWNER.md': '# Private owner' })
+    const root = await project({
+      '.shift/SHIFT.md': '# Original map',
+      '.shift/OWNER.md': '# Owner rule\n- Lead rule\n  Permanent main\n- Helper rule\n  Permanent worker',
+      '.shift/GLOSSARY.md': '# Shared term',
+    })
     const child = load(root)
     expect(child.tools.size).toBe(0)
     expect(child.active()).toEqual(['read', 'bash'])
@@ -576,9 +580,13 @@ test('a pi child process receives the map while keeping its own tools and system
     const context = JSON.stringify(await child.on('context_with_system', { messages }))
     expect(context).toContain('# Updated map')
     expect(context).not.toContain('# Original map')
-    expect(context).not.toContain('# Private owner')
+    expect(context).toContain('# Owner rule')
+    expect(context).toContain('Helper rule')
+    expect(context).not.toContain('Lead rule')
+    expect(context).toContain('# Shared term')
+    expect(context).toContain('worker instructions')
     expect(child.saved).toEqual([])
-    expect((await readdir(join(root, '.shift'))).sort()).toEqual(['OWNER.md', 'SHIFT.md'])
+    expect((await readdir(join(root, '.shift'))).sort()).toEqual(['GLOSSARY.md', 'OWNER.md', 'SHIFT.md'])
     expect(await load(await scratch('pi-child-cold')).on('context_with_system', { messages })).toBeUndefined()
   } finally {
     if (saved === undefined) delete process.env.SHIFT_PI_MAIN

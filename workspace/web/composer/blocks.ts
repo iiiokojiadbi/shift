@@ -1,0 +1,277 @@
+import type { Editor } from '@tiptap/core'
+import { closeHistory } from '@tiptap/pm/history'
+import type { Node as Block } from '@tiptap/pm/model'
+import { Selection, type Transaction } from '@tiptap/pm/state'
+import { t } from '../i18n'
+import { icon, localize } from '../ui'
+import type { Option, popup } from './popup'
+
+export function blockCommands(editor: Editor, index: number, slash?: { from: number; to: number }): Option[] {
+  function chain() {
+    editor.view.focus()
+    const c = editor.chain()
+    if (slash) return c.deleteRange(slash)
+    const { doc } = editor.state
+    const pos = doc.resolve(0).posAtIndex(index)
+    const node = doc.child(index)
+    if (node.isTextblock && !node.content.size) return c.setTextSelection(pos + 1).clearNodes()
+    const end = pos + node.nodeSize
+    return c.insertContentAt(end, editor.schema.node('paragraph')).setTextSelection(end + 1)
+  }
+  return [
+    { label: t('paragraph'), glyph: '¶', command: 'text', run: () => chain().setParagraph().run() },
+    ...([1, 2, 3] as const).map(level => ({
+      label: t(`heading${level}`),
+      glyph: `H${level}`,
+      command: `h${level}`,
+      run: () => chain().setHeading({ level }).run(),
+    })),
+    { label: t('bulletList'), glyph: '•', command: 'bullet', run: () => chain().toggleBulletList().run() },
+    { label: t('numberedList'), glyph: '1.', command: 'number', run: () => chain().toggleOrderedList().run() },
+    { label: t('taskList'), glyph: '☑', command: 'task', run: () => chain().toggleTaskList().run() },
+    { label: t('quote'), glyph: '❝', command: 'quote', run: () => chain().toggleBlockquote().run() },
+    { label: t('codeBlock'), glyph: '<>', command: 'code', run: () => chain().setCodeBlock().run() },
+    { label: t('table'), glyph: '▦', command: 'table', run: () => chain().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run() },
+    { label: t('divider'), glyph: '—', command: 'divider', run: () => chain().setHorizontalRule().run() },
+  ]
+}
+
+// Measure the first line of content, including any cell or code block padding.
+// A wrapped heading and a one-line heading share the same controls position.
+function lineCenter(block: Element) {
+  const line = block.querySelector('p, h1, h2, h3, pre') ?? block
+  const first = document.createTreeWalker(line, NodeFilter.SHOW_TEXT).nextNode()
+  if (first?.textContent) {
+    const range = document.createRange()
+    range.setStart(first, 0)
+    range.setEnd(first, 1)
+    const rect = range.getBoundingClientRect()
+    if (rect.height) {
+      // A text range excludes the underline below a leading link.
+      const link = first.parentElement?.closest('a')
+      const offset = link ? Number.parseFloat(getComputedStyle(link).textUnderlineOffset) || 0 : 0
+      return rect.top + (rect.height + offset) / 2
+    }
+  }
+  const rect = (line.querySelector('br') ?? line).getBoundingClientRect()
+  return rect.top + rect.height / 2
+}
+
+// A rule is a row inside a list. Keep its nested content and recipient together.
+interface Row {
+  node: Block
+  from: number
+  index: number
+}
+
+function rowsOf(doc: Block, owner: boolean) {
+  const rows: Row[] = []
+  doc.forEach((node, from, index) => {
+    if (owner && node.type.name === 'bulletList') {
+      node.forEach((item, offset) => {
+        rows.push({ node: item, from: from + 1 + offset, index })
+      })
+    } else rows.push({ node, from, index })
+  })
+  return rows
+}
+
+function insertRow(tr: Transaction, at: number, node: Block) {
+  const pos = tr.doc.resolve(at)
+  const item = node.type.name === 'listItem'
+  if (pos.parent.type.name === 'bulletList' && !item) {
+    // A heading between two rules starts a new group.
+    if (!pos.parentOffset) at = pos.before()
+    else if (pos.parentOffset === pos.parent.content.size) at = pos.after()
+    else {
+      tr.split(at)
+      at++
+    }
+  } else if (pos.depth === 0 && item) {
+    node = tr.doc.type.schema.node('bulletList', null, node)
+  }
+  tr.insert(at, node)
+  return at
+}
+
+function focusRow(editor: Editor, tr: Transaction, at: number) {
+  tr.setSelection(Selection.near(tr.doc.resolve(Math.min(at + 1, tr.doc.content.size))))
+  editor.view.dispatch(tr.scrollIntoView())
+  editor.view.focus()
+}
+
+function ruleOptions(editor: Editor, row: Row): Option[] {
+  function add(group: boolean) {
+    const { schema, tr } = editor.state
+    const node = group ? schema.node('heading', { level: 2 }) : schema.node('listItem', null, schema.node('paragraph'))
+    closeHistory(tr)
+    const at = insertRow(tr, row.from + row.node.nodeSize, node)
+    focusRow(editor, tr, at)
+  }
+  return [
+    { label: t('ownerGroup'), glyph: 'H2', command: 'h2', run: () => add(true) },
+    { label: t('ownerRule'), glyph: '•', command: 'bullet', run: () => add(false) },
+  ]
+}
+
+export function gutter(editor: Editor, root: HTMLElement, menu: ReturnType<typeof popup>, open: (index: number, rect: DOMRect) => void) {
+  const doc = editor.view.dom
+  const rail = document.createElement('div')
+  rail.className = 'md-rail'
+  const button = (label: 'addBlock' | 'blockActions', key: string) => {
+    const b = document.createElement('button')
+    localize(b, () => {
+      b.title = t(label)
+      b.setAttribute('aria-label', b.title)
+    })
+    b.append(icon(key))
+    b.onmousedown = e => e.preventDefault()
+    rail.append(b)
+    return b
+  }
+  const plus = button('addBlock', 'plus')
+  const grip = button('blockActions', 'grip')
+  root.append(rail)
+  const owner = !!root.dataset.owner
+  let rows = rowsOf(editor.state.doc, owner)
+  function element(index: number) {
+    const row = rows[index]
+    const dom = row && editor.view.nodeDOM(row.from)
+    return dom instanceof Element ? dom : undefined
+  }
+  let active = 0
+  let anchor: Element | undefined
+  function align() {
+    if (!anchor) return
+    // Both owner views start on the same grid, even when one opens on an empty paragraph.
+    const center =
+      root.dataset.owner && anchor === doc.firstElementChild
+        ? Number.parseFloat(getComputedStyle(doc).lineHeight) / 2
+        : lineCenter(anchor) - root.getBoundingClientRect().top
+    rail.style.top = `${center}px`
+  }
+  function track(index: number, force = false) {
+    const block = index < 0 ? root.querySelector('[data-append]:not([hidden])') : element(index)
+    if (!block || (!force && block === anchor)) return
+    anchor = block
+    active = index < 0 ? rows.length - 1 : index
+    grip.hidden = index < 0 || (doc.getAttribute('name') === 'record' && block.hasAttribute('data-source-block'))
+    align()
+  }
+  function indexAt(y: number) {
+    // Rows are in document order. Only measure the few that bracket the pointer.
+    let start = 0
+    let end = rows.length
+    while (start < end) {
+      const mid = (start + end) >>> 1
+      const block = element(mid)
+      if (block && block.getBoundingClientRect().bottom > y) end = mid
+      else start = mid + 1
+    }
+    return start === rows.length ? -1 : start
+  }
+  function follow(e: PointerEvent) {
+    if (drag || menu.visible() || rail.contains(e.target as Node)) return
+    if (owner && (e.target as Element).closest('[role=listbox]')) return
+    track(indexAt(e.clientY))
+  }
+  function current() {
+    rows = rowsOf(editor.state.doc, owner)
+    if (!drag) {
+      const pos = editor.state.selection.from
+      const index = rows.findIndex(row => pos < row.from + row.node.nodeSize)
+      track(index < 0 ? rows.length - 1 : index, true)
+    }
+  }
+  track(0)
+  const resize = new ResizeObserver(align)
+  resize.observe(root)
+  root.addEventListener('pointermove', follow)
+  editor.on('selectionUpdate', current)
+  editor.on('update', current)
+  plus.onclick = () => {
+    const row = rows[active]
+    if (!row) return
+    const rect = plus.getBoundingClientRect()
+    if (!grip.hidden && row.node.type.name === 'listItem') menu.show(rect, ruleOptions(editor, row), 'search')
+    else open(row.index, rect)
+  }
+  function modify(index: number, action: number | 'remove' | 'duplicate') {
+    const row = rows[index]
+    if (!row) return
+    const { doc, tr } = editor.state
+    const { node, from } = row
+    closeHistory(tr)
+    let dest = from
+    if (action !== 'duplicate') {
+      // Removing the only item must remove its list wrapper too.
+      const only = node.type.name === 'listItem' && doc.child(row.index).childCount === 1
+      tr.delete(only ? from - 1 : from, from + node.nodeSize + (only ? 1 : 0))
+    }
+    if (typeof action === 'number') {
+      const target = rows[action]
+      if (!target) return
+      dest = tr.mapping.map(target.from + (action > index ? target.node.nodeSize : 0))
+    }
+    if (action !== 'remove') dest = insertRow(tr, dest, node)
+    focusRow(editor, tr, dest)
+  }
+  function actions() {
+    const list: Option[] = []
+    const i = active
+    if (i > 0) list.push({ label: t('moveUp'), glyph: '↑', run: () => modify(i, i - 1) })
+    if (i + 1 < rows.length) list.push({ label: t('moveDown'), glyph: '↓', run: () => modify(i, i + 1) })
+    const row = rows[i]
+    if (row?.node.type.name === 'table') {
+      const pos = row.from + 4
+      const c = () =>
+        editor
+          .chain()
+          .focus()
+          .setTextSelection(
+            editor.isActive('table') && editor.state.selection.$from.index(0) === row.index ? editor.state.selection.from : pos,
+          )
+      list.push(
+        { label: t('addRow'), glyph: '↧', run: () => c().addRowAfter().run() },
+        { label: t('addColumn'), glyph: '⇥', run: () => c().addColumnAfter().run() },
+      )
+    }
+    list.push(
+      { label: t('duplicateBlock'), glyph: '⧉', run: () => modify(i, 'duplicate') },
+      { label: t('removeBlock'), glyph: '×', run: () => modify(i, 'remove') },
+    )
+    menu.show(grip.getBoundingClientRect(), list, 'menu')
+  }
+  let drag: { start: number; target?: number } | undefined
+  function clear() {
+    drag = undefined
+    doc.querySelector('[data-moving]')?.removeAttribute('data-moving')
+  }
+  grip.onpointerdown = e => {
+    if (e.button !== 0 || !e.isPrimary || root.closest('fieldset:disabled')) return
+    drag = { start: e.clientY }
+    grip.setPointerCapture(e.pointerId)
+  }
+  grip.onpointermove = e => {
+    if (!drag || (Math.abs(e.clientY - drag.start) < 4 && drag.target === undefined)) return
+    const i = indexAt(e.clientY)
+    doc.querySelector('[data-moving]')?.removeAttribute('data-moving')
+    drag.target = i < 0 ? rows.length - 1 : i
+    if (drag.target !== active) element(drag.target)?.setAttribute('data-moving', drag.target < active ? 'before' : 'after')
+  }
+  grip.onpointerup = () => {
+    if (!drag) return
+    const { target } = drag
+    clear()
+    if (target === undefined) actions()
+    else if (target !== active) modify(active, target)
+  }
+  grip.onlostpointercapture = clear
+  grip.onclick = e => {
+    if (e.detail === 0) actions()
+  }
+  return () => {
+    resize.disconnect()
+    root.removeEventListener('pointermove', follow)
+  }
+}

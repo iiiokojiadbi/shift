@@ -7,6 +7,12 @@ import { loadProject, type Project, readMapped, join as recordPath } from '../ad
 import { readSaved, savedEntries } from '../adapters/npm/core/saved'
 import { nodeStore } from '../adapters/npm/store'
 
+import { workspaceSettings } from './settings'
+
+export { statusValues } from './options'
+export { editRecord } from './record-edit'
+export { workspaceSettings }
+
 const disk = {
   ...nodeStore,
   archive: async (root: string, request: string) => {
@@ -33,6 +39,7 @@ export async function workspaceProject(start: string, { exact = false } = {}) {
 }
 export async function projectView(project: Project, section: string, key?: string, heading?: string) {
   const { root } = project
+  if (section === 'settings') return workspaceSettings(root)
   if (section === 'history')
     return key ? readSaved(project, key) : (await savedEntries(project)).map(({ id, state, about }) => ({ id, state, about }))
   if (section === 'document' && key) return readMapped(project, key, heading)
@@ -46,3 +53,5 @@ export async function projectView(project: Project, section: string, key?: strin
   }
   throw Error('Unknown project view')
 }
+
+export { addDecision, decisionPage } from './decisions'

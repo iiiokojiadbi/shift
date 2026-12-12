@@ -33,7 +33,7 @@ import {
   type Project,
   type Reading,
   readingPath,
-  readWorkerMap,
+  readWorkerContext,
   renderSessionFiles,
   resumeShift,
   SHIFT_REVIEW_REQUIRED,
@@ -109,7 +109,7 @@ export class Session {
   private prepared = false
   private enabled = false
   private observation = Promise.resolve()
-  private workerMapDelivered = false
+  private workerContextDelivered = false
   private readonly shells = new Set<string>()
   private readonly startedTools = new Map<string, Note[]>()
   private activeTurn?: string
@@ -238,14 +238,14 @@ export class Session {
 
   workerContext(replaced = false): Promise<void> {
     this.observe(async () => {
-      if (replaced) this.workerMapDelivered = false
-      if (this.workerMapDelivered) return
+      if (replaced) this.workerContextDelivered = false
+      if (this.workerContextDelivered) return
       const project = await projectAt(this.root)
-      const map = await readWorkerMap(project)
-      if (map === null) return
-      await observeContext(project, 'codex', this.id, 'worker-context', { role: 'worker', map })
-      await this.inject(map)
-      this.workerMapDelivered = true
+      const block = await readWorkerContext(project)
+      if (block === null) return
+      await observeContext(project, 'codex', this.id, 'worker-context', block.observation)
+      await this.inject(block.text)
+      this.workerContextDelivered = true
     })
     return this.observation
   }

@@ -838,7 +838,7 @@ test('an empty project under an EACCES directory stays unstarted', async () => {
   }
 })
 
-test('a terminal worker receives only the current map, including after compaction', async ($, on) => {
+test('a terminal worker receives the shared records, including after compaction', async ($, on) => {
   const files = new Map([['/proj/docs/a.md', '---\ndescription: Worker reference\n---\n# A\n']])
   const logs: string[] = []
   stubSession(on, files, logs, undefined, undefined, undefined, undefined, undefined, 'manual', {
@@ -865,8 +865,9 @@ test('a terminal worker receives only the current map, including after compactio
 
   files.set('/proj/.shift/board.md', BOARD)
   files.set('/proj/.shift/settings.toml', '[tasks]\nprepare = "on_start"\n')
-  files.set('/proj/.shift/OWNER.md', 'Private decisions.')
-  expect((await compose()).sections.map(section => section.id)).toEqual(['other'])
+  files.set('/proj/.shift/OWNER.md', '- Shared decisions.\n  Permanent\n- Lead rule\n  Permanent main\n- Helper rule\n  Permanent worker')
+  expect((await compose()).sections[1]?.text).toContain('Shared decisions.')
+  files.set('/proj/.shift/GLOSSARY.md', 'Shared term.')
   files.set('/proj/.shift/SHIFT.md', '# Current map')
   const before = [...files]
   expect((await compose()).sections).toEqual([
@@ -899,7 +900,11 @@ test('a terminal worker receives only the current map, including after compactio
   const compacted = (await compose()).sections.map(section => section.text).join('\n')
   expect(compacted).toContain('# Map after compaction')
   expect(compacted).not.toContain('# Current map')
-  expect(compacted).not.toContain('Private decisions.')
+  expect(compacted).toContain('Shared decisions.')
+  expect(compacted).toContain('Helper rule')
+  expect(compacted).not.toContain('Lead rule')
+  expect(compacted).toContain('Shared term.')
+  expect(compacted).toContain('worker instructions')
   expect(logs).toEqual([])
 })
 
@@ -943,10 +948,15 @@ test('a native child in a main session gets its own current map', async ($, on) 
   expect((await compose()).sections.map(section => section.id)).toContain('shift:doctrine')
   const child = { agentId: 'child' }
   files.set('/proj/.shift/SHIFT.md', '# Child map')
+  files.set('/proj/.shift/workspace-id', '3ae6434e-2939-48f5-bc7d-f64660177371')
+  files.set('/proj/.shift/OWNER.md', 'Child rule.')
+  await compose({ traits: ['teammate'] })
+  expect(archive.contexts).toEqual([])
   const initial = (await compose(child)).sections
   expect(initial.map(section => section.id)).toEqual(['other', 'shift:map'])
   expect(initial[1]?.text).toContain('# Child map')
-  files.set('/proj/.shift/workspace-id', '3ae6434e-2939-48f5-bc7d-f64660177371')
+  expect(initial[1]?.text).toContain('Child rule.')
+  expect(archive.contexts.map(row => row.session)).toEqual(['child'])
   const read = { tool: 'mcp__shift__shift_read', path: '.shift/SHIFT.md', ...child }
   const reply = await $.tool.call(read as never)
   expect(reply.result).toBe('# Child map')

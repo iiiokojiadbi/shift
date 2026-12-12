@@ -1,0 +1,139 @@
+.md-rail {
+  position: absolute;
+  left: 0;
+  top: 0;
+  transform: translateY(-50%);
+  width: 42px;
+  display: flex;
+  gap: 1px;
+  opacity: 0;
+}
+:where(:hover, :focus-within) > .md-rail,
+.md-rail:focus-within {
+  opacity: 1;
+}
+.md-rail button {
+  color: var(--sub);
+  padding: 0;
+  width: 19px;
+  height: 24px;
+  border-radius: 4px;
+  justify-content: center;
+}
+.md-rail button[hidden] {
+  display: none;
+}
+.md-rail button:last-child {
+  cursor: grab;
+  touch-action: none;
+}
+.md-rail button:last-child svg {
+  stroke-width: 3;
+}
+.md-popup {
+  position: fixed;
+  inset: auto;
+  padding: 5px;
+  margin: 0;
+  background: var(--panel);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  box-shadow: 0 6px 22px rgb(0 0 0 / 0.12);
+  width: min(335px, calc(100vw - 12px));
+  max-height: min(390px, 55dvh);
+  overflow: clip;
+  font: inherit;
+}
+.md-popup:popover-open {
+  display: flex;
+  flex-direction: column;
+}
+.md-popup > div {
+  overflow: auto;
+  overscroll-behavior: none;
+}
+.md-popup input {
+  flex: none;
+  width: 100%;
+  background: var(--panel);
+  color: inherit;
+  border: none;
+  border-bottom: 1px solid var(--line);
+  padding: 8px;
+  font: inherit;
+  outline: none;
+  margin-bottom: 4px;
+}
+.md-popup button {
+  display: flex;
+  width: 100%;
+  padding: 6px 8px;
+  line-height: 1.4;
+  border-radius: 4px;
+  overflow-wrap: anywhere;
+}
+.md-popup input[aria-invalid] {
+  border-color: var(--ui-destructive);
+}
+.md-popup button span {
+  display: inline-block;
+  width: 22px;
+  text-align: center;
+  color: var(--sub);
+  font-weight: 600;
+  flex: none;
+}
+.md-popup button:is([data-active], :hover),
+.md-popup:not(:hover) button[data-current] {
+  background: var(--pale);
+}
+.md-tools {
+  width: fit-content;
+}
+.md-tools > div {
+  display: flex;
+}
+.md-tools button {
+  width: auto;
+  padding: 5px;
+}
+[data-moving="before"] {
+  box-shadow: 0 -2px var(--accent);
+}
+[data-moving="after"] {
+  box-shadow: 0 2px var(--accent);
+}
+@media (hover: none) {
+  .md-rail {
+    opacity: 1;
+  }
+}
+.md-popup button code {
+  font: 500 0.95em var(--ui-font-mono, monospace);
+  flex: none;
+  white-space: nowrap;
+  min-width: 8ch;
+  background: none;
+  padding: 0;
+}
+/* Leave whole command rows at both ends when the viewport has room. */
+.md-popup > div:has(button code) {
+  --command-row: 32px;
+  max-height: calc(11 * var(--command-row));
+}
+.md-popup input + div:has(button code) {
+  max-height: calc(10 * var(--command-row));
+}
+.md-popup button:has(code) {
+  font-size: 13px;
+  line-height: 18px;
+  min-height: var(--command-row);
+  padding-block: 5px;
+}
+.md-tools button:nth-child(2) {
+  font-style: italic;
+}
+.md-tools button:nth-child(3) {
+  text-decoration: line-through;
+}

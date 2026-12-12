@@ -45,8 +45,19 @@ try {
     JSON.parse(run('node', [join(root, 'archive/cli.mjs'), join(project, '.shift/history.db')], project, JSON.stringify(req)))
   archive({ action: 'working-write', changes: { 'board.md': { text: 'Shared goals' }, 'OWNER.md': { text: 'Verbatim rule' } } })
   assert.equal(archive({ action: 'working-list' })['OWNER.md'].text, 'Verbatim rule')
-  const cli = (...args: string[]) => JSON.parse(run('node', [join(dir, 'node_modules/.bin/sft'), ...args, '--json'], project))
+  const cli = (...args: string[]) =>
+    JSON.parse(
+      execFileSync('node', [join(dir, 'node_modules/.bin/sft'), ...args, '--json'], {
+        cwd: project,
+        env: { ...env, HOME: dir, USERPROFILE: dir },
+        encoding: 'utf8',
+        timeout: 150000,
+      }),
+    )
+  await writeFile(join(project, '.shift/workspace.toml'), 'schema_version = 1\n[cases]\ndefault_status = "hold"')
+  assert.equal(cli('settings').cases.default_status, 'hold')
   const card = cli('case', 'create', 'Pack smoke')
+  assert.equal(card.status, 'Hold')
   assert.equal(cli('case', 'show', card.id).title, 'Pack smoke')
   assert.equal(cli('decisions'), 'Verbatim rule')
   assert.deepEqual(cli('history'), [])

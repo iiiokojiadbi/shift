@@ -2,26 +2,29 @@
 <html lang="ru">
 <head>
   <meta charset="utf-8">
+  <meta property="csp-nonce">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Shift · Проекты</title>
+  <title>Shift</title>
   <link rel="stylesheet" href="/style.css">
   <script src="/app.js" type="module"></script>
 </head>
 <body>
   <aside id="sidebar">
-    <div id="search"></div>
-    <nav id="nav" aria-label="Разделы проекта"></nav>
-    <div id="foot"></div>
+    <div id="projects"></div>
+    <div class="nav-scroll">
+      <nav id="nav" aria-label="Разделы проекта"></nav>
+    </div>
   </aside>
   <div id="shell">
     <header>
       <div id="collapse"></div>
-      <h1 id="project-name">Проекты</h1>
-      <span class="powered">powered by <b>Shift</b></span>
+      <h1 id="project-name" hidden>Shift</h1>
       <nav id="open-projects" aria-label="Открытые проекты"></nav>
       <div id="theme"></div>
+      <div id="language"></div>
     </header>
     <main>
+      <p role="status" id="notice"></p>
       <p role="alert" id="error"></p>
       <section id="content"></section>
     </main>

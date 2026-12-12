@@ -22,7 +22,16 @@ codex plugin add shift@shift
 
 If `shift` already points to the old Git source, close Codex clients using Shift, then run `codex plugin marketplace remove shift` before the two commands above. The new catalog resolves `latest` on npm and carries no Shift source history. Reopen with `codex resume` and review changed hooks in `/hooks`. Existing threads and project records stay in place.
 
-For future updates, close the clients and run `codex plugin marketplace upgrade shift`. Agent-initiated shifts use the local app server. If its daemon is stopped, run `codex app-server daemon start` and reopen the client.
+For future updates, close Codex clients using Shift and run both commands. An unchanged marketplace can report that it is up to date while the installed plugin still uses an older npm release. The second command installs the latest package.
+
+```sh
+codex plugin marketplace upgrade shift
+codex plugin add shift@shift
+```
+
+Check the installed version with `codex plugin list -m shift --json`, then reopen Codex and review changed hooks in `/hooks`. Updating the global `sft` CLI is separate.
+
+Agent-initiated shifts use the local app server. If its daemon is stopped, run `codex app-server daemon start` and reopen the client.
 
 ### Claude Code
 
@@ -75,14 +84,14 @@ For example, run `hc run --bg --name reviewer codex --no-daemon` from your main 
 
 To check the relationship, run `hc get <terminal-id> --json` and inspect `parent`. A terminal ID in that field identifies the parent. A top-level terminal has `parent: null`. If the terminal lookup fails, Shift withholds its tools for that launch. Check that the host can run `hc get` for the terminal, then reopen the chat.
 
-In a project with Shift enabled, a Herdr worker receives the saved documentation map (`.shift/SHIFT.md`) with its first task and again after compaction. It can open a mapped document with `shift_read`, inspect its headings with `doc_outline`, or find references with `docs_mentioning` where configured. The main chat owns the board, letters and shifts. Workers keep their role through compaction and resume.
+In a project with Shift enabled, a Herdr worker receives short instructions, the saved documentation map (`SHIFT.md`), applicable [owner decisions](docs/records.md#ownermd-glossarymd-shiftmd) and project terms (`GLOSSARY.md`) with its first task and again after compaction. It can open a mapped document with `shift_read`, inspect its headings with `doc_outline`, or find references with `docs_mentioning` where configured. The main chat owns the board, letters and shifts. Workers keep their role through compaction and resume.
 
-Codex gives a built-in subagent the map when it starts. After its own compaction the subagent can reopen the map with `shift_read(path=".shift/SHIFT.md")`. A host that forks the parent's history can copy previously delivered text into a child. A shared tool picker can list main-only tools. Shift checks access when each tool runs.
+Codex gives a built-in subagent the same worker context when it starts. After its own compaction, Codex skips this delivery. The subagent can reopen the map with `shift_read(path=".shift/SHIFT.md")`. A host that forks the parent's history can copy previously delivered text into a child. A shared tool picker can list main-only tools. Shift checks access when each tool runs.
 
 ## What carries forward
 
 - The **board** gives the stage goals and current shared focus. The current **letter** gives the agent's next step, what remains to verify and what to hold.
-- The **documentation map** points to project docs and local lessons. Every new main chat receives the owner decisions it needs from **OWNER.md**, along with the **glossary**.
+- The **documentation map** points to project docs and local lessons. Every new main chat receives the owner decisions it needs from **OWNER.md**, along with the **glossary**. In [Decisions](docs/workspace.md#edit-documentation-and-owner-decisions), choose `main`, `all` or `worker` for each group of permanent decisions. New groups and groups without a recipient default to `all`.
 - By default, the agent receives the current letter and nine earlier descriptions. It can read the full records of any retained shift by ID. Change `[history] full` and `brief` for a different window.
 
 Current internal records are Markdown in `.shift/history.db`, alongside the saved shifts. Shift keeps this directory private by default. The agent can replace an exact passage or check out a temporary Markdown draft and apply it against its revision. Project documentation stays in its own files. [Records and settings](docs/records.md)
@@ -93,7 +102,7 @@ The next step belongs in the letter. Task tracking and separate statuses are opt
 
 To use the local Shift board, install the same package globally with `npm install -g @iiiokojiadbi/shift`. Run `sft web` inside a started project. From another directory it opens the project catalog. The agent can create a case with `sft case create "Title"`, read it with `sft case show CASE-1 --json` and add a note with `sft case comment CASE-1 "Verified result"`. Keep the case ID in the letter across shifts.
 
-The Russian web interface shows active cases, the archive, current owner decisions, the documentation map and saved shifts. Bookmark the project address printed by `sft web` or open the local catalog at `127.0.0.1:42583`. Use `sft web enable` in a project to start the shared server with a main session. `sft web disable` turns off automatic startup. The server listens on loopback, accepts local requests without a login and exits after ten minutes of inactivity. [Workspace guide](docs/workspace.md)
+Capture a thought and its points in [Ideas](docs/workspace.md#capture-an-idea) before committing to work. Group related cases under an epic. The web interface shows active cases, the archive, current owner decisions, the documentation map and saved shifts. Switch between Russian and English in the upper-right corner of the header. The browser edits formatted text directly and saves Markdown. Click the text to [edit a working document or owner decisions](docs/workspace.md#edit-documentation-and-owner-decisions). The map, context and saved shifts remain read-only. Use `~/.shift/workspace.toml` for shared defaults and `.shift/workspace.toml` for [project overrides](docs/workspace.md#configure-the-workspace). Inspect effective settings with `sft settings --json`. Bookmark the project address printed by `sft web` or open the local catalog at `127.0.0.1:42583`. Use `sft web enable` in a project to start the shared server with a main session. `sft web disable` turns off automatic startup. The server listens on loopback, accepts local requests without a login and exits after ten minutes of inactivity. [Workspace guide](docs/workspace.md)
 
 ## Upgrade an existing project
 

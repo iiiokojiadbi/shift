@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { readWorkerMap, sessionFiles, tasksView } from '../src/flows'
+import { readWorkerContext, sessionFiles, tasksView } from '../src/flows'
 import { EMPTY_BOARD } from '../src/layout'
 import { FRESH_LOOP, type Loop, type LoopState } from '../src/loop'
 import type { Project } from '../src/project'
@@ -279,29 +279,78 @@ test('a knowledge-only project delivers topics at startup and reads an entry wit
   expect(await read('docs/manual.md')).toHaveProperty('deny')
 })
 
-test('workers read the active map and its sections from the archive without opening private records', async () => {
+test('workers receive shared records without extra files, board, letter or direct access to internal records', async () => {
   const disk = memoryStore({
-    [`${R}/settings.toml`]: '[docs]\ndirs = ["docs", ".shift/docs"]\n',
+    [`${R}/settings.toml`]: '[docs]\ndirs = ["docs", ".shift/docs"]\n[files]\nalways = ["extra.md"]\n',
+    [`${ROOT}/extra.md`]: 'Private extra',
     [`${R}/docs/ref.md`]: '# Configured reference',
     [`${R}/SHIFT.md`]: '# Loose map',
-    [`${R}/OWNER.md`]: '# Private owner',
+    [`${R}/OWNER.md`]: '# Loose owner',
   })
   disk.nativeRecords = true
   const map = '# Shift\n\n## Documents\nCurrent map.\n\n## Knowledge\nSeparate section.\n'
   const p = await loadProject(disk, ROOT)
   await p.working?.put({
     'SHIFT.md': { text: map, revision: '' },
+    'OWNER.md': { text: 'Owner rule', revision: '' },
+    'GLOSSARY.md': { text: 'Project term', revision: '' },
+    'board.md': { text: 'Private board', revision: '' },
     'letter.md': { text: '# Private letter', revision: '' },
   })
   const before = [...disk.files]
   const project = await loadProject(disk, ROOT)
   const read = (path: string, section?: string) => tool('shift_read').run({ path, section }, callOn(project, { role: 'worker' }))
-  expect(await readWorkerMap(project)).toContain(map.trim())
-  expect(await readWorkerMap(project)).not.toContain('Private')
+  const block = await readWorkerContext(project)
+  expect(block?.observation.role).toBe('worker')
+  for (const part of [map.trim(), 'Owner rule', 'Project term', 'worker instructions']) expect(block?.text).toContain(part)
+  for (const part of ['Loose', 'Private', 'When to shift']) expect(block?.text).not.toContain(part)
+  expect((await sessionFiles(project, { refresh: false })).map(file => file.path)).toContain('extra.md')
   expect(await read('.shift/SHIFT.md')).toEqual({ result: map })
   expect(await read('.shift/SHIFT.md', 'Documents')).toEqual({ result: '## Documents\nCurrent map.' })
   expect(await read('.shift/docs/ref.md')).toEqual({ result: '# Configured reference' })
   for (const path of ['.shift/letter.md', '.shift/OWNER.md', '.shift/board.md', '.shift/GLOSSARY.md', '.shift//OWNER.md'])
     expect(await read(path)).toHaveProperty('deny')
   expect([...disk.files]).toEqual(before)
+})
+
+test('worker context follows custom paths without a map and stays absent when inactive', async () => {
+  const settings = '[files]\nowner = "decisions.md"\nglossary = "terms.md"'
+  const files = {
+    [`${R}/board.md`]: 'Private board',
+    [`${ROOT}/decisions.md`]: 'Project rule',
+    [`${ROOT}/terms.md`]: 'Shared term',
+  }
+  const context = async (config: string) =>
+    readWorkerContext(await loadProject(memoryStore({ ...files, [`${R}/settings.toml`]: config }), ROOT))
+  const block = await context(settings)
+  expect(block?.text).toContain('<file path="decisions.md">')
+  expect(block?.text).toContain('Shared term')
+  expect(await context('enabled = false')).toBeNull()
+  expect(await readWorkerContext(await loadProject(memoryStore({}), ROOT))).toBeNull()
+})
+
+test('permanent rules are delivered to their recipient while edits retain the complete owner record', async () => {
+  const text =
+    '# Rules\r\n\r\n## Private\r\n- Only lead\r\n  [tasks CASE-1] · Permanent main\r\n\r\n## Shared\r\n- Only helper\r\n  Permanent worker\r\n- Everyone\r\n  Permanent\r\n- Temporary\r\n  Until approved'
+  const disk = memoryStore({
+    [`${R}/board.md`]: 'Stage',
+    [`${R}/settings.toml`]: '[files]\nowner = "docs/rules.md"',
+    [`${ROOT}/docs/rules.md`]: text,
+  })
+  const project = await loadProject(disk, ROOT)
+  const main = (await sessionFiles(project, { refresh: false })).find(file => file.path === 'docs/rules.md')?.text
+  const worker = await readWorkerContext(project)
+  for (const target of [main, worker?.text, worker?.observation.files]) {
+    expect(target).toContain('Everyone')
+    expect(target).toContain('Temporary')
+  }
+  expect(main).toContain('Only lead')
+  expect(main).not.toContain('Only helper')
+  expect(worker?.text).toContain('Only helper')
+  expect(worker?.text).not.toContain('Only lead')
+  expect(worker?.text).not.toContain('## Private')
+  const read = await tool('shift_read').run({ path: 'docs/rules.md' }, callOn(project, { role: 'worker' }))
+  expect(read).toEqual({ result: expect.stringContaining('Only helper') })
+  expect(JSON.stringify(read)).not.toContain('Only lead')
+  expect(await disk.read(`${ROOT}/docs/rules.md`)).toBe(text)
 })

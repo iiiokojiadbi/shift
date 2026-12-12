@@ -103,6 +103,44 @@ export function checkBoard(board: string): string | null {
   )
 }
 
+export type Recipient = 'main' | 'all' | 'worker'
+export function decisionScope(line: string) {
+  const match = /^(\[tasks [\w.-]+(?:, [\w.-]+)*\] · )?(?:Permanent(?: (main|worker|all))?|Until (\S.*))$/.exec(line)
+  if (!match) return null
+  return { tasks: match[1] ?? '', recipient: (match[2] ?? 'all') as Recipient, until: match[3] ?? '' }
+}
+
+// Select only the delivered copy. Keep the original record intact for edits and snapshots.
+export function ownerForSession(text: string, role: 'main' | 'worker') {
+  const lines = text.split('\n')
+  const selected: string[] = []
+  let heading: string | undefined
+  let omitted = false
+  for (let i = 0; i < lines.length; i++) {
+    const raw = lines[i] ?? ''
+    const line = raw.trim()
+    if (line.startsWith('## ')) {
+      heading = raw
+      continue
+    }
+    if (!line) continue
+    const scope = line.startsWith('- ') && decisionScope(lines[i + 1]?.trim() ?? '')
+    if (scope && scope.recipient !== 'all' && scope.recipient !== role) {
+      omitted = true
+      i++
+      continue
+    }
+    if (heading) {
+      if (selected.length) selected.push('')
+      selected.push(heading, '')
+      heading = undefined
+    }
+    selected.push(raw)
+  }
+  if (!omitted) return text
+  return selected.some(line => line.trim().startsWith('- ')) ? selected.join('\n') : 'none'
+}
+
 export function checkOwner(owner: string | null, { allowLegacy = false } = {}): string | null {
   if (owner === null) return `No ${OWNER}: create it with the owner's decisions every new main chat needs to know, or "none".`
   if (owner.trim() === '') return `${OWNER} is empty. No decisions yet — write "none".`
@@ -125,8 +163,8 @@ export function checkOwner(owner: string | null, { allowLegacy = false } = {}): 
     if (!line || /^#{1,2} /.test(line)) continue
     if (!/^- \S/.test(line)) return `${OWNER} line ${index + 1}: write a decision as "- <rule>" or "none" for an empty record.`
     const scope = lines[++index] ?? ''
-    if (!/^(?:\[tasks [\w.-]+(?:, [\w.-]+)*\] · )?(?:Permanent|Until \S.*)$/.test(scope))
-      return `${OWNER} line ${index + 1}: follow the decision with "Permanent" or "Until <observable outcome>". Use "Until" for temporary case decisions. Optionally prefix it with "[tasks ID, ID] · ".`
+    if (!decisionScope(scope))
+      return `${OWNER} line ${index + 1}: follow the decision with "Permanent", "Permanent main", "Permanent worker" or "Until <observable outcome>". Use "Until" for temporary case decisions. Optionally prefix it with "[tasks ID, ID] · ".`
     rules++
   }
   return rules ? null : `${OWNER}: write a decision or "none".`

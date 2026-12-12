@@ -1,0 +1,11 @@
+{
+  "extends": "../core/tsconfig.json",
+  "compilerOptions": {
+    "jsx": "preserve",
+    "jsxImportSource": "@solidjs/web",
+    "lib": ["es2023", "dom", "dom.iterable"],
+    "allowJs": true,
+    "types": ["node", "vite/client"]
+  },
+  "include": ["*.ts", "web/**/*.ts", "web/**/*.tsx"]
+}

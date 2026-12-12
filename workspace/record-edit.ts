@@ -1,0 +1,104 @@
+// Only the working records have an edit surface. Historical snapshots are never write targets.
+import { createHash } from 'node:crypto'
+import { lstatSync, mkdtempSync, readdirSync, realpathSync, renameSync, rmdirSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { readingPath, readMapped, withToc } from '../adapters/npm/core/docs'
+import { KNOWLEDGE } from '../adapters/npm/core/layout'
+import { basename, dirname, isInside } from '../adapters/npm/core/paths'
+import type { Project } from '../adapters/npm/core/project'
+import { checkKnowledge, checkOwner } from '../adapters/npm/core/records'
+
+const conflict = 'Revision conflict: Markdown changed'
+// Serialize the disk store's final expected-text check and rename across CLI and web processes.
+// New files already use exclusive creation. Archive records use transactional revisions.
+function claim(file: string) {
+  const lock = `${file}.shift-lock`
+  const stage = mkdtempSync(`${lock}-`)
+  const token = `${process.pid}-${stage.slice(-6)}`
+  try {
+    writeFileSync(join(stage, token), '')
+    // Publish a nonempty directory atomically. A cleaner can only unlink the
+    // unique token it observed, never the next writer's token.
+    try {
+      renameSync(stage, lock)
+    } catch (error) {
+      if (!lstatSync(lock, { throwIfNoEntry: false })?.isDirectory()) throw error
+      const names = readdirSync(lock)
+      const old = names[0]
+      if (old) {
+        if (names.length !== 1 || !/^[1-9]\d*-[a-zA-Z0-9]{6}$/.test(old)) throw Error(conflict)
+        try {
+          process.kill(Number(old.split('-')[0]), 0)
+          throw Error(conflict)
+        } catch (cause) {
+          if ((cause as NodeJS.ErrnoException).code !== 'ESRCH') throw Error(conflict)
+        }
+        unlinkSync(join(lock, old))
+      }
+      rmdirSync(lock)
+      renameSync(stage, lock)
+    }
+  } catch (error) {
+    rmSync(stage, { recursive: true, force: true })
+    if (['ENOTEMPTY', 'EEXIST', 'ENOENT', 'EPERM'].includes((error as NodeJS.ErrnoException).code ?? '')) throw Error(conflict)
+    throw error
+  }
+  return () => {
+    unlinkSync(join(lock, token))
+    try {
+      rmdirSync(lock)
+    } catch (error) {
+      if (!['ENOTEMPTY', 'EEXIST', 'ENOENT'].includes((error as NodeJS.ErrnoException).code ?? '')) throw error
+    }
+  }
+}
+
+function destination(project: Project, section: string, id?: string) {
+  const { docs, files } = project.settings
+  const path = section === 'decisions' ? files.owner : readingPath(id || '', docs.dirs, docs.maxDepth)
+  if (!isInside(path) || /[\\:\0]/.test(path) || path.split('/').some(name => !name || name === '.') || !path.endsWith('.md'))
+    throw Error('Invalid Markdown path')
+  const owner = path === files.owner
+  const knowledge = dirname(path) === KNOWLEDGE
+  if (path === files.shift || (!owner && !knowledge && (path.startsWith('.shift/') || path === files.glossary)))
+    throw Error('Read-only record')
+  // The normal reader can follow links. Writes must stay inside the registered project.
+  let file = realpathSync(project.root)
+  for (const part of path.split('/')) {
+    file = join(file, part)
+    const stats = lstatSync(file, { throwIfNoEntry: false })
+    if (stats?.isSymbolicLink() || (stats && !(stats.isDirectory() || stats.isFile()))) throw Error('Linked or invalid Markdown path')
+  }
+  return { path, owner, knowledge, file }
+}
+
+export async function editRecord(project: Project, section: string, id?: string, change?: { revision: string; text: string }) {
+  const { path, file, owner, knowledge } = destination(project, section, id)
+  const address = `${project.root}/${path}`
+  const base = section === 'decisions' ? await project.store.read(address) : await readMapped(project, path)
+  if (base === null && (await project.store.exists(address, 'checked'))) throw Error('Unreadable owner record')
+  if (base?.includes('\ufffd') || base?.includes('\0')) throw Error('Expected UTF-8 Markdown')
+  const name = project.working?.key(path)
+  const record = name && (await project.working?.all())?.[name]
+  const revision = createHash('sha256')
+    .update(JSON.stringify([path, record ? record.revision : 'file', base]))
+    .digest('hex')
+  if (!change) return { text: base ?? '', revision }
+  if (change.revision !== revision) throw Error(conflict)
+  if (typeof change.text !== 'string' || !change.text.trim() || change.text.includes('\0')) throw Error('Expected nonempty Markdown')
+  if (change.text === base) return { text: base }
+  const problem = owner ? checkOwner(change.text) : knowledge ? checkKnowledge({ name: basename(path), text: change.text }) : null
+  if (problem) throw Error(problem)
+  const text = !owner && !knowledge && project.settings.docs.toc ? (withToc(change.text) ?? change.text) : change.text
+  const release = !record && base !== null ? claim(file) : undefined
+  try {
+    await project.store.write(address, text, base)
+  } catch (error) {
+    if (error instanceof Error && /changed during initialization|changed; read its current revision/.test(error.message))
+      throw Error(conflict)
+    throw error
+  } finally {
+    release?.()
+  }
+  return { text }
+}

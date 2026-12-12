@@ -16,9 +16,31 @@ test('command help exposes accepted options outside a project', async () => {
   const run = (...args) => exec(process.execPath, [cli, ...args], { cwd: tmpdir() })
   const { stdout } = await run('case', 'edit', '--help')
   assert.match(stdout, /--criteria/)
+  assert.doesNotMatch(stdout, /--shiftId/)
   assert.match(stdout, /Example: sft case edit CASE-1/)
   assert.equal((await run('help', 'case', 'edit')).stdout, stdout)
   await assert.rejects(run('case', 'comment', 'CASE-1', 'comment', '--title', 'ignored'), /Option --title is unavailable/)
+})
+
+test('cases retire the old shift field without changing a revision on read', async t => {
+  const { cases } = await import('../storage/cases.mjs')
+  const { transact } = await import('../storage/transactions.mjs')
+  const base = join(tmpdir(), 'shift')
+  await mkdir(base, { recursive: true })
+  const root = await mkdtemp(join(base, 'case-legacy-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  await mkdir(join(root, '.shift'))
+  const card = await cases(root, 'create', { title: 'Legacy' })
+  assert.ok(!('shiftId' in card))
+  const store = join(root, '.shift', 'cases')
+  const key = `case/${card.id}`
+  const shiftId = 's-0000000000000001'
+  await transact(store, db => db.putSync(key, { ...card, shiftId }))
+  assert.deepEqual(await cases(root, 'show', { id: card.id }), card)
+  assert.equal((await transact(store, db => db.get(key))).shiftId, shiftId)
+  await assert.rejects(cases(root, 'create', { title: 'No link', shiftId }), /invalid case field/)
+  await cases(root, 'update', { id: card.id, revision: card.revision, title: 'Current' })
+  assert.ok(!('shiftId' in (await transact(store, db => db.get(key)))))
 })
 
 test('CLI and browser share cases, revisions and a single project catalog', async t => {
@@ -27,7 +49,7 @@ test('CLI and browser share cases, revisions and a single project catalog', asyn
   const dir = await mkdtemp(join(base, 'workspace-'))
   t.after(() => rm(dir, { recursive: true, force: true }))
   const state = join(dir, 'state'),
-    env = { ...process.env, SHIFT_WORKSPACE_HOME: state, SHIFT_WEB_PORT: '' }
+    env = { ...process.env, HOME: join(dir, 'home'), USERPROFILE: join(dir, 'home'), SHIFT_WORKSPACE_HOME: state, SHIFT_WEB_PORT: '' }
   const p = join(dir, 'one'),
     other = join(dir, 'two')
   for (const root of [p, other]) {
@@ -96,9 +118,8 @@ test('CLI and browser share cases, revisions and a single project catalog', asyn
   assert.equal(unchanged.status, 304)
   assert.equal(await unchanged.text(), '')
   assert.deepEqual(await (await poll(`${board}&archive=true`, tag)).json(), [])
-  const search = await poll(`${board}&q=${encodeURIComponent('ВНУТРИ ТЕЛА')}`, tag)
-  assert.deepEqual(await search.json(), [card])
-  assert.deepEqual(await (await fetch(`${board}&q=missing`)).json(), [])
+  assert.equal((await poll(`${board}&q=missing`, tag)).status, 304)
+  assert.deepEqual(await (await fetch(`${board}&q=missing`)).json(), [card])
   assert.deepEqual(await (await fetch(`${api}/cases?id=${read.id}`)).json(), read)
   const commented = await run(p, 'case', 'comment', read.id, 'Another writer')
   const changed = await poll(board, tag)
@@ -130,11 +151,28 @@ test('CLI and browser share cases, revisions and a single project catalog', asyn
   assert.equal((await run(p, 'case', 'show', read.id)).decision, 'Согласовано')
   assert.deepEqual(await (await poll(board, changed.headers.get('etag'))).json(), [])
   assert.equal((await (await fetch(`${board}&archive=true`)).json())[0].id, read.id)
+  const globalDir = join(env.HOME, '.shift')
+  await mkdir(globalDir, { recursive: true })
+  await writeFile(join(globalDir, 'workspace.toml'), 'schema_version=1\n[ui]\nlanguage="en"\n[cases]\ndefault_status="hold"')
+  await writeFile(join(p, '.shift/workspace.toml'), 'schema_version=1\n[ui]\ntheme="dark"')
+  const globalSettings = await run(dir, 'settings')
+  const local = await run(subdir, 'settings')
+  assert.deepEqual(globalSettings.ui, { language: 'en', theme: 'light' })
+  assert.deepEqual(local.ui, { language: 'en', theme: 'dark' })
+  assert.deepEqual(await (await fetch(`${origin}/api/settings`)).json(), globalSettings)
+  assert.deepEqual(await (await fetch(`${api}/settings`)).json(), local)
+  const create = async input => fetch(`${api}/cases`, { method: 'POST', headers, body: JSON.stringify({ action: 'create', input }) })
+  assert.equal((await (await create({ title: 'Default' })).json()).status, 'Hold')
+  assert.equal((await (await create({ title: 'Explicit', status: 'Done' })).json()).status, 'Done')
+  await writeFile(join(p, '.shift/workspace.toml'), 'schema_version=2')
+  assert.equal((await create({ title: 'Blocked' })).status, 400)
+  assert.equal((await fetch(`${api}/settings`)).status, 400)
+  assert.equal((await run(p, 'case', 'list')).length, 2)
   await mkdir(join(dir, '.shift'))
   await writeFile(join(dir, '.shift/board.md'), '# Parent')
   await rename(join(other, '.shift'), join(other, '.saved'))
   assert.equal((await poll(otherBoard, empty.headers.get('etag'))).status, 409)
-  assert.match(await (await fetch(origin)).text(), /Проекты/)
+  assert.match(await (await fetch(origin)).text(), /<div id="projects"><\/div>/)
   const moved = join(dir, 'moved')
   await rename(p, moved)
   await run(moved, 'web', '--no-open')
@@ -142,4 +180,199 @@ test('CLI and browser share cases, revisions and a single project catalog', asyn
   assert.equal(reconnected.length, 2)
   assert.equal(reconnected.find(item => item.root === moved).id, projects.find(item => item.root === p).id)
   assert.equal((await run(moved, 'case', 'show', read.id)).title, 'Новое название')
+})
+
+test('versioned workspace settings merge by field without starting a project or rewriting either file', async t => {
+  const base = join(tmpdir(), 'shift')
+  await mkdir(base, { recursive: true })
+  const home = await mkdtemp(join(base, 'settings-'))
+  t.after(() => rm(home, { recursive: true, force: true }))
+  const root = join(home, 'project'),
+    env = { ...process.env, HOME: home, USERPROFILE: home }
+  const run = async (cwd, ...args) => JSON.parse((await exec(process.execPath, [cli, ...args, '--json'], { cwd, env })).stdout)
+  const globalPath = join(home, '.shift/workspace.toml'),
+    localPath = join(root, '.shift/workspace.toml')
+  const defaults = await run(home, 'settings')
+  assert.deepEqual(defaults, {
+    schema_version: 1,
+    ui: { language: 'ru', theme: 'light' },
+    cases: { language: 'ru', default_status: 'todo' },
+    board: { statuses: ['hold', 'todo', 'in_progress', 'done'] },
+  })
+  await assert.rejects(readFile(globalPath), { code: 'ENOENT' })
+  await mkdir(join(home, '.shift'))
+  await mkdir(join(root, '.shift'), { recursive: true })
+  const global = 'schema_version=1\n[ui]\nlanguage="en"\ntheme="dark"\n[cases]\nlanguage="fr"\ndefault_status="in_progress"\n'
+  await writeFile(globalPath, global)
+  await assert.rejects(run(home, 'case', 'list'), /started Shift project/)
+  await writeFile(join(root, '.shift/board.md'), '# Goals')
+  const local = 'schema_version=1\n[ui]\ntheme="light"\n[board]\nstatuses=["done","todo","hold","in_progress"]'
+  await writeFile(localPath, local)
+  assert.deepEqual(await run(root, 'settings'), {
+    schema_version: 1,
+    ui: { language: 'en', theme: 'light' },
+    cases: { language: 'fr', default_status: 'in_progress' },
+    board: { statuses: ['done', 'todo', 'hold', 'in_progress'] },
+  })
+  assert.equal((await run(root, 'case', 'create', 'Default')).status, 'In Progress')
+  assert.equal((await run(root, 'case', 'create', 'Explicit', '--status', 'To Do')).status, 'To Do')
+  assert.equal(await readFile(localPath, 'utf8'), local)
+  for (const invalid of [
+    '',
+    'schema_version=0',
+    'schema_version=22',
+    'schema_version=1\ninvalid=true',
+    'schema_version=1\nui=2026-01-01',
+    'schema_version=1\ncases=05:00:00',
+    'schema_version=1\n[ui]\nlanguage="unknown"',
+    'schema_version=1\n[board]\nstatuses=["hold","hold","todo","done"]',
+    'schema_version=1\n[board]\nstatuses=["todo"]',
+    'schema_version=1\n[cases]\ndefault_status="missing"',
+    'schema_version=1\n[broken',
+  ]) {
+    await writeFile(localPath, invalid)
+    await assert.rejects(run(root, 'settings'), /workspace\.toml/)
+    assert.equal(await readFile(localPath, 'utf8'), invalid)
+  }
+  await assert.rejects(run(root, 'case', 'create', 'Rejected'), /workspace\.toml/)
+  assert.equal((await run(root, 'case', 'list')).length, 2)
+  assert.equal(await readFile(globalPath, 'utf8'), global)
+})
+
+test('epic membership and comment edits are checked against the current transaction', async t => {
+  const { cases } = await import('../storage/cases.mjs')
+  const dir = await mkdtemp(join(tmpdir(), 'shift', 'cases-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  await mkdir(join(dir, '.shift'))
+  const write = (action, input) => cases(dir, action, input)
+  const epic = await write('create', { title: 'Plan', kind: 'epic' })
+  const child = await write('create', { title: 'Part', parent: epic.id })
+  assert.equal(child.kind, 'case')
+  await assert.rejects(write('create', { title: 'Nested', kind: 'epic', parent: epic.id }), /parent/)
+  await assert.rejects(write('create', { title: 'Wrong', parent: child.id }), /parent/)
+  await assert.rejects(write('update', { id: epic.id, revision: 1, kind: 'case' }), /still has/)
+  await write('update', { id: epic.id, revision: 1, archived: true })
+  await assert.rejects(write('create', { title: 'New', parent: epic.id }), /parent/)
+  const link = await write('editor', { id: child.id })
+  assert.equal(link.links[0].archived, true)
+  await write('comment', { id: child.id, text: 'Original' })
+  await write('comment', { id: child.id, text: 'Another' })
+  await assert.rejects(write('deleteComment', { id: child.id, revision: 2, index: 0 }), /conflict/)
+  await assert.rejects(write('editComment', { id: child.id, revision: 2, index: 0, text: 'Stale' }), /conflict/)
+  const changed = await write('update', { id: child.id, revision: 3, parent: '' })
+  assert.equal(changed.comments.length, 2)
+  assert.equal((await write('update', { id: epic.id, revision: 2, kind: 'case' })).kind, 'case')
+})
+
+test('ideas are private to the project, detect stale writes and never advance the case sequence or ETag', async t => {
+  const { ideas } = await import('../storage/ideas.mjs')
+  const { cases } = await import('../storage/cases.mjs')
+  const root = await mkdtemp(join(tmpdir(), 'shift', 'ideas-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  await mkdir(join(root, '.shift'))
+  const board = await cases(root, 'board')
+  const idea = await ideas(root, 'create', { text: 'Think', points: ['Point'] })
+  await ideas(root, 'update', { ...idea, text: 'New' })
+  await assert.rejects(ideas(root, 'update', idea), /conflict/)
+  await assert.rejects(ideas(root, 'delete', idea), /conflict/)
+  assert.deepEqual(await ideas(root, 'list'), [{ ...idea, revision: 2, text: 'New' }])
+  const create = { action: 'create', input: { text: 'Next' } }
+  await assert.rejects(ideas(root, 'save', [create, { action: 'delete', input: idea }]), /conflict/)
+  const updated = { ...idea, revision: 2, text: 'New' }
+  assert.deepEqual(await ideas(root, 'list'), [updated])
+  assert.deepEqual(await ideas(root, 'save', [create, { action: 'update', input: { ...updated, points: ['First', 'Second'] } }]), [
+    { id: 2, revision: 1, text: 'Next', points: [] },
+    { ...updated, revision: 3, points: ['First', 'Second'] },
+  ])
+  assert.deepEqual(await cases(root, 'board'), board)
+  assert.equal((await cases(root, 'create', { title: 'Task' })).id, 'CASE-1')
+})
+
+test('the CLI manages card sources, epic links, comment revisions and per-project prefixes', async t => {
+  const { cases } = await import('../storage/cases.mjs')
+  const root = await mkdtemp(join(tmpdir(), 'shift', 'features-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  await mkdir(join(root, '.shift'))
+  await writeFile(join(root, '.shift/board.md'), '# Project')
+  const run = async (...args) =>
+    JSON.parse(
+      (
+        await exec(process.execPath, [cli, 'case', ...args, '--json'], {
+          cwd: root,
+          env: { ...process.env, HOME: root, USERPROFILE: root },
+        })
+      ).stdout,
+    )
+  const first = await run('create', 'First', '--source', 'line 1\nline 2', '--source', 'https://example.org/')
+  assert.equal(first.source, 'line 1\nline 2')
+  assert.equal(first.sources.length, 2)
+  await assert.rejects(run('prefix', '3bad'), /Invalid case prefix/)
+  await run('prefix', 'test')
+  const epic = await run('create', 'Plan', '--kind', 'epic', '--link', first.id)
+  assert.equal(epic.id, 'TEST-2')
+  await assert.rejects(run('comment', epic.id, 'Wrong'), /Comments/)
+  await assert.rejects(run('edit', epic.id, '--revision', '1', '--criteria', 'No'), /criteria/)
+  await assert.rejects(cases(root, 'prefix', { prefix: 'NEW', previous: 'CASE' }), /conflict/)
+  assert.deepEqual(await cases(root, 'references', { ids: ['OTHER-1', first.id, epic.id] }), [first.id, epic.id])
+  await run('edit', epic.id, '--revision', '1', '--unlink', first.id)
+  const next = await run('create', 'Next')
+  await assert.rejects(
+    cases(root, 'update', {
+      id: epic.id,
+      revision: 2,
+      relations: [
+        { id: first.id, revision: 3, linked: true },
+        { id: next.id, revision: 2, linked: true },
+      ],
+    }),
+    /conflict/,
+  )
+  assert.equal((await run('show', first.id)).parent, '')
+  await run('comment', first.id, 'Before')
+  await run('edit-comment', first.id, '1', 'After', '--revision', '4')
+  assert.equal((await run('show', first.id)).comments[0].text, 'After')
+  await run('delete-comment', first.id, '1', '--revision', '5')
+  assert.equal((await run('show', first.id)).comments.length, 0)
+})
+
+test('a CLI writer cannot replace a loose record while another process is publishing it', async t => {
+  const { workspaceProject, editRecord } = await import('../project.mjs')
+  await mkdir(join(tmpdir(), 'shift'), { recursive: true })
+  const dir = await mkdtemp(join(tmpdir(), 'shift', 'owner-write-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  await mkdir(join(dir, '.shift'))
+  await writeFile(join(dir, '.shift/OWNER.md'), 'none')
+  const project = await workspaceProject(dir)
+  const { revision } = await editRecord(project, 'decisions')
+  const publish = project.store.write
+  project.store.write = async (...args) => {
+    await assert.rejects(
+      exec(process.execPath, [cli, 'decisions', 'permanent', 'Second', '--group', 'Rules'], { cwd: dir }),
+      /Revision conflict/,
+    )
+    return publish(...args)
+  }
+  await editRecord(project, 'decisions', undefined, { text: '- First\n  Permanent', revision })
+  const { stdout } = await exec(process.execPath, [cli, 'decisions', 'permanent', 'Last', '--group', 'Rules'], { cwd: dir })
+  assert.match(stdout, /First[\s\S]*Last/)
+  assert.doesNotMatch(stdout, /Second/)
+})
+
+test('loose record editing recovers after a process exits while holding the file lock', async t => {
+  await mkdir(join(tmpdir(), 'shift'), { recursive: true })
+  const dir = await mkdtemp(join(tmpdir(), 'shift', 'owner-retry-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  await mkdir(join(dir, '.shift'))
+  await writeFile(join(dir, '.shift/OWNER.md'), 'none')
+  const probe = `
+   import {editRecord,workspaceProject} from '${new URL('../project.mjs', import.meta.url).href}'
+   const project=await workspaceProject(process.cwd())
+   const {revision}=await editRecord(project,'decisions')
+   project.store.write=async ()=>process.exit(77)
+   await editRecord(project,'decisions',undefined,{text:'- Broken\\n  Permanent',revision})
+ `
+  await assert.rejects(exec(process.execPath, ['--input-type=module', '-e', probe], { cwd: dir }), { code: 77 })
+  const { stdout } = await exec(process.execPath, [cli, 'decisions', 'permanent', 'Recovered', '--group', 'Rules'], { cwd: dir })
+  assert.match(stdout, /Recovered/)
+  assert.doesNotMatch(stdout, /Broken/)
 })

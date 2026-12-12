@@ -1,0 +1,196 @@
+.canvas {
+  position: relative;
+  padding-left: 42px;
+  min-width: 0;
+  line-height: 1.6;
+}
+.canvas :is([role="textbox"], [data-static]) {
+  outline: none;
+  min-height: max(24px, 1.6em);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.canvas [data-source-block] {
+  padding: 4px 8px;
+  border-radius: 4px;
+  font-size: 0.85em;
+  color: var(--sub);
+  white-space: pre-wrap;
+  background: var(--pale);
+}
+
+.canvas :is(h1, h2, h3) {
+  line-height: 1.3;
+  white-space: normal;
+  max-width: none;
+  overflow: visible;
+  font-weight: 600;
+}
+.canvas h1 {
+  font-size: 1.45em;
+}
+.canvas h2:not([data-slot]) {
+  font-size: 1.3em;
+}
+.canvas h3 {
+  font-size: 1.15em;
+}
+.canvas :is([role="textbox"], [data-static]) > * {
+  margin: 0;
+}
+.canvas :is([role="textbox"], [data-static]) > * + * {
+  margin-top: 0.55em;
+}
+.canvas blockquote {
+  padding-left: 12px;
+  border-left: 3px solid var(--border);
+  color: var(--sub);
+}
+.canvas :is(ol, ul) {
+  padding-left: 1.5em;
+}
+.canvas :is(code, pre) {
+  font-family: monospace;
+  background: var(--pale);
+  border-radius: 4px;
+}
+.canvas pre {
+  white-space: pre-wrap;
+  padding: 8px;
+}
+.canvas a {
+  cursor: pointer;
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.canvas table {
+  border-collapse: collapse;
+  table-layout: fixed;
+  width: 100%;
+}
+.canvas :is(td, th) {
+  border: 1px solid var(--line);
+  padding: 4px 8px;
+  position: relative;
+}
+.canvas th {
+  background: var(--pale);
+  text-align: left;
+}
+.canvas ul[data-type="taskList"] {
+  list-style: none;
+  padding-left: 0;
+}
+.canvas ul[data-type="taskList"] > li {
+  display: flex;
+  gap: 6px;
+}
+.canvas [role="textbox"]:focus-visible {
+  outline: none;
+}
+/* Anchor hints to the text line so the caret stays clear at any marker width. */
+.canvas [role="textbox"] > p:only-child:has(> br:only-child),
+.canvas[data-appendable] [role="textbox"] > p:last-child:has(> br:only-child),
+.canvas li[data-placeholder] p {
+  position: relative;
+  &::before {
+    content: var(--empty-hint);
+    position: absolute;
+    inset-inline-start: 3px;
+    inset-inline-end: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    pointer-events: none;
+    color: var(--sub);
+  }
+}
+
+.canvas [role="textbox"] > :global(.ProseMirror-selectednode) {
+  outline: 1px solid var(--border);
+}
+
+.canvas[data-appendable] [role="textbox"] > p:last-child:not(:first-child):has(> br:only-child)::before {
+  content: var(--insert-hint);
+}
+.append {
+  display: block;
+  padding: 0;
+  margin-top: 0.55em;
+  width: 100%;
+  text-align: left;
+  cursor: text;
+  color: var(--sub);
+}
+.append:hover {
+  color: var(--ink);
+  background: transparent;
+}
+.append[hidden] {
+  display: none;
+}
+.condition,
+.until {
+  color: var(--sub);
+  font-size: 0.9em;
+}
+.condition {
+  display: block;
+  padding: 0;
+  margin: 3px 0;
+  text-align: left;
+}
+.condition:hover {
+  color: var(--ink);
+  text-decoration: underline;
+}
+
+.canvas[data-owner] [role="textbox"] > ul > li + li {
+  margin-block-start: 6px;
+}
+.canvas .groupLabel {
+  position: relative;
+  padding-inline-end: 4.75rem;
+}
+.recipient {
+  position: absolute;
+  right: 0;
+  top: 0;
+  font-size: 12px;
+  line-height: 24px;
+}
+.recipient button {
+  width: 4rem;
+  height: 24px;
+  justify-content: center;
+  border-radius: 5px;
+  font-size: inherit;
+  color: var(--sub);
+  font-weight: 500;
+}
+.recipient > button {
+  background: var(--pale);
+}
+.recipient [popover] {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--panel);
+  padding: 2px;
+  box-shadow: 0 4px 12px rgb(0 0 0 / 12%);
+}
+.recipient [popover]:popover-open {
+  display: grid;
+}
+.recipient button:hover,
+.recipient button:focus-visible,
+.recipient [aria-selected="true"] {
+  background: var(--active);
+  color: var(--ink);
+}
+.recipient [aria-selected="true"] {
+  font-weight: 650;
+}

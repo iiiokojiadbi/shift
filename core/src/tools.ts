@@ -164,7 +164,7 @@ const ROWS: readonly Row[] = [
       if (raw.section !== undefined && (typeof raw.section !== 'string' || !raw.section.trim())) return { deny: 'Name a section heading.' }
       try {
         const project = await call.project()
-        const result = await readMapped(project, path, raw.section)
+        const result = await readMapped(project, path, raw.section, call.role === 'main' ? 'main' : 'worker')
         if (call.host) {
           const { dirs, maxDepth } = project.settings.docs
           await observeContext(project, call.host, call.subagent ? call.childSession : project.actor, 'shift-read', {

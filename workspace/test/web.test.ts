@@ -1,7 +1,13 @@
 import { expect, test } from 'bun:test'
+import { visit } from 'unist-util-visit'
 import { criteria } from '../criteria.mjs'
-import { changedFields } from '../web/editor.js'
-import { mapLinks } from '../web/records.js'
+import { addDecision, decisionPage, saveDecisionPage } from '../decisions'
+import { caseList } from '../web/case-list'
+import { changedFields, startDraft } from '../web/draft'
+import en from '../web/locales/en'
+import ru from '../web/locales/ru'
+import { markdown } from '../web/markdown'
+import { contextFiles, mapLinks } from '../web/records.js'
 
 test('the board and case editor use the same checkbox states and preserve line positions', () => {
   expect(criteria('First\r\n\r\n- [x] Second\r\n[ ] Third')).toEqual([
@@ -9,6 +15,21 @@ test('the board and case editor use the same checkbox states and preserve line p
     { index: 2, text: 'Second', prefix: '- ', done: true },
     { index: 3, text: 'Third', prefix: '', done: false },
   ])
+})
+
+test('prepared context separates whole files and preserves examples inside them', () => {
+  const sample = '<file path="example.md">\nExample\n</file>'
+  const body = `# Guide\n\n${sample}`
+  const files = `<file path="guide.md">\n${body}\n</file>\n\n<file path="empty.md">\n\n</file>`
+  const expected = [
+    { path: 'guide.md', text: body },
+    { path: 'empty.md', text: '' },
+  ]
+  expect(contextFiles(files)).toEqual(expected)
+  expect(contextFiles(`<shift note="loaded">\n\n${files}\n\n</shift>`.replaceAll('\n', '\r\n'))).toEqual(expected)
+  expect(contextFiles(`Introduction\n${files}`)).toEqual([])
+  expect(contextFiles(`${files}\nAfterword`)).toEqual([])
+  expect(contextFiles(files.slice(0, -1))).toEqual([])
 })
 
 test('only the live map supplies document and section links', () => {
@@ -38,8 +59,119 @@ test('only the live map supplies document and section links', () => {
 })
 
 test('a status edit omits values normalized by the browser and preserves explicit clears', () => {
-  const initial = { source: 'first\nsecond', title: 'Case', status: 'To Do', summary: 'done' }
-  const controls = { source: { value: initial.source }, title: { value: 'Case' }, status: { value: 'Done' }, summary: { value: '' } }
-  expect(changedFields(controls, initial)).toEqual({ status: 'Done', summary: '' })
-  expect(changedFields(controls, {})).toEqual({ ...initial, status: 'Done', summary: '' })
+  const draft = startDraft(
+    {
+      ...startDraft(null, 'To Do').values,
+      id: 'CASE-1',
+      revision: 1,
+      comments: [],
+      archived: false,
+      source: 'first\r\nsecond',
+      title: 'Case',
+      summary: 'done',
+    },
+    'Hold',
+  )
+  expect(draft.values.source).toBe('first\nsecond')
+  draft.values.status = 'Done'
+  draft.values.summary = ''
+  expect(changedFields(draft)).toEqual({ status: 'Done', summary: '' })
+  const fresh = startDraft(null, 'Hold')
+  expect(changedFields(fresh)).toEqual({ ...fresh.values, status: 'Hold' })
+})
+
+test('both interfaces have the same labels and interpolation slots', () => {
+  expect(Object.keys(ru).sort()).toEqual(Object.keys(en).sort())
+  const slots = (s: string) => s.match(/\{\{\w+\}\}/g)?.sort()
+  for (const key of Object.keys(en) as (keyof typeof en)[]) expect(slots(ru[key])).toEqual(slots(en[key]))
+})
+
+test('Markdown renders GFM without raw HTML, executable links or image requests', () => {
+  const text = [
+    '---',
+    'description: hidden',
+    '---',
+    '## Guide',
+    '<!-- shift:summary hidden -->',
+    '',
+    '|Header|B|',
+    '|---|---|',
+    '|a|b|',
+    '',
+    '- [x] check',
+    '',
+    '<script>bad()</script>',
+    '',
+    '![alt](https://example.org/image) [unsafe](javascript:alert) [bad](//external.example) [doc](../a.md#b) [away](https://example.com)',
+    'CASE-1 `CASE-2` [CASE-3](https://example.com/x)',
+    '',
+    '```',
+    'CASE-4',
+    '```',
+  ].join('\n')
+  const rendered = markdown(text, true)
+  const tags: string[] = [],
+    hrefs: unknown[] = []
+  visit(rendered, 'element', node => {
+    tags.push(node.tagName)
+    if (node.properties.href) hrefs.push(node.properties.href)
+    if (node.tagName === 'input') expect(node.properties.disabled).toBe(true)
+  })
+  expect(tags).toContain('table')
+  expect(tags).toContain('input')
+  expect(tags).not.toContain('script')
+  expect(tags).not.toContain('img')
+  expect(hrefs).toEqual(['../a.md#b', 'https://example.com', '#CASE-1', '#CASE-2', 'https://example.com/x'])
+  expect(JSON.stringify(rendered)).not.toContain('hidden')
+  expect(JSON.stringify(markdown('CASE-1'))).not.toContain('#CASE-1')
+})
+
+test('criteria keep their own check state and untouched CLI lines when reordered or toggled', () => {
+  const source = '* [X] First\n\nSecond\n- [ ] Last\n'
+  const { initial, serialize } = caseList('criteria', source)
+  expect(serialize(initial)).toBe(source)
+  expect(serialize(initial.map(item => (item.id === 1 ? { ...item, done: true } : item)))).toBe('* [X] First\n\n[x] Second\n- [ ] Last\n')
+  expect(serialize(initial.toReversed())).toBe('- [ ] Last\n\nSecond\n* [X] First\n')
+  expect(serialize([])).toBe('')
+})
+
+test('decision rows keep paragraphs and nested lists together across Markdown round trips', () => {
+  const legacy = 'Intro\n\n- Example\n- Another'
+  const { initial, serialize } = caseList('decision', legacy)
+  expect(initial.map(row => row.text)).toEqual([legacy])
+  expect(serialize(initial)).toBe(legacy)
+  const rows = [...initial, { id: 1, text: 'Second\n\nMore', done: false }]
+  expect(caseList('decision', serialize(rows)).initial).toEqual(rows)
+  const numbered = caseList('decision', '1. One\n   - Inner\n2. Two')
+  expect(numbered.initial.map(row => row.text)).toEqual(['One\n- Inner', 'Two'])
+  expect(numbered.serialize(numbered.initial.toReversed())).toBe('- Two\n- One\n  - Inner')
+  expect(serialize([])).toBe('')
+})
+
+test('owner categories share groups, keep task references and clear the final rule', () => {
+  const source = '# Owner\r\n\r\n## Policy\r\n\r\n- One\r\n  [tasks CASE-1] · Permanent\r\n- Two\r\n  Until done\r\n'
+  const temporary = decisionPage(source, 'temporary')
+  expect(temporary).toBe('## Policy\n\n- Two  \n  done')
+  expect(saveDecisionPage(source, 'temporary', temporary ?? '')).toBe(source)
+  const renamed = saveDecisionPage(source, 'permanent', '## New\n\n- [tasks CASE-1] · Changed')
+  expect(decisionPage(renamed, 'temporary')).toBe(temporary)
+  expect(renamed).toContain('## New\r\n\r\n- Changed\r\n  [tasks CASE-1] · Permanent')
+  const rest = saveDecisionPage(renamed, 'permanent', '')
+  expect(rest).not.toContain('## New')
+  expect(saveDecisionPage(rest, 'temporary', '')).toBe('# Owner\r\n\r\nnone\r\n')
+})
+
+test('owner edits preserve the order of groups, skip legacy records and require an end condition', () => {
+  const first = addDecision('none', 'permanent', 'A', 'Keep')
+  const second = addDecision(first, 'temporary', 'A', 'Temporary', 'done')
+  const third = addDecision(second, 'permanent', 'B', 'Other')
+  const next = '## B\n\n- Other\n\n## A\n\n- Updated'
+  const result = saveDecisionPage(third, 'permanent', next)
+  expect(decisionPage(result, 'permanent')).toBe(next)
+  expect(decisionPage(result, 'temporary')).toBe('## A\n\n- Temporary  \n  done')
+  expect(decisionPage('Free text', 'permanent')).toBeNull()
+  expect(() => saveDecisionPage('Free text', 'temporary', '')).toThrow('Convert')
+  expect(() => addDecision('none', 'temporary', 'A', 'Missing')).toThrow('end condition')
+  expect(() => addDecision('none', 'permanent', 'A', 'Keep', 'extra')).toThrow('Only temporary')
+  expect(() => addDecision('none', 'permanent', 'A\n- Another', 'Keep')).toThrow('single-line')
 })
