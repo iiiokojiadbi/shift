@@ -61,7 +61,7 @@ function changeRelations(db, epic, changes) {
       (revision !== undefined && child.revision !== revision) ||
       (linked ? child.parent || child.archived || epic.archived : child.parent !== epic.id)
     )
-      throw Error('Revision conflict: linked case changed')
+      throw Error(`Revision conflict: linked case ${id} changed. Reread both cases and reconsider the link.`)
     normalize(child)
     child.parent = linked ? epic.id : ''
     child.updatedAt = epic.updatedAt
@@ -189,7 +189,7 @@ export async function cases(root, action, input = {}) {
       previous = { kind: row.kind, parent: row.parent }
       normalize(row)
       if ((action !== 'comment' || input.replyTo !== undefined) && row.revision !== input.revision)
-        throw Error('Revision conflict: reload the case before editing')
+        throw Error(`Revision conflict: reread the whole case ${input.id} and reassess the edit before saving.`)
     }
     if (action !== 'update' && action !== 'create') {
       changeComment(row, action, input)

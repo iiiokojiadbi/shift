@@ -52,8 +52,11 @@ function stubSession(
   })
   on('fs.stat', (_$, { path }) => {
     const text = files.get(path)
-    if (text !== undefined) return { value: { kind: 'file', size: text.length, mtimeMs: 0, isLink: false } }
-    if ([...files.keys()].some(file => file.startsWith(`${path}/`))) return { value: { kind: 'dir', size: 0, mtimeMs: 0, isLink: false } }
+    if (path === '/proj/docs/board-link.md')
+      return { value: { kind: 'file', size: 0, mtimeMs: 0, isLink: true, realPath: '/proj/.shift/board.md' } }
+    if (text !== undefined) return { value: { kind: 'file', size: text.length, mtimeMs: 0, isLink: false, realPath: path } }
+    if ([...files.keys()].some(file => file.startsWith(`${path}/`)))
+      return { value: { kind: 'dir', size: 0, mtimeMs: 0, isLink: false, realPath: path } }
     return { deny: `ENOENT: ${path}` }
   })
   on('fs.exists', (_$: unknown, e: { path: string }) => ({
@@ -674,7 +677,7 @@ test('a Write the engine held for review wrote nothing, so no document follows i
   expect(files.get('/proj/docs/a.md')).not.toContain('<!-- toc -->')
 })
 
-test("records are looked at around every tool: the agent's own change told only when broken, someone else's always", async ($, on) => {
+test('a shell interval cannot establish authorship of record changes', async ($, on) => {
   const files = project()
   stubSession(on, files)
   let edit: (() => void) | null = null
@@ -686,7 +689,7 @@ test("records are looked at around every tool: the agent's own change told only 
 
   await bash()
   edit = () => files.set('/proj/.shift/OWNER.md', `${OWNER}\n- confirmed\n  Permanent`)
-  expect((await bash()).context).toBeUndefined()
+  expect(String((await bash()).context)).toContain('OWNER.md` changed')
   edit = () => files.set('/proj/.shift/board.md', '## Goal\nthe mod')
   expect(String((await bash()).context)).toContain('`.shift/board.md`: The board lacks sections')
   edit = null
@@ -914,12 +917,16 @@ test('a terminal worker receives the shared records, including after compaction'
   files.set('/proj/.shift/SHIFT.md', '# Map after compaction')
   const compacted = (await compose()).sections.map(section => section.text).join('\n')
   expect(compacted).toContain('# Map after compaction')
+  expect(compacted).toContain('~ .shift/SHIFT.md')
+  expect((await compose()).sections[1]?.text).not.toContain('Project knowledge updated')
   expect(compacted).not.toContain('# Current map')
   expect(compacted).toContain('Shared decisions.')
   expect(compacted).toContain('Helper rule')
   expect(compacted).not.toContain('Lead rule')
   expect(compacted).toContain('Shared term.')
   expect(compacted).toContain('worker instructions')
+  files.set('/proj/docs/board-link.md', BOARD)
+  expect((await $.tool.call({ tool: 'mcp__shift__doc_outline', path: 'docs/board-link.md' })).deny).toBeDefined()
   expect(logs).toEqual([])
 })
 

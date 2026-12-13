@@ -18,6 +18,7 @@ import type {
 } from './core/index'
 import {
   acknowledgeWait,
+  acknowledgeWrite,
   addGrowth,
   afterTool,
   afterTurn,
@@ -75,6 +76,7 @@ import {
   TOOLS,
   tasksView,
   unassistedInstructions,
+  type WorkerWatch,
 } from './core/index'
 import { hasArchive } from './core/saved'
 import { projectAt, startupPort } from './store'
@@ -511,9 +513,17 @@ const plugin: Definition = {
         for (const name of OURS) if (!mayUseShiftTool(name, role)) delete event.tools?.[name]
         if (role === 'worker') {
           const project = await projectAt(root, event.sessionID)
-          const block = await readWorkerContext(project)
+          const key = `worker-watch:${event.sessionID}`
+          const last = (await Promise.resolve()
+            .then(() => ctx.storage.get(key))
+            .catch(() => undefined)) as WorkerWatch | undefined
+          const block = await readWorkerContext(project, last)
           if (block !== null) {
             event.system.push({ type: 'text', text: block.text })
+            if (block.watch && block.persistWatch)
+              await Promise.resolve()
+                .then(() => ctx.storage.set(key, block.watch as never))
+                .catch(() => undefined)
             await observeContext(project, 'opencode', event.sessionID, 'prompt', block.observation)
           }
         }
@@ -693,6 +703,8 @@ const plugin: Definition = {
               project: async () => project,
               sessionId: async () => call.sessionID,
               host: 'opencode',
+              receipt: (project, path, before, after) =>
+                courierOf(call.sessionID).updateLooks(looks => acknowledgeWrite(looks, project, path, before, after)),
               now: async () => Date.now(),
               role,
               subagent: false,

@@ -257,7 +257,7 @@ test("records changed by the agent's tools are told only when broken, by someone
 
   await put('OWNER.md', '# Owner decisions\n\n## Work\n\n- «green first, always»\n  Permanent')
   const outside = (await changedRecords(p, broken.seen, 'other')).body ?? ''
-  expect(outside).toContain('`.shift/OWNER.md` changed outside your tools — by the owner or another session')
+  expect(outside).toContain('`.shift/OWNER.md` changed outside your tools — Work')
   expect(outside).not.toContain('board.md')
   expect(outside).not.toContain('refuses')
 })

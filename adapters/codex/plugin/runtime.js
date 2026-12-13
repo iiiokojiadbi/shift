@@ -520,11 +520,21 @@ ${texts.join(`
 var FAILURE_NOTE = "the note that the shift failed";
 
 // core/src/privacy.ts
-async function keepRecordsOut(project) {
+async function keepRecordsOut(project, documents = false) {
   const { store, root } = project;
-  if (project.settings.commit)
+  if (project.settings.commit && !documents)
     return { excluded: null };
-  const check = () => store.git(root, ["check-ignore", "-q", `${DIR}/`]);
+  const pattern = project.settings.commit ? `**/${DIR}/documents.db*` : `${DIR}/`;
+  const check = async () => {
+    if (!project.settings.commit)
+      return store.git(root, ["check-ignore", "-q", pattern]);
+    for (const name of ["documents.db", "documents.db-lock"]) {
+      const result = await store.git(root, ["check-ignore", "-q", `${DIR}/${name}`]);
+      if (result?.code !== 0)
+        return result;
+    }
+    return { code: 0, stdout: "", stderr: "" };
+  };
   const ignored = await check();
   if (ignored === null || ignored.code === 0)
     return { excluded: null };
@@ -545,12 +555,12 @@ async function keepRecordsOut(project) {
   if (existing === null && await store.exists(file, "checked").catch(() => true))
     return { deny: NOT_IGNORED };
   const text = existing ?? "";
-  if (text.split(/\r?\n/).includes(`${DIR}/`))
+  if (text.split(/\r?\n/).includes(pattern))
     return { deny: NOT_IGNORED };
   try {
     await store.write(file, `${text}${text === "" || text.endsWith(`
 `) ? "" : `
-`}${DIR}/
+`}${pattern}
 `, existing);
   } catch (error) {
     if ((await check())?.code === 0)
@@ -1436,8 +1446,79 @@ function isDoc(path, dirs, maxDepth = DOCS_MAX_DEPTH) {
     return parts.length - 1 <= maxDepth && !parts.slice(0, -1).some((folder) => folder.startsWith("."));
   });
 }
+function recordPaths({ files }) {
+  return [BOARD, LETTER, SETTINGS, OWNER, GLOSSARY, SHIFT_FILE, files.owner, files.glossary, files.shift, files.legacyMap].filter((path) => !!path);
+}
+function internalFile(settings, path) {
+  return recordPaths(settings).some((file) => file.toLowerCase() === path.toLowerCase()) || /^\.shift\/(drafts|sessions)\//i.test(path);
+}
 function excludedDoc(settings, path) {
-  return path === settings.files.legacyMap || settings.docs.exclude.includes(path);
+  return internalFile(settings, path) || settings.docs.exclude.includes(path);
+}
+function workerAccess({ settings, store, root }) {
+  const { files, docs } = settings;
+  const shared = [files.shift, files.owner, files.glossary];
+  const extra = new Set(files.always.map((path) => path.toLowerCase()));
+  const resolved = store.realPath;
+  const physicalRoot = resolved?.(root);
+  const privatePaths = new Set([...recordPaths(settings), ...files.always]);
+  const targets = resolved && Promise.all([...privatePaths].map(async (path) => ({ path, target: await resolved(`${root}/${path}`) })));
+  const checked = new Map;
+  const privateFile = (path) => internalFile(settings, path) || extra.has(path.toLowerCase());
+  const visible = async (path, document) => {
+    if (!isInside(path) || normalize(path) !== path || /[\\:\0]/.test(path))
+      return false;
+    if (shared.includes(path)) {
+      if (document || [BOARD, LETTER, SETTINGS].some((name) => name.toLowerCase() === path.toLowerCase()))
+        return false;
+      if (/^\.shift\/(drafts|sessions)\//i.test(path))
+        return false;
+    } else {
+      if (privateFile(path))
+        return false;
+      if (dirname(path) !== KNOWLEDGE && (!isDoc(path, docs.dirs, docs.maxDepth) || docs.exclude.includes(path)))
+        return false;
+    }
+    if (!path.endsWith(".md") && !shared.includes(path))
+      return false;
+    if (!resolved)
+      return true;
+    const base = await physicalRoot;
+    const target = await resolved(`${root}/${path}`);
+    if (!target)
+      return true;
+    if (!base || !target.startsWith(`${base}/`))
+      return false;
+    const actual = target.slice(base.length + 1);
+    if (actual !== path && privateFile(actual))
+      return false;
+    return !(await targets)?.some((entry) => entry.target === target && entry.path !== path);
+  };
+  return (path, document = true) => {
+    const key = (document ? "doc:" : "shared:") + path;
+    const result = checked.get(key) ?? visible(path, document);
+    checked.set(key, result);
+    return result;
+  };
+}
+async function workerMap(text, allowed) {
+  const lines = text.split(`
+`);
+  const { start, end } = mapBounds(lines);
+  if (end < 0)
+    return text;
+  let hidden = false;
+  const kept = lines.slice(0, start + 1);
+  for (const line of lines.slice(start + 1, end)) {
+    if (line.trim() && !line.startsWith(" ")) {
+      const key = /^- `([^`]+)`/.exec(line)?.[1];
+      hidden = !!key && !await allowed(key);
+    }
+    if (!hidden)
+      kept.push(line);
+  }
+  return [...kept, ...lines.slice(end)].join(`
+`);
 }
 function description(text) {
   const found = frontmatter(text).get("description") ?? "";
@@ -1507,7 +1588,7 @@ async function settleDocs(project, paths) {
       if (await store.read(`${root}/${path}`) !== was)
         skipped.push(path);
       else if (next !== undefined)
-        await store.write(`${root}/${path}`, next);
+        await store.write(`${root}/${path}`, next, was);
     }
     return skipped;
   };
@@ -1612,9 +1693,10 @@ function missingSummaryRows(path, sections) {
 }
 var NO_DESCRIPTION = "no `description:` in its frontmatter";
 var REPORT_DOCS = 10;
-async function docOutline({ store, root }, file) {
+async function docOutline(project, file, worker = false) {
+  const { store, root } = project;
   const path = fromRoot(root, file);
-  const text = await store.read(resolvePath(root, path));
+  const text = worker ? await readMapped(project, path, undefined, "worker") : await store.read(resolvePath(root, path));
   if (text === null)
     return `No file at ${path}.`;
   const rows = outline(text).map((heading) => `${"  ".repeat(heading.level - 2)}${String(heading.line).padStart(5)}  ${heading.title}${heading.note === "" ? "" : ` - ${heading.note}`}`);
@@ -1629,15 +1711,17 @@ function readingPath(input, dirs, maxDepth = DOCS_MAX_DEPTH) {
 async function readMapped(project, input, section, role) {
   const path = readingPath(input, project.settings.docs.dirs, project.settings.docs.maxDepth);
   const map = path === project.settings.files.shift;
+  const allowed = role === "worker" ? workerAccess(project) : undefined;
+  const shared = role === "worker" && [project.settings.files.owner, project.settings.files.glossary].includes(path);
   const knowledge = dirname(path) === KNOWLEDGE;
   const doc = !excludedDoc(project.settings, path) && isDoc(path, project.settings.docs.dirs, project.settings.docs.maxDepth);
-  if (!isInside(path) || /[\\:]/.test(path) || path.includes("\x00") || !path.endsWith(".md") || !map && !knowledge && !doc) {
+  if (!isInside(path) || /[\\:]/.test(path) || path.includes("\x00") || !path.endsWith(".md") || allowed && !await allowed(path, false) || !map && !knowledge && !doc && !shared) {
     throw new Error(`Use ${project.settings.files.shift}, a local knowledge file, or a document path from the project map.`);
   }
   const source = await project.store.read(`${project.root}/${path}`);
   if (source === null)
     throw new Error(`No file at ${path}.`);
-  const text = role && path === project.settings.files.owner ? ownerForSession(source, role) : source;
+  const text = allowed && map ? await workerMap(source, allowed) : role && path === project.settings.files.owner ? ownerForSession(source, role) : source;
   if (section === undefined)
     return text;
   const { first, after } = sectionRange(text, section);
@@ -1645,7 +1729,9 @@ async function readMapped(project, input, section, role) {
 `).slice(first, after).join(`
 `).trimEnd();
 }
-async function docsMentioning({ store, root, settings }, file) {
+async function docsMentioning(project, file, worker = false) {
+  const { store, root, settings } = project;
+  const allowed = worker ? workerAccess(project) : undefined;
   const dirs = settings.docs.dirs;
   if (dirs.length === 0)
     return "The owner turned the docs off: `[docs] dirs = []`.";
@@ -1655,11 +1741,13 @@ async function docsMentioning({ store, root, settings }, file) {
   const pattern = new RegExp(`(?<![\\w-])${escapeRegExp2(name)}(?![\\w-])`);
   const found = [];
   for (const path of await docPaths(store, root, dirs, settings.docs.maxDepth)) {
-    if (excludedDoc(settings, path) || path === fromRoot(root, file))
+    if (excludedDoc(settings, path) || path === fromRoot(root, file) || allowed && !await allowed(path))
       continue;
     if (pattern.test(await store.read(`${root}/${path}`) ?? ""))
       found.push(path);
   }
+  if (worker && !found.length)
+    return `No shared document mentions \`${name}\`.`;
   const where = dirs.map((dir) => entryName(trimDir(dir))).join(", ");
   return found.length === 0 ? `No document in ${where} mentions \`${name}\`.` : [`\`${name}\` is mentioned in:`, ...found.map((path) => `- ${path}`)].join(`
 `);
@@ -1737,6 +1825,12 @@ function isFile(entry) {
 function entryName(entry) {
   return isFile(entry) ? `\`${entry}\`` : `\`${entry}/\``;
 }
+function documentHeader(doc) {
+  return `- \`${doc.path}\` \u2014 ${doc.archived ? "[archived] " : ""}${doc.description ?? "no description: add `description:` to its frontmatter"}`;
+}
+function savedHeader(path, text) {
+  return documentHeader(readDoc(path, text));
+}
 function renderMap(docs, settings, missing, knowledge = "") {
   const { dirs } = settings;
   const end = [...knowledge ? ["", "## Knowledge", "", knowledge] : [], "", MAP_END];
@@ -1759,7 +1853,7 @@ function renderMap(docs, settings, missing, knowledge = "") {
     `### ${folder}/`,
     "",
     inside.map((doc) => [
-      `- \`${doc.path}\` \u2014 ${doc.archived ? "[archived] " : ""}${doc.description ?? "no description: add `description:` to its frontmatter"}`,
+      documentHeader(doc),
       ...mapSectionRows(doc.archived ? [] : doc.sections),
       ...!doc.archived && doc.sections.length && doc.pins.length ? [""] : [],
       ...pinRows(doc.pins)
@@ -1858,7 +1952,7 @@ async function refreshDocs(project, { tocs = true } = {}) {
     let text = await store.read(`${root}/${path}`) ?? "";
     const next = tocs && settings.toc ? withToc(text) : null;
     if (next !== null && next !== text) {
-      await store.write(`${root}/${path}`, next);
+      await store.write(`${root}/${path}`, next, text);
       text = next;
     }
     docs.push(readDoc(path, text));
@@ -1880,7 +1974,7 @@ async function refreshDocs(project, { tocs = true } = {}) {
     return docs;
   const map = withMap(current, renderMap(docs, settings, missing, knowledge));
   if (map !== current && !("deny" in await keepRecordsOut(project)))
-    await store.write(shift, map);
+    await store.write(shift, map, current);
   return docs;
 }
 function pinRows(pins) {
@@ -1905,6 +1999,133 @@ function readDoc(path, text) {
   };
 }
 
+// core/src/changes.ts
+var verified = new WeakMap;
+function contentCheck(previous) {
+  const now = Date.now();
+  const last = previous && verified.get(previous);
+  const due = !last || now < last || now - last >= 20000;
+  return {
+    due,
+    finish(next) {
+      verified.set(next, due ? now : last);
+    }
+  };
+}
+function outlinePrint(text) {
+  const lines = text.split(`
+`);
+  const start = lineOutside(lines, (line) => line.trim() === TOC_START);
+  const end = start < 0 ? -1 : lineOutside(lines, (line) => line.trim() === TOC_END, start + 1);
+  if (end >= 0) {
+    const first = start && !lines[start - 1]?.trim() ? start - 1 : start;
+    lines.splice(first, end - first + 1);
+  }
+  const body = lines.join(`
+`);
+  const hash = textFingerprint(body);
+  const topics = mappedSections(body);
+  if (!topics.length)
+    return lines.length <= 512 && end < 0 ? { hash, rows: lines.map(textFingerprint) } : { hash };
+  const sections = topics.map((heading, i) => [
+    heading.title,
+    textFingerprint(lines.slice(heading.line, (topics[i + 1]?.line ?? lines.length + 1) - 1).join(`
+`).trim())
+  ]);
+  return { hash, sections };
+}
+function describeChange(old, now) {
+  const names = [];
+  const before = old.sections ?? [];
+  const after = now.sections ?? [];
+  const missing = before.slice();
+  for (const [name, hash] of after) {
+    const same = missing.findIndex((p) => p[0] === name && p[1] === hash);
+    if (same >= 0)
+      missing.splice(same, 1);
+    else
+      names.push(name);
+  }
+  for (const [name] of missing)
+    if (!names.includes(name))
+      names.push(name);
+  if (names.length)
+    return [...new Set(names)].join(" \xB7 ");
+  const a = old.rows;
+  const b = now.rows;
+  if (!a || !b)
+    return "";
+  let first = 0;
+  while (first < a.length && a[first] === b[first])
+    first++;
+  let last = b.length;
+  let end = a.length;
+  while (end > first && last > first && a[end - 1] === b[last - 1]) {
+    end--;
+    last--;
+  }
+  if (last <= first)
+    return `removed from line ${first + 1}`;
+  return last === first + 1 ? `line ${last}` : `lines ${first + 1}-${last}`;
+}
+async function workerChanges(project, shared, previous, allowed = workerAccess(project)) {
+  const old = previous?.root === project.root ? previous.files : undefined;
+  const files = Object.create(null);
+  const check = contentCheck(old);
+  const stamps = await docStamps(project);
+  const settings = project.settings.files;
+  for (const path of [settings.owner, settings.glossary, settings.shift])
+    delete stamps[path];
+  for (const { path, text } of shared) {
+    files[path] = { stamp: "", print: outlinePrint(path === settings.shift ? withMap(text, "").trim() : text) };
+  }
+  for (const [path, stamp] of Object.entries(stamps)) {
+    if (!await allowed(path))
+      continue;
+    const prior = old?.[path];
+    if (!check.due && prior?.stamp === stamp) {
+      files[path] = prior;
+      continue;
+    }
+    const text = await project.store.read(`${project.root}/${path}`);
+    if (text !== null)
+      files[path] = { stamp, print: outlinePrint(text) };
+    else if (prior)
+      files[path] = prior;
+  }
+  const rows = [];
+  if (old) {
+    for (const [path, entry] of Object.entries(files)) {
+      const prior = old[path];
+      if (!prior)
+        rows.push(`+ ${path}`);
+      else if (prior.print.hash !== entry.print.hash) {
+        const detail = describeChange(prior.print, entry.print);
+        rows.push(`~ ${path}${detail ? ` \u2014 ${detail}` : ""}`);
+      }
+    }
+    for (const path of Object.keys(old)) {
+      if (Object.hasOwn(files, path) || !await allowed(path, false))
+        continue;
+      if (await project.store.exists(`${project.root}/${path}`) && ![settings.owner, settings.glossary, settings.shift].includes(path)) {
+        const prior = old[path];
+        if (prior)
+          files[path] = prior;
+      } else
+        rows.push(`- ${path}`);
+    }
+  }
+  check.finish(files);
+  const persistWatch = !old || rows.length > 0 || Object.keys(old).length !== Object.keys(files).length;
+  if (old && !persistWatch && Object.keys(files).every((path) => old[path]?.stamp === files[path]?.stamp)) {
+    check.finish(old);
+    return { watch: previous, notice: "", persistWatch };
+  }
+  const notice = rows.length ? `Project knowledge updated. Reread affected sections before acting.
+${rows.join(`
+`)}` : "";
+  return { watch: { root: project.root, files }, notice, persistWatch };
+}
 // core/src/history.ts
 function renderSummary(messages) {
   return `${messages.map((m) => `## ${m.role}
@@ -1953,38 +2174,63 @@ function recordFingerprint(project, path, text) {
     observed = withToc(text) ?? text;
   return String(textFingerprint(observed));
 }
+function recordPrint(project, path, text, stamp) {
+  const files = project.settings.files;
+  const body = path === files.owner ? ownerForSession(text, "main") : path === files.shift ? withMap(text, "").trim() : text;
+  return `${stamp}#${JSON.stringify(outlinePrint(body))}#${recordFingerprint(project, path, text)}`;
+}
+function priorOutline(entry) {
+  const start = entry.indexOf("#");
+  const end = entry.lastIndexOf("#");
+  if (start >= 0 && start < end)
+    return JSON.parse(entry.slice(start + 1, end));
+  return;
+}
 async function changedRecords(project, seen, by, confirmed) {
   if (!project.settings.enabled)
     return { seen: seen ?? {}, body: null };
+  const check = contentCheck(seen);
   const now = Object.create(null);
   const changed = [];
-  const external = new Set;
+  const external = new Map;
   const records = watchedFiles(project);
   for (const [path, stamp] of Object.entries(await recordStamps(project, records))) {
     const was = seen && Object.hasOwn(seen, path) ? seen[path] ?? "" : "";
     const at = was.lastIndexOf("#");
-    if (at !== -1 && was.slice(0, at) === stamp) {
+    if (!check.due && at !== -1 && was.slice(0, was.indexOf("#")) === stamp) {
       now[path] = was;
       continue;
     }
     const text = await project.store.read(`${project.root}/${path}`);
-    if (text === null)
+    if (text === null) {
+      if (was)
+        now[path] = was;
       continue;
-    const hash = recordFingerprint(project, path, text);
-    now[path] = `${stamp}#${hash}`;
+    }
+    const entry = recordPrint(project, path, text, stamp);
+    now[path] = entry;
+    const hash = entry.slice(entry.lastIndexOf("#") + 1);
     const generated = !was && path === project.settings.files.shift && withMap(text, "").trim() === withMap(null, "").trim();
     if (seen !== null && was.slice(at + 1) !== hash && !generated) {
       changed.push(path);
-      if (by === "other" && !confirmed?.(path, text, was ? was.slice(at + 1) : undefined))
-        external.add(path);
+      if (by !== "agent" && !confirmed?.(path, text, was ? was.slice(at + 1) : undefined)) {
+        const old = priorOutline(was);
+        const current = priorOutline(entry);
+        if (!old || !current || old.hash !== current.hash) {
+          const detail = old && current ? describeChange(old, current) : "";
+          const status = was ? "changed" : "created";
+          external.set(path, status + (by === "other" ? " outside your tools" : "") + (detail ? ` \u2014 ${detail}` : ""));
+        }
+      }
     }
   }
   const lines = [];
-  if (by === "other" && seen) {
+  if (by !== "agent" && seen) {
     for (const path of Object.keys(seen))
       if (!(path in now) && (records.has(path) || dirname(path) === KNOWLEDGE && path.endsWith(".md")) && !await project.store.exists(`${project.root}/${path}`) && !confirmed?.(path, null, seen[path]?.split("#").pop()))
-        lines.push(`\`${path}\` was removed outside your tools.`);
+        lines.push(`\`${path}\` was removed${by === "other" ? " outside your tools" : ""}.`);
   }
+  check.finish(now);
   if (changed.length === 0)
     return { seen: now, body: lines.join(`
 `) || null };
@@ -1994,7 +2240,7 @@ async function changedRecords(project, seen, by, confirmed) {
     const problem = path === LETTER ? await letterProblem(project) : work === null ? null : checkWritten(path, work, project);
     broken ||= problem !== null;
     if (external.has(path))
-      lines.push(`\`${path}\` changed outside your tools \u2014 by the owner or another session: read it before you write it.`);
+      lines.push(`\`${path}\` ${external.get(path)}. Reread before editing.`);
     if (problem !== null)
       lines.push(`\`${path}\`: ${problem}`);
   }
@@ -2184,17 +2430,31 @@ async function sessionFiles(project, { refresh = true } = {}) {
     await refreshDocs(project);
   return sharedRecords(project, "main");
 }
-async function readWorkerContext(project) {
+async function readWorkerContext(project, previous) {
   if (!project.started || !project.settings.enabled || await staleLayout(project) !== null)
     return null;
-  return renderWorkerContext(await sharedRecords(project, "worker"));
+  const allowed = workerAccess(project);
+  const shared = await sharedRecords(project, "worker", allowed);
+  const block = renderWorkerContext(shared);
+  const changes = await workerChanges(project, shared, previous, allowed).catch(() => ({
+    watch: previous,
+    notice: "",
+    persistWatch: false
+  }));
+  return { ...block, ...changes, text: changes.notice ? `${block.text}
+
+${changes.notice}` : block.text };
 }
-async function sharedRecords({ store, root, settings }, role) {
+async function sharedRecords({ store, root, settings }, role, allowed) {
   const { shift, owner, glossary } = settings.files;
   const extras = role === "main" ? settings.files.always : [];
   const paths = [...new Set([shift, owner, glossary, ...extras])];
   const loaded = await Promise.all(paths.map(async (path) => {
+    if (allowed && !await allowed(path, false))
+      return { path, text: null };
     const text = await store.read(`${root}/${path}`);
+    if (allowed && text !== null && path === shift)
+      return { path, text: await workerMap(text, allowed) };
     return { path, text: path === owner && text !== null ? ownerForSession(text, role) : text };
   }));
   return loaded.filter((file) => file.text !== null);
@@ -2646,19 +2906,21 @@ function documentParts(project, path, text, stamp, entry, fingerprint) {
     hash: fingerprint(lines.slice(topic.line, (topics[i + 1]?.line ?? lines.length + 1) - 1).join(`
 `).trim())
   }));
-  const pins = pinned(source).map((pin) => ({ name: pin.section ?? "", hash: fingerprint(pin.text), text: pin.text }));
   const print = {
     stamp,
     archived,
+    outline: outlinePrint(text),
     header: fingerprint(entry.split(`
 `, 1)[0] ?? ""),
     content: recordFingerprint(project, path, text),
     intro: fingerprint(intro.join(`
 `).trim()),
-    sections,
-    pins: pins.map(({ name, hash }) => ({ name, hash }))
+    sections
   };
-  return { print, pins, topics };
+  return { print, topics };
+}
+function savedDocument(project, path, text, fingerprint = (value) => String(textFingerprint(value))) {
+  return documentParts(project, path, text, "", savedHeader(path, text), fingerprint).print;
 }
 function legacyEntry(entry, current) {
   const lines = entry.split(`
@@ -2696,34 +2958,51 @@ function compareParts(before, after) {
       changes.push({ name: part.name, status: "deleted", index: -1 });
   return changes;
 }
-function documentDelta(label, entry, old, current) {
+function documentDelta(label, old, current) {
+  const next = current.print;
   const detail = [];
-  const first = entry.split(`
-`, 1)[0] ?? label;
-  if (old.header !== current.print.header)
-    detail.push(`  description (changed): ${first.slice(label.length + " \u2014 ".length)}`);
-  const sections = current.print.archived ? [] : compareParts(old.sections, current.print.sections);
-  if (old.archived === current.print.archived && old.intro !== current.print.intro)
-    detail.push(current.print.sections.length ? "  Introduction (changed)" : "  Text (changed)");
-  for (const pin of compareParts(old.pins, current.print.pins)) {
-    const value = current.pins[pin.index]?.text;
-    detail.push(`  pinned${pin.name ? ` (${pin.name})` : ""} (${pin.status})${value ? `:
-    ${value.replaceAll(`
-`, `
-    `)}` : ""}`);
+  if (old.header !== next.header)
+    detail.push("  description (changed)");
+  if (old.archived === next.archived && old.intro !== next.intro) {
+    const span = old.outline && next.outline && !next.archived && !next.sections.length ? describeChange(old.outline, next.outline) : "";
+    detail.push(next.sections.length ? "  Introduction (changed)" : `  Text (changed)${span ? ` \u2014 ${span}` : ""}`);
   }
-  detail.push(...mapSectionRows(sections.map(({ name, status, index }) => ({ title: `${name} (${status})`, summary: current.topics[index]?.summary ?? "" }))));
+  for (const section of next.archived ? [] : compareParts(old.sections, next.sections))
+    detail.push(`  - ${section.name} (${section.status})`);
+  if (!detail.length && old.outline && old.outline.hash !== next.outline?.hash)
+    detail.push("  Text (changed)");
   return detail.length ? `${label} (changed)
 ${detail.join(`
 `)}` : "";
 }
+function recordPath(project, path) {
+  const files = project.settings.files;
+  return path.startsWith(`${KNOWLEDGE}/`) || [files.shift, files.owner, files.glossary, ...files.always].includes(path);
+}
 async function observeMap(project, previous, files, stamps, confirmed, legacyStamps, fingerprint = (text) => String(textFingerprint(text))) {
   const path = project.settings.files.shift;
-  const mapFile = files.find((file) => file.path === path);
-  const text = fingerprint(mapFile?.text ?? "");
-  if (previous?.text === text && previous.documents && sameDocumentStamps(previous.documents, stamps))
+  let source = files.find((file) => file.path === path)?.text ?? "";
+  const check = contentCheck(previous);
+  const missed = new Set;
+  if (previous?.documents && check.due) {
+    for (const [key, old] of Object.entries(previous.documents)) {
+      if (old.stamp !== stamps[key])
+        continue;
+      const body = await project.store.read(`${project.root}/${key}`);
+      if (body !== null && old.outline?.hash !== outlinePrint(body).hash)
+        missed.add(key);
+    }
+    if (missed.size && !await staleLayout(project)) {
+      await refreshDocs(project, { tocs: false });
+      source = await project.store.read(`${project.root}/${path}`) ?? source;
+    }
+  }
+  const text = fingerprint(source);
+  if (!missed.size && previous?.text === text && previous.documents && sameDocumentStamps(previous.documents, stamps)) {
+    check.finish(previous);
     return { prints: previous, note: "" };
-  const { other, entries } = mapParts(mapFile?.text ?? "");
+  }
+  const { other, entries } = mapParts(source);
   const documents = Object.create(null);
   const changes = [];
   const notices = other.split(`
@@ -2732,7 +3011,7 @@ async function observeMap(project, previous, files, stamps, confirmed, legacySta
   const prints = { text, map: Object.create(null), notices: fingerprint(notices), documents };
   if (previous && prints.notices !== previous.notices && (previous.documents || fingerprint(other) !== previous.notices)) {
     if (notices)
-      changes.push(notices);
+      changes.push("Documentation map notices changed.");
     else if (previous.documents)
       changes.push("Documentation map notices cleared.");
   }
@@ -2742,7 +3021,7 @@ async function observeMap(project, previous, files, stamps, confirmed, legacySta
     const was = previous?.map[key];
     const old = previous?.documents?.[key];
     const stamp = stamps[key];
-    if (old && old.stamp === stamp && was === hash) {
+    if (old && !missed.has(key) && old.stamp === stamp && was === hash) {
       documents[key] = old;
       continue;
     }
@@ -2759,7 +3038,7 @@ async function observeMap(project, previous, files, stamps, confirmed, legacySta
     const current = body === null || stamp === undefined ? undefined : documentParts(project, key, body, stamp, entry, fingerprint);
     if (current)
       documents[key] = current.print;
-    if (!previous || confirmed?.(key, body, old?.content))
+    if (!previous || recordPath(project, key) || confirmed?.(key, body, old?.content))
       continue;
     const label = `- \`${key}\``;
     if (!current && old) {
@@ -2768,7 +3047,7 @@ async function observeMap(project, previous, files, stamps, confirmed, legacySta
     }
     if (!was || current && !old && previous.documents) {
       if (current)
-        changes.push(entry.replace(label, () => `${label} (new)`));
+        changes.push(`${label} (new)`);
       else if (!entry.endsWith(" \u2014 no documents") || !Object.keys(previous.documents ?? {}).some((path) => path.startsWith(key)))
         changes.push(entry);
       continue;
@@ -2777,27 +3056,30 @@ async function observeMap(project, previous, files, stamps, confirmed, legacySta
       const reformatted = current && !previous.documents && was === fingerprint(legacyEntry(entry, current));
       const newSummary = reformatted && current.topics.some((topic) => topic.summary) && legacyStamps?.[key] !== stamp;
       if (was !== hash && !reformatted || newSummary)
-        changes.push(entry.replace(label, () => `${label} (changed)`));
+        changes.push(current ? `${label} (changed)` : entry);
       else if (!previous.documents && legacyStamps?.[key] && legacyStamps[key] !== stamp)
         changes.push(`${label} (changed)`);
       continue;
     }
-    const delta = documentDelta(label, entry, old, current);
+    const delta = documentDelta(label, old, current);
     if (delta)
       changes.push(delta);
   }
   for (const key of Object.keys(previous?.map ?? {})) {
-    if ((!previous?.documents || previous.documents[key]) && !Object.hasOwn(prints.map, key) && !confirmed?.(key, null, previous?.documents?.[key]?.content))
+    if ((!previous?.documents || previous.documents[key]) && !recordPath(project, key) && !Object.hasOwn(prints.map, key) && !confirmed?.(key, null, previous?.documents?.[key]?.content))
       changes.push(`- \`${key}\` (deleted)`);
   }
+  check.finish(prints);
   return { prints, note: changes.join(`
 `) };
 }
 async function currentMap(project, previous, confirmed, legacyStamps) {
   const stamps = await docStamps(project);
-  if (previous.documents && sameDocumentStamps(previous.documents, stamps) || await staleLayout(project))
+  const same = previous.documents && sameDocumentStamps(previous.documents, stamps);
+  if (same && !contentCheck(previous).due || await staleLayout(project))
     return { prints: previous, note: "" };
-  await refreshDocs(project, { tocs: false });
+  if (!same)
+    await refreshDocs(project, { tocs: false });
   const path = project.settings.files.shift;
   const text = await project.store.read(`${project.root}/${path}`);
   return observeMap(project, previous, text === null ? [] : [{ path, text }], stamps, confirmed, legacyStamps);
@@ -2805,7 +3087,24 @@ async function currentMap(project, previous, confirmed, legacyStamps) {
 
 // core/src/delivery.ts
 var FRESH_LOOKS = { seen: null, running: 0 };
-async function beforeTool(courier) {
+function acknowledgeWrite(looks, project, path, before, after, fingerprint) {
+  const previous = before === null ? undefined : recordFingerprint(project, path, before);
+  const map = looks.map;
+  const doc = map?.documents?.[path];
+  if (map && doc && !path.startsWith(`${KNOWLEDGE}/`) && !project.settings.files.always.includes(path) && after !== null && doc.content === previous) {
+    const documents = { ...map.documents, [path]: savedDocument(project, path, after, fingerprint) };
+    return { ...looks, map: { ...map, documents } };
+  }
+  if (!looks.seen || looks.seen[path]?.split("#").pop() !== previous)
+    return looks;
+  const seen = { ...looks.seen };
+  if (after === null)
+    delete seen[path];
+  else
+    seen[path] = recordPrint(project, path, after, "");
+  return { ...looks, seen };
+}
+async function beforeTool(courier, immediate = false) {
   const claim = {};
   await courier.updateLooks((current) => {
     claim.first = current.running === 0;
@@ -2817,8 +3116,9 @@ async function beforeTool(courier) {
   const outside = await look(courier, "other");
   if (outside === null)
     return [];
-  await remember(courier, outside.seen);
-  return outside.body === null ? [] : [{ kind: "records", body: outside.body }];
+  if (immediate || !outside.body)
+    await remember(courier, outside);
+  return outside.body === null ? [] : [{ kind: "records", body: outside.body, observed: { base: outside.base, seen: outside.seen } }];
 }
 async function afterTool(courier, before, done) {
   const notes = await afterToolRecords(courier, before, done);
@@ -2834,11 +3134,14 @@ async function afterToolRecords(courier, before, done) {
   if (done === null)
     return [];
   const notes = [...before];
-  const own = done.readOnly ? null : await look(courier, done.recordSource ?? "agent");
-  if (own !== null)
-    await remember(courier, own.seen);
-  if (own?.body != null && !done.own)
-    notes.push({ kind: "records", body: own.body });
+  const observed = before[0]?.observed;
+  if (observed)
+    await remember(courier, observed);
+  const update = done.readOnly || (await courier.looks()).running ? null : await look(courier, done.recordSource ?? "unknown");
+  if (update !== null)
+    await remember(courier, update);
+  if (update?.body)
+    notes.push({ kind: "records", body: update.body });
   if (done.written !== undefined)
     await follow(courier, done.written);
   if (done.written || done.shellWrite)
@@ -2871,7 +3174,7 @@ async function atPrompt(courier, { runStarts, owner }) {
       await records.delivered();
       await hint?.take();
       for (const note of notes)
-        if (note.kind !== "map")
+        if (note.kind !== "map" && (note.kind !== "records" || note.body.includes("The shift refuses")))
           courier.loop.tell(TOLD(note.body), "info");
       if (includeLetter)
         await letter?.delivered();
@@ -2882,7 +3185,7 @@ async function promptRecords(courier, runStarts, parkedWait = false, submitted =
   if (runStarts)
     await courier.updateLooks((current) => ({ ...current, running: 0 }));
   const notes = [];
-  const { seen, running } = await courier.looks();
+  const { running } = await courier.looks();
   const project = await courier.project();
   const session = project.actor;
   const durableWait = running === 0 && parkedWait && session && project.store.archive && await hasArchive(project) ? await archiveCall(project, { action: "waiting", session: project.deliveryKey ?? session }) : "";
@@ -2902,7 +3205,7 @@ Shift done.`) && submitted.includes(letter.trim()))
   }
   const outside = running === 0 ? await look(courier, "other") : null;
   if (outside?.body === null)
-    await remember(courier, outside.seen);
+    await remember(courier, outside);
   if (outside?.body != null)
     notes.push({ kind: "records", body: outside.body });
   if (running === 0)
@@ -2922,7 +3225,7 @@ Shift done.`) && submitted.includes(letter.trim()))
       if (mapNotes.length)
         await takeMapNotes(courier, mapNotes);
       if (outside?.body != null)
-        await courier.updateLooks((current) => same(current.seen, seen) ? { ...current, seen: outside.seen } : current);
+        await remember(courier, outside);
       if (docs !== null) {
         const skipped = await docs.write().catch(() => docs.paths);
         const settled = docs.paths.filter((path) => !skipped.includes(path));
@@ -2940,9 +3243,9 @@ async function checkMap(courier, done) {
   const file = done?.written && fromRoot(project.root, done.written);
   let confirmedFile = false;
   const confirmed = (path, text) => {
-    if (path === file && (done?.content === undefined || done.content === text))
+    if (path === file && done?.content !== undefined && done.content === text)
       confirmedFile = true;
-    return done?.shellWrite === true || path === file && confirmedFile;
+    return path === file && confirmedFile || !!courier.confirmedEdit?.(path, text, previous.documents?.[path]?.content);
   };
   const changed = await currentMap(project, previous, confirmed, docs).catch(() => null);
   if (!changed || changed.prints === previous)
@@ -2960,7 +3263,7 @@ async function checkMap(courier, done) {
     }
     if (JSON.stringify(previous) !== JSON.stringify(current.map))
       return current;
-    const body = done?.shellWrite ? "" : changed.note;
+    const body = changed.note;
     return { ...current, map: changed.prints, mapNotes: body ? [...current.mapNotes ?? [], body] : current.mapNotes };
   });
 }
@@ -2972,13 +3275,30 @@ async function takeMapNotes(courier, delivered) {
 }
 async function look(courier, by) {
   try {
-    return await changedRecords(await courier.project(), (await courier.looks()).seen, by, courier.confirmedEdit);
+    const base = (await courier.looks()).seen;
+    return { base, ...await changedRecords(await courier.project(), base, by, courier.confirmedEdit) };
   } catch {
     return null;
   }
 }
-async function remember(courier, seen) {
-  await courier.updateLooks((current) => ({ ...current, seen }));
+async function remember(courier, { base, seen }) {
+  await courier.updateLooks((current) => {
+    if (same(current.seen, base))
+      return { ...current, seen };
+    if (!current.seen || !base)
+      return current;
+    const merged = { ...current.seen };
+    for (const path of new Set([...Object.keys(base), ...Object.keys(seen)])) {
+      if (current.seen[path] !== base[path])
+        continue;
+      const value = seen[path];
+      if (value === undefined)
+        delete merged[path];
+      else
+        merged[path] = value;
+    }
+    return { ...current, seen: merged };
+  });
 }
 async function follow(courier, file) {
   const path = await followWrite(await courier.project(), file).catch(() => null);
@@ -3054,7 +3374,7 @@ async function forget(courier, paths) {
 }
 function deliver(loop, notes) {
   for (const note of notes)
-    if (note.kind !== "map")
+    if (note.kind !== "map" && (note.kind !== "records" || note.body.includes("The shift refuses")))
       loop.tell(TOLD(note.body), "info");
   return notes.map(wrap);
 }
@@ -3140,17 +3460,22 @@ var TOOL_TEXTS = {
   [READ_TOOL]: {
     label: "Read knowledge or documentation",
     brief: "read the project map, a mapped file, or a section by heading.",
-    description: "Read the project map at .shift/SHIFT.md or a project document or local knowledge file it lists. Pass an exact heading to read its text and nested entries. Omit section for the whole file.",
-    schema: { type: "object", properties: { path: { type: "string" }, section: { type: "string" } }, required: ["path"] }
+    description: "Read the project map at .shift/SHIFT.md or a project document or local knowledge file it lists. Pass an exact heading to read its text and nested entries. Omit section for the whole file. Use numbered=true for absolute line numbers. For the main session this opens an editable project document and returns its revision.",
+    schema: {
+      type: "object",
+      properties: { path: { type: "string" }, section: { type: "string" }, numbered: { type: "boolean" } },
+      required: ["path"]
+    }
   },
   [RECORD_TOOL]: {
     label: "Working records",
     brief: "read, edit and import current Markdown records.",
-    description: 'Read current Markdown by logical name. Replace at the current revision with replacement and either lines or a unique literal find. For a full letter use list to get its revision, then replace with lines="all". For a draft, checkout a temporary file, edit it and apply using the returned revision. Use drafts to recover a draft or discard to remove it. Import validates existing internal files before adopting them together. Delete removes a current knowledge record at its revision after its loose source has been retired.',
+    description: 'For mapped project documents use replace with path, revision from shift_read(numbered=true), lines and replacement. After conflicts reread the whole document and reconsider the edit. Read internal Markdown by logical name. Replace at the current revision with replacement and either lines or a unique literal find. For a full letter use list to get its revision, then replace with lines="all". For a draft, checkout a temporary file, edit it and apply using the returned revision. Use drafts to recover a draft or discard to remove it. Import validates existing internal files before adopting them together. Delete removes a current knowledge record at its revision after its loose source has been retired.',
     schema: {
       type: "object",
       properties: {
         action: { type: "string", enum: ["list", "read", "replace", "checkout", "apply", "drafts", "discard", "delete", "import"] },
+        path: { type: "string", description: "Editable mapped document, instead of name. Only for replace with lines." },
         name: { type: "string", description: "board.md, letter.md, OWNER.md, GLOSSARY.md, SHIFT.md or knowledge/<name>.md" },
         revision: { type: "string", description: 'Current revision from list or read. Use "new" only for a missing record.' },
         numbered: { type: "boolean", description: "Read with 1-based line numbers, excluding the revision header." },
@@ -3780,7 +4105,7 @@ The project's main session owns the shift. Delegated agents return their work to
 
 ## Board and letter
 
-\`${BOARD}\` holds stage goals and the current shared focus. Read the board when starting work in an existing project. Write the next step in the letter. Update a task, owner rule, board or glossary term when it changes. No board \u2014 create it. Before starting the next item, record the outcome of this one. Follow the project's knowledge rules in \`${SHIFT_FILE}\`. For internal records use shift_record (file-backed projects use their paths): read with numbered=true and replace lines at that revision, or replace a unique passage. For a full letter, get its revision with list and replace with lines="all" and the new text only. Import validates all candidate records before saving them together. To retire a current knowledge record, move any loose original first, then use delete with its revision. At shift time, check the records and write the letter. ${LETTER_OPENING} For unfinished work, record ${NEXT_CONTENT} in Next.
+\`${BOARD}\` holds stage goals and the current shared focus. Read the board when starting work in an existing project. Write the next step in the letter. Update a task, owner rule, board or glossary term when it changes. No board \u2014 create it. Before starting the next item, record the outcome of this one. Follow the project's knowledge rules in \`${SHIFT_FILE}\`. For internal records use shift_record (file-backed projects use their paths): read with numbered=true and replace lines at that revision, or replace a unique passage. For an existing mapped document use shift_read(path, numbered=true), then shift_record with action="replace", path, revision, lines and replacement. After any revision conflict, reread the whole item and reassess the edit. Never just substitute a newer revision. For a full letter, get its revision with list and replace with lines="all" and the new text only. Import validates all candidate records before saving them together. To retire a current knowledge record, move any loose original first, then use delete with its revision. At shift time, check the records and write the letter. ${LETTER_OPENING} For unfinished work, record ${NEXT_CONTENT} in Next.
 
 ${TASK_TRACKING}
 
@@ -3823,7 +4148,7 @@ var GRAPH_LAYOUT = `Default internal Markdown records live in .shift/history.db.
 var GUIDE_RECORDS = [
   "## What goes where",
   GRAPH_LAYOUT,
-  'For a targeted edit, call shift_record(action="read", name="board.md", numbered=true), then replace at that revision with lines="7" or lines="7-12" (inclusive) and replacement containing only the new Markdown. A unique find can target part of a line instead. Read again after a conflict.',
+  'For a targeted edit, call shift_record(action="read", name="board.md", numbered=true), then replace at that revision with lines="7" or lines="7-12" (inclusive) and replacement containing only the new Markdown. A unique find can target part of a line instead. After a conflict, reread the entire item and reapply only changes still needed.',
   `Write the next step in the letter. ${TASK_TRACKING}`,
   BOARD_RULES,
   OWNER_RULES,
@@ -3850,6 +4175,33 @@ var GUIDE = `${GUIDE_FLOW.trimEnd()}
 ${GUIDE_RECORDS}
 
 ${UPGRADE_GUIDE}`;
+
+// core/src/documents.ts
+var DOCUMENT_CONFLICT = "Revision conflict: reread the whole document, review the changes and reapply only the edits still needed.";
+function documentPath(project, path) {
+  const { settings, problem } = project;
+  const { docs, files } = settings;
+  if (problem || !project.started || !settings.enabled || !isDoc(path, docs.dirs, docs.maxDepth) || excludedDoc(settings, path) || [files.shift, files.owner, files.glossary].includes(path) || /[\\:\0]/.test(path) || path.split("/").some((part) => !part || part === "." || part === ".." || part.toLowerCase() === ".git") || dirname(path).toLowerCase() === KNOWLEDGE || project.working?.key(path))
+    throw Error("Use an existing editable Markdown document from the project map.");
+  return path;
+}
+async function documentVersion(project, path, change) {
+  const file = documentPath(project, path);
+  const kept = await keepRecordsOut(project, true);
+  if ("deny" in kept)
+    throw Error(kept.deny);
+  const row = await archiveCall(project, change ? {
+    action: "document-write",
+    file,
+    revision: change.revision,
+    text: project.settings.docs.toc ? withToc(change.text) ?? change.text : change.text
+  } : { action: "document-read", file });
+  if (!row)
+    throw Error(DOCUMENT_CONFLICT);
+  if (row.text === null)
+    throw Error("Document removed. Read the current map before editing.");
+  return { text: row.text, revision: row.revision };
+}
 
 // core/src/editing.ts
 function field(raw, name) {
@@ -3903,7 +4255,26 @@ function replacePassage(text, find, replacement, section) {
     throw new Error("Expected one exact match. Read the record and include more context.");
   return text.slice(0, start + at) + replacement + text.slice(start + at + find.length);
 }
-async function editRecord(p, raw) {
+function numberedText(text, section) {
+  const range = section === undefined ? { first: 0, after: undefined } : sectionRange(text, section);
+  return recordLines(text).slice(range.first, range.after).map((line, i) => `${range.first + i + 1} | ${line}`).join("");
+}
+async function editDocument(p, raw, receipt) {
+  const path = field(raw, "path");
+  if (raw.action !== "replace" || raw.name !== undefined || raw.find !== undefined || raw.section !== undefined)
+    throw Error("Use path with replace, revision, lines and replacement only.");
+  const revision = field(raw, "revision");
+  const current = await documentVersion(p, path);
+  if (current.revision !== revision)
+    throw Error(DOCUMENT_CONFLICT);
+  const text = replaceLines(current.text, field(raw, "lines"), field(raw, "replacement"));
+  const saved = await documentVersion(p, path, { revision, text });
+  await receipt?.(p, path, current.text, saved.text).catch(() => {});
+  return `${path} ${saved.revision}`;
+}
+async function editRecord(p, raw, receipt) {
+  if (raw.path !== undefined)
+    return editDocument(p, raw, receipt);
   const w = p.working;
   if (!w)
     throw new Error("This project uses file-backed records. Edit its Markdown files directly.");
@@ -3932,7 +4303,7 @@ async function editRecord(p, raw) {
   if (action === "read") {
     if (!r.revision)
       return 'Record missing. Use checkout or replace with lines="all" and revision="new" to create it.';
-    const text = raw.numbered === true ? recordLines(r.text).map((line, i) => `${i + 1} | ${line}`).join("") : r.text;
+    const text = raw.numbered === true ? numberedText(r.text) : r.text;
     return `${r.revision}
 ${text}`;
   }
@@ -3954,6 +4325,7 @@ ${text}`;
     if (await w.disk.exists(`${p.root}/${DIR}/${name}`))
       throw new Error("A loose source still exists. Move or retire that file before deleting the imported record.");
     await w.remove(name, revision);
+    await receipt?.(p, `${DIR}/${name}`, r.text, null).catch(() => {});
     return `Deleted ${name}.`;
   }
   if (action === "discard") {
@@ -3969,7 +4341,7 @@ ${text}`;
   } else {
     const replacement = field(raw, "replacement");
     if (!version || revision !== r.revision)
-      throw new Error("Record changed. Read its current revision and retry.");
+      throw new Error("Record changed. Read the whole record, review the changes and reapply only the edits still needed.");
     if (raw.lines !== undefined) {
       if (raw.find !== undefined || raw.section !== undefined)
         throw new Error("Use lines without find or section.");
@@ -3987,6 +4359,7 @@ ${text}`;
   const saved = written[name];
   if (!saved)
     throw new Error("Missing record after write.");
+  await receipt?.(p, `${DIR}/${name}`, r.revision ? r.text : null, saved.text).catch(() => {});
   const result = `${name} ${saved.revision}`;
   if (action === "apply") {
     try {
@@ -4137,7 +4510,7 @@ var ROWS = [
       try {
         const project = await call.project();
         const stale = await staleLayout(project);
-        return stale ? { deny: stale } : { result: await editRecord(project, raw) };
+        return stale ? { deny: stale } : { result: await editRecord(project, raw, call.receipt) };
       } catch (error) {
         return { deny: String(error) };
       }
@@ -4153,7 +4526,18 @@ var ROWS = [
         return { deny: "Name a section heading." };
       try {
         const project = await call.project();
-        const result = await readMapped(project, path, raw.section, call.role === "main" ? "main" : "worker");
+        let result;
+        if (raw.numbered === true) {
+          if (call.subagent || call.role !== undefined && call.role !== "main") {
+            const source = await readMapped(project, path, undefined, "worker");
+            result = numberedText(source, raw.section);
+          } else {
+            const saved = await documentVersion(project, path);
+            result = `${saved.revision}
+${numberedText(saved.text, raw.section)}`;
+          }
+        } else
+          result = await readMapped(project, path, raw.section, !call.subagent && call.role === "main" ? "main" : "worker");
         if (call.host) {
           const { dirs, maxDepth } = project.settings.docs;
           await observeContext(project, call.host, call.subagent ? call.childSession : project.actor, "shift-read", {
@@ -4191,7 +4575,13 @@ var ROWS = [
     docs: true,
     run: async (raw, call) => {
       const path = parsePath(raw, "path");
-      return path === null ? { deny: "path is the document, from the project's root." } : { result: await docOutline(await call.project(), path) };
+      if (path === null)
+        return { deny: "path is the document, from the project's root." };
+      try {
+        return { result: await docOutline(await call.project(), path, call.role !== "main") };
+      } catch (error) {
+        return { deny: String(error) };
+      }
     }
   },
   {
@@ -4199,7 +4589,7 @@ var ROWS = [
     docs: true,
     run: async (raw, call) => {
       const file = parsePath(raw, "file");
-      return file === null ? { deny: "file is the file whose name to look for." } : { result: await docsMentioning(await call.project(), file) };
+      return file === null ? { deny: "file is the file whose name to look for." } : { result: await docsMentioning(await call.project(), file, call.role !== "main") };
     }
   }
 ];
@@ -4411,6 +4801,7 @@ var nodeStore = {
     return (await child).stdout;
   },
   read: (path) => readFile(path, "utf8").catch(() => null),
+  realPath: (path) => realpath(path).then((value) => value.replaceAll("\\", "/"), () => null),
   directoryIdentity: (path) => realpath(path).catch(() => null),
   list: async (path, kind) => {
     const entries = await kinds(path);
@@ -5198,21 +5589,22 @@ async function replacedSince(path, offset) {
 
 // adapters/codex/map.ts
 import { createHash as createHash2 } from "crypto";
+var mapHash = (text) => createHash2("sha256").update(text).digest("hex");
 async function observeMap2(project, previous, files, stamps, confirmed, legacyStamps) {
-  const update = await observeMap(project, previous, files, stamps, confirmed, legacyStamps, (text) => createHash2("sha256").update(text).digest("hex"));
+  const update = await observeMap(project, previous, files, stamps, confirmed, legacyStamps, mapHash);
   return { prints: update.prints, note: update.note && wrap({ kind: "map", body: update.note }) };
 }
-async function mapAtTool(project, previous, edits, shellWrite) {
+async function mapAtTool(project, previous, edits) {
   const stamps = await docStamps(project);
-  if (!previous.documents || sameDocumentStamps(previous.documents, stamps) || await staleLayout(project))
+  const same = previous.documents && sameDocumentStamps(previous.documents, stamps);
+  if (!previous.documents || same && !contentCheck(previous).due || await staleLayout(project))
     return { prints: previous, note: "" };
-  await refreshDocs(project, { tocs: false });
+  if (!same)
+    await refreshDocs(project, { tocs: false });
   const path = project.settings.files.shift;
   const text = await project.store.read(`${project.root}/${path}`);
   const evidence = await edits();
-  const known = (file, body, prior) => shellWrite && !evidence.hasPatch?.(file) || !!evidence.confirmed?.(file, body, prior);
-  const update = await observeMap2(project, previous, text === null ? [] : [{ path, text }], stamps, known);
-  return shellWrite && !evidence.confirmed ? { prints: update.prints, note: "" } : update;
+  return observeMap2(project, previous, text === null ? [] : [{ path, text }], stamps, evidence.confirmed);
 }
 
 // adapters/codex/profile.ts
@@ -5295,7 +5687,7 @@ async function contextFor(input, project, state, restoring = false, alreadyDeliv
     const shell = input.tool_name === "Bash" && typeof input.tool_use_id === "string" ? input.tool_use_id : undefined;
     const matched = shell !== undefined && state.shells?.includes(shell);
     if (state.map?.documents && (before && state.looks.running === 0 && !state.shells?.length || !before && matched && (!edits.readOnlyShell || state.shells?.length === 1))) {
-      const update = await mapAtTool(project, state.map, mapEdits, !before && !edits.readOnlyShell);
+      const update = await mapAtTool(project, state.map, mapEdits);
       state.map = update.prints;
       mapNote = update.note;
       state.mapOffset = nextMapOffset;
@@ -5308,9 +5700,9 @@ async function contextFor(input, project, state, restoring = false, alreadyDeliv
     }
     const shiftTool = TOOLS.find((tool) => input.tool_name === `mcp__shift__${tool.name}`);
     const outside = !!edits.confirmed || state.looks.running === 0 || shiftTool?.writes === false && state.looks.running === 1;
-    const notes = event === "PreToolUse" ? await beforeTool(courier) : await afterToolRecords(courier, [], {
+    const notes = event === "PreToolUse" ? await beforeTool(courier, true) : await afterToolRecords(courier, [], {
       own: shiftTool?.writes === true,
-      recordSource: outside ? "other" : "agent",
+      recordSource: outside ? "other" : "unknown",
       readOnly: false
     });
     if (!problem || notes.some((note) => note.body.includes(problem)))
@@ -5371,6 +5763,21 @@ async function contextFor(input, project, state, restoring = false, alreadyDeliv
   state.doctrineHash = doctrineHash;
   notes.push(...recordNotes);
   return { notes, waiting: records.waiting, letter: records.recovery };
+}
+function hookWrite(file, project, path, before, after) {
+  const db = new Database2(`${file}.sqlite`, { readwrite: true });
+  try {
+    db.exec("PRAGMA busy_timeout = 10000");
+    db.exec("BEGIN IMMEDIATE");
+    const state = checkpoint(db);
+    if (state && state.root === project.root && checkpointRole(state) === "main") {
+      const { map, ...looks } = acknowledgeWrite({ ...state.looks, map: state.map }, project, path, before, after, mapHash);
+      db.query("UPDATE checkpoint SET state=? WHERE id=1").run(JSON.stringify({ ...state, map, looks }));
+    }
+    db.exec("COMMIT");
+  } finally {
+    db.close();
+  }
 }
 function checkpoint(db) {
   const row = db.query("SELECT state FROM checkpoint WHERE id = 1").get();
@@ -5454,16 +5861,46 @@ async function runHook(input, dir, file, port) {
       };
     if (!child && ([SHIFT_COMMAND, RESUME_COMMAND, SIZES_TOOL, TASKS_COMMAND].some((name) => name === command) || queuedShift(prompt)))
       return { continue: false, stopReason: MAIN_SHIFT_TOOLS };
-    if (role === "worker" && (event === "SessionStart" || event === "SubagentStart")) {
+    const start = event === "SessionStart" || event === "SubagentStart";
+    if (role === "worker" && (start || event === "UserPromptSubmit" || event === "PreToolUse")) {
+      const identifier = child ? input.agent_id : input.session_id;
+      if (typeof identifier !== "string" || !identifier)
+        return {};
+      const target = child ? stateFile(identifier, dir).file : file;
       const project = await projectAt(root);
-      const block = await readWorkerContext(project);
-      if (block !== null) {
-        if (event === "SubagentStart" && typeof input.agent_id === "string" && input.agent_id && typeof input.session_id === "string")
-          await bindRole(dir, stateFile(input.agent_id, dir).file, root, "worker", input.session_id);
-        const identifier = child ? input.agent_id : input.session_id;
-        await observeContext(project, "codex", typeof identifier === "string" ? identifier : undefined, event === "SubagentStart" ? "subagent-start" : "session-start", block.observation);
-        return { hookSpecificOutput: { hookEventName: event, additionalContext: block.text } };
+      if (!project.started || !project.settings.enabled)
+        return {};
+      if (event === "SubagentStart" && typeof input.session_id === "string")
+        await bindRole(dir, target, root, "worker", input.session_id);
+      const prior = await sessionState(target);
+      if (prior?.root !== root || prior.role !== "worker" || child && prior.parentSession !== input.session_id)
+        return {};
+      const block = await readWorkerContext(project, prior.watch);
+      if (block === null)
+        return {};
+      if (block.watch && block.persistWatch) {
+        const db = new Database2(`${target}.sqlite`);
+        try {
+          db.exec("PRAGMA busy_timeout = 10000");
+          db.exec("BEGIN IMMEDIATE");
+          const live = checkpoint(db);
+          if (live?.root !== root || live.role !== "worker" || JSON.stringify(live.watch) !== JSON.stringify(prior.watch)) {
+            if (!start)
+              return {};
+          } else {
+            live.watch = block.watch;
+            db.query("UPDATE checkpoint SET state=? WHERE id=1").run(JSON.stringify(live));
+          }
+          db.exec("COMMIT");
+        } finally {
+          db.close();
+        }
       }
+      if (start)
+        await observeContext(project, "codex", identifier, event === "SubagentStart" ? "subagent-start" : "session-start", block.observation);
+      const additionalContext = start ? block.text : block.notice;
+      if (additionalContext)
+        return { hookSpecificOutput: { hookEventName: event, additionalContext } };
     }
     return {};
   }
@@ -5714,7 +6151,7 @@ function hookStartupPort(root) {
 // adapters/codex/plugin/.codex-plugin/plugin.json
 var plugin_default = {
   name: "shift",
-  version: "0.50.0",
+  version: "0.51.0",
   description: "Keep the project's work records and documentation map, and continue a long task from a letter after a shift.",
   skills: "./skills/",
   hooks: "./hooks/hooks.json",
@@ -5765,6 +6202,7 @@ class Session {
   enabled = false;
   observation = Promise.resolve();
   workerContextDelivered = false;
+  workerWatch;
   shells = new Set;
   startedTools = new Map;
   activeTurn;
@@ -5894,14 +6332,16 @@ class Session {
     this.observe(async () => {
       if (replaced)
         this.workerContextDelivered = false;
-      if (this.workerContextDelivered)
-        return;
       const project = await projectAt(this.root);
-      const block = await readWorkerContext(project);
+      const block = await readWorkerContext(project, this.workerWatch);
       if (block === null)
         return;
       await observeContext(project, "codex", this.id, "worker-context", block.observation);
-      await this.inject(block.text);
+      const text = this.workerContextDelivered ? block.notice : block.text;
+      if (text)
+        await this.inject(text);
+      if (block.watch)
+        this.workerWatch = block.watch;
       this.workerContextDelivered = true;
     });
     return this.observation;
@@ -5951,6 +6391,13 @@ class Session {
         project: async () => project,
         sessionId: async () => this.id,
         host: "codex",
+        receipt: async (project, path, before, after) => {
+          if (this.hookFile)
+            return hookWrite(this.hookFile, project, path, before, after);
+          const { map, ...looks } = acknowledgeWrite({ ...this.looks, map: this.prints }, project, path, before, after, mapHash);
+          this.prints = map;
+          this.looks = looks;
+        },
         now: async () => Date.now(),
         subagent: false,
         role,
@@ -5982,12 +6429,12 @@ ${COLD_THREAD}` : done.result;
   observe(work) {
     this.observation = this.observation.then(work).catch((error) => this.tell(String(error)));
   }
-  async checkMap(shellWrite) {
+  async checkMap() {
     if (!this.prints?.documents)
       return;
     const project = await projectAt(this.root, this.id);
     const edits = await recentEdits(project, { session_id: this.id, transcript_path: this.path }, this.mapOffset);
-    const update = await mapAtTool(project, this.prints, async () => edits, shellWrite);
+    const update = await mapAtTool(project, this.prints, async () => edits);
     if (update.note)
       await this.inject(update.note);
     this.prints = update.prints;
@@ -6001,7 +6448,7 @@ ${COLD_THREAD}` : done.result;
     if (method === "item/started") {
       this.observe(async () => {
         if (!this.startedTools.size)
-          await this.checkMap(false);
+          await this.checkMap();
         if (kind === "commandExecution")
           this.shells.add(id);
         this.startedTools.set(id, await beforeTool(this.courier));
@@ -6013,7 +6460,7 @@ ${COLD_THREAD}` : done.result;
           return;
         this.startedTools.delete(id);
         if (this.shells.delete(id) && (!this.shells.size || !readOnlyActions(item.commandActions)))
-          await this.checkMap(!readOnlyActions(item.commandActions));
+          await this.checkMap();
         if (kind === "fileChange" && item.status === "completed" && Array.isArray(item.changes)) {
           for (const change of item.changes) {
             const path = fields(change).path;

@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, expect, test } from 'bun:test'
 import { existsSync } from 'node:fs'
-import { mkdir, readdir, rename, rm, writeFile } from 'node:fs/promises'
+import { mkdir, readdir, rename, rm, utimes, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import shift from '../index'
 import { nodeStore } from '../store'
@@ -222,7 +222,7 @@ test('a shift lets go once the run settles and continues; an aborted run lets no
   expect(stopped.notes.some(note => note.includes('not made — the turn was aborted'))).toBe(true)
 })
 
-test("records are looked at around every tool: the agent's own change told only when broken, someone else's always", async () => {
+test('a shell interval cannot establish authorship of record changes', async () => {
   const root = await project({
     '.shift/board.md': '## Goal\ng\n## Decisions\nnone\n## Dead ends\nnone\n',
     '.shift/OWNER.md': 'Owner decision.',
@@ -240,7 +240,9 @@ test("records are looked at around every tool: the agent's own change told only 
   const put = (path: string, text: string) => () => writeFile(join(root, path), text)
 
   await bash()
-  expect(await bash(put('.shift/OWNER.md', '- Keep the preview private.\n  Until the owner approves access'))).toBe('')
+  expect(await bash(put('.shift/OWNER.md', '- Keep the preview private.\n  Until the owner approves access'))).toContain(
+    'OWNER.md` changed — lines 1-2',
+  )
   expect(await bash(put('.shift/board.md', '## Goal\nthe mod, broken\n'))).toContain('`.shift/board.md`: The board lacks sections')
   await put('.shift/OWNER.md', 'Updated outside the chat.')()
   const outside = await bash()
@@ -619,18 +621,24 @@ test('a terminal worker starts scoped, survives reopening, and leaves the main b
     expect(run.systemPromptOptions).toEqual({ sections: {}, contextFiles: [] })
     const messages = [{ role: 'system', content: 'Original prompt', timestamp: 0 }]
     expect(JSON.stringify(await worker.on('context_with_system', { messages }))).toContain('# Worker reference map')
+    await utimes(join(root, 'docs/a.md'), 1700000000, 1700000000)
+    expect(JSON.stringify(await worker.on('context_with_system', { messages }))).not.toContain('Project knowledge updated')
     expect(worker.active()).toEqual(['read', 'bash', 'shift_read', 'doc_outline', 'docs_mentioning'])
     expect(await worker.call('shift_read', { path: 'docs/a.md' })).toContain('# A')
     await expect(worker.call('shift_status')).rejects.toThrow('Only the main')
     await worker.command('shift-tasks')
     await worker.command('unshift')
     expect(worker.sent).toEqual([])
-    expect(worker.saved).toEqual([{ type: 'custom', customType: 'shift:role', data: 'worker' }])
+    expect(worker.saved).toMatchObject([{ type: 'custom', customType: 'shift:role', data: 'worker' }, { customType: 'shift:worker-watch' }])
     expect((await readdir(join(root, '.shift'))).sort()).toEqual(files)
     expect(await main.call('shift_status')).toContain('Used:')
     const entries = [...branch(400), ...worker.saved]
     const reopened = load(root, 0, () => entries)
     await reopened.on('session_start')
+    await writeFile(join(root, 'docs/a.md'), '---\ndescription: Worker reference\n---\n# A\n## Updated\nNew content.')
+    const observe = async () => JSON.stringify(await reopened.on('context_with_system', { messages }))
+    expect(await observe()).toContain('~ docs/a.md — Updated')
+    expect(await observe()).not.toContain('Project knowledge updated')
     await expect(reopened.call('shift_status')).rejects.toThrow('Only the main')
     expect(await reopened.call('doc_outline', { path: 'docs/a.md' })).toContain('Worker reference')
     await writeFile(join(root, '.shift/settings.toml'), 'enabled = false\n')

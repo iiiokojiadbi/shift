@@ -1,3 +1,5 @@
+import type { Receipt } from './delivery'
+import { DOCUMENT_CONFLICT, documentVersion } from './documents'
 import { DIR, SHIFT_FILE } from './layout'
 import { pendingMap } from './map-import'
 import { sectionRange } from './markdown'
@@ -52,7 +54,29 @@ export function replacePassage(text: string, find: string, replacement: string, 
   return text.slice(0, start + at) + replacement + text.slice(start + at + find.length)
 }
 
-export async function editRecord(p: Project, raw: Record<string, unknown>) {
+export function numberedText(text: string, section?: string) {
+  const range = section === undefined ? { first: 0, after: undefined } : sectionRange(text, section)
+  return recordLines(text)
+    .slice(range.first, range.after)
+    .map((line, i) => `${range.first + i + 1} | ${line}`)
+    .join('')
+}
+
+async function editDocument(p: Project, raw: Record<string, unknown>, receipt?: Receipt) {
+  const path = field(raw, 'path')
+  if (raw.action !== 'replace' || raw.name !== undefined || raw.find !== undefined || raw.section !== undefined)
+    throw Error('Use path with replace, revision, lines and replacement only.')
+  const revision = field(raw, 'revision')
+  const current = await documentVersion(p, path)
+  if (current.revision !== revision) throw Error(DOCUMENT_CONFLICT)
+  const text = replaceLines(current.text, field(raw, 'lines'), field(raw, 'replacement'))
+  const saved = await documentVersion(p, path, { revision, text })
+  await receipt?.(p, path, current.text, saved.text).catch(() => {})
+  return `${path} ${saved.revision}`
+}
+
+export async function editRecord(p: Project, raw: Record<string, unknown>, receipt?: Receipt) {
+  if (raw.path !== undefined) return editDocument(p, raw, receipt)
   const w = p.working
   if (!w) throw new Error('This project uses file-backed records. Edit its Markdown files directly.')
   const action = field(raw, 'action')
@@ -83,12 +107,7 @@ export async function editRecord(p: Project, raw: Record<string, unknown>) {
     throw new Error('Existing Markdown record. Use import to adopt the internal files, or edit the original file.')
   if (action === 'read') {
     if (!r.revision) return 'Record missing. Use checkout or replace with lines="all" and revision="new" to create it.'
-    const text =
-      raw.numbered === true
-        ? recordLines(r.text)
-            .map((line, i) => `${i + 1} | ${line}`)
-            .join('')
-        : r.text
+    const text = raw.numbered === true ? numberedText(r.text) : r.text
     return `${r.revision}\n${text}`
   }
   const session = w.session
@@ -107,6 +126,7 @@ export async function editRecord(p: Project, raw: Record<string, unknown>) {
     if (await w.disk.exists(`${p.root}/${DIR}/${name}`))
       throw new Error('A loose source still exists. Move or retire that file before deleting the imported record.')
     await w.remove(name, revision)
+    await receipt?.(p, `${DIR}/${name}`, r.text, null).catch(() => {})
     return `Deleted ${name}.`
   }
   if (action === 'discard') {
@@ -120,7 +140,8 @@ export async function editRecord(p: Project, raw: Record<string, unknown>) {
     next = await draft<string>('read', revision)
   } else {
     const replacement = field(raw, 'replacement')
-    if (!version || revision !== r.revision) throw new Error('Record changed. Read its current revision and retry.')
+    if (!version || revision !== r.revision)
+      throw new Error('Record changed. Read the whole record, review the changes and reapply only the edits still needed.')
     if (raw.lines !== undefined) {
       if (raw.find !== undefined || raw.section !== undefined) throw new Error('Use lines without find or section.')
       next = replaceLines(r.text, field(raw, 'lines'), replacement)
@@ -137,6 +158,7 @@ export async function editRecord(p: Project, raw: Record<string, unknown>) {
   const written = await w.put({ [name]: { text: next, revision: expected } })
   const saved = written[name]
   if (!saved) throw new Error('Missing record after write.')
+  await receipt?.(p, `${DIR}/${name}`, r.revision ? r.text : null, saved.text).catch(() => {})
   const result = `${name} ${saved.revision}`
   if (action === 'apply') {
     try {

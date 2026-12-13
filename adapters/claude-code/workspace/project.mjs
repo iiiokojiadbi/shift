@@ -450,11 +450,21 @@ var EXCLUDED = (file) => `${DIR}/ was not ignored by this project's git: the mod
 var SHIFT_TOO_EARLY = (why) => `Nothing to shift yet: ${why} Nothing was written. Keep working with the records as they are, and shift once the history has grown — after the first hint.`;
 
 // adapters/npm/core/privacy.ts
-async function keepRecordsOut(project) {
+async function keepRecordsOut(project, documents = false) {
   const { store, root } = project;
-  if (project.settings.commit)
+  if (project.settings.commit && !documents)
     return { excluded: null };
-  const check = () => store.git(root, ["check-ignore", "-q", `${DIR}/`]);
+  const pattern = project.settings.commit ? `**/${DIR}/documents.db*` : `${DIR}/`;
+  const check = async () => {
+    if (!project.settings.commit)
+      return store.git(root, ["check-ignore", "-q", pattern]);
+    for (const name of ["documents.db", "documents.db-lock"]) {
+      const result = await store.git(root, ["check-ignore", "-q", `${DIR}/${name}`]);
+      if (result?.code !== 0)
+        return result;
+    }
+    return { code: 0, stdout: "", stderr: "" };
+  };
   const ignored = await check();
   if (ignored === null || ignored.code === 0)
     return { excluded: null };
@@ -475,12 +485,12 @@ async function keepRecordsOut(project) {
   if (existing === null && await store.exists(file, "checked").catch(() => true))
     return { deny: NOT_IGNORED };
   const text = existing ?? "";
-  if (text.split(/\r?\n/).includes(`${DIR}/`))
+  if (text.split(/\r?\n/).includes(pattern))
     return { deny: NOT_IGNORED };
   try {
     await store.write(file, `${text}${text === "" || text.endsWith(`
 `) ? "" : `
-`}${DIR}/
+`}${pattern}
 `, existing);
   } catch (error) {
     if ((await check())?.code === 0)
@@ -1347,8 +1357,79 @@ function isDoc(path, dirs, maxDepth = DOCS_MAX_DEPTH) {
     return parts.length - 1 <= maxDepth && !parts.slice(0, -1).some((folder) => folder.startsWith("."));
   });
 }
+function recordPaths({ files }) {
+  return [BOARD, LETTER, SETTINGS, OWNER, GLOSSARY, SHIFT_FILE, files.owner, files.glossary, files.shift, files.legacyMap].filter((path) => !!path);
+}
+function internalFile(settings, path) {
+  return recordPaths(settings).some((file) => file.toLowerCase() === path.toLowerCase()) || /^\.shift\/(drafts|sessions)\//i.test(path);
+}
 function excludedDoc(settings, path) {
-  return path === settings.files.legacyMap || settings.docs.exclude.includes(path);
+  return internalFile(settings, path) || settings.docs.exclude.includes(path);
+}
+function workerAccess({ settings, store, root }) {
+  const { files, docs } = settings;
+  const shared = [files.shift, files.owner, files.glossary];
+  const extra = new Set(files.always.map((path) => path.toLowerCase()));
+  const resolved = store.realPath;
+  const physicalRoot = resolved?.(root);
+  const privatePaths = new Set([...recordPaths(settings), ...files.always]);
+  const targets = resolved && Promise.all([...privatePaths].map(async (path) => ({ path, target: await resolved(`${root}/${path}`) })));
+  const checked = new Map;
+  const privateFile = (path) => internalFile(settings, path) || extra.has(path.toLowerCase());
+  const visible = async (path, document) => {
+    if (!isInside(path) || normalize(path) !== path || /[\\:\0]/.test(path))
+      return false;
+    if (shared.includes(path)) {
+      if (document || [BOARD, LETTER, SETTINGS].some((name) => name.toLowerCase() === path.toLowerCase()))
+        return false;
+      if (/^\.shift\/(drafts|sessions)\//i.test(path))
+        return false;
+    } else {
+      if (privateFile(path))
+        return false;
+      if (dirname(path) !== KNOWLEDGE && (!isDoc(path, docs.dirs, docs.maxDepth) || docs.exclude.includes(path)))
+        return false;
+    }
+    if (!path.endsWith(".md") && !shared.includes(path))
+      return false;
+    if (!resolved)
+      return true;
+    const base = await physicalRoot;
+    const target = await resolved(`${root}/${path}`);
+    if (!target)
+      return true;
+    if (!base || !target.startsWith(`${base}/`))
+      return false;
+    const actual = target.slice(base.length + 1);
+    if (actual !== path && privateFile(actual))
+      return false;
+    return !(await targets)?.some((entry) => entry.target === target && entry.path !== path);
+  };
+  return (path, document = true) => {
+    const key = (document ? "doc:" : "shared:") + path;
+    const result = checked.get(key) ?? visible(path, document);
+    checked.set(key, result);
+    return result;
+  };
+}
+async function workerMap(text, allowed) {
+  const lines = text.split(`
+`);
+  const { start, end } = mapBounds(lines);
+  if (end < 0)
+    return text;
+  let hidden = false;
+  const kept = lines.slice(0, start + 1);
+  for (const line of lines.slice(start + 1, end)) {
+    if (line.trim() && !line.startsWith(" ")) {
+      const key = /^- `([^`]+)`/.exec(line)?.[1];
+      hidden = !!key && !await allowed(key);
+    }
+    if (!hidden)
+      kept.push(line);
+  }
+  return [...kept, ...lines.slice(end)].join(`
+`);
 }
 function description(text) {
   const found = frontmatter(text).get("description") ?? "";
@@ -1456,9 +1537,10 @@ function missingSummaryRows(path, sections) {
 }
 var NO_DESCRIPTION = "no `description:` in its frontmatter";
 var REPORT_DOCS = 10;
-async function docOutline({ store, root }, file) {
+async function docOutline(project, file, worker = false) {
+  const { store, root } = project;
   const path = fromRoot(root, file);
-  const text = await store.read(resolvePath(root, path));
+  const text = worker ? await readMapped(project, path, undefined, "worker") : await store.read(resolvePath(root, path));
   if (text === null)
     return `No file at ${path}.`;
   const rows = outline(text).map((heading) => `${"  ".repeat(heading.level - 2)}${String(heading.line).padStart(5)}  ${heading.title}${heading.note === "" ? "" : ` - ${heading.note}`}`);
@@ -1473,15 +1555,17 @@ function readingPath(input, dirs, maxDepth = DOCS_MAX_DEPTH) {
 async function readMapped(project, input, section, role) {
   const path = readingPath(input, project.settings.docs.dirs, project.settings.docs.maxDepth);
   const map = path === project.settings.files.shift;
+  const allowed = role === "worker" ? workerAccess(project) : undefined;
+  const shared = role === "worker" && [project.settings.files.owner, project.settings.files.glossary].includes(path);
   const knowledge = dirname(path) === KNOWLEDGE;
   const doc = !excludedDoc(project.settings, path) && isDoc(path, project.settings.docs.dirs, project.settings.docs.maxDepth);
-  if (!isInside(path) || /[\\:]/.test(path) || path.includes("\x00") || !path.endsWith(".md") || !map && !knowledge && !doc) {
+  if (!isInside(path) || /[\\:]/.test(path) || path.includes("\x00") || !path.endsWith(".md") || allowed && !await allowed(path, false) || !map && !knowledge && !doc && !shared) {
     throw new Error(`Use ${project.settings.files.shift}, a local knowledge file, or a document path from the project map.`);
   }
   const source = await project.store.read(`${project.root}/${path}`);
   if (source === null)
     throw new Error(`No file at ${path}.`);
-  const text = role && path === project.settings.files.owner ? ownerForSession(source, role) : source;
+  const text = allowed && map ? await workerMap(source, allowed) : role && path === project.settings.files.owner ? ownerForSession(source, role) : source;
   if (section === undefined)
     return text;
   const { first, after } = sectionRange(text, section);
@@ -1489,7 +1573,9 @@ async function readMapped(project, input, section, role) {
 `).slice(first, after).join(`
 `).trimEnd();
 }
-async function docsMentioning({ store, root, settings }, file) {
+async function docsMentioning(project, file, worker = false) {
+  const { store, root, settings } = project;
+  const allowed = worker ? workerAccess(project) : undefined;
   const dirs = settings.docs.dirs;
   if (dirs.length === 0)
     return "The owner turned the docs off: `[docs] dirs = []`.";
@@ -1499,11 +1585,13 @@ async function docsMentioning({ store, root, settings }, file) {
   const pattern = new RegExp(`(?<![\\w-])${escapeRegExp2(name)}(?![\\w-])`);
   const found = [];
   for (const path of await docPaths(store, root, dirs, settings.docs.maxDepth)) {
-    if (excludedDoc(settings, path) || path === fromRoot(root, file))
+    if (excludedDoc(settings, path) || path === fromRoot(root, file) || allowed && !await allowed(path))
       continue;
     if (pattern.test(await store.read(`${root}/${path}`) ?? ""))
       found.push(path);
   }
+  if (worker && !found.length)
+    return `No shared document mentions \`${name}\`.`;
   const where = dirs.map((dir) => entryName(trimDir(dir))).join(", ");
   return found.length === 0 ? `No document in ${where} mentions \`${name}\`.` : [`\`${name}\` is mentioned in:`, ...found.map((path) => `- ${path}`)].join(`
 `);
@@ -1552,6 +1640,9 @@ function isFile(entry) {
 function entryName(entry) {
   return isFile(entry) ? `\`${entry}\`` : `\`${entry}/\``;
 }
+function documentHeader(doc) {
+  return `- \`${doc.path}\` — ${doc.archived ? "[archived] " : ""}${doc.description ?? "no description: add `description:` to its frontmatter"}`;
+}
 function renderMap(docs, settings, missing, knowledge = "") {
   const { dirs } = settings;
   const end = [...knowledge ? ["", "## Knowledge", "", knowledge] : [], "", MAP_END];
@@ -1574,7 +1665,7 @@ function renderMap(docs, settings, missing, knowledge = "") {
     `### ${folder}/`,
     "",
     inside.map((doc) => [
-      `- \`${doc.path}\` — ${doc.archived ? "[archived] " : ""}${doc.description ?? "no description: add `description:` to its frontmatter"}`,
+      documentHeader(doc),
       ...mapSectionRows(doc.archived ? [] : doc.sections),
       ...!doc.archived && doc.sections.length && doc.pins.length ? [""] : [],
       ...pinRows(doc.pins)
@@ -1643,7 +1734,7 @@ async function refreshDocs(project, { tocs = true } = {}) {
     let text = await store.read(`${root}/${path}`) ?? "";
     const next = tocs && settings.toc ? withToc(text) : null;
     if (next !== null && next !== text) {
-      await store.write(`${root}/${path}`, next);
+      await store.write(`${root}/${path}`, next, text);
       text = next;
     }
     docs.push(readDoc(path, text));
@@ -1665,7 +1756,7 @@ async function refreshDocs(project, { tocs = true } = {}) {
     return docs;
   const map = withMap(current, renderMap(docs, settings, missing, knowledge));
   if (map !== current && !("deny" in await keepRecordsOut(project)))
-    await store.write(shift, map);
+    await store.write(shift, map, current);
   return docs;
 }
 function pinRows(pins) {
@@ -1690,6 +1781,8 @@ function readDoc(path, text) {
   };
 }
 
+// adapters/npm/core/changes.ts
+var verified = new WeakMap;
 // adapters/npm/core/history.ts
 function renderHistory(entries, total) {
   if (entries.length === 0)
@@ -1801,12 +1894,16 @@ async function sessionFiles(project, { refresh = true } = {}) {
     await refreshDocs(project);
   return sharedRecords(project, "main");
 }
-async function sharedRecords({ store, root, settings }, role) {
+async function sharedRecords({ store, root, settings }, role, allowed) {
   const { shift, owner, glossary } = settings.files;
   const extras = role === "main" ? settings.files.always : [];
   const paths = [...new Set([shift, owner, glossary, ...extras])];
   const loaded = await Promise.all(paths.map(async (path) => {
+    if (allowed && !await allowed(path, false))
+      return { path, text: null };
     const text = await store.read(`${root}/${path}`);
+    if (allowed && text !== null && path === shift)
+      return { path, text: await workerMap(text, allowed) };
     return { path, text: path === owner && text !== null ? ownerForSession(text, role) : text };
   }));
   return loaded.filter((file) => file.text !== null);
@@ -1904,17 +2001,22 @@ var TOOL_TEXTS = {
   [READ_TOOL]: {
     label: "Read knowledge or documentation",
     brief: "read the project map, a mapped file, or a section by heading.",
-    description: "Read the project map at .shift/SHIFT.md or a project document or local knowledge file it lists. Pass an exact heading to read its text and nested entries. Omit section for the whole file.",
-    schema: { type: "object", properties: { path: { type: "string" }, section: { type: "string" } }, required: ["path"] }
+    description: "Read the project map at .shift/SHIFT.md or a project document or local knowledge file it lists. Pass an exact heading to read its text and nested entries. Omit section for the whole file. Use numbered=true for absolute line numbers. For the main session this opens an editable project document and returns its revision.",
+    schema: {
+      type: "object",
+      properties: { path: { type: "string" }, section: { type: "string" }, numbered: { type: "boolean" } },
+      required: ["path"]
+    }
   },
   [RECORD_TOOL]: {
     label: "Working records",
     brief: "read, edit and import current Markdown records.",
-    description: 'Read current Markdown by logical name. Replace at the current revision with replacement and either lines or a unique literal find. For a full letter use list to get its revision, then replace with lines="all". For a draft, checkout a temporary file, edit it and apply using the returned revision. Use drafts to recover a draft or discard to remove it. Import validates existing internal files before adopting them together. Delete removes a current knowledge record at its revision after its loose source has been retired.',
+    description: 'For mapped project documents use replace with path, revision from shift_read(numbered=true), lines and replacement. After conflicts reread the whole document and reconsider the edit. Read internal Markdown by logical name. Replace at the current revision with replacement and either lines or a unique literal find. For a full letter use list to get its revision, then replace with lines="all". For a draft, checkout a temporary file, edit it and apply using the returned revision. Use drafts to recover a draft or discard to remove it. Import validates existing internal files before adopting them together. Delete removes a current knowledge record at its revision after its loose source has been retired.',
     schema: {
       type: "object",
       properties: {
         action: { type: "string", enum: ["list", "read", "replace", "checkout", "apply", "drafts", "discard", "delete", "import"] },
+        path: { type: "string", description: "Editable mapped document, instead of name. Only for replace with lines." },
         name: { type: "string", description: "board.md, letter.md, OWNER.md, GLOSSARY.md, SHIFT.md or knowledge/<name>.md" },
         revision: { type: "string", description: 'Current revision from list or read. Use "new" only for a missing record.' },
         numbered: { type: "boolean", description: "Read with 1-based line numbers, excluding the revision header." },
@@ -2498,7 +2600,7 @@ The project's main session owns the shift. Delegated agents return their work to
 
 ## Board and letter
 
-\`${BOARD}\` holds stage goals and the current shared focus. Read the board when starting work in an existing project. Write the next step in the letter. Update a task, owner rule, board or glossary term when it changes. No board — create it. Before starting the next item, record the outcome of this one. Follow the project's knowledge rules in \`${SHIFT_FILE}\`. For internal records use shift_record (file-backed projects use their paths): read with numbered=true and replace lines at that revision, or replace a unique passage. For a full letter, get its revision with list and replace with lines="all" and the new text only. Import validates all candidate records before saving them together. To retire a current knowledge record, move any loose original first, then use delete with its revision. At shift time, check the records and write the letter. ${LETTER_OPENING} For unfinished work, record ${NEXT_CONTENT} in Next.
+\`${BOARD}\` holds stage goals and the current shared focus. Read the board when starting work in an existing project. Write the next step in the letter. Update a task, owner rule, board or glossary term when it changes. No board — create it. Before starting the next item, record the outcome of this one. Follow the project's knowledge rules in \`${SHIFT_FILE}\`. For internal records use shift_record (file-backed projects use their paths): read with numbered=true and replace lines at that revision, or replace a unique passage. For an existing mapped document use shift_read(path, numbered=true), then shift_record with action="replace", path, revision, lines and replacement. After any revision conflict, reread the whole item and reassess the edit. Never just substitute a newer revision. For a full letter, get its revision with list and replace with lines="all" and the new text only. Import validates all candidate records before saving them together. To retire a current knowledge record, move any loose original first, then use delete with its revision. At shift time, check the records and write the letter. ${LETTER_OPENING} For unfinished work, record ${NEXT_CONTENT} in Next.
 
 ${TASK_TRACKING}
 
@@ -2541,7 +2643,7 @@ var GRAPH_LAYOUT = `Default internal Markdown records live in .shift/history.db.
 var GUIDE_RECORDS = [
   "## What goes where",
   GRAPH_LAYOUT,
-  'For a targeted edit, call shift_record(action="read", name="board.md", numbered=true), then replace at that revision with lines="7" or lines="7-12" (inclusive) and replacement containing only the new Markdown. A unique find can target part of a line instead. Read again after a conflict.',
+  'For a targeted edit, call shift_record(action="read", name="board.md", numbered=true), then replace at that revision with lines="7" or lines="7-12" (inclusive) and replacement containing only the new Markdown. A unique find can target part of a line instead. After a conflict, reread the entire item and reapply only changes still needed.',
   `Write the next step in the letter. ${TASK_TRACKING}`,
   BOARD_RULES,
   OWNER_RULES,
@@ -2568,6 +2670,33 @@ var GUIDE = `${GUIDE_FLOW.trimEnd()}
 ${GUIDE_RECORDS}
 
 ${UPGRADE_GUIDE}`;
+
+// adapters/npm/core/documents.ts
+var DOCUMENT_CONFLICT = "Revision conflict: reread the whole document, review the changes and reapply only the edits still needed.";
+function documentPath(project, path) {
+  const { settings, problem } = project;
+  const { docs, files } = settings;
+  if (problem || !project.started || !settings.enabled || !isDoc(path, docs.dirs, docs.maxDepth) || excludedDoc(settings, path) || [files.shift, files.owner, files.glossary].includes(path) || /[\\:\0]/.test(path) || path.split("/").some((part) => !part || part === "." || part === ".." || part.toLowerCase() === ".git") || dirname(path).toLowerCase() === KNOWLEDGE || project.working?.key(path))
+    throw Error("Use an existing editable Markdown document from the project map.");
+  return path;
+}
+async function documentVersion(project, path, change) {
+  const file = documentPath(project, path);
+  const kept = await keepRecordsOut(project, true);
+  if ("deny" in kept)
+    throw Error(kept.deny);
+  const row = await archiveCall(project, change ? {
+    action: "document-write",
+    file,
+    revision: change.revision,
+    text: project.settings.docs.toc ? withToc(change.text) ?? change.text : change.text
+  } : { action: "document-read", file });
+  if (!row)
+    throw Error(DOCUMENT_CONFLICT);
+  if (row.text === null)
+    throw Error("Document removed. Read the current map before editing.");
+  return { text: row.text, revision: row.revision };
+}
 
 // adapters/npm/core/editing.ts
 function field(raw, name) {
@@ -2621,7 +2750,26 @@ function replacePassage(text, find, replacement, section) {
     throw new Error("Expected one exact match. Read the record and include more context.");
   return text.slice(0, start + at) + replacement + text.slice(start + at + find.length);
 }
-async function editRecord(p, raw) {
+function numberedText(text, section) {
+  const range = section === undefined ? { first: 0, after: undefined } : sectionRange(text, section);
+  return recordLines(text).slice(range.first, range.after).map((line, i) => `${range.first + i + 1} | ${line}`).join("");
+}
+async function editDocument(p, raw, receipt) {
+  const path = field(raw, "path");
+  if (raw.action !== "replace" || raw.name !== undefined || raw.find !== undefined || raw.section !== undefined)
+    throw Error("Use path with replace, revision, lines and replacement only.");
+  const revision = field(raw, "revision");
+  const current = await documentVersion(p, path);
+  if (current.revision !== revision)
+    throw Error(DOCUMENT_CONFLICT);
+  const text = replaceLines(current.text, field(raw, "lines"), field(raw, "replacement"));
+  const saved = await documentVersion(p, path, { revision, text });
+  await receipt?.(p, path, current.text, saved.text).catch(() => {});
+  return `${path} ${saved.revision}`;
+}
+async function editRecord(p, raw, receipt) {
+  if (raw.path !== undefined)
+    return editDocument(p, raw, receipt);
   const w = p.working;
   if (!w)
     throw new Error("This project uses file-backed records. Edit its Markdown files directly.");
@@ -2650,7 +2798,7 @@ async function editRecord(p, raw) {
   if (action === "read") {
     if (!r.revision)
       return 'Record missing. Use checkout or replace with lines="all" and revision="new" to create it.';
-    const text = raw.numbered === true ? recordLines(r.text).map((line, i) => `${i + 1} | ${line}`).join("") : r.text;
+    const text = raw.numbered === true ? numberedText(r.text) : r.text;
     return `${r.revision}
 ${text}`;
   }
@@ -2672,6 +2820,7 @@ ${text}`;
     if (await w.disk.exists(`${p.root}/${DIR}/${name}`))
       throw new Error("A loose source still exists. Move or retire that file before deleting the imported record.");
     await w.remove(name, revision);
+    await receipt?.(p, `${DIR}/${name}`, r.text, null).catch(() => {});
     return `Deleted ${name}.`;
   }
   if (action === "discard") {
@@ -2687,7 +2836,7 @@ ${text}`;
   } else {
     const replacement = field(raw, "replacement");
     if (!version || revision !== r.revision)
-      throw new Error("Record changed. Read its current revision and retry.");
+      throw new Error("Record changed. Read the whole record, review the changes and reapply only the edits still needed.");
     if (raw.lines !== undefined) {
       if (raw.find !== undefined || raw.section !== undefined)
         throw new Error("Use lines without find or section.");
@@ -2705,6 +2854,7 @@ ${text}`;
   const saved = written[name];
   if (!saved)
     throw new Error("Missing record after write.");
+  await receipt?.(p, `${DIR}/${name}`, r.revision ? r.text : null, saved.text).catch(() => {});
   const result = `${name} ${saved.revision}`;
   if (action === "apply") {
     try {
@@ -2855,7 +3005,7 @@ var ROWS = [
       try {
         const project = await call.project();
         const stale = await staleLayout(project);
-        return stale ? { deny: stale } : { result: await editRecord(project, raw) };
+        return stale ? { deny: stale } : { result: await editRecord(project, raw, call.receipt) };
       } catch (error) {
         return { deny: String(error) };
       }
@@ -2871,7 +3021,18 @@ var ROWS = [
         return { deny: "Name a section heading." };
       try {
         const project = await call.project();
-        const result = await readMapped(project, path, raw.section, call.role === "main" ? "main" : "worker");
+        let result;
+        if (raw.numbered === true) {
+          if (call.subagent || call.role !== undefined && call.role !== "main") {
+            const source = await readMapped(project, path, undefined, "worker");
+            result = numberedText(source, raw.section);
+          } else {
+            const saved = await documentVersion(project, path);
+            result = `${saved.revision}
+${numberedText(saved.text, raw.section)}`;
+          }
+        } else
+          result = await readMapped(project, path, raw.section, !call.subagent && call.role === "main" ? "main" : "worker");
         if (call.host) {
           const { dirs, maxDepth } = project.settings.docs;
           await observeContext(project, call.host, call.subagent ? call.childSession : project.actor, "shift-read", {
@@ -2909,7 +3070,13 @@ var ROWS = [
     docs: true,
     run: async (raw, call) => {
       const path = parsePath(raw, "path");
-      return path === null ? { deny: "path is the document, from the project's root." } : { result: await docOutline(await call.project(), path) };
+      if (path === null)
+        return { deny: "path is the document, from the project's root." };
+      try {
+        return { result: await docOutline(await call.project(), path, call.role !== "main") };
+      } catch (error) {
+        return { deny: String(error) };
+      }
     }
   },
   {
@@ -2917,7 +3084,7 @@ var ROWS = [
     docs: true,
     run: async (raw, call) => {
       const file = parsePath(raw, "file");
-      return file === null ? { deny: "file is the file whose name to look for." } : { result: await docsMentioning(await call.project(), file) };
+      return file === null ? { deny: "file is the file whose name to look for." } : { result: await docsMentioning(await call.project(), file, call.role !== "main") };
     }
   }
 ];
@@ -3076,6 +3243,7 @@ var nodeStore = {
     return (await child).stdout;
   },
   read: (path) => readFile(path, "utf8").catch(() => null),
+  realPath: (path) => realpath(path).then((value) => value.replaceAll("\\", "/"), () => null),
   directoryIdentity: (path) => realpath(path).catch(() => null),
   list: async (path, kind) => {
     const entries = await kinds(path);
@@ -9799,7 +9967,7 @@ ${prettifyError(result.error)}`);
 import { createHash } from "node:crypto";
 import { lstatSync as lstatSync2, mkdtempSync, readdirSync, realpathSync, renameSync, rmdirSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { join as join3 } from "node:path";
-var conflict = "Revision conflict: Markdown changed";
+var conflict = "Revision conflict: Markdown changed. Reread the whole document and reapply only the edits still needed.";
 function claim2(file) {
   const lock = `${file}.shift-lock`;
   const stage = mkdtempSync(`${lock}-`);
@@ -9851,7 +10019,7 @@ function destination(project, section, id) {
     throw Error("Invalid Markdown path");
   const owner = path === files.owner;
   const knowledge = dirname(path) === KNOWLEDGE;
-  if (path === files.shift || !owner && !knowledge && (path.startsWith(".shift/") || path === files.glossary))
+  if (path === files.shift || !owner && path === files.glossary)
     throw Error("Read-only record");
   let file = realpathSync(project.root);
   for (const part of path.split("/")) {
@@ -9864,6 +10032,8 @@ function destination(project, section, id) {
 }
 async function editRecord2(project, section, id, change) {
   const { path, file, owner, knowledge } = destination(project, section, id);
+  if (!owner && !knowledge)
+    return documentVersion(project, path, change);
   const address = `${project.root}/${path}`;
   const base = section === "decisions" ? await project.store.read(address) : await readMapped(project, path);
   if (base === null && await project.store.exists(address, "checked"))
@@ -9885,12 +10055,12 @@ async function editRecord2(project, section, id, change) {
   const problem = owner ? checkOwner(change.text) : knowledge ? checkKnowledge({ name: basename(path), text: change.text }) : null;
   if (problem)
     throw Error(problem);
-  const text = !owner && !knowledge && project.settings.docs.toc ? withToc(change.text) ?? change.text : change.text;
+  const text = change.text;
   const release = !record && base !== null ? claim2(file) : undefined;
   try {
     await project.store.write(address, text, base);
   } catch (error) {
-    if (error instanceof Error && /changed during initialization|changed; read its current revision/.test(error.message))
+    if (error instanceof Error && /changed during initialization|changed\. Reread the whole record/.test(error.message))
       throw Error(conflict);
     throw error;
   } finally {

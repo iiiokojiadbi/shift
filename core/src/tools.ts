@@ -1,5 +1,7 @@
+import type { Receipt } from './delivery'
 import { docOutline, docsMentioning, readingPath, readMapped } from './docs'
-import { editRecord } from './editing'
+import { documentVersion } from './documents'
+import { editRecord, numberedText } from './editing'
 import { acceptShift, keepRecordsOut, sessionFiles, shiftHistory, staleLayout, tasksView } from './flows'
 import { parseHistoryCount, parsePath, parseShiftInput } from './input'
 import {
@@ -46,6 +48,7 @@ export function mayUseShiftTool(name: string, role: ShiftRole): boolean {
 export type ToolCall = {
   project: () => Promise<Project>
   sessionId: () => Promise<string>
+  receipt?: Receipt
   host?: ContextHost
   now: () => Promise<number>
   // Host child identity takes precedence over the role of the chat.
@@ -150,7 +153,7 @@ const ROWS: readonly Row[] = [
       try {
         const project = await call.project()
         const stale = await staleLayout(project)
-        return stale ? { deny: stale } : { result: await editRecord(project, raw) }
+        return stale ? { deny: stale } : { result: await editRecord(project, raw, call.receipt) }
       } catch (error) {
         return { deny: String(error) }
       }
@@ -164,7 +167,16 @@ const ROWS: readonly Row[] = [
       if (raw.section !== undefined && (typeof raw.section !== 'string' || !raw.section.trim())) return { deny: 'Name a section heading.' }
       try {
         const project = await call.project()
-        const result = await readMapped(project, path, raw.section, call.role === 'main' ? 'main' : 'worker')
+        let result: string
+        if (raw.numbered === true) {
+          if (call.subagent || (call.role !== undefined && call.role !== 'main')) {
+            const source = await readMapped(project, path, undefined, 'worker')
+            result = numberedText(source, raw.section)
+          } else {
+            const saved = await documentVersion(project, path)
+            result = `${saved.revision}\n${numberedText(saved.text, raw.section)}`
+          }
+        } else result = await readMapped(project, path, raw.section, !call.subagent && call.role === 'main' ? 'main' : 'worker')
         if (call.host) {
           const { dirs, maxDepth } = project.settings.docs
           await observeContext(project, call.host, call.subagent ? call.childSession : project.actor, 'shift-read', {
@@ -200,9 +212,12 @@ const ROWS: readonly Row[] = [
     run: async (raw, call) => {
       const path = parsePath(raw, 'path')
 
-      return path === null
-        ? { deny: "path is the document, from the project's root." }
-        : { result: await docOutline(await call.project(), path) }
+      if (path === null) return { deny: "path is the document, from the project's root." }
+      try {
+        return { result: await docOutline(await call.project(), path, call.role !== 'main') }
+      } catch (error) {
+        return { deny: String(error) }
+      }
     },
   },
   {
@@ -213,7 +228,7 @@ const ROWS: readonly Row[] = [
 
       return file === null
         ? { deny: 'file is the file whose name to look for.' }
-        : { result: await docsMentioning(await call.project(), file) }
+        : { result: await docsMentioning(await call.project(), file, call.role !== 'main') }
     },
   },
 ]

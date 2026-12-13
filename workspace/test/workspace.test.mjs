@@ -518,3 +518,36 @@ test('CLI writes return small receipts and numbered edits check the revision bef
   assert.deepEqual(await run('idea', 'save', '--from', 'edits.json'), [{ id: 3, revision: 1 }])
   assert.deepEqual(await run('idea', 'save', '--from', 'edits.json', '--json'), [{ id: 4, revision: 1, text: 'New', points: [] }])
 })
+
+test('the browser and tool use the same document revision across sessions', async t => {
+  const { workspaceProject, editRecord } = await import('../project.mjs')
+  const { archiveCall } = await import('../../runtime/archive/archive.mjs')
+  const dir = await mkdtemp(join(tmpdir(), 'shift', 'doc-revision-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  await mkdir(join(dir, '.shift'))
+  await mkdir(join(dir, 'docs'))
+  await writeFile(join(dir, '.shift/OWNER.md'), 'none')
+  await writeFile(join(dir, '.shift/settings.toml'), '[docs]\ndirs = ["docs", ".shift/docs"]\n')
+  const file = 'docs/guide.md'
+  await writeFile(join(dir, file), 'Before')
+  const project = await workspaceProject(dir)
+  const initial = await editRecord(project, 'docs', file)
+  const fromTool = await archiveCall(join(dir, '.shift/history.db'), {
+    action: 'document-write',
+    file,
+    revision: initial.revision,
+    text: 'Tool edit',
+  })
+  assert.ok(fromTool)
+  await assert.rejects(editRecord(project, 'docs', file, { revision: initial.revision, text: 'Outdated' }), /Revision conflict/)
+  const next = await editRecord(project, 'docs', file, { revision: fromTool.revision, text: 'Browser edit' })
+  assert.equal((await archiveCall(join(dir, '.shift/history.db'), { action: 'document-read', file })).revision, next.revision)
+  assert.equal(await readFile(join(dir, file), 'utf8'), 'Browser edit')
+  await mkdir(join(dir, '.shift/docs'))
+  const local = '.shift/docs/notes.md'
+  await writeFile(join(dir, local), 'Local')
+  const current = await editRecord(project, 'docs', local)
+  await editRecord(project, 'docs', local, { revision: current.revision, text: 'Updated' })
+  assert.equal(await readFile(join(dir, local), 'utf8'), 'Updated')
+  await assert.rejects(editRecord(project, 'docs', '.shift/board.md'), /editable Markdown|Read-only/)
+})

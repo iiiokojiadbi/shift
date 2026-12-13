@@ -108,7 +108,8 @@ function begin(store, r) {
   }
   if (r.expected !== undefined) {
     const revisions = Object.fromEntries(Object.entries(currentRecords(store, r.session)).map(([name, record]) => [name, record.revision]))
-    if (!sameRecords(revisions, r.expected)) throw new Error('working records changed before saving; read them and retry')
+    if (!sameRecords(revisions, r.expected))
+      throw new Error('working records changed before saving. Reread the records in full and reassess the shift before trying again.')
   }
   const prior = store.shifts.get(r.compare)
   if (prior) {

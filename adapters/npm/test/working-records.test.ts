@@ -1,9 +1,22 @@
 import { afterAll, beforeAll, expect, test } from 'bun:test'
 import { execFileSync, spawnSync } from 'node:child_process'
-import { chmod, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { BOARD, LETTER } from '../../../core/test/data'
-import { acceptShift, changedRecords, loadProject, resumeShift, settingsDocument, settleShift, TOOLS, type ToolCall } from '../core'
+import {
+  acceptShift,
+  changedRecords,
+  currentMap,
+  initialMap,
+  loadProject,
+  readWorkerContext,
+  resumeShift,
+  sessionFiles,
+  settingsDocument,
+  settleShift,
+  TOOLS,
+  type ToolCall,
+} from '../core'
 import { nodeStore } from '../store'
 import { historyRuntime } from './native-history'
 import { cleanup, scratch } from './scratch'
@@ -180,4 +193,125 @@ test('apply reports the saved revision and preserves an edit made during cleanup
   expect(result.result).toContain(`board.md ${read.split('\n')[0]}`)
   expect(result.result).toContain('The record was saved')
   expect(await readFile(draft.path, 'utf8')).toBe(`${BOARD}\n`)
+})
+
+test('numbered document edits share a revision with the workspace, keep CRLF and do not leak a new token on conflict', async () => {
+  const root = await scratch('versioned-docs')
+  const path = 'docs/edit.md'
+  await mkdir(join(root, 'docs'))
+  await begin(root)
+  const source = '# Guide\r\n\r\n## Rules\r\nfirst\r\nsecond\r\n## Other\r\nend\r\n'
+  await writeFile(join(root, path), source)
+  const tool = TOOLS.find(t => t.name === 'shift_read')
+  if (!tool) throw Error('missing read tool')
+  const open = async (role = 'main') => {
+    const response = await tool.run({ path, numbered: true, section: 'Rules' }, { project: () => project(root), role } as ToolCall)
+    if ('deny' in response) throw Error(response.deny)
+    return response.result
+  }
+  const worker = await open('worker')
+  expect(worker).toBe('3 | ## Rules\r\n4 | first\r\n5 | second\r\n')
+  expect(await readdir(join(root, '.shift'))).not.toContain('documents.db')
+  const read = await open()
+  const revision = read.split('\n')[0]
+  expect(read).toBe(`${revision}\n${worker}`)
+  const command = { action: 'replace', path, revision, lines: '4-5', replacement: 'next\nlast' }
+  const result = await edit(root, command)
+  expect(result).toMatch(/^docs\/edit\.md d-[a-f0-9-]+$/)
+  expect(await readFile(join(root, path), 'utf8')).toBe(source.replace('first\r\nsecond', 'next\r\nlast'))
+  const latest = (await open()).split('\n')[0]
+  expect(result).toBe(`${path} ${latest}`)
+  await writeFile(join(root, path), `${source}Independent change.`)
+  await expect(edit(root, { ...command, revision: latest })).rejects.toThrow(
+    /^Error: Revision conflict: reread the whole document[^\n]*needed\.$/,
+  )
+  expect(await readFile(join(root, path), 'utf8')).toBe(`${source}Independent change.`)
+  for (const invalid of ['docs/../secret.md', '.shift/board.md', 'unmapped.md', '/outside.md'])
+    await expect(edit(root, { ...command, path: invalid })).rejects.toThrow('editable Markdown')
+}, 15000)
+
+test('reconciling a document conflict leaves the main and each worker their own notice', async () => {
+  const root = await scratch('document-observers')
+  const path = 'docs/rules.md'
+  await mkdir(join(root, 'docs'))
+  await begin(root)
+  await writeFile(join(root, path), '# Guide\n\n## Rules\nFirst.\n')
+  const main = await project(root)
+  const baseline = await initialMap(main, await sessionFiles(main))
+  const workers = await Promise.all(['left', 'right'].map(async id => (await readWorkerContext(await project(root, id)))?.watch))
+  const read = TOOLS.find(t => t.name === 'shift_read')
+  if (!read) throw Error('missing read tool')
+  const opened = await read.run({ path, numbered: true }, { project: () => project(root), role: 'main' } as ToolCall)
+  if ('deny' in opened) throw Error(opened.deny)
+  const revision = opened.result.split('\n')[0]
+  await writeFile(join(root, path), '# Guide\n\n## Rules\nIndependent change.\n')
+  await expect(edit(root, { action: 'replace', path, lines: '4', replacement: 'Stale.', revision })).rejects.toThrow('Revision conflict')
+  const next = await currentMap(await project(root), baseline)
+  expect(next.note).toContain(path)
+  expect(next.note).toContain('Rules')
+  expect(next.note).not.toMatch(/Independent change|d-[0-9a-f]{8}-/)
+  expect((await currentMap(await project(root), next.prints)).note).toBe('')
+  for (const [i, id] of ['left', 'right'].entries()) {
+    const worker = await project(root, id)
+    const update = await readWorkerContext(worker, workers[i])
+    expect(update?.notice).toContain('~ docs/rules.md — Rules')
+    expect(update?.notice).not.toMatch(/Independent change|d-[0-9a-f]{8}-/)
+    expect((await readWorkerContext(worker, update?.watch))?.notice).toBe('')
+  }
+}, 15000)
+
+test.skipIf(process.platform === 'win32')(
+  'a worker skips a mapped alias of a private record and can still read an ordinary alias',
+  async () => {
+    const root = await scratch('worker-links')
+    await mkdir(join(root, 'docs'))
+    await mkdir(join(root, '.shift'))
+    await writeFile(join(root, '.shift/settings.toml'), 'commit = true\n[docs]\ndirs = ["docs"]\n[files]\nalways = ["extra.md"]\n')
+    await writeFile(join(root, 'docs/confidential.md'), '# Data\n\n## Private details\n')
+    await symlink('docs/confidential.md', join(root, 'extra.md'))
+    await writeFile(join(root, '.shift/board.md'), '# Board\n## Private heading\n\n> [!IMPORTANT]\n> Private usage of sensitive.ts')
+    await writeFile(join(root, 'guide.md'), '# Guide\n\n## Public heading\n')
+    await symlink('../.shift/board.md', join(root, 'docs/alias.md'))
+    await symlink('../guide.md', join(root, 'docs/ok.md'))
+    const p = await project(root)
+    await sessionFiles(p)
+    const worker = await readWorkerContext(p)
+    expect(worker?.text).toContain('Public heading')
+    expect(worker?.text).not.toMatch(/Private|alias\.md|sensitive\.ts/)
+    expect(worker?.watch?.files['docs/alias.md']).toBeUndefined()
+    const run = async (name: string, path: string) => {
+      const tool = TOOLS.find(entry => entry.name === name)
+      if (!tool) throw Error(name)
+      return tool.run({ path, file: path }, { project: async () => p, role: 'worker' } as ToolCall)
+    }
+    expect(await run('shift_read', 'docs/confidential.md')).toHaveProperty('deny')
+    expect(await run('shift_read', 'docs/alias.md')).toHaveProperty('deny')
+    expect(await run('doc_outline', 'docs/alias.md')).toHaveProperty('deny')
+    expect(await run('shift_read', 'docs/ok.md')).toHaveProperty('result')
+    expect(JSON.stringify(await run('docs_mentioning', 'sensitive.ts'))).not.toContain('alias.md')
+  },
+)
+
+test('explicitly mapped hidden folders support edits without reclassifying file-backed knowledge', async () => {
+  const repo = await scratch('hidden-docs')
+  execFileSync('git', ['init', '--quiet', repo])
+  const root = join(repo, 'app')
+  for (const dir of ['.shift/knowledge', '.github']) await mkdir(join(root, dir), { recursive: true })
+  await writeFile(join(root, '.shift/settings.toml'), 'commit = true\n[docs]\ndirs = [".github", ".shift/knowledge"]\n')
+  const knowledge = '.shift/knowledge/traps.md'
+  const path = '.github/CONTRIBUTING.md'
+  await writeFile(join(root, knowledge), '# Traps\n')
+  await writeFile(join(root, path), '# Guide\n')
+  const tool = TOOLS.find(t => t.name === 'shift_read')
+  if (!tool) throw Error('missing read tool')
+  const open = (file: string) => tool.run({ path: file, numbered: true }, { project: () => project(root), role: 'main' } as ToolCall)
+  expect(await open(knowledge)).toHaveProperty('deny')
+  await expect(
+    edit(root, { action: 'replace', path: knowledge, lines: 'all', revision: 'unused', replacement: 'invalid' }),
+  ).rejects.toThrow('editable Markdown')
+  const read = await open(path)
+  if ('deny' in read) throw Error(read.deny)
+  await edit(root, { action: 'replace', path, lines: '1', revision: read.result.split('\n')[0], replacement: '# Updated' })
+  expect(await readFile(join(root, path), 'utf8')).toBe('# Updated\n')
+  for (const file of ['documents.db', 'documents.db-lock']) execFileSync('git', ['check-ignore', '-q', `.shift/${file}`], { cwd: root })
 })

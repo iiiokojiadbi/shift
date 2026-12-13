@@ -123,7 +123,7 @@ The project's main session owns the shift. Delegated agents return their work to
 
 ## Board and letter
 
-\`${BOARD}\` holds stage goals and the current shared focus. Read the board when starting work in an existing project. Write the next step in the letter. Update a task, owner rule, board or glossary term when it changes. No board — create it. Before starting the next item, record the outcome of this one. Follow the project's knowledge rules in \`${SHIFT_FILE}\`. For internal records use shift_record (file-backed projects use their paths): read with numbered=true and replace lines at that revision, or replace a unique passage. For a full letter, get its revision with list and replace with lines="all" and the new text only. Import validates all candidate records before saving them together. To retire a current knowledge record, move any loose original first, then use delete with its revision. At shift time, check the records and write the letter. ${LETTER_OPENING} For unfinished work, record ${NEXT_CONTENT} in Next.
+\`${BOARD}\` holds stage goals and the current shared focus. Read the board when starting work in an existing project. Write the next step in the letter. Update a task, owner rule, board or glossary term when it changes. No board — create it. Before starting the next item, record the outcome of this one. Follow the project's knowledge rules in \`${SHIFT_FILE}\`. For internal records use shift_record (file-backed projects use their paths): read with numbered=true and replace lines at that revision, or replace a unique passage. For an existing mapped document use shift_read(path, numbered=true), then shift_record with action="replace", path, revision, lines and replacement. After any revision conflict, reread the whole item and reassess the edit. Never just substitute a newer revision. For a full letter, get its revision with list and replace with lines="all" and the new text only. Import validates all candidate records before saving them together. To retire a current knowledge record, move any loose original first, then use delete with its revision. At shift time, check the records and write the letter. ${LETTER_OPENING} For unfinished work, record ${NEXT_CONTENT} in Next.
 
 ${TASK_TRACKING}
 
@@ -170,7 +170,7 @@ export const GRAPH_LAYOUT = `Default internal Markdown records live in .shift/hi
 export const GUIDE_RECORDS = [
   '## What goes where',
   GRAPH_LAYOUT,
-  'For a targeted edit, call shift_record(action="read", name="board.md", numbered=true), then replace at that revision with lines="7" or lines="7-12" (inclusive) and replacement containing only the new Markdown. A unique find can target part of a line instead. Read again after a conflict.',
+  'For a targeted edit, call shift_record(action="read", name="board.md", numbered=true), then replace at that revision with lines="7" or lines="7-12" (inclusive) and replacement containing only the new Markdown. A unique find can target part of a line instead. After a conflict, reread the entire item and reapply only changes still needed.',
   `Write the next step in the letter. ${TASK_TRACKING}`,
   BOARD_RULES,
   OWNER_RULES,

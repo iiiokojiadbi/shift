@@ -164,7 +164,7 @@ Use `sft case --help` for the case commands and `sft case edit --help` for edita
 ## Edit documentation and owner decisions
 <!-- shift:summary Edit documents, assign recipients to groups of permanent decisions and handle conflicting changes in the browser and CLI. -->
 
-Editable documents and Decisions open directly in the visual editor. Save and Cancel have a fixed place above the text. Selecting text and following links leave the record unchanged. Opening a section from the map keeps that section in view while editing. Save checks the full revision and preserves the surrounding text. Use the project file or record tools for frontmatter, map hints and other protected blocks. Select Save or press Ctrl+Enter (Cmd+Enter on macOS) to write changes. Cancel asks before dropping unsaved edits.
+Editable documents and Decisions open directly in the visual editor. Save and Cancel have a fixed place above the text. Selecting text and following links leave the record unchanged. Opening a section from the map keeps that section in view while editing. Save checks the full revision and preserves the surrounding text. The editor and agent share [document revisions](records.md#layout). If saving conflicts, reopen the full item and reconcile the draft with the latest text. Use the project file or record tools for frontmatter, map hints and other protected blocks. Select Save or press Ctrl+Enter (Cmd+Enter on macOS) to write changes. Cancel asks before dropping unsaved edits.
 
 Save writes the existing mapped Markdown file, or the working owner or knowledge record in the project's configured store. Linked paths are unavailable for editing. The document table of contents follows the project setting. The map follows the normal Shift refresh cycle.
 

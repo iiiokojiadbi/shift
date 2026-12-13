@@ -5,6 +5,7 @@ import { mkdir, readFile, stat } from 'node:fs/promises'
 import { createInterface } from 'node:readline'
 import {
   acknowledgeWait,
+  acknowledgeWrite,
   afterToolRecords,
   archivedWait,
   beforeTool,
@@ -42,13 +43,14 @@ import {
   TOOL,
   TOOLS,
   tasksView,
+  type WorkerWatch,
   wrap,
 } from '../../core/src'
 import { projectAt } from '../npm/store'
 import { recentEdits } from './edits'
 import { freshSample, type Sample, sample } from './gauge'
 import { queuedShift, readHandover, readyHandover, replacedSince, wakeInput } from './handover'
-import { type MapPrints, mapAtTool, observeMap } from './map'
+import { type MapPrints, mapAtTool, mapHash, observeMap } from './map'
 import { stateFile } from './profile'
 import { contextBody, type Fields, fields } from './protocol'
 
@@ -60,6 +62,7 @@ type HookState = {
   mainThread?: true
   role?: ShiftRole
   parentSession?: string
+  watch?: WorkerWatch
   looks: Looks
   mapOffset?: number
   editOffset?: number
@@ -153,7 +156,7 @@ async function contextFor(input: Fields, project: Project, state: HookState, res
       ((before && state.looks.running === 0 && !state.shells?.length) ||
         (!before && matched && (!edits.readOnlyShell || state.shells?.length === 1)))
     ) {
-      const update = await mapAtTool(project, state.map, mapEdits, !before && !edits.readOnlyShell)
+      const update = await mapAtTool(project, state.map, mapEdits)
       state.map = update.prints
       mapNote = update.note
       state.mapOffset = nextMapOffset
@@ -166,10 +169,10 @@ async function contextFor(input: Fields, project: Project, state: HookState, res
     const outside = !!edits.confirmed || state.looks.running === 0 || (shiftTool?.writes === false && state.looks.running === 1)
     const notes =
       event === 'PreToolUse'
-        ? await beforeTool(courier)
+        ? await beforeTool(courier, true)
         : await afterToolRecords(courier, [], {
             own: shiftTool?.writes === true,
-            recordSource: outside ? 'other' : 'agent',
+            recordSource: outside ? 'other' : 'unknown',
             readOnly: false,
           })
     if (!problem || notes.some(note => note.body.includes(problem))) state.reportedProblem = problem
@@ -238,6 +241,24 @@ async function contextFor(input: Fields, project: Project, state: HookState, res
   state.doctrineHash = doctrineHash
   notes.push(...recordNotes)
   return { notes, waiting: records.waiting, letter: records.recovery }
+}
+
+// MCP runs in another process. Merge its write into the same per-thread
+// checkpoint that the next hook will read, never into another session.
+export function hookWrite(file: string, project: Project, path: string, before: string | null, after: string | null) {
+  const db = new Database(`${file}.sqlite`, { readwrite: true })
+  try {
+    db.exec('PRAGMA busy_timeout = 10000')
+    db.exec('BEGIN IMMEDIATE')
+    const state = checkpoint(db)
+    if (state && state.root === project.root && checkpointRole(state) === 'main') {
+      const { map, ...looks } = acknowledgeWrite({ ...state.looks, map: state.map }, project, path, before, after, mapHash)
+      db.query('UPDATE checkpoint SET state=? WHERE id=1').run(JSON.stringify({ ...state, map, looks }))
+    }
+    db.exec('COMMIT')
+  } finally {
+    db.close()
+  }
 }
 
 function checkpoint(db: Database): HookState | undefined {
@@ -337,22 +358,45 @@ export async function runHook(input: Fields, dir: string, file: string, port?: S
       }
     if (!child && ([SHIFT_COMMAND, RESUME_COMMAND, SIZES_TOOL, TASKS_COMMAND].some(name => name === command) || queuedShift(prompt)))
       return { continue: false, stopReason: MAIN_SHIFT_TOOLS }
-    if (role === 'worker' && (event === 'SessionStart' || event === 'SubagentStart')) {
+    const start = event === 'SessionStart' || event === 'SubagentStart'
+    if (role === 'worker' && (start || event === 'UserPromptSubmit' || event === 'PreToolUse')) {
+      const identifier = child ? input.agent_id : input.session_id
+      if (typeof identifier !== 'string' || !identifier) return {}
+      const target = child ? stateFile(identifier, dir).file : file
       const project = await projectAt(root)
-      const block = await readWorkerContext(project)
-      if (block !== null) {
-        if (event === 'SubagentStart' && typeof input.agent_id === 'string' && input.agent_id && typeof input.session_id === 'string')
-          await bindRole(dir, stateFile(input.agent_id, dir).file, root, 'worker', input.session_id)
-        const identifier = child ? input.agent_id : input.session_id
+      if (!project.started || !project.settings.enabled) return {}
+      if (event === 'SubagentStart' && typeof input.session_id === 'string') await bindRole(dir, target, root, 'worker', input.session_id)
+      const prior = await sessionState(target)
+      if (prior?.root !== root || prior.role !== 'worker' || (child && prior.parentSession !== input.session_id)) return {}
+      const block = await readWorkerContext(project, prior.watch)
+      if (block === null) return {}
+      if (block.watch && block.persistWatch) {
+        const db = new Database(`${target}.sqlite`)
+        try {
+          db.exec('PRAGMA busy_timeout = 10000')
+          db.exec('BEGIN IMMEDIATE')
+          const live = checkpoint(db)
+          if (live?.root !== root || live.role !== 'worker' || JSON.stringify(live.watch) !== JSON.stringify(prior.watch)) {
+            if (!start) return {}
+          } else {
+            live.watch = block.watch
+            db.query('UPDATE checkpoint SET state=? WHERE id=1').run(JSON.stringify(live))
+          }
+          db.exec('COMMIT')
+        } finally {
+          db.close()
+        }
+      }
+      if (start)
         await observeContext(
           project,
           'codex',
-          typeof identifier === 'string' ? identifier : undefined,
+          identifier,
           event === 'SubagentStart' ? 'subagent-start' : 'session-start',
           block.observation,
         )
-        return { hookSpecificOutput: { hookEventName: event, additionalContext: block.text } }
-      }
+      const additionalContext = start ? block.text : block.notice
+      if (additionalContext) return { hookSpecificOutput: { hookEventName: event, additionalContext } }
     }
     return {}
   }

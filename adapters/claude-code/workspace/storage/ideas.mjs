@@ -32,7 +32,8 @@ function change(db, action, input) {
   if (!Number.isSafeInteger(id) || id < 1) throw Error('Invalid idea ID')
   const key = `idea/${id}`
   const current = creating ? null : db.get(key)
-  if (!creating && (!current || input.revision !== current.revision)) throw Error('Revision conflict: idea changed')
+  if (!creating && (!current || input.revision !== current.revision))
+    throw Error(`Revision conflict: reread the whole idea ${id} and reassess the edit. No changes from this request were saved.`)
   if (action === 'delete') {
     db.removeSync(key)
     return { id }

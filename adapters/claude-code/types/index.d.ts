@@ -24,9 +24,14 @@ export type DocumentPrint = {
   content: string
   intro: string
   sections: Part[]
-  pins: Part[]
+  outline?: { hash: number; sections?: [string, number][]; rows?: number[] }
 }
-export type MapPrints = { text: string; map: Record<string, string>; notices: string; documents?: Record<string, DocumentPrint> }
+export type MapPrints = {
+  text: string
+  map: Record<string, string>
+  notices: string
+  documents?: Record<string, DocumentPrint>
+}
 
 export type Looks = {
   seen: Record<string, string> | null
@@ -72,6 +77,7 @@ declare module 'claude-code' {
     mcp__shift__shift_record: {
       action: string
       name?: string
+      path?: string
       revision?: string
       numbered?: boolean
       lines?: string

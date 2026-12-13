@@ -1,14 +1,24 @@
 import { expect, test } from 'bun:test'
-import { afterTool, afterWrite, atPrompt, beforeTool, type Courier, FRESH_LOOKS, type Looks, runEnded } from '../src/delivery'
+import {
+  acknowledgeWrite,
+  afterTool,
+  afterWrite,
+  atPrompt,
+  beforeTool,
+  type Courier,
+  FRESH_LOOKS,
+  type Looks,
+  runEnded,
+} from '../src/delivery'
 import { docStamps, MAP_END, MAP_START, refreshDocs } from '../src/docs'
-import { acceptShift, sessionFiles, settleShift } from '../src/flows'
+import { acceptShift, readWorkerContext, sessionFiles, settleShift } from '../src/flows'
 import type { GaugeKeeper } from '../src/hint'
 import { FRESH_LOOP, type Loop, type LoopState } from '../src/loop'
 import { initialMap } from '../src/map'
 import { historyAction } from '../src/saved'
 import { sizeReport } from '../src/sizes'
 import type { Gauge, Reading } from '../src/types'
-import { BOARD, LETTER, OWNER, R, ROOT } from './fixtures'
+import { BOARD, LETTER, OWNER, R, ROOT, TRAPS } from './fixtures'
 import { memoryProject } from './memory'
 
 const TOOL = { own: false, readOnly: false }
@@ -60,7 +70,7 @@ async function setUp(reading: Reading = { tokens: 20_000, window: 1_000_000, thr
   return { project, courier, kept, rows, put }
 }
 
-test("a change between tools is someone else's, one while a tool runs is the tool's own, the mod's own tool's is only remembered", async () => {
+test('unattributed changes during a tool remain visible and record validation is independent', async () => {
   const { courier, kept, rows, put } = await setUp()
   // The first look only remembers.
   expect(await beforeTool(courier)).toEqual([])
@@ -86,8 +96,8 @@ test("a change between tools is someone else's, one while a tool runs is the too
 
   await put('board.md', `${BOARD}\n`)
   await put('OWNER.md', ' ')
-  await beforeTool(courier)
-  expect(await afterTool(courier, [], { ...TOOL, own: true })).toEqual([])
+  const pending = await beforeTool(courier)
+  expect((await afterTool(courier, pending, { ...TOOL, own: true })).join('')).toContain('OWNER.md')
   // Remembered: the next look does not tell it again.
   await beforeTool(courier)
   expect(await afterTool(courier, [], TOOL)).toEqual([])
@@ -169,7 +179,8 @@ test('a live prompt refreshes a legacy map with unchanged source stamps and pres
 
   await project.store.write(path, source.replace('## B', '## B\n<!-- shift:summary Read before retrying. -->'))
   const changed = await prompt()
-  expect(changed.notes.join('\n')).toContain('  - B (changed)\\\n    Read before retrying.')
+  expect(changed.notes.join('\n')).toContain('  - B (changed)')
+  expect(changed.notes.join('\n')).not.toContain('Read before retrying.')
   expect(changed.notes.join('\n')).not.toContain('A (changed)')
   await changed.delivered()
   expect((await prompt()).notes).toEqual([])
@@ -316,4 +327,177 @@ test('a broken task store cannot interrupt a shift, prompt or archive report', a
   expect(await sizeReport(project)).toContain('Continue message')
   expect(await historyAction(project, { action: 'search', query: 'needle' })).toBe('No matches.')
   expect(calls).toContain('finish')
+})
+
+test('a cancelled tool and a dropped prompt leave the same quiet knowledge change for the next delivery', async () => {
+  const { courier, project, kept, rows, put } = await setUp()
+  const path = 'knowledge/traps.md'
+  await put(path, TRAPS)
+  kept.looks = { ...kept.looks, map: await initialMap(project, await sessionFiles(project)) }
+  const prompt = () => atPrompt(courier, { runStarts: true, owner: true })
+  await (await prompt()).delivered()
+  await put(path, `${TRAPS}\n\n## New topic\nConfidential content.\n`)
+  const before = await beforeTool(courier)
+  expect(before.map(n => n.body).join('')).toContain('New topic')
+  await afterTool(courier, before, null)
+  const skipped = await prompt()
+  const received = await prompt()
+  expect(received.notes).toEqual(skipped.notes)
+  const notes = received.notes.join('\n')
+  expect(notes.split(path)).toHaveLength(2)
+  expect(notes).not.toContain('Confidential content')
+  expect(notes).toContain('New topic')
+  await received.delivered()
+  expect((await prompt()).notes).toEqual([])
+  expect(rows).toEqual([])
+})
+
+test('one session can acknowledge only its own exact write and each worker keeps an independent baseline', async () => {
+  const { courier, project, kept, put } = await setUp()
+  const path = 'docs/a.md'
+  const file = `${ROOT}/${path}`
+  kept.looks = { ...kept.looks, map: await initialMap(project, await sessionFiles(project)) }
+  const prompt = () => atPrompt(courier, { runStarts: true, owner: true })
+  await (await prompt()).delivered()
+  const worker = await readWorkerContext(project)
+  expect(worker?.watch).toBeDefined()
+  const second = structuredClone(worker?.watch)
+  const source = project.files.get(file) as string
+  const edit = `${source}New instructions.\n`
+  const before = await beforeTool(courier)
+  await project.store.write(file, edit)
+  kept.looks = acknowledgeWrite(kept.looks, project, path, source, edit)
+  await put('board.md', `${BOARD}\nParallel edit.\n`)
+  const result = await afterTool(courier, before, { ...TOOL, own: true })
+  expect(result.join('')).toContain('board.md` changed — Current focus')
+  expect(result.join('')).not.toContain('Parallel edit')
+  expect((await prompt()).notes).toEqual([])
+  for (const old of [worker?.watch, second]) {
+    const next = await readWorkerContext(project, old)
+    expect(next?.notice).toContain('~ docs/a.md — One')
+    expect(next?.notice).not.toMatch(/board|New instructions|revision/)
+    expect((await readWorkerContext(project, next?.watch))?.notice).toBe('')
+  }
+  await beforeTool(courier)
+  await project.store.write(file, `${edit}\n## Another\nAdded while a shell ran.`)
+  const shell = await afterTool(courier, [], { ...TOOL, shellWrite: true })
+  expect(shell.join('')).toContain('Another (new)')
+  expect(shell.join('')).not.toContain('Added while')
+})
+
+test('workers observe only role-visible updates, new files, line spans and removals', async () => {
+  const { project, put } = await setUp()
+  const owner = (lead: string, helper: string) =>
+    `## Private topic\n- ${lead}\n  Permanent main\n\n## Shared topic\n- ${helper}\n  Permanent worker`
+  await put('OWNER.md', owner('Secret', 'A'))
+  const old = await readWorkerContext(project)
+  await put('OWNER.md', owner('Changed secret', 'A'))
+  expect((await readWorkerContext(project, old?.watch))?.notice).toBe('')
+  await put('OWNER.md', owner('Changed secret', 'B'))
+  const extra = `${ROOT}/docs/short.md`
+  await project.store.write(extra, 'First\nSecond\nThird')
+  const changed = await readWorkerContext(project, old?.watch)
+  expect(changed?.notice).toContain('+ docs/short.md')
+  expect(changed?.notice).toContain('OWNER.md — Shared topic')
+  expect(changed?.text).not.toMatch(/Private topic|secret/)
+  await project.store.write(extra, 'First\nNew\nThird')
+  const updated = await readWorkerContext(project, changed?.watch)
+  expect(updated?.notice).toContain('~ docs/short.md — line 2')
+  project.files.delete(extra)
+  expect((await readWorkerContext(project, updated?.watch))?.notice).toContain('- docs/short.md')
+})
+
+test('active observers verify unchanged stamps after 20 seconds, independently and without a clock in checkpoints', async () => {
+  const { project, courier, kept } = await setUp()
+  const clock = Date.now
+  let time = 100_000
+  Date.now = () => time
+  try {
+    const doc = `${ROOT}/docs/a.md`
+    const board = `${R}/board.md`
+    const worker = () => readWorkerContext(project)
+    const check = async () => {
+      const pending = await atPrompt(courier, { owner: true, runStarts: true })
+      await pending.delivered()
+      return pending.notes.join('\n')
+    }
+    kept.looks = { ...kept.looks, map: await initialMap(project, await sessionFiles(project)) }
+    await check()
+    const first = await worker()
+    const second = await worker()
+    const watch = first?.watch
+    expect(watch).toBeDefined()
+    const before = JSON.stringify(watch)
+    const stamped = await docStamps(project)
+    const original = project.files.get(doc) as string
+    const source = original.replace('## One', '## Two')
+    const changedBoard = BOARD.replace('the mod', 'the app')
+    expect(source).not.toBe(original)
+    expect(changedBoard).not.toBe(BOARD)
+    // Change equal-length text directly, bypassing the fixture's write clock.
+    project.files.set(doc, source)
+    project.files.set(board, changedBoard)
+    expect(await docStamps(project)).toEqual(stamped)
+    time += 19_999
+    expect((await readWorkerContext(project, watch))?.notice).toBe('')
+    expect(await check()).toBe('')
+    expect(JSON.stringify(watch)).toBe(before)
+    time++
+    const next = await readWorkerContext(project, watch)
+    expect(next?.notice).toContain('docs/a.md')
+    expect(next?.notice).not.toContain('board.md')
+    expect((await readWorkerContext(project, second?.watch))?.notice).toContain('Two')
+    const notes = await check()
+    expect(notes).toContain('Two (new)')
+    expect(notes).toContain('board.md')
+    expect(project.files.get(`${R}/SHIFT.md`)).toContain('  - Two')
+    expect(await check()).toBe('')
+    time += 20_000
+    const files = [...project.files]
+    const resumed = await readWorkerContext(project, next?.watch)
+    expect(resumed?.notice).toBe('')
+    expect(resumed?.watch).toEqual(next?.watch)
+    expect(await check()).toBe('')
+    expect([...project.files]).toEqual(files)
+    // A cold process cannot rely on the previous process's time of verification.
+    project.files.set(doc, original)
+    expect((await readWorkerContext(project, structuredClone(resumed?.watch)))?.notice).toContain('One')
+  } finally {
+    Date.now = clock
+  }
+})
+
+test('a delayed notice for one record keeps a concurrent receipt for another', async () => {
+  const { courier, project, kept, put } = await setUp()
+  await (await atPrompt(courier, { runStarts: true, owner: true })).delivered()
+  await put('OWNER.md', `${OWNER}\n- Keep records current\n  Permanent`)
+  const before = await beforeTool(courier)
+  const edit = `${BOARD}\nCurrent action.`
+  await put('board.md', edit)
+  kept.looks = acknowledgeWrite(kept.looks, project, '.shift/board.md', BOARD, edit)
+  const result = (await afterTool(courier, before, { ...TOOL, own: true })).join('')
+  expect(result).toContain('OWNER.md')
+  expect(result).not.toContain('board.md')
+  expect(await beforeTool(courier)).toEqual([])
+})
+
+test('document receipts advance section fingerprints before another edit or a revert', async () => {
+  const { courier, project, kept } = await setUp()
+  const path = 'docs/a.md'
+  const file = `${ROOT}/${path}`
+  await project.store.write(file, '# Guide\n\n## One\nFirst\n\n## Two\nSecond\n')
+  kept.looks = { ...kept.looks, map: await initialMap(project, await sessionFiles(project)) }
+  const source = project.files.get(file) as string
+  const edit = source.replace('First', 'Saved')
+  const acknowledged = acknowledgeWrite(kept.looks, project, path, source, edit)
+  for (const [text, changed, quiet] of [
+    [edit.replace('Second', 'Other'), 'Two', 'One'],
+    [source, 'One', 'Two'],
+  ] as const) {
+    kept.looks = acknowledged
+    await project.store.write(file, text)
+    const message = (await atPrompt(courier, { runStarts: true, owner: true })).notes.join('')
+    expect(message).toContain(`${changed} (changed)`)
+    expect(message).not.toContain(`${quiet} (changed)`)
+  }
 })

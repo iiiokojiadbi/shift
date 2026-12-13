@@ -384,7 +384,7 @@ trust_level = "trusted"
       await nextTurn()
       expect(requests).toHaveLength(6)
       const next = JSON.stringify(requests.at(-1)?.input)
-      expect(next).not.toContain('Own script heading (new)')
+      expect(next.split('Own script heading (new)')).toHaveLength(2)
       expect(next).not.toContain('Own script heading (changed)')
     } finally {
       mock.stop(true)

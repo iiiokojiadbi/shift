@@ -45,6 +45,11 @@ export const nodeStore: Store = {
     return (await child).stdout
   },
   read: path => readFile(path, 'utf8').catch(() => null),
+  realPath: path =>
+    realpath(path).then(
+      value => value.replaceAll('\\', '/'),
+      () => null,
+    ),
   directoryIdentity: path => realpath(path).catch(() => null),
   list: async (path, kind) => {
     const entries = await kinds(path)

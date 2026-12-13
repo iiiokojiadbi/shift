@@ -1,6 +1,17 @@
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
-import { closeSync, existsSync, linkSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  closeSync,
+  existsSync,
+  linkSync,
+  mkdirSync,
+  mkdtempSync,
+  openSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import test from 'node:test'
@@ -409,5 +420,40 @@ test('migration never retires a legacy inode shared with another project or its 
       assert.deepEqual(readFileSync(other), fixture)
       assert.equal(existsSync(`${path}.bbolt`), backup)
     }
+  }
+})
+
+test('document revisions serialize processes and reconcile changed, removed and restored Markdown', async t => {
+  const root = dirname(temporary(t))
+  const history = join(root, '.shift/history.db')
+  mkdirSync(dirname(history))
+  const file = 'Readme.md'
+  const path = join(root, file)
+  const read = () => cliCall(history, { action: 'document-read', file })
+  const commit = (revision, text) => cliCall(history, { action: 'document-write', file, revision, text })
+  writeFileSync(path, 'original')
+  const first = await read()
+  assert.deepEqual(await read(), first)
+  const saved = (await Promise.all(['one', 'two'].map(text => commit(first.revision, text)))).filter(Boolean)
+  assert.equal(saved.length, 1)
+  assert.equal(readFileSync(path, 'utf8'), saved[0].text)
+  assert.deepEqual(await read(), saved[0])
+  writeFileSync(path, 'external')
+  assert.equal(await commit(saved[0].revision, 'ignored'), null)
+  assert.equal(readFileSync(path, 'utf8'), 'external')
+  // An observed change invalidates the old token even if the disk later reverts.
+  writeFileSync(path, saved[0].text)
+  const restored = await read()
+  assert.notEqual(restored.revision, saved[0].revision)
+  rmSync(path)
+  assert.equal(await commit(restored.revision, 'ignored'), null)
+  assert.equal(existsSync(path), false)
+  writeFileSync(path, restored.text)
+  assert.notEqual((await read()).revision, restored.revision)
+  assert.equal(existsSync(history), false)
+  await assert.rejects(archiveCall(history, { action: 'document-read', file: '../Readme.md' }), /Invalid document path/)
+  if (process.platform !== 'win32') {
+    symlinkSync(path, join(root, 'linked.md'))
+    await assert.rejects(archiveCall(history, { action: 'document-read', file: 'linked.md' }), /Linked/)
   }
 })

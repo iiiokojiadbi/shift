@@ -125,18 +125,23 @@ export const TOOL_TEXTS: Record<string, ToolText> = {
     label: 'Read knowledge or documentation',
     brief: 'read the project map, a mapped file, or a section by heading.',
     description:
-      'Read the project map at .shift/SHIFT.md or a project document or local knowledge file it lists. Pass an exact heading to read its text and nested entries. Omit section for the whole file.',
-    schema: { type: 'object', properties: { path: { type: 'string' }, section: { type: 'string' } }, required: ['path'] },
+      'Read the project map at .shift/SHIFT.md or a project document or local knowledge file it lists. Pass an exact heading to read its text and nested entries. Omit section for the whole file. Use numbered=true for absolute line numbers. For the main session this opens an editable project document and returns its revision.',
+    schema: {
+      type: 'object',
+      properties: { path: { type: 'string' }, section: { type: 'string' }, numbered: { type: 'boolean' } },
+      required: ['path'],
+    },
   },
   [RECORD_TOOL]: {
     label: 'Working records',
     brief: 'read, edit and import current Markdown records.',
     description:
-      'Read current Markdown by logical name. Replace at the current revision with replacement and either lines or a unique literal find. For a full letter use list to get its revision, then replace with lines="all". For a draft, checkout a temporary file, edit it and apply using the returned revision. Use drafts to recover a draft or discard to remove it. Import validates existing internal files before adopting them together. Delete removes a current knowledge record at its revision after its loose source has been retired.',
+      'For mapped project documents use replace with path, revision from shift_read(numbered=true), lines and replacement. After conflicts reread the whole document and reconsider the edit. Read internal Markdown by logical name. Replace at the current revision with replacement and either lines or a unique literal find. For a full letter use list to get its revision, then replace with lines="all". For a draft, checkout a temporary file, edit it and apply using the returned revision. Use drafts to recover a draft or discard to remove it. Import validates existing internal files before adopting them together. Delete removes a current knowledge record at its revision after its loose source has been retired.',
     schema: {
       type: 'object',
       properties: {
         action: { type: 'string', enum: ['list', 'read', 'replace', 'checkout', 'apply', 'drafts', 'discard', 'delete', 'import'] },
+        path: { type: 'string', description: 'Editable mapped document, instead of name. Only for replace with lines.' },
         name: { type: 'string', description: 'board.md, letter.md, OWNER.md, GLOSSARY.md, SHIFT.md or knowledge/<name>.md' },
         revision: { type: 'string', description: 'Current revision from list or read. Use "new" only for a missing record.' },
         numbered: { type: 'boolean', description: 'Read with 1-based line numbers, excluding the revision header.' },

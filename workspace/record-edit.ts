@@ -2,13 +2,14 @@
 import { createHash } from 'node:crypto'
 import { lstatSync, mkdtempSync, readdirSync, realpathSync, renameSync, rmdirSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { readingPath, readMapped, withToc } from '../adapters/npm/core/docs'
+import { readingPath, readMapped } from '../adapters/npm/core/docs'
+import { documentVersion } from '../adapters/npm/core/documents'
 import { KNOWLEDGE } from '../adapters/npm/core/layout'
 import { basename, dirname, isInside } from '../adapters/npm/core/paths'
 import type { Project } from '../adapters/npm/core/project'
 import { checkKnowledge, checkOwner } from '../adapters/npm/core/records'
 
-const conflict = 'Revision conflict: Markdown changed'
+const conflict = 'Revision conflict: Markdown changed. Reread the whole document and reapply only the edits still needed.'
 // Serialize the disk store's final expected-text check and rename across CLI and web processes.
 // New files already use exclusive creation. Archive records use transactional revisions.
 function claim(file: string) {
@@ -60,8 +61,7 @@ function destination(project: Project, section: string, id?: string) {
     throw Error('Invalid Markdown path')
   const owner = path === files.owner
   const knowledge = dirname(path) === KNOWLEDGE
-  if (path === files.shift || (!owner && !knowledge && (path.startsWith('.shift/') || path === files.glossary)))
-    throw Error('Read-only record')
+  if (path === files.shift || (!owner && path === files.glossary)) throw Error('Read-only record')
   // The normal reader can follow links. Writes must stay inside the registered project.
   let file = realpathSync(project.root)
   for (const part of path.split('/')) {
@@ -74,6 +74,7 @@ function destination(project: Project, section: string, id?: string) {
 
 export async function editRecord(project: Project, section: string, id?: string, change?: { revision: string; text: string }) {
   const { path, file, owner, knowledge } = destination(project, section, id)
+  if (!owner && !knowledge) return documentVersion(project, path, change)
   const address = `${project.root}/${path}`
   const base = section === 'decisions' ? await project.store.read(address) : await readMapped(project, path)
   if (base === null && (await project.store.exists(address, 'checked'))) throw Error('Unreadable owner record')
@@ -91,12 +92,12 @@ export async function editRecord(project: Project, section: string, id?: string,
   if (change.text === base) return { text: base, revision }
   const problem = owner ? checkOwner(change.text) : knowledge ? checkKnowledge({ name: basename(path), text: change.text }) : null
   if (problem) throw Error(problem)
-  const text = !owner && !knowledge && project.settings.docs.toc ? (withToc(change.text) ?? change.text) : change.text
+  const text = change.text
   const release = !record && base !== null ? claim(file) : undefined
   try {
     await project.store.write(address, text, base)
   } catch (error) {
-    if (error instanceof Error && /changed during initialization|changed; read its current revision/.test(error.message))
+    if (error instanceof Error && /changed during initialization|changed\. Reread the whole record/.test(error.message))
       throw Error(conflict)
     throw error
   } finally {

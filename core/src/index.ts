@@ -1,4 +1,5 @@
 export * from './about'
+export * from './changes'
 export * from './delivery'
 export * from './docs'
 export * from './flows'

@@ -1,4 +1,4 @@
-import { DIR, DOCS_MAX_DEPTH, KNOWLEDGE, MOD, NAMES } from './layout'
+import { BOARD, DIR, DOCS_MAX_DEPTH, GLOSSARY, KNOWLEDGE, LETTER, MOD, NAMES, OWNER, SETTINGS, SHIFT_FILE } from './layout'
 import {
   frontmatter,
   type Heading,
@@ -64,8 +64,80 @@ export function isDoc(path: string, dirs: readonly string[], maxDepth = DOCS_MAX
   )
 }
 
-function excludedDoc(settings: Settings, path: string): boolean {
-  return path === settings.files.legacyMap || settings.docs.exclude.includes(path)
+// Working records must not become ordinary documents (or receive a generated
+// toc) when a project maps their directory.
+function recordPaths({ files }: Settings) {
+  return [BOARD, LETTER, SETTINGS, OWNER, GLOSSARY, SHIFT_FILE, files.owner, files.glossary, files.shift, files.legacyMap].filter(
+    (path): path is string => !!path,
+  )
+}
+
+function internalFile(settings: Settings, path: string) {
+  return recordPaths(settings).some(file => file.toLowerCase() === path.toLowerCase()) || /^\.shift\/(drafts|sessions)\//i.test(path)
+}
+
+export function excludedDoc(settings: Settings, path: string): boolean {
+  return internalFile(settings, path) || settings.docs.exclude.includes(path)
+}
+
+// A mapped directory can overlap private files. Check both the configured
+// name and, where available, the target of a filesystem alias.
+export function workerAccess({ settings, store, root }: Project) {
+  const { files, docs } = settings
+  const shared = [files.shift, files.owner, files.glossary]
+  const extra = new Set(files.always.map(path => path.toLowerCase()))
+  const resolved = store.realPath
+  const physicalRoot = resolved?.(root)
+  // A private setting can itself point through a link to a mapped file.
+  // Resolve both sides once per observation, keeping the configured shared name usable.
+  const privatePaths = new Set([...recordPaths(settings), ...files.always])
+  const targets = resolved && Promise.all([...privatePaths].map(async path => ({ path, target: await resolved(`${root}/${path}`) })))
+  const checked = new Map<string, Promise<boolean>>()
+  const privateFile = (path: string) => internalFile(settings, path) || extra.has(path.toLowerCase())
+  const visible = async (path: string, document: boolean) => {
+    if (!isInside(path) || normalize(path) !== path || /[\\:\0]/.test(path)) return false
+    if (shared.includes(path)) {
+      if (document || [BOARD, LETTER, SETTINGS].some(name => name.toLowerCase() === path.toLowerCase())) return false
+      if (/^\.shift\/(drafts|sessions)\//i.test(path)) return false
+    } else {
+      if (privateFile(path)) return false
+      if (dirname(path) !== KNOWLEDGE && (!isDoc(path, docs.dirs, docs.maxDepth) || docs.exclude.includes(path))) return false
+    }
+    if (!path.endsWith('.md') && !shared.includes(path)) return false
+    if (!resolved) return true
+    const base = await physicalRoot
+    const target = await resolved(`${root}/${path}`)
+    if (!target) return true // Logical records can live entirely in the archive.
+    if (!base || !target.startsWith(`${base}/`)) return false
+    const actual = target.slice(base.length + 1)
+    if (actual !== path && privateFile(actual)) return false
+    return !(await targets)?.some(entry => entry.target === target && entry.path !== path)
+  }
+  return (path: string, document = true) => {
+    const key = (document ? 'doc:' : 'shared:') + path
+    const result = checked.get(key) ?? visible(path, document)
+    checked.set(key, result)
+    return result
+  }
+}
+
+// Filter an existing map too: it can predate a change of settings or an
+// upgrade. Keep the owner's introduction intact, drop the entire private
+// entry including its section hints and pins.
+export async function workerMap(text: string, allowed: ReturnType<typeof workerAccess>) {
+  const lines = text.split('\n')
+  const { start, end } = mapBounds(lines)
+  if (end < 0) return text
+  let hidden = false
+  const kept = lines.slice(0, start + 1)
+  for (const line of lines.slice(start + 1, end)) {
+    if (line.trim() && !line.startsWith(' ')) {
+      const key = /^- `([^`]+)`/.exec(line)?.[1]
+      hidden = !!key && !(await allowed(key))
+    }
+    if (!hidden) kept.push(line)
+  }
+  return [...kept, ...lines.slice(end)].join('\n')
 }
 
 function description(text: string): string | null {
@@ -147,7 +219,7 @@ export async function settleDocs(project: Project, paths: readonly string[]): Pr
     for (const [path, was] of read) {
       const next = tocs.get(path)
       if ((await store.read(`${root}/${path}`)) !== was) skipped.push(path)
-      else if (next !== undefined) await store.write(`${root}/${path}`, next)
+      else if (next !== undefined) await store.write(`${root}/${path}`, next, was)
     }
 
     return skipped
@@ -264,9 +336,10 @@ const NO_DESCRIPTION = 'no `description:` in its frontmatter'
 const REPORT_DOCS = 10
 
 // A document's description and its `##` and `###` with line numbers, so the agent reads only the section it needs.
-export async function docOutline({ store, root }: Project, file: string): Promise<string> {
+export async function docOutline(project: Project, file: string, worker = false): Promise<string> {
+  const { store, root } = project
   const path = fromRoot(root, file)
-  const text = await store.read(resolvePath(root, path))
+  const text = worker ? await readMapped(project, path, undefined, 'worker') : await store.read(resolvePath(root, path))
   if (text === null) return `No file at ${path}.`
   const rows = outline(text).map(
     heading =>
@@ -285,21 +358,37 @@ export function readingPath(input: string, dirs: readonly string[], maxDepth = D
 export async function readMapped(project: Project, input: string, section?: string, role?: 'main' | 'worker'): Promise<string> {
   const path = readingPath(input, project.settings.docs.dirs, project.settings.docs.maxDepth)
   const map = path === project.settings.files.shift
+  const allowed = role === 'worker' ? workerAccess(project) : undefined
+  const shared = role === 'worker' && [project.settings.files.owner, project.settings.files.glossary].includes(path)
   const knowledge = dirname(path) === KNOWLEDGE
   const doc = !excludedDoc(project.settings, path) && isDoc(path, project.settings.docs.dirs, project.settings.docs.maxDepth)
-  if (!isInside(path) || /[\\:]/.test(path) || path.includes('\0') || !path.endsWith('.md') || (!map && !knowledge && !doc)) {
+  if (
+    !isInside(path) ||
+    /[\\:]/.test(path) ||
+    path.includes('\0') ||
+    !path.endsWith('.md') ||
+    (allowed && !(await allowed(path, false))) ||
+    (!map && !knowledge && !doc && !shared)
+  ) {
     throw new Error(`Use ${project.settings.files.shift}, a local knowledge file, or a document path from the project map.`)
   }
   const source = await project.store.read(`${project.root}/${path}`)
   if (source === null) throw new Error(`No file at ${path}.`)
-  const text = role && path === project.settings.files.owner ? ownerForSession(source, role) : source
+  const text =
+    allowed && map
+      ? await workerMap(source, allowed)
+      : role && path === project.settings.files.owner
+        ? ownerForSession(source, role)
+        : source
   if (section === undefined) return text
   const { first, after } = sectionRange(text, section)
   return text.split('\n').slice(first, after).join('\n').trimEnd()
 }
 
 // The documents that name a file — its name without the folder, as a whole word — to check them against a change.
-export async function docsMentioning({ store, root, settings }: Project, file: string): Promise<string> {
+export async function docsMentioning(project: Project, file: string, worker = false): Promise<string> {
+  const { store, root, settings } = project
+  const allowed = worker ? workerAccess(project) : undefined
   const dirs = settings.docs.dirs
   if (dirs.length === 0) return 'The owner turned the docs off: `[docs] dirs = []`.'
   const name = basename(file)
@@ -307,9 +396,10 @@ export async function docsMentioning({ store, root, settings }: Project, file: s
   const pattern = new RegExp(`(?<![\\w-])${escapeRegExp(name)}(?![\\w-])`)
   const found: string[] = []
   for (const path of await docPaths(store, root, dirs, settings.docs.maxDepth)) {
-    if (excludedDoc(settings, path) || path === fromRoot(root, file)) continue
+    if (excludedDoc(settings, path) || path === fromRoot(root, file) || (allowed && !(await allowed(path)))) continue
     if (pattern.test((await store.read(`${root}/${path}`)) ?? '')) found.push(path)
   }
+  if (worker && !found.length) return `No shared document mentions \`${name}\`.`
   const where = dirs.map(dir => entryName(trimDir(dir))).join(', ')
 
   return found.length === 0
@@ -409,6 +499,14 @@ function entryName(entry: string): string {
   return isFile(entry) ? `\`${entry}\`` : `\`${entry}/\``
 }
 
+function documentHeader(doc: Doc) {
+  return `- \`${doc.path}\` — ${doc.archived ? '[archived] ' : ''}${doc.description ?? 'no description: add `description:` to its frontmatter'}`
+}
+
+export function savedHeader(path: string, text: string) {
+  return documentHeader(readDoc(path, text))
+}
+
 // Each active entry keeps its sections regardless of the size of its siblings.
 export function renderMap(docs: readonly Doc[], settings: DocsSettings, missing: readonly string[], knowledge = ''): string {
   const { dirs } = settings
@@ -438,7 +536,7 @@ export function renderMap(docs: readonly Doc[], settings: DocsSettings, missing:
       inside
         .map(doc =>
           [
-            `- \`${doc.path}\` — ${doc.archived ? '[archived] ' : ''}${doc.description ?? 'no description: add `description:` to its frontmatter'}`,
+            documentHeader(doc),
             ...mapSectionRows(doc.archived ? [] : doc.sections),
             ...(!doc.archived && doc.sections.length && doc.pins.length ? [''] : []),
             ...pinRows(doc.pins),
@@ -524,7 +622,7 @@ export async function refreshDocs(project: Project, { tocs = true }: { tocs?: bo
     let text = (await store.read(`${root}/${path}`)) ?? ''
     const next = tocs && settings.toc ? withToc(text) : null
     if (next !== null && next !== text) {
-      await store.write(`${root}/${path}`, next)
+      await store.write(`${root}/${path}`, next, text)
       text = next
     }
     docs.push(readDoc(path, text))
@@ -544,7 +642,7 @@ export async function refreshDocs(project: Project, { tocs = true }: { tocs?: bo
   if (legacy && current === null && (await store.exists(`${root}/${legacy}`, 'checked').catch(() => true))) return docs
   if (current === null && !docs.length && !knowledge) return docs
   const map = withMap(current, renderMap(docs, settings, missing, knowledge))
-  if (map !== current && !('deny' in (await keepRecordsOut(project)))) await store.write(shift, map)
+  if (map !== current && !('deny' in (await keepRecordsOut(project)))) await store.write(shift, map, current)
 
   return docs
 }

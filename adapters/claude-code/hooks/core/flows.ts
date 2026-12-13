@@ -1,6 +1,7 @@
 // Generated from core/src by scripts/sync-core.ts — edit the source, not this copy.
 import { OUTCOME, readAbout, renderAbout, shiftFill } from './about'
-import { docsReport, isDoc, refreshDocs, withMap, withToc } from './docs'
+import { contentCheck, describeChange, type OutlinePrint, outlinePrint, type WorkerWatch, workerChanges } from './changes'
+import { docsReport, isDoc, refreshDocs, withMap, withToc, workerAccess, workerMap } from './docs'
 import { renderHistory, renderSummary } from './history'
 import { ABOUT_MAX, BOARD, DIR, GUIDE_TOOL, HOLD, KNOWLEDGE, LETTER, LETTER_SECTIONS, NAMES, SETTINGS } from './layout'
 import { formatK, frontmatter, openingParagraph, sections, textFingerprint } from './markdown'
@@ -19,12 +20,12 @@ import type { HandedBack, PendingShift, SessionFile, Settled, ShiftInput, WaitNo
 export type ShiftCall = { input: ShiftInput; at: number; sessionId: string }
 
 // What the mod last saw of the records: per file, by its path from the project's root, its stamp and a fingerprint of
-// its text as `<stamp>#<fingerprint>`.
+// its text as `<stamp>#<outline>#<fingerprint>`. Older checkpoints omit the outline.
 export type Seen = Record<string, string>
 
 // Who changed the records since the mod last looked: the agent's own tool — a write, a shell command, a script — or
 // someone else between its tools: the owner's hand, another session.
-export type ChangedBy = 'agent' | 'other'
+export type ChangedBy = 'agent' | 'other' | 'unknown'
 
 // The records changed since the mod last looked, each checked by the checks of its file, so what the shift would refuse
 // is told as it is written, not hundreds of K later. The agent's own change is told only when broken; someone else's
@@ -43,6 +44,19 @@ export function recordFingerprint(project: Project, path: string, text: string):
   return String(textFingerprint(observed))
 }
 
+export function recordPrint(project: Project, path: string, text: string, stamp: string) {
+  const files = project.settings.files
+  const body = path === files.owner ? ownerForSession(text, 'main') : path === files.shift ? withMap(text, '').trim() : text
+  return `${stamp}#${JSON.stringify(outlinePrint(body))}#${recordFingerprint(project, path, text)}`
+}
+
+function priorOutline(entry: string): OutlinePrint | undefined {
+  const start = entry.indexOf('#')
+  const end = entry.lastIndexOf('#')
+  if (start >= 0 && start < end) return JSON.parse(entry.slice(start + 1, end))
+  return undefined
+}
+
 export async function changedRecords(
   project: Project,
   seen: Seen | null,
@@ -51,29 +65,42 @@ export async function changedRecords(
 ): Promise<{ seen: Seen; body: string | null }> {
   if (!project.settings.enabled) return { seen: seen ?? {}, body: null }
   // A new stamp alone is not a change: a file rewritten with the same text, or edited and put back, says nothing.
+  const check = contentCheck(seen)
   const now: Seen = Object.create(null)
   const changed: string[] = []
-  const external = new Set<string>()
+  const external = new Map<string, string>()
   const records = watchedFiles(project)
   for (const [path, stamp] of Object.entries(await recordStamps(project, records))) {
     const was = seen && Object.hasOwn(seen, path) ? (seen[path] ?? '') : ''
     const at = was.lastIndexOf('#')
-    if (at !== -1 && was.slice(0, at) === stamp) {
+    if (!check.due && at !== -1 && was.slice(0, was.indexOf('#')) === stamp) {
       now[path] = was
       continue
     }
     const text = await project.store.read(`${project.root}/${path}`)
-    if (text === null) continue
-    const hash = recordFingerprint(project, path, text)
-    now[path] = `${stamp}#${hash}`
+    if (text === null) {
+      if (was) now[path] = was
+      continue
+    }
+    const entry = recordPrint(project, path, text, stamp)
+    now[path] = entry
+    const hash = entry.slice(entry.lastIndexOf('#') + 1)
     const generated = !was && path === project.settings.files.shift && withMap(text, '').trim() === withMap(null, '').trim()
     if (seen !== null && was.slice(at + 1) !== hash && !generated) {
       changed.push(path)
-      if (by === 'other' && !confirmed?.(path, text, was ? was.slice(at + 1) : undefined)) external.add(path)
+      if (by !== 'agent' && !confirmed?.(path, text, was ? was.slice(at + 1) : undefined)) {
+        const old = priorOutline(was)
+        const current = priorOutline(entry)
+        if (!old || !current || old.hash !== current.hash) {
+          const detail = old && current ? describeChange(old, current) : ''
+          const status = was ? 'changed' : 'created'
+          external.set(path, status + (by === 'other' ? ' outside your tools' : '') + (detail ? ` — ${detail}` : ''))
+        }
+      }
     }
   }
   const lines: string[] = []
-  if (by === 'other' && seen) {
+  if (by !== 'agent' && seen) {
     for (const path of Object.keys(seen))
       if (
         !(path in now) &&
@@ -81,8 +108,9 @@ export async function changedRecords(
         !(await project.store.exists(`${project.root}/${path}`)) &&
         !confirmed?.(path, null, seen[path]?.split('#').pop())
       )
-        lines.push(`\`${path}\` was removed outside your tools.`)
+        lines.push(`\`${path}\` was removed${by === 'other' ? ' outside your tools' : ''}.`)
   }
+  check.finish(now)
   if (changed.length === 0) return { seen: now, body: lines.join('\n') || null }
 
   const work = await readRecords(project)
@@ -90,8 +118,7 @@ export async function changedRecords(
   for (const path of changed) {
     const problem = path === LETTER ? await letterProblem(project) : work === null ? null : checkWritten(path, work, project)
     broken ||= problem !== null
-    if (external.has(path))
-      lines.push(`\`${path}\` changed outside your tools — by the owner or another session: read it before you write it.`)
+    if (external.has(path)) lines.push(`\`${path}\` ${external.get(path)}. Reread before editing.`)
     if (problem !== null) lines.push(`\`${path}\`: ${problem}`)
   }
   if (broken) lines.push('The shift refuses until they are fixed; if you are still writing them, go on.')
@@ -336,18 +363,32 @@ export async function sessionFiles(project: Project, { refresh = true }: { refre
 }
 
 // Workers read published records without refreshing the map or loading main-only extras.
-export async function readWorkerContext(project: Project) {
+export async function readWorkerContext(project: Project, previous?: WorkerWatch) {
   if (!project.started || !project.settings.enabled || (await staleLayout(project)) !== null) return null
-  return renderWorkerContext(await sharedRecords(project, 'worker'))
+  const allowed = workerAccess(project)
+  const shared = await sharedRecords(project, 'worker', allowed)
+  const block = renderWorkerContext(shared)
+  const changes = await workerChanges(project, shared, previous, allowed).catch(() => ({
+    watch: previous,
+    notice: '',
+    persistWatch: false,
+  }))
+  return { ...block, ...changes, text: changes.notice ? `${block.text}\n\n${changes.notice}` : block.text }
 }
 
-async function sharedRecords({ store, root, settings }: Project, role: 'main' | 'worker'): Promise<SessionFile[]> {
+async function sharedRecords(
+  { store, root, settings }: Project,
+  role: 'main' | 'worker',
+  allowed?: ReturnType<typeof workerAccess>,
+): Promise<SessionFile[]> {
   const { shift, owner, glossary } = settings.files
   const extras = role === 'main' ? settings.files.always : []
   const paths = [...new Set([shift, owner, glossary, ...extras])]
   const loaded = await Promise.all(
     paths.map(async path => {
+      if (allowed && !(await allowed(path, false))) return { path, text: null }
       const text = await store.read(`${root}/${path}`)
+      if (allowed && text !== null && path === shift) return { path, text: await workerMap(text, allowed) }
       return { path, text: path === owner && text !== null ? ownerForSession(text, role) : text }
     }),
   )

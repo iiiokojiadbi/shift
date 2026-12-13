@@ -45,7 +45,7 @@ export function workingOperation(store, r) {
   if (r.action === 'working-delete') {
     if (!validRecord(r.file) || !r.file.startsWith('knowledge/')) throw new Error('only knowledge records can be deleted')
     if (!r.revision || records[r.file]?.revision !== r.revision) {
-      throw new Error(`${r.file} changed; read its current revision and retry`)
+      throw new Error(`${r.file} changed. Reread the whole record, review the changes and reapply only the edits still needed.`)
     }
     store.working.delete(r.file)
     return r.file
@@ -56,7 +56,8 @@ export function workingOperation(store, r) {
   for (const [name, change] of changes) {
     if (!validRecord(name)) throw new Error(`unknown working record ${JSON.stringify(name)}`)
     const current = records[name]
-    if ((current?.revision ?? '') !== change.revision) throw new Error(`${name} changed; read its current revision and retry`)
+    if ((current?.revision ?? '') !== change.revision)
+      throw new Error(`${name} changed. Reread the whole record, review the changes and reapply only the edits still needed.`)
     if (current?.text === change.text) continue
     const revision = `r-${store.next('working').toString(16).padStart(16, '0')}`
     const next = { revision, text: change.text }

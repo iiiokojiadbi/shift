@@ -2,6 +2,7 @@ import { closeSync, lstatSync, mkdirSync, openSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { archiveFormat } from './bbolt.mjs'
 import { contextCall } from './context.mjs'
+import { documentCall } from './documents.mjs'
 import { publishArchive, useLegacy } from './migration.mjs'
 import { mayCreate, missingArchive, readActions, transact } from './operations.mjs'
 import { draftOperation } from './records.mjs'
@@ -76,6 +77,7 @@ function detect(path) {
 }
 
 export async function archiveCall(path, raw) {
+  if (raw?.action === 'document-read' || raw?.action === 'document-write') return documentCall(path, raw)
   if (['context-put', 'context-list', 'context-read'].includes(raw?.action)) return contextCall(path, raw)
   const r = request(raw)
   if (r.action.startsWith('draft-')) {

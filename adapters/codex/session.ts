@@ -4,6 +4,7 @@ import { isAbsolute, relative, resolve, sep } from 'node:path'
 import { createInterface } from 'node:readline'
 import {
   acknowledgeWait,
+  acknowledgeWrite,
   afterTool,
   afterTurn,
   afterWrite,
@@ -48,13 +49,15 @@ import {
   TASKS_DESCRIPTION,
   TOOL,
   tasksView,
+  type WorkerWatch,
   waitingNote,
 } from '../../core/src'
 import { projectAt } from '../npm/store'
 import { readOnlyActions, recentEdits } from './edits'
 import { usageReading } from './gauge'
 import { prepareHandover, readHandover, readyHandover, wakeInput, withSessionDb } from './handover'
-import { type MapPrints, mapAtTool, observeMap } from './map'
+import { hookWrite } from './hooks'
+import { type MapPrints, mapAtTool, mapHash, observeMap } from './map'
 import { deferred, type Fields, fields, type Request, shiftContext, textInput } from './protocol'
 
 export const namespace = 'shift'
@@ -110,6 +113,7 @@ export class Session {
   private enabled = false
   private observation = Promise.resolve()
   private workerContextDelivered = false
+  private workerWatch?: WorkerWatch
   private readonly shells = new Set<string>()
   private readonly startedTools = new Map<string, Note[]>()
   private activeTurn?: string
@@ -240,12 +244,13 @@ export class Session {
   workerContext(replaced = false): Promise<void> {
     this.observe(async () => {
       if (replaced) this.workerContextDelivered = false
-      if (this.workerContextDelivered) return
       const project = await projectAt(this.root)
-      const block = await readWorkerContext(project)
+      const block = await readWorkerContext(project, this.workerWatch)
       if (block === null) return
       await observeContext(project, 'codex', this.id, 'worker-context', block.observation)
-      await this.inject(block.text)
+      const text = this.workerContextDelivered ? block.notice : block.text
+      if (text) await this.inject(text)
+      if (block.watch) this.workerWatch = block.watch
       this.workerContextDelivered = true
     })
     return this.observation
@@ -295,6 +300,12 @@ export class Session {
         project: async () => project,
         sessionId: async () => this.id,
         host: 'codex',
+        receipt: async (project, path, before, after) => {
+          if (this.hookFile) return hookWrite(this.hookFile, project, path, before, after)
+          const { map, ...looks } = acknowledgeWrite({ ...this.looks, map: this.prints }, project, path, before, after, mapHash)
+          this.prints = map
+          this.looks = looks
+        },
         now: async () => Date.now(),
         subagent: false,
         role,
@@ -325,11 +336,11 @@ export class Session {
     this.observation = this.observation.then(work).catch(error => this.tell(String(error)))
   }
 
-  private async checkMap(shellWrite: boolean) {
+  private async checkMap() {
     if (!this.prints?.documents) return
     const project = await projectAt(this.root, this.id)
     const edits = await recentEdits(project, { session_id: this.id, transcript_path: this.path }, this.mapOffset)
-    const update = await mapAtTool(project, this.prints, async () => edits, shellWrite)
+    const update = await mapAtTool(project, this.prints, async () => edits)
     if (update.note) await this.inject(update.note)
     this.prints = update.prints
     this.mapOffset = edits.offset
@@ -341,7 +352,7 @@ export class Session {
     if (!['dynamicToolCall', 'mcpToolCall', 'commandExecution', 'fileChange', 'collabAgentToolCall', 'webSearch'].includes(kind)) return
     if (method === 'item/started') {
       this.observe(async () => {
-        if (!this.startedTools.size) await this.checkMap(false)
+        if (!this.startedTools.size) await this.checkMap()
         if (kind === 'commandExecution') this.shells.add(id)
         this.startedTools.set(id, await beforeTool(this.courier))
       })
@@ -350,8 +361,7 @@ export class Session {
         const notes = this.startedTools.get(id)
         if (!notes) return
         this.startedTools.delete(id)
-        if (this.shells.delete(id) && (!this.shells.size || !readOnlyActions(item.commandActions)))
-          await this.checkMap(!readOnlyActions(item.commandActions))
+        if (this.shells.delete(id) && (!this.shells.size || !readOnlyActions(item.commandActions))) await this.checkMap()
         if (kind === 'fileChange' && item.status === 'completed' && Array.isArray(item.changes)) {
           for (const change of item.changes) {
             const path = fields(change).path

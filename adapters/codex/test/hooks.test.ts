@@ -213,7 +213,7 @@ test('installed hooks send targeted changes and actionable diagnostics once', as
   await hook('PreToolUse')
   await appendFile(doc, '\nNew paragraph.\n')
   await appendFile(join(root, 'details.txt'), ' Own update.')
-  expect(await hook('PostToolUse')).toBe('')
+  expect(await hook('PostToolUse')).toContain('details.txt` changed')
   expect(await hook('UserPromptSubmit')).toContain('Setup (changed)')
   expect(await hook('UserPromptSubmit')).toBe('')
   await hook('PreToolUse')
@@ -222,7 +222,7 @@ test('installed hooks send targeted changes and actionable diagnostics once', as
     join(root, '.shift/OWNER.md'),
     '- Unrelated decision marker.\n  Permanent\n- A decision made during the tool.\n  Permanent\n',
   )
-  expect(await hook('PostToolUse')).toBe('')
+  expect(await hook('PostToolUse')).toContain('OWNER.md` changed')
   const update = await hook('UserPromptSubmit')
   expect(update).toContain('Verify')
   expect(update).toContain('gone.md')
@@ -351,9 +351,9 @@ test('steering while a tool writes leaves its records and unfinished links for t
   await appendFile(doc, '\nSee [related](related.md).\n')
   expect(await hook('UserPromptSubmit', turn)).toBe('')
   await writeFile(join(root, 'docs/related.md'), '---\ndescription: Related material\n---\n# Related\n')
-  expect(await hook('PostToolUse', turn)).toBe('')
+  expect(await hook('PostToolUse', turn)).toContain('board.md` changed — Current focus')
   const settled = await hook('UserPromptSubmit', { turn_id: 'next' })
-  expect(settled).toContain('Related material')
+  expect(settled).toContain('docs/related.md` (new)')
   expect(settled).not.toContain('that is not there')
   expect(settled).not.toContain('outside your tools')
 })
@@ -429,18 +429,18 @@ test('a live map change reports only affected fields, and compact restores a com
   const extra = join(root, 'docs/more.md')
   await writeFile(extra, '---\ndescription: Reference material\n---\n# More\n\n## Check\n')
   const live = await hook('PreToolUse')
-  for (const part of ['Build (changed)', 'Remove (deleted)', 'Install (new)', 'docs/more.md` (new)', 'Reference material', '  - Check'])
-    expect(live).toContain(part)
-  for (const part of ['Untouched', 'Procedures', 'Revised body.', 'Unrelated decision marker']) expect(live).not.toContain(part)
+  for (const part of ['Build (changed)', 'Remove (deleted)', 'Install (new)', 'docs/more.md` (new)']) expect(live).toContain(part)
+  for (const part of ['Untouched', 'Procedures', 'Reference material', '  - Check', 'Revised body.', 'Unrelated decision marker'])
+    expect(live).not.toContain(part)
   await hook('PostToolUse')
   expect(await hook('UserPromptSubmit')).not.toContain('Build (changed)')
   expect(await hook('UserPromptSubmit')).toBe('')
   await unlink(extra)
   await writeFile(doc, updated.replace('Procedures', 'Build manual').replace('Revised body.', '> [!IMPORTANT]\n> Use the lockfile.'))
   const fields = await hook('UserPromptSubmit')
-  for (const part of ['description (changed): Build manual', 'pinned (Build) (new)', 'Use the lockfile.', 'docs/more.md` (deleted)'])
-    expect(fields).toContain(part)
-  for (const part of ['Untouched', 'Reference material', 'Install (new)']) expect(fields).not.toContain(part)
+  for (const part of ['description (changed)', 'Build (changed)', 'docs/more.md` (deleted)']) expect(fields).toContain(part)
+  for (const part of ['Untouched', 'Reference material', 'Build manual', 'Use the lockfile.', 'Install (new)'])
+    expect(fields).not.toContain(part)
   expect(await hook('UserPromptSubmit')).toBe('')
   const complete = await hook('SessionStart', { source: 'compact' })
   expect(complete.split('  - Untouched\n  - Build\n  - Install')).toHaveLength(2)
@@ -502,7 +502,7 @@ test('archived body changes stay compact and removing a pin leaves its sibling o
   await hook('SessionStart')
   await writeFile(doc, header + second)
   const change = await hook('PreToolUse')
-  expect(change).toContain('pinned (Original proposal) (deleted)')
+  expect(change).toContain('Text (changed)')
   expect(change).not.toContain('Second caveat.')
   expect(change).not.toContain('sections:')
   await hook('PostToolUse')
@@ -513,7 +513,7 @@ test('archived body changes stay compact and removing a pin leaves its sibling o
   expect(await hook('UserPromptSubmit')).toBe('')
 })
 
-test('a shell write advances the baseline silently and later external edits in that file survive resume', async () => {
+test('a shell write reports the affected section and later external edits in that file survive resume', async () => {
   const { doc, hook, transcript } = await fixture()
   const shell = { tool_name: 'Bash', tool_use_id: 'shell-1', turn_id: 't' }
   const initial = await hook('SessionStart')
@@ -524,7 +524,7 @@ test('a shell write advances the baseline silently and later external edits in t
   await appendFile(doc, 'Edited before the command.\n')
   expect(await hook('PreToolUse', shell)).toContain('Setup (changed)')
   await appendFile(doc, '\n## From script\nOwn text.\n')
-  expect(await hook('PostToolUse', shell)).toBe('')
+  expect(await hook('PostToolUse', shell)).toContain('From script (new)')
   const prompt = await hook('UserPromptSubmit')
   expect(prompt).not.toContain('From script')
   expect(await hook('SessionStart', { source: 'resume' })).toBe('')
@@ -550,7 +550,7 @@ test('edits during a read-only command or a completion without a matching start 
   expect(await hook('UserPromptSubmit')).toContain('Setup (changed)')
 })
 
-test('two threads sharing a document notify each other and silently accept their own edits', async () => {
+test('two threads sharing a document each observe changes during shell commands', async () => {
   const { doc, hook } = await fixture()
   const first = (event: string, extra = {}) => hook(event, { session_id: 'editor-a', ...extra })
   const other = (event: string, extra = {}) => hook(event, { session_id: 'editor-b', ...extra })
@@ -559,11 +559,11 @@ test('two threads sharing a document notify each other and silently accept their
   expect(await other('SessionStart')).toContain('  - Setup')
   await first('PreToolUse', shell)
   await appendFile(doc, 'Added by the first thread.\n')
-  expect(await first('PostToolUse', shell)).toBe('')
+  expect(await first('PostToolUse', shell)).toContain('Setup (changed)')
   expect(await first('UserPromptSubmit')).toBe('')
   expect(await other('PreToolUse', shell)).toContain('Setup (changed)')
   await appendFile(doc, 'Added by the other thread.\n')
-  expect(await other('PostToolUse', shell)).toBe('')
+  expect(await other('PostToolUse', shell)).toContain('Setup (changed)')
   expect(await other('UserPromptSubmit')).toBe('')
   expect(await first('UserPromptSubmit')).toContain('Setup (changed)')
   expect(await first('UserPromptSubmit')).toBe('')
@@ -793,6 +793,14 @@ test('a worker launch survives hook restart and direct calls leave the neighbour
   expect(await rawHook('PreToolUse', { agent_id: 'child', tool_name: 'mcp__shift__shift_record' })).toMatchObject({
     hookSpecificOutput: { permissionDecision: 'deny' },
   })
+  await appendFile(join(root, 'docs/example.md'), '\n## Shared edit\nNo full body in notifications.\n')
+  for (const actor of [{ agent_id: 'child' }, { session_id: 'worker' }]) {
+    const observe = () => rawHook('PreToolUse', { ...actor, tool_name: 'mcp__other__tool' })
+    const note = (await observe()).hookSpecificOutput?.additionalContext
+    expect(note).toContain('~ docs/example.md — Shared edit')
+    expect(note).not.toContain('No full body')
+    expect(await observe()).toEqual({})
+  }
   expect(await readFile(saved)).toEqual(original)
 
   const call = (name: string, args: object = {}, threadId = 'scope', sessionId?: string) => ({
@@ -872,6 +880,14 @@ test('a worker launch survives hook restart and direct calls leave the neighbour
     expect(denied.content[0].text).toContain('Access denied')
   } finally {
     server.stop(true)
+  }
+  await appendFile(join(root, 'docs/example.md'), '\n## Shared edit\nNo full body in notifications.\n')
+  for (const actor of [{ agent_id: 'child' }, { session_id: 'worker' }]) {
+    const observe = () => rawHook('PreToolUse', { ...actor, tool_name: 'mcp__other__tool' })
+    const note = (await observe()).hookSpecificOutput?.additionalContext
+    expect(note).toContain('~ docs/example.md — Shared edit')
+    expect(note).not.toContain('No full body')
+    expect(await observe()).toEqual({})
   }
   expect(await readFile(saved)).toEqual(original)
   expect((await readdir(join(root, '.shift'))).includes('bin')).toBe(false)

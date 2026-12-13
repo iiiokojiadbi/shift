@@ -13,13 +13,15 @@ export async function itemCommand(root, group, args, values) {
   if (idea && (!/^[1-9]\d*$/.test(idArg) || !Number.isSafeInteger(Number(idArg)))) throw Error('Expected a positive idea ID.')
   const id = idea ? Number(idArg) : idArg
   const run = idea ? ideas : cases
-  const read = `sft ${group} item ${id}${idea ? '' : ` ${field}`}`
+  const read = `sft ${group} show ${id} --json`
   const usage = `See sft ${group} item --help.`
   const row = await run(root, 'show', { id })
   if (checks && row.kind === 'epic') throw Error('Acceptance criteria are only available on cases.')
   const revision = row.revision
   if (position !== undefined && values.revision !== String(revision))
-    throw Error(`${values.revision ? 'Revision conflict' : 'Missing revision'}. Run ${read} and retry with --revision N.`)
+    throw Error(
+      `${values.revision ? 'Revision conflict' : 'Missing revision'}. Run ${read} and reconsider the edit before using --revision N.`,
+    )
   const parser = idea ? null : await import('./case-list.mjs')
   const list = parser?.caseList(field, row[field])
   const items = list ? list.initial.slice() : row.points.map((text, id) => ({ id, text }))
@@ -30,7 +32,8 @@ export async function itemCommand(root, group, args, values) {
 
   const add = position === 'new'
   const index = add ? items.length : Number(position) - 1
-  if (!add && (!/^[1-9]\d*$/.test(position) || !items[index])) throw Error(`Unknown item. Run ${read} to check the numbers.`)
+  if (!add && (!/^[1-9]\d*$/.test(position) || !items[index]))
+    throw Error(`Unknown item. Run sft ${group} item ${id}${idea ? '' : ` ${field}`} to check the numbers.`)
   const toggle = values.check || values.uncheck
   if (toggle && (!checks || (values.check && values.uncheck))) throw Error(`Choose --check or --uncheck for criteria only. ${usage}`)
   if (values.delete) {

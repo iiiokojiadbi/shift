@@ -1,10 +1,19 @@
 import { readAbout } from './about'
 import { docStamps, followWrite, MAP_START, mapBounds, refreshDocs, settleDocs } from './docs'
-import { type ChangedBy, type ConfirmedEdit, changedRecords, handBack, type Seen, staleLayout } from './flows'
+import {
+  type ChangedBy,
+  type ConfirmedEdit,
+  changedRecords,
+  handBack,
+  recordFingerprint,
+  recordPrint,
+  type Seen,
+  staleLayout,
+} from './flows'
 import type { GaugeKeeper } from './hint'
 import { KNOWLEDGE, MOD, NAMES } from './layout'
 import { type Loop, loopHint, loopOffer, waitingNote } from './loop'
-import { currentMap, type MapPrints } from './map'
+import { currentMap, type MapPrints, savedDocument } from './map'
 import { fromRoot } from './paths'
 import type { Project } from './project'
 import { archiveCall, hasArchive, readSaved } from './saved'
@@ -59,7 +68,7 @@ export type RecordCourier = {
 export type Courier = RecordCourier & { loop: Loop; gauge: GaugeKeeper }
 
 // A note before it goes: its kind and what it says.
-export type Note = { kind: NoteKind; body: string }
+export type Note = { kind: NoteKind; body: string; observed?: Observation }
 
 // How a tool of the main agent ended; null when it threw.
 export type ToolEnd = {
@@ -77,12 +86,42 @@ export type ToolEnd = {
   content?: string
 }
 
-// Before a tool of the main agent: what changed since the last look is someone else's — the owner's hand, another
-// session — unless another tool runs now, whose own change it may be. The notes go with this tool's result.
-// Of tools started together only the first looks: the count is claimed in one change, so two never tell the same change.
-// What it saw is kept at once: a tool that throws loses its note, which only a failing harness does, while a look kept
-// open would let a sibling tool take the change as its own or put back what it saw.
-export async function beforeTool(courier: RecordCourier): Promise<Note[]> {
+// Apply a successful write only to the session whose last observation matches
+// its exact base. A later, different disk version must still produce a notice.
+export type Receipt = (project: Project, path: string, before: string | null, after: string | null) => Promise<void>
+
+export function acknowledgeWrite(
+  looks: Looks,
+  project: Project,
+  path: string,
+  before: string | null,
+  after: string | null,
+  fingerprint?: (text: string) => string,
+): Looks {
+  const previous = before === null ? undefined : recordFingerprint(project, path, before)
+  const map = looks.map
+  const doc = map?.documents?.[path]
+  if (
+    map &&
+    doc &&
+    !path.startsWith(`${KNOWLEDGE}/`) &&
+    !project.settings.files.always.includes(path) &&
+    after !== null &&
+    doc.content === previous
+  ) {
+    const documents = { ...map.documents, [path]: savedDocument(project, path, after, fingerprint) }
+    return { ...looks, map: { ...map, documents } }
+  }
+  if (!looks.seen || looks.seen[path]?.split('#').pop() !== previous) return looks
+  const seen = { ...looks.seen }
+  if (after === null) delete seen[path]
+  else seen[path] = recordPrint(project, path, after, '')
+  return { ...looks, seen }
+}
+
+// Only the first parallel tool observes the pre-call snapshot. Unless the
+// host delivers it at entry, keep the old cursor until a result can carry it.
+export async function beforeTool(courier: RecordCourier, immediate = false): Promise<Note[]> {
   const claim: { first?: boolean } = {}
   await courier.updateLooks(current => {
     claim.first = current.running === 0
@@ -92,9 +131,9 @@ export async function beforeTool(courier: RecordCourier): Promise<Note[]> {
   await checkMap(courier)
   const outside = await look(courier, 'other')
   if (outside === null) return []
-  await remember(courier, outside.seen)
+  if (immediate || !outside.body) await remember(courier, outside)
 
-  return outside.body === null ? [] : [{ kind: 'records', body: outside.body }]
+  return outside.body === null ? [] : [{ kind: 'records', body: outside.body, observed: { base: outside.base, seen: outside.seen } }]
 }
 
 // After a tool of the main agent: the notes from before it, what it changed in the records, and a hint if the fill
@@ -112,9 +151,11 @@ export async function afterToolRecords(courier: RecordCourier, before: readonly 
   await courier.updateLooks(current => ({ ...current, running: Math.max(0, current.running - 1) }))
   if (done === null) return []
   const notes = [...before]
-  const own = done.readOnly ? null : await look(courier, done.recordSource ?? 'agent')
-  if (own !== null) await remember(courier, own.seen)
-  if (own?.body != null && !done.own) notes.push({ kind: 'records', body: own.body })
+  const observed = before[0]?.observed
+  if (observed) await remember(courier, observed)
+  const update = done.readOnly || (await courier.looks()).running ? null : await look(courier, done.recordSource ?? 'unknown')
+  if (update !== null) await remember(courier, update)
+  if (update?.body) notes.push({ kind: 'records', body: update.body })
   if (done.written !== undefined) await follow(courier, done.written)
   if (done.written || done.shellWrite) await checkMap(courier, done)
   if ((await courier.looks()).mapNotes?.length) {
@@ -159,7 +200,9 @@ export async function atPrompt(
     delivered: async (includeLetter = true) => {
       await records.delivered()
       await hint?.take()
-      for (const note of notes) if (note.kind !== 'map') courier.loop.tell(TOLD(note.body), 'info')
+      for (const note of notes)
+        if (note.kind !== 'map' && (note.kind !== 'records' || note.body.includes('The shift refuses')))
+          courier.loop.tell(TOLD(note.body), 'info')
       if (includeLetter) await letter?.delivered()
     },
   }
@@ -174,7 +217,7 @@ export async function promptRecords(
 ) {
   if (runStarts) await courier.updateLooks(current => ({ ...current, running: 0 }))
   const notes: Note[] = []
-  const { seen, running } = await courier.looks()
+  const { running } = await courier.looks()
   const project = await courier.project()
   const session = project.actor
   const durableWait =
@@ -193,7 +236,7 @@ export async function promptRecords(
     } else recovery = waitContext(saved.files[NAMES.letter] ?? '', await handBack(project, waiting, session))
   }
   const outside = running === 0 ? await look(courier, 'other') : null
-  if (outside?.body === null) await remember(courier, outside.seen)
+  if (outside?.body === null) await remember(courier, outside)
   if (outside?.body != null) notes.push({ kind: 'records', body: outside.body })
   if (running === 0) await checkMap(courier)
   const mapNotes = running === 0 ? ((await courier.looks()).mapNotes ?? []) : []
@@ -208,8 +251,7 @@ export async function promptRecords(
     delivered: async () => {
       if (mapNotes.length) await takeMapNotes(courier, mapNotes)
       // Kept unless a look since has kept newer records: putting back the older ones would tell their change again.
-      if (outside?.body != null)
-        await courier.updateLooks(current => (same(current.seen, seen) ? { ...current, seen: outside.seen } : current))
+      if (outside?.body != null) await remember(courier, outside)
       if (docs !== null) {
         const skipped = await docs.write().catch(() => docs.paths)
         const settled = docs.paths.filter(path => !skipped.includes(path))
@@ -233,8 +275,8 @@ async function checkMap(courier: RecordCourier, done?: ToolEnd): Promise<void> {
   const file = done?.written && fromRoot(project.root, done.written)
   let confirmedFile = false
   const confirmed: ConfirmedEdit = (path, text) => {
-    if (path === file && (done?.content === undefined || done.content === text)) confirmedFile = true
-    return done?.shellWrite === true || (path === file && confirmedFile)
+    if (path === file && done?.content !== undefined && done.content === text) confirmedFile = true
+    return (path === file && confirmedFile) || !!courier.confirmedEdit?.(path, text, previous.documents?.[path]?.content)
   }
   const changed = await currentMap(project, previous, confirmed, docs).catch(() => null)
   if (!changed || changed.prints === previous) return
@@ -251,7 +293,7 @@ async function checkMap(courier: RecordCourier, done?: ToolEnd): Promise<void> {
       }
     }
     if (JSON.stringify(previous) !== JSON.stringify(current.map)) return current
-    const body = done?.shellWrite ? '' : changed.note
+    const body = changed.note
     return { ...current, map: changed.prints, mapNotes: body ? [...(current.mapNotes ?? []), body] : current.mapNotes }
   })
 }
@@ -265,16 +307,31 @@ async function takeMapNotes(courier: RecordCourier, delivered: readonly string[]
 
 // The records changed since the last look and what they are now, kept by `remember`; the first look finds nothing to
 // tell. A look that fails says nothing: it must never stand between the agent and its tool.
-async function look(courier: RecordCourier, by: ChangedBy): Promise<{ body: string | null; seen: Seen } | null> {
+type Observation = { base: Seen | null; seen: Seen }
+
+async function look(courier: RecordCourier, by: ChangedBy): Promise<(Observation & { body: string | null }) | null> {
   try {
-    return await changedRecords(await courier.project(), (await courier.looks()).seen, by, courier.confirmedEdit)
+    const base = (await courier.looks()).seen
+    return { base, ...(await changedRecords(await courier.project(), base, by, courier.confirmedEdit)) }
   } catch {
     return null
   }
 }
 
-async function remember(courier: RecordCourier, seen: Seen): Promise<void> {
-  await courier.updateLooks(current => ({ ...current, seen }))
+async function remember(courier: RecordCourier, { base, seen }: Observation): Promise<void> {
+  await courier.updateLooks(current => {
+    if (same(current.seen, base)) return { ...current, seen }
+    if (!current.seen || !base) return current
+    // Keep receipts that arrived while this observation waited for delivery.
+    const merged = { ...current.seen }
+    for (const path of new Set([...Object.keys(base), ...Object.keys(seen)])) {
+      if (current.seen[path] !== base[path]) continue
+      const value = seen[path]
+      if (value === undefined) delete merged[path]
+      else merged[path] = value
+    }
+    return { ...current, seen: merged }
+  })
 }
 
 // A written file the docs follow is remembered for the next prompt; the map follows a document at once.
@@ -361,7 +418,8 @@ async function forget(courier: RecordCourier, paths: readonly string[]): Promise
 }
 
 function deliver(loop: Loop, notes: readonly Note[]): string[] {
-  for (const note of notes) if (note.kind !== 'map') loop.tell(TOLD(note.body), 'info')
+  for (const note of notes)
+    if (note.kind !== 'map' && (note.kind !== 'records' || note.body.includes('The shift refuses'))) loop.tell(TOLD(note.body), 'info')
 
   return notes.map(wrap)
 }

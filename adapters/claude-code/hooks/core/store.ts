@@ -14,6 +14,7 @@ export type Store = {
   // The file's text; null when it is missing or unreadable.
   read(path: string): Promise<string | null>
   // Stores that follow directory links supply their physical identity for recursive walks.
+  realPath?(path: string): Promise<string | null>
   directoryIdentity?(path: string): Promise<string | null>
   // Names of the folders or files right under `path`, sorted; none when it is missing.
   list(path: string, kind: 'dir' | 'file'): Promise<string[]>

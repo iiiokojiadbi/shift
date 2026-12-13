@@ -2,7 +2,7 @@
 
 The adapters share the project's version number. Newest first.
 
-## Unreleased
+## 0.51.0
 
 ### Upgrade note
 
@@ -10,6 +10,8 @@ Update the global CLI and the host plugins together. If a browser tab still uses
 
 ### Added
 
+- Main and worker sessions receive independent [change notices](docs/records.md#ownermd-glossarymd-shiftmd) for documentation, local knowledge and shared records visible to them.
+- Edit [mapped Markdown](docs/records.md#layout) by line with a revision shared by the agent and the browser. An external change invalidates the old revision.
 - Edit numbered criteria, case decisions and idea points with `sft case item` and `sft idea item`.
 - Replace a line, a range or a whole letter with `shift_record` without sending the previous text back. All replacements return only the record name and revision. [Numbered reads](docs/records.md#layout) and revision checks keep edits tied to the version the agent saw.
 - Capture [ideas](docs/workspace.md#capture-an-idea) as groups of notes before creating cases. Search and edit them from the browser or with `sft idea`.
@@ -26,6 +28,7 @@ Update the global CLI and the host plugins together. If a browser tab still uses
 
 ### Fixed
 
+- Worker tools and map entries respect private records even when documentation settings overlap them. Active sessions also check for edits that preserve file size and timestamp.
 - When a message starts a turn immediately after a shift in Codex, Shift lets that turn take the letter before queuing an automatic continuation. This avoids a redundant “Hook stopped” notice.
 - Concurrent workspace edits to the same Markdown revision report a conflict. Reloading a tab with unsaved card edits prompts for confirmation.
 - Links from letters open the referenced case. A link to another section can open the full document from a section view.

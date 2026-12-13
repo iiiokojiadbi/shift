@@ -3,6 +3,7 @@ export const archiveFiles = [
   'archive.mjs',
   'bbolt.mjs',
   'context.mjs',
+  'documents.mjs',
   'store.mjs',
   'migration.mjs',
   'cli.mjs',

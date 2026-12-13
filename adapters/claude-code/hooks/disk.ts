@@ -41,6 +41,10 @@ export function claudeStore($: EngineInterface): Store {
         text => (typeof text === 'string' ? text : null),
         () => null,
       ),
+    realPath: async path => {
+      const info = await $.fs.stat(path, { resolve: true }).catch(() => null)
+      return info?.realPath?.replaceAll('\\', '/') ?? null
+    },
     list: async (path, kind) => {
       const entries = await $.fs.list(path).catch(() => [])
 

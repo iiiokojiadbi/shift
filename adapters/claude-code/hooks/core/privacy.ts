@@ -5,10 +5,18 @@ import { NOT_IGNORED } from './texts/prompts'
 
 // Unless the owner lets the project commit them, the records stay out of its git: when they are not ignored, the mod
 // adds them to the repository's own exclude file. The exclude file's path when it did; null when nothing was needed.
-export async function keepRecordsOut(project: Project): Promise<{ excluded: string | null } | { deny: string }> {
+export async function keepRecordsOut(project: Project, documents = false): Promise<{ excluded: string | null } | { deny: string }> {
   const { store, root } = project
-  if (project.settings.commit) return { excluded: null }
-  const check = () => store.git(root, ['check-ignore', '-q', `${DIR}/`])
+  if (project.settings.commit && !documents) return { excluded: null }
+  const pattern = project.settings.commit ? `**/${DIR}/documents.db*` : `${DIR}/`
+  const check = async () => {
+    if (!project.settings.commit) return store.git(root, ['check-ignore', '-q', pattern])
+    for (const name of ['documents.db', 'documents.db-lock']) {
+      const result = await store.git(root, ['check-ignore', '-q', `${DIR}/${name}`])
+      if (result?.code !== 0) return result
+    }
+    return { code: 0, stdout: '', stderr: '' }
+  }
   const ignored = await check()
   if (ignored === null || ignored.code === 0) return { excluded: null }
   if (ignored.code !== 1) {
@@ -26,9 +34,9 @@ export async function keepRecordsOut(project: Project): Promise<{ excluded: stri
   const existing = await store.read(file)
   if (existing === null && (await store.exists(file, 'checked').catch(() => true))) return { deny: NOT_IGNORED }
   const text = existing ?? ''
-  if (text.split(/\r?\n/).includes(`${DIR}/`)) return { deny: NOT_IGNORED }
+  if (text.split(/\r?\n/).includes(pattern)) return { deny: NOT_IGNORED }
   try {
-    await store.write(file, `${text}${text === '' || text.endsWith('\n') ? '' : '\n'}${DIR}/\n`, existing)
+    await store.write(file, `${text}${text === '' || text.endsWith('\n') ? '' : '\n'}${pattern}\n`, existing)
   } catch (error) {
     if ((await check())?.code === 0) return { excluded: null }
     return { deny: `${NOT_IGNORED} ${String(error)}` }

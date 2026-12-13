@@ -25,6 +25,7 @@ import type {
   WaitNote,
 } from './core/index'
 import {
+  acknowledgeWrite,
   addGrowth,
   afterTool,
   afterTurn,
@@ -74,6 +75,7 @@ import {
   TOOL,
   TOOLS,
   tasksView,
+  type WorkerWatch,
 } from './core/index'
 import { projectAt, startupPort } from './store'
 
@@ -95,31 +97,31 @@ export default function shift(pi: ExtensionAPI): void {
   const binding = (cwd: string) => `${process.pid}:${resolve(cwd)}`
   const child = inherited !== undefined && inherited !== '' && !inherited.startsWith(`${process.pid}:`)
   let role: ShiftRole = child ? 'worker' : 'unverified'
-  let workerContext: { project: Project; block: Awaited<ReturnType<typeof readWorkerContext>> } | undefined
+  const workerEntry = `${MOD}:worker-watch`
+  let workerWatch: WorkerWatch | undefined
+  let workerSession: string | undefined
   pi.on('context_with_system', async (event, ctx) => {
     if (role !== 'worker') return
     const first = event.messages[0]
     if (first?.role !== 'system') return
-    if (!workerContext) {
-      const project = await branchProject(ctx)
-      workerContext = { project, block: await readWorkerContext(project) }
+    const session = ctx.sessionManager.getSessionId()
+    if (workerSession !== session) {
+      workerSession = session
+      const entry = ctx.sessionManager.getBranch().findLast(row => row.type === 'custom' && row.customType === workerEntry)
+      workerWatch = entry?.type === 'custom' ? (entry.data as WorkerWatch) : undefined
     }
-    const { project, block } = workerContext
+    const project = await branchProject(ctx)
+    const block = await readWorkerContext(project, workerWatch)
     if (block !== null) {
-      await observeContext(project, 'pi', ctx.sessionManager.getSessionId(), 'prompt', block.observation)
+      await observeContext(project, 'pi', session, 'prompt', block.observation)
+      if (block.watch) {
+        workerWatch = block.watch
+        if (!child && block.persistWatch) pi.appendEntry(workerEntry, workerWatch)
+      }
       return { messages: [{ ...first, sections: { ...first.sections, shift_map: block.text } }, ...event.messages.slice(1)] }
     }
   })
-  if (child) {
-    // Child processes only contribute context. They keep their own tools and commands.
-    pi.on('before_agent_start', () => {
-      workerContext = undefined
-    })
-    pi.on('session_compact', () => {
-      workerContext = undefined
-    })
-    return
-  }
+  if (child) return
   let launched: Promise<ShiftRole> | undefined
   const roleEntry = `${MOD}:role`
   let loop: LoopState = FRESH_LOOP
@@ -216,6 +218,8 @@ export default function shift(pi: ExtensionAPI): void {
           project: () => branchProject(ctx),
           sessionId: async () => ctx.sessionManager.getSessionId(),
           host: 'pi',
+          receipt: (project, path, before, after) =>
+            courierOf(ctx).updateLooks(looks => acknowledgeWrite(looks, project, path, before, after)),
           now: async () => Date.now(),
           subagent: false,
           role,
@@ -387,7 +391,6 @@ export default function shift(pi: ExtensionAPI): void {
   pi.on('before_agent_start', async (event, ctx) => {
     if (role !== 'main') {
       const project = await branchProject(ctx)
-      workerContext = role === 'worker' ? { project, block: await readWorkerContext(project) } : undefined
       show(project)
       return
     }
@@ -505,7 +508,6 @@ export default function shift(pi: ExtensionAPI): void {
 
   // Any compaction starts a new stretch; one the agent did not ask for is told to it at its next look.
   pi.on('session_compact', event => {
-    workerContext = undefined
     if (!enabled) return
     gauge = letGoGauge(event.reason !== 'manual')
     mapFile = undefined

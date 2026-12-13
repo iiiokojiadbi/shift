@@ -1,5 +1,6 @@
 // Generated from core/src by scripts/sync-core.ts — edit the source, not this copy.
 export * from './about'
+export * from './changes'
 export * from './delivery'
 export * from './docs'
 export * from './flows'

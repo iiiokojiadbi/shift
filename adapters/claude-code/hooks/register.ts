@@ -3,6 +3,7 @@ import { atom, read, update } from 'claude-code'
 import type { LetGoDone } from '../types/index'
 import { forgetSession, loadFiles, persistMap, sessionKey } from './context'
 import {
+  acknowledgeWrite,
   afterTool,
   afterWrite,
   atPrompt,
@@ -45,6 +46,7 @@ import {
   TOOLS,
   tasksView,
   unassistedInstructions,
+  type WorkerWatch,
 } from './core/index'
 import { projectOf } from './disk'
 import { handOver, loopOf } from './handover'
@@ -186,9 +188,12 @@ export const register: Register = on => {
       if (role !== 'worker') return composed
       const project = await projectOf($)
       if (!child) await registerTools($, project, role)
-      const block = await readWorkerContext(project)
-      if (block === null) return composed
       const session = child ? ('agentId' in e && typeof e.agentId === 'string' ? e.agentId : undefined) : project.actor
+      const key = `worker-watch:${await $.session.id()}:${session ?? ''}`
+      const last = session ? ((await $.store.get(key).catch(() => undefined)) as WorkerWatch | undefined) : undefined
+      const block = await readWorkerContext(project, last)
+      if (block === null) return composed
+      if (session && block.watch && block.persistWatch) await $.store.set(key, block.watch).catch(() => undefined)
       await observeContext(project, 'claude-code', session, 'prompt', block.observation)
       return { ...composed, sections: [...composed.sections, { id: `${PLUGIN}:map`, text: block.text, scope: 'session' }] }
     }
@@ -268,6 +273,8 @@ export const register: Register = on => {
           project: () => projectOf($),
           sessionId: () => $.session.id(),
           host: 'claude-code',
+          receipt: (project, path, before, after) =>
+            courierOf($).updateLooks(looks => acknowledgeWrite(looks, project, path, before, after)),
           now: () => $.clock.now(),
           subagent: e.agentId !== undefined,
           childSession: e.agentId,

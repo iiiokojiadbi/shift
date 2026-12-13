@@ -8,7 +8,7 @@ import { Session } from '../session'
 
 afterAll(cleanup)
 
-test('a scripted edit refreshes the configured map on the next owner turn, including pins', async () => {
+test('a scripted edit refreshes pins in the map and names only the affected sections in the notice', async () => {
   const root = await scratch('codex-map')
   const docs = join(root, 'docs')
   const records = join(root, '.shift')
@@ -33,8 +33,10 @@ test('a scripted edit refreshes the configured map on the next owner turn, inclu
   await session.ownerRequest('turn/start', { input: [] })
   const context = fields(fields(calls[1]?.additionalContext).shift).value
   expect(context).not.toContain('Keep knowledge in project docs.')
-  expect(context).toContain('Inspect the produced binary.')
-  expect(context).toContain('Verify')
+  expect(context).not.toContain('Inspect the produced binary.')
+  expect(context).toContain('docs/build.md')
+  expect(context).toContain('Verify (new)')
+  expect(context).toContain('Start (deleted)')
   expect(await readFile(join(root, 'MAP.md'), 'utf8')).toBe('# Rules\nKeep knowledge in project docs.\n')
   const local = await readFile(join(records, 'SHIFT.md'), 'utf8')
   expect(local).toContain('Inspect the produced binary.')
