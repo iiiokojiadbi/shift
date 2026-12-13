@@ -841,7 +841,11 @@ test('a worker launch survives hook restart and direct calls leave the neighbour
   expect(reads).toMatchObject([
     { kind: 'read', host: 'codex', role: 'worker', session: 'child', path: '.shift/SHIFT.md', heading: 'Documents' },
   ])
-  expect(archive.query(root, { action: 'context-read', id: reads[0]?.id })).toEqual({ ...reads[0], text: reply.content[0].text })
+  expect(archive.query(root, { action: 'context-read', id: reads[0]?.id })).toEqual({
+    ...reads[0],
+    glossaryPath: '.shift/GLOSSARY.md',
+    text: reply.content[0].text,
+  })
 
   await mkdir(join(home, 'app-server-control'))
   let daemonReply: 'absent' | 'unloaded' | 'denied' = 'absent'

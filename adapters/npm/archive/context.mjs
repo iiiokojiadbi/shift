@@ -74,6 +74,7 @@ function saveContext(db, view) {
     throw new Error('invalid context identity')
 
   const { metadata, body } = observedContent(view, kind)
+  if (typeof view.glossaryPath === 'string' && view.glossaryPath) body.glossaryPath = view.glossaryPath
   const bytes = [...Object.values(metadata), ...Object.values(body)].reduce((sum, text) => sum + Buffer.byteLength(text ?? ''), 0)
   if (bytes > blockBytes) return null
   const digest = kind === 'prepared' ? contentID(JSON.stringify(body)) : undefined

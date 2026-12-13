@@ -97,7 +97,7 @@ async function currentView(project: Project, section: string, key?: string) {
   }
   const texts = await Promise.all(records.map(item => currentText(project, item.path)))
   const available = records.filter((_, index) => texts[index] !== null)
-  return section === 'navigation' ? { map: texts[0] ?? '', records: available } : available
+  return section === 'navigation' ? { map: texts[0] ?? '', records: available, glossaryPath: project.settings.files.glossary } : available
 }
 
 export async function projectView(project: Project, section: string, key?: string, heading?: string) {

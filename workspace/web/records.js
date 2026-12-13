@@ -1,7 +1,7 @@
 import { mapBounds } from '../../core/src/docs'
 import { GLOSSARY_LABELS } from '../../core/src/glossary'
-import { NAMES } from '../../core/src/layout'
-import { frontmatter } from '../../core/src/markdown'
+import { GLOSSARY, NAMES } from '../../core/src/layout'
+import { fenced, frontmatter } from '../../core/src/markdown'
 import { t } from './i18n'
 import { button, date, el } from './ui.js'
 
@@ -37,6 +37,31 @@ function displayPath(path) {
   return path?.replace(/^\.shift\//, '')
 }
 
+const glossaryField = new RegExp(`^(${GLOSSARY_LABELS.join('|')}):`)
+
+function recordPresentation(path, text, glossaryPaths = [NAMES.glossary]) {
+  if (!glossaryPaths.includes(path)) return
+  const lines = text.split(/\r?\n/)
+  const numbered = /^(?:d-[a-f\d-]+\r?\n)?\d+ \| /.test(text)
+  const numbers = lines.map(line => (numbered && /^\d+ \| /.exec(line)?.[0]) || '')
+  const body = lines.map((line, i) => line.slice(numbers[i].length))
+  const protectedLines = fenced(body)
+  return body
+    .map((line, i) => {
+      if (protectedLines.has(i)) {
+        if (!numbers[i]) return lines[i]
+        // A numbered fence is literal source. Keep the whole example together, including its line numbers.
+        const start = protectedLines.has(i - 1) ? '' : '\n~~~\n'
+        const end = protectedLines.has(i + 1) ? '' : '\n~~~\n'
+        return `${start}${lines[i]}${end}`
+      }
+      const field = glossaryField.exec(line.trimStart())
+      if (field) return `\n${numbers[i]}**${field[0]}** ${line.trimStart().slice(field[0].length).trimStart()}`
+      return numbers[i] ? `\n${lines[i]}` : line
+    })
+    .join('\n')
+}
+
 function shiftSummary(row, detail = false) {
   const meta = frontmatter(row.about)
   const description = meta.get('description') || (meta.size ? '' : row.about)
@@ -66,11 +91,7 @@ export function renderRecords(content, key, data, open, reader) {
   } else if ([NAMES.board, NAMES.glossary].includes(key)) {
     if (data == null) content.append(el('p', () => t('recordUnavailable'), 'empty'))
     else if (!data.trim()) content.append(el('p', () => t('emptyRecord'), 'empty'))
-    else {
-      const presentation =
-        key === NAMES.glossary ? data.replace(new RegExp(`^(${GLOSSARY_LABELS.join('|')}):`, 'gm'), '\n**$1:**') : undefined
-      return reader(content, { text: data, presentation, follow: open.reference })
-    }
+    else return reader(content, { text: data, presentation: recordPresentation(key, data), follow: open.reference })
   } else if (key === 'contexts' || key === 'journal') {
     if (!data.length) content.append(el('p', () => t(key === 'journal' ? 'noEvents' : 'noContext'), 'empty'))
     for (const item of data) {
@@ -95,11 +116,11 @@ export function renderRecords(content, key, data, open, reader) {
     }
   }
 }
-function snapshotReaders(content, reader) {
+function snapshotReaders(content, reader, glossaryPaths) {
   const cleanups = []
   return {
-    append(text, props = {}) {
-      if (text) cleanups.push(reader(content, { text, ...props }))
+    append(path, text, props = {}) {
+      if (text) cleanups.push(reader(content, { text, presentation: recordPresentation(path, text, glossaryPaths), ...props }))
       else content.append(el('pre', ''))
     },
     dispose() {
@@ -136,16 +157,17 @@ export function contextFiles(text) {
   return depth ? [] : files
 }
 
-export function renderContext(content, snapshot, reader) {
+export function renderContext(content, snapshot, reader, glossaryPath) {
   if (!snapshot) throw Error(t('expired'))
-  const views = snapshotReaders(content, reader)
+  const paths = snapshot.glossaryPath ? [snapshot.glossaryPath] : [GLOSSARY, glossaryPath]
+  const views = snapshotReaders(content, reader, paths)
   content.append(
     el('p', [snapshot.host, snapshot.role, snapshot.session].join(' · ')),
     el('small', () => `${snapshot.source} · ${date(snapshot.at)}`),
   )
   if (snapshot.kind === 'read') {
     content.append(el('h3', [displayPath(snapshot.path), snapshot.heading].filter(Boolean).join(' · ')))
-    views.append(snapshot.text)
+    views.append(snapshot.path, snapshot.text)
   } else {
     for (const name of ['doctrine', 'files', 'map']) {
       const text = snapshot[name]
@@ -154,11 +176,11 @@ export function renderContext(content, snapshot, reader) {
       if (files.length) {
         for (const file of files) {
           content.append(el('h3', displayPath(file.path)))
-          views.append(file.text)
+          views.append(file.path, file.text)
         }
       } else {
         content.append(el('h3', () => t(name)))
-        views.append(text, { presentation: unwrap(text) })
+        views.append(name, text, { presentation: unwrap(text) })
       }
     }
   }
@@ -170,7 +192,7 @@ export function renderShift(content, snap, open, reader) {
   content.append(el('p', () => (snap.receipt ? `${t('delivered')} · ${snap.receipt.session} · ${date(snap.receipt.at)}` : t('unknown'))))
   for (const [name, text] of Object.entries(snap.files)) {
     content.append(el('h3', displayPath(name)))
-    if (name.endsWith('.md')) views.append(text, name === 'letter.md' ? { openCase: open, caseIds: snap.caseIds } : {})
+    if (name.endsWith('.md')) views.append(name, text, name === NAMES.letter ? { openCase: open, caseIds: snap.caseIds } : {})
     else content.append(el('pre', text))
   }
   return views.dispose

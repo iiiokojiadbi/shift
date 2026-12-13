@@ -2145,13 +2145,13 @@ function parsePath(raw, key) {
   return optional(raw, key);
 }
 // adapters/npm/core/observed-context.ts
-async function observeContext({ root, store }, host, session, source, observation) {
+async function observeContext({ root, store, settings }, host, session, source, observation) {
   if (!session || !store.archive)
     return;
   try {
     if (!await store.exists(`${root}/${DIR}/workspace-id`))
       return;
-    await store.archive(root, JSON.stringify({ action: "context-put", host, session, source, ...observation }));
+    await store.archive(root, JSON.stringify({ action: "context-put", host, session, source, glossaryPath: settings.files.glossary, ...observation }));
   } catch {}
 }
 // adapters/npm/core/map-import.ts
@@ -2643,7 +2643,9 @@ Those documents the mod keeps as you write them. After an Edit or a Write the ma
 function doctrineBody(tools) {
   return `# Shift
 
-Only the main session shifts. Workers return results to you. You continue from your records and letter. Read \`${BOARD}\` at startup. Create it if missing. Keep goals and focus there, next steps in the letter. On return check Next against the current board. Record the outcome before moving on.
+Your records are your project memory. After a shift, use your letter to pick up where you left off.
+
+Read \`${BOARD}\` at startup. Create it if missing. Keep goals and focus there, next steps in the letter. On return check Next against the current board. Record the outcome before moving on.
 
 Follow \`${SHIFT_FILE}\`. Keep knowledge local by default. Open relevant sections with ${READ_TOOL} before acting. Update docs alongside interface, workflow and design changes. Verify and fix stale guidance. ${tools.includes(MENTIONS_TOOL) ? `Check ${MENTIONS_TOOL} for other references. ` : ""}For new or revised ## sections in active docs and knowledge, maintain \`<!-- shift:summary When to open this section. -->\` below the heading.
 
@@ -10607,7 +10609,7 @@ async function currentView(project, section, key) {
   }
   const texts = await Promise.all(records.map((item) => currentText(project, item.path)));
   const available = records.filter((_, index) => texts[index] !== null);
-  return section === "navigation" ? { map: texts[0] ?? "", records: available } : available;
+  return section === "navigation" ? { map: texts[0] ?? "", records: available, glossaryPath: project.settings.files.glossary } : available;
 }
 async function projectView(project, section, key, heading) {
   const { root } = project;

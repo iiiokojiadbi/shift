@@ -50,7 +50,7 @@ test('working records omit directories, private aliases and links outside the pr
       `schema_version = 3\ncommit = true\n[files]\nowner = "rules.md"\nglossary = "${name}"\n`,
     )
     const project = await workspaceProject(root)
-    assert.deepEqual(await projectView(project, 'navigation'), { map: '', records: [] })
+    assert.deepEqual(await projectView(project, 'navigation'), { map: '', records: [], glossaryPath: name })
     assert.equal(await projectView(project, 'glossary'), '')
     assert.equal(await projectView(project, 'map'), '')
     await assert.rejects(projectView(project, 'records', 'GLOSSARY.md'), /Unknown Shift record/)
@@ -74,7 +74,7 @@ test('the current map keeps an unfinished import private until the settings sele
   await writeFile(join(root, '.shift/SHIFT.md'), '<!-- shift:map-import 1985668915 "old.md" -->\nStaged only\n')
   await writeFile(settings, 'commit = true\n[files]\nshift = "old.md"\n')
   const pending = await workspaceProject(root)
-  assert.deepEqual(await projectView(pending, 'navigation'), { map: '', records: [] })
+  assert.deepEqual(await projectView(pending, 'navigation'), { map: '', records: [], glossaryPath: '.shift/GLOSSARY.md' })
   await assert.rejects(projectView(pending, 'records', 'SHIFT.md'), /Unknown Shift record/)
   await writeFile(settings, 'schema_version = 3\ncommit = true\n[docs]\nexclude = ["old.md"]\n')
   const ready = await workspaceProject(root)

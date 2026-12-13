@@ -184,7 +184,11 @@ test('a native child loses owner tools at the first prompt and cannot claim the 
     await expect(read.execute({ path: '.shift/board.md' }, { sessionID: 'child' })).rejects.toThrow('document path')
     const reads = native.query<{ id: string }[]>(root, { action: 'context-list', kind: 'read' })
     expect(reads).toMatchObject([{ kind: 'read', session: 'child', host: 'opencode', role: 'worker', path: '.shift/SHIFT.md' }])
-    expect(native.query(root, { action: 'context-read', id: reads[0]?.id })).toEqual({ ...reads[0], text: result.content })
+    expect(native.query(root, { action: 'context-read', id: reads[0]?.id })).toEqual({
+      ...reads[0],
+      glossaryPath: '.shift/GLOSSARY.md',
+      text: result.content,
+    })
     expect(Object.keys(tools).sort()).toEqual(['doc_outline', 'docs_mentioning', 'external', 'shift_read'])
     expect(await host.prompt('child')).toBe('go')
     for (const name of ['shift_record', 'shift', 'shift_setup']) {

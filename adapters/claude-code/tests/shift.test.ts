@@ -946,6 +946,7 @@ test('a context observation failure leaves the prepared Claude sections in place
   expect(archive.contexts).toEqual([
     {
       action: 'context-put',
+      glossaryPath: '.shift/GLOSSARY.md',
       host: 'claude-code',
       session: 'sess',
       role: 'main',
@@ -989,6 +990,7 @@ test('a native child in a main session gets its own current map', async ($, on) 
   expect(archive.contexts.filter(row => row.kind === 'read')).toEqual([
     {
       action: 'context-put',
+      glossaryPath: '.shift/GLOSSARY.md',
       kind: 'read',
       host: 'claude-code',
       session: 'child',

@@ -8,7 +8,7 @@ type ObservedRead = { kind: 'read'; role: 'main' | 'worker'; path: string; headi
 
 // Record only the prepared Shift sections or the successful result of its read tool.
 export async function observeContext(
-  { root, store }: Project,
+  { root, store, settings }: Project,
   host: ContextHost,
   session: string | undefined,
   source: string,
@@ -17,7 +17,10 @@ export async function observeContext(
   if (!session || !store.archive) return
   try {
     if (!(await store.exists(`${root}/${DIR}/workspace-id`))) return
-    await store.archive(root, JSON.stringify({ action: 'context-put', host, session, source, ...observation }))
+    await store.archive(
+      root,
+      JSON.stringify({ action: 'context-put', host, session, source, glossaryPath: settings.files.glossary, ...observation }),
+    )
   } catch {
     // Observation failures must leave the host's output intact.
   }

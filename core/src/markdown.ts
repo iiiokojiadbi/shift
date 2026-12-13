@@ -18,7 +18,7 @@ export function unfenced(text: string): string {
 // of the same character at least as long with nothing else on it. A backtick opener with a backtick after it is
 // inline code, and an opener never closed is no fence, so a stray one never hides the rest of a record. A leading
 // frontmatter is fenced too: a `# ` comment in it is no title.
-function fenced(lines: readonly string[]): Set<number> {
+export function fenced(lines: readonly string[]): Set<number> {
   const inside = new Set<number>()
   const front = lines[0]?.trimEnd() === '---' ? lines.findIndex((line, index) => index > 0 && line.trimEnd() === '---') : -1
   for (let index = 0; index <= front; index++) inside.add(index)

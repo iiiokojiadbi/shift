@@ -1699,6 +1699,68 @@ test('the journal separates reads from prepared context on open, back and refres
   await page.locator('article', { hasText: 'Legacy snapshot' }).waitFor()
 })
 
+test('glossary fields look the same in SHIFT, session files, reads and retained shifts', { skip: !executablePath }, async t => {
+  const { page, url, cwd, run } = await workspace(t)
+  const labels = ['Variants:', 'Means:', 'Avoid:', 'Where:', 'Unconfirmed:']
+  const glossary = [
+    '~~~',
+    'Means: literal',
+    '~~~',
+    '## Stretch',
+    'Variants: example',
+    'Means:example',
+    '  Avoid: old',
+    'Where: example',
+    'Unconfirmed: example',
+  ].join('\r\n')
+  const numbered = glossary
+    .split('\r\n')
+    .map((line, i) => `${i + 1} | ${line}`)
+    .join('\r\n')
+  await writeFile(join(cwd, '.shift/settings.toml'), 'schema_version = 3\n[files]\nglossary = "terms.md"\n')
+  await writeFile(join(cwd, 'terms.md'), glossary)
+  const at = new Date().toISOString()
+  const rows = [
+    { id: 'c-1', role: 'main', files: `<file path=".shift/GLOSSARY.md">\n${glossary}\n</file>` },
+    { id: 'c-2', role: 'worker', files: `<file path="terms.md">\n${glossary}\n</file>` },
+    { id: 'c-3', role: 'main', kind: 'read', path: 'terms.md', text: glossary },
+    { id: 'c-4', role: 'worker', kind: 'read', path: 'old.md', glossaryPath: 'old.md', text: numbered },
+    { id: 'c-5', role: 'main', kind: 'read', path: 'GLOSSARY.md', text: glossary },
+    { id: 'c-7', role: 'main', kind: 'read', path: 'terms.md', text: `d-828e5463-5316-4223-b7e0-07d680d35884\n${numbered}` },
+    { id: 'c-6', role: 'main', glossaryPath: 'other.md', files: `<file path="terms.md">\n${glossary}\n</file>` },
+  ].map(row => ({ at, host: 'pi', session: row.id, ...row }))
+  await page.route('**/contexts*', route => {
+    const id = new URL(route.request().url()).searchParams.get('id')
+    return route.fulfill({ json: id ? rows.find(row => row.id === id) : rows })
+  })
+  const shift = { id: 's-1', about: 'Saved shift', files: { 'GLOSSARY.md': glossary, 'board.md': 'Means: plain text' } }
+  await page.route('**/history*', route => route.fulfill({ json: route.request().url().includes('?') ? shift : [shift] }))
+  await page.goto(url)
+  await page.locator('[data-record="GLOSSARY.md"]').click()
+  const fields = page.locator('#content article p > strong:first-child')
+  await fields.first().waitFor()
+  assert.deepEqual(await fields.allTextContents(), labels)
+  assert.equal(run('glossary'), glossary)
+  assert.equal((await page.locator('#content article pre').textContent()).trim(), 'Means: literal')
+  await page.locator('[data-page=contexts]').click()
+  await rm(join(cwd, 'terms.md'))
+  await page.goto(url)
+  for (const row of rows) {
+    await page.locator(`[data-page=${row.kind === 'read' ? 'journal' : 'contexts'}]`).click()
+    await page.locator('.entry.context', { hasText: row.id }).click()
+    await page.locator('#content article', { hasText: 'Stretch' }).waitFor()
+    assert.deepEqual(await fields.allTextContents(), ['c-5', 'c-6'].includes(row.id) ? [] : labels)
+    if (row.text?.endsWith(numbered)) {
+      assert.equal(await fields.nth(1).locator('..').textContent(), '6 | Means: example')
+      assert.equal((await page.locator('#content article pre').textContent()).trim(), '1 | ~~~\n2 | Means: literal\n3 | ~~~')
+    }
+  }
+  await page.locator('[data-page=history]').click()
+  await page.locator('.entry.shift').click()
+  await page.locator('#content article', { hasText: 'Means: plain text' }).waitFor()
+  assert.deepEqual(await fields.allTextContents(), labels)
+})
+
 test('workspace Markdown shows immutable context and saved files without source controls', { skip: !executablePath }, async t => {
   const { page, url } = await workspace(t)
   const context = '<file path=".shift/OWNER.md">\n## Inside\n\n**Text**\n</file>'

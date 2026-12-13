@@ -2,6 +2,16 @@
 
 The adapters share the project's version number. Newest first.
 
+## 0.52.1
+
+### Changed
+
+- The main instruction now opens with how project records and a letter help the agent [resume work after a shift](docs/concept.md#how-the-model-sees-it). Worker instructions and permissions stay the same.
+
+### Fixed
+
+- [Session context, activity and saved shifts](docs/workspace.md#read-the-context) now show glossary fields on separate lines with bold labels, just like the current glossary. The original Markdown and saved snapshots stay unchanged.
+
 ## 0.52.0
 
 ### Added

@@ -48,7 +48,7 @@ test('a scripted edit refreshes pins in the map and names only the affected sect
   const query = async (request: object) => JSON.parse((await nodeStore.archive?.(root, JSON.stringify(request))) ?? 'null')
   const reads = await query({ action: 'context-list', kind: 'read' })
   expect(reads).toMatchObject([{ kind: 'read', host: 'codex', role: 'main', session: 'thread', path: 'docs/build.md', heading: 'Verify' }])
-  expect(await query({ action: 'context-read', id: reads[0].id })).toEqual({ ...reads[0], text: reply })
+  expect(await query({ action: 'context-read', id: reads[0].id })).toEqual({ ...reads[0], glossaryPath: '.shift/GLOSSARY.md', text: reply })
   await expect(session.tool('shift', { letter: '../outside', review: 'no_changes_needed' }, 'turn')).rejects.toThrow('inside this project')
   await expect(session.tool('shift', { letter: '.shift/letter.md', after: 'wait' }, 'turn')).rejects.toThrow('Pass review')
   await writeFile(join(records, 'settings.toml'), 'enabled = false')

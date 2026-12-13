@@ -341,7 +341,7 @@ test('context records require a workspace identity and store only the prepared s
   const row = await call(main)
   assert.equal(await call({ ...main, source: 'shift-start' }), null)
   const child = await call(contextFor('session', { host: 'codex', role: 'worker', map: 'Prepared map' }))
-  const prepared = { doctrine: 'Worker instructions', files: 'Shared records' }
+  const prepared = { doctrine: 'Worker instructions', files: 'Shared records', glossaryPath: 'terms.md' }
   const worker = await call(contextFor('session', { host: 'codex', role: 'worker', ...prepared }))
   assert.deepEqual(await call({ action: 'context-read', id: worker.id }), { ...worker, ...prepared })
   const updated = await call({ ...main, doctrine: 'New doctrine' })

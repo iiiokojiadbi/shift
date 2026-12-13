@@ -263,6 +263,8 @@ test('the standing instructions route to small topics without repeating the cata
   const project = await memoryProject(started())
   const { doctrine } = sessionDoctrine(project.settings)
   expect(countTokens(doctrine)).toBeLessThanOrEqual(500)
+  expect(doctrine).toContain('project memory')
+  expect(doctrine).not.toMatch(/\bworkers?\b/i)
   expect(doctrine).not.toContain('## Tools')
   expect(doctrine).toContain('docs_mentioning')
   expect(doctrine).toContain('shift:summary')

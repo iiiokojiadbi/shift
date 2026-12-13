@@ -167,7 +167,11 @@ test('pi saves its prepared sections when the owner registers the project', asyn
   expect(reads).toMatchObject([
     { kind: 'read', host: 'pi', role: 'main', session: 's1', source: 'shift-read', path: '.shift/knowledge/fixture.md', heading: 'Wanted' },
   ])
-  expect(native.query(root, { action: 'context-read', id: reads[0]?.id })).toEqual({ ...reads[0], text: result })
+  expect(native.query(root, { action: 'context-read', id: reads[0]?.id })).toEqual({
+    ...reads[0],
+    glossaryPath: '.shift/GLOSSARY.md',
+    text: result,
+  })
 })
 
 test('the status counts what the history grew from; settings that turn the mod off take every tool out', async () => {

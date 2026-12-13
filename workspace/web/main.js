@@ -166,7 +166,8 @@ function markPage() {
   const active = nav.querySelectorAll('[data-page]')
   for (const tab of active) tab.setAttribute('aria-current', String(tab.dataset.page === page))
 }
-let records = [],
+let glossaryPath,
+  records = [],
   docs = [],
   caseCount = 0
 function clearPreview() {
@@ -440,6 +441,7 @@ function readIndex(data) {
   // A server still running the previous package returns just the map.
   const map = typeof data === 'string' ? data : data?.map
   records = data?.records?.filter(item => recordTabs.has(item.name)) ?? (map ? [{ name: NAMES.shift }] : [])
+  glossaryPath = data?.glossaryPath ?? records.find(item => item.name === NAMES.glossary)?.path
   const paths = new Set(records.map(item => item.path))
   docs = mapLinks(map || '').filter(item => item.path && !item.section && !paths.has(item.path))
 }
@@ -612,7 +614,7 @@ const open = {
     return detail('map', `document?${query}`, data => readDocument(data, path, section, anchor), section || path)
   },
   shift: id => detail('history', `history?id=${encodeURIComponent(id)}`, data => renderShift(content, data, edit, reader), id),
-  context: (id, key) => detail(key, `contexts?id=${encodeURIComponent(id)}`, data => renderContext(content, data, reader)),
+  context: (id, key) => detail(key, `contexts?id=${encodeURIComponent(id)}`, data => renderContext(content, data, reader, glossaryPath)),
 }
 async function edit(id) {
   dismissMenu()
