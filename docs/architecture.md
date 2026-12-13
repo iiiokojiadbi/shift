@@ -9,6 +9,7 @@ description: How the code is built: the core's modules and their interfaces, the
 - The core's modules
 - How a shift runs
 - Where a change goes
+- Marketplace catalogs
 - Tests
 <!-- /toc -->
 
@@ -65,7 +66,7 @@ Each is one place for its concern; the interface is what a caller must know.
 | `setup.ts` | read-only setup report | Shows effective settings, record checks, the session block and document diagnostics. Tasks and runtime checks are separate sections dispatched by the tool table. |
 | `documents.ts`, `runtime/archive/documents.mjs` | mapped document edits | The tool and workspace share a project-local revision cache. The runtime reconciles disk text under the LMDB writer lock and replaces the file only after checking the revision and disk again. |
 | `map.ts`, `changes.ts` | per-session documentation observations | Each observer compares document and section fingerprints with its own checkpoint. A weak map tracks the last full comparison for each live snapshot. The adapters persist checkpoints independently of this clock. |
-| `links.ts` | connections between knowledge and mapped documents | Read private link metadata with the working records in one archive transaction. Add short topic references to the visible map after role filtering. The source Markdown stays unchanged. The workspace validates links against current headings before creation. |
+| `links.ts` | connections between documentation, runbooks and experience | Read private link metadata with the working records in one archive transaction. Suggest either knowledge group from a mapped document and experience from a runbook. Add short topic references to the visible map after role filtering. The source Markdown stays unchanged. The workspace validates links against current headings before creation. |
 | `docs.ts` | the project's documents | `refreshDocs` (tocs and the map in one pass, pinned blocks under their documents; `tocs: false` for the map alone), `followWrite` (mid-run: the map only), `settleDocs` (after the run: the tocs and remarks of the files written), `docsReport`, `docOutline`, `docsMentioning` and `readMapped` (whole document or knowledge file, or one heading and its descendants); `[docs] dirs` takes folders or single `.md` files. The map's and a toc's markers count only on lines of their own outside code fences, so a sentence or an example naming them is never replaced; a document written again before its note went is settled again. `docStamps` observes mapped documents and local knowledge revisions, excluding the generated map itself; the next prompt settles one a script changed like one written |
 | `input.ts` | tool arguments | `parseShiftInput`, `parseHistoryCount`, `parsePath` over one set of helpers |
 | `texts/` | every word the model or the owner reads | `doctrine.ts` (the system-prompt section, the guide, the setup's tree), `tools.ts`, `prompts.ts` (worker context, the message after a shift, the summarizer's instructions), `rows.ts` (the owner's rows). The [upgrade chapter](records.md#upgrading-an-existing-project) supplies the guide's migration section through `sync-core`. |
@@ -111,6 +112,25 @@ A harness that parks a wait letter in durable history acknowledges `parkWait` be
 - **A new record file:** its name in `NAMES`; `readRecords` loads it and `savedFiles` selects its snapshot contents. Document the record in the guide and setup report.
 - **A rule the model reads and a check enforces:** the text interpolates the constant the check uses, so they cannot drift; a section list is rendered from its constant, and a section without its description does not compile.
 - **A new harness:** an adapter that fills `Store`, `GaugeKeeper`, `Loop` and `LetGoHarness`, registers `TOOLS`, and delivers the doctrine, hints and the message after a shift — see `docs/adapters.md` for the slots.
+
+## Marketplace catalogs
+<!-- shift:summary Check which repository owns the public catalogs and how installed hosts select a package version. -->
+
+One npm package serves all four hosts. The checkout catalogs support development and older installs. The two public indexes live separately in `iiiokojiadbi/agent-plugins` so installing a catalog does not clone this repository's source history. An orphan branch in the same repository would still expose that history.
+
+- `.agents/plugins/marketplace.json` uses the catalog name `shift`.
+- `.claude-plugin/marketplace.json` retains the existing catalog name and owner `iiiokojiadbi`.
+
+Both entries for Shift share this source.
+
+```json
+{
+  "source": "npm",
+  "package": "@iiiokojiadbi/shift"
+}
+```
+
+Omitting the version makes the catalogs follow `latest`. Regular releases require no catalog edits. See [installation](install.md#codex) for the one-time catalog migration and host updates.
 
 ## Tests
 <!-- shift:summary Choose the fixture and test suite for the boundary being changed. -->

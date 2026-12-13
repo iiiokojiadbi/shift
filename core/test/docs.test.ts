@@ -330,3 +330,40 @@ test('private knowledge hints are projected only after both map entries pass the
   expect(await setupReport(p, null)).toContain('k-1: Missing or ambiguous document section')
   expect(JSON.stringify(await sessionFiles(p))).not.toContain(hint)
 })
+
+test('experience can guide a runbook without mapped docs and both endpoints respect visibility', async () => {
+  const file = '.shift/knowledge/experience-build.md'
+  const document = '.shift/knowledge/runbook-build.md'
+  const store = memoryStore(
+    started({
+      [SETTINGS]: 'schema_version = 3\ncommit = true\n[docs]\ndirs = []',
+      [`${ROOT}/${document}`]: '# Build\n## Testing\nRun tests.',
+      [`${ROOT}/${file}`]: '# Experience\n## Verify\nCheck the cache.',
+      [`${R}/history.db`]: '{}',
+    }),
+  )
+  const archive = store.archive
+  store.archive = async (root, stdin) =>
+    JSON.parse(stdin).action === 'links-list'
+      ? JSON.stringify([{ id: 'k-1', file, topic: 'Verify', document, section: 'Testing' }])
+      : (archive?.(root, stdin) ?? '')
+  const project = await at(store)
+  await sessionFiles(project)
+  const map = () => readMapped(project, '.shift/SHIFT.md', undefined, 'worker')
+  const hint = '↳ experience-build.md → Verify'
+  expect(await map()).toContain(`  - Testing\n    ${hint}`)
+  expect(await readMapped(project, document)).not.toContain(hint)
+  for (const hidden of [file, document]) {
+    project.settings.files.always = [hidden]
+    const visible = await map()
+    expect(visible).not.toContain(hint)
+    expect(visible).not.toContain(hidden === file ? '### Experience' : '### Runbooks')
+    expect(visible).toContain(hidden === file ? '### Runbooks' : '### Experience')
+  }
+  project.settings.files.always = [file, document]
+  expect(await map()).not.toContain('## Knowledge')
+  project.settings.files.always = []
+  store.files.set(`${ROOT}/${document}`, '# Build\n## Testing\n### Testing')
+  expect(await map()).not.toContain(hint)
+  expect(await setupReport(project, null)).toContain('k-1: Missing or ambiguous document section')
+})

@@ -37,7 +37,7 @@ export async function changeLink(project: Project, action: string, input: Partia
     if (typeof id !== 'string' || !/^k-[0-9a-f]+$/.test(id)) throw Error('Choose a link ID from sft links.')
   } else {
     if (typeof file !== 'string' || typeof topic !== 'string' || typeof document !== 'string' || typeof section !== 'string')
-      throw Error('Choose a knowledge topic and a mapped document.')
+      throw Error('Choose a knowledge topic and a mapped document or runbook.')
     const problem = linkProblem({ file, topic, document, section }, await targets(project, new Set([document])))
     if (problem) throw Error(`${problem}. Choose exact, unique ## headings from the current files.`)
   }

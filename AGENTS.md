@@ -26,7 +26,7 @@ Update the document that owns a changed interface, workflow, design decision or 
 | Shared modules, interfaces and ownership | [Architecture](docs/architecture.md) |
 | Host-specific wiring, delivery and restart behavior | [Adapters](docs/adapters.md) |
 | Build, tests and development installs | [Development](docs/development.md) |
-| Release preparation, changelog, publishing and catalogs | [Releases](docs/releases.md) |
+| Release preparation, changelog, publishing and catalogs | The **Releases** runbook in Shift and [Marketplace catalogs](docs/architecture.md#marketplace-catalogs) |
 | Design evidence and superseded proposals | [Research](docs/research.md) and [archive](docs/archive/) |
 
 This project keeps internal Markdown and saved shifts in `.shift/history.db` and reusable agent lessons in local knowledge. The private map in `.shift/SHIFT.md` identifies the project's task tracker. Keep `.shift/` out of Git.
@@ -56,4 +56,4 @@ This project keeps internal Markdown and saved shifts in `.shift/history.db` and
 - Run `bun run check`, `bun run typecheck` and `bun run test` before committing. Run `bun run validate` when `adapters/claude-code/` changes. Fix lint findings at their source.
 - Put temporary files and reviewer probes under `/tmp/shift/`. Tests clean up their own files.
 - Include the `Co-authored-by: Codex <noreply@openai.com>` trailer in commits.
-- Read [Releases](docs/releases.md) before every release.
+- Before every release, find the **Releases** runbook in the Shift map, read it with `shift_read` and open its linked experience. If the private record is missing, obtain the procedure from the owner before publishing.

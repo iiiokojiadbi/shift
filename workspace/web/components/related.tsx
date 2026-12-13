@@ -1,7 +1,7 @@
 import { Button } from '@ui-sdk/solid/button'
 import { createMemo, createSignal, For, onSettled, Show } from 'solid-js'
 import { KNOWLEDGE } from '../../../core/src/layout'
-import type { KnowledgeLink, LinkTarget } from '../../../core/src/links'
+import { type KnowledgeLink, type LinkTarget, linkSource } from '../../../core/src/links'
 import { t } from '../i18n'
 import { api, run } from '../ui'
 import { Action, Choice } from './controls'
@@ -30,20 +30,35 @@ export function Related(props: { view: RelatedView; ready: () => boolean }) {
   const [other, setOther] = createSignal('')
   const filtered = createMemo(() =>
     (rows() ?? []).filter(row =>
-      knowledge
-        ? row.file === path && (!section || row.topic === section)
+      row.file === path
+        ? !section || row.topic === section
         : row.document === path && (!section || !row.section || row.section === section),
     ),
   )
-  const available = () => !!choices().length && targets()?.some(item => item.path === path && (!knowledge || item.sections.length))
-  const choices = createMemo(() => (targets() ?? []).filter(item => local(item.path) !== knowledge && (knowledge || item.sections.length)))
-  const file = () => (knowledge ? path : other())
-  const document = () => (knowledge ? other() : path)
+  // When a runbook is open it can be on either end of the link.
+  function candidates(items: LinkTarget[]) {
+    const here = items.find(item => item.path === path)
+    if (!here) return []
+    return items.filter(item => {
+      const source = linkSource(path, item.path)
+      return source && (source === path ? here : item).sections.length
+    })
+  }
+  const choices = createMemo(() => candidates(targets() ?? []))
+  const available = () => choices().length > 0
+  const sourceHere = () => linkSource(path, other()) === path
+  const file = () => (sourceHere() ? path : other())
+  const document = () => (sourceHere() ? other() : path)
   const headings = (target: string) => targets()?.find(item => item.path === target)?.sections ?? []
-  function choose(value: string) {
+  function choose(value: string, initial?: LinkTarget[]) {
+    const items = initial ?? targets() ?? []
+    const source = linkSource(path, value)
+    const here = items.find(item => item.path === path)
+    const selected = section && here?.sections.includes(section) ? section : ''
+    // Keep the selection at an unchanged endpoint, including a whole-file target.
+    if (initial || file() !== source) setTopic((source === path && selected) || items.find(item => item.path === source)?.sections[0] || '')
+    if (initial || document() !== (source === path ? value : path)) setHeading(source === path ? '' : selected)
     setOther(value)
-    if (knowledge) setHeading('')
-    else setTopic(headings(value)[0] || '')
   }
   const duplicate = () =>
     rows()?.some(row => row.file === file() && row.topic === topic() && row.document === document() && row.section === heading())
@@ -55,13 +70,7 @@ export function Related(props: { view: RelatedView; ready: () => boolean }) {
       setRows(data.links)
       if (pick) {
         setTargets(data.targets)
-        const first = data.targets.find((item: LinkTarget) => local(item.path) !== knowledge && (knowledge || item.sections.length))
-        // The signals commit together. Use the returned catalog to seed the form.
-        const here = data.targets.find((item: LinkTarget) => item.path === path)
-        const selected = here?.sections.includes(section) ? section : ''
-        setOther(first?.path ?? '')
-        setTopic(knowledge ? selected || here?.sections[0] || '' : first?.sections[0] || '')
-        setHeading(knowledge ? '' : selected || '')
+        choose(candidates(data.targets)[0]?.path ?? '', data.targets)
       }
     } catch (error) {
       if ((error as { status?: number }).status !== 404 && active) throw error
@@ -88,21 +97,22 @@ export function Related(props: { view: RelatedView; ready: () => boolean }) {
   }
   return (
     <Show when={rows()}>
-      <section class={styles.panel} aria-label={t(knowledge ? 'relatedDocs' : 'relatedKnowledge')}>
+      <section class={styles.panel} aria-label={t(knowledge ? 'relatedFiles' : 'relatedKnowledge')}>
         <div class={styles.header}>
-          <strong>{t(knowledge ? 'relatedDocs' : 'relatedKnowledge')}</strong>
+          <strong>{t(knowledge ? 'relatedFiles' : 'relatedKnowledge')}</strong>
           <Show when={!targets()}>
             <Action label={t('addRelation')} symbol="plus" disabled={busy()} action={() => change('choose')} />
           </Show>
         </div>
         <For each={filtered()}>
           {row => {
-            const target = knowledge ? row.document : row.file
-            const title = knowledge ? row.section : row.topic
+            const fromHere = row.file === path
+            const target = fromHere ? row.document : row.file
+            const title = fromHere ? row.section : row.topic
             return (
               <div class={styles.row}>
                 <Button disabled={!!row.problem} onClick={() => run(() => open(target, title || undefined))}>
-                  <small>{(knowledge ? row.topic : row.section) || t('wholeDocument')}</small>
+                  <small>{(fromHere ? row.topic : row.section) || t('wholeDocument')}</small>
                   <span>
                     {label(target)}
                     {title && ` → ${title}`}
@@ -120,20 +130,20 @@ export function Related(props: { view: RelatedView; ready: () => boolean }) {
           <div class={styles.form}>
             <Show when={available()} fallback={<small>{t('noRelations')}</small>}>
               <div class={styles.field}>
-                {t(knowledge ? 'documentLink' : 'knowledge')}
+                {t(knowledge ? 'relatedFile' : 'knowledge')}
                 <Choice
-                  label={t(knowledge ? 'documentLink' : 'knowledge')}
+                  label={t(knowledge ? 'relatedFile' : 'knowledge')}
                   options={options(choices().map(item => item.path))}
                   value={other()}
-                  change={choose}
+                  change={value => choose(value)}
                 />
               </div>
               <div class={styles.field}>
-                {t('knowledgeTopic')}
+                {t('knowledgeTopic')} · {label(file())}
                 <Choice label={t('knowledgeTopic')} options={options(headings(file()))} value={topic()} change={setTopic} />
               </div>
               <div class={styles.field}>
-                {t('sectionLink')}
+                {t('sectionLink')} · {label(document())}
                 <Choice
                   label={t('sectionLink')}
                   options={{ '': t('wholeDocument'), ...options(headings(document())) }}

@@ -142,13 +142,24 @@ export async function workerMap(text: string, allowed: ReturnType<typeof workerA
   if (end < 0) return text
   let hidden = false
   const kept = lines.slice(0, start + 1)
+  // A hidden record must not leave an empty knowledge group in the map.
+  let knowledgeStart = -1
+  let groupStart = -1
   for (const line of lines.slice(start + 1, end)) {
     if (line.trim() && !line.startsWith(' ')) {
       const key = /^- `([^`]+)`/.exec(line)?.[1]
       hidden = !!key && !(await allowed(key))
+      if (line.trimEnd() === '## Knowledge') knowledgeStart = kept.length
+      if (knowledgeStart >= 0 && line.startsWith('### ')) {
+        if (groupStart >= 0) kept.length = groupStart
+        groupStart = kept.length
+      }
+      if (key && !hidden) groupStart = -1
     }
     if (!hidden) kept.push(line)
   }
+  if (groupStart >= 0) kept.length = groupStart
+  if (knowledgeStart >= 0 && !kept.slice(knowledgeStart).some(line => line.startsWith('- `'))) kept.length = knowledgeStart
   return [...kept, ...lines.slice(end)].join('\n')
 }
 

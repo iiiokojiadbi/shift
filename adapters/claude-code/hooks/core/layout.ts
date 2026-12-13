@@ -115,12 +115,17 @@ export const NEXT = LETTER_SECTIONS[1]
 export const HOLD = LETTER_SECTIONS[3]
 export const AFTER = ['continue', 'wait'] as const
 export const SHIFT_REVIEWS = ['updated', 'no_changes_needed'] as const
-// Kinds of knowledge files and the fields every `###` entry of a kind carries; a glossary is `- **term** — meaning` lines.
+// Existing records keep their names, revisions and entry formats.
+export const KNOWLEDGE_GROUPS = ['runbook', 'experience'] as const
+export function knowledgeGroup(name: string) {
+  return /^runbook(?:-|\.)/.test(name) ? 'runbook' : 'experience'
+}
 export const KINDS = {
   traps: ['**Cause.**', '**Do.**'],
   lessons: ['**Why.**', '**Not when.**'],
   runbook: ['**Shows.**'],
   facts: ['**Source.**'],
+  experience: ['**Why.**', '**Do.**'],
 } as const satisfies Record<string, readonly string[]>
 
 // The length limit for the description shown in shift history.

@@ -99,7 +99,7 @@ export async function editRecord(p: Project, raw: Record<string, unknown>, recei
   const name = recordName(field(raw, 'name'))
   if (w.key(`${DIR}/${name}`) !== name)
     throw new Error(
-      'Unknown or file-backed record. Use a logical name such as BOARD.md or knowledge/traps.md. Edit configured files at their paths.',
+      'Unknown or file-backed record. Use a logical name such as BOARD.md or knowledge/experience-build.md. Edit configured files at their paths.',
     )
   const r = all[name] ?? { revision: '', text: '' }
   if (`${DIR}/${name}` === SHIFT_FILE && pendingMap(r.text)) throw new Error('Map import is pending. Retry at the next session start.')

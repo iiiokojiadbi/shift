@@ -82,19 +82,14 @@ ${CLOSE_CASE} ${REVIEW_OWNER}`
 
 const OWNER_LEGACY = `A closed case settles an expiry condition when the rule names that closure. Keep an uncertain rule in force until it is clarified. Remove exact duplicates of standing instructions. Keep one-off requests in the letter or on the case card. An existing free-form record can cross its first shift and later shifts while it matches the latest saved OWNER. Convert the whole record on edit.`
 
-const KNOWLEDGE_KINDS = `- \`traps\` — what behaves not as expected: \`### <symptom>\`, then ${KINDS.traps.join(' and ')};
-- \`lessons\` — an approach that worked or failed: \`### <approach>\`, then ${KINDS.lessons.join(' and ')};
-- \`runbook\` — what is run and with what: \`### <task>\`, a command block, then ${KINDS.runbook.join(' and ')};
-- \`facts\` — how the project, its tools or its harness behave: \`### <fact>\`, then ${KINDS.facts.join(' and ')} (how it was established).
+const KNOWLEDGE_RULES = `Follow \`${SHIFT_FILE}\`. Keep knowledge local by default. For "project" use project docs. For "split" follow the owner's boundary. Keep private facts local. Store local knowledge under \`${KNOWLEDGE}/\`. Reuse a file for the same subject. Give each file frontmatter with kind and about, then ## topics with shift:summary hints.
+- \`runbook-<subject>.md\` (kind: runbook) describes when to act, the steps and how to verify success. Include prerequisites and recovery where useful. For a ### task, give a command block or **Steps.**, then ${KINDS.runbook.join(' and ')} with the expected result.
+- \`experience-<subject>.md\` (kind: experience) records a symptom or lesson. For a ### entry give ${KINDS.experience.join(' and ')}. Add limits or a source when useful. Keep shared project facts in documentation and terms in \`${GLOSSARY}\`.
+Existing traps, lessons and facts appear under Experience. Preserve their fields on edit.
 
-Terms are not a kind: they live in \`${GLOSSARY}\`.`
+Use \`sft links\` and \`sft link --help\` to suggest either kind from documentation, or experience from a runbook. Link the closest unique ## heading. Keep private references out of shared Markdown. Read relevant linked topics with ${READ_TOOL} before acting.
 
-const KNOWLEDGE_RULES = `Follow \`${SHIFT_FILE}\`. Keep durable local knowledge in \`${KNOWLEDGE}/<kind>.md\` or <kind>-<topic>.md. Frontmatter needs kind and about (contents and nearby files). Group entries under ## topics with shift:summary hints.
-${KNOWLEDGE_KINDS}
-
-When adding a topic, check for related mapped documentation. Use \`sft links\` and \`sft link --help\` to connect it to a file or one exact ## heading. Keep private references out of shared Markdown. Maintain one copy of each fact.
-
-No dates. Limit each file to ${KNOWLEDGE_MAX_LINES} lines. Open familiar topics with ${READ_TOOL} before investigating. Fix or remove stale entries on use. Remove duplicates and obsolete advice. Turn a trap into a rule on its third occurrence.`
+No dates. Limit each file to ${KNOWLEDGE_MAX_LINES} lines. Fix or remove stale entries on use. Keep one copy of each lesson. Promote recurring checks to the procedure.`
 
 const GLOSSARY_RULES = `\`${GLOSSARY}\` holds the project's own words, one article each — names, codes, abbreviations, terms that mean something particular here:
 

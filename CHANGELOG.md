@@ -2,6 +2,19 @@
 
 The adapters share the project's version number. Newest first.
 
+## 0.54.0
+
+**Upgrade note** — [Update all clients](docs/install.md#upgrade-an-existing-project) that share a project before creating `experience` records or writing manual runbook steps. Older clients can reject those records during a shift. Existing files need no migration.
+
+### Added
+
+- Link [experience to a runbook step](docs/workspace.md#read-the-context) from the workspace or with `sft link`. The session map points to related topics even when the project has no mapped documentation.
+- Runbook entries can describe manual steps and their expected result without including a shell command.
+
+### Changed
+
+- The workspace and session map group [local knowledge](docs/records.md#knowledge-and-where-it-goes) into Runbooks and Experience. Existing traps, lessons and facts appear under Experience with their original content, revisions and links.
+
 ## 0.53.0
 
 ### Added

@@ -10,7 +10,9 @@ import {
   GUIDE_TOOL,
   KINDS,
   KNOWLEDGE,
+  KNOWLEDGE_GROUPS,
   KNOWLEDGE_MAX_LINES,
+  knowledgeGroup,
   LETTER_SECTIONS,
   NAMES,
   OWNER,
@@ -172,7 +174,7 @@ export function checkOwner(owner: string | null, { allowLegacy = false } = {}): 
 
 export const isKind = (kind: string): kind is Kind => Object.hasOwn(KINDS, kind)
 
-// An entry's command: a fenced block or an indented one.
+// A runbook entry can describe manual steps or include a command.
 const hasCommand = (body: string) => /^ {0,3}(```|~~~)/m.test(body) || /^ {4}\S/m.test(body)
 
 export function checkKnowledge({ name, text }: KnowledgeFile): string | null {
@@ -192,9 +194,11 @@ export function checkKnowledge({ name, text }: KnowledgeFile): string | null {
   if (size !== null) return size
 
   const fields: readonly string[] = KINDS[kind]
-  const lacking = blocks(text, 3).filter(e => fields.some(f => !e.body.includes(f)) || (kind === 'runbook' && !hasCommand(e.body)))
+  const lacking = blocks(text, 3).filter(
+    e => fields.some(f => !e.body.includes(f)) || (kind === 'runbook' && !hasCommand(e.body) && !e.body.includes('**Steps.**')),
+  )
   if (lacking.length > 0) {
-    const need = kind === 'runbook' ? `a command block and ${quote(fields)}` : quote(fields)
+    const need = kind === 'runbook' ? `a command block or **Steps.**, followed by ${quote(fields)}` : quote(fields)
     return `Entries in ${where} lack ${need}: ${lacking.map(e => `"### ${e.title}"`).join(', ')}.`
   }
 
@@ -203,15 +207,19 @@ export function checkKnowledge({ name, text }: KnowledgeFile): string | null {
 
 // The session map names topics; individual entries are read on demand.
 export function knowledgeMap(files: readonly KnowledgeFile[]): string {
-  return files
-    .map(({ name, text }) => {
-      const about = frontmatter(text).get('about')
-      return [
-        `- \`${KNOWLEDGE}/${name}\` — ${[title(text), about].filter(Boolean).join(' — ')}`,
-        ...mapSectionRows(mappedSections(text)),
-      ].join('\n')
-    })
-    .join('\n\n')
+  return KNOWLEDGE_GROUPS.flatMap(group => {
+    const entries = files
+      .filter(file => knowledgeGroup(file.name) === group)
+      .map(({ name, text }) => {
+        const about = frontmatter(text).get('about')
+        return [
+          `- \`${KNOWLEDGE}/${name}\` — ${[title(text), about].filter(Boolean).join(' — ')}`,
+          ...mapSectionRows(mappedSections(text)),
+        ].join('\n')
+      })
+    if (!entries.length) return []
+    return [group === 'runbook' ? '### Runbooks' : '### Experience', ...entries]
+  }).join('\n\n')
 }
 
 export function recordProblem(name: string, text: string, allowLegacy = false) {

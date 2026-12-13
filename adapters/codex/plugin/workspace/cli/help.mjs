@@ -67,13 +67,13 @@ export const commands = {
   records: ['[NAME]', 'List or read current Shift records', 0, 1, 'records BOARD.md'],
   glossary: ['', 'Read the project glossary', 0, 0, 'glossary'],
   map: ['', 'Read the documentation map', 0, 0, 'map'],
-  links: ['[PATH]', 'List knowledge links and unresolved headings', 0, 1, 'links docs/releases.md'],
+  links: ['[PATH]', 'List knowledge links and unresolved headings', 0, 1, 'links .shift/knowledge/runbook-releases.md'],
   link: [
-    'KNOWLEDGE TOPIC DOCUMENT [SECTION]',
-    'Connect a knowledge topic to a document or section',
+    'KNOWLEDGE TOPIC TARGET [SECTION]',
+    'Suggest a knowledge topic from a document or runbook',
     3,
     4,
-    'link .shift/knowledge/traps.md Releasing docs/releases.md "Publish the npm release"',
+    'link .shift/knowledge/experience-releases.md Releasing .shift/knowledge/runbook-releases.md "Publish the npm release"',
   ],
   unlink: ['LINK-ID', 'Remove a connection without deleting either text', 1, 1, 'unlink k-1'],
   document: ['PATH [HEADING]', 'Read a mapped document or section', 1, 2, 'document docs/guide.md "Getting started"'],
@@ -202,7 +202,9 @@ export function help(key = '') {
 }
 const examples = {
   link: [
-    'Use the paths from sft map and exact, unique ## headings. Omit SECTION for the entire document.',
+    'Use the paths from sft map and exact, unique ## headings. Omit SECTION for the entire target.',
+    'Connect experience to a runbook, or either kind to a mapped document.',
+    'sft link .shift/knowledge/runbook-releases.md "Prepare the release" docs/development.md Release',
     'Run sft links to check both directions. Adding the same link again returns its existing ID.',
   ],
   'case comment': ['sft case comment CASE-1 "Checked" --reply 1 --revision 3'],

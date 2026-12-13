@@ -87,7 +87,9 @@ test('knowledge files have a kind, an about, their entry fields and room', () =>
     '"**Source.**"',
   )
   expect(file('glossary.md', '---\nkind: glossary\nabout: terms\n---\n\n- **shift** — the boundary')).toContain('GLOSSARY.md now')
-  expect(knowledgeMap(WORK.knowledge)).toBe('- `.shift/knowledge/traps.md` — traps of edits and tests; lessons — lessons.md\n\n  - Edits')
+  expect(knowledgeMap(WORK.knowledge)).toBe(
+    '### Experience\n\n- `.shift/knowledge/traps.md` — traps of edits and tests; lessons — lessons.md\n\n  - Edits',
+  )
 })
 
 test('the knowledge map shows topic summaries and separates sibling files', () => {
@@ -268,4 +270,23 @@ test('owner decisions carry an explicit duration and optional task references', 
   for (const scope of ['Until', '[tasks ] · Permanent', '[tasks issue-1]', 'Permanent\n- Another rule']) {
     expect(checkOwner(`${legacy}\n  ${scope}`, { allowLegacy: true })).toContain('Permanent')
   }
+})
+
+test('procedure and experience groups preserve legacy paths and support manual steps', () => {
+  const runbook = {
+    name: 'runbook-build.md',
+    text: '---\nkind: runbook\nabout: builds\n---\n# Builds\n## Check\n### Inspect\n**Steps.** Open the report.\n**Shows.** All tests passed.',
+  }
+  const experience = {
+    name: 'experience-build.md',
+    text: '---\nkind: experience\nabout: test cache\n---\n# Cache\n## Retry\n### Stale\n**Why.** Old cache.\n**Do.** Clear it.',
+  }
+  const knowledge = [...WORK.knowledge, experience, runbook]
+  expect(check({ ...WORK, knowledge })).toBeNull()
+  expect(check({ ...WORK, knowledge: [{ ...experience, text: experience.text.replace('**Why.**', '') }] })).toContain('**Why.**')
+  const map = knowledgeMap(knowledge)
+  expect(map).toStartWith('### Runbooks\n\n- `.shift/knowledge/runbook-build.md`')
+  expect(map.split('### Experience')[1]).toContain('knowledge/traps.md')
+  expect(map.split('### Experience')[1]).toContain('knowledge/experience-build.md')
+  expect(knowledgeMap([])).toBe('')
 })

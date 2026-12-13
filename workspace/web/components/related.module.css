@@ -39,6 +39,8 @@
 }
 .field {
   display: grid;
+  overflow-wrap: anywhere;
+  align-content: end;
   min-width: 0;
   font-size: 13px;
   gap: 6px;

@@ -1,5 +1,5 @@
 import '@ui-sdk/core/web.css'
-import { NAMES, recordName, storageName } from '../../core/src/layout'
+import { KNOWLEDGE_GROUPS, knowledgeGroup, NAMES, recordName, storageName } from '../../core/src/layout'
 import { configure, t } from './i18n'
 import './tokens.css'
 import './layout.css'
@@ -289,19 +289,16 @@ function sidebar() {
   if (links.length) groups.push(group('documentation', () => `${t('documentation')} (${docs.length})`, 'folder', links))
   if (knowledge.length) {
     const categories = []
-    for (const kind of ['traps', 'lessons', 'runbook', 'facts', 'otherKnowledge']) {
-      const files = knowledge.filter(({ path }) => (/\/(traps|lessons|runbook|facts)(?:-|\.)/.exec(path)?.[1] ?? 'otherKnowledge') === kind)
+    for (const kind of KNOWLEDGE_GROUPS) {
+      const files = knowledge.filter(({ path }) => knowledgeGroup(path.split('/').pop()) === kind)
       if (!files.length) continue
       const buttons = files.map(({ path, line }) => {
         const title = line.split(' — ')[1]?.trim() || path.split('/').pop()
-        const row = button(files.length === 1 && path.endsWith(`/${kind}.md`) ? () => t(kind) : title, () => open.document(path), 'file')
+        const row = button(title, () => open.document(path), 'file')
         row.title = path
         return row
       })
-      if (files.length === 1 && files[0].path.endsWith(`/${kind}.md`)) categories.push(...buttons)
-      else {
-        categories.push(group(`knowledge/${kind}`, () => t(kind), 'folder', buttons, true))
-      }
+      categories.push(group(`knowledge/${kind}`, () => t(kind), 'folder', buttons, true))
     }
     groups.push(group('knowledge', () => `${t('knowledge')} (${knowledge.length})`, 'book', categories))
   }

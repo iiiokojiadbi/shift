@@ -82,4 +82,4 @@ Use an isolated `CODEX_HOME` for testing. Installation enables the preview throu
 ## Release
 <!-- shift:summary Find the procedure for publishing a verified build. -->
 
-See the [release procedure](releases.md).
+The maintainer keeps the release procedure in the local Shift runbook **Releases**. A fresh clone includes the [catalog design](architecture.md#marketplace-catalogs) and the [release checks](../scripts/release-npm.ts). It does not include private runbooks. Obtain the procedure and publication approval from the owner before publishing.

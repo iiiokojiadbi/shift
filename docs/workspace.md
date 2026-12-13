@@ -188,13 +188,15 @@ The browser validates [owner decisions](records.md#ownermd-glossarymd-shiftmd) a
 ## Read the context
 <!-- shift:summary Find current records, link knowledge to documentation and inspect session context, reads and receipts. -->
 
-Open **SHIFT** in the sidebar to read the current project records. Only readable records appear. File-backed entries must resolve to readable `.md` or `.markdown` files inside the project. Links to the working letter or owner decisions are excluded. `SHIFT.md` opens the interactive map, `GLOSSARY.md` defines project terms and `BOARD.md` holds the agent’s goals and current focus. The working letter stays with the agent. These views are read-only. **Decisions** remains the place to read and edit owner rules. **Documentation** lists mapped documents. **Knowledge** groups local files by kind. Open either side to follow a link, add a connection or remove it without editing the text.
+Open **SHIFT** in the sidebar to read the current project records. Only readable records appear. File-backed entries must resolve to readable `.md` or `.markdown` files inside the project. Links to the working letter or owner decisions are excluded. `SHIFT.md` opens the interactive map, `GLOSSARY.md` defines project terms and `BOARD.md` holds the agent’s goals and current focus. The working letter stays with the agent. These views are read-only. **Decisions** remains the place to read and edit owner rules. **Documentation** lists mapped documents. **Knowledge** groups local procedures under **Runbooks** and lessons, traps and observations under **Experience**. Open either side to follow a link, add a connection or remove it without editing the text.
 
-A link pairs a knowledge topic with a document or one of its sections. Use exact, unique `##` headings. Omit the last argument for a whole document. For example, in a project with a release guide and a local topic on publication pitfalls, run:
+The first path supplies a topic. The second path is where its hint appears in the map. Use exact, unique `##` headings. Omit the last argument to suggest the topic for the whole target. From a runbook you can connect an experience topic to a step or connect a procedure to documentation. Each link is visible from both ends in the workspace.
 
 ```sh
-sft link .shift/knowledge/traps.md Releasing docs/releases.md "Publish the npm release"
-sft links docs/releases.md
+sft link .shift/knowledge/runbook-releases.md "Prepare the release" docs/development.md Release
+sft link .shift/knowledge/experience-releases.md Releasing .shift/knowledge/runbook-releases.md "Publish the npm release"
+sft link .shift/knowledge/experience-build.md Cache .shift/docs/build.md
+sft links .shift/knowledge/runbook-releases.md
 sft links --json
 sft unlink k-1
 ```

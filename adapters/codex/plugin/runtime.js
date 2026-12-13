@@ -75,11 +75,16 @@ var NEXT = LETTER_SECTIONS[1];
 var HOLD = LETTER_SECTIONS[3];
 var AFTER = ["continue", "wait"];
 var SHIFT_REVIEWS = ["updated", "no_changes_needed"];
+var KNOWLEDGE_GROUPS = ["runbook", "experience"];
+function knowledgeGroup(name) {
+  return /^runbook(?:-|\.)/.test(name) ? "runbook" : "experience";
+}
 var KINDS = {
   traps: ["**Cause.**", "**Do.**"],
   lessons: ["**Why.**", "**Not when.**"],
   runbook: ["**Shows.**"],
-  facts: ["**Source.**"]
+  facts: ["**Source.**"],
+  experience: ["**Why.**", "**Do.**"]
 };
 var ABOUT_MAX = 400;
 var HISTORY_DEFAULT = 10;
@@ -930,15 +935,25 @@ function linkTarget(path, text) {
     counts.set(h.title, (counts.get(h.title) ?? 0) + 1);
   return { path, sections: all.filter((h) => h.level === 2 && counts.get(h.title) === 1).map((h) => h.title) };
 }
+function linkSource(a, b) {
+  const group = (path) => path.startsWith(`${KNOWLEDGE}/`) ? knowledgeGroup(path.slice(KNOWLEDGE.length + 1)) : "document";
+  const left = group(a);
+  const right = group(b);
+  if (left === right)
+    return null;
+  return left === "experience" || right === "document" ? a : b;
+}
 function linkProblem(row, targets) {
   const knowledge = targets.find((item) => item.path === row.file && item.path.startsWith(`${KNOWLEDGE}/`));
-  const doc = targets.find((item) => item.path === row.document && !item.path.startsWith(`${KNOWLEDGE}/`));
+  const doc = targets.find((item) => item.path === row.document);
   if (!knowledge)
     return "Missing knowledge file";
   if (!knowledge.sections.includes(row.topic))
     return "Missing or ambiguous knowledge topic";
   if (!doc)
     return "Missing or inactive document";
+  if (linkSource(row.file, row.document) !== row.file)
+    return "Link experience to a runbook, or either kind to a document";
   if (row.section && !doc.sections.includes(row.section))
     return "Missing or ambiguous document section";
   return "";
@@ -1428,21 +1443,26 @@ function checkKnowledge({ name, text }) {
   if (size !== null)
     return size;
   const fields = KINDS[kind];
-  const lacking = blocks(text, 3).filter((e) => fields.some((f) => !e.body.includes(f)) || kind === "runbook" && !hasCommand(e.body));
+  const lacking = blocks(text, 3).filter((e) => fields.some((f) => !e.body.includes(f)) || kind === "runbook" && !hasCommand(e.body) && !e.body.includes("**Steps.**"));
   if (lacking.length > 0) {
-    const need = kind === "runbook" ? `a command block and ${quote(fields)}` : quote(fields);
+    const need = kind === "runbook" ? `a command block or **Steps.**, followed by ${quote(fields)}` : quote(fields);
     return `Entries in ${where} lack ${need}: ${lacking.map((e) => `"### ${e.title}"`).join(", ")}.`;
   }
   return null;
 }
 function knowledgeMap(files) {
-  return files.map(({ name, text }) => {
-    const about = frontmatter(text).get("about");
-    return [
-      `- \`${KNOWLEDGE}/${name}\` \u2014 ${[title(text), about].filter(Boolean).join(" \u2014 ")}`,
-      ...mapSectionRows(mappedSections(text))
-    ].join(`
+  return KNOWLEDGE_GROUPS.flatMap((group) => {
+    const entries = files.filter((file) => knowledgeGroup(file.name) === group).map(({ name, text }) => {
+      const about = frontmatter(text).get("about");
+      return [
+        `- \`${KNOWLEDGE}/${name}\` \u2014 ${[title(text), about].filter(Boolean).join(" \u2014 ")}`,
+        ...mapSectionRows(mappedSections(text))
+      ].join(`
 `);
+    });
+    if (!entries.length)
+      return [];
+    return [group === "runbook" ? "### Runbooks" : "### Experience", ...entries];
   }).join(`
 
 `);
@@ -1633,14 +1653,29 @@ async function workerMap(text, allowed) {
     return text;
   let hidden = false;
   const kept = lines.slice(0, start + 1);
+  let knowledgeStart = -1;
+  let groupStart = -1;
   for (const line of lines.slice(start + 1, end)) {
     if (line.trim() && !line.startsWith(" ")) {
       const key = /^- `([^`]+)`/.exec(line)?.[1];
       hidden = !!key && !await allowed(key);
+      if (line.trimEnd() === "## Knowledge")
+        knowledgeStart = kept.length;
+      if (knowledgeStart >= 0 && line.startsWith("### ")) {
+        if (groupStart >= 0)
+          kept.length = groupStart;
+        groupStart = kept.length;
+      }
+      if (key && !hidden)
+        groupStart = -1;
     }
     if (!hidden)
       kept.push(line);
   }
+  if (groupStart >= 0)
+    kept.length = groupStart;
+  if (knowledgeStart >= 0 && !kept.slice(knowledgeStart).some((line) => line.startsWith("- `")))
+    kept.length = knowledgeStart;
   return [...kept, ...lines.slice(end)].join(`
 `);
 }
@@ -4293,18 +4328,14 @@ Group rules under ## headings, up to ${OWNER_MAX_LINES} lines. Write "none" when
 
 ${CLOSE_CASE} ${REVIEW_OWNER}`;
 var OWNER_LEGACY = `A closed case settles an expiry condition when the rule names that closure. Keep an uncertain rule in force until it is clarified. Remove exact duplicates of standing instructions. Keep one-off requests in the letter or on the case card. An existing free-form record can cross its first shift and later shifts while it matches the latest saved OWNER. Convert the whole record on edit.`;
-var KNOWLEDGE_KINDS = `- \`traps\` \u2014 what behaves not as expected: \`### <symptom>\`, then ${KINDS.traps.join(" and ")};
-- \`lessons\` \u2014 an approach that worked or failed: \`### <approach>\`, then ${KINDS.lessons.join(" and ")};
-- \`runbook\` \u2014 what is run and with what: \`### <task>\`, a command block, then ${KINDS.runbook.join(" and ")};
-- \`facts\` \u2014 how the project, its tools or its harness behave: \`### <fact>\`, then ${KINDS.facts.join(" and ")} (how it was established).
+var KNOWLEDGE_RULES = `Follow \`${SHIFT_FILE}\`. Keep knowledge local by default. For "project" use project docs. For "split" follow the owner's boundary. Keep private facts local. Store local knowledge under \`${KNOWLEDGE}/\`. Reuse a file for the same subject. Give each file frontmatter with kind and about, then ## topics with shift:summary hints.
+- \`runbook-<subject>.md\` (kind: runbook) describes when to act, the steps and how to verify success. Include prerequisites and recovery where useful. For a ### task, give a command block or **Steps.**, then ${KINDS.runbook.join(" and ")} with the expected result.
+- \`experience-<subject>.md\` (kind: experience) records a symptom or lesson. For a ### entry give ${KINDS.experience.join(" and ")}. Add limits or a source when useful. Keep shared project facts in documentation and terms in \`${GLOSSARY}\`.
+Existing traps, lessons and facts appear under Experience. Preserve their fields on edit.
 
-Terms are not a kind: they live in \`${GLOSSARY}\`.`;
-var KNOWLEDGE_RULES = `Follow \`${SHIFT_FILE}\`. Keep durable local knowledge in \`${KNOWLEDGE}/<kind>.md\` or <kind>-<topic>.md. Frontmatter needs kind and about (contents and nearby files). Group entries under ## topics with shift:summary hints.
-${KNOWLEDGE_KINDS}
+Use \`sft links\` and \`sft link --help\` to suggest either kind from documentation, or experience from a runbook. Link the closest unique ## heading. Keep private references out of shared Markdown. Read relevant linked topics with ${READ_TOOL} before acting.
 
-When adding a topic, check for related mapped documentation. Use \`sft links\` and \`sft link --help\` to connect it to a file or one exact ## heading. Keep private references out of shared Markdown. Maintain one copy of each fact.
-
-No dates. Limit each file to ${KNOWLEDGE_MAX_LINES} lines. Open familiar topics with ${READ_TOOL} before investigating. Fix or remove stale entries on use. Remove duplicates and obsolete advice. Turn a trap into a rule on its third occurrence.`;
+No dates. Limit each file to ${KNOWLEDGE_MAX_LINES} lines. Fix or remove stale entries on use. Keep one copy of each lesson. Promote recurring checks to the procedure.`;
 var GLOSSARY_RULES = `\`${GLOSSARY}\` holds the project's own words, one article each \u2014 names, codes, abbreviations, terms that mean something particular here:
 
 \`\`\`
@@ -4529,7 +4560,7 @@ async function editRecord(p, raw, receipt) {
 `) || "No current records. Use checkout to create one, or import existing internal files.";
   const name = recordName(field(raw, "name"));
   if (w.key(`${DIR}/${name}`) !== name)
-    throw new Error("Unknown or file-backed record. Use a logical name such as BOARD.md or knowledge/traps.md. Edit configured files at their paths.");
+    throw new Error("Unknown or file-backed record. Use a logical name such as BOARD.md or knowledge/experience-build.md. Edit configured files at their paths.");
   const r = all[name] ?? { revision: "", text: "" };
   if (`${DIR}/${name}` === SHIFT_FILE && pendingMap(r.text))
     throw new Error("Map import is pending. Retry at the next session start.");
@@ -6387,7 +6418,7 @@ function hookStartupPort(root) {
 // adapters/codex/plugin/.codex-plugin/plugin.json
 var plugin_default = {
   name: "shift",
-  version: "0.53.0",
+  version: "0.54.0",
   description: "Keep the project's work records and documentation map, and continue a long task from a letter after a shift.",
   skills: "./skills/",
   hooks: "./hooks/hooks.json",

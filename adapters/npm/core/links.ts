@@ -1,5 +1,5 @@
 // Generated from core/src by scripts/sync-core.ts — edit the source, not this copy.
-import { KNOWLEDGE } from './layout'
+import { KNOWLEDGE, knowledgeGroup } from './layout'
 import { headings } from './markdown'
 import { basename, isInside, normalize } from './paths'
 import type { Project } from './project'
@@ -30,12 +30,23 @@ export function linkTarget(path: string, text: string): LinkTarget {
   return { path, sections: all.filter(h => h.level === 2 && counts.get(h.title) === 1).map(h => h.title) }
 }
 
+// The source topic is suggested at the target. A document can point to either
+// kind of knowledge. A runbook can additionally point to experience.
+export function linkSource(a: string, b: string) {
+  const group = (path: string) => (path.startsWith(`${KNOWLEDGE}/`) ? knowledgeGroup(path.slice(KNOWLEDGE.length + 1)) : 'document')
+  const left = group(a)
+  const right = group(b)
+  if (left === right) return null
+  return left === 'experience' || right === 'document' ? a : b
+}
+
 export function linkProblem(row: Omit<KnowledgeLink, 'id'>, targets: LinkTarget[]) {
   const knowledge = targets.find(item => item.path === row.file && item.path.startsWith(`${KNOWLEDGE}/`))
-  const doc = targets.find(item => item.path === row.document && !item.path.startsWith(`${KNOWLEDGE}/`))
+  const doc = targets.find(item => item.path === row.document)
   if (!knowledge) return 'Missing knowledge file'
   if (!knowledge.sections.includes(row.topic)) return 'Missing or ambiguous knowledge topic'
   if (!doc) return 'Missing or inactive document'
+  if (linkSource(row.file, row.document) !== row.file) return 'Link experience to a runbook, or either kind to a document'
   if (row.section && !doc.sections.includes(row.section)) return 'Missing or ambiguous document section'
   return ''
 }

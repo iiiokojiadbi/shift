@@ -2721,7 +2721,8 @@ test('knowledge has its own navigation and links to a document section without e
   const button = name => page.getByRole('button', { name, exact: true })
   await page.locator('#nav .tree-head', { hasText: 'Знания (1)' }).waitFor()
   await page.locator('#nav .tree-head', { hasText: 'Документация (1)' }).waitFor()
-  await button('Ловушки').click()
+  await button('Опыт').click()
+  await button('Traps').click()
   await button('Добавить связь').click()
   await page.locator('[aria-label="Секция"]').click()
   await page.getByRole('option', { name: 'Publish' }).click()
@@ -2753,4 +2754,91 @@ test('knowledge has its own navigation and links to a document section without e
   assert.match(run('links')[0].problem, /ambiguous/)
   assert.throws(() => run('link', file, 'Verify', document), /ambiguous/)
   run('unlink', next.id)
+})
+
+test('a runbook links to experience and to a mapped private document from the same panel', { skip: !executablePath }, async t => {
+  const { cwd, page, run, url } = await workspace(t)
+  const file = '.shift/knowledge/experience-build.md'
+  const book = '.shift/knowledge/runbook-build.md'
+  const doc = '.shift/docs/build.md'
+  const map = [
+    '# Map',
+    '<!-- shift:docs — generated -->',
+    '## Documents',
+    '- `.shift/docs/build.md` — Build',
+    '  - Packaging',
+    '## Knowledge',
+    '### Runbooks',
+    '- `.shift/knowledge/runbook-build.md` — Build steps',
+    '  - Check',
+    '### Experience',
+    '- `.shift/knowledge/experience-build.md` — Checks',
+    '  - Cache',
+    '<!-- /shift:docs -->',
+    '',
+  ].join('\n')
+  await mkdir(join(cwd, '.shift/knowledge'))
+  await mkdir(join(cwd, '.shift/docs'))
+  await writeFile(join(cwd, '.shift/settings.toml'), 'schema_version = 3\ncommit = true\n[docs]\ndirs = [".shift/docs"]\n')
+  await writeFile(join(cwd, '.shift/SHIFT.md'), map)
+  await writeFile(join(cwd, file), '# Checks\n## Cache\nClear cache.\n## Pitfall\nCheck the path.')
+  await writeFile(join(cwd, book), '# Build steps\n## Check\nRun tests.')
+  await writeFile(join(cwd, doc), '# Build\n## Packaging\nPackaging details.')
+  await page.goto(url)
+  const button = name => page.getByRole('button', { name, exact: true })
+  await button('Процедуры').click()
+  await button('Build steps').click()
+  const connect = async (target, heading) => {
+    await button('Добавить связь').click()
+    await page.locator('[aria-label="Файл"]').click()
+    await page.getByRole('option', { name: target }).click()
+    await page.locator('[aria-label="Секция"]').click()
+    await page.getByRole('option', { name: heading }).click()
+    await button('Связать').click()
+    await button('Добавить связь').waitFor()
+  }
+  await connect('experience-build.md', 'Check')
+  await connect('.shift/docs/build.md', 'Packaging')
+  const links = run('links', book)
+  assert.equal(links.length, 2)
+  assert.deepEqual(
+    links.map(r => [r.file, r.topic, r.document, r.section, r.problem]),
+    [
+      [file, 'Cache', book, 'Check', ''],
+      [book, 'Check', doc, 'Packaging', ''],
+    ],
+  )
+  assert.equal(run('link', file, 'Cache', book, 'Check').id, links[0].id)
+  assert.throws(() => run('link', book, 'Check', file, 'Cache'), /Link experience/)
+  assert.throws(() => run('link', file, 'Cache', file, 'Cache'), /Link experience/)
+  assert.match(run('map'), /Packaging\n {4}↳ runbook-build.md → Check/)
+  assert.match(run('map'), /Check\n {4}↳ experience-build.md → Cache/)
+  await page.locator('section button', { hasText: 'experience-build.md → Cache' }).click()
+  await page.getByText('Clear cache.', { exact: true }).waitFor()
+  await page.locator('section button', { hasText: 'runbook-build.md → Check' }).click()
+  await page.getByText('Run tests.', { exact: true }).waitFor()
+  await page.locator('section button', { hasText: '.shift/docs/build.md → Packaging' }).click()
+  await page.getByText('Packaging details.', { exact: true }).waitFor()
+  const pick = async (field, name) => {
+    await page.locator(`[aria-label="${field}"]`).click()
+    await page.getByRole('option', { name, exact: true }).click()
+  }
+  await button('Опыт').click()
+  await button('Checks').click()
+  await button('Добавить связь').click()
+  await pick('Файл', 'runbook-build.md')
+  await pick('Тема знания', 'Pitfall')
+  await pick('Файл', doc)
+  await button('Связать').click()
+  await button('Добавить связь').waitFor()
+  assert.equal(run('links', file).find(row => row.document === doc).topic, 'Pitfall')
+  await page.locator('section button', { hasText: doc }).click()
+  await page.getByText('Packaging details.', { exact: true }).waitFor()
+  await button('Добавить связь').click()
+  await pick('Знания', 'runbook-build.md')
+  await pick('Секция', 'Packaging')
+  await pick('Знания', 'experience-build.md')
+  await button('Связать').click()
+  await button('Добавить связь').waitFor()
+  assert.equal(run('links', file).find(row => row.document === doc && row.topic === 'Cache').section, 'Packaging')
 })

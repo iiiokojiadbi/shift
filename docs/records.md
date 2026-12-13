@@ -28,7 +28,7 @@ For more detail, `records` covers record formats and documentation, `flow` cover
 ## Layout
 <!-- shift:summary Locate working records, retained shifts and the optional case and idea databases. -->
 
-Internal records are Markdown stored in `.shift/history.db`. Logical names such as `BOARD.md` and `knowledge/traps.md` identify the current text. The board, owner rules, glossary, knowledge and documentation map are shared. Each chat edits its own working letter; pi distinguishes branches. Completed snapshots retain the text accepted at that shift.
+Internal records are Markdown stored in `.shift/history.db`. Logical names such as `BOARD.md` and `knowledge/runbook-build.md` identify the current text. The board, owner rules, glossary, knowledge and documentation map are shared. Each chat edits its own working letter; pi distinguishes branches. Completed snapshots retain the text accepted at that shift.
 
 ```
 .shift/
@@ -142,11 +142,20 @@ Reading or saving in one session leaves the other sessions' observations intact.
 A `> [!IMPORTANT]` block in a mapped document is pinned: the map shows it under the document with its section in every session — for the few lines an agent must always have in front of it without opening the document. GitHub draws the same quote as a highlighted note, so a person reading the document sees the line as important too. Pins are optional, and nothing is pinned until the agent pins it; past `[docs] max_pinned` the map, the report after a shift and the note after a run say so, and never refuse.
 
 ## Knowledge and where it goes
-<!-- shift:summary Choose where to keep a lesson and how to link it to a document or section. -->
+<!-- shift:summary Choose between documentation, runbooks and experience, and link the relevant topics. -->
 
-`knowledge/<kind>[-<topic>].md` holds what the agent learned that stays true for months and is neither a decision, a dead end nor a task: kinds `traps`, `lessons`, `runbook`, `facts`, each entry with its kind's fields. The generated map in `SHIFT.md` shows each file's title, description and level-two topics at session start and after a shift. Read a mapped document or a knowledge file with `shift_read(path, section?)`. An exact heading returns its subtree, including nested entries. Omit the heading for the whole file. Duplicate headings require reading their unique parent or the full file. Knowledge remains readable when project documentation is disabled.
+Documentation explains how the project works. Its paths come from `[docs] dirs` and can include `docs`, `.shift/docs` or both. Shift stores two kinds of local knowledge independently of those directories. Both use working records in LMDB by default and Markdown under `.shift/knowledge/` in file-backed projects. A clean clone without these records cannot supply private procedures.
 
-Connect a knowledge topic to a document or a unique level-two heading with [sft link](workspace.md#read-the-context). In the session map a line such as `↳ traps.md → Releasing` points to the matching topic in `.shift/knowledge/traps.md`. Open it with `shift_read` before acting. The hint does not load the topic or change the source text. Check `shift_setup` for missing files or ambiguous headings after a rename. If a lesson becomes part of the project's procedure, keep one authoritative copy and retire redundant local advice.
+| Group | Logical record | What to write |
+|---|---|---|
+| Runbooks | `knowledge/runbook-<subject>.md` | When to act, steps, expected results and recovery where relevant |
+| Experience | `knowledge/experience-<subject>.md` | A symptom or lesson, why it matters, what to do and any limits or evidence |
+
+Use one file per subject within a group. Set frontmatter `kind` to `runbook` or `experience`, describe its scope in `about` and add a summary under each `##` topic. The topic itself can describe a complete procedure. For individual `###` tasks include a command block or `**Steps.**`, then `**Shows.**` with the expected outcome. An experience entry at `###` needs `**Why.**` and `**Do.**`. Keep project facts in documentation and terms in the glossary. Promote recurring checks to the procedure and remove duplicate advice.
+
+Older `traps`, `lessons` and `facts` files appear under Experience with their existing validation, links and revisions. No rename or automatic rewrite is required. Upgrade all clients before creating `experience` records or using the new manual task format. Earlier clients can reject unfamiliar entries at shift time.
+
+The generated map shows titles, descriptions and level-two topics. Use `shift_read(path, section?)` for a unique heading and its subtree, or omit the section for the whole file. Connect either kind to a mapped document and experience to a runbook with [sft link](workspace.md#read-the-context). The map points to each related topic without loading its text or modifying either source. Both paths must be visible to the reader. Check `shift_setup` after a rename. Local knowledge and links between its two groups also work with documentation disabled.
 
 Whether knowledge goes into the project's own docs or stays local is the owner's choice per project — `knowledge = "local" | "project" | "split"`, a split's boundary a rule in OWNER.md; until the owner said, it stays local: the agent does not write a project's shared files on its own guess.
 
