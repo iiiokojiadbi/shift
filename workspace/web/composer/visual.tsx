@@ -8,12 +8,13 @@ import { TextSelection } from '@tiptap/pm/state'
 import { onSettled } from 'solid-js'
 import { extensions, loadDocument, paste } from './document'
 import { type EditFocus, findCaret } from './inline'
-import { ownerRules } from './owner'
+import { ownerRules, protectDecisionEdge } from './owner'
 import styles from './visual.module.css'
 
 export interface VisualProps {
   placeholder?: string
   owner?: Duration
+  generatedToc?: boolean
   initialRecipients?: readonly Recipient[][]
   recipientsChanged?: (value: Recipient[]) => void
   ready?: (editor: Editor) => void
@@ -31,21 +32,27 @@ export function Visual(props: VisualProps) {
   const hint = () => t(props.owner ? 'ownerNewRule' : 'blockHint')
   onSettled(() => {
     const locked = () => !!root.closest('fieldset:disabled, [inert]')
+    const record = props.name === 'record'
+    const blocks = extensions(undefined, record)
     const editor: Editor = new Editor({
       element: root,
-      extensions: props.owner === 'permanent' ? [...extensions(), recipients] : extensions(),
+      extensions: props.owner === 'permanent' ? [...blocks, recipients] : blocks,
       injectCSS: false,
       editorProps: {
         attributes: { name: props.name, 'aria-label': props.label, role: 'textbox', 'aria-multiline': 'true' },
         editable: () => !locked(),
         handleDOMEvents: {
+          // Leave native link clicks and text selection inside read-only blocks to the browser.
+          mousedown: (_, event) => record && !!(event.target as Element).closest('[data-source-block]'),
+          beforeinput: (view, event) => !!props.owner && protectDecisionEdge(view.state.selection, event),
           paste: (_, event): boolean => !locked() && paste(editor, event),
           drop: (_, event) => {
             event.preventDefault()
             return true
           },
         },
-        handleKeyDown: (_, event) => {
+        handleKeyDown: (view, event) => {
+          if (props.owner && protectDecisionEdge(view.state.selection, event)) return true
           const { doc } = editor.state
           const plain = doc.childCount === 1 && (doc.firstChild?.type.name === 'paragraph' || doc.firstChild?.type.name === 'heading')
           if (plain || event.key !== 'Enter' || event.ctrlKey || event.metaKey) props.onKeyDown?.(event)
@@ -54,7 +61,7 @@ export function Visual(props: VisualProps) {
       },
     })
     const audience = props.owner === 'permanent' ? recipientEditor(editor, props.initialRecipients ?? []) : undefined
-    const serialize = loadDocument(editor, props.value, audience?.load)
+    const serialize = loadDocument(editor, props.value, audience?.load, props.generatedToc)
     if (props.owner === 'temporary') ownerRules(editor)
     props.ready?.(editor)
     let pending: typeof editor.state.doc | undefined

@@ -180,7 +180,7 @@ export function checkKnowledge({ name, text }: KnowledgeFile): string | null {
   const meta = frontmatter(text)
   const kind = meta.get('kind') ?? ''
   if (kind === 'glossary')
-    return `${where} is a glossary: terms live in ${GLOSSARY} now, one article each — see ${GUIDE_TOOL}. Move them there and remove the file.`
+    return `${where} is a glossary: terms live in ${GLOSSARY} now, one article each — see ${GUIDE_TOOL}(section="glossary"). Move them there and remove the file.`
   if (!isKind(kind)) return `${where} needs a frontmatter "kind": one of ${Object.keys(KINDS).join(', ')}.`
   if (name !== `${kind}.md` && !name.startsWith(`${kind}-`)) {
     return `${where} is of kind "${kind}": name it ${kind}.md or ${kind}-<topic>.md.`

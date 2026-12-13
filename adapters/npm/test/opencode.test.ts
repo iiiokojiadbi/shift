@@ -7,6 +7,13 @@ import { nodeStore } from '../store'
 import { historyRuntime } from './native-history'
 import { cleanup, scratch } from './scratch'
 
+function replaceInitialOwner(root: string, text: string) {
+  const records = native.query<Record<string, { revision: string }>>(root, { action: 'working-list', session: '' })
+  const revision = records['OWNER.md']?.revision
+  expect(revision).toBeDefined()
+  native.query(root, { action: 'working-write', session: '', changes: { 'OWNER.md': { revision, text } } })
+}
+
 const bundled = nodeStore.archive
 let native: Awaited<ReturnType<typeof historyRuntime>>
 beforeAll(async () => {
@@ -151,7 +158,7 @@ test('a native child loses owner tools at the first prompt and cannot claim the 
     await host.context('main')
     const ownerState = structuredClone(storage)
     await writeFile(join(root, '.shift/SHIFT.md'), '# Current map')
-    await writeFile(join(root, '.shift/OWNER.md'), '# Owner rule\n- Lead rule\n  Permanent main\n- Helper rule\n  Permanent worker')
+    replaceInitialOwner(root, '# Owner rule\n- Lead rule\n  Permanent main\n- Helper rule\n  Permanent worker')
     await writeFile(join(root, '.shift/GLOSSARY.md'), '# Shared term')
     await writeFile(join(root, '.shift/workspace-id'), '3ae6434e-2939-48f5-bc7d-f64660177371')
     const tools = Object.fromEntries([...host.tools.keys(), 'external'].map(name => [name, {}]))
@@ -213,6 +220,9 @@ test('session hooks keep per-chat map changes across plugin reload and refresh t
   await original.tools.get('shift_start')?.execute({}, { sessionID: 'reader' })
   // The next request publishes the tools the started project shows, and reads its block.
   const first = await original.context('reader')
+  const docs = await original.tools.get('shift_guide')?.execute({ section: 'docs' }, { sessionID: 'reader' })
+  expect(docs?.content).toContain('<!-- shift:summary')
+  expect(docs?.content).not.toContain('## What goes where')
   expect(first).toContain('\n\n  - Slots\n  - Stable')
   const map = await original.tools.get('shift_record')?.execute({ action: 'read', name: 'SHIFT.md' }, { sessionID: 'reader' })
   expect(map?.content).toContain('\n\n  - Slots\n  - Stable')
@@ -559,7 +569,7 @@ test('a dedicated worker server scopes its first chat and a shared server ignore
     await writeFile(join(root, 'docs', 'a.md'), '---\ndescription: Reference\n---\n# A\n')
     await writeFile(join(root, '.shift', 'settings.toml'), '[docs]\ndirs = ["docs"]\n')
     await writeFile(join(root, '.shift', 'SHIFT.md'), '# Existing terminal map')
-    await writeFile(join(root, '.shift', 'OWNER.md'), '# Terminal rule')
+    replaceInitialOwner(root, '# Terminal rule\n- Terminal policy\n  Permanent')
     expect(await worker.prompt('worker', 'Read it again.')).toBe('Read it again.')
     const restarted = await setup(root, storage, 0, { serverArgv: service })
     try {

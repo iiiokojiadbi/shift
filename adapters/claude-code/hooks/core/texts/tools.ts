@@ -21,10 +21,22 @@ import {
 export const REVIEW_DESCRIPTION =
   'Confirm you reviewed the documentation, section summaries and owner decisions affected by this work. Use updated if you brought them up to date, or no_changes_needed if they were already current.'
 
-export const TOOL_DESCRIPTION = `Make a shift: the stretch's history is let go, and you continue from your letter to yourself (after: continue) or wait for the owner (after: wait). Before the call, prepare the board and letter and confirm your review of the affected documentation and owner decisions. Read ${GUIDE_TOOL} once per project. After the call, end the turn: one line with continue; with wait, your whole answer to the owner — it is all they read. Only the main agent shifts: a subagent's call is refused.`
+export const TOOL_DESCRIPTION = `Shift the main session after reviewing records and writing the letter. For the format use ${GUIDE_TOOL}(section="letter"). After acceptance end the turn with one line for continue or your full answer for wait.`
 
-export const GUIDE_SECTIONS = ['flow', 'records', 'migration'] as const
-export const GUIDE_DESCRIPTION = `Read once before your first shift in a project. Use section "flow" for the shift, letter, refusals and saved history. Use "records" for documentation and keeping records. Use "migration" for upgrading an existing project and retiring old files.`
+export const GUIDE_SECTIONS = [
+  'board',
+  'owner',
+  'glossary',
+  'knowledge',
+  'docs',
+  'editing',
+  'letter',
+  'flow',
+  'records',
+  'migration',
+] as const
+export const GUIDE_DESCRIPTION =
+  'Request one topic before writing. Use editing for edits by revision, letter for a shift, flow for refusals and history, records for the detailed reference or migration for upgrades.'
 
 export const SETUP_DESCRIPTION =
   "Show the project's effective settings, defaults and the version that introduced each key, the record checks a shift makes, the files loaded into the session and any changes since they were loaded, document remarks and the layout of .shift/. Call without a section to list every missing map summary in active mapped documents and local knowledge."
@@ -108,9 +120,8 @@ export const TOOL_SCHEMA = {
   required: ['letter', 'after', 'review'],
 }
 
-// What the model and the owner read of each tool: the label a harness shows, the description, the line of the
-// doctrine's tool list, and the schema of its arguments.
-export type ToolText = { label: string; description: string; brief: string; schema: Record<string, unknown> }
+// The host label and the description and argument schema offered to the model.
+export type ToolText = { label: string; description: string; schema: Record<string, unknown> }
 
 export const START_DESCRIPTION =
   'Initialize Shift in this project when the owner explicitly asks to start using it. Do not call it otherwise.'
@@ -118,13 +129,20 @@ export const START_DESCRIPTION =
 export const TOOL_TEXTS: Record<string, ToolText> = {
   [START_TOOL]: {
     label: 'Start Shift',
-    brief: "start Shift here, on the owner's explicit request.",
     description: START_DESCRIPTION,
-    schema: { type: 'object', properties: {} },
+    schema: {
+      type: 'object',
+      properties: {
+        language: {
+          type: 'string',
+          enum: ['ru', 'en'],
+          description: "Initial rule wording: ru (default) for Russian, en otherwise. Future decisions follow the user's language.",
+        },
+      },
+    },
   },
   [READ_TOOL]: {
     label: 'Read knowledge or documentation',
-    brief: 'read the project map, a mapped file, or a section by heading.',
     description:
       'Read the project map at .shift/SHIFT.md or a project document or local knowledge file it lists. Pass an exact heading to read its text and nested entries. Omit section for the whole file. Use numbered=true for absolute line numbers. For the main session this opens an editable project document and returns its revision.',
     schema: {
@@ -135,9 +153,8 @@ export const TOOL_TEXTS: Record<string, ToolText> = {
   },
   [RECORD_TOOL]: {
     label: 'Working records',
-    brief: 'read, edit and import current Markdown records.',
     description:
-      'For mapped project documents use replace with path, revision from shift_read(numbered=true), lines and replacement. After conflicts reread the whole document and reconsider the edit. Read internal Markdown by logical name. Replace at the current revision with replacement and either lines or a unique literal find. For a full letter use list to get its revision, then replace with lines="all". For a draft, checkout a temporary file, edit it and apply using the returned revision. Use drafts to recover a draft or discard to remove it. Import validates existing internal files before adopting them together. Delete removes a current knowledge record at its revision after its loose source has been retired.',
+      'For mapped project documents use replace with path, revision from shift_read(numbered=true), lines and replacement. After conflicts reread the whole document and reconsider the edit. Read internal Markdown by logical name. Replace at the current revision with replacement and either lines or a unique literal find. For a full letter use list to get its revision, then replace with lines="all". For record formats, drafts, import or delete use shift_guide with the record topic or section="editing".',
     schema: {
       type: 'object',
       properties: {
@@ -157,45 +174,38 @@ export const TOOL_TEXTS: Record<string, ToolText> = {
   [GUIDE_TOOL]: {
     label: 'Shift guide',
     description: GUIDE_DESCRIPTION,
-    brief: 'the shift procedure and record formats, optionally by section.',
     schema: GUIDE_SCHEMA,
   },
-  [TOOL]: { label: 'Shift', description: TOOL_DESCRIPTION, brief: 'make a shift.', schema: TOOL_SCHEMA },
+  [TOOL]: { label: 'Shift', description: TOOL_DESCRIPTION, schema: TOOL_SCHEMA },
   [HISTORY_TOOL]: {
     label: 'Shift history',
     description: HISTORY_DESCRIPTION,
-    brief: 'what happened in past shifts, briefly.',
     schema: HISTORY_SCHEMA,
   },
   [STATUS_TOOL]: {
     label: 'Shift status',
     description: STATUS_DESCRIPTION,
-    brief: 'how full the history is, when the next hints come, and what it grew from.',
     schema: STATUS_SCHEMA,
   },
   [SIZES_TOOL]: {
     label: 'Shift sizes',
     description:
       'Report estimated token counts by entity for the session and continuation, and for the last three saved letters. Returns sizes and paths only.',
-    brief: 'sizes of delivered records and saved letters.',
     schema: SETUP_SCHEMA,
   },
   [SETUP_TOOL]: {
     label: 'Shift setup',
     description: `${SETUP_DESCRIPTION} Use section runtime for archive information or tasks for Shift board commands.`,
-    brief: 'report project setup, record checks and missing map summaries on request.',
     schema: { type: 'object', properties: { section: { type: 'string', enum: ['runtime', 'tasks', 'sbd'] } } },
   },
   [OUTLINE_TOOL]: {
     label: 'Document outline',
     description: OUTLINE_DESCRIPTION,
-    brief: "a document's description and sections with line numbers: read only the section you need.",
     schema: OUTLINE_SCHEMA,
   },
   [MENTIONS_TOOL]: {
     label: 'Documents mentioning a file',
     description: MENTIONS_DESCRIPTION,
-    brief: 'which documents mention a file: call it after changing code, before calling the work done.',
     schema: MENTIONS_SCHEMA,
   },
 }

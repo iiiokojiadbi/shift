@@ -38,7 +38,9 @@ export function routes({ catalog, port, origin }) {
       if (req.method === 'GET' && url.pathname === '/api/health') return send(200, { service: 'shift', catalog })
       if (req.method === 'GET' && url.pathname === '/api/projects') return send(200, await projects())
       if (req.method === 'GET' && url.pathname === '/api/settings') return send(200, workspaceSettings())
-      const match = /^\/api\/project\/([a-f0-9-]+)\/(settings|cases|ideas|decisions|map|document|history|contexts)$/.exec(url.pathname)
+      const match = /^\/api\/project\/([a-f0-9-]+)\/(settings|cases|ideas|decisions|map|records|document|history|contexts)$/.exec(
+        url.pathname,
+      )
       const project = match && (await registeredProject(match[1]))
       if (!project) return send(404, { error: 'Unknown project' })
       const current = await workspaceProject(project.root, { exact: true })
@@ -48,6 +50,7 @@ export function routes({ catalog, port, origin }) {
         id = url.searchParams.get('id')
       const editable = section === 'document' || section === 'decisions'
       if (req.method === 'GET') {
+        if (section === 'map' && url.searchParams.get('view') === 'index') return send(200, await projectView(current, 'navigation'))
         if (editable && url.searchParams.get('view') === 'edit') return send(200, await editRecord(current, section, id))
         if (section === 'cases' && url.searchParams.get('view') === 'prefix') return send(200, await cases(project.root, 'prefix'))
         if (section === 'ideas') return send(200, await ideas(project.root, 'list'))

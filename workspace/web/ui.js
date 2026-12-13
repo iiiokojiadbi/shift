@@ -23,7 +23,9 @@ export function el(tag, text, cls) {
   return node
 }
 const paths = {
+  lock: 'M6 10h12v10H6z M8 10V7a4 4 0 0 1 8 0v3 M12 14v2',
   ideas: 'M9 18h6 M10 21h4 M9 15C9 13 5.5 12 5.5 8.5a6.5 6.5 0 1 1 13 0C18.5 12 15 13 15 15z',
+  layers: 'M12 3L2 8l10 5 10-5z M2 12l10 5 10-5 M2 16l10 5 10-5',
   book: 'M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14',
   code: 'M8 6l-6 6 6 6 M16 6l6 6-6 6 M14 4l-4 16',
   undo: 'M9 5l-5 5 5 5 M4 10h10a6 6 0 0 1 0 12h-3',

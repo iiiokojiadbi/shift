@@ -135,6 +135,7 @@ test('collapsed navigation previews the nearest group over the board without mov
   const board = await page.locator('.board').boundingBox()
   assert.ok(compact.width < full.width)
   const reveal = async row => {
+    await row.scrollIntoViewIfNeeded()
     const icon = row.locator('svg').first()
     const before = await icon.boundingBox()
     assert.ok((await row.boundingBox()).width < compact.width)
@@ -151,9 +152,9 @@ test('collapsed navigation previews the nearest group over the board without mov
   const folder = page.locator('#nav .folder')
   const file = page.locator('#nav .folder + .nav-items button')
   const map = page.locator('[data-page=map]')
-  const docs = page.locator('.tree-head').first()
-  await reveal(docs)
-  assert.equal((await map.boundingBox()).width, (await docs.boundingBox()).width)
+  const shift = page.locator('.tree-head', { hasText: 'SHIFT' })
+  await reveal(shift)
+  assert.equal((await map.boundingBox()).width, (await shift.boundingBox()).width)
   await page.mouse.move(500, 20)
   await reveal(folder)
   assert.ok(await file.isVisible())
@@ -161,7 +162,7 @@ test('collapsed navigation previews the nearest group over the board without mov
   const nextIcon = await siblings.locator('svg').first().boundingBox()
   assert.ok((await file.boundingBox()).x > nextIcon.x + nextIcon.width)
   assert.ok((await map.boundingBox()).width < compact.width)
-  assert.ok((await docs.boundingBox()).width < compact.width)
+  assert.ok((await shift.boundingBox()).width < compact.width)
   await file.hover()
   await page.mouse.move(500, 20)
   assert.ok(await file.isHidden())
@@ -198,15 +199,27 @@ test('a folded section can preview a folder and open a file without changing the
   const { page, url, cwd } = await workspace(t)
   await mkdir(join(cwd, 'docs'))
   await writeFile(join(cwd, 'docs/guide.md'), '## Example\n\nOpened from the folder')
-  await writeFile(join(cwd, '.shift/SHIFT.md'), '# Map\n<!-- shift:docs — generated -->\n- `docs/guide.md` — Guide\n<!-- /shift:docs -->\n')
+  await writeFile(
+    join(cwd, '.shift/SHIFT.md'),
+    '# Map\n<!-- shift:docs — generated -->\n- `README.md` — Intro\n- `docs/guide.md` — Guide\n<!-- /shift:docs -->\n',
+  )
   await page.goto(url)
-  const docs = page.locator('.tree-head').first()
+  const docs = page.locator('.tree-head', { hasText: 'Документация' })
+  const intro = page.locator('#nav button[title="README.md"]')
   const folder = page.locator('#nav .folder')
   const file = page.locator('#nav .folder + .nav-items button')
   await docs.click()
   await page.locator('#collapse button').click()
   await page.locator('[data-page=journal]').focus()
-  for (const row of [docs, page.locator('[data-page=map]'), folder, file]) {
+  for (const row of [
+    page.locator('.tree-head').first(),
+    page.locator('[data-page=map]'),
+    page.locator('[data-record="board.md"]'),
+    docs,
+    intro,
+    folder,
+    file,
+  ]) {
     await page.keyboard.press('Tab')
     assert.ok(await row.evaluate(node => node === document.activeElement))
   }
@@ -217,7 +230,7 @@ test('a folded section can preview a folder and open a file without changing the
   const trigger = await folder.boundingBox()
   await folder.hover()
   assert.deepEqual(await folder.boundingBox(), trigger)
-  assert.ok(await page.locator('[data-page=map]').isHidden())
+  assert.ok(await intro.isHidden())
   await file.click()
   await page.getByText('Opened from the folder').waitFor()
   await page.locator('#collapse button').click()
@@ -674,6 +687,56 @@ test('all cases nests visible children with their epic across sorting, filters a
   await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
   await group.waitFor({ state: 'hidden' })
   assert.deepEqual(await titles(), ['Alpha', 'Beta', 'Other'])
+})
+
+test('SHIFT lists current records, keeps the map interactive and leaves OWNER in Decisions', { skip: !executablePath }, async t => {
+  const { page, cwd, url, run } = await workspace(t)
+  const put = (name, text) => writeFile(join(cwd, '.shift', name), text)
+  await put('OWNER.md', '## Rules\n\n- Ours\n  Permanent')
+  await put('settings.toml', 'schema_version = 3\n[files]\nglossary = "terms.md"\n')
+  const glossary = '# Terms\n\n## Device\nVariants: devices\nMeans: The **current** term.'
+  await writeFile(join(cwd, 'terms.md'), glossary)
+  await put('GLOSSARY.md', 'Obsolete')
+  await put('SHIFT.md', '# Map\n<!-- shift:docs — generated -->\n- `terms.md` — Terms\n- `README.md` — Intro\n<!-- /shift:docs -->\n')
+  await page.goto(url)
+  const items = page.locator('#nav [data-record]')
+  await items.first().waitFor()
+  assert.deepEqual(await items.allTextContents(), ['SHIFT.md', 'GLOSSARY.md', 'board.md'])
+  assert.equal(await page.locator('#nav button[title="terms.md"]').count(), 0)
+  assert.equal(await page.locator('#nav button[title="README.md"]').count(), 1)
+  const terms = page.locator('[data-record="GLOSSARY.md"]')
+  await terms.click()
+  await page.locator('article strong', { hasText: 'current' }).waitFor()
+  assert.equal(await page.locator('article [contenteditable=true]').count(), 0)
+  assert.equal(await terms.getAttribute('title'), 'Глоссарий проекта')
+  await page.getByRole('button', { name: 'English' }).click()
+  assert.equal(await terms.getAttribute('title'), 'Project glossary')
+  assert.equal(run('glossary'), glossary)
+  assert.equal(run('records', 'GLOSSARY.md'), glossary)
+  await page.reload()
+  await page.locator('article h2', { hasText: 'Device' }).waitFor()
+  await page.locator('[data-record="board.md"]').click()
+  await page.locator('article h1', { hasText: 'Project' }).waitFor()
+  await put('letter.md', '## Next\n\nResume here')
+  await page.locator('[data-page=map]').click()
+  await page.locator('article button', { hasText: 'README.md' }).waitFor()
+  assert.deepEqual(await items.allTextContents(), ['SHIFT.md', 'GLOSSARY.md', 'board.md'])
+  assert.throws(() => run('records', 'letter.md'), /Unknown Shift record/)
+  assert.deepEqual(
+    run('records').map(row => row.name),
+    await items.allTextContents(),
+  )
+  const root = new URL(url)
+  const api = `${root.origin}/api/project/${root.searchParams.get('project')}/records`
+  for (const name of ['OWNER.md', 'letter.md', '../terms.md', 'knowledge/traps.md', 'settings.toml']) {
+    assert.equal((await fetch(`${api}?id=${encodeURIComponent(name)}`)).status, 400)
+  }
+  assert.equal((await fetch(`${api}?id=board.md`, { method: 'POST' })).status, 405)
+  await page.evaluate(id => sessionStorage.setItem('open-projects', JSON.stringify([[id, 'letter.md']])), root.searchParams.get('project'))
+  await page.reload()
+  await page.locator('.board').waitFor()
+  assert.equal(await page.locator('[data-record="letter.md"]').count(), 0)
+  assert.equal(await readFile(join(cwd, '.shift/letter.md'), 'utf8'), '## Next\n\nResume here')
 })
 
 test('owner navigation hides groups and keeps both directions of a legacy footnote', { skip: !executablePath }, async t => {
@@ -1902,6 +1965,99 @@ test('command lists scroll inside the frame and stop at the last command', { ski
   }
 })
 
+test('erasing decision text never demotes a group or merges its rules', { skip: !executablePath }, async t => {
+  const { page, run, cwd, url } = await workspace(t)
+  const source = '# Owner\n\n## Language\n\n- One\n  Permanent main\n- Two\n  Permanent main\n\n## Deploy\n\n- Verify\n  Until done'
+  await writeFile(join(cwd, '.shift/OWNER.md'), source)
+  await page.goto(url)
+  const doc = page.locator('[name=record]')
+  const press = key => page.keyboard.press(key)
+  const atStart = async row => {
+    await row.click({ position: { x: 1, y: 10 } })
+    assert.equal(await row.evaluate(() => window.getSelection().anchorOffset), 0)
+    await press('Backspace')
+  }
+  const erase = async (row, value) => {
+    await row.click()
+    await press('End')
+    for (let i = 0; i < value.length; i++) await press('Backspace')
+    await press('Backspace')
+    await press('Delete')
+  }
+  for (const [section, name] of [
+    ['decisions', 'Language'],
+    ['temporary', 'Deploy'],
+  ]) {
+    await page.locator(`[data-page=${section}]`).click()
+    const title = doc.locator('h2')
+    await erase(title, name)
+    assert.equal(await title.count(), 1)
+    assert.equal(await title.textContent(), '')
+    const blocked = await title.evaluate(
+      element =>
+        !element.dispatchEvent(new InputEvent('beforeinput', { bubbles: true, cancelable: true, inputType: 'deleteContentBackward' })),
+    )
+    assert.ok(blocked)
+    if (section === 'decisions') {
+      await page.getByRole('button', { name: 'Сохранить', exact: true }).click()
+      await page.locator('[role=alert]', { hasText: 'Введите название группы' }).waitFor()
+      assert.equal(run('decisions'), source)
+      await page.locator('[name=record]:focus').waitFor()
+      assert.ok(await title.evaluate(node => node.contains(window.getSelection().anchorNode)))
+    }
+    await page.keyboard.insertText(`${name} revised`)
+    await atStart(title)
+    await press('End')
+    await press('Delete')
+    assert.equal(await title.count(), 1)
+    const rule = doc.locator('li p').first()
+    await atStart(rule)
+    if (section === 'decisions') {
+      await erase(rule, 'One')
+      await page.getByRole('button', { name: 'Сохранить', exact: true }).click()
+      await page.locator('[role=alert]', { hasText: 'Напишите правило' }).waitFor()
+      assert.equal(run('decisions'), source)
+      await page.locator('[name=record]:focus').waitFor()
+      assert.ok(await rule.evaluate(node => node.contains(window.getSelection().anchorNode)))
+      await page.keyboard.insertText('First')
+      assert.equal(await doc.locator('li').count(), 2)
+      assert.equal(await title.locator('[aria-haspopup=listbox]').textContent(), 'main')
+    }
+    await saveRecord(page)
+  }
+  assert.equal(run('decisions'), source.replace('Language', 'Language revised').replace('Deploy', 'Deploy revised').replace('One', 'First'))
+})
+
+test('empty case rows and idea headings keep their outer structure on repeated deletion', { skip: !executablePath }, async t => {
+  const { page, run, url } = await workspace(t)
+  run('idea', 'create', 'Group', '--point', 'Point')
+  run('case', 'create', 'Card', '--criteria', '- [x] Check', '--decision', 'Rule')
+  await page.goto(url)
+  const replace = async (target, value) => {
+    const text = await target.textContent()
+    await target.click()
+    await page.keyboard.press('End')
+    for (let i = 0; i <= text.length; i++) await page.keyboard.press('Backspace')
+    await page.keyboard.press('Delete')
+    await page.keyboard.insertText(value)
+  }
+  await page.locator('[data-page=ideas]').click()
+  await replace(page.locator('[data-idea] h2').getByText('Group', { exact: true }), 'New group')
+  await replace(page.locator('[data-idea] li').getByText('Point', { exact: true }), 'New point')
+  await page.getByRole('button', { name: 'Сохранить', exact: true }).click()
+  await page.locator('[data-idea] h2').getByText('New group', { exact: true }).waitFor()
+  await page.locator('[data-idea] li').getByText('New point', { exact: true }).waitFor()
+  await page.locator('[data-page=cases]').click()
+  await page.locator('.card').click()
+  for (const field of ['criteria', 'decision']) {
+    const list = page.locator(`[name=${field}]`)
+    await replace(list.locator('li[data-item] p'), 'Replacement')
+    assert.equal(await list.locator('li[data-item] p').textContent(), 'Replacement')
+    assert.equal(await list.locator('li[data-placeholder]').count(), 1)
+  }
+  assert.ok(await page.locator('[name=criteria] li[data-item] input').isChecked())
+})
+
 test('owner navigation shows two pages and both block menus offer only group and rule', { skip: !executablePath }, async t => {
   const { page, run, cwd, url } = await workspace(t)
   const initial = '# Решения\n\n## Работа с делами\n\n- Сохранить итог.\n  Permanent'
@@ -2134,6 +2290,81 @@ test('dirty cards guard reload and older servers cannot corrupt multiple sources
   assert.deepEqual(run('case', 'show', row.id).sources, row.sources)
 })
 
+test('generated contents and annotations stay locked while heading edits rebuild the contents', { skip: !executablePath }, async t => {
+  const { page, url, cwd } = await workspace(t)
+  await mkdir(join(cwd, 'docs'))
+  await writeFile(join(cwd, '.shift/settings.toml'), 'schema_version = 3\n[docs]\ndirs = ["docs"]\ntoc = true\n')
+  const file = join(cwd, 'docs/guide.md')
+  const source = [
+    '---',
+    'description: Example',
+    '---',
+    '',
+    '# Guide',
+    '',
+    '<!-- toc -->',
+    '- Slots',
+    '<!-- /toc -->',
+    '',
+    '## Slots',
+    '<!-- shift:summary Keep this. -->',
+    '',
+    'Text',
+    '',
+  ].join('\n')
+  await writeFile(file, source)
+  await writeFile(join(cwd, '.shift/SHIFT.md'), '# Map\n<!-- shift:docs — generated -->\n- `docs/guide.md` — Guide\n<!-- /shift:docs -->\n')
+  await page.goto(url)
+  await page.locator('[data-page=map]').click()
+  await page.locator('#content button', { hasText: 'docs/guide.md' }).click()
+  const doc = page.locator('[name=record]')
+  const toc = doc.locator('[data-source-block]').filter({ hasText: 'Оглавление обновляется автоматически' })
+  await toc.locator('li', { hasText: 'Slots' }).waitFor()
+  const controls = page.locator('.md-rail button:visible')
+  const locked = doc.locator('[data-source-block]')
+  assert.equal(await locked.count(), 3)
+  for (const block of await locked.all()) {
+    assert.equal(await block.getAttribute('contenteditable'), 'false')
+    assert.equal(await block.locator('svg').count(), 1)
+    await doc.locator('h1').hover()
+    assert.equal(await controls.count(), 2)
+    await block.hover()
+    assert.equal(await controls.count(), 0)
+    await block.click()
+    assert.ok(await block.evaluate(el => el === document.activeElement))
+    assert.equal(await controls.count(), 0)
+    assert.equal(await block.evaluate(el => getComputedStyle(el).outlineStyle), 'none')
+    assert.equal(await page.evaluate(() => window.getSelection()?.toString()), '')
+  }
+  await doc.locator('h1').hover()
+  await controls.last().click()
+  await page.getByRole('button', { name: 'Дублировать блок' }).waitFor()
+  assert.equal(await page.getByRole('button', { name: 'Поднять блок' }).count(), 0)
+  await doc.locator('h1').click()
+  await doc.locator('h1').hover()
+  const grip = await controls.last().boundingBox()
+  const metadata = await locked.first().boundingBox()
+  await page.mouse.move(grip.x + 4, grip.y + 4)
+  await page.mouse.down()
+  await page.mouse.move(metadata.x + 6, metadata.y + 6, { steps: 5 })
+  await page.mouse.up()
+  assert.equal(await doc.locator(':scope > [data-source-block]:first-child').count(), 1)
+  const row = await toc.locator('li').boundingBox()
+  await page.mouse.move(row.x + 1, row.y + 8)
+  await page.mouse.down()
+  await page.mouse.move(row.x + 60, row.y + 8, { steps: 5 })
+  await page.mouse.up()
+  assert.equal(await page.evaluate(() => window.getSelection()?.toString().trim()), 'Slots')
+  for (const level of ['h1', 'h2']) {
+    await doc.locator(level).click()
+    await page.keyboard.press('End')
+    await page.keyboard.insertText(' revised')
+  }
+  await saveRecord(page)
+  await toc.locator('li', { hasText: 'Slots revised' }).waitFor()
+  assert.equal(await readFile(file, 'utf8'), source.replace('Guide', 'Guide revised').replaceAll('Slots', 'Slots revised'))
+})
+
 test('a stale section opens the full document and Backspace preserves its protected hint', { skip: !executablePath }, async t => {
   const { page, url, cwd } = await workspace(t)
   await mkdir(join(cwd, 'docs'))
@@ -2153,7 +2384,7 @@ test('a stale section opens the full document and Backspace preserves its protec
   await page.keyboard.press('Backspace')
   assert.equal(await doc.locator('[data-source-block]').count(), 2)
   await doc.locator('[data-source-block]').last().hover()
-  assert.ok(await page.locator('.md-rail button').last().isHidden())
+  assert.equal(await page.locator('.md-rail button:visible').count(), 0)
   await page.keyboard.press('End')
   await page.keyboard.insertText(' updated')
   await saveRecord(page)

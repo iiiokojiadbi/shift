@@ -95,7 +95,7 @@ async function recordsState(project: Project): Promise<string> {
   const stale = await staleLayout(project)
   if (stale !== null) return stale
   const work = await readRecords(project)
-  if (work === null) return `No board yet: create ${BOARD} by the sections in ${GUIDE_TOOL} before the first shift.`
+  if (work === null) return `No board yet: create ${BOARD} using ${GUIDE_TOOL}(section="board") before the first shift.`
   const problem = await currentWorkProblem(project, work)
 
   return problem === null

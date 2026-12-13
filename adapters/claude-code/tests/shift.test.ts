@@ -514,6 +514,9 @@ test('the guide directs agents to the project CLI without exposing task tools', 
   expect(String(guide.result)).toContain('sft case show')
   expect(String(guide.result)).not.toContain('task_open')
   expect(String(guide.result)).not.toContain('shift_migrate')
+  const letter = await $.tool.call({ tool: 'mcp__shift__shift_guide', section: 'letter' })
+  expect(String(letter.result)).toContain('Where I am')
+  expect(String(letter.result)).not.toContain('sft case show')
 })
 
 test('a hint goes with a tool result and with a prompt, and a let-go starts a new stretch', async ($, on) => {
@@ -1053,8 +1056,9 @@ test('a project that has not started Shift registers the start tool alone — no
   expect(await tasks()).toEqual({ text: 'Shift is not started in this project. Ask the agent to start it.' })
   expect(files.size).toBe(1)
 
-  const begun = await $.tool.call({ tool: 'mcp__shift__shift_start' })
+  const begun = await $.tool.call({ tool: 'mcp__shift__shift_start', language: 'en' })
   expect(String(begun.result)).toContain('# Shift')
+  expect(String(begun.result)).toContain("Write decisions in the user's language")
   expect(registered).toContain('shift')
   expect(commands).toEqual(['unshift', 'shift-tasks', 'shift'])
   expect((await compose()).sections.map(section => section.id)).toContain('shift:doctrine')
@@ -1187,7 +1191,8 @@ test('settings turn the mod off in a project: no tools, no doctrine; without doc
   expect(registered).toContain('shift')
   expect(registered).not.toContain('doc_outline')
   const doctrineText = (await compose()).sections.find(section => section.id === 'shift:doctrine')?.text
-  expect(doctrineText).toContain('- `shift_setup` — ')
+  expect(doctrineText).toContain('shift_guide(section="letter")')
+  expect(doctrineText).not.toContain('## Tools')
   expect(doctrineText).not.toContain('docs_mentioning')
 
   registered.length = 0

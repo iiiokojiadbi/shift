@@ -1,12 +1,12 @@
 // Generated from core/src by scripts/sync-core.ts — edit the source, not this copy.
 import { keepRecordsOut, staleLayout } from './flows'
-import { BOARD, DIR, EMPTY_BOARD, KINDS, KNOWLEDGE, NAMES, SETTINGS } from './layout'
+import { BOARD, DIR, EMPTY_BOARD, KINDS, KNOWLEDGE, NAMES, OWNER, SETTINGS } from './layout'
 import { pendingMap, prepareMapImport } from './map-import'
 import { basename } from './paths'
 import { ARCHIVE_DB } from './saved'
 import { DEFAULT_SETTINGS, type ParsedSettings, parseSettings, type Settings, settingsDocument } from './settings'
 import type { Store } from './store'
-import { OFF_START } from './texts/prompts'
+import { FIRST_DECISION, OFF_START } from './texts/prompts'
 import { WorkingRecords } from './working'
 
 // One project as an operation of the mod sees it: its files and its settings, read once when the operation starts.
@@ -84,6 +84,15 @@ async function hasRecords(store: Store, root: string): Promise<boolean> {
     : false
 }
 
+export function visibleMap(project: Project, text: string | null) {
+  const pending = pendingMap(text)
+  if (!pending) return text
+  // An interrupted import is private to startup. Once settings commit, its
+  // selected rules can be read even before startup removes the marker.
+  if (project.problem || project.settings.files.legacyMap) return null
+  return project.settings.docs.exclude.includes(pending.path) ? pending.rules : ''
+}
+
 // `lifecycle` says what the caller may write: `'start'` is a session's start, which migrates what is there and never
 // creates anything; `'init'` is the owner's word to start Shift in a project that has none. Every other load is read-only.
 export async function loadProject(
@@ -117,12 +126,7 @@ export async function loadProject(
       read: async path => {
         const text = await records.read(path)
         if (path !== map) return text
-        const pending = pendingMap(text)
-        if (!pending) return text
-        // An interrupted import is private to startup. Once settings commit, its
-        // selected rules can be read even before startup removes the marker.
-        if (p.problem || p.settings.files.legacyMap) return null
-        return p.settings.docs.exclude.includes(pending.path) ? pending.rules : ''
+        return visibleMap(p, text)
       },
     }
     return p
@@ -236,12 +240,13 @@ async function plan(
 }
 
 // Start Shift in a project that has none, on the owner's word: the settings a start writes, kept out of the project's
-// git, and an empty board — the record whose presence makes the project started. `created`: this call wrote the
+// git, an empty board and the default language decision shared by both roles. `created`: this call wrote the
 // board; false when a board was already there; `noBoard`: a project that runs without a board, which a start does not
 // invent one for. Every step decides on a project read afresh: what the owner or another chat did in between decides,
 // and the state it ended in is the answer.
 export async function startProject(
   project: Project,
+  language: keyof typeof FIRST_DECISION = 'ru',
 ): Promise<{ deny: string } | { project: Project; created: boolean } | { project: Project; noBoard: true }> {
   // The disk store: a project passed in may hold a view of records that are gone by now.
   const store = project.working?.disk ?? project.store
@@ -261,8 +266,24 @@ export async function startProject(
   if ('deny' in kept) return kept
   let failure: string | null = null
   try {
-    // Created, never overwritten: a board that appeared meanwhile is the other starter's.
-    await current.store.write(board, EMPTY_BOARD, null)
+    // Initialize both records in one archive transaction. Never restore a revoked
+    // decision on session startup, on retry or in an existing project.
+    const owner = `${root}/${OWNER}`
+    const ownerExists = await store.exists(owner, 'checked')
+    if (ownerExists && !(await readable(store, owner))) return { deny: `Could not create ${OWNER}. Check the path and retry.` }
+    if (current.working && !ownerExists && !(await store.exists(board))) {
+      await current.working.put({
+        [NAMES.board]: { text: EMPTY_BOARD, revision: '' },
+        [NAMES.owner]: { text: FIRST_DECISION[language], revision: '' },
+      })
+    } else {
+      await current.store.write(board, EMPTY_BOARD, null)
+      try {
+        await current.store.write(owner, FIRST_DECISION[language], null)
+      } catch (error) {
+        if (!(await readable(current.store, owner))) return { deny: `Created ${BOARD} but could not create ${OWNER}: ${String(error)}` }
+      }
+    }
   } catch (error) {
     failure = `Could not create ${BOARD}: ${String(error)}`
   }

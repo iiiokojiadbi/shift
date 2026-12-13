@@ -160,7 +160,8 @@ export async function acceptShift(project: Project, call: ShiftCall): Promise<{ 
   const stale = await staleLayout(project)
   if (stale !== null) return { deny: stale }
   const letter = await store.read(resolvePath(root, input.letter))
-  if (letter === null) return { deny: `No letter at ${input.letter}. Write it (usually ${LETTER}) and call again.` }
+  if (letter === null)
+    return { deny: `No letter at ${input.letter}. Write it (usually ${LETTER}) using ${GUIDE_TOOL}(section="letter") and call again.` }
   const letterProblem = checkLetter(letter)
   if (letterProblem !== null) return { deny: letterProblem }
 
@@ -175,7 +176,7 @@ export async function acceptShift(project: Project, call: ShiftCall): Promise<{ 
   if ('deny' in kept) return kept
   if (settings.enabled) await refreshDocs(project)
   const work = await readRecords(project)
-  if (work === null) return { deny: `No board: create ${BOARD} by the sections in ${GUIDE_TOOL} and call again.` }
+  if (work === null) return { deny: `No board: create ${BOARD} using ${GUIDE_TOOL}(section="board") and call again.` }
   const entries = await savedEntries(project)
   const workProblem = await currentWorkProblem(project, work, entries)
   if (workProblem !== null) return { deny: workProblem }

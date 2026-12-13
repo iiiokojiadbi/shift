@@ -1,5 +1,6 @@
-import { BOARD, TOOL } from './layout'
+import { BOARD } from './layout'
 import { formatK } from './markdown'
+import { SHIFT_CHECKLIST } from './texts/prompts'
 import type { Gauge, HintTargets, Reading } from './types'
 
 // A stretch needs enough new work to justify the cost of a voluntary shift.
@@ -67,7 +68,7 @@ function softHint(grown: number, growth: Record<string, number>): string {
 }
 
 function finalHint(tokens: number, limit: number, growth: Record<string, number>): string {
-  return `Shift hint: ${formatK(tokens)} of ${formatK(limit)} used — close to the point where the harness lets the history go by itself, without your letter.${sources(growth)} Shift now. Check the records, write your letter and call \`${TOOL}\`.`
+  return `Shift hint: ${formatK(tokens)} of ${formatK(limit)} used — close to the point where the harness lets the history go by itself, without your letter.${sources(growth)} Shift now. ${SHIFT_CHECKLIST}`
 }
 
 // Token counts per row are not known, so the growth is counted in characters and named by shares.

@@ -15,7 +15,7 @@ description: Start a project, restore a letter, delegate to workers and track wo
 ## Start in a project
 <!-- shift:summary Find the command for a manual shift, a restore or a context size estimate. -->
 
-Open a session in the project and give the agent work. Shift stays out of a project until you ask for it: it writes nothing there, adds nothing to the agent's prompt and sends no reminders. Say "start Shift" and the agent starts it — commented settings in `.shift/settings.toml` and an empty board — then sees the documentation map and record instructions. The agent maintains its board and chooses when to shift. A final reminder tells it when the current stretch should end.
+Open a session in the project and give the agent work. Shift stays out of a project until you ask for it: it writes nothing there, adds nothing to the agent's prompt and sends no reminders. Say "start Shift" and the agent starts it — commented settings in `.shift/settings.toml`, an empty board and a shared [decision language rule](records.md#starting-a-project) — then sees the documentation map and record instructions. The agent maintains its board and chooses when to shift. A final reminder tells it when the current stretch should end.
 
 | Action | Codex | Other hosts |
 |---|---|---|

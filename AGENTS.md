@@ -48,7 +48,7 @@ This project keeps internal Markdown and saved shifts in `.shift/history.db` and
 - Put behavior shared by adapters in the core over a port. Keep host wiring, state placement, measurement, the host call and delivery in the adapter.
 - A flow takes the loaded `Project`. Load it once per hook or tool call using the adapter's project helper.
 - Edit shared logic in `core/src/`, then run `bun run sync-core`. Regenerate after `bun run fix` touches the core. The [upgrade chapter](docs/records.md#upgrading-an-existing-project) generates the bundled guide.
-- Write code, repository docs, prompts, tools and internal Shift records in English. Follow the owner's language choice for task tracker entries. Use “shift” in model-facing instructions and interpolate limits from the constants the validation uses.
+- Write code, repository docs, prompts, tools and internal Shift records in English, except for owner decisions, which follow the owner's language rule. Follow the owner's language choice for task tracker entries. Use “shift” in model-facing instructions and interpolate limits from the constants the validation uses.
 
 ## Checks and releases
 <!-- shift:summary Run the required checks before committing and follow the release guide for publication. -->

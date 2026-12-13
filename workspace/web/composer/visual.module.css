@@ -11,12 +11,31 @@
   overflow-wrap: anywhere;
 }
 .canvas [data-source-block] {
-  padding: 4px 8px;
+  position: relative;
+  cursor: default;
+  user-select: text;
+  padding: 4px 8px 4px 29px;
   border-radius: 4px;
   font-size: 0.85em;
   color: var(--sub);
   white-space: pre-wrap;
   background: var(--pale);
+}
+
+.canvas [data-source-block][tabindex="-1"] {
+  outline: none;
+}
+.canvas [data-source-block] > svg {
+  position: absolute;
+  inset-inline-start: 8px;
+  top: calc(4px + 0.8em);
+  transform: translateY(-50%);
+  width: 14px;
+  height: 14px;
+}
+.canvas [data-source-block] > :is(ul, ol, p) {
+  white-space: normal;
+  margin-block: 0;
 }
 
 .canvas :is(h1, h2, h3) {

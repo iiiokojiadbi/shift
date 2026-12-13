@@ -128,6 +128,7 @@ test('a project without docs shows no docs tools, neither as tools nor in the do
   expect(run.systemPromptOptions.sections.shift).not.toContain('doc_outline')
   expect([...pi.tools.keys()].filter(name => name.startsWith('task_'))).toEqual([])
   expect(await pi.call('shift_guide', { section: 'records' })).toContain('sft case show ID --json')
+  expect(await pi.call('shift_guide', { section: 'board' })).toContain('Current focus')
   expect(pi.tools.get('shift_guide')?.executionMode).toBeUndefined()
 })
 

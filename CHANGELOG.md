@@ -2,6 +2,22 @@
 
 The adapters share the project's version number. Newest first.
 
+## 0.52.0
+
+### Added
+
+- Open the current map, glossary and shared board in the [SHIFT section](docs/workspace.md#read-the-context) of the workspace. Only existing records appear. Use `sft records` to list them and `sft records board.md` to read one. Owner rules stay in Decisions and the working letter stays with the agent.
+- New projects start with a shared rule to write owner decisions in the user's language until explicitly revoked. Existing projects and revoked rules stay unchanged. See [Starting a project](docs/records.md#starting-a-project).
+
+### Changed
+
+- The main agent receives shorter standing instructions. It can request one [guide topic](docs/records.md) at a time with `shift_guide`. The full guide remains available. The final hint and explicit shift command now include the same letter checklist.
+- The document editor marks metadata, annotations and generated tables of contents as read-only. Moving blocks keeps frontmatter at the top. Manual tables of contents remain editable.
+
+### Fixed
+
+- Backspace and Delete at the edge of a decision keep group headings and rules separate. Saving an empty heading or rule focuses the field that needs attention.
+
 ## 0.51.0
 
 ### Upgrade note

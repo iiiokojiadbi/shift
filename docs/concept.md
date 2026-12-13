@@ -15,7 +15,7 @@ Long work outlives the context window, and a harness's own compaction keeps a ge
 
 The project is narrow: only this loop. Not a transport between sessions, not orchestration. It replaced the `shift`/`unshift` skills, which did the same by hand and left the agent hard to resume when the records were loose. The rest of the design is in `docs/records.md` (what the agent keeps), `docs/hints.md` (when it is told to shift), `docs/architecture.md` (the code) and `docs/adapters.md` (each harness).
 
-Shift is not in a project until the owner asks for it. Until then it writes nothing there, adds nothing to the prompt and shows the agent one tool, `shift_start`. The start writes the settings and an empty board, and from then on the loop above runs. See [Starting a project](records.md#starting-a-project).
+Shift is not in a project until the owner asks for it. Until then it writes nothing there, adds nothing to the prompt and shows the agent one tool, `shift_start`. The start writes the settings, an empty board and one shared decision about language, and from then on the loop above runs. See [Starting a project](records.md#starting-a-project).
 
 ## The loop
 <!-- shift:summary Follow the agent from ordinary work through the letter to its next stretch. -->
@@ -31,17 +31,18 @@ The digest carries reasoning, the letter gives the next step and the board sets 
 ## How the model sees it
 <!-- shift:summary See which instructions, terms and records reach the agent. -->
 
+- **Give instructions when needed.** The main session keeps the work rules and the timing of a shift in its prompt. The host supplies tool descriptions. Before unfamiliar edits the agent requests a [short guide section](records.md) for that operation. A final hint or an explicit shift command includes the letter checklist. Workers have their own instructions and do not need access to the guide.
 - **Use "shift" in Shift's instructions.** Harness terms such as "compaction" can prompt a model to write a summary instead of calling the tool. The adapters translate harness outcomes for the agent.
 - **What came from the mod is tagged.** The doctrine is `<shift note="…">`, what a shift hands back is `<shift id="…">` with the letter in `<letter shift="…">`, each record in `<file path="…">`. The knowledge map comes in the session file `SHIFT.md`. Records carry headings and code blocks of their own, so only a tag marks where a file ends, and the agent tells the mod's text from the owner's instructions at once.
 - **In what order.** A model reads the start of a context as a frame, the middle weakest, the end as what to do now. So a shift hands back the records first, then earlier descriptions and any configured historical letters oldest first, then the current letter last, right before the turn. A recent shift's line is its ID and description only: a column of past `wait` pulled the agent towards waiting.
-- **In English.** Everything the agent reads — code, docs, prompts, tool descriptions, records — is in English; the readers are agents.
+- **Language.** Keep code, docs, prompts and tool descriptions in English. Follow the owner's language decision for the owner record.
 
 ## Out of scope
 <!-- shift:summary Check the boundaries before proposing selective folding or additional memory layers. -->
 
 - folding an arbitrary range, restoring a folded part, a hierarchy of folds;
 - transport and communication between sessions;
-- writing knowledge or the owner's decisions automatically: the agent writes them, the mod only checks.
+- inferring decisions or knowledge automatically. The first start supplies only the default language rule.
 
 ## Open questions
 <!-- shift:summary Review unresolved questions about recent turns and hint delivery. -->

@@ -4,6 +4,7 @@ import type { Node as Block } from '@tiptap/pm/model'
 import { Selection, type Transaction } from '@tiptap/pm/state'
 import { t } from '../i18n'
 import { icon, localize } from '../ui'
+import { isMetadata } from './document'
 import type { Option, popup } from './popup'
 
 export function blockCommands(editor: Editor, index: number, slash?: { from: number; to: number }): Option[] {
@@ -132,6 +133,7 @@ export function gutter(editor: Editor, root: HTMLElement, menu: ReturnType<typeo
   const plus = button('addBlock', 'plus')
   const grip = button('blockActions', 'grip')
   root.append(rail)
+  const firstMovable = doc.getAttribute('name') === 'record' && isMetadata(editor.state.doc.firstChild) ? 1 : 0
   const owner = !!root.dataset.owner
   let rows = rowsOf(editor.state.doc, owner)
   function element(index: number) {
@@ -155,7 +157,8 @@ export function gutter(editor: Editor, root: HTMLElement, menu: ReturnType<typeo
     if (!block || (!force && block === anchor)) return
     anchor = block
     active = index < 0 ? rows.length - 1 : index
-    grip.hidden = index < 0 || (doc.getAttribute('name') === 'record' && block.hasAttribute('data-source-block'))
+    plus.hidden = doc.getAttribute('name') === 'record' && block.hasAttribute('data-source-block')
+    grip.hidden = index < 0 || plus.hidden
     align()
   }
   function indexAt(y: number) {
@@ -219,7 +222,7 @@ export function gutter(editor: Editor, root: HTMLElement, menu: ReturnType<typeo
   function actions() {
     const list: Option[] = []
     const i = active
-    if (i > 0) list.push({ label: t('moveUp'), glyph: '↑', run: () => modify(i, i - 1) })
+    if (i > firstMovable) list.push({ label: t('moveUp'), glyph: '↑', run: () => modify(i, i - 1) })
     if (i + 1 < rows.length) list.push({ label: t('moveDown'), glyph: '↓', run: () => modify(i, i + 1) })
     const row = rows[i]
     if (row?.node.type.name === 'table') {
@@ -256,7 +259,7 @@ export function gutter(editor: Editor, root: HTMLElement, menu: ReturnType<typeo
     if (!drag || (Math.abs(e.clientY - drag.start) < 4 && drag.target === undefined)) return
     const i = indexAt(e.clientY)
     doc.querySelector('[data-moving]')?.removeAttribute('data-moving')
-    drag.target = i < 0 ? rows.length - 1 : i
+    drag.target = i < 0 ? rows.length - 1 : Math.max(firstMovable, i)
     if (drag.target !== active) element(drag.target)?.setAttribute('data-moving', drag.target < active ? 'before' : 'after')
   }
   grip.onpointerup = () => {

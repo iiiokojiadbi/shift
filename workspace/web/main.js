@@ -1,4 +1,5 @@
 import '@ui-sdk/core/web.css'
+import { NAMES } from '../../core/src/layout'
 import { configure, t } from './i18n'
 import './tokens.css'
 import './layout.css'
@@ -11,7 +12,7 @@ import { mountEditor } from './editor'
 import { renderIdeas } from './ideas'
 import { projectSettings } from './project-settings'
 import { mapLinks, renderContext, renderRecords, renderShift } from './records'
-import { $, api, button, el, icon, request, run, tool, translateLabels } from './ui'
+import { $, api, button, el, icon, localize, request, run, tool, translateLabels } from './ui'
 
 const content = $('content'),
   nav = $('nav'),
@@ -25,6 +26,12 @@ let known = [],
   generation = 0,
   live,
   filters = {}
+const mapPath = 'map?view=index'
+const recordTabs = new Map([
+  [NAMES.shift, ['board', 'projectMap']],
+  [NAMES.glossary, ['book', 'projectGlossary']],
+  [NAMES.board, ['tasks', 'projectBoard']],
+])
 const boardPath = 'cases?view=board'
 const boards = ['cases', 'list', 'archive']
 const initialId = new URLSearchParams(location.search).get('project')
@@ -159,7 +166,8 @@ function markPage() {
   const active = nav.querySelectorAll('[data-page]')
   for (const tab of active) tab.setAttribute('aria-current', String(tab.dataset.page === page))
 }
-let docs = [],
+let records = [],
+  docs = [],
   caseCount = 0
 function clearPreview() {
   const current = nav.querySelector('.preview')
@@ -227,11 +235,7 @@ function group(key, caption, symbol, children) {
 function sidebar() {
   if (!selected) return
   function tab(key, title, symbol) {
-    const b = button(
-      () => t(title),
-      () => show(key),
-      symbol,
-    )
+    const b = button(recordTabs.has(title) ? title : () => t(title), () => show(key), symbol)
     b.dataset.page = key
     b.setAttribute('aria-current', String(page === key))
     return b
@@ -262,7 +266,7 @@ function sidebar() {
     b.title = path
     folders.get(dir).push(b)
   }
-  const links = [tab('map', 'projectMap', 'board')]
+  const links = []
   for (const [folder, items] of folders) {
     if (!folder) {
       links.push(...items)
@@ -270,8 +274,20 @@ function sidebar() {
     }
     links.push(group(folder, folder.slice(0, -1), 'folder', items))
   }
+  const entries = records.map(({ name }) => {
+    const [symbol, label] = recordTabs.get(name)
+    const item = tab(name === NAMES.shift ? 'map' : name, name, symbol)
+    item.dataset.record = name
+    localize(item, () => {
+      item.title = t(label)
+    })
+    return item
+  })
+  const groups = []
+  if (entries.length) groups.push(group('shift', () => 'SHIFT', 'layers', entries))
+  if (links.length) groups.push(group('documentation', () => `${t('documentation')} (${docs.length})`, 'folder', links))
   topics.replaceChildren(
-    group('documentation', () => `${t('documentation')} (${docs.length})`, 'folder', links),
+    ...groups,
     group('decisions', () => t('decisions'), 'shield', [
       tab('decisions', 'ownerPermanent', 'check'),
       tab('temporary', 'ownerTemporary', 'history'),
@@ -378,6 +394,8 @@ async function overview(projects = api('projects')) {
   if (!known.length) content.append(el('p', () => t('noProjects'), 'empty'))
 }
 function sectionPath(key) {
+  if (key === 'map') return mapPath
+  if (recordTabs.has(key)) return `records?id=${encodeURIComponent(key)}`
   if (key === 'temporary') return 'decisions'
   if (key === 'journal') return 'contexts'
   return key === 'archive' ? `${boardPath}&archive=true` : boards.includes(key) ? boardPath : key
@@ -392,13 +410,14 @@ async function activate(id) {
     dismissMenu()
     return
   }
-  const key = opened.get(id) || 'cases'
+  const saved = opened.get(id)
+  const key = saved && (!saved.endsWith('.md') || recordTabs.has(saved)) ? saved : 'cases'
   const path = suffix => `project/${id}/${suffix}`
   // Do not change the active project or its handlers while the next view is loading.
   const section = sectionPath(key)
   const pending = viewRequest(path(section), key)
   const forIndex = name => (name === section ? pending.then(result => result?.data) : api(path(name)).catch(() => null))
-  const result = await loadView(loadSettings(path('settings')), pending, forIndex('map'), forIndex(boardPath))
+  const result = await loadView(loadSettings(path('settings')), pending, forIndex(mapPath), forIndex(boardPath))
   if (!result) return
   const [settings, view, map, active] = result
   setDialog(null)
@@ -407,7 +426,7 @@ async function activate(id) {
   selected = id
   filters = {}
   remember(key)
-  docs = mapLinks(map || '').filter(item => item.path && !item.section)
+  readIndex(map)
   caseCount = active?.length ?? 0
   appearance(settings)
   frame()
@@ -417,8 +436,15 @@ async function activate(id) {
     board.switchProject(key, view.data, preferences)
   } else render(key, section, view.data, view.etag)
 }
+function readIndex(data) {
+  // A server still running the previous package returns just the map.
+  const map = typeof data === 'string' ? data : data?.map
+  records = data?.records?.filter(item => recordTabs.has(item.name)) ?? (map ? [{ name: NAMES.shift }] : [])
+  const paths = new Set(records.map(item => item.path))
+  docs = mapLinks(map || '').filter(item => item.path && !item.section && !paths.has(item.path))
+}
 function index(key, data) {
-  if (key === 'map') docs = mapLinks(data).filter(item => item.path && !item.section)
+  if (key === 'map') readIndex(data)
   else if (['cases', 'list'].includes(key)) {
     if (caseCount !== data.length) {
       caseCount = data.length
@@ -442,7 +468,7 @@ async function viewRequest(path, key) {
   try {
     return await request(path)
   } catch (error) {
-    if (key === 'ideas' && error.status === 404) return { data: null }
+    if ((key === 'ideas' || recordTabs.has(key)) && error.status === 404) return { data: null }
     throw error
   }
 }
@@ -559,6 +585,7 @@ function workingCopy(data, path, key) {
     text: data.text,
     edit: {
       revision: data.revision,
+      generatedToc: data.generatedToc,
       path: endpoint(path ? `document?id=${encodeURIComponent(path)}` : 'decisions'),
       owner: path ? undefined : key === 'temporary' ? 'temporary' : 'permanent',
       guard: check => {

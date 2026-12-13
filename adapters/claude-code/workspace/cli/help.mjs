@@ -64,6 +64,8 @@ export const commands = {
     2,
     'decisions temporary "Keep the old path" --group Storage --until "Migration is verified"',
   ],
+  records: ['[NAME]', 'List or read current Shift records', 0, 1, 'records board.md'],
+  glossary: ['', 'Read the project glossary', 0, 0, 'glossary'],
   map: ['', 'Read the documentation map', 0, 0, 'map'],
   document: ['PATH [HEADING]', 'Read a mapped document or section', 1, 2, 'document docs/guide.md "Getting started"'],
   contexts: ['[ID]', 'Inspect prepared blocks and successful Shift document reads', 0, 1, 'contexts --json'],
@@ -108,7 +110,7 @@ const sections = [
     ],
   ],
   ['IDEAS', ['idea list', 'idea show', 'idea create', 'idea edit', 'idea item', 'idea delete', 'idea save']],
-  ['PROJECT KNOWLEDGE', ['decisions', 'map', 'document']],
+  ['PROJECT KNOWLEDGE', ['records', 'glossary', 'decisions', 'map', 'document']],
   ['SESSION RECORDS', ['contexts', 'history']],
 ]
 const hints = {

@@ -10,18 +10,19 @@ import {
   KNOWLEDGE,
   KNOWLEDGE_MAX_LINES,
   LETTER,
+  LETTER_SECTIONS,
   MENTIONS_TOOL,
   MOD,
   OUTLINE_TOOL,
   OWNER,
   OWNER_MAX_LINES,
   READ_TOOL,
+  RECORD_TOOL,
   SETUP_TOOL,
   SHIFT_FILE,
-  STATUS_TOOL,
   TOOL,
 } from '../layout'
-import { REVIEW_DESCRIPTION, TOOL_TEXTS } from './tools'
+import { type GUIDE_SECTIONS, REVIEW_DESCRIPTION } from './tools'
 import { UPGRADE_GUIDE } from './upgrade-guide'
 
 // A list of sections in their order, each with what goes in it: a section without its text does not compile.
@@ -76,7 +77,9 @@ Group rules under ## headings, up to ${OWNER_MAX_LINES} lines. Write "none" when
   Until the owner approves public access
 \`\`\`
 
-${CLOSE_CASE} ${REVIEW_OWNER} A closed case settles an expiry condition when the rule names that closure. Keep an uncertain rule in force until it is clarified. Remove exact duplicates of standing instructions. Keep one-off requests in the letter or on the case card. An existing free-form record can cross its first shift and later shifts while it matches the latest saved OWNER. Convert the whole record on edit.`
+${CLOSE_CASE} ${REVIEW_OWNER}`
+
+const OWNER_LEGACY = `A closed case settles an expiry condition when the rule names that closure. Keep an uncertain rule in force until it is clarified. Remove exact duplicates of standing instructions. Keep one-off requests in the letter or on the case card. An existing free-form record can cross its first shift and later shifts while it matches the latest saved OWNER. Convert the whole record on edit.`
 
 const KNOWLEDGE_KINDS = `- \`traps\` — what behaves not as expected: \`### <symptom>\`, then ${KINDS.traps.join(' and ')};
 - \`lessons\` — an approach that worked or failed: \`### <approach>\`, then ${KINDS.lessons.join(' and ')};
@@ -85,10 +88,10 @@ const KNOWLEDGE_KINDS = `- \`traps\` — what behaves not as expected: \`### <sy
 
 Terms are not a kind: they live in \`${GLOSSARY}\`.`
 
-const KNOWLEDGE_RULES = `\`${KNOWLEDGE}/\` is what you learned that stays true for months: traps, lessons, commands, facts. One file per kind — \`<kind>.md\`, or \`<kind>-<topic>.md\` once split by topic; a frontmatter with \`kind\` and \`about\` (what is in the file and where the neighbouring files are); entries grouped under \`##\` headings by topic. Kinds and the fields every entry carries:
+const KNOWLEDGE_RULES = `Follow \`${SHIFT_FILE}\`. Keep durable local knowledge in \`${KNOWLEDGE}/<kind>.md\` or <kind>-<topic>.md. Frontmatter needs kind and about (contents and nearby files). Group entries under ## topics with shift:summary hints.
 ${KNOWLEDGE_KINDS}
 
-No dates, no more than ${KNOWLEDGE_MAX_LINES} lines per file. Freshness is checked when an entry is used, not by age: an entry that lied is fixed or removed right away; a trap met a third time is rewritten as a rule. Writing into a section, clear out what is dead there: a trap about code that is gone, an entry a later one covers, a one-off case with no conclusion, a copy of the project's docs. The session map in \`${SHIFT_FILE}\` lists the files and their ## topics. When a symptom looks familiar, use \`${READ_TOOL}\` to open the topic or a single ### entry before investigating it again.`
+No dates. Limit each file to ${KNOWLEDGE_MAX_LINES} lines. Open familiar topics with ${READ_TOOL} before investigating. Fix or remove stale entries on use. Remove duplicates and obsolete advice. Turn a trap into a rule on its third occurrence.`
 
 const GLOSSARY_RULES = `\`${GLOSSARY}\` holds the project's own words, one article each — names, codes, abbreviations, terms that mean something particular here:
 
@@ -111,47 +114,25 @@ A \`> [!IMPORTANT]\` block in one of those documents is pinned: the map shows it
 
 Those documents the mod keeps as you write them. After an Edit or a Write the map follows at once; with \`[docs] toc = true\` each document carries a toc between \`${TOC_START}\` and \`${TOC_END}\` under its \`# \` title, written by the mod from its \`##\` and \`###\` and the \`> \` line under a heading — never edit it by hand. The rest waits until the run is over, so a set of documents can be written in any order: with the next message the mod writes the tocs of the files you wrote — by any tool, a script's change is found by its file's stamp — and checks them, in one note — the tocs it wrote, so read such a file again before editing it, and the remarks: no description, a description or a file over the limits the settings set, a link to a document that is not there. The documents with remarks also come after a shift. Use \`${SETUP_TOOL}\` to list missing map summaries.`
 
-// The section's text without its tag, for a harness that wraps a prompt section in a tag of its own; the tools are the
-// ones shown in this project, in the order given.
-const LETTER_OPENING = `Open "Where I am" with one paragraph of 2–3 short sentences (up to ${ABOUT_MAX} characters). Say what you worked on, what you found or verified, and where that leaves the work. This paragraph becomes the description in later shift history.`
-
 export function doctrineBody(tools: readonly string[]): string {
   return `# Shift
 
-The project's main session owns the shift. Delegated agents return their work to that session. You work in stretches and decide yourself when to shift: the stretch's history is let go, and you continue from where you stopped. You do not change — only what is in front of you does. So everything you need next must be in your records, and a thought you have not written down yet goes into a letter to yourself.
+Only the main session shifts. Workers return results to you. You continue from your records and letter. Read \`${BOARD}\` at startup. Create it if missing. Keep goals and focus there, next steps in the letter. On return check Next against the current board. Record the outcome before moving on.
 
-## Board and letter
+Follow \`${SHIFT_FILE}\`. Keep knowledge local by default. Open relevant sections with ${READ_TOOL} before acting. Update docs alongside interface, workflow and design changes. Verify and fix stale guidance. ${tools.includes(MENTIONS_TOOL) ? `Check ${MENTIONS_TOOL} for other references. ` : ''}For new or revised ## sections in active docs and knowledge, maintain \`<!-- shift:summary When to open this section. -->\` below the heading.
 
-\`${BOARD}\` holds stage goals and the current shared focus. Read the board when starting work in an existing project. Write the next step in the letter. Update a task, owner rule, board or glossary term when it changes. No board — create it. Before starting the next item, record the outcome of this one. Follow the project's knowledge rules in \`${SHIFT_FILE}\`. For internal records use shift_record (file-backed projects use their paths): read with numbered=true and replace lines at that revision, or replace a unique passage. For an existing mapped document use shift_read(path, numbered=true), then shift_record with action="replace", path, revision, lines and replacement. After any revision conflict, reread the whole item and reassess the edit. Never just substitute a newer revision. For a full letter, get its revision with list and replace with lines="all" and the new text only. Import validates all candidate records before saving them together. To retire a current knowledge record, move any loose original first, then use delete with its revision. At shift time, check the records and write the letter. ${LETTER_OPENING} For unfinished work, record ${NEXT_CONTENT} in Next.
+Track cases and ideas with sft. Check cases.language with sft settings --json. Use sft case list, then sft case show ID --json. Record decisions and results at the current revision. Run sft for commands or sft case edit --help for examples.
 
-${TASK_TRACKING}
+\`${OWNER}\` holds project-wide owner rules. Read it in full before editing. This copy is filtered. Revise rules in place and remove expired rules when decisions change or cases close. Keep terms in \`${GLOSSARY}\`.
 
-Update project documentation alongside changes to interfaces, workflows or design. When you find stale guidance, verify it against the code and fix it before moving on. ${tools.includes(MENTIONS_TOOL) ? `Use \`${MENTIONS_TOOL}\` to find additional filename references. ` : ''}Shift refreshes the documentation map each time you shift.
+Use ${RECORD_TOOL} for internal records and configured paths for file-backed records. After any revision conflict reread the whole item and reassess the edit. Never just substitute a newer revision. Before unfamiliar edits use ${GUIDE_TOOL}(section="board") or select owner, glossary, knowledge, docs or editing.
 
-${SECTION_SUMMARIES}
-
-\`${SHIFT_FILE}\`, \`${OWNER}\`, \`${GLOSSARY}\` come into the session. The board and letter return after a shift. The map stays in ${SHIFT_FILE}. The settings can place the owner record and glossary elsewhere in the project.
-
-When continuing a case, include its ID in the letter. Under Goal, use an unordered list of stage outcomes by default. Under Current focus, describe the work underway and any temporary condition other chats need. Update the board when that shared picture changes. On return, check whether the letter's Next still fits the current board. Dates belong to the mod's snapshots.
-
-${OWNER_PLACEMENT} ${OWNER_FORMAT} ${CLOSE_CASE} ${REVIEW_OWNER} Quote wording that determines its meaning. Keep project terms in \`${GLOSSARY}\`. Read \`${SHIFT_FILE}\` for the project's knowledge rules, documentation, knowledge topics and pinned advice. Keep knowledge local in \`${KNOWLEDGE}/\` until the owner chooses its placement.
-
-Read \`${GUIDE_TOOL}\` before your first shift in this project. For documentation and records use section "records". For the letter, a refusal or how to continue, use "flow". For plugin updates and projects with legacy files, use "migration".
-
-## When to shift
-
-Keep working until the first hint unless the owner asks for an earlier shift. Each shift rebuilds the history cache and rereads the records. A finished task alone is too early. \`${STATUS_TOOL}\` shows when the next hint comes.
-
-A soft hint is optional. Shift at a stage boundary when you can continue from your records. At the final hint, shift now. Check the records, write the letter and call \`${TOOL}\` with \`review\` before starting more work. ${REVIEW_DESCRIPTION} Use \`continue\` when work remains and you can proceed on your own.
-
-## Tools
-
-${tools.map(name => `- \`${name}\` — ${TOOL_TEXTS[name]?.brief ?? ''}`).join('\n')}`
+Keep working until a hint unless the owner requests a shift. A soft hint allows a shift at a stage boundary. At the final hint shift now. Review affected docs, section summaries and owner rules, update records, write the letter and call ${TOOL} with review. For the format use ${GUIDE_TOOL}(section="letter").`
 }
 
 // In a tag that names the mod: the agent tells this section from the owner's own instructions.
 export function doctrine(tools: readonly string[]): string {
-  return `<${MOD} note="how the ${MOD} mod works: its tools, its records and when to shift">
+  return `<${MOD} note="how the ${MOD} mod works: records and when to shift">
 ${doctrineBody(tools)}
 </${MOD}>`
 }
@@ -166,29 +147,59 @@ const DOC_WRITING = `When you change what someone using or maintaining the proje
 
 export const GRAPH_LAYOUT = `Default internal Markdown records live in .shift/history.db. Each chat writes its own letter. Record paths in the guide identify their logical names. An explicit project file source, or commit = true, stays file-backed. .shift/history.db stores letters and versioned project records for retained shifts. Copy the whole project with all writers stopped to transfer both stores and configured files.`
 
+const EDITING_RULES = `Use ${RECORD_TOOL}(action="read", name="board.md", numbered=true) for stored records. For existing mapped documents use ${READ_TOOL}(path, numbered=true). Keep the revision. Replace with ${RECORD_TOOL}(action="replace", revision=..., lines="7-12", replacement=...) and the same name or path. Supply only new Markdown. Lines start at 1 and include both ends. Use "7" for one line or "all" for the whole text. Internal records also accept a unique find instead of lines. Use revision="new" for a missing record. After a conflict reread the whole item and reassess the edit.
+
+For a draft, use checkout on the record, edit its returned path and apply its revision. Recover interrupted edits with drafts or remove them with discard. Import validates all candidate records before adopting them together. To retire current knowledge, move any loose original first, then delete at its revision. Edit file-backed records directly.`
+
+const DOC_FORMAT = `Follow the knowledge rules in \`${SHIFT_FILE}\`. Give each mapped document a frontmatter description saying when to open it. Group topics under ## headings. ${SECTION_SUMMARIES}
+
+Update the relevant passage when behavior changes. Verify commands and limits. Use ${MENTIONS_TOOL} where enabled to check other references. Keep pins (> [!IMPORTANT]) brief and essential. Shift generates the map and any enabled table of contents. Leave both to Shift. Use ${SETUP_TOOL} for missing summaries and the records section for detailed writing guidance.`
+
 export const GUIDE_RECORDS = [
   '## What goes where',
   GRAPH_LAYOUT,
-  'For a targeted edit, call shift_record(action="read", name="board.md", numbered=true), then replace at that revision with lines="7" or lines="7-12" (inclusive) and replacement containing only the new Markdown. A unique find can target part of a line instead. After a conflict, reread the entire item and reapply only changes still needed.',
+  EDITING_RULES,
   `Write the next step in the letter. ${TASK_TRACKING}`,
   BOARD_RULES,
   OWNER_RULES,
+  OWNER_LEGACY,
   GLOSSARY_RULES,
   KNOWLEDGE_RULES,
   SHIFT_RULES,
   DOC_WRITING,
 ].join('\n\n')
 
+const LETTER_RULES = `Check the board and update affected records. Write ${LETTER} with four nonempty sections under ## headings. Write "none" where empty.
+${described(LETTER_SECTIONS, {
+  'Where I am': `open with 2–3 short sentences in one paragraph (up to ${ABOUT_MAX} characters) describing the work, evidence and current state. It becomes the history description`,
+  Next: `include the case ID if applicable, ${NEXT_CONTENT}`,
+  Unverified: 'what still needs evidence',
+  Hold: 'details and constraints to keep through the shift',
+})}
+
+Use shift_record(action="list") for the revision, then shift_record(action="replace", name="letter.md", revision=..., lines="all", replacement=...) with the new letter. Use revision="new" if missing. On conflict reread and reconcile. Edit a file-backed letter directly.
+
+Call shift with the letter path, after and review. ${REVIEW_DESCRIPTION} Choose continue for autonomous work and wait for the owner's input.`
+
 export const GUIDE_FLOW = `## How to shift
 
-Get the letter revision with shift_record(action="list"). Use shift_record(action="replace", name="letter.md", revision=..., lines="all", replacement=...) with the new letter. Use revision="new" for a missing letter. On conflict, read the current letter and reconcile. For a draft, checkout the record, edit its returned path and apply its revision. Use drafts to recover an interrupted edit. A conflict keeps the file for reconciliation. In file-backed projects edit the configured paths directly. Check the board and current project records. ${REVIEW_OWNER} At the final hint, prepare the letter at ${LETTER} with four nonempty sections under level-two Markdown headings. Write "none" for a section with nothing to record:
-- Where I am: ${LETTER_OPENING}
-- Next: For unfinished work, record ${NEXT_CONTENT}. Include the case ID when continuing a case.
-- Unverified: what still needs evidence.
-- Hold: reasoning and details to carry through the shift.
+${REVIEW_OWNER}
 
-Call shift with the letter path, after and review. ${REVIEW_DESCRIPTION} Choose continue for autonomous work and wait for the owner's input. After acceptance end the turn with one line for continue, or your complete answer to the owner for wait. If refused, correct the named record and call again. Shift checks the board, owner rules, glossary, knowledge, settings, letter and recorded progress. The guide’s records section describes their formats. Read the restored letter with the board and current project records. When the letter names a case, read its current card with sft case show ID --json.
+${LETTER_RULES} After acceptance end the turn with one line for continue, or your complete answer to the owner for wait. If refused, correct the named record and call again. Shift checks the board, owner rules, glossary, knowledge, settings, letter and recorded progress. Read the restored letter with the board and current project records. When the letter names a case, read its current card with sft case show ID --json.
 
 List saved shifts with shift_history. For an older page, pass the oldest listed ID as before. Use its stable IDs to read a record, compare any pair, export or delete a completed entry. Search saved records locally with action="search" and query. The history window retains [history] full + brief shifts. Completed shifts supply the earlier descriptions and full letters, in that order. Continue from the current letter, delivered last. Read any retained letter by ID. Pending letters stay protected. To resume from a fresh chat use the unshift action.`
 
 export const GUIDE = `${GUIDE_FLOW.trimEnd()}\n\n${GUIDE_RECORDS}\n\n${UPGRADE_GUIDE}`
+
+export const GUIDES: Record<(typeof GUIDE_SECTIONS)[number], string> = {
+  board: BOARD_RULES,
+  owner: OWNER_RULES,
+  glossary: GLOSSARY_RULES,
+  knowledge: KNOWLEDGE_RULES,
+  docs: DOC_FORMAT,
+  editing: EDITING_RULES,
+  letter: LETTER_RULES,
+  flow: GUIDE_FLOW,
+  records: GUIDE_RECORDS,
+  migration: UPGRADE_GUIDE,
+}

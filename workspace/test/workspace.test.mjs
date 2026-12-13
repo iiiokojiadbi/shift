@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { execFile, spawn } from 'node:child_process'
 import { once } from 'node:events'
-import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises'
+import { link, mkdir, mkdtemp, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -20,6 +20,66 @@ test('command help exposes accepted options outside a project', async () => {
   assert.match(stdout, /Example: sft case edit CASE-1/)
   assert.equal((await run('help', 'case', 'edit')).stdout, stdout)
   await assert.rejects(run('case', 'comment', 'CASE-1', 'comment', '--title', 'ignored'), /Option --title is unavailable/)
+})
+
+test('working records omit directories, private aliases and links outside the project', async t => {
+  const { projectView, workspaceProject } = await import('../project.mjs')
+  const base = join(tmpdir(), 'shift')
+  await mkdir(base, { recursive: true })
+  const dir = await mkdtemp(join(base, 'record-alias-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const root = join(dir, 'project')
+  const letter = join(root, '.shift/letter.md')
+  await mkdir(join(root, '.shift'), { recursive: true })
+  await writeFile(letter, 'Private')
+  await writeFile(join(root, 'rules.md'), 'Rules')
+  await mkdir(join(root, 'dir.md'))
+  await link(letter, join(root, 'hard.md'))
+  await link(join(root, 'rules.md'), join(root, '.shift/board.md'))
+  const aliases = ['.shift/letter.md', 'rules.md', 'hard.md', 'dir.md']
+  if (process.platform !== 'win32') {
+    await writeFile(join(dir, 'external.md'), 'Outside')
+    await symlink(letter, join(root, 'alias.md'))
+    await symlink('../external.md', join(root, 'outside.md'))
+    await symlink(letter, join(root, '.shift/SHIFT.md'))
+    aliases.push('alias.md', 'outside.md')
+  }
+  for (const name of aliases) {
+    await writeFile(
+      join(root, '.shift/settings.toml'),
+      `schema_version = 3\ncommit = true\n[files]\nowner = "rules.md"\nglossary = "${name}"\n`,
+    )
+    const project = await workspaceProject(root)
+    assert.deepEqual(await projectView(project, 'navigation'), { map: '', records: [] })
+    assert.equal(await projectView(project, 'glossary'), '')
+    assert.equal(await projectView(project, 'map'), '')
+    await assert.rejects(projectView(project, 'records', 'GLOSSARY.md'), /Unknown Shift record/)
+    await assert.rejects(projectView(project, 'records', 'board.md'), /Unknown Shift record/)
+  }
+  await writeFile(join(root, 'terms.markdown'), 'Common terms')
+  await writeFile(join(root, '.shift/settings.toml'), 'schema_version = 3\n[files]\nglossary = "terms.markdown"\n')
+  const project = await workspaceProject(root)
+  assert.equal(await projectView(project, 'glossary'), 'Common terms')
+  assert.equal(await projectView(project, 'records', 'GLOSSARY.md'), 'Common terms')
+})
+
+test('the current map keeps an unfinished import private until the settings select it', async t => {
+  const { projectView, workspaceProject } = await import('../project.mjs')
+  const base = join(tmpdir(), 'shift')
+  await mkdir(base, { recursive: true })
+  const root = await mkdtemp(join(base, 'pending-map-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const settings = join(root, '.shift/settings.toml')
+  await mkdir(join(root, '.shift'))
+  await writeFile(join(root, '.shift/SHIFT.md'), '<!-- shift:map-import 1985668915 "old.md" -->\nStaged only\n')
+  await writeFile(settings, 'commit = true\n[files]\nshift = "old.md"\n')
+  const pending = await workspaceProject(root)
+  assert.deepEqual(await projectView(pending, 'navigation'), { map: '', records: [] })
+  await assert.rejects(projectView(pending, 'records', 'SHIFT.md'), /Unknown Shift record/)
+  await writeFile(settings, 'schema_version = 3\ncommit = true\n[docs]\nexclude = ["old.md"]\n')
+  const ready = await workspaceProject(root)
+  assert.equal(await projectView(ready, 'records', 'SHIFT.md'), 'Staged only\n')
+  assert.equal(await projectView(ready, 'map'), 'Staged only\n')
 })
 
 test('cases retire the old shift field without changing a revision on read', async t => {

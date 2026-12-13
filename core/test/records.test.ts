@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test'
 import { replaceLines, replacePassage } from '../src/editing'
 import {
+  ABOUT_MAX,
   addGrowth,
   checkLetter,
   compactInstructions,
@@ -8,6 +9,7 @@ import {
   FRESH_GAUGE,
   frontmatter,
   knowledgeMap,
+  LETTER_SECTIONS,
   OUTCOME,
   parseHistoryCount,
   parseShiftInput,
@@ -16,6 +18,8 @@ import {
   renderHistory,
   renderRecent,
   renderStatus,
+  SHIFT_CHECKLIST,
+  SHIFT_NOW,
   sections,
   shiftFill,
   shiftHint,
@@ -113,9 +117,17 @@ test('the effective limit sets the soft and final milestones, once each per stre
   expect(step(undefined)).toBeNull()
   expect(step(20_000)).toBeNull()
   expect(step(299_999)).toBeNull()
-  expect(step(300_000)).toContain('grown by 280K')
+  const soft = step(300_000)
+  expect(soft).toContain('grown by 280K')
+  expect(soft).not.toContain(SHIFT_CHECKLIST)
   expect(step(419_999)).toBeNull()
-  expect(step(420_000)).toContain('420K of 500K used')
+  const final = step(420_000)
+  expect(final).toContain('420K of 500K used')
+  expect(final).toContain(SHIFT_CHECKLIST)
+  expect(SHIFT_NOW('Keep the tests')).toContain(SHIFT_CHECKLIST)
+  expect(SHIFT_NOW('Keep the tests')).toContain('Keep the tests')
+  for (const item of [...LETTER_SECTIONS, `${ABOUT_MAX} characters`, 'no_changes_needed', 'updated'])
+    expect(SHIFT_CHECKLIST).toContain(item)
   expect(step(420_000)).toBeNull()
   expect(step(490_000)).toBeNull()
 

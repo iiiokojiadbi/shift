@@ -51,6 +51,20 @@ async function applyText(root: string, name: string, body: string) {
   await edit(root, { action: 'apply', name, revision: draft.revision })
   return draft
 }
+test('a fresh archive initializes the board and shared language rule together and respects revocation', async () => {
+  const root = await scratch('owner-language')
+  const first = await begin(root)
+  const rule = 'Вести решения на языке пользователя до прямой отмены этого решения.'
+  expect(first).toContain(rule)
+  const records = await (await project(root)).working?.all()
+  expect(records?.['board.md']).toBeDefined()
+  expect(records?.['OWNER.md']?.text).toContain(rule)
+  expect((await readWorkerContext(await project(root)))?.text).toContain(rule)
+  await applyText(root, 'OWNER.md', 'none')
+  expect(await begin(root)).not.toContain(rule)
+  expect((await (await project(root)).working?.all())?.['OWNER.md']?.text).toBe('none')
+  expect(await readdir(join(root, '.shift'))).not.toContain('OWNER.md')
+})
 test('fresh records survive a shift with the task workspace offline and no loose Markdown', async () => {
   const root = await scratch('working-records')
   await begin(root)

@@ -6,7 +6,7 @@ import { addDecision, decisionPage, saveDecisionPage } from '../decisions'
 import { changedFields, startDraft } from '../web/draft'
 import en from '../web/locales/en'
 import ru from '../web/locales/ru'
-import { markdown } from '../web/markdown'
+import { markdown, markdownBlocks } from '../web/markdown'
 import { contextFiles, mapLinks } from '../web/records.js'
 
 test('the board and case editor use the same checkbox states and preserve line positions', () => {
@@ -30,6 +30,19 @@ test('prepared context separates whole files and preserves examples inside them'
   expect(contextFiles(`Introduction\n${files}`)).toEqual([])
   expect(contextFiles(`${files}\nAfterword`)).toEqual([])
   expect(contextFiles(files.slice(0, -1))).toEqual([])
+})
+
+test('only a complete generated table of contents is locked, outside fenced examples', () => {
+  const contents = '<!-- toc -->\r\n- Overview\r\n  - Details\r\n<!-- /toc -->'
+  const example = ['```md', contents, '```'].join('\r\n')
+  const source = [example, contents, 'After'].join('\r\n\r\n')
+  const editable = (input: string, generated: boolean) =>
+    markdownBlocks(input, generated)
+      .filter(block => !block.protectedSource)
+      .map(block => input.slice(block.start, block.end))
+  expect(editable(source, true)).toEqual([example, 'After'])
+  expect(editable(source, false)).toEqual([example, '- Overview\r\n  - Details', 'After'])
+  expect(editable('<!-- toc -->\n- Incomplete', true)).toEqual(['- Incomplete'])
 })
 
 test('only the live map supplies document and section links', () => {

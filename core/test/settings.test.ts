@@ -132,12 +132,17 @@ test('a start writes usable defaults once, an empty board, and leaves optional c
   expect(begun.set.has('files.owner')).toBe(false)
   expect(begun.set.has('files.glossary')).toBe(false)
   expect(await store.read(`${R}/board.md`)).toBe(EMPTY_BOARD)
+  const owner = await store.read(`${R}/OWNER.md`)
+  expect(owner).toContain('Вести решения на языке пользователя до прямой отмены этого решения.\n  Permanent')
   const stamps = await store.stamps(R)
   expect((await open(store)).settingsText).toBe(begun.settingsText)
   expect(await store.stamps(R)).toEqual(stamps)
-  // Starting again finds the project started and changes nothing.
+  // Neither a session start nor a second explicit start restores a revoked rule.
+  await store.write(`${R}/OWNER.md`, 'none')
+  await open(store)
   const again = await begin(store)
   expect(again.settingsText).toBe(begun.settingsText)
+  expect(await store.read(`${R}/OWNER.md`)).toBe('none')
   expect(await store.read(`${R}/board.md`)).toBe(EMPTY_BOARD)
 })
 
@@ -155,6 +160,7 @@ test('a start keeps a board someone else created meanwhile, and changes nothing 
   expect(begun.project.started).toBe(true)
   expect(begun.project.settingsText).toContain('schema_version = 3')
   expect(await raced.read(`${R}/board.md`)).toBe(BOARD)
+  expect(await raced.read(`${R}/OWNER.md`)).toBeNull()
   const other = memoryStore({ [`${R}/board.md`]: BOARD })
   const already = await startProject(await loadProject(other, ROOT))
   if ('deny' in already) throw new Error(already.deny)
@@ -231,6 +237,13 @@ test('a start refuses when the owner turned Shift off since the project was load
     throw new Error('EEXIST')
   }
   expect(await startProject(await loadProject(folder, ROOT))).toEqual({ deny: expect.stringContaining('Could not create') })
+
+  const blocked = memoryStore({ [`${R}/OWNER.md/notes.txt`]: 'x' })
+  expect(await startProject(await loadProject(blocked, ROOT))).toEqual({
+    deny: expect.stringContaining('Could not create .shift/OWNER.md'),
+  })
+  expect(blocked.files.has(`${R}/board.md`)).toBe(false)
+  expect((await loadProject(blocked, ROOT)).started).toBe(false)
 
   // Off written after the project was read cold and before the start reads it again: no migration, no write at all.
   const between = memoryStore()

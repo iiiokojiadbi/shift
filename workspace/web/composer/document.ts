@@ -6,10 +6,16 @@ import type { Node as Block, Schema } from '@tiptap/pm/model'
 import { DOMSerializer, Fragment } from '@tiptap/pm/model'
 import { Plugin } from '@tiptap/pm/state'
 import { StarterKit } from '@tiptap/starter-kit'
+import { TOC_END, TOC_START } from '../../../core/src/docs'
 import { t } from '../i18n'
 import { fragment, markdownBlocks, noteBlocks } from '../markdown'
+import { icon, localize } from '../ui'
 
 const notes = new WeakMap<Block, globalThis.Node>()
+export function isMetadata(node: Block | null) {
+  return node?.type.name === 'sourceBlock' && /^---[ \t]*\r?\n/.test(node.attrs.source)
+}
+
 const sourceBlock = Node.create({
   name: 'sourceBlock',
   group: 'block',
@@ -23,16 +29,24 @@ const sourceBlock = Node.create({
     const box = document.createElement('div')
     box.dataset.sourceBlock = ''
     box.contentEditable = 'false'
-    box.title = t('sourceOnly')
+    // Without its own focus target, a click puts a caret in a neighboring editable heading.
+    if (node.type.spec.selectable === false) box.tabIndex = -1
+    const toc = raw.trimStart().startsWith(TOC_START) && raw.trimEnd().endsWith(TOC_END)
     const note = notes.get(node)
-    if (note) box.append(note.cloneNode(true))
-    else if (/^---\r?\n/.test(raw)) box.textContent = t('metadataBlock')
-    else if (/^\s*<!--/.test(raw)) box.textContent = t('annotationBlock')
-    else {
+    const label = isMetadata(node) ? 'metadataBlock' : /^\s*<!--/.test(raw) ? 'annotationBlock' : undefined
+    const caption = document.createTextNode('')
+    box.append(icon('lock'), caption)
+    localize(box, () => {
+      box.title = t('sourceOnly')
+      caption.data = toc ? t('generatedToc') : label ? t(label) : ''
+    })
+    if (toc) box.append(fragment(raw.trim().slice(TOC_START.length, -TOC_END.length)))
+    else if (note) box.append(note.cloneNode(true))
+    else if (!label) {
       // An isolated note has no reference/definition partner for the Markdown parser.
       const display = raw.replace(/^\[\^([^\]]+)\]:\s*/gm, '$1. ').replace(/\[\^([^\]]+)\]/g, '⁽$1⁾')
       box.append(fragment(display))
-      if (!box.textContent?.trim()) box.textContent = t('sourceOnly')
+      if (!box.textContent?.trim()) caption.data = t('sourceOnly')
     }
     return box
   },
@@ -41,13 +55,13 @@ const sourceBlock = Node.create({
   },
 })
 
-export function extensions(task = TaskItem) {
+export function extensions(task = TaskItem, record = false) {
   return [
     StarterKit.configure({ trailingNode: false, underline: false, link: { openOnClick: false, autolink: false, linkOnPaste: false } }),
     TaskList,
     task.configure({ nested: true }),
     TableKit,
-    sourceBlock,
+    record ? sourceBlock.extend({ selectable: false }) : sourceBlock,
   ]
 }
 
@@ -93,9 +107,9 @@ export function preview(source: string) {
 }
 
 // Only rewrite modified blocks. ProseMirror reuses untouched nodes across transactions.
-export function loadDocument(editor: Editor, source: string, prepare?: (node: Block) => Block) {
+export function loadDocument(editor: Editor, source: string, prepare?: (node: Block) => Block, generatedToc = false) {
   const eol = source.includes('\r\n') ? '\r\n' : '\n'
-  const parts = markdownBlocks(source)
+  const parts = markdownBlocks(source, generatedToc)
   const rendered = editor.view.dom.getAttribute('name') === 'record' ? noteBlocks(source) : undefined
   const original = parts.map(({ start, end, protectedSource }, index) => {
     const raw = source.slice(start, end)
@@ -116,12 +130,14 @@ export function loadDocument(editor: Editor, source: string, prepare?: (node: Bl
   // contentEditable=false protects the inside of an atom, but Backspace or a
   // range replacement can still remove the atom itself from a project file.
   if (editor.view.dom.getAttribute('name') === 'record') {
+    const metadata = isMetadata(initial.firstChild) ? initial.firstChild : null
     const protectedNodes = nodes.filter(node => node.type.name === 'sourceBlock')
     if (protectedNodes.length)
       editor.registerPlugin(
         new Plugin({
           filterTransaction(tr) {
             if (!tr.docChanged) return true
+            if (metadata && tr.doc.firstChild !== metadata) return false
             const remaining = tr.doc.content.content.filter(node => node.type.name === 'sourceBlock')
             return remaining.length === protectedNodes.length && remaining.every((node, i) => node === protectedNodes[i])
           },

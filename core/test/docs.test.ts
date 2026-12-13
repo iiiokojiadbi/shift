@@ -1,12 +1,13 @@
 import { expect, test } from 'bun:test'
 import { docOutline, docStamps, docsMentioning, docsReport, followWrite, outline, readMapped, settleDocs, withToc } from '../src/docs'
 import { sessionFiles } from '../src/flows'
-import { pinned } from '../src/markdown'
+import { formatK, pinned } from '../src/markdown'
 import { loadProject, type Project } from '../src/project'
 import { parseSettings } from '../src/settings'
 import { setupReport } from '../src/setup'
 import type { Store } from '../src/store'
 import { renderSessionFiles } from '../src/texts/prompts'
+import { sessionDoctrine } from '../src/tools'
 import { R, ROOT } from './fixtures'
 import { memoryStore, started } from './memory'
 
@@ -132,13 +133,17 @@ test('the setup report: every key with its value here and its version, and which
     [SETTINGS]: '[docs]\ntoc = true # the toc',
     [`${R}/OWNER.md`]: '# Owner decisions\n\nnone',
   })
-  const fresh = await setupReport(await at(store), null)
+  const project = await at(store)
+  const fresh = await setupReport(project, null)
   expect(fresh).toContain('- `[docs] toc` = true — set here, default false, since 0.5.0:')
   expect(fresh).toContain('- `[docs] max_lines` = unset — default, since 0.5.0:')
   expect(fresh).toContain('- `enabled` = true — default, since 0.2.9:')
   // OWNER.md's block: its tag and its text.
   expect(fresh).toContain('- `.shift/OWNER.md` — 61 characters, ~15 tokens')
-  expect(fresh).toMatch(/- the doctrine, the system prompt's "Shift" section — \d+K characters, ~\d+K tokens/)
+  const chars = sessionDoctrine(project.settings).doctrine.length
+  expect(fresh).toContain(
+    `- the doctrine, the system prompt's "Shift" section — ${formatK(chars)} characters, ~${Math.round(chars / 4)} tokens`,
+  )
   expect(fresh).toMatch(/- in all — \d+K characters/)
   expect(fresh).toContain("This session's block matches them.")
   expect(fresh).toContain('## Documents\n\nNo remarks.')

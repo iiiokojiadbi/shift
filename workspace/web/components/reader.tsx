@@ -5,7 +5,7 @@ import { Decoration, DecorationSet } from '@tiptap/pm/view'
 import { createSignal, onSettled, Show } from 'solid-js'
 import { sectionRange } from '../../../core/src/markdown'
 import { type Duration, decisionPage, permanentRecipients, saveDecisionPage } from '../../decisions'
-import { ownerError } from '../composer/owner'
+import { checkDecisionBlocks, ownerError } from '../composer/owner'
 import { Visual } from '../composer/visual'
 import { t } from '../i18n'
 import { fragment } from '../markdown'
@@ -21,6 +21,7 @@ interface Reader {
   edit?: {
     path: string
     owner?: Duration
+    generatedToc?: boolean
     guard: (check: () => boolean) => void
     revision: string
   }
@@ -136,6 +137,7 @@ function TextView(props: Reader) {
   const edit = props.edit
   if (!edit) return article(props)
   const owner = edit.owner
+  let ownerEditor: Editor | undefined
   let original = props.text
   let revision: string | undefined = edit.revision
   function currentSection() {
@@ -182,6 +184,13 @@ function TextView(props: Reader) {
   })
   async function save() {
     if (!edit || busy() || !dirty()) return
+    if (ownerEditor) {
+      const message = checkDecisionBlocks(ownerEditor)
+      if (message) {
+        setProblem(message)
+        return
+      }
+    }
     setBusy(true)
     let text = value()
     try {
@@ -246,9 +255,13 @@ function TextView(props: Reader) {
             <Visual
               name="record"
               owner={owner}
+              generatedToc={!!edit.generatedToc}
               initialRecipients={originalRecipients()}
               recipientsChanged={setAudience}
-              ready={editor => navigation(editor.view.dom, props, editor, generation() === 1)}
+              ready={editor => {
+                if (owner) ownerEditor = editor
+                navigation(editor.view.dom, props, editor, generation() === 1)
+              }}
               label={t('document')}
               value={base()}
               change={text => {

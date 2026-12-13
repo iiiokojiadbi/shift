@@ -74,7 +74,7 @@ function destination(project: Project, section: string, id?: string) {
 
 export async function editRecord(project: Project, section: string, id?: string, change?: { revision: string; text: string }) {
   const { path, file, owner, knowledge } = destination(project, section, id)
-  if (!owner && !knowledge) return documentVersion(project, path, change)
+  if (!owner && !knowledge) return { ...(await documentVersion(project, path, change)), generatedToc: project.settings.docs.toc }
   const address = `${project.root}/${path}`
   const base = section === 'decisions' ? await project.store.read(address) : await readMapped(project, path)
   if (base === null && (await project.store.exists(address, 'checked'))) throw Error('Unreadable owner record')

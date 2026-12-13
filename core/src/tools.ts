@@ -29,10 +29,9 @@ import { historyAction, isSaved } from './saved'
 import type { Settings } from './settings'
 import { setupReport } from './setup'
 import { sizeReport } from './sizes'
-import { doctrine, doctrineBody, GUIDE, GUIDE_FLOW, GUIDE_RECORDS } from './texts/doctrine'
+import { doctrine, doctrineBody, GUIDE, GUIDES } from './texts/doctrine'
 import { ALREADY_STARTED, DISABLED, EXCLUDED, NO_BOARD, NOT_STARTED, renderSessionFiles, SHIFT_TOO_EARLY, STARTED } from './texts/prompts'
 import { GUIDE_SECTIONS, TOOL_TEXTS, type ToolText } from './texts/tools'
-import { UPGRADE_GUIDE } from './texts/upgrade-guide'
 
 const WORKER_TOOLS: ReadonlySet<string> = new Set([READ_TOOL, OUTLINE_TOOL, MENTIONS_TOOL])
 
@@ -44,7 +43,7 @@ export function mayUseShiftTool(name: string, role: ShiftRole): boolean {
 // A new tool is a name in layout, its texts and a row here; no adapter changes.
 
 // What a call knows beyond its arguments; the adapter fills it from the harness. What costs a read is asked for
-// only by the tool that needs it: the guide loads no project, the status reads no files.
+// only by the tool that needs it: the guide uses configured paths, the status reads no files.
 export type ToolCall = {
   project: () => Promise<Project>
   sessionId: () => Promise<string>
@@ -82,16 +81,15 @@ export type Tool = ToolText & {
 
 type Row = Omit<Tool, keyof ToolText | 'writes' | 'docs'> & { writes?: boolean; docs?: boolean }
 
-const guides: Record<(typeof GUIDE_SECTIONS)[number], string> = { flow: GUIDE_FLOW, records: GUIDE_RECORDS, migration: UPGRADE_GUIDE }
-
 const ROWS: readonly Row[] = [
   {
     name: START_TOOL,
     writes: true,
-    run: async (_raw, call) => {
+    run: async (raw, call) => {
+      if (raw.language !== undefined && raw.language !== 'ru' && raw.language !== 'en') return { deny: 'Expected language ru or en.' }
       // Every step reads the project again: what the owner or another chat did in between decides. An adapter that
       // still holds it as not started brings itself up to date on any success.
-      const started = await startProject(await call.project())
+      const started = await startProject(await call.project(), raw.language)
       if ('deny' in started) return started
       const word = 'noBoard' in started ? NO_BOARD : started.created ? STARTED : ALREADY_STARTED
 
@@ -108,7 +106,7 @@ const ROWS: readonly Row[] = [
       const section = GUIDE_SECTIONS.find(candidate => candidate === raw.section)
       if (raw.section !== undefined && !section) return { deny: `section must be one of ${GUIDE_SECTIONS.join(', ')}.` }
       const project = await call.project()
-      const guide = section ? guides[section] : GUIDE
+      const guide = section ? GUIDES[section] : GUIDE
       return { result: atPlaces(guide.trimEnd(), project.settings.files) }
     },
   },

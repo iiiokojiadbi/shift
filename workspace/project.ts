@@ -1,9 +1,12 @@
 // Bundle the same read paths used by the harnesses for the standalone Node CLI.
 import { execFile } from 'node:child_process'
 import { existsSync, statSync } from 'node:fs'
-import { dirname, join, resolve } from 'node:path'
+import { open, realpath, stat } from 'node:fs/promises'
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { promisify } from 'node:util'
 import { loadProject, type Project, readMapped, join as recordPath } from '../adapters/npm/core/index'
+import { BOARD, LETTER, NAMES, OWNER } from '../adapters/npm/core/layout'
+import { visibleMap } from '../adapters/npm/core/project'
 import { readSaved, savedEntries } from '../adapters/npm/core/saved'
 import { nodeStore } from '../adapters/npm/store'
 
@@ -38,6 +41,65 @@ export async function workspaceProject(start: string, { exact = false } = {}) {
     if (exact || dirname(path) === path || existsSync(join(path, '.git'))) return null
   }
 }
+// Only these single working records have a read-only entry in SHIFT.
+// Decisions have their own pages. Never treat a requested record name as a path.
+function currentRecords(project: Project) {
+  const { files } = project.settings
+  return [
+    { name: NAMES.shift, path: files.shift },
+    { name: NAMES.glossary, path: files.glossary },
+    { name: NAMES.board, path: BOARD },
+  ]
+}
+
+// A configured glossary may coincide with a private record, even through a
+// link. Check the file we actually opened before reading any of its contents.
+async function currentText(project: Project, path: string) {
+  const { root, working } = project
+  const visible = (text: string) => (path === project.settings.files.shift ? visibleMap(project, text) : text)
+  const privatePaths = [LETTER, OWNER, project.settings.files.owner]
+  if (privatePaths.some(name => resolve(root, name) === resolve(root, path))) return null
+  const key = working?.key(path)
+  if (working && key) {
+    const saved = (await working.all())[key]
+    if (saved) return visible(saved.text)
+  }
+  try {
+    const target = await realpath(join(root, path))
+    const local = relative(await realpath(root), target)
+    if (isAbsolute(local) || local.startsWith(`..${sep}`) || !/\.(md|markdown)$/i.test(target) || !(await stat(target)).isFile())
+      return null
+    const file = await open(target, 'r')
+    try {
+      const info = await file.stat({ bigint: true })
+      if (!info.isFile()) return null
+      for (const name of privatePaths) {
+        const other = statSync(join(root, name), { bigint: true, throwIfNoEntry: false })
+        if (other && info.dev === other.dev && info.ino === other.ino) return null
+      }
+      return visible(await file.readFile('utf8'))
+    } finally {
+      await file.close()
+    }
+  } catch {
+    return null
+  }
+}
+
+async function currentView(project: Project, section: string, key?: string) {
+  const records = currentRecords(project)
+  const name = section === 'map' ? NAMES.shift : section === 'glossary' ? NAMES.glossary : key
+  if (name != null) {
+    const item = records.find(record => record.name === name)
+    const text = item ? await currentText(project, item.path) : null
+    if (text === null && section === 'records') throw Error('Unknown Shift record. Run sft records to list available names.')
+    return text ?? ''
+  }
+  const texts = await Promise.all(records.map(item => currentText(project, item.path)))
+  const available = records.filter((_, index) => texts[index] !== null)
+  return section === 'navigation' ? { map: texts[0] ?? '', records: available } : available
+}
+
 export async function projectView(project: Project, section: string, key?: string, heading?: string) {
   const { root } = project
   if (section === 'settings') return workspaceSettings(root)
@@ -48,10 +110,10 @@ export async function projectView(project: Project, section: string, key?: strin
     return JSON.parse(
       await disk.archive(root, JSON.stringify(key ? { action: 'context-read', id: key } : { action: 'context-list', limit: 100 })),
     )
-  if (section === 'decisions' || section === 'map') {
-    const file = section === 'map' ? project.settings.files.shift : project.settings.files.owner
-    return (await project.store.read(recordPath(root, file))) ?? ''
-  }
+  const read = (path: string) => project.store.read(recordPath(root, path))
+  const { files } = project.settings
+  if (section === 'decisions') return (await read(files.owner)) ?? ''
+  if (['map', 'navigation', 'glossary', 'records'].includes(section)) return currentView(project, section, key)
   throw Error('Unknown project view')
 }
 

@@ -1,5 +1,6 @@
 import { readAbout } from '../about'
 import {
+  ABOUT_MAX,
   atPlaces,
   BOARD,
   DIR,
@@ -7,6 +8,7 @@ import {
   HISTORY_MAX,
   HISTORY_TOOL,
   LETTER,
+  LETTER_SECTIONS,
   MOD,
   NAMES,
   NEXT,
@@ -155,11 +157,8 @@ function shiftMessage(opening: string, letter: string, back: HandedBack, closing
   ].join('\n')
 }
 
-// After a let-go the agent cannot tell its first shift from a later one, and read the guide before every shift.
-const GUIDE_KNOWN = `You have shifted here before: use ${GUIDE_TOOL} for a specific record format or refusal.`
-
 export function continuePrompt(letter: string, back: HandedBack): string {
-  return shiftMessage('Shift done. You continue from where you stopped.', letter, back, [GUIDE_KNOWN, `Continue from "${NEXT}".`])
+  return shiftMessage('Shift done. You continue from where you stopped.', letter, back, [`Continue from "${NEXT}".`])
 }
 
 // The turn after a let-go whose message the harness already put into the replacement history: the letter, the board
@@ -167,7 +166,7 @@ export function continuePrompt(letter: string, back: HandedBack): string {
 export const WAKE = `The shift is done and your letter is above. Continue from "${NEXT}".`
 
 export function waitContext(letter: string, back: HandedBack): string {
-  return shiftMessage("You shifted and waited for the owner; the owner's message comes with this one.", letter, back, [GUIDE_KNOWN])
+  return shiftMessage("You shifted and waited for the owner; the owner's message comes with this one.", letter, back, [])
 }
 
 export function resumePrompt(letter: string, back: HandedBack, outcome: string | null = null): string {
@@ -180,7 +179,7 @@ export function resumePrompt(letter: string, back: HandedBack, outcome: string |
     letter,
     back,
     [
-      `Past shifts — ${HISTORY_TOOL}; archived cases — sft case list --archive; how a shift works — ${GUIDE_TOOL}.`,
+      `Past shifts — ${HISTORY_TOOL}; archived cases — sft case list --archive; how a shift works — ${GUIDE_TOOL}(section="flow").`,
       `Check "${NEXT}" against what is on disk now and continue from the first step not done; the owner's accompanying request takes priority.`,
     ],
   )
@@ -189,9 +188,11 @@ export function resumePrompt(letter: string, back: HandedBack, outcome: string |
 // What starts the turn after /unshift when the owner wrote nothing with it: the letter is already in the history.
 export const RESUME_GO = `<${MOD} note="from the mod after /${RESUME_COMMAND}">Pick up from the shift above: continue from "${NEXT}".</${MOD}>`
 
+export const SHIFT_CHECKLIST = `Check the board and affected docs, section summaries and owner rules. Update records. Write ${LETTER} with ## headings (${LETTER_SECTIONS.join(', ')}). Open with 2–3 sentences on results (up to ${ABOUT_MAX} characters). In Next include the case ID if applicable, next action and completion check. Use "none" for empty sections. Call \`${TOOL}\` with \`review\` (updated or no_changes_needed) and \`after\` (continue independently or wait for the owner).`
+
 // The owner's /shift: their word to shift now, the first hint or not, with what they typed after the command.
 export const SHIFT_NOW = (words: string) =>
-  `<${MOD} note="from the owner's /${SHIFT_COMMAND}">The owner asks you to shift now, whether a hint has come or not. Bring the step in hand to a point the letter can name and write the letter. Review the affected documentation, section summaries and owner decisions. Call \`${TOOL}\` with \`after\` for what comes next and \`review\` for the review outcome.${words === '' ? '' : ` The owner's words: ${words}`}</${MOD}>`
+  `<${MOD} note="from the owner's /${SHIFT_COMMAND}">The owner asks you to shift now, whether a hint has come or not. ${SHIFT_CHECKLIST}${words === '' ? '' : ` The owner's words: ${words}`}</${MOD}>`
 
 // How the turn ends once a shift is accepted. The owner reads the turn's last message, not the letter or the records:
 // with `wait` it is the answer they come back to.
@@ -212,13 +213,18 @@ export const OWNER_NOT_STARTED = `Shift is not started in this project. Ask the 
 // The owner's own off switch stands: starting is not turning it on.
 export const OFF_START = `Shift is off in this project: ${SETTINGS} has enabled = false. It is the owner's switch — ask them to turn it on.`
 
+export const FIRST_DECISION = {
+  ru: '# Решения владельца\n\n## Язык решений\n\n- Вести решения на языке пользователя до прямой отмены этого решения.\n  Permanent\n',
+  en: "# Owner decisions\n\n## Decision language\n\n- Write decisions in the user's language until the user explicitly revokes this rule.\n  Permanent\n",
+}
+
 export const STARTED = `Shift is started in this project: ${BOARD} is an empty board. Its other tools are shown from your next message on; until then go by the instructions below. Read the board — it says "none" — and write the current goal and focus into it as soon as ${RECORD_TOOL} is available, then go on with the owner's task. Starting Shift is not a reason to write a letter, to shift or to create a case.`
 
 export const ALREADY_STARTED =
   'Shift is already running in this project; the start wrote nothing. Its instructions and current records follow.'
 
 // A project of its own without a board: the board is the agent's to write, not a start's to invent.
-export const NO_BOARD = `Shift is already running in this project, and it has no board; the start wrote nothing. Create ${BOARD} with the current goal and focus — the format is in ${GUIDE_TOOL}, section "records" — then go on. Its instructions and current records follow.`
+export const NO_BOARD = `Shift is already running in this project, and it has no board; the start wrote nothing. Create ${BOARD} with the current goal and focus — the format is in ${GUIDE_TOOL}(section="board") — then go on. Its instructions and current records follow.`
 
 // A tool a harness still offers in a project the owner turned off.
 export const DISABLED = `Shift is off in this project: ${SETTINGS} has enabled = false.`

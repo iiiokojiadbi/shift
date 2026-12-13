@@ -1,4 +1,6 @@
 import { mapBounds } from '../../core/src/docs'
+import { GLOSSARY_LABELS } from '../../core/src/glossary'
+import { NAMES } from '../../core/src/layout'
 import { frontmatter } from '../../core/src/markdown'
 import { t } from './i18n'
 import { button, date, el } from './ui.js'
@@ -58,8 +60,17 @@ function shiftSummary(row, detail = false) {
 
 export function renderRecords(content, key, data, open, reader) {
   if (key === 'map') {
-    if (data) return renderMap(content, data, open, reader)
+    const text = data.map ?? data
+    if (text) return renderMap(content, text, open, reader)
     content.append(el('pre', () => t('noMap')))
+  } else if ([NAMES.board, NAMES.glossary].includes(key)) {
+    if (data == null) content.append(el('p', () => t('recordUnavailable'), 'empty'))
+    else if (!data.trim()) content.append(el('p', () => t('emptyRecord'), 'empty'))
+    else {
+      const presentation =
+        key === NAMES.glossary ? data.replace(new RegExp(`^(${GLOSSARY_LABELS.join('|')}):`, 'gm'), '\n**$1:**') : undefined
+      return reader(content, { text: data, presentation, follow: open.reference })
+    }
   } else if (key === 'contexts' || key === 'journal') {
     if (!data.length) content.append(el('p', () => t(key === 'journal' ? 'noEvents' : 'noContext'), 'empty'))
     for (const item of data) {

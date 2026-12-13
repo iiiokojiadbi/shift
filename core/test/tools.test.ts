@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test'
+import { countTokens } from 'gpt-tokenizer/encoding/o200k_base'
 import { readWorkerContext, sessionFiles, tasksView } from '../src/flows'
-import { EMPTY_BOARD } from '../src/layout'
+import { ABOUT_MAX, EMPTY_BOARD, LETTER_SECTIONS } from '../src/layout'
 import { FRESH_LOOP, type Loop, type LoopState } from '../src/loop'
 import type { Project } from '../src/project'
 import { loadProject } from '../src/project'
@@ -37,7 +38,7 @@ const tool = (name: string) => {
 }
 
 test('every row has its texts; the docs tools only where the mod keeps docs, none where it is off or not started', () => {
-  for (const each of TOOLS) expect(each.description.length * each.brief.length * each.label.length).toBeGreaterThan(0)
+  for (const each of TOOLS) expect(each.description.length * each.label.length).toBeGreaterThan(0)
   const names = (settings: typeof DEFAULT_SETTINGS) => shownTools(settings).map(each => each.name)
   expect(names(DEFAULT_SETTINGS)).toContain('doc_outline')
   expect(names({ ...DEFAULT_SETTINGS, docs: { ...DEFAULT_SETTINGS.docs, dirs: [] } })).not.toContain('docs_mentioning')
@@ -153,6 +154,9 @@ test("a project that has not started Shift shows the start tool alone, refuses e
   if (!('result' in begun)) throw new Error('missing result')
   expect(begun.result).toContain('Shift is started in this project')
   expect(begun.result).toContain('# Shift')
+  expect(begun.result).toContain('Вести решения на языке пользователя')
+  const english = await tool('shift_start').run({ language: 'en' }, callOn(await loadProject(memoryStore(), ROOT)))
+  expect(english).toMatchObject({ result: expect.stringContaining("Write decisions in the user's language") })
   const project = await loadProject(store, ROOT)
   expect(project.started).toBe(true)
   expect(await store.read(`${R}/board.md`)).toBe(EMPTY_BOARD)
@@ -177,7 +181,7 @@ test("a project that has not started Shift shows the start tool alone, refuses e
   expect(await tool('shift_status').run({}, callOn(off))).toEqual({ deny: expect.stringContaining('enabled = false') })
 })
 
-test('a session starts with the rows for the owner, the tools shown and the doctrine listing only them', async () => {
+test('a session starts with the rows for the owner, the tools shown and instructions for available tools', async () => {
   const broken = await startSession(await memoryProject({ [`${R}/settings.toml`]: 'enabled = nope' }))
   expect(broken.enabled).toBe(true)
   expect(broken.rows[0]).toEqual({ text: expect.stringContaining('The mod stays on.'), level: 'warning' })
@@ -187,7 +191,9 @@ test('a session starts with the rows for the owner, the tools shown and the doct
   )
   expect(docsOff.tools.map(each => each.name)).not.toContain('doc_outline')
   expect(docsOff.doctrine).not.toContain('doc_outline')
-  expect(docsOff.doctrineBody).toContain('- `shift_setup` — ')
+  expect(docsOff.tools.map(each => each.name)).toContain('shift_setup')
+  expect(docsOff.doctrineBody).not.toContain('## Tools')
+  expect(docsOff.doctrineBody).not.toContain('docs_mentioning')
   expect(docsOff.rows).toEqual([{ text: expect.stringContaining('the mod added ".shift/"'), level: 'info' }])
 
   const off = await startSession(await memoryProject({ [`${R}/settings.toml`]: 'enabled = false' }))
@@ -251,6 +257,49 @@ test('size table shows only sizes and the three newest available letters', async
     expect(result.result.includes('## How to shift')).toBe(section === 'flow')
     expect(result.result.includes('## What goes where')).toBe(section === 'records')
   }
+})
+
+test('the standing instructions route to small topics without repeating the catalog or requiring a full guide', async () => {
+  const project = await memoryProject(started())
+  const { doctrine } = sessionDoctrine(project.settings)
+  expect(countTokens(doctrine)).toBeLessThanOrEqual(500)
+  expect(doctrine).not.toContain('## Tools')
+  expect(doctrine).toContain('docs_mentioning')
+  expect(doctrine).toContain('shift:summary')
+  expect(doctrine).toContain('reread the whole item')
+  expect(doctrine).toContain('Read it in full before editing')
+  expect(doctrine).toContain('At the final hint shift now')
+  const guide = tool('shift_guide')
+  for (const text of [doctrine, guide.description, tool('shift').description]) {
+    expect(text).not.toMatch(/once per project|before your first shift/i)
+  }
+  const topics = {
+    board: 'Current focus',
+    owner: 'Permanent worker',
+    glossary: 'Variants:',
+    knowledge: 'runbook',
+    docs: '<!-- shift:summary',
+    editing: 'lines="7-12"',
+    letter: 'lines="all"',
+  }
+  const schema = guide.schema as { properties: { section: { enum: string[] } } }
+  for (const [section, detail] of Object.entries(topics)) {
+    expect(schema.properties.section.enum).toContain(section)
+    const result = await guide.run({ section }, callOn(project))
+    if (!('result' in result)) throw Error(result.deny)
+    expect(result.result).toContain(detail)
+    expect(countTokens(result.result)).toBeLessThanOrEqual(300)
+    if (section === 'letter') {
+      for (const heading of LETTER_SECTIONS) expect(result.result).toContain(heading)
+      expect(result.result).toContain(`${ABOUT_MAX} characters`)
+    }
+  }
+  const full = await guide.run({}, callOn(project))
+  if (!('result' in full)) throw Error(full.deny)
+  for (const heading of ['## How to shift', '## What goes where', '## Upgrading an existing project'])
+    expect(full.result).toContain(heading)
+  expect(await guide.run({ section: 'invalid' }, callOn(project))).toHaveProperty('deny')
+  expect(await guide.run({ section: 'owner' }, callOn(project, { role: 'worker' }))).toHaveProperty('deny')
 })
 
 test('opening task help leaves legacy task data alone', async () => {
