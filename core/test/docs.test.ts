@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test'
 import { docOutline, docStamps, docsMentioning, docsReport, followWrite, outline, readMapped, settleDocs, withToc } from '../src/docs'
-import { sessionFiles } from '../src/flows'
+import { readWorkerContext, sessionFiles } from '../src/flows'
 import { formatK, pinned } from '../src/markdown'
 import { loadProject, type Project } from '../src/project'
 import { parseSettings } from '../src/settings'
@@ -75,7 +75,7 @@ test('after a run: the toc and the remarks of a written document, silence when a
   const code = (await afterWrite(await at(store), `${ROOT}/src/run.ts`)) ?? ''
   expect(code).toContain('`src/run.ts`: a link to `docs/missing.md` that is not there.')
   expect(code).not.toContain('elsewhere')
-  expect(await afterWrite(await at(store), `${R}/board.md`)).toBeNull()
+  expect(await afterWrite(await at(store), `${R}/BOARD.md`)).toBeNull()
 
   store.files.set(SETTINGS, '[docs]\ndirs = []')
   expect(await afterWrite(await at(store), `${ROOT}/docs/c.md`)).toBeNull()
@@ -93,7 +93,7 @@ test('mid-run a write moves only the map; the documents of a run are settled tog
   expect(store.files.get(`${R}/SHIFT.md`)).toContain('`docs/one.md` — one')
   store.files.set(`${ROOT}/docs/two.md`, '---\ndescription: two\n---\n\n# Two\n\nSee [one](one.md).\n')
   expect(await followWrite(project, `${ROOT}/docs/two.md`)).toBe('docs/two.md')
-  expect(await followWrite(project, `${R}/board.md`)).toBeNull()
+  expect(await followWrite(project, `${R}/BOARD.md`)).toBeNull()
 
   const settled = await settleDocs(project, ['docs/one.md', 'docs/two.md'])
   expect(settled.lines).toEqual(['The mod wrote the tocs of `docs/one.md`, `docs/two.md`: read each before editing it again.'])
@@ -147,7 +147,7 @@ test('the setup report: every key with its value here and its version, and which
   expect(fresh).toMatch(/- in all — \d+K characters/)
   expect(fresh).toContain("This session's block matches them.")
   expect(fresh).toContain('## Documents\n\nNo remarks.')
-  expect(fresh).toContain('## Records\n\nNo board yet: create .shift/board.md')
+  expect(fresh).toContain('## Records\n\nNo board yet: create .shift/BOARD.md')
 
   const loaded = renderSessionFiles(await sessionFiles(await at(store)))
   store.files.set(`${R}/OWNER.md`, '# Owner decisions\n\n## Scope\n\n- new')
@@ -155,9 +155,9 @@ test('the setup report: every key with its value here and its version, and which
   store.files.delete(`${R}/OWNER.md`)
   expect(await setupReport(await at(store), loaded)).toContain("Changed or removed since this session's block was read: `.shift/OWNER.md`.")
   store.files.set(`${R}/OWNER.md`, '# Owner decisions\n\n## Scope\n\n- new')
-  store.files.set(`${R}/board.md`, '## Goal\n\nthe mod')
+  store.files.set(`${R}/BOARD.md`, '## Goal\n\nthe mod')
   expect(await setupReport(await at(store), null)).toContain('## Records\n\nA shift would refuse them now: The board lacks sections')
-  store.files.set(`${R}/board.md`, '## Goal\n\nthe mod\n\n## Decisions\n\nnone\n\n## Dead ends\n\nnone')
+  store.files.set(`${R}/BOARD.md`, '## Goal\n\nthe mod\n\n## Decisions\n\nnone\n\n## Dead ends\n\nnone')
   expect(await setupReport(await at(store), null)).toContain(
     '## Records\n\nThey pass every check a shift makes of the records, but whether anything changed since the last shift; the letter is checked by the shift itself.',
   )
@@ -287,4 +287,46 @@ test('documentation depth applies to walks, edits and mapped reads, including ex
   expect(await store.read(`${ROOT}/${deep}`)).toBe(DOC)
   await expect(readMapped(project, deep)).rejects.toThrow('project map')
   expect(await readMapped(project, explicit)).toContain('<!-- toc -->')
+})
+
+test('private knowledge hints are projected only after both map entries pass the worker filter', async () => {
+  const file = '.shift/knowledge/traps.md'
+  const document = 'docs/guide.md'
+  const hint = '↳ traps.md → Verify'
+  const store = memoryStore(
+    started({
+      [SETTINGS]: 'schema_version = 3\ncommit = true\n[docs]\ndirs = ["docs"]',
+      [`${ROOT}/${document}`]: DOC,
+      [`${ROOT}/${file}`]: '# Traps\n## Verify\n\nRead locally.',
+      [`${R}/history.db`]: '{}',
+    }),
+  )
+  const archive = store.archive
+  store.archive = async (root, stdin) =>
+    JSON.parse(stdin).action === 'links-list'
+      ? JSON.stringify([{ id: 'k-1', file, topic: 'Verify', document, section: 'One' }])
+      : (archive?.(root, stdin) ?? '')
+  const p = await at(store)
+  const main = await sessionFiles(p)
+  expect(main.find(item => item.path === '.shift/SHIFT.md')?.text).toContain(`  - One\n    ${hint}`)
+  const raw = store.files.get(`${R}/SHIFT.md`) ?? ''
+  expect(raw).not.toContain(hint)
+  expect(await readMapped(p, document)).toBe(DOC)
+  store.files.set(`${R}/SHIFT.md`, raw.replaceAll('\n', '\r\n'))
+  expect((await readWorkerContext(p))?.text).toContain(hint)
+  for (const hidden of [file, document]) {
+    p.settings.files.always = [hidden]
+    expect((await readWorkerContext(p))?.text).not.toContain(hint)
+    expect(await readMapped(p, '.shift/SHIFT.md', undefined, 'worker')).not.toContain(hint)
+    expect(await readMapped(p, '.shift/SHIFT.md')).toContain(hint)
+  }
+  p.settings.files.always = []
+  store.files.set(`${ROOT}/${file}`, '# Traps\n## Verify\n### Verify')
+  expect((await readWorkerContext(p))?.text).not.toContain(hint)
+  store.files.set(`${ROOT}/${file}`, '# Traps\n## Verify')
+  store.files.set(`${ROOT}/${document}`, `${DOC}\n### One`)
+  expect((await readWorkerContext(p))?.text).not.toContain(hint)
+  store.files.set(`${ROOT}/${document}`, DOC.replace('## One', '## Renamed'))
+  expect(await setupReport(p, null)).toContain('k-1: Missing or ambiguous document section')
+  expect(JSON.stringify(await sessionFiles(p))).not.toContain(hint)
 })

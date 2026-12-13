@@ -92,6 +92,8 @@ Terms are not a kind: they live in \`${GLOSSARY}\`.`
 const KNOWLEDGE_RULES = `Follow \`${SHIFT_FILE}\`. Keep durable local knowledge in \`${KNOWLEDGE}/<kind>.md\` or <kind>-<topic>.md. Frontmatter needs kind and about (contents and nearby files). Group entries under ## topics with shift:summary hints.
 ${KNOWLEDGE_KINDS}
 
+When adding a topic, check for related mapped documentation. Use \`sft links\` and \`sft link --help\` to connect it to a file or one exact ## heading. Keep private references out of shared Markdown. Maintain one copy of each fact.
+
 No dates. Limit each file to ${KNOWLEDGE_MAX_LINES} lines. Open familiar topics with ${READ_TOOL} before investigating. Fix or remove stale entries on use. Remove duplicates and obsolete advice. Turn a trap into a rule on its third occurrence.`
 
 const GLOSSARY_RULES = `\`${GLOSSARY}\` holds the project's own words, one article each — names, codes, abbreviations, terms that mean something particular here:
@@ -122,7 +124,7 @@ Your records are your project memory. After a shift, use your letter to pick up 
 
 Read \`${BOARD}\` at startup. Create it if missing. Keep goals and focus there, next steps in the letter. On return check Next against the current board. Record the outcome before moving on.
 
-Follow \`${SHIFT_FILE}\`. Keep knowledge local by default. Open relevant sections with ${READ_TOOL} before acting. Update docs alongside interface, workflow and design changes. Verify and fix stale guidance. ${tools.includes(MENTIONS_TOOL) ? `Check ${MENTIONS_TOOL} for other references. ` : ''}For new or revised ## sections in active docs and knowledge, maintain \`<!-- shift:summary When to open this section. -->\` below the heading.
+Follow \`${SHIFT_FILE}\`. Keep knowledge local by default. Open relevant sections and linked ↳ topics with ${READ_TOOL} before acting. Update docs alongside interface, workflow and design changes. Verify and fix stale guidance. ${tools.includes(MENTIONS_TOOL) ? `Check ${MENTIONS_TOOL} for other references. ` : ''}For new or revised ## sections in active docs and knowledge, maintain \`<!-- shift:summary When to open this section. -->\` below the heading.
 
 Track cases and ideas with sft. Check cases.language with sft settings --json. Use sft case list, then sft case show ID --json. Record decisions and results at the current revision. Run sft for commands or sft case edit --help for examples.
 
@@ -150,7 +152,7 @@ const DOC_WRITING = `When you change what someone using or maintaining the proje
 
 export const GRAPH_LAYOUT = `Default internal Markdown records live in .shift/history.db. Each chat writes its own letter. Record paths in the guide identify their logical names. An explicit project file source, or commit = true, stays file-backed. .shift/history.db stores letters and versioned project records for retained shifts. Copy the whole project with all writers stopped to transfer both stores and configured files.`
 
-const EDITING_RULES = `Use ${RECORD_TOOL}(action="read", name="board.md", numbered=true) for stored records. For existing mapped documents use ${READ_TOOL}(path, numbered=true). Keep the revision. Replace with ${RECORD_TOOL}(action="replace", revision=..., lines="7-12", replacement=...) and the same name or path. Supply only new Markdown. Lines start at 1 and include both ends. Use "7" for one line or "all" for the whole text. Internal records also accept a unique find instead of lines. Use revision="new" for a missing record. After a conflict reread the whole item and reassess the edit.
+const EDITING_RULES = `Use ${RECORD_TOOL}(action="read", name="BOARD.md", numbered=true) for stored records. For existing mapped documents use ${READ_TOOL}(path, numbered=true). Keep the revision. Replace with ${RECORD_TOOL}(action="replace", revision=..., lines="7-12", replacement=...) and the same name or path. Supply only new Markdown. Lines start at 1 and include both ends. Use "7" for one line or "all" for the whole text. Internal records also accept a unique find instead of lines. Use revision="new" for a missing record. After a conflict reread the whole item and reassess the edit.
 
 For a draft, use checkout on the record, edit its returned path and apply its revision. Recover interrupted edits with drafts or remove them with discard. Import validates all candidate records before adopting them together. To retire current knowledge, move any loose original first, then delete at its revision. Edit file-backed records directly.`
 

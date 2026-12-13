@@ -73,7 +73,7 @@ function placement(knowledge: Placement | null, owner: string): string {
 
 export function renderWorkerContext(records: readonly SessionFile[]) {
   const doctrine = `<${MOD} note="worker instructions">
-Follow the owner's decisions and use the project glossary. Check the documentation map and open relevant sections with shift_read when available. Report results, conflicts and any needed record changes to the main session. Only the main session manages Shift records and makes shifts.
+Follow the owner's decisions and use the project glossary. Check the documentation map and open relevant sections and linked ↳ topics with shift_read when available. Report results, conflicts and any needed record changes to the main session. Only the main session manages Shift records and makes shifts.
 </${MOD}>`
   const files = records.length ? records.map(each => fileBlock(each.path, each.text)).join('\n\n') : null
   const observation = { role: 'worker' as const, doctrine, files }

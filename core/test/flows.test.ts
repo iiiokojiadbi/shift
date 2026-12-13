@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test'
 import { readAbout, renderAbout } from '../src/about'
 import { acceptShift, changedRecords, resumeShift, settleShift, shiftBase, shiftHistory, shiftNotMade } from '../src/flows'
 import { frontmatter } from '../src/markdown'
-import { archiveCall, readSaved } from '../src/saved'
+import { archiveCall, historyAction, readSaved } from '../src/saved'
 import { setupReport } from '../src/setup'
 import type { PendingShift, ShiftInput } from '../src/types'
 import { BOARD, LETTER, R, ROOT } from './fixtures'
@@ -31,7 +31,7 @@ function project(extra: Record<string, string> = {}, ignored = true) {
   return memoryProject(
     {
       [`${R}/letter.md`]: LETTER,
-      [`${R}/board.md`]: BOARD,
+      [`${R}/BOARD.md`]: BOARD,
       [`${R}/OWNER.md`]: '# Owner decisions\n\n## Work\n\n- «green first»',
       ...extra,
     },
@@ -58,7 +58,7 @@ test('a shift is refused without a letter, with a bad letter or without a board'
   expect(await deny(noLetter)).toContain('No letter at .shift/letter.md')
   expect(await deny(await project({ [`${R}/letter.md`]: '## Where I am\nx' }))).not.toBeNull()
   const noBoard = await project()
-  noBoard.files.delete(`${R}/board.md`)
+  noBoard.files.delete(`${R}/BOARD.md`)
   expect(await deny(noBoard)).toContain('No board')
 })
 
@@ -132,7 +132,7 @@ test('an accepted shift snapshots the records and leaves a pending about.md', as
   expect(shift.hold).toBe('HOLD-THIS')
   const saved = await readSaved(store, DIR)
   expect(saved.files['letter.md']).toBe(LETTER)
-  expect(saved.files['board.md']).toBe(BOARD)
+  expect(saved.files['BOARD.md']).toBe(BOARD)
   expect(saved.files['OWNER.md']).toBe(store.files.get(`${R}/OWNER.md`))
   expect(saved.files['knowledge/traps.md']).toBe(TRAPS)
   const about = frontmatter(saved.about)
@@ -150,7 +150,7 @@ test('a legacy pending shift settles and resumes without a review field', async 
     files: { 'letter.md': LETTER, 'board.md': BOARD },
     about: renderAbout({ ...meta, result: 'pending' }),
   })
-  const shift: PendingShift = { ...meta, dir, letter: LETTER, hold: 'HOLD-THIS', board: `${R}/board.md`, owner: `${R}/OWNER.md` }
+  const shift: PendingShift = { ...meta, dir, letter: LETTER, hold: 'HOLD-THIS', board: `${R}/BOARD.md`, owner: `${R}/OWNER.md` }
   await settleShift(store, { shift, before: 100, after: 10, messages: [] })
   const saved = await readSaved(store, dir)
   expect(saved.about).not.toContain('review:')
@@ -161,7 +161,7 @@ test('a legacy pending shift settles and resumes without a review field', async 
 test('the history reads the last shifts, oldest first', async () => {
   const store = await project()
   for (const [index, name] of ['one', 'two', 'three'].entries()) {
-    store.files.set(`${R}/board.md`, BOARD.replace('the mod', name))
+    store.files.set(`${R}/BOARD.md`, BOARD.replace('the mod', name))
     const result = await acceptShift(store, { input: { ...INPUT, about: name }, sessionId: 's1', at: AT + index })
     if ('deny' in result) throw Error(result.deny)
     await settleShift(store, { shift: result.shift, before: 100, after: 10, messages: [] })
@@ -185,7 +185,7 @@ test('resume restores the saved letter last', async () => {
   expect(resumed.text).toContain(shift.dir)
   expect(resumed.prompt).toContain(LETTER)
   expect(resumed.prompt).not.toContain('review:')
-  expect(resumed.prompt?.indexOf('<file path=".shift/board.md">')).toBeLessThan(resumed.prompt?.indexOf('<letter shift=') ?? 0)
+  expect(resumed.prompt?.indexOf('<file path=".shift/BOARD.md">')).toBeLessThan(resumed.prompt?.indexOf('<letter shift=') ?? 0)
 })
 
 test('after the let-go: continue goes on from the letter, however many came before; a wait leaves the note', async () => {
@@ -209,7 +209,7 @@ test('after the let-go: continue goes on from the letter, however many came befo
   const waiting = await settleShift(other, { ...letGo, shift: { ...(await accepted(other)), after: 'wait' } })
   if (waiting.after !== 'wait') throw new Error('expected a wait')
   expect(waiting.note.dir).toBe(DIR)
-  expect(waiting.note.files).toContain('board.md')
+  expect(waiting.note.files).toContain('BOARD.md')
   expect(waiting.note.context).toContain('HOLD-THIS')
 })
 
@@ -236,29 +236,29 @@ test("records changed by the agent's tools are told only when broken, by someone
   const put = (path: string, text: string) => p.store.write(`${R}/${path}`, text)
   const first = await changedRecords(p, null, 'agent')
   expect(first.body).toBeNull()
-  expect(Object.keys(first.seen)).toContain('.shift/board.md')
+  expect(Object.keys(first.seen)).toContain('.shift/BOARD.md')
   expect((await changedRecords(p, first.seen, 'agent')).body).toBeNull()
 
-  await put('board.md', BOARD.replace('the mod', 'Green tests'))
+  await put('BOARD.md', BOARD.replace('the mod', 'Green tests'))
   const whole = await changedRecords(p, first.seen, 'agent')
   expect(whole.body).toBeNull()
 
-  await put('board.md', '## Goal\nthe mod')
+  await put('BOARD.md', '## Goal\nthe mod')
   await put('letter.md', '## Where I am\nhere')
   const broken = await changedRecords(p, whole.seen, 'agent')
-  expect(broken.body).toContain('`.shift/board.md`: The board lacks sections: "## Current focus"')
+  expect(broken.body).toContain('`.shift/BOARD.md`: The board lacks sections: "## Current focus"')
   expect(broken.body).toContain('`.shift/letter.md`: The letter')
   expect(broken.body).toContain('if you are still writing them, go on')
   // Told once: unchanged since, the same broken board says nothing more; another record is not this look's.
   expect((await changedRecords(p, broken.seen, 'agent')).body).toBeNull()
   // Rewritten with the same text: a new stamp, no change.
-  await put('board.md', '## Goal\nthe mod')
+  await put('BOARD.md', '## Goal\nthe mod')
   expect((await changedRecords(p, broken.seen, 'other')).body).toBeNull()
 
   await put('OWNER.md', '# Owner decisions\n\n## Work\n\n- «green first, always»\n  Permanent')
   const outside = (await changedRecords(p, broken.seen, 'other')).body ?? ''
   expect(outside).toContain('`.shift/OWNER.md` changed outside your tools — Work')
-  expect(outside).not.toContain('board.md')
+  expect(outside).not.toContain('BOARD.md')
   expect(outside).not.toContain('refuses')
 })
 
@@ -274,7 +274,7 @@ test('a later failure preserves the base of the completed shift', async () => {
   const store = await project()
   const shift = await accepted(store)
   await settleShift(store, { shift, before: 300000, after: 20000, messages: [] })
-  store.files.set(`${R}/board.md`, BOARD.replace('the mod', 'a new goal'))
+  store.files.set(`${R}/BOARD.md`, BOARD.replace('the mod', 'a new goal'))
   await shiftNotMade(store, await accepted(store, AT + 1), 'busy', 100000)
   expect(await shiftBase(store, 's1')).toBe(20000)
 })
@@ -314,4 +314,27 @@ test('a retained record checkpoint reports only deleted files still watched by t
   ])
   expect(changed.seen).not.toHaveProperty('.shift/TASKS.md')
   expect((await changedRecords(store, changed.seen, 'other')).body).toBeNull()
+})
+
+test('the board keeps its snapshot contents and accepts either spelling on read', async () => {
+  const p = await project()
+  const { dir } = await accepted(p)
+  for (const file of ['BOARD.md', 'board.md']) expect(await historyAction(p, { action: 'read', id: dir, file })).toBe(BOARD)
+  const { files } = JSON.parse(await historyAction(p, { action: 'export', id: dir }))
+  expect(files['BOARD.md']).toBe(BOARD)
+  expect(files['board.md']).toBeUndefined()
+})
+
+test('a loose board and its old checkpoint keep a single identity across the rename', async () => {
+  const p = await memoryProject({ [`${R}/board.md`]: BOARD })
+  expect(p.started).toBe(true)
+  const { seen } = await changedRecords(p, null, 'other')
+  const old = { '.shift/board.md': seen['.shift/BOARD.md'] ?? '' }
+  expect((await changedRecords(p, old, 'other')).body).toBeNull()
+  await p.store.write(`${R}/BOARD.md`, `${BOARD}\nChanged.`)
+  expect(p.files.has(`${R}/BOARD.md`)).toBe(false)
+  expect(p.files.get(`${R}/board.md`)).toContain('Changed.')
+  expect((await changedRecords(p, old, 'other')).body).toContain('`.shift/BOARD.md` changed')
+  const both = await memoryProject({ [`${R}/board.md`]: 'old', [`${R}/BOARD.md`]: BOARD })
+  expect(await both.store.read(`${R}/BOARD.md`)).toBe(BOARD)
 })

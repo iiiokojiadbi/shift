@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs'
-import { editRecord, projectView, workspaceProject, workspaceSettings } from '../project.mjs'
+import { changeLink, editRecord, linkView, projectView, workspaceProject, workspaceSettings } from '../project.mjs'
 import { cases } from '../storage/cases.mjs'
 import { projectIdentity, projects, registeredProject } from '../storage/catalog.mjs'
 import { ideas } from '../storage/ideas.mjs'
@@ -38,7 +38,7 @@ export function routes({ catalog, port, origin }) {
       if (req.method === 'GET' && url.pathname === '/api/health') return send(200, { service: 'shift', catalog })
       if (req.method === 'GET' && url.pathname === '/api/projects') return send(200, await projects())
       if (req.method === 'GET' && url.pathname === '/api/settings') return send(200, workspaceSettings())
-      const match = /^\/api\/project\/([a-f0-9-]+)\/(settings|cases|ideas|decisions|map|records|document|history|contexts)$/.exec(
+      const match = /^\/api\/project\/([a-f0-9-]+)\/(settings|cases|ideas|links|decisions|map|records|document|history|contexts)$/.exec(
         url.pathname,
       )
       const project = match && (await registeredProject(match[1]))
@@ -50,6 +50,7 @@ export function routes({ catalog, port, origin }) {
         id = url.searchParams.get('id')
       const editable = section === 'document' || section === 'decisions'
       if (req.method === 'GET') {
+        if (section === 'links') return send(200, await linkView(current, url.searchParams.get('view') === 'choices'))
         if (section === 'map' && url.searchParams.get('view') === 'index') return send(200, await projectView(current, 'navigation'))
         if (editable && url.searchParams.get('view') === 'edit') return send(200, await editRecord(current, section, id))
         if (section === 'cases' && url.searchParams.get('view') === 'prefix') return send(200, await cases(project.root, 'prefix'))
@@ -77,7 +78,8 @@ export function routes({ catalog, port, origin }) {
         }
         return send(200, data)
       }
-      if (req.method !== 'POST' || (!editable && !['cases', 'ideas'].includes(section))) return send(405, { error: 'Unsupported method' })
+      if (req.method !== 'POST' || (!editable && !['cases', 'ideas', 'links'].includes(section)))
+        return send(405, { error: 'Unsupported method' })
       if (req.headers['content-type']?.split(';')[0].trim().toLowerCase() !== 'application/json')
         return send(415, { error: 'Expected application/json' })
       let length = 0
@@ -88,6 +90,7 @@ export function routes({ catalog, port, origin }) {
         chunks.push(chunk)
       }
       const { action, input } = JSON.parse(Buffer.concat(chunks).toString())
+      if (section === 'links') return send(200, await changeLink(current, action, input))
       if (editable) {
         if (action !== 'replace' || !input || url.searchParams.has('heading')) return send(400, { error: 'Invalid document operation' })
         return send(200, await editRecord(current, section, id, input))

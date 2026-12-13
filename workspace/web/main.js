@@ -1,5 +1,5 @@
 import '@ui-sdk/core/web.css'
-import { NAMES } from '../../core/src/layout'
+import { NAMES, recordName, storageName } from '../../core/src/layout'
 import { configure, t } from './i18n'
 import './tokens.css'
 import './layout.css'
@@ -168,6 +168,7 @@ function markPage() {
 }
 let glossaryPath,
   records = [],
+  knowledge = [],
   docs = [],
   caseCount = 0
 function clearPreview() {
@@ -212,9 +213,8 @@ nav.addEventListener('keydown', event => {
   const parent = folded?.parentElement.closest('[aria-expanded="false"] + .nav-items')
   if (folded) (parent || folded).previousElementSibling.focus()
 })
-function group(key, caption, symbol, children) {
+function group(key, caption, symbol, children, folder = typeof caption === 'string') {
   const box = el('div', '', 'nav-group')
-  const folder = typeof caption === 'string'
   let expanded = expandedGroups.get(key) ?? !folder
   const head = button(caption, toggleGroup, symbol, folder ? 'folder' : 'tree-head')
   function toggleGroup() {
@@ -222,7 +222,7 @@ function group(key, caption, symbol, children) {
     expandedGroups.set(key, expanded)
     head.setAttribute('aria-expanded', String(expanded))
   }
-  if (folder) head.title = caption
+  if (folder && typeof caption === 'string') head.title = caption
   head.append(icon('right'))
   head.setAttribute('aria-expanded', String(expanded))
   const items = el('div', '', 'nav-items')
@@ -287,6 +287,24 @@ function sidebar() {
   const groups = []
   if (entries.length) groups.push(group('shift', () => 'SHIFT', 'layers', entries))
   if (links.length) groups.push(group('documentation', () => `${t('documentation')} (${docs.length})`, 'folder', links))
+  if (knowledge.length) {
+    const categories = []
+    for (const kind of ['traps', 'lessons', 'runbook', 'facts', 'otherKnowledge']) {
+      const files = knowledge.filter(({ path }) => (/\/(traps|lessons|runbook|facts)(?:-|\.)/.exec(path)?.[1] ?? 'otherKnowledge') === kind)
+      if (!files.length) continue
+      const buttons = files.map(({ path, line }) => {
+        const title = line.split(' — ')[1]?.trim() || path.split('/').pop()
+        const row = button(files.length === 1 && path.endsWith(`/${kind}.md`) ? () => t(kind) : title, () => open.document(path), 'file')
+        row.title = path
+        return row
+      })
+      if (files.length === 1 && files[0].path.endsWith(`/${kind}.md`)) categories.push(...buttons)
+      else {
+        categories.push(group(`knowledge/${kind}`, () => t(kind), 'folder', buttons, true))
+      }
+    }
+    groups.push(group('knowledge', () => `${t('knowledge')} (${knowledge.length})`, 'book', categories))
+  }
   topics.replaceChildren(
     ...groups,
     group('decisions', () => t('decisions'), 'shield', [
@@ -381,6 +399,7 @@ async function overview(projects = api('projects')) {
   resetView()
   selected = undefined
   docs = []
+  knowledge = []
   caseCount = 0
   known = items
   appearance(settings)
@@ -396,7 +415,7 @@ async function overview(projects = api('projects')) {
 }
 function sectionPath(key) {
   if (key === 'map') return mapPath
-  if (recordTabs.has(key)) return `records?id=${encodeURIComponent(key)}`
+  if (recordTabs.has(key)) return `records?id=${encodeURIComponent(storageName(key))}`
   if (key === 'temporary') return 'decisions'
   if (key === 'journal') return 'contexts'
   return key === 'archive' ? `${boardPath}&archive=true` : boards.includes(key) ? boardPath : key
@@ -411,7 +430,7 @@ async function activate(id) {
     dismissMenu()
     return
   }
-  const saved = opened.get(id)
+  const saved = recordName(opened.get(id))
   const key = saved && (!saved.endsWith('.md') || recordTabs.has(saved)) ? saved : 'cases'
   const path = suffix => `project/${id}/${suffix}`
   // Do not change the active project or its handlers while the next view is loading.
@@ -440,10 +459,14 @@ async function activate(id) {
 function readIndex(data) {
   // A server still running the previous package returns just the map.
   const map = typeof data === 'string' ? data : data?.map
-  records = data?.records?.filter(item => recordTabs.has(item.name)) ?? (map ? [{ name: NAMES.shift }] : [])
+  records =
+    data?.records?.map(item => ({ ...item, name: recordName(item.name) })).filter(item => recordTabs.has(item.name)) ??
+    (map ? [{ name: NAMES.shift }] : [])
   glossaryPath = data?.glossaryPath ?? records.find(item => item.name === NAMES.glossary)?.path
   const paths = new Set(records.map(item => item.path))
-  docs = mapLinks(map || '').filter(item => item.path && !item.section && !paths.has(item.path))
+  const files = mapLinks(map || '').filter(item => item.path && !item.section && !paths.has(item.path))
+  knowledge = files.filter(item => item.knowledge)
+  docs = files.filter(item => !item.knowledge)
 }
 function index(key, data) {
   if (key === 'map') readIndex(data)
@@ -604,6 +627,7 @@ function readDocument(data, path, section, anchor) {
     anchor,
     follow: followReference,
     openDocument: (file, hash) => open.document(file, undefined, hash),
+    related: { path, section, endpoint: endpoint('links'), open: open.document },
   })
 }
 const open = {

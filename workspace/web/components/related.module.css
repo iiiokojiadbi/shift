@@ -1,0 +1,59 @@
+.panel {
+  margin: 20px 0 32px;
+  border-top: 1px solid var(--line);
+  padding-top: 14px;
+}
+.header,
+.row,
+.actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.header {
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+}
+.row > button:first-child {
+  display: grid;
+  min-width: 0;
+  height: auto;
+  white-space: normal;
+  justify-content: start;
+  text-align: left;
+  gap: 3px;
+  padding: 8px 6px;
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+.panel small,
+.field {
+  color: var(--sub);
+}
+.form {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(215px, 100%), 1fr));
+  gap: 12px;
+  margin-top: 14px;
+}
+.field {
+  display: grid;
+  min-width: 0;
+  font-size: 13px;
+  gap: 6px;
+}
+.form [data-slot="select-trigger"] {
+  min-width: 0;
+  width: 100%;
+  color: var(--ink);
+}
+.form [data-slot="select-value"] {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.actions {
+  grid-column: 1 / -1;
+  justify-content: flex-end;
+}

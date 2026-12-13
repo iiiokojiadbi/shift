@@ -1,7 +1,7 @@
 // Generated from core/src by scripts/sync-core.ts — edit the source, not this copy.
 import type { Receipt } from './delivery'
 import { DOCUMENT_CONFLICT, documentVersion } from './documents'
-import { DIR, SHIFT_FILE } from './layout'
+import { DIR, recordName, SHIFT_FILE, storageName } from './layout'
 import { pendingMap } from './map-import'
 import { sectionRange } from './markdown'
 import { keepRecordsOut } from './privacy'
@@ -97,10 +97,10 @@ export async function editRecord(p: Project, raw: Record<string, unknown>, recei
         .map(([n, r]) => `${n} ${r.revision}`)
         .join('\n') || 'No current records. Use checkout to create one, or import existing internal files.'
     )
-  const name = field(raw, 'name')
+  const name = recordName(field(raw, 'name'))
   if (w.key(`${DIR}/${name}`) !== name)
     throw new Error(
-      'Unknown or file-backed record. Use a logical name such as board.md or knowledge/traps.md. Edit configured files at their paths.',
+      'Unknown or file-backed record. Use a logical name such as BOARD.md or knowledge/traps.md. Edit configured files at their paths.',
     )
   const r = all[name] ?? { revision: '', text: '' }
   if (`${DIR}/${name}` === SHIFT_FILE && pendingMap(r.text)) throw new Error('Map import is pending. Retry at the next session start.')
@@ -114,7 +114,7 @@ export async function editRecord(p: Project, raw: Record<string, unknown>, recei
   const session = w.session
   if (!session) throw new Error('A session identity is required to edit records.')
   const draft = <T>(op: string, revision: string, text = '') =>
-    archiveCall<T>(p, { action: `draft-${op}`, session, file: name, revision, text })
+    archiveCall<T>(p, { action: `draft-${op}`, session, file: storageName(name), revision, text })
   if (action === 'drafts') return JSON.stringify(await draft('list', ''))
   if (action === 'checkout') {
     const path = await draft<string>('open', r.revision, r.text)

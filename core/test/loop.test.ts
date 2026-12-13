@@ -27,7 +27,7 @@ async function setUp(after: 'continue' | 'wait' = 'continue') {
   const project = await memoryProject(
     {
       [`${R}/letter.md`]: LETTER,
-      [`${R}/board.md`]: BOARD,
+      [`${R}/BOARD.md`]: BOARD,
       [`${R}/OWNER.md`]: 'none',
     },
     ROOT,
@@ -140,7 +140,7 @@ test('continue starts the next turn; on wait the note waits for the owner', asyn
   expect(waiting.kept.state.note).not.toBeNull()
   await note?.delivered()
   expect(waiting.kept.state.note).toBeNull()
-  expect(waiting.rows.at(-1)).toEqual(['info', expect.stringContaining('went with your message: letter.md, board.md')])
+  expect(waiting.rows.at(-1)).toEqual(['info', expect.stringContaining('went with your message: letter.md, BOARD.md')])
   expect(await waitingNote(waiting.loop)).toBeNull()
 })
 

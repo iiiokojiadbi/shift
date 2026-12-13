@@ -12,10 +12,12 @@ import { fragment } from '../markdown'
 import { api, run } from '../ui'
 import { Action, Confirmation } from './controls'
 import styles from './reader.module.css'
+import { Related, type RelatedView } from './related'
 
 interface Reader {
   text: string
   presentation?: string
+  related?: RelatedView
   mapTargets?: (() => Promise<void>)[]
   follow?: (href: string) => Promise<void>
   edit?: {
@@ -135,7 +137,16 @@ function excerpt(source: string, heading: string) {
 
 function TextView(props: Reader) {
   const edit = props.edit
-  if (!edit) return article(props)
+  const related = props.related
+  if (!edit)
+    return related ? (
+      <>
+        {article(props)}
+        <Related view={related} ready={() => true} />
+      </>
+    ) : (
+      article(props)
+    )
   const owner = edit.owner
   let ownerEditor: Editor | undefined
   let original = props.text
@@ -168,11 +179,12 @@ function TextView(props: Reader) {
   const [originalRecipients, setOriginalRecipients] = createSignal(readRecipients())
   const [audience, setAudience] = createSignal(originalRecipients()?.flat())
   const dirty = () => base() !== value() || audience()?.join() !== originalRecipients()?.flat().join()
-  edit.guard(() => {
+  function ready() {
     if (busy()) return false
     if (dirty()) throw Error(t('saveBeforeLink'))
     return true
-  })
+  }
+  edit.guard(ready)
   onSettled(() => {
     function leave(event: BeforeUnloadEvent) {
       if (!dirty()) return
@@ -273,6 +285,11 @@ function TextView(props: Reader) {
           )}
         </Show>
       </article>
+      {related && (
+        <Show keyed when={generation()}>
+          {_key => <Related view={part ? related : { ...related, section: undefined }} ready={ready} />}
+        </Show>
+      )}
       <Show when={discard()}>
         <Confirmation
           title={t('discardTitle')}

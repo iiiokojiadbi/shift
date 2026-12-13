@@ -150,7 +150,7 @@ test('concurrent CLI operations deduplicate acceptance and serialize revision ch
   const board = (await cliCall(path, write('board.md', 'board')))['board.md']
   const edits = await Promise.allSettled(['one', 'two'].map(text => cliCall(path, write('board.md', text, board.revision))))
   assert.equal(edits.filter(result => result.status === 'fulfilled').length, 1)
-  assert.match(edits.find(result => result.status === 'rejected').reason.stderr, /changed/)
+  assert.match(edits.find(result => result.status === 'rejected').reason.stderr, /BOARD\.md changed/)
   assert.equal((await cliCall(path, { action: 'working-list' }))['board.md'].revision, 'r-0000000000000002')
 })
 
@@ -456,4 +456,32 @@ test('document revisions serialize processes and reconcile changed, removed and 
     symlinkSync(path, join(root, 'linked.md'))
     await assert.rejects(archiveCall(history, { action: 'document-read', file: 'linked.md' }), /Linked/)
   }
+})
+
+test('links are private metadata independent of record revisions, concurrent writers and snapshot rotation', async t => {
+  const path = temporary(t)
+  const call = r => archiveCall(path, r)
+  const add = { action: 'link-add', file: '.shift/knowledge/traps.md', topic: 'Release', document: 'docs/guide.md' }
+  assert.deepEqual(await call({ action: 'links-list' }), [])
+  const first = await call(add)
+  assert.deepEqual(await call({ action: 'search', query: 'Release' }), [])
+  const saved = await call(write('board.md', 'original'))
+  const extra = { ...add, section: 'Prepare' }
+  const [a, b, c] = await Promise.all([cliCall(path, extra), cliCall(path, extra), cliCall(path, { ...add, topic: 'Checks' })])
+  assert.equal(a.id, b.id)
+  assert.notEqual(a.id, c.id)
+  assert.equal((await call({ action: 'links-list' })).length, 3)
+  await call({ action: 'link-remove', id: first.id })
+  const again = await call(add)
+  assert.notEqual(again.id, first.id)
+  await assert.rejects(call({ action: 'link-remove', id: first.id }), /Revision conflict/)
+  for (const key of ['one', 'two']) {
+    const id = await call(begin(key))
+    await call(outcome(id))
+  }
+  assert.deepEqual(await call({ action: 'working-list', key: 'with-links' }), {
+    records: saved,
+    links: await call({ action: 'links-list' }),
+  })
+  assert.equal((await call({ action: 'links-list' })).length, 3)
 })

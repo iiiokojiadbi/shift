@@ -1,7 +1,16 @@
 import { rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { parseArgs } from 'node:util'
-import { addDecision, decisionPage, editRecord, projectView, workspaceProject, workspaceSettings } from '../project.mjs'
+import {
+  addDecision,
+  changeLink,
+  decisionPage,
+  editRecord,
+  linkView,
+  projectView,
+  workspaceProject,
+  workspaceSettings,
+} from '../project.mjs'
 import { openWorkspace, serve } from '../server/lifecycle.mjs'
 import { projects } from '../storage/catalog.mjs'
 import { caseCommand } from './cases.mjs'
@@ -73,6 +82,24 @@ export async function execute() {
   } else if (key === 'web') {
     result = await openWorkspace(root ? await projects(root) : null, !values['no-open'])
     if (!values.json) return result.url
+  } else if (key === 'links') {
+    const { links } = await linkView(project)
+    result = links.filter(row => !rest.length || [row.file, row.document].includes(rest[0]))
+    if (!values.json)
+      return (
+        result
+          .map(row =>
+            [row.id, row.file, '→', row.topic, '↔', row.document, row.section, row.problem && `(${row.problem})`].filter(Boolean).join(' '),
+          )
+          .join('\n') || 'No links. Run sft link --help.'
+      )
+  } else if (key === 'link' || key === 'unlink') {
+    const [file, topic, document, section] = rest
+    result =
+      key === 'link'
+        ? await changeLink(project, 'add', { file, topic, document, section })
+        : await changeLink(project, 'remove', { id: file })
+    if (!values.json && key === 'link') return JSON.stringify({ id: result.id })
   } else if (key === 'decisions') {
     const [page, text] = rest
     if (page !== undefined && !['permanent', 'temporary'].includes(page)) throw Error('Choose permanent or temporary.')

@@ -186,11 +186,22 @@ sft decisions temporary "Keep the old link" --group Documentation --until "All r
 The browser validates [owner decisions](records.md#ownermd-glossarymd-shiftmd) and local knowledge on save. If a record changed elsewhere, the draft stays open. Copy your changes and reopen the editor to merge them with the new version. A save request may contain up to 1 MiB of JSON.
 
 ## Read the context
-<!-- shift:summary Find current Shift records, prepared session context, document reads and letter receipts. -->
+<!-- shift:summary Find current records, link knowledge to documentation and inspect session context, reads and receipts. -->
 
-Open **SHIFT** in the sidebar to read the current project records. Only readable records appear. File-backed entries must resolve to readable `.md` or `.markdown` files inside the project. Links to the working letter or owner decisions are excluded. `SHIFT.md` opens the interactive map, `GLOSSARY.md` defines project terms and `board.md` holds the agent’s goals and current focus. The working letter stays with the agent. These views are read-only. **Decisions** remains the place to read and edit owner rules. **Documentation** lists mapped documents and knowledge topics.
+Open **SHIFT** in the sidebar to read the current project records. Only readable records appear. File-backed entries must resolve to readable `.md` or `.markdown` files inside the project. Links to the working letter or owner decisions are excluded. `SHIFT.md` opens the interactive map, `GLOSSARY.md` defines project terms and `BOARD.md` holds the agent’s goals and current focus. The working letter stays with the agent. These views are read-only. **Decisions** remains the place to read and edit owner rules. **Documentation** lists mapped documents. **Knowledge** groups local files by kind. Open either side to follow a link, add a connection or remove it without editing the text.
 
-Run `sft records` to list available names and `sft records board.md` to read one as Markdown. Use `sft glossary` or `sft map` for direct access. The browser and CLI use the same working store and configured paths as the agent. For the version delivered at a particular time, open a saved shift or session context.
+A link pairs a knowledge topic with a document or one of its sections. Use exact, unique `##` headings. Omit the last argument for a whole document. For example, in a project with a release guide and a local topic on publication pitfalls, run:
+
+```sh
+sft link .shift/knowledge/traps.md Releasing docs/releases.md "Publish the npm release"
+sft links docs/releases.md
+sft links --json
+sft unlink k-1
+```
+
+Use the ID from your own list for removal. Adding the same link twice returns its existing ID. If a file or section disappears, inspect the unresolved connection with `sft links`, add the corrected link and remove the stale one. The metadata stays in the project's private history database.
+
+Run `sft records` to list available names and `sft records BOARD.md` to read one as Markdown. Use `sft glossary` or `sft map` for direct access. The browser and CLI use the same working store and configured paths as the agent. For the version delivered at a particular time, open a saved shift or session context.
 
 Ideas, shifts, session context, the activity log, project records, documents and decisions share a reading column. It stays centered in the window when there is room for the sidebar and adapts to the available space on narrower screens.
 

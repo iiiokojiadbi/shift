@@ -1,5 +1,5 @@
 // Generated from core/src by scripts/sync-core.ts — edit the source, not this copy.
-import { DIR, KNOWLEDGE, NAMES } from './layout'
+import { BOARD, BOARD_KEY, DIR, KNOWLEDGE, logicalRecords, NAMES, recordName } from './layout'
 import type { Project } from './project'
 import { savedEntries } from './saved'
 import { historyWindow } from './settings'
@@ -8,6 +8,7 @@ import type { KnowledgeFile, Recent, Work } from './types'
 // The files the mod works on, as a harness gives them; paths are absolute.
 export type Store = {
   nativeRecords?: boolean
+  boardPath?: string
   // The installed adapter owns the executable and the child process environment.
   openWorkspace?(root: string): Promise<void>
   archive?(root: string, request: string): Promise<string>
@@ -31,6 +32,26 @@ export type Store = {
   exists(path: string, mode?: 'checked'): Promise<boolean>
   // Runs git with `args` in `root`: its exit code and what it printed; null when there is no git to run.
   git(root: string, args: readonly string[]): Promise<{ code: number; stdout: string; stderr?: string } | null>
+}
+
+// A legacy loose board stays at its actual path. Resolve the alias below the
+// working store so an imported revision still takes precedence over its source.
+export function legacyBoardStore(disk: Store, root: string): Store {
+  const dir = `${root}/${DIR}`
+  const boardPath = `${DIR}/${BOARD_KEY}`
+  const physical = (path: string) => (path === `${root}/${BOARD}` ? `${root}/${boardPath}` : path)
+  return {
+    ...disk,
+    boardPath,
+    read: path => disk.read(physical(path)),
+    exists: (path, mode) => disk.exists(physical(path), mode),
+    write: (path, text, expected) => disk.write(physical(path), text, expected),
+    stamps: async path => (path === dir ? logicalRecords(await disk.stamps(path)) : disk.stamps(path)),
+    list: async (path, kind) => {
+      const files = await disk.list(path, kind)
+      return path === dir && kind === 'file' ? files.map(recordName).sort() : files
+    },
+  }
 }
 
 export async function readKnowledge({ store, root }: Project): Promise<KnowledgeFile[]> {

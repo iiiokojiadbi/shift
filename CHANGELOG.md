@@ -2,6 +2,17 @@
 
 The adapters share the project's version number. Newest first.
 
+## 0.53.0
+
+### Added
+
+- Browse [Knowledge separately from Documentation](docs/workspace.md#read-the-context). Connect a local topic to a document or section from either page, or use `sft link`, `sft links` and `sft unlink`. Both pages show the connection.
+- The [session map](docs/records.md#knowledge-and-where-it-goes) points to related topics the reader can access. The agent can open a topic on demand. Links stay private and leave both Markdown files unchanged. Run `shift_setup` to find links that need attention after a rename.
+
+### Changed
+
+- The shared board now appears as [`BOARD.md`](docs/records.md#board-and-project-tasks). Existing files, revisions and saved shifts remain usable. Commands still accept `board.md`.
+
 ## 0.52.1
 
 ### Changed

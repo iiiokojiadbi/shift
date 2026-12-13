@@ -159,7 +159,7 @@ export const TOOL_TEXTS: Record<string, ToolText> = {
       properties: {
         action: { type: 'string', enum: ['list', 'read', 'replace', 'checkout', 'apply', 'drafts', 'discard', 'delete', 'import'] },
         path: { type: 'string', description: 'Editable mapped document, instead of name. Only for replace with lines.' },
-        name: { type: 'string', description: 'board.md, letter.md, OWNER.md, GLOSSARY.md, SHIFT.md or knowledge/<name>.md' },
+        name: { type: 'string', description: 'BOARD.md, letter.md, OWNER.md, GLOSSARY.md, SHIFT.md or knowledge/<name>.md' },
         revision: { type: 'string', description: 'Current revision from list or read. Use "new" only for a missing record.' },
         numbered: { type: 'boolean', description: 'Read with 1-based line numbers, excluding the revision header.' },
         lines: { type: 'string', description: 'Replace whole lines "7", "7-12" inclusive, or "all". Omit find and section.' },

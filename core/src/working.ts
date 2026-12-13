@@ -1,4 +1,5 @@
-import { BOARD, DIR, GLOSSARY, KNOWLEDGE, LETTER, OWNER, SHIFT_FILE } from './layout'
+import { BOARD, DIR, GLOSSARY, KNOWLEDGE, LETTER, logicalRecords, OWNER, SHIFT_FILE, storageName } from './layout'
+import type { KnowledgeLink } from './links'
 import { basename, dirname, fromRoot } from './paths'
 import type { Project } from './project'
 import { ownerRevisionProblem, recordProblem } from './records'
@@ -16,6 +17,7 @@ const fileKeys: Record<string, 'owner' | 'glossary'> = {
 // A project object lives for one operation. Its first record read takes a
 // consistent view; revisions fence both later edits and snapshot acceptance.
 export class WorkingRecords {
+  links: KnowledgeLink[] = []
   private loaded: Promise<Current> | undefined
   constructor(
     private project: Project,
@@ -24,21 +26,33 @@ export class WorkingRecords {
   ) {}
 
   all(): Promise<Current> {
-    this.loaded ??= this.disk
-      .exists(`${this.project.root}/${ARCHIVE_DB}`)
-      .then(exists => (exists ? archiveCall<Current>(this.project, { action: 'working-list', session: this.session }) : {}))
+    this.loaded ??= this.disk.exists(`${this.project.root}/${ARCHIVE_DB}`).then(async exists => {
+      if (!exists) return {}
+      // Read private links and working Markdown in one transaction and one process.
+      const view = await archiveCall<Current | { records: Current; links: KnowledgeLink[] }>(this.project, {
+        action: 'working-list',
+        session: this.session,
+        key: 'with-links',
+      })
+      if ('records' in view && Array.isArray(view.links)) {
+        this.links = view.links
+        return logicalRecords(view.records as Current)
+      }
+      return logicalRecords(view as Current)
+    })
     return this.loaded
   }
 
   async revisions() {
-    return Object.fromEntries(Object.entries(await this.all()).map(([name, r]) => [name, r.revision]))
+    return Object.fromEntries(Object.entries(await this.all()).map(([name, r]) => [storageName(name), r.revision]))
   }
 
   key(path: string) {
     const p = fromRoot(this.project.root, path)
-    if (this.project.settings.commit || this.project.settings.files.always.includes(p)) return null
+    const matches = (configured: string) => configured === p || (p === BOARD && configured === this.disk.boardPath)
+    if (this.project.settings.commit || this.project.settings.files.always.some(matches)) return null
     for (const key of ['owner', 'glossary'] as const) {
-      if (this.project.set.has(`files.${key}`) && this.project.settings.files[key] === p) return null
+      if (this.project.set.has(`files.${key}`) && matches(this.project.settings.files[key])) return null
     }
     const key = fileKeys[p]
     if (key && (this.project.set.has(`files.${key}`) || this.project.settings.files[key] !== p)) return null
@@ -52,7 +66,8 @@ export class WorkingRecords {
 
   async put(changes: Current, session = this.session) {
     const before = await this.all()
-    const updated = await archiveCall<Current>(this.project, { action: 'working-write', session, changes })
+    const stored = Object.fromEntries(Object.entries(changes).map(([name, value]) => [storageName(name), value]))
+    const updated = logicalRecords(await archiveCall<Current>(this.project, { action: 'working-write', session, changes: stored }))
     this.loaded =
       session === this.session
         ? Promise.resolve({ ...before, ...Object.fromEntries(Object.entries(updated).filter(([n]) => Object.hasOwn(changes, n))) })
@@ -68,7 +83,7 @@ export class WorkingRecords {
   async importFiles() {
     const { root } = this.project
     const paths = [...names, ...(await this.disk.list(`${root}/${KNOWLEDGE}`, 'file')).map(n => `${KNOWLEDGE}/${n}`)]
-    const current = await archiveCall<Current>(this.project, { action: 'working-list', session: '' })
+    const current = logicalRecords(await archiveCall<Current>(this.project, { action: 'working-list', session: '' }))
     const changes: Current = {}
     for (const path of paths) {
       const name = this.key(path)

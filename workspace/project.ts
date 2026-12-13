@@ -4,8 +4,9 @@ import { existsSync, statSync } from 'node:fs'
 import { open, realpath, stat } from 'node:fs/promises'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { promisify } from 'node:util'
+import { presentedMap } from '../adapters/npm/core/docs'
 import { loadProject, type Project, readMapped, join as recordPath } from '../adapters/npm/core/index'
-import { BOARD, LETTER, NAMES, OWNER } from '../adapters/npm/core/layout'
+import { BOARD, LETTER, NAMES, OWNER, recordName } from '../adapters/npm/core/layout'
 import { visibleMap } from '../adapters/npm/core/project'
 import { readSaved, savedEntries } from '../adapters/npm/core/saved'
 import { nodeStore } from '../adapters/npm/store'
@@ -13,6 +14,7 @@ import { nodeStore } from '../adapters/npm/store'
 import { workspaceSettings } from './settings'
 
 export { parseIdeaChanges } from './idea-input'
+export { changeLink, linkView } from './knowledge-links'
 export { statusValues } from './options'
 export { editRecord } from './record-edit'
 export { workspaceSettings }
@@ -65,7 +67,7 @@ async function currentText(project: Project, path: string) {
     if (saved) return visible(saved.text)
   }
   try {
-    const target = await realpath(join(root, path))
+    const target = await realpath(join(root, path === BOARD ? (project.store.boardPath ?? BOARD) : path))
     const local = relative(await realpath(root), target)
     if (isAbsolute(local) || local.startsWith(`..${sep}`) || !/\.(md|markdown)$/i.test(target) || !(await stat(target)).isFile())
       return null
@@ -90,14 +92,16 @@ async function currentView(project: Project, section: string, key?: string) {
   const records = currentRecords(project)
   const name = section === 'map' ? NAMES.shift : section === 'glossary' ? NAMES.glossary : key
   if (name != null) {
-    const item = records.find(record => record.name === name)
+    const item = records.find(record => record.name === recordName(name))
     const text = item ? await currentText(project, item.path) : null
     if (text === null && section === 'records') throw Error('Unknown Shift record. Run sft records to list available names.')
-    return text ?? ''
+    return name === NAMES.shift && text ? presentedMap(project, text) : (text ?? '')
   }
   const texts = await Promise.all(records.map(item => currentText(project, item.path)))
   const available = records.filter((_, index) => texts[index] !== null)
-  return section === 'navigation' ? { map: texts[0] ?? '', records: available, glossaryPath: project.settings.files.glossary } : available
+  return section === 'navigation'
+    ? { map: texts[0] ? await presentedMap(project, texts[0]) : '', records: available, glossaryPath: project.settings.files.glossary }
+    : available
 }
 
 export async function projectView(project: Project, section: string, key?: string, heading?: string) {

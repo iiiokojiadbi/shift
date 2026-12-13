@@ -8,7 +8,7 @@ const ROOT = '/p'
 
 // A project that started Shift keeps records; a seed without any is a project that never did.
 export const started = (seed: Record<string, string> = {}): Record<string, string> => ({
-  [`${ROOT}/.shift/board.md`]: EMPTY_BOARD,
+  [`${ROOT}/.shift/BOARD.md`]: EMPTY_BOARD,
   ...seed,
 })
 

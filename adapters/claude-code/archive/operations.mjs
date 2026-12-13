@@ -1,8 +1,9 @@
 import { contentID, currentRecords, workingOperation } from './records.mjs'
 
-export const readActions = new Set(['page', 'working-list', 'list', 'read', 'waiting', 'search'])
+export const readActions = new Set(['page', 'links-list', 'working-list', 'list', 'read', 'waiting', 'search'])
 
 export function missingArchive(action) {
+  if (action === 'links-list' || action === 'search') return []
   if (action === 'working-list') return {}
   if (action === 'page') return { entries: [], total: 0 }
   if (action === 'list') return []
@@ -10,7 +11,11 @@ export function missingArchive(action) {
 }
 
 export function mayCreate(r) {
-  return r.action === 'working-write' || (r.action === 'begin' && r.key && r.about && r.files['letter.md'] && r.files['board.md'])
+  return (
+    r.action === 'link-add' ||
+    r.action === 'working-write' ||
+    (r.action === 'begin' && r.key && r.about && r.files['letter.md'] && r.files['board.md'])
+  )
 }
 
 const byteOrder = (a, b) => Buffer.compare(Buffer.from(a), Buffer.from(b))
@@ -200,10 +205,32 @@ function search(store, r) {
   return matches
 }
 
+// Only metadata changes here. Link IDs are immutable and never reused, even after unlink/relink.
+function updateLinks(store, r) {
+  const rows = store.links()
+  if (r.action === 'link-remove') {
+    if (!rows.some(row => row.id === r.id)) throw Error('Revision conflict: link removed. Read the links again.')
+    store.setLinks(rows.filter(row => row.id !== r.id))
+    return { id: r.id, deleted: true }
+  }
+  const { file, topic, document, section } = r
+  if (!file || !topic || !document || [file, topic, document, section].some(field => /[\r\n\0]/.test(field)))
+    throw Error('Invalid knowledge link')
+  const existing = rows.find(row => row.file === file && row.topic === topic && row.document === document && row.section === section)
+  if (existing) return existing
+  const row = { id: `k-${store.next('knowledge-links').toString(16)}`, file, topic, document, section }
+  store.setLinks([...rows, row])
+  return row
+}
+
 export function transact(store, r) {
+  if (r.action === 'links-list') return store.links?.() ?? []
+  if (r.action === 'link-add' || r.action === 'link-remove') return updateLinks(store, r)
+  if (r.action === 'working-list' && r.key === 'with-links')
+    return { records: currentRecords(store, r.session), links: store.links?.() ?? [] }
   if (r.action === 'waiting' || r.action === 'received') return receipt(store, r)
   if (!store.initialized) {
-    if (r.action === 'working-list' || r.action === 'page' || r.action === 'list') return missingArchive(r.action)
+    if (r.action === 'working-list' || r.action === 'page' || r.action === 'list' || r.action === 'search') return missingArchive(r.action)
     if (r.action !== 'begin' && r.action !== 'working-write') throw new Error('no saved shift')
     store.initialize()
   }

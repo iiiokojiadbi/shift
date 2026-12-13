@@ -8,12 +8,38 @@ import { mayCreate, missingArchive, readActions, transact } from './operations.m
 import { draftOperation } from './records.mjs'
 import { archiveStore, legacyStore, migrationKey, openStore, readStore } from './store.mjs'
 
-const writeActions = new Set(['begin', 'finish', 'received', 'delete', 'working-write', 'working-delete', 'migrate'])
+const writeActions = new Set([
+  'begin',
+  'finish',
+  'received',
+  'delete',
+  'working-write',
+  'working-delete',
+  'link-add',
+  'link-remove',
+  'migrate',
+])
 
 function request(raw) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('expected an archive request object')
   const r = {}
-  for (const key of ['action', 'before', 'text', 'revision', 'file', 'compare', 'session', 'query', 'id', 'key', 'about', 'state']) {
+  for (const key of [
+    'action',
+    'before',
+    'text',
+    'revision',
+    'file',
+    'compare',
+    'session',
+    'query',
+    'topic',
+    'document',
+    'section',
+    'id',
+    'key',
+    'about',
+    'state',
+  ]) {
     r[key] = raw[key] ?? ''
     if (typeof r[key] !== 'string') throw new Error(`${key} must be a string`)
     r[key] = r[key].toWellFormed()

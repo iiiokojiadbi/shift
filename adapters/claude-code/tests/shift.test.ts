@@ -53,7 +53,7 @@ function stubSession(
   on('fs.stat', (_$, { path }) => {
     const text = files.get(path)
     if (path === '/proj/docs/board-link.md')
-      return { value: { kind: 'file', size: 0, mtimeMs: 0, isLink: true, realPath: '/proj/.shift/board.md' } }
+      return { value: { kind: 'file', size: 0, mtimeMs: 0, isLink: true, realPath: '/proj/.shift/BOARD.md' } }
     if (text !== undefined) return { value: { kind: 'file', size: text.length, mtimeMs: 0, isLink: false, realPath: path } }
     if ([...files.keys()].some(file => file.startsWith(`${path}/`)))
       return { value: { kind: 'dir', size: 0, mtimeMs: 0, isLink: false, realPath: path } }
@@ -125,7 +125,7 @@ function stubSession(
 function project(): Map<string, string> {
   return new Map([
     ['/proj/.shift/letter.md', LETTER],
-    ['/proj/.shift/board.md', BOARD],
+    ['/proj/.shift/BOARD.md', BOARD],
     ['/proj/.shift/OWNER.md', OWNER],
     ['/proj/.shift/knowledge/traps.md', TRAPS],
   ])
@@ -458,13 +458,13 @@ test("wait: the letter rides along with the owner's next prompt, once", async ($
   expect(String(contexts[1])).toContain('fixing tests')
   expect(String(contexts[1])).toContain(`<shift id="${ID}">`)
   expect(String(contexts[1])).toContain('<letter shift=')
-  expect(String(contexts[1])).toContain('<file path=".shift/board.md">')
+  expect(String(contexts[1])).toContain('<file path=".shift/BOARD.md">')
   expect(String(contexts[1]).trimEnd().endsWith('</shift>')).toBe(true)
   expect(doctrine(['shift']).startsWith('<shift note=')).toBe(true)
   expect(String(contexts[1])).not.toContain('tasks/tests')
   const handed = String(contexts[1])
   expect(handed).toContain('No earlier shifts.')
-  expect(handed.indexOf('<file path=".shift/board.md">')).toBeLessThan(handed.indexOf('<letter shift='))
+  expect(handed.indexOf('<file path=".shift/BOARD.md">')).toBeLessThan(handed.indexOf('<letter shift='))
   expect(handed).not.toContain(' · ABOUT')
   expect(contexts[2] ?? []).toEqual([])
   // Rows in the transcript only: the status line under the input was noise.
@@ -472,7 +472,7 @@ test("wait: the letter rides along with the owner's next prompt, once", async ($
     expect.stringContaining('waiting for you, the letter goes with your next message'),
     'entered: a notification',
     'entered: owner speaks',
-    expect.stringContaining('went with your message: letter.md, board.md — '),
+    expect.stringContaining('went with your message: letter.md, BOARD.md — '),
     'entered: owner again',
   ])
   expect(logs.some(line => line.startsWith('status:'))).toBe(false)
@@ -693,13 +693,13 @@ test('a shell interval cannot establish authorship of record changes', async ($,
   await bash()
   edit = () => files.set('/proj/.shift/OWNER.md', `${OWNER}\n- confirmed\n  Permanent`)
   expect(String((await bash()).context)).toContain('OWNER.md` changed')
-  edit = () => files.set('/proj/.shift/board.md', '## Goal\nthe mod')
-  expect(String((await bash()).context)).toContain('`.shift/board.md`: The board lacks sections')
+  edit = () => files.set('/proj/.shift/BOARD.md', '## Goal\nthe mod')
+  expect(String((await bash()).context)).toContain('`.shift/BOARD.md`: The board lacks sections')
   edit = null
   files.set('/proj/.shift/OWNER.md', `${OWNER}\n- by the owner's hand\n  Permanent`)
   const outside = String((await bash()).context)
   expect(outside).toContain('`.shift/OWNER.md` changed outside your tools')
-  expect(outside).not.toContain('board.md')
+  expect(outside).not.toContain('BOARD.md')
   expect((await bash()).context).toBeUndefined()
 })
 
@@ -884,7 +884,7 @@ test('a terminal worker receives the shared records, including after compaction'
   expect(files.size).toBe(1)
   expect((await $.prompt.submit({ text: 'Read this.', origin: { kind: 'composer' }, wait: false })).text).toBe('Read this.')
 
-  files.set('/proj/.shift/board.md', BOARD)
+  files.set('/proj/.shift/BOARD.md', BOARD)
   files.set('/proj/.shift/settings.toml', '[tasks]\nprepare = "on_start"\n')
   files.set('/proj/.shift/OWNER.md', '- Shared decisions.\n  Permanent\n- Lead rule\n  Permanent main\n- Helper rule\n  Permanent worker')
   expect((await compose()).sections[1]?.text).toContain('Shared decisions.')
@@ -1069,7 +1069,7 @@ test('a project that has not started Shift registers the start tool alone — no
   // The board is an internal record: the settings are the only file the start wrote.
   expect(files.get('/proj/.shift/settings.toml')).toContain('schema_version = 3')
   expect(files.has('/proj/.shift/history.db')).toBe(true)
-  expect(files.has('/proj/.shift/board.md')).toBe(false)
+  expect(files.has('/proj/.shift/BOARD.md')).toBe(false)
 })
 
 test('a project of its own without a board is left as it is, and a tool of a project turned off is refused', async ($, on) => {
@@ -1087,7 +1087,7 @@ test('a project of its own without a board is left as it is, and a tool of a pro
   expect(String(begun.result)).toContain('it has no board')
   // The start wrote nothing: no board, no settings.
   expect([...files.keys()]).toEqual(before)
-  expect(files.has('/proj/.shift/board.md')).toBe(false)
+  expect(files.has('/proj/.shift/BOARD.md')).toBe(false)
 
   for (const [path, text] of project()) files.set(path, text)
   await $.session.start({ cwd: '/proj', surface: null } as never)

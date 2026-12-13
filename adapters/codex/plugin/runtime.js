@@ -30,7 +30,7 @@ var DOCS_MAX_DEPTH = 8;
 var KNOWLEDGE_MAX_LINES = 400;
 var DIR = ".shift";
 var NAMES = {
-  board: "board.md",
+  board: "BOARD.md",
   letter: "letter.md",
   owner: "OWNER.md",
   glossary: "GLOSSARY.md",
@@ -40,6 +40,14 @@ var NAMES = {
   about: "about.md",
   summary: "summary.md"
 };
+var BOARD_KEY = "board.md";
+var recordName = (name) => name === BOARD_KEY ? NAMES.board : name;
+var storageName = (name) => name === NAMES.board ? BOARD_KEY : name;
+function logicalRecords(records) {
+  if (!Object.hasOwn(records, BOARD_KEY))
+    return records;
+  return Object.fromEntries(Object.entries(records).map(([name, value]) => [recordName(name), value]));
+}
 var BOARD = `${DIR}/${NAMES.board}`;
 var LETTER = `${DIR}/${NAMES.letter}`;
 var SETTINGS = `${DIR}/${NAMES.settings}`;
@@ -352,300 +360,6 @@ function fromRoot(root, file) {
 }
 function isInside(path) {
   return path !== "" && !path.startsWith("/") && !path.split("/").includes("..");
-}
-
-// core/src/texts/prompts.ts
-var NOTE_KINDS = {
-  hint: "a hint from the mod, not part of what it came with",
-  records: "the mod's check of the records just changed",
-  map: "changes to the documentation map",
-  docs: "the mod's check of the files written in the last run"
-};
-function compactInstructions(shift) {
-  return [
-    "The agent is shifting: it continues this same work right after, from its own letter.",
-    `Its board (${shift.board}) and saved letter (${shift.dir}) return after the shift. Preserve the reasoning behind the work without repeating these records.`,
-    "Keep, as precisely as possible, what it asked to hold below, and the reasoning behind its current approach; everything else in this history may be dropped or reduced to one line.",
-    "Do not write next steps or a plan.",
-    "",
-    "What the agent asked to hold:",
-    shift.hold
-  ].join(`
-`);
-}
-function renderWork(work, knowledge, owner) {
-  if (work === null)
-    return `There is no board at ${BOARD}.`;
-  return [`**Board**
-
-${fileBlock(BOARD, work.board)}`, `Knowledge placement: ${placement(knowledge, owner)}.`].join(`
-
----
-
-`);
-}
-function placement(knowledge, owner) {
-  if (knowledge === "local")
-    return 'here: the owner set knowledge = "local"';
-  if (knowledge === "project")
-    return `to the project's docs: the owner set knowledge = "project"`;
-  if (knowledge === "split")
-    return `split by the boundary in ${owner}: the owner set knowledge = "split"`;
-  return `here until the owner sets knowledge in ${SETTINGS}; ask them once`;
-}
-function renderWorkerContext(records) {
-  const doctrine = `<${MOD} note="worker instructions">
-Follow the owner's decisions and use the project glossary. Check the documentation map and open relevant sections with shift_read when available. Report results, conflicts and any needed record changes to the main session. Only the main session manages Shift records and makes shifts.
-</${MOD}>`;
-  const files = records.length ? records.map((each) => fileBlock(each.path, each.text)).join(`
-
-`) : null;
-  const observation = { role: "worker", doctrine, files };
-  return { observation, text: files === null ? doctrine : `${doctrine}
-
-${files}` };
-}
-function renderSessionFiles(files) {
-  if (files.length === 0)
-    return null;
-  return [
-    `<${MOD} note="loaded at the session's start and after each shift; read current records if they have changed since">`,
-    ...files.map((each) => fileBlock(each.path, each.text)),
-    `</${MOD}>`
-  ].join(`
-
-`);
-}
-function fileBlock(path, text) {
-  return `<file path="${path}">
-${text.trim()}
-</file>`;
-}
-function deliveredFiles(work) {
-  if (work === null)
-    return [NAMES.letter];
-  return [NAMES.letter, NAMES.board];
-}
-function renderRecent(recent) {
-  if (recent.entries.length === 0)
-    return "No earlier shifts.";
-  const earlier = recent.total - recent.entries.length;
-  const shifts = (n) => n === 1 ? "1 shift" : `${n} shifts`;
-  const lines = recent.entries.map((entry) => entry.letter === undefined ? `- ${entry.name} \xB7 ${readAbout(entry.about ?? "").description ?? "no about.md"}` : `<previous_letter shift="${entry.name}">
-${entry.letter.trim()}
-</previous_letter>`);
-  return [
-    `What you did before: the last ${shifts(recent.entries.length)}, oldest first.`,
-    ...earlier > 0 ? [
-      `${shifts(earlier)} before them ${earlier === 1 ? "is" : "are"} not listed: ${HISTORY_TOOL} reads them, up to ${HISTORY_MAX} at a time.`
-    ] : [],
-    ...recent.entries.some((entry) => entry.letter !== undefined) ? ["Earlier letters describe past work. Continue from the current letter below."] : [],
-    "<shifts>",
-    ...lines,
-    "</shifts>"
-  ].join(`
-`);
-}
-function shiftMessage(opening, letter, back, closing = []) {
-  const { work, recent, dir, remarks } = back;
-  return [
-    `<${MOD} id="${dir}">`,
-    opening,
-    "",
-    "Your current board follows. The session files were read again after this shift.",
-    "",
-    renderWork(work, back.knowledge, back.owner),
-    "",
-    renderRecent(recent),
-    "",
-    ...remarks === null ? [] : ["Documents with remarks from the mod \u2014 fix them as the work passes by them:", "", remarks, ""],
-    "Your letter to yourself, written right before the shift:",
-    "",
-    `<letter shift="${dir}">`,
-    letter.trim(),
-    "</letter>",
-    "",
-    `Read saved records with shift_history using ID ${dir}.`,
-    ...closing,
-    `</${MOD}>`
-  ].join(`
-`);
-}
-function continuePrompt(letter, back) {
-  return shiftMessage("Shift done. You continue from where you stopped.", letter, back, [`Continue from "${NEXT}".`]);
-}
-var WAKE = `The shift is done and your letter is above. Continue from "${NEXT}".`;
-function waitContext(letter, back) {
-  return shiftMessage("You shifted and waited for the owner; the owner's message comes with this one.", letter, back, []);
-}
-function resumePrompt(letter, back, outcome = null) {
-  return shiftMessage(`You pick up the work from the last shift: this is a new session, you have no history of the previous one, only the records.${outcome === null ? "" : ` That shift did not finish \u2014 "${outcome}": its letter was written when it was accepted, the records below are as they are now; where they differ, the records are the later state.`}`, letter, back, [
-    `Past shifts \u2014 ${HISTORY_TOOL}; archived cases \u2014 sft case list --archive; how a shift works \u2014 ${GUIDE_TOOL}(section="flow").`,
-    `Check "${NEXT}" against what is on disk now and continue from the first step not done; the owner's accompanying request takes priority.`
-  ]);
-}
-var RESUME_GO = `<${MOD} note="from the mod after /${RESUME_COMMAND}">Pick up from the shift above: continue from "${NEXT}".</${MOD}>`;
-var SHIFT_CHECKLIST = `Check the board and affected docs, section summaries and owner rules. Update records. Write ${LETTER} with ## headings (${LETTER_SECTIONS.join(", ")}). Open with 2\u20133 sentences on results (up to ${ABOUT_MAX} characters). In Next include the case ID if applicable, next action and completion check. Use "none" for empty sections. Call \`${TOOL}\` with \`review\` (updated or no_changes_needed) and \`after\` (continue independently or wait for the owner).`;
-var SHIFT_NOW = (words) => `<${MOD} note="from the owner's /${SHIFT_COMMAND}">The owner asks you to shift now, whether a hint has come or not. ${SHIFT_CHECKLIST}${words === "" ? "" : ` The owner's words: ${words}`}</${MOD}>`;
-var TURN_END = {
-  continue: "End the turn with one line and do nothing more",
-  wait: "End the turn with your answer to the owner, whole \u2014 what you did and found, what you ask them to decide \u2014 and do nothing more: it is all the owner reads before you wait, they see neither your records nor this call"
-};
-var ACCEPTED = (dir, after) => `Shift accepted, read its records with shift_history ID ${dir}. ${TURN_END[after]}. After the turn the stretch's history is let go, and you continue from the letter${after === "wait" ? " with the owner's next message" : ""}.`;
-var NOT_STARTED = `Shift is not started in this project. Its tools work only after ${START_TOOL}, which is for the owner's explicit request to start using Shift here.`;
-var OWNER_NOT_STARTED = `Shift is not started in this project. Ask the agent to start it.`;
-var OFF_START = `Shift is off in this project: ${SETTINGS} has enabled = false. It is the owner's switch \u2014 ask them to turn it on.`;
-var FIRST_DECISION = {
-  ru: `# \u0420\u0435\u0448\u0435\u043D\u0438\u044F \u0432\u043B\u0430\u0434\u0435\u043B\u044C\u0446\u0430
-
-## \u042F\u0437\u044B\u043A \u0440\u0435\u0448\u0435\u043D\u0438\u0439
-
-- \u0412\u0435\u0441\u0442\u0438 \u0440\u0435\u0448\u0435\u043D\u0438\u044F \u043D\u0430 \u044F\u0437\u044B\u043A\u0435 \u043F\u043E\u043B\u044C\u0437\u043E\u0432\u0430\u0442\u0435\u043B\u044F \u0434\u043E \u043F\u0440\u044F\u043C\u043E\u0439 \u043E\u0442\u043C\u0435\u043D\u044B \u044D\u0442\u043E\u0433\u043E \u0440\u0435\u0448\u0435\u043D\u0438\u044F.
-  Permanent
-`,
-  en: `# Owner decisions
-
-## Decision language
-
-- Write decisions in the user's language until the user explicitly revokes this rule.
-  Permanent
-`
-};
-var STARTED = `Shift is started in this project: ${BOARD} is an empty board. Its other tools are shown from your next message on; until then go by the instructions below. Read the board \u2014 it says "none" \u2014 and write the current goal and focus into it as soon as ${RECORD_TOOL} is available, then go on with the owner's task. Starting Shift is not a reason to write a letter, to shift or to create a case.`;
-var ALREADY_STARTED = "Shift is already running in this project; the start wrote nothing. Its instructions and current records follow.";
-var NO_BOARD = `Shift is already running in this project, and it has no board; the start wrote nothing. Create ${BOARD} with the current goal and focus \u2014 the format is in ${GUIDE_TOOL}(section="board") \u2014 then go on. Its instructions and current records follow.`;
-var DISABLED = `Shift is off in this project: ${SETTINGS} has enabled = false.`;
-var NOT_IGNORED = `${DIR}/ could not be excluded from this project's git. Check the local exclude file and any overriding rules. Add "${DIR}/" to the project's .gitignore, or ask the owner to set commit = true in ${SETTINGS}, and call again.`;
-var EXCLUDED = (file) => `${DIR}/ was not ignored by this project's git: the mod added "${DIR}/" to ${file}, which stays local. To commit the records with the project, the owner sets commit = true in ${SETTINGS}.`;
-var SHIFT_TOO_EARLY = (why) => `Nothing to shift yet: ${why} Nothing was written. Keep working with the records as they are, and shift once the history has grown \u2014 after the first hint.`;
-var OUTSIDE_NAME = (word) => new RegExp(`(?<![\\w./-])(?:${word})(?![\\w/-]|\\.\\w)`, "gi");
-function ourWords(why) {
-  return why.replace(OUTSIDE_NAME("compaction|summarization|compression"), "let-go").replace(OUTSIDE_NAME("(?:compact|summari[sz]e|compress)(?:s|ed|ing)?"), "let go").replace(OUTSIDE_NAME("summary"), "digest");
-}
-var NOT_MADE_NOTE = (name, why) => `<${MOD} note="from the mod: the shift was not made">
-Shift ${name} was not made \u2014 ${why}. Nothing was let go: your history is whole, and your records stay as you wrote them; its saved records remain in history. Go on from where you stopped, and shift again later.
-</${MOD}>`;
-var UNSETTLED_NOTE = (name, why, dir) => `<${MOD} note="from the mod: the history was let go, the records were not handed back">
-Shift ${name}: the history was let go, but the mod could not hand your records back \u2014 ${why}. Read the letter of this shift, shift_history(action="read", id="${dir}") \u2014 the one it accepted, whatever ${LETTER} holds now \u2014 then ${BOARD}, and continue from "${NEXT}".
-</${MOD}>`;
-var HELD_NOTE = (texts) => `<${MOD} note="from the mod: the owner wrote while you shifted">The owner sent ${texts.length === 1 ? "this message" : `these ${texts.length} messages`} while the history was let go; the mod held ${texts.length === 1 ? "it" : "them"} back to reach you after your letter. ${texts.length === 1 ? "It goes" : "They go"} first, before "${NEXT}".</${MOD}>
-
-${texts.join(`
-
-`)}`;
-var FAILURE_NOTE = "the note that the shift failed";
-
-// core/src/privacy.ts
-async function keepRecordsOut(project, documents = false) {
-  const { store, root } = project;
-  if (project.settings.commit && !documents)
-    return { excluded: null };
-  const pattern = project.settings.commit ? `**/${DIR}/documents.db*` : `${DIR}/`;
-  const check = async () => {
-    if (!project.settings.commit)
-      return store.git(root, ["check-ignore", "-q", pattern]);
-    for (const name of ["documents.db", "documents.db-lock"]) {
-      const result = await store.git(root, ["check-ignore", "-q", `${DIR}/${name}`]);
-      if (result?.code !== 0)
-        return result;
-    }
-    return { code: 0, stdout: "", stderr: "" };
-  };
-  const ignored = await check();
-  if (ignored === null || ignored.code === 0)
-    return { excluded: null };
-  if (ignored.code !== 1) {
-    const repo = await store.git(root, ["rev-parse", "--is-inside-work-tree"]);
-    if (repo?.code === 0 && repo.stdout.trim() === "false")
-      return { excluded: null };
-    if (repo?.stderr?.startsWith("fatal: not a git repository (or any "))
-      return { excluded: null };
-    return { deny: NOT_IGNORED };
-  }
-  const found = await store.git(root, ["rev-parse", "--git-path", "info/exclude"]);
-  const path = found === null || found.code !== 0 ? "" : found.stdout.trim();
-  if (path === "")
-    return { deny: NOT_IGNORED };
-  const file = path.startsWith("/") ? path : `${root}/${path}`;
-  const existing = await store.read(file);
-  if (existing === null && await store.exists(file, "checked").catch(() => true))
-    return { deny: NOT_IGNORED };
-  const text = existing ?? "";
-  if (text.split(/\r?\n/).includes(pattern))
-    return { deny: NOT_IGNORED };
-  try {
-    await store.write(file, `${text}${text === "" || text.endsWith(`
-`) ? "" : `
-`}${pattern}
-`, existing);
-  } catch (error) {
-    if ((await check())?.code === 0)
-      return { excluded: null };
-    return { deny: `${NOT_IGNORED} ${String(error)}` };
-  }
-  return (await check())?.code === 0 ? { excluded: file } : { deny: NOT_IGNORED };
-}
-
-// core/src/glossary.ts
-var GLOSSARY_LABELS = ["Variants", "Means", "Avoid", "Where", "Unconfirmed"];
-function parseGlossary(text, where) {
-  const articles = [];
-  for (const block of blocks(text, 2)) {
-    const article = { term: block.title, fields: {} };
-    articles.push(article);
-    for (const line of block.body.split(`
-`).map((each) => each.trim())) {
-      if (line === "")
-        continue;
-      const signed = /^([A-Za-z]+): *(.*)$/.exec(line);
-      const label = signed?.[1];
-      if (signed === null || label === undefined || !GLOSSARY_LABELS.includes(label)) {
-        return `${where}, "${article.term}": "${line}" is not a signed line; the labels are ${GLOSSARY_LABELS.join(", ")}.`;
-      }
-      if (article.fields[label] !== undefined)
-        return `${where}, "${article.term}": "${label}:" twice; one line each.`;
-      article.fields[label] = (signed[2] ?? "").trim();
-    }
-  }
-  return articles;
-}
-function checkGlossary(text, where) {
-  if (text === null)
-    return null;
-  const size = overLimit(where, text, GLOSSARY_MAX_LINES, "it comes into every session. Drop general words and terms no longer in use.") ?? dated(where, text, "A term means what it means now.");
-  if (size !== null)
-    return size;
-  const articles = parseGlossary(text, where);
-  if (typeof articles === "string")
-    return articles;
-  const seen = new Map;
-  for (const article of articles) {
-    if (!article.fields.Means)
-      return `${where}, "${article.term}" has no "Means:" \u2014 what it is, in one or two sentences.`;
-    const own = new Set;
-    for (const name of [article.term, ...words(article.fields.Variants)]) {
-      const key = name.toLowerCase();
-      if (own.has(key))
-        continue;
-      own.add(key);
-      const earlier = seen.get(key);
-      if (earlier !== undefined)
-        return `${where}: "${name}" is in both "${earlier}" and "${article.term}". One word, one article.`;
-      seen.set(key, article.term);
-    }
-  }
-  for (const article of articles) {
-    for (const avoided of words(article.fields.Avoid)) {
-      const owner = seen.get(avoided.toLowerCase());
-      if (owner !== undefined) {
-        return `${where}: "${article.term}" says to avoid "${avoided}", but "${owner}" uses that word. Keep one of them.`;
-      }
-    }
-  }
-  return null;
-}
-function words(list) {
-  return (list ?? "").split(",").map((word) => word.trim()).filter((word) => word !== "");
 }
 
 // core/src/settings.ts
@@ -1121,10 +835,13 @@ function retention(project) {
 function readSaved(p, id, file) {
   if (!isSaved(id))
     throw new Error("Pass a saved shift ID from shift_history.");
-  return archiveCall(p, { action: "read", id, file });
+  return archiveCall(p, { action: "read", id, file: file && storageName(file) }).then((entry) => ({
+    ...entry,
+    files: logicalRecords(entry.files)
+  }));
 }
 function savedFiles(work, letter, settings) {
-  const files = { [NAMES.board]: work.board, [NAMES.letter]: letter };
+  const files = { [BOARD_KEY]: work.board, [NAMES.letter]: letter };
   for (const [name, text] of [
     [NAMES.owner, work.owner],
     [NAMES.glossary, work.glossary],
@@ -1147,7 +864,7 @@ async function historyAction(p, raw) {
     if (typeof limit !== "number" || !Number.isInteger(limit) || limit < 1 || limit > 50)
       throw new Error("count must be between 1 and 50.");
     const shifts = await hasArchive(p) ? await archiveCall(p, { action: "search", query: text, limit }) : [];
-    return shifts.map((hit) => `shift \xB7 ${hit}`).join(`
+    return shifts.map((hit) => `shift \xB7 ${hit.replace(/ \u00B7 board\.md$/, ` \xB7 ${NAMES.board}`)}`).join(`
 `) || "No matches.";
   }
   const id = String(raw.id ?? "");
@@ -1158,7 +875,7 @@ async function historyAction(p, raw) {
     return `Deleted saved shift ${id}.`;
   }
   if (raw.action === "read") {
-    const file = String(raw.file ?? NAMES.letter);
+    const file = recordName(String(raw.file ?? NAMES.letter));
     const entry = await readSaved(p, id, file);
     const content = file === NAMES.about ? entry.about : entry.files[file];
     if (typeof content !== "string")
@@ -1191,6 +908,368 @@ async function historyAction(p, raw) {
 `) || "Identical records.";
   }
   throw new Error("Choose list, read, compare, export or delete.");
+}
+
+// core/src/links.ts
+async function knowledgeLinks(project) {
+  if (project.working) {
+    await project.working.all();
+    return project.working.links;
+  }
+  if (!project.store.archive || !await hasArchive(project))
+    return [];
+  return archiveCall(project, { action: "links-list" });
+}
+function linkablePath(path) {
+  return isInside(path) && normalize(path) === path && path.endsWith(".md") && !/[\\:\0\r\n`]/.test(path);
+}
+function linkTarget(path, text) {
+  const all = headings(text);
+  const counts = new Map;
+  for (const h of all)
+    counts.set(h.title, (counts.get(h.title) ?? 0) + 1);
+  return { path, sections: all.filter((h) => h.level === 2 && counts.get(h.title) === 1).map((h) => h.title) };
+}
+function linkProblem(row, targets) {
+  const knowledge = targets.find((item) => item.path === row.file && item.path.startsWith(`${KNOWLEDGE}/`));
+  const doc = targets.find((item) => item.path === row.document && !item.path.startsWith(`${KNOWLEDGE}/`));
+  if (!knowledge)
+    return "Missing knowledge file";
+  if (!knowledge.sections.includes(row.topic))
+    return "Missing or ambiguous knowledge topic";
+  if (!doc)
+    return "Missing or inactive document";
+  if (row.section && !doc.sections.includes(row.section))
+    return "Missing or ambiguous document section";
+  return "";
+}
+function annotateMap(lines, start, end, links) {
+  const files = new Map;
+  let current;
+  for (let i = start + 1;i < end; i++) {
+    const line = lines[i]?.trimEnd() ?? "";
+    if (line && !line.startsWith(" ")) {
+      const path = /^- `([^`]+)`/.exec(line)?.[1];
+      current = undefined;
+      if (path && !line.includes(" \u2014 [archived]")) {
+        current = new Map([["", i]]);
+        files.set(path, current);
+      }
+    }
+    const heading = current && /^ {2}- (.+?)\\?$/.exec(line)?.[1];
+    if (current && heading) {
+      const summary = line.endsWith("\\") && lines[i + 1]?.startsWith("    ");
+      current.set(heading, current.has(heading) ? -1 : i + Number(summary));
+    }
+  }
+  const hints = new Map;
+  for (const row of links) {
+    const topic = files.get(row.file)?.get(row.topic);
+    const at = files.get(row.document)?.get(row.section);
+    if (topic === undefined || topic < 0 || at === undefined || at < 0)
+      continue;
+    const label = `\u21B3 ${basename(row.file)} \u2192 ${row.topic}`;
+    const list = hints.get(at) ?? [];
+    list.push((row.section ? "    " : "  ") + label);
+    hints.set(at, list);
+  }
+  return lines.flatMap((line, i) => [line, ...hints.get(i) ?? []]).join(`
+`);
+}
+
+// core/src/texts/prompts.ts
+var NOTE_KINDS = {
+  hint: "a hint from the mod, not part of what it came with",
+  records: "the mod's check of the records just changed",
+  map: "changes to the documentation map",
+  docs: "the mod's check of the files written in the last run"
+};
+function compactInstructions(shift) {
+  return [
+    "The agent is shifting: it continues this same work right after, from its own letter.",
+    `Its board (${shift.board}) and saved letter (${shift.dir}) return after the shift. Preserve the reasoning behind the work without repeating these records.`,
+    "Keep, as precisely as possible, what it asked to hold below, and the reasoning behind its current approach; everything else in this history may be dropped or reduced to one line.",
+    "Do not write next steps or a plan.",
+    "",
+    "What the agent asked to hold:",
+    shift.hold
+  ].join(`
+`);
+}
+function renderWork(work, knowledge, owner) {
+  if (work === null)
+    return `There is no board at ${BOARD}.`;
+  return [`**Board**
+
+${fileBlock(BOARD, work.board)}`, `Knowledge placement: ${placement(knowledge, owner)}.`].join(`
+
+---
+
+`);
+}
+function placement(knowledge, owner) {
+  if (knowledge === "local")
+    return 'here: the owner set knowledge = "local"';
+  if (knowledge === "project")
+    return `to the project's docs: the owner set knowledge = "project"`;
+  if (knowledge === "split")
+    return `split by the boundary in ${owner}: the owner set knowledge = "split"`;
+  return `here until the owner sets knowledge in ${SETTINGS}; ask them once`;
+}
+function renderWorkerContext(records) {
+  const doctrine = `<${MOD} note="worker instructions">
+Follow the owner's decisions and use the project glossary. Check the documentation map and open relevant sections and linked \u21B3 topics with shift_read when available. Report results, conflicts and any needed record changes to the main session. Only the main session manages Shift records and makes shifts.
+</${MOD}>`;
+  const files = records.length ? records.map((each) => fileBlock(each.path, each.text)).join(`
+
+`) : null;
+  const observation = { role: "worker", doctrine, files };
+  return { observation, text: files === null ? doctrine : `${doctrine}
+
+${files}` };
+}
+function renderSessionFiles(files) {
+  if (files.length === 0)
+    return null;
+  return [
+    `<${MOD} note="loaded at the session's start and after each shift; read current records if they have changed since">`,
+    ...files.map((each) => fileBlock(each.path, each.text)),
+    `</${MOD}>`
+  ].join(`
+
+`);
+}
+function fileBlock(path, text) {
+  return `<file path="${path}">
+${text.trim()}
+</file>`;
+}
+function deliveredFiles(work) {
+  if (work === null)
+    return [NAMES.letter];
+  return [NAMES.letter, NAMES.board];
+}
+function renderRecent(recent) {
+  if (recent.entries.length === 0)
+    return "No earlier shifts.";
+  const earlier = recent.total - recent.entries.length;
+  const shifts = (n) => n === 1 ? "1 shift" : `${n} shifts`;
+  const lines = recent.entries.map((entry) => entry.letter === undefined ? `- ${entry.name} \xB7 ${readAbout(entry.about ?? "").description ?? "no about.md"}` : `<previous_letter shift="${entry.name}">
+${entry.letter.trim()}
+</previous_letter>`);
+  return [
+    `What you did before: the last ${shifts(recent.entries.length)}, oldest first.`,
+    ...earlier > 0 ? [
+      `${shifts(earlier)} before them ${earlier === 1 ? "is" : "are"} not listed: ${HISTORY_TOOL} reads them, up to ${HISTORY_MAX} at a time.`
+    ] : [],
+    ...recent.entries.some((entry) => entry.letter !== undefined) ? ["Earlier letters describe past work. Continue from the current letter below."] : [],
+    "<shifts>",
+    ...lines,
+    "</shifts>"
+  ].join(`
+`);
+}
+function shiftMessage(opening, letter, back, closing = []) {
+  const { work, recent, dir, remarks } = back;
+  return [
+    `<${MOD} id="${dir}">`,
+    opening,
+    "",
+    "Your current board follows. The session files were read again after this shift.",
+    "",
+    renderWork(work, back.knowledge, back.owner),
+    "",
+    renderRecent(recent),
+    "",
+    ...remarks === null ? [] : ["Documents with remarks from the mod \u2014 fix them as the work passes by them:", "", remarks, ""],
+    "Your letter to yourself, written right before the shift:",
+    "",
+    `<letter shift="${dir}">`,
+    letter.trim(),
+    "</letter>",
+    "",
+    `Read saved records with shift_history using ID ${dir}.`,
+    ...closing,
+    `</${MOD}>`
+  ].join(`
+`);
+}
+function continuePrompt(letter, back) {
+  return shiftMessage("Shift done. You continue from where you stopped.", letter, back, [`Continue from "${NEXT}".`]);
+}
+var WAKE = `The shift is done and your letter is above. Continue from "${NEXT}".`;
+function waitContext(letter, back) {
+  return shiftMessage("You shifted and waited for the owner; the owner's message comes with this one.", letter, back, []);
+}
+function resumePrompt(letter, back, outcome = null) {
+  return shiftMessage(`You pick up the work from the last shift: this is a new session, you have no history of the previous one, only the records.${outcome === null ? "" : ` That shift did not finish \u2014 "${outcome}": its letter was written when it was accepted, the records below are as they are now; where they differ, the records are the later state.`}`, letter, back, [
+    `Past shifts \u2014 ${HISTORY_TOOL}; archived cases \u2014 sft case list --archive; how a shift works \u2014 ${GUIDE_TOOL}(section="flow").`,
+    `Check "${NEXT}" against what is on disk now and continue from the first step not done; the owner's accompanying request takes priority.`
+  ]);
+}
+var RESUME_GO = `<${MOD} note="from the mod after /${RESUME_COMMAND}">Pick up from the shift above: continue from "${NEXT}".</${MOD}>`;
+var SHIFT_CHECKLIST = `Check the board and affected docs, section summaries and owner rules. Update records. Write ${LETTER} with ## headings (${LETTER_SECTIONS.join(", ")}). Open with 2\u20133 sentences on results (up to ${ABOUT_MAX} characters). In Next include the case ID if applicable, next action and completion check. Use "none" for empty sections. Call \`${TOOL}\` with \`review\` (updated or no_changes_needed) and \`after\` (continue independently or wait for the owner).`;
+var SHIFT_NOW = (words) => `<${MOD} note="from the owner's /${SHIFT_COMMAND}">The owner asks you to shift now, whether a hint has come or not. ${SHIFT_CHECKLIST}${words === "" ? "" : ` The owner's words: ${words}`}</${MOD}>`;
+var TURN_END = {
+  continue: "End the turn with one line and do nothing more",
+  wait: "End the turn with your answer to the owner, whole \u2014 what you did and found, what you ask them to decide \u2014 and do nothing more: it is all the owner reads before you wait, they see neither your records nor this call"
+};
+var ACCEPTED = (dir, after) => `Shift accepted, read its records with shift_history ID ${dir}. ${TURN_END[after]}. After the turn the stretch's history is let go, and you continue from the letter${after === "wait" ? " with the owner's next message" : ""}.`;
+var NOT_STARTED = `Shift is not started in this project. Its tools work only after ${START_TOOL}, which is for the owner's explicit request to start using Shift here.`;
+var OWNER_NOT_STARTED = `Shift is not started in this project. Ask the agent to start it.`;
+var OFF_START = `Shift is off in this project: ${SETTINGS} has enabled = false. It is the owner's switch \u2014 ask them to turn it on.`;
+var FIRST_DECISION = {
+  ru: `# \u0420\u0435\u0448\u0435\u043D\u0438\u044F \u0432\u043B\u0430\u0434\u0435\u043B\u044C\u0446\u0430
+
+## \u042F\u0437\u044B\u043A \u0440\u0435\u0448\u0435\u043D\u0438\u0439
+
+- \u0412\u0435\u0441\u0442\u0438 \u0440\u0435\u0448\u0435\u043D\u0438\u044F \u043D\u0430 \u044F\u0437\u044B\u043A\u0435 \u043F\u043E\u043B\u044C\u0437\u043E\u0432\u0430\u0442\u0435\u043B\u044F \u0434\u043E \u043F\u0440\u044F\u043C\u043E\u0439 \u043E\u0442\u043C\u0435\u043D\u044B \u044D\u0442\u043E\u0433\u043E \u0440\u0435\u0448\u0435\u043D\u0438\u044F.
+  Permanent
+`,
+  en: `# Owner decisions
+
+## Decision language
+
+- Write decisions in the user's language until the user explicitly revokes this rule.
+  Permanent
+`
+};
+var STARTED = `Shift is started in this project: ${BOARD} is an empty board. Its other tools are shown from your next message on; until then go by the instructions below. Read the board \u2014 it says "none" \u2014 and write the current goal and focus into it as soon as ${RECORD_TOOL} is available, then go on with the owner's task. Starting Shift is not a reason to write a letter, to shift or to create a case.`;
+var ALREADY_STARTED = "Shift is already running in this project; the start wrote nothing. Its instructions and current records follow.";
+var NO_BOARD = `Shift is already running in this project, and it has no board; the start wrote nothing. Create ${BOARD} with the current goal and focus \u2014 the format is in ${GUIDE_TOOL}(section="board") \u2014 then go on. Its instructions and current records follow.`;
+var DISABLED = `Shift is off in this project: ${SETTINGS} has enabled = false.`;
+var NOT_IGNORED = `${DIR}/ could not be excluded from this project's git. Check the local exclude file and any overriding rules. Add "${DIR}/" to the project's .gitignore, or ask the owner to set commit = true in ${SETTINGS}, and call again.`;
+var EXCLUDED = (file) => `${DIR}/ was not ignored by this project's git: the mod added "${DIR}/" to ${file}, which stays local. To commit the records with the project, the owner sets commit = true in ${SETTINGS}.`;
+var SHIFT_TOO_EARLY = (why) => `Nothing to shift yet: ${why} Nothing was written. Keep working with the records as they are, and shift once the history has grown \u2014 after the first hint.`;
+var OUTSIDE_NAME = (word) => new RegExp(`(?<![\\w./-])(?:${word})(?![\\w/-]|\\.\\w)`, "gi");
+function ourWords(why) {
+  return why.replace(OUTSIDE_NAME("compaction|summarization|compression"), "let-go").replace(OUTSIDE_NAME("(?:compact|summari[sz]e|compress)(?:s|ed|ing)?"), "let go").replace(OUTSIDE_NAME("summary"), "digest");
+}
+var NOT_MADE_NOTE = (name, why) => `<${MOD} note="from the mod: the shift was not made">
+Shift ${name} was not made \u2014 ${why}. Nothing was let go: your history is whole, and your records stay as you wrote them; its saved records remain in history. Go on from where you stopped, and shift again later.
+</${MOD}>`;
+var UNSETTLED_NOTE = (name, why, dir) => `<${MOD} note="from the mod: the history was let go, the records were not handed back">
+Shift ${name}: the history was let go, but the mod could not hand your records back \u2014 ${why}. Read the letter of this shift, shift_history(action="read", id="${dir}") \u2014 the one it accepted, whatever ${LETTER} holds now \u2014 then ${BOARD}, and continue from "${NEXT}".
+</${MOD}>`;
+var HELD_NOTE = (texts) => `<${MOD} note="from the mod: the owner wrote while you shifted">The owner sent ${texts.length === 1 ? "this message" : `these ${texts.length} messages`} while the history was let go; the mod held ${texts.length === 1 ? "it" : "them"} back to reach you after your letter. ${texts.length === 1 ? "It goes" : "They go"} first, before "${NEXT}".</${MOD}>
+
+${texts.join(`
+
+`)}`;
+var FAILURE_NOTE = "the note that the shift failed";
+
+// core/src/privacy.ts
+async function keepRecordsOut(project, documents = false) {
+  const { store, root } = project;
+  if (project.settings.commit && !documents)
+    return { excluded: null };
+  const db = documents === "history" ? "history.db" : "documents.db";
+  const pattern = project.settings.commit ? `**/${DIR}/${db}*` : `${DIR}/`;
+  const check = async () => {
+    if (!project.settings.commit)
+      return store.git(root, ["check-ignore", "-q", pattern]);
+    for (const name of [db, `${db}-lock`]) {
+      const result = await store.git(root, ["check-ignore", "-q", `${DIR}/${name}`]);
+      if (result?.code !== 0)
+        return result;
+    }
+    return { code: 0, stdout: "", stderr: "" };
+  };
+  const ignored = await check();
+  if (ignored === null || ignored.code === 0)
+    return { excluded: null };
+  if (ignored.code !== 1) {
+    const repo = await store.git(root, ["rev-parse", "--is-inside-work-tree"]);
+    if (repo?.code === 0 && repo.stdout.trim() === "false")
+      return { excluded: null };
+    if (repo?.stderr?.startsWith("fatal: not a git repository (or any "))
+      return { excluded: null };
+    return { deny: NOT_IGNORED };
+  }
+  const found = await store.git(root, ["rev-parse", "--git-path", "info/exclude"]);
+  const path = found === null || found.code !== 0 ? "" : found.stdout.trim();
+  if (path === "")
+    return { deny: NOT_IGNORED };
+  const file = path.startsWith("/") ? path : `${root}/${path}`;
+  const existing = await store.read(file);
+  if (existing === null && await store.exists(file, "checked").catch(() => true))
+    return { deny: NOT_IGNORED };
+  const text = existing ?? "";
+  if (text.split(/\r?\n/).includes(pattern))
+    return { deny: NOT_IGNORED };
+  try {
+    await store.write(file, `${text}${text === "" || text.endsWith(`
+`) ? "" : `
+`}${pattern}
+`, existing);
+  } catch (error) {
+    if ((await check())?.code === 0)
+      return { excluded: null };
+    return { deny: `${NOT_IGNORED} ${String(error)}` };
+  }
+  return (await check())?.code === 0 ? { excluded: file } : { deny: NOT_IGNORED };
+}
+
+// core/src/glossary.ts
+var GLOSSARY_LABELS = ["Variants", "Means", "Avoid", "Where", "Unconfirmed"];
+function parseGlossary(text, where) {
+  const articles = [];
+  for (const block of blocks(text, 2)) {
+    const article = { term: block.title, fields: {} };
+    articles.push(article);
+    for (const line of block.body.split(`
+`).map((each) => each.trim())) {
+      if (line === "")
+        continue;
+      const signed = /^([A-Za-z]+): *(.*)$/.exec(line);
+      const label = signed?.[1];
+      if (signed === null || label === undefined || !GLOSSARY_LABELS.includes(label)) {
+        return `${where}, "${article.term}": "${line}" is not a signed line; the labels are ${GLOSSARY_LABELS.join(", ")}.`;
+      }
+      if (article.fields[label] !== undefined)
+        return `${where}, "${article.term}": "${label}:" twice; one line each.`;
+      article.fields[label] = (signed[2] ?? "").trim();
+    }
+  }
+  return articles;
+}
+function checkGlossary(text, where) {
+  if (text === null)
+    return null;
+  const size = overLimit(where, text, GLOSSARY_MAX_LINES, "it comes into every session. Drop general words and terms no longer in use.") ?? dated(where, text, "A term means what it means now.");
+  if (size !== null)
+    return size;
+  const articles = parseGlossary(text, where);
+  if (typeof articles === "string")
+    return articles;
+  const seen = new Map;
+  for (const article of articles) {
+    if (!article.fields.Means)
+      return `${where}, "${article.term}" has no "Means:" \u2014 what it is, in one or two sentences.`;
+    const own = new Set;
+    for (const name of [article.term, ...words(article.fields.Variants)]) {
+      const key = name.toLowerCase();
+      if (own.has(key))
+        continue;
+      own.add(key);
+      const earlier = seen.get(key);
+      if (earlier !== undefined)
+        return `${where}: "${name}" is in both "${earlier}" and "${article.term}". One word, one article.`;
+      seen.set(key, article.term);
+    }
+  }
+  for (const article of articles) {
+    for (const avoided of words(article.fields.Avoid)) {
+      const owner = seen.get(avoided.toLowerCase());
+      if (owner !== undefined) {
+        return `${where}: "${article.term}" says to avoid "${avoided}", but "${owner}" uses that word. Keep one of them.`;
+      }
+    }
+  }
+  return null;
+}
+function words(list) {
+  return (list ?? "").split(",").map((word) => word.trim()).filter((word) => word !== "");
 }
 
 // core/src/records.ts
@@ -1393,6 +1472,23 @@ async function ownerRevisionProblem(project, owner, entries) {
 }
 
 // core/src/store.ts
+function legacyBoardStore(disk, root) {
+  const dir = `${root}/${DIR}`;
+  const boardPath = `${DIR}/${BOARD_KEY}`;
+  const physical = (path) => path === `${root}/${BOARD}` ? `${root}/${boardPath}` : path;
+  return {
+    ...disk,
+    boardPath,
+    read: (path) => disk.read(physical(path)),
+    exists: (path, mode) => disk.exists(physical(path), mode),
+    write: (path, text, expected) => disk.write(physical(path), text, expected),
+    stamps: async (path) => path === dir ? logicalRecords(await disk.stamps(path)) : disk.stamps(path),
+    list: async (path, kind) => {
+      const files = await disk.list(path, kind);
+      return path === dir && kind === "file" ? files.map(recordName).sort() : files;
+    }
+  };
+}
 async function readKnowledge({ store, root }) {
   return Promise.all((await store.list(`${root}/${KNOWLEDGE}`, "file")).filter((name) => name.endsWith(".md")).map(async (name) => ({ name, text: await store.read(`${root}/${KNOWLEDGE}/${name}`) ?? "" })));
 }
@@ -1463,7 +1559,19 @@ function isDoc(path, dirs, maxDepth = DOCS_MAX_DEPTH) {
   });
 }
 function recordPaths({ files }) {
-  return [BOARD, LETTER, SETTINGS, OWNER, GLOSSARY, SHIFT_FILE, files.owner, files.glossary, files.shift, files.legacyMap].filter((path) => !!path);
+  return [
+    BOARD,
+    `${DIR}/${BOARD_KEY}`,
+    LETTER,
+    SETTINGS,
+    OWNER,
+    GLOSSARY,
+    SHIFT_FILE,
+    files.owner,
+    files.glossary,
+    files.shift,
+    files.legacyMap
+  ].filter((path) => !!path);
 }
 function internalFile(settings, path) {
   return recordPaths(settings).some((file) => file.toLowerCase() === path.toLowerCase()) || /^\.shift\/(drafts|sessions)\//i.test(path);
@@ -1662,12 +1770,18 @@ async function docsReport(project, scope = "shift") {
   const undescribed = [];
   const lines = [];
   const kept = [];
+  const links = scope === "setup" ? await knowledgeLinks(project) : [];
+  const targets = [];
   for (const path of paths) {
     if (excludedDoc(settings, path) || path === settings.files.shift)
       continue;
     const text = await store.read(`${root}/${path}`) ?? "";
-    if (isDoc(path, docs.dirs, docs.maxDepth))
-      kept.push(readDoc(path, text));
+    if (isDoc(path, docs.dirs, docs.maxDepth)) {
+      const record = readDoc(path, text);
+      kept.push(record);
+      if (links.length && !record.archived && linkablePath(path))
+        targets.push(linkTarget(path, text));
+    }
     const own = isDoc(path, docs.dirs, docs.maxDepth) ? docRemarks(text, docs) : [];
     if (own.includes(NO_DESCRIPTION))
       undescribed.push(path);
@@ -1681,6 +1795,7 @@ async function docsReport(project, scope = "shift") {
   const shown = lines.slice(0, REPORT_DOCS);
   const pins = pinnedOver(kept, docs);
   const gaps = [];
+  const unresolved = [];
   if (scope === "setup") {
     for (const doc of kept) {
       if (!doc.archived)
@@ -1688,6 +1803,13 @@ async function docsReport(project, scope = "shift") {
     }
     for (const { name, text } of await readKnowledge(project)) {
       gaps.push(...missingSummaryRows(`${KNOWLEDGE}/${name}`, mappedSections(text)));
+      if (links.length && linkablePath(`${KNOWLEDGE}/${name}`))
+        targets.push(linkTarget(`${KNOWLEDGE}/${name}`, text));
+    }
+    for (const row of links) {
+      const issue = linkProblem(row, targets);
+      if (issue)
+        unresolved.push(`- ${row.id}: ${issue} \u2014 ${row.file} \u2192 ${row.topic} / ${row.document} ${row.section}. Check sft links.`);
     }
   }
   const report = [
@@ -1698,6 +1820,7 @@ async function docsReport(project, scope = "shift") {
     ],
     ...shown,
     ...lines.length > shown.length ? [`- and ${lines.length - shown.length} more documents with remarks: each comes after its next edit`] : [],
+    ...unresolved.length ? ["Unresolved knowledge links:", ...unresolved] : [],
     ...gaps.length ? ["Sections missing a map summary:", ...gaps] : []
   ];
   return report.length === 0 ? null : report.join(`
@@ -1737,7 +1860,7 @@ async function readMapped(project, input, section, role) {
   const source = await project.store.read(`${project.root}/${path}`);
   if (source === null)
     throw new Error(`No file at ${path}.`);
-  const text = allowed && map ? await workerMap(source, allowed) : role && path === project.settings.files.owner ? ownerForSession(source, role) : source;
+  const text = map ? await presentedMap(project, source, allowed) : role && path === project.settings.files.owner ? ownerForSession(source, role) : source;
   if (section === undefined)
     return text;
   const { first, after } = sectionRange(text, section);
@@ -1925,6 +2048,34 @@ function mapBounds(lines) {
   });
   const end = start === -1 ? -1 : lineOutside(lines, (line) => line.trim() === MAP_END, start + 1);
   return { start, end };
+}
+async function presentedMap(project, raw, allowed) {
+  const text = allowed ? await workerMap(raw, allowed) : raw;
+  if (!text.includes("## Knowledge"))
+    return text;
+  const links = await knowledgeLinks(project);
+  if (!links.length)
+    return text;
+  const lines = text.split(`
+`);
+  const { start, end } = mapBounds(lines);
+  if (end < 0)
+    return text;
+  const targets = [];
+  for (const path of new Set(links.flatMap((row) => [row.file, row.document]))) {
+    if (allowed && !await allowed(path))
+      continue;
+    if (path === project.settings.files.shift || !linkablePath(path))
+      continue;
+    const knowledge = dirname(path) === KNOWLEDGE;
+    const { dirs, maxDepth } = project.settings.docs;
+    if (!knowledge && (excludedDoc(project.settings, path) || !isDoc(path, dirs, maxDepth)))
+      continue;
+    const source = await project.store.read(`${project.root}/${path}`);
+    if (source !== null && (knowledge || frontmatter(source).get("archived") !== "true"))
+      targets.push(linkTarget(path, source));
+  }
+  return annotateMap(lines, start, end, links.filter((row) => !linkProblem(row, targets)));
 }
 function mapParts(text) {
   const lines = text.split(`
@@ -2205,6 +2356,10 @@ function priorOutline(entry) {
 async function changedRecords(project, seen, by, confirmed) {
   if (!project.settings.enabled)
     return { seen: seen ?? {}, body: null };
+  if (seen && Object.hasOwn(seen, `${DIR}/${BOARD_KEY}`) && !Object.hasOwn(seen, BOARD)) {
+    seen = { ...seen, [BOARD]: seen[`${DIR}/${BOARD_KEY}`] ?? "" };
+    delete seen[`${DIR}/${BOARD_KEY}`];
+  }
   const check = contentCheck(seen);
   const now = Object.create(null);
   const changed = [];
@@ -2461,7 +2616,8 @@ async function readWorkerContext(project, previous) {
 
 ${changes.notice}` : block.text };
 }
-async function sharedRecords({ store, root, settings }, role, allowed) {
+async function sharedRecords(project, role, allowed) {
+  const { store, root, settings } = project;
   const { shift, owner, glossary } = settings.files;
   const extras = role === "main" ? settings.files.always : [];
   const paths = [...new Set([shift, owner, glossary, ...extras])];
@@ -2469,8 +2625,8 @@ async function sharedRecords({ store, root, settings }, role, allowed) {
     if (allowed && !await allowed(path, false))
       return { path, text: null };
     const text = await store.read(`${root}/${path}`);
-    if (allowed && text !== null && path === shift)
-      return { path, text: await workerMap(text, allowed) };
+    if (text !== null && path === shift)
+      return { path, text: await presentedMap(project, text, allowed) };
     return { path, text: path === owner && text !== null ? ownerForSession(text, role) : text };
   }));
   return loaded.filter((file) => file.text !== null);
@@ -3509,7 +3665,7 @@ var TOOL_TEXTS = {
       properties: {
         action: { type: "string", enum: ["list", "read", "replace", "checkout", "apply", "drafts", "discard", "delete", "import"] },
         path: { type: "string", description: "Editable mapped document, instead of name. Only for replace with lines." },
-        name: { type: "string", description: "board.md, letter.md, OWNER.md, GLOSSARY.md, SHIFT.md or knowledge/<name>.md" },
+        name: { type: "string", description: "BOARD.md, letter.md, OWNER.md, GLOSSARY.md, SHIFT.md or knowledge/<name>.md" },
         revision: { type: "string", description: 'Current revision from list or read. Use "new" only for a missing record.' },
         numbered: { type: "boolean", description: "Read with 1-based line numbers, excluding the revision header." },
         lines: { type: "string", description: 'Replace whole lines "7", "7-12" inclusive, or "all". Omit find and section.' },
@@ -3664,6 +3820,7 @@ class WorkingRecords {
   project;
   disk;
   session;
+  links = [];
   loaded;
   constructor(project, disk, session) {
     this.project = project;
@@ -3671,18 +3828,32 @@ class WorkingRecords {
     this.session = session;
   }
   all() {
-    this.loaded ??= this.disk.exists(`${this.project.root}/${ARCHIVE_DB}`).then((exists) => exists ? archiveCall(this.project, { action: "working-list", session: this.session }) : {});
+    this.loaded ??= this.disk.exists(`${this.project.root}/${ARCHIVE_DB}`).then(async (exists) => {
+      if (!exists)
+        return {};
+      const view = await archiveCall(this.project, {
+        action: "working-list",
+        session: this.session,
+        key: "with-links"
+      });
+      if ("records" in view && Array.isArray(view.links)) {
+        this.links = view.links;
+        return logicalRecords(view.records);
+      }
+      return logicalRecords(view);
+    });
     return this.loaded;
   }
   async revisions() {
-    return Object.fromEntries(Object.entries(await this.all()).map(([name, r]) => [name, r.revision]));
+    return Object.fromEntries(Object.entries(await this.all()).map(([name, r]) => [storageName(name), r.revision]));
   }
   key(path) {
     const p = fromRoot(this.project.root, path);
-    if (this.project.settings.commit || this.project.settings.files.always.includes(p))
+    const matches = (configured) => configured === p || p === BOARD && configured === this.disk.boardPath;
+    if (this.project.settings.commit || this.project.settings.files.always.some(matches))
       return null;
     for (const key of ["owner", "glossary"]) {
-      if (this.project.set.has(`files.${key}`) && this.project.settings.files[key] === p)
+      if (this.project.set.has(`files.${key}`) && matches(this.project.settings.files[key]))
         return null;
     }
     const key = fileKeys[p];
@@ -3694,7 +3865,8 @@ class WorkingRecords {
   }
   async put(changes, session = this.session) {
     const before = await this.all();
-    const updated = await archiveCall(this.project, { action: "working-write", session, changes });
+    const stored = Object.fromEntries(Object.entries(changes).map(([name, value]) => [storageName(name), value]));
+    const updated = logicalRecords(await archiveCall(this.project, { action: "working-write", session, changes: stored }));
     this.loaded = session === this.session ? Promise.resolve({ ...before, ...Object.fromEntries(Object.entries(updated).filter(([n]) => Object.hasOwn(changes, n))) }) : undefined;
     return updated;
   }
@@ -3705,7 +3877,7 @@ class WorkingRecords {
   async importFiles() {
     const { root } = this.project;
     const paths = [...names, ...(await this.disk.list(`${root}/${KNOWLEDGE}`, "file")).map((n) => `${KNOWLEDGE}/${n}`)];
-    const current = await archiveCall(this.project, { action: "working-list", session: "" });
+    const current = logicalRecords(await archiveCall(this.project, { action: "working-list", session: "" }));
     const changes = {};
     for (const path of paths) {
       const name = this.key(path);
@@ -3786,11 +3958,10 @@ var KIND_FILES = Object.keys(KINDS).map((kind) => `${kind}.md`);
 async function readable(store, path) {
   return await store.read(path).catch(() => null) !== null;
 }
-async function hasRecords(store, root) {
+async function hasRecords(store, root, listed) {
   if (await store.exists(`${root}/${ARCHIVE_DB}/data.mdb`))
     return true;
   const dir = `${root}/${DIR}`;
-  const listed = await store.stamps(dir).catch(() => null);
   if (listed === null || Object.keys(listed).length === 0 && await store.exists(dir).catch(() => false)) {
     if ((await Promise.all(RECORD_FILES.map((name) => readable(store, `${dir}/${name}`)))).some(Boolean))
       return true;
@@ -3856,7 +4027,12 @@ async function loadProject(store, root, actor, letterSession = actor, lifecycle)
       return project(null, `Cannot read ${SETTINGS}: ${String(error)}`);
     }
   }
-  const cold = !await hasRecords(store, root) && (source === null || plainDefaults(source));
+  const dir = `${root}/${DIR}`;
+  const listed = await store.stamps(dir).catch(() => null);
+  const looseBoard = listed && Object.keys(listed).length ? Object.hasOwn(listed, BOARD_KEY) && !Object.hasOwn(listed, NAMES.board) : await readable(store, `${dir}/${BOARD_KEY}`) && !await store.exists(`${root}/${BOARD}`);
+  if (looseBoard)
+    store = legacyBoardStore(store, root);
+  const cold = !looseBoard && !await hasRecords(store, root, listed) && (source === null || plainDefaults(source));
   if (lifecycle !== "init" && cold)
     return {
       store,
@@ -4047,6 +4223,8 @@ Saved shifts retain their original snapshots. A pending shift accepted by an ear
 
 At session start, Shift upgrades \`settings.toml\` in a project that has started and creates the file if it is missing. It fills defaults and help comments, preserves supported values including \`enabled = false\`, and drops retired keys. With private records, it checks that Git ignores \`.shift/\` before migrating. An unreadable or invalid settings file, a newer schema or a Git exclusion conflict needs attention. A project that has never started Shift stays as it is. [Starting a project](#starting-a-project)
 
+The board now appears as \`BOARD.md\`. Existing \`board.md\` tool and CLI requests still work. Stored boards, drafts and saved shifts keep their original keys and revisions. A loose \`.shift/board.md\` stays in use until you rename it. If both files exist, \`.shift/BOARD.md\` takes precedence. Keep only one after reconciling any differences.
+
 ### Upgrade the archive
 
 Close older clients. Keep a complete backup of the project. Use an independent copy of the database. Shift refuses to migrate a bbolt file with hard links because retiring its contents would also change the linked copies. On Linux with glibc and on macOS, the first write to a legacy bbolt archive transfers it to LMDB under a compatible lock, verifies the converted records and keeps the original bytes in \`history.db.bbolt\`. Reading a legacy archive leaves its format in place. Old task data under \`.shift/beads/\` remains independent.
@@ -4062,7 +4240,7 @@ This completes the routine update. Continue below only if the project has loose 
 If the old settings pointed to an external map with \`[files] shift\`, startup copies its rules into the internal map when one does not already exist. It rebuilds the generated section, excludes the former path from automatic documentation updates and keeps the original. If the source is inaccessible, startup keeps the old setting and retries at a later start. An existing internal map takes precedence. Use the steps below for loose internal records, including an older \`.shift/SHIFT.md\`. A directory with \`.shift/sessions/\` and no board belongs to the separate shift skill. Check the project root and leave that workspace alone.
 
 1. Inventory \`.shift/\`, configured file sources and any pending work. Stop other writers and make a verified private backup outside \`.shift/\` before importing or retiring originals. Check the effective settings and diagnostics with \`shift_setup\`.
-2. Run \`shift_record(action="import")\` for existing internal \`board.md\`, \`letter.md\`, \`OWNER.md\`, \`GLOSSARY.md\`, \`SHIFT.md\` and top-level \`knowledge/*.md\`. The tool validates the missing records as a batch. If it refuses, fix the named source or explicitly archive an obsolete record, then retry. Existing database revisions and loose sources are preserved. A loose letter imported this way seeds chats until they write their own. With \`commit = true\`, edit the configured files directly. In every project, explicit file sources stay in use at their configured paths.
+2. Run \`shift_record(action="import")\` for existing internal \`BOARD.md\`, \`letter.md\`, \`OWNER.md\`, \`GLOSSARY.md\`, \`SHIFT.md\` and top-level \`knowledge/*.md\`. The tool validates the missing records as a batch. If it refuses, fix the named source or explicitly archive an obsolete record, then retry. Existing database revisions and loose sources are preserved. A loose letter imported this way seeds chats until they write their own. With \`commit = true\`, edit the configured files directly. In every project, explicit file sources stay in use at their configured paths.
 3. Review the content before cleanup. Keep the board's current goals and focus. Move lasting decisions and lessons to the appropriate records. If a legacy \`knowledge/glossary.md\` blocks import, merge its terms into the configured glossary and move the old file out of \`.shift/\`. If it already exists in the database, retire its loose source first, then use \`shift_record(action="delete", name="knowledge/glossary.md", revision=...)\` with its current revision. Preserve unresolved owner rules and update the record to the current format when editing it. If the board, owner record or letter is missing, use the guide's \`records\` and \`flow\` sections to rebuild it from the project's current evidence.
 4. Read records back with \`shift_record(action="read", name=...)\` and compare with the loose sources, including sources the import skipped because the database already had a record. Reconcile differences before retiring either version. For \`SHIFT.md\`, compare the project-authored rules because Shift regenerates the map. Run \`shift_setup\` again. Move verified loose duplicates into the private archive. Check references to an external map before retiring that copy. Keep \`settings.toml\`, \`history.db\`, recoverable drafts, configured files and the optional \`bin/\` and \`beads/\` directories.
 5. Archive the old \`shifts/\`, \`briefs/\` and \`archive/\` after checking their contents. Read those loose snapshots in the private archive. \`shift_history\` lists shifts saved in the database. Review \`TASKS.md\` and \`tasks/\` separately. Check IDs and outstanding work before creating any corresponding cases on the Shift board. Keep historical tasks in their original archive. Keep other files until you know their purpose.`;
@@ -4124,6 +4302,8 @@ Terms are not a kind: they live in \`${GLOSSARY}\`.`;
 var KNOWLEDGE_RULES = `Follow \`${SHIFT_FILE}\`. Keep durable local knowledge in \`${KNOWLEDGE}/<kind>.md\` or <kind>-<topic>.md. Frontmatter needs kind and about (contents and nearby files). Group entries under ## topics with shift:summary hints.
 ${KNOWLEDGE_KINDS}
 
+When adding a topic, check for related mapped documentation. Use \`sft links\` and \`sft link --help\` to connect it to a file or one exact ## heading. Keep private references out of shared Markdown. Maintain one copy of each fact.
+
 No dates. Limit each file to ${KNOWLEDGE_MAX_LINES} lines. Open familiar topics with ${READ_TOOL} before investigating. Fix or remove stale entries on use. Remove duplicates and obsolete advice. Turn a trap into a rule on its third occurrence.`;
 var GLOSSARY_RULES = `\`${GLOSSARY}\` holds the project's own words, one article each \u2014 names, codes, abbreviations, terms that mean something particular here:
 
@@ -4151,7 +4331,7 @@ Your records are your project memory. After a shift, use your letter to pick up 
 
 Read \`${BOARD}\` at startup. Create it if missing. Keep goals and focus there, next steps in the letter. On return check Next against the current board. Record the outcome before moving on.
 
-Follow \`${SHIFT_FILE}\`. Keep knowledge local by default. Open relevant sections with ${READ_TOOL} before acting. Update docs alongside interface, workflow and design changes. Verify and fix stale guidance. ${tools.includes(MENTIONS_TOOL) ? `Check ${MENTIONS_TOOL} for other references. ` : ""}For new or revised ## sections in active docs and knowledge, maintain \`<!-- shift:summary When to open this section. -->\` below the heading.
+Follow \`${SHIFT_FILE}\`. Keep knowledge local by default. Open relevant sections and linked \u21B3 topics with ${READ_TOOL} before acting. Update docs alongside interface, workflow and design changes. Verify and fix stale guidance. ${tools.includes(MENTIONS_TOOL) ? `Check ${MENTIONS_TOOL} for other references. ` : ""}For new or revised ## sections in active docs and knowledge, maintain \`<!-- shift:summary When to open this section. -->\` below the heading.
 
 Track cases and ideas with sft. Check cases.language with sft settings --json. Use sft case list, then sft case show ID --json. Record decisions and results at the current revision. Run sft for commands or sft case edit --help for examples.
 
@@ -4174,7 +4354,7 @@ var DOC_WRITING = `When you change what someone using or maintaining the project
 4. When the owner gives a decision, find earlier wording on the same subject. Name the scope (project, harness, task or field), fold refinements into the existing rule, and keep a quote where its wording matters. Recover an ambiguous reference from its source when possible. Ask if the evidence leaves two meanings that would lead to different actions.
 5. When a design is superseded and its rationale is still useful, mark the reference \`archived: true\` and describe when to consult it. Keep current instructions in the active document. Read the resulting map entry as a new agent would: can you find the right document and tell when its instructions apply? Edit the description, heading or section summary that needs clarification.`;
 var GRAPH_LAYOUT = `Default internal Markdown records live in .shift/history.db. Each chat writes its own letter. Record paths in the guide identify their logical names. An explicit project file source, or commit = true, stays file-backed. .shift/history.db stores letters and versioned project records for retained shifts. Copy the whole project with all writers stopped to transfer both stores and configured files.`;
-var EDITING_RULES = `Use ${RECORD_TOOL}(action="read", name="board.md", numbered=true) for stored records. For existing mapped documents use ${READ_TOOL}(path, numbered=true). Keep the revision. Replace with ${RECORD_TOOL}(action="replace", revision=..., lines="7-12", replacement=...) and the same name or path. Supply only new Markdown. Lines start at 1 and include both ends. Use "7" for one line or "all" for the whole text. Internal records also accept a unique find instead of lines. Use revision="new" for a missing record. After a conflict reread the whole item and reassess the edit.
+var EDITING_RULES = `Use ${RECORD_TOOL}(action="read", name="BOARD.md", numbered=true) for stored records. For existing mapped documents use ${READ_TOOL}(path, numbered=true). Keep the revision. Replace with ${RECORD_TOOL}(action="replace", revision=..., lines="7-12", replacement=...) and the same name or path. Supply only new Markdown. Lines start at 1 and include both ends. Use "7" for one line or "all" for the whole text. Internal records also accept a unique find instead of lines. Use revision="new" for a missing record. After a conflict reread the whole item and reassess the edit.
 
 For a draft, use checkout on the record, edit its returned path and apply its revision. Recover interrupted edits with drafts or remove them with discard. Import validates all candidate records before adopting them together. To retire current knowledge, move any loose original first, then delete at its revision. Edit file-backed records directly.`;
 var DOC_FORMAT = `Follow the knowledge rules in \`${SHIFT_FILE}\`. Give each mapped document a frontmatter description saying when to open it. Group topics under ## headings. ${SECTION_SUMMARIES}
@@ -4347,9 +4527,9 @@ async function editRecord(p, raw, receipt) {
   if (action === "list")
     return Object.entries(all).filter(([n]) => w.key(`${DIR}/${n}`)).map(([n, r]) => `${n} ${r.revision}`).join(`
 `) || "No current records. Use checkout to create one, or import existing internal files.";
-  const name = field(raw, "name");
+  const name = recordName(field(raw, "name"));
   if (w.key(`${DIR}/${name}`) !== name)
-    throw new Error("Unknown or file-backed record. Use a logical name such as board.md or knowledge/traps.md. Edit configured files at their paths.");
+    throw new Error("Unknown or file-backed record. Use a logical name such as BOARD.md or knowledge/traps.md. Edit configured files at their paths.");
   const r = all[name] ?? { revision: "", text: "" };
   if (`${DIR}/${name}` === SHIFT_FILE && pendingMap(r.text))
     throw new Error("Map import is pending. Retry at the next session start.");
@@ -4365,7 +4545,7 @@ ${text}`;
   const session = w.session;
   if (!session)
     throw new Error("A session identity is required to edit records.");
-  const draft = (op, revision, text = "") => archiveCall(p, { action: `draft-${op}`, session, file: name, revision, text });
+  const draft = (op, revision, text = "") => archiveCall(p, { action: `draft-${op}`, session, file: storageName(name), revision, text });
   if (action === "drafts")
     return JSON.stringify(await draft("list", ""));
   if (action === "checkout") {
@@ -6207,7 +6387,7 @@ function hookStartupPort(root) {
 // adapters/codex/plugin/.codex-plugin/plugin.json
 var plugin_default = {
   name: "shift",
-  version: "0.52.1",
+  version: "0.53.0",
   description: "Keep the project's work records and documentation map, and continue a long task from a letter after a shift.",
   skills: "./skills/",
   hooks: "./hooks/hooks.json",

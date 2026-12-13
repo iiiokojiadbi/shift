@@ -248,11 +248,11 @@ test('a shell interval cannot establish authorship of record changes', async () 
   expect(await bash(put('.shift/OWNER.md', '- Keep the preview private.\n  Until the owner approves access'))).toContain(
     'OWNER.md` changed — lines 1-2',
   )
-  expect(await bash(put('.shift/board.md', '## Goal\nthe mod, broken\n'))).toContain('`.shift/board.md`: The board lacks sections')
+  expect(await bash(put('.shift/BOARD.md', '## Goal\nthe mod, broken\n'))).toContain('`.shift/BOARD.md`: The board lacks sections')
   await put('.shift/OWNER.md', 'Updated outside the chat.')()
   const outside = await bash()
   expect(outside).toContain('`.shift/OWNER.md` changed outside your tools')
-  expect(outside).not.toContain('board.md')
+  expect(outside).not.toContain('BOARD.md')
 })
 
 test('a call blocked before it ran ends at its execution end; the run after it still tells a change outside', async () => {
@@ -508,7 +508,7 @@ test('a project that has not started Shift shows one tool, no doctrine and no no
   expect(pi.active()).toContain('shift')
   await pi.on('before_agent_start', run)
   expect(run.systemPromptOptions.sections.shift).toContain('# Shift')
-  expect(await pi.call('shift_record', { action: 'read', name: 'board.md' })).toContain('none')
+  expect(await pi.call('shift_record', { action: 'read', name: 'BOARD.md' })).toContain('none')
 })
 
 test('every open chat follows the project: a start in one activates the others, and removing the records silences them', async () => {

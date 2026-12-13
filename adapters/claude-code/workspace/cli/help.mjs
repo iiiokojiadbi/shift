@@ -64,9 +64,18 @@ export const commands = {
     2,
     'decisions temporary "Keep the old path" --group Storage --until "Migration is verified"',
   ],
-  records: ['[NAME]', 'List or read current Shift records', 0, 1, 'records board.md'],
+  records: ['[NAME]', 'List or read current Shift records', 0, 1, 'records BOARD.md'],
   glossary: ['', 'Read the project glossary', 0, 0, 'glossary'],
   map: ['', 'Read the documentation map', 0, 0, 'map'],
+  links: ['[PATH]', 'List knowledge links and unresolved headings', 0, 1, 'links docs/releases.md'],
+  link: [
+    'KNOWLEDGE TOPIC DOCUMENT [SECTION]',
+    'Connect a knowledge topic to a document or section',
+    3,
+    4,
+    'link .shift/knowledge/traps.md Releasing docs/releases.md "Publish the npm release"',
+  ],
+  unlink: ['LINK-ID', 'Remove a connection without deleting either text', 1, 1, 'unlink k-1'],
   document: ['PATH [HEADING]', 'Read a mapped document or section', 1, 2, 'document docs/guide.md "Getting started"'],
   contexts: ['[ID]', 'Inspect prepared blocks and successful Shift document reads', 0, 1, 'contexts --json'],
   history: ['[SHIFT-ID]', 'Read saved shifts or one snapshot', 0, 1, 'history s-0000000000000001'],
@@ -110,7 +119,7 @@ const sections = [
     ],
   ],
   ['IDEAS', ['idea list', 'idea show', 'idea create', 'idea edit', 'idea item', 'idea delete', 'idea save']],
-  ['PROJECT KNOWLEDGE', ['records', 'glossary', 'decisions', 'map', 'document']],
+  ['PROJECT KNOWLEDGE', ['records', 'glossary', 'decisions', 'map', 'document', 'links', 'link', 'unlink']],
   ['SESSION RECORDS', ['contexts', 'history']],
 ]
 const hints = {
@@ -192,6 +201,10 @@ export function help(key = '') {
   ].join('\n')
 }
 const examples = {
+  link: [
+    'Use the paths from sft map and exact, unique ## headings. Omit SECTION for the entire document.',
+    'Run sft links to check both directions. Adding the same link again returns its existing ID.',
+  ],
   'case comment': ['sft case comment CASE-1 "Checked" --reply 1 --revision 3'],
   'case edit': ['Read first: sft case show CASE-1 --json', 'For one criterion or decision: sft case item --help'],
   'idea edit': ['Read first: sft idea show 1 --json', 'For one point: sft idea item --help'],

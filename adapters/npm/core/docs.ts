@@ -1,5 +1,6 @@
 // Generated from core/src by scripts/sync-core.ts — edit the source, not this copy.
-import { BOARD, DIR, DOCS_MAX_DEPTH, GLOSSARY, KNOWLEDGE, LETTER, MOD, NAMES, OWNER, SETTINGS, SHIFT_FILE } from './layout'
+import { BOARD, BOARD_KEY, DIR, DOCS_MAX_DEPTH, GLOSSARY, KNOWLEDGE, LETTER, MOD, NAMES, OWNER, SETTINGS, SHIFT_FILE } from './layout'
+import { annotateMap, knowledgeLinks, type LinkTarget, linkablePath, linkProblem, linkTarget } from './links'
 import {
   frontmatter,
   type Heading,
@@ -68,9 +69,19 @@ export function isDoc(path: string, dirs: readonly string[], maxDepth = DOCS_MAX
 // Working records must not become ordinary documents (or receive a generated
 // toc) when a project maps their directory.
 function recordPaths({ files }: Settings) {
-  return [BOARD, LETTER, SETTINGS, OWNER, GLOSSARY, SHIFT_FILE, files.owner, files.glossary, files.shift, files.legacyMap].filter(
-    (path): path is string => !!path,
-  )
+  return [
+    BOARD,
+    `${DIR}/${BOARD_KEY}`,
+    LETTER,
+    SETTINGS,
+    OWNER,
+    GLOSSARY,
+    SHIFT_FILE,
+    files.owner,
+    files.glossary,
+    files.shift,
+    files.legacyMap,
+  ].filter((path): path is string => !!path)
 }
 
 function internalFile(settings: Settings, path: string) {
@@ -282,10 +293,16 @@ export async function docsReport(project: Project, scope: 'shift' | 'setup' = 's
   const undescribed: string[] = []
   const lines: string[] = []
   const kept: Doc[] = []
+  const links = scope === 'setup' ? await knowledgeLinks(project) : []
+  const targets: LinkTarget[] = []
   for (const path of paths) {
     if (excludedDoc(settings, path) || path === settings.files.shift) continue
     const text = (await store.read(`${root}/${path}`)) ?? ''
-    if (isDoc(path, docs.dirs, docs.maxDepth)) kept.push(readDoc(path, text))
+    if (isDoc(path, docs.dirs, docs.maxDepth)) {
+      const record = readDoc(path, text)
+      kept.push(record)
+      if (links.length && !record.archived && linkablePath(path)) targets.push(linkTarget(path, text))
+    }
     const own = isDoc(path, docs.dirs, docs.maxDepth) ? docRemarks(text, docs) : []
     if (own.includes(NO_DESCRIPTION)) undescribed.push(path)
     const remarks = [
@@ -297,12 +314,18 @@ export async function docsReport(project: Project, scope: 'shift' | 'setup' = 's
   const shown = lines.slice(0, REPORT_DOCS)
   const pins = pinnedOver(kept, docs)
   const gaps: string[] = []
+  const unresolved: string[] = []
   if (scope === 'setup') {
     for (const doc of kept) {
       if (!doc.archived) gaps.push(...missingSummaryRows(doc.path, doc.sections))
     }
     for (const { name, text } of await readKnowledge(project)) {
       gaps.push(...missingSummaryRows(`${KNOWLEDGE}/${name}`, mappedSections(text)))
+      if (links.length && linkablePath(`${KNOWLEDGE}/${name}`)) targets.push(linkTarget(`${KNOWLEDGE}/${name}`, text))
+    }
+    for (const row of links) {
+      const issue = linkProblem(row, targets)
+      if (issue) unresolved.push(`- ${row.id}: ${issue} — ${row.file} → ${row.topic} / ${row.document} ${row.section}. Check sft links.`)
     }
   }
   const report = [
@@ -320,6 +343,7 @@ export async function docsReport(project: Project, scope: 'shift' | 'setup' = 's
     ...(lines.length > shown.length
       ? [`- and ${lines.length - shown.length} more documents with remarks: each comes after its next edit`]
       : []),
+    ...(unresolved.length ? ['Unresolved knowledge links:', ...unresolved] : []),
     ...(gaps.length ? ['Sections missing a map summary:', ...gaps] : []),
   ]
 
@@ -375,12 +399,11 @@ export async function readMapped(project: Project, input: string, section?: stri
   }
   const source = await project.store.read(`${project.root}/${path}`)
   if (source === null) throw new Error(`No file at ${path}.`)
-  const text =
-    allowed && map
-      ? await workerMap(source, allowed)
-      : role && path === project.settings.files.owner
-        ? ownerForSession(source, role)
-        : source
+  const text = map
+    ? await presentedMap(project, source, allowed)
+    : role && path === project.settings.files.owner
+      ? ownerForSession(source, role)
+      : source
   if (section === undefined) return text
   const { first, after } = sectionRange(text, section)
   return text.split('\n').slice(first, after).join('\n').trimEnd()
@@ -585,6 +608,35 @@ export function mapBounds(lines: readonly string[]) {
   })
   const end = start === -1 ? -1 : lineOutside(lines, line => line.trim() === MAP_END, start + 1)
   return { start, end }
+}
+
+// Apply the role filter before resolving links, even when reading a previously published map.
+export async function presentedMap(project: Project, raw: string, allowed?: ReturnType<typeof workerAccess>) {
+  const text = allowed ? await workerMap(raw, allowed) : raw
+  if (!text.includes('## Knowledge')) return text
+  const links = await knowledgeLinks(project)
+  if (!links.length) return text
+  const lines = text.split('\n')
+  const { start, end } = mapBounds(lines)
+  if (end < 0) return text
+  // A displayed ## can become ambiguous through a nested heading, invisible in the
+  // map. Recheck just the linked paths, once each, before suggesting a section.
+  const targets: LinkTarget[] = []
+  for (const path of new Set(links.flatMap(row => [row.file, row.document]))) {
+    if (allowed && !(await allowed(path))) continue
+    if (path === project.settings.files.shift || !linkablePath(path)) continue
+    const knowledge = dirname(path) === KNOWLEDGE
+    const { dirs, maxDepth } = project.settings.docs
+    if (!knowledge && (excludedDoc(project.settings, path) || !isDoc(path, dirs, maxDepth))) continue
+    const source = await project.store.read(`${project.root}/${path}`)
+    if (source !== null && (knowledge || frontmatter(source).get('archived') !== 'true')) targets.push(linkTarget(path, source))
+  }
+  return annotateMap(
+    lines,
+    start,
+    end,
+    links.filter(row => !linkProblem(row, targets)),
+  )
 }
 
 // Group the rendered map by its actual entries, including the sections and pins under each.

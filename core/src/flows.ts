@@ -1,8 +1,8 @@
 import { OUTCOME, readAbout, renderAbout, shiftFill } from './about'
 import { contentCheck, describeChange, type OutlinePrint, outlinePrint, type WorkerWatch, workerChanges } from './changes'
-import { docsReport, isDoc, refreshDocs, withMap, withToc, workerAccess, workerMap } from './docs'
+import { docsReport, isDoc, presentedMap, refreshDocs, withMap, withToc, workerAccess } from './docs'
 import { renderHistory, renderSummary } from './history'
-import { ABOUT_MAX, BOARD, DIR, GUIDE_TOOL, HOLD, KNOWLEDGE, LETTER, LETTER_SECTIONS, NAMES, SETTINGS } from './layout'
+import { ABOUT_MAX, BOARD, BOARD_KEY, DIR, GUIDE_TOOL, HOLD, KNOWLEDGE, LETTER, LETTER_SECTIONS, NAMES, SETTINGS } from './layout'
 import { formatK, frontmatter, openingParagraph, sections, textFingerprint } from './markdown'
 import { basename, dirname, join, resolvePath } from './paths'
 import { keepRecordsOut } from './privacy'
@@ -64,6 +64,10 @@ export async function changedRecords(
 ): Promise<{ seen: Seen; body: string | null }> {
   if (!project.settings.enabled) return { seen: seen ?? {}, body: null }
   // A new stamp alone is not a change: a file rewritten with the same text, or edited and put back, says nothing.
+  if (seen && Object.hasOwn(seen, `${DIR}/${BOARD_KEY}`) && !Object.hasOwn(seen, BOARD)) {
+    seen = { ...seen, [BOARD]: seen[`${DIR}/${BOARD_KEY}`] ?? '' }
+    delete seen[`${DIR}/${BOARD_KEY}`]
+  }
   const check = contentCheck(seen)
   const now: Seen = Object.create(null)
   const changed: string[] = []
@@ -376,11 +380,8 @@ export async function readWorkerContext(project: Project, previous?: WorkerWatch
   return { ...block, ...changes, text: changes.notice ? `${block.text}\n\n${changes.notice}` : block.text }
 }
 
-async function sharedRecords(
-  { store, root, settings }: Project,
-  role: 'main' | 'worker',
-  allowed?: ReturnType<typeof workerAccess>,
-): Promise<SessionFile[]> {
+async function sharedRecords(project: Project, role: 'main' | 'worker', allowed?: ReturnType<typeof workerAccess>): Promise<SessionFile[]> {
+  const { store, root, settings } = project
   const { shift, owner, glossary } = settings.files
   const extras = role === 'main' ? settings.files.always : []
   const paths = [...new Set([shift, owner, glossary, ...extras])]
@@ -388,7 +389,7 @@ async function sharedRecords(
     paths.map(async path => {
       if (allowed && !(await allowed(path, false))) return { path, text: null }
       const text = await store.read(`${root}/${path}`)
-      if (allowed && text !== null && path === shift) return { path, text: await workerMap(text, allowed) }
+      if (text !== null && path === shift) return { path, text: await presentedMap(project, text, allowed) }
       return { path, text: path === owner && text !== null ? ownerForSession(text, role) : text }
     }),
   )

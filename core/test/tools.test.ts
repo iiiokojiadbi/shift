@@ -107,7 +107,7 @@ test('a run parses its arguments and refuses; only the main agent shifts, once a
 
 test('a shift review is required before writing and leaves the usual record checks in force', async () => {
   const project = await memoryProject({
-    [`${R}/board.md`]: '## Goal\nIncomplete board',
+    [`${R}/BOARD.md`]: '## Goal\nIncomplete board',
     [`${R}/letter.md`]: LETTER,
     [`${R}/OWNER.md`]: OWNER,
     [`${ROOT}/docs/legacy.md`]: '---\ndescription: Legacy guide\n---\n# Guide\n\n## Old section\n',
@@ -125,7 +125,7 @@ test('a shift review is required before writing and leaves the usual record chec
     deny: expect.stringContaining('The board lacks sections'),
   })
   expect((await call.loop.read()).pending).toBeNull()
-  await project.store.write(`${R}/board.md`, BOARD)
+  await project.store.write(`${R}/BOARD.md`, BOARD)
   expect(await tool('shift').run({ ...args, review: 'no_changes_needed' }, call)).toEqual({
     result: expect.stringContaining('Shift accepted'),
   })
@@ -159,7 +159,7 @@ test("a project that has not started Shift shows the start tool alone, refuses e
   expect(english).toMatchObject({ result: expect.stringContaining("Write decisions in the user's language") })
   const project = await loadProject(store, ROOT)
   expect(project.started).toBe(true)
-  expect(await store.read(`${R}/board.md`)).toBe(EMPTY_BOARD)
+  expect(await store.read(`${R}/BOARD.md`)).toBe(EMPTY_BOARD)
   // A second chat that still holds the project as not started is told so, and told to bring itself up to date.
   expect(await tool('shift_start').run({}, callOn(project))).toMatchObject({
     result: expect.stringContaining('already running'),
@@ -172,7 +172,7 @@ test("a project that has not started Shift shows the start tool alone, refuses e
     result: expect.stringContaining('it has no board'),
     started: true,
   })
-  expect(await own.store.read(`${R}/board.md`)).toBeNull()
+  expect(await own.store.read(`${R}/BOARD.md`)).toBeNull()
   // The owner's own off switch stands.
   const off = await memoryProject({ [`${R}/settings.toml`]: 'enabled = false' })
   expect(await tool('shift_start').run({}, callOn(off))).toEqual({ deny: expect.stringContaining('enabled = false') })
@@ -187,7 +187,7 @@ test('a session starts with the rows for the owner, the tools shown and instruct
   expect(broken.rows[0]).toEqual({ text: expect.stringContaining('The mod stays on.'), level: 'warning' })
 
   const docsOff = await startSession(
-    await memoryProject({ [`${R}/settings.toml`]: '[docs]\ndirs = []', [`${R}/board.md`]: 'x' }, '/p', false),
+    await memoryProject({ [`${R}/settings.toml`]: '[docs]\ndirs = []', [`${R}/BOARD.md`]: 'x' }, '/p', false),
   )
   expect(docsOff.tools.map(each => each.name)).not.toContain('doc_outline')
   expect(docsOff.doctrine).not.toContain('doc_outline')
@@ -368,14 +368,14 @@ test('workers receive shared records without extra files, board, letter or direc
   expect(await read('.shift/docs/ref.md')).toEqual({ result: '# Configured reference' })
   expect(await read('.shift/OWNER.md')).toEqual({ result: 'Owner rule' })
   expect(await read('.shift/GLOSSARY.md')).toEqual({ result: 'Project term' })
-  for (const path of ['.shift/letter.md', '.shift/board.md', '.shift//OWNER.md']) expect(await read(path)).toHaveProperty('deny')
+  for (const path of ['.shift/letter.md', '.shift/BOARD.md', '.shift//OWNER.md']) expect(await read(path)).toHaveProperty('deny')
   expect([...disk.files]).toEqual(before)
 })
 
 test('worker context follows custom paths without a map and stays absent when inactive', async () => {
   const settings = '[files]\nowner = "decisions.md"\nglossary = "terms.md"'
   const files = {
-    [`${R}/board.md`]: 'Private board',
+    [`${R}/BOARD.md`]: 'Private board',
     [`${ROOT}/decisions.md`]: 'Project rule',
     [`${ROOT}/terms.md`]: 'Shared term',
   }
@@ -392,7 +392,7 @@ test('permanent rules are delivered to their recipient while edits retain the co
   const text =
     '# Rules\r\n\r\n## Private\r\n- Only lead\r\n  [tasks CASE-1] · Permanent main\r\n\r\n## Shared\r\n- Only helper\r\n  Permanent worker\r\n- Everyone\r\n  Permanent\r\n- Temporary\r\n  Until approved'
   const disk = memoryStore({
-    [`${R}/board.md`]: 'Stage',
+    [`${R}/BOARD.md`]: 'Stage',
     [`${R}/settings.toml`]: '[files]\nowner = "docs/rules.md"',
     [`${ROOT}/docs/rules.md`]: text,
   })
@@ -415,7 +415,7 @@ test('permanent rules are delivered to their recipient while edits retain the co
 })
 
 test('mapping private files cannot expose them in a worker map, outline, read, references or change notice', async () => {
-  const hidden = ['.shift/board.md', '.shift/letter.md', '.shift/drafts/tmp.md', 'docs/private.md']
+  const hidden = ['.shift/BOARD.md', '.shift/letter.md', '.shift/drafts/tmp.md', 'docs/private.md']
   const path = 'docs/manual.md'
   const secret = '# Document\n\n## Hidden topic\n\n> [!IMPORTANT]\n> Private notice about needle.ts'
   const old = hidden.map(file => `- \`${file}\` — Private description\n\n  - Hidden topic\n\n  pinned:\n    · Private pin`).join('\n')
@@ -426,7 +426,7 @@ test('mapping private files cannot expose them in a worker map, outline, read, r
     )
   const seed = {
     [`${R}/settings.toml`]:
-      '[docs]\ndirs = [".shift", ".shift/board.md", "docs"]\n[files]\nalways = ["docs/private.md"]\nowner = "docs/OWNER.md"',
+      '[docs]\ndirs = [".shift", ".shift/BOARD.md", "docs"]\n[files]\nalways = ["docs/private.md"]\nowner = "docs/OWNER.md"',
     [`${R}/SHIFT.md`]: map,
     [`${ROOT}/docs/OWNER.md`]: '## Hidden rules\n- Read needle.ts\n  Permanent main\n\n## Shared rules\n- Use the handbook\n  Permanent',
     [`${ROOT}/${path}`]: '# Guide\n\n## Visible topic\n',
@@ -436,32 +436,32 @@ test('mapping private files cannot expose them in a worker map, outline, read, r
   const prior = await readWorkerContext(project)
   expect(prior?.text).toContain('Shared page')
   expect(prior?.text).toContain('Shared rules')
-  expect(prior?.text).not.toMatch(/Hidden|Private|needle|board\.md|letter\.md|private\.md/)
+  expect(prior?.text).not.toMatch(/Hidden|Private|needle|(?:board|BOARD)\.md|letter\.md|private\.md/)
   const copied = await tool('shift_read').run({ path: '.shift/SHIFT.md' }, callOn(project, { role: 'worker' }))
   expect(JSON.stringify(copied)).not.toMatch(/Hidden|Private/)
   const files = await sessionFiles(project)
   expect(files.find(file => file.path === 'docs/private.md')?.text).toContain('Private notice')
-  expect(project.files.get(`${R}/board.md`)).toBe(secret)
+  expect(project.files.get(`${R}/BOARD.md`)).toBe(secret)
   for (const extra of [{ role: 'worker' as const }, { role: 'main' as const, subagent: true }]) {
     const args = callOn(project, extra)
-    for (const file of [...hidden, '.shift/./board.md', 'docs//private.md', 'docs/../.shift/letter.md']) {
+    for (const file of [...hidden, '.shift/./BOARD.md', 'docs//private.md', 'docs/../.shift/letter.md']) {
       for (const name of ['shift_read', 'doc_outline']) expect(await tool(name).run({ path: file }, args)).toHaveProperty('deny')
       expect(await tool('shift_read').run({ path: file, numbered: true }, args)).toHaveProperty('deny')
     }
     for (const name of ['shift_read', 'doc_outline']) {
       const read = async (file: string) => JSON.stringify(await tool(name).run({ path: file }, args))
-      expect(await read('.shift/SHIFT.md')).not.toMatch(/Hidden|Private|needle|board\.md|letter\.md|private\.md/)
+      expect(await read('.shift/SHIFT.md')).not.toMatch(/Hidden|Private|needle|(?:board|BOARD)\.md|letter\.md|private\.md/)
       expect(await read('docs/OWNER.md')).toContain('Shared rules')
       expect(await read('docs/OWNER.md')).not.toContain('Hidden rules')
       expect(await read(path)).toContain('Visible topic')
     }
     expect(JSON.stringify(await tool('docs_mentioning').run({ file: 'needle.ts' }, args))).not.toMatch(
-      /OWNER|board\.md|letter\.md|private\.md|tmp\.md/,
+      /OWNER|(?:board|BOARD)\.md|letter\.md|private\.md|tmp\.md/,
     )
   }
   await project.store.write(`${ROOT}/docs/private.md`, `${secret} changed`)
-  await project.store.write(`${R}/board.md`, `${secret} changed`)
+  await project.store.write(`${R}/BOARD.md`, `${secret} changed`)
   const next = await readWorkerContext(project, prior?.watch)
   expect(next?.notice).toBe('')
-  expect(JSON.stringify(next?.watch)).not.toMatch(/Hidden|board\.md|letter\.md|private\.md/)
+  expect(JSON.stringify(next?.watch)).not.toMatch(/Hidden|(?:board|BOARD)\.md|letter\.md|private\.md/)
 })

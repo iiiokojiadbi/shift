@@ -109,7 +109,7 @@ test('older boards still shift and knowledge refusals stay actionable', async ()
   }
   const base = {
     [`${R}/letter.md`]: LETTER,
-    [`${R}/board.md`]: BOARD,
+    [`${R}/BOARD.md`]: BOARD,
     [`${R}/OWNER.md`]: '# Owner decisions\n\nnone',
   }
   const deny = async (extra: Record<string, string>) => {
@@ -117,7 +117,7 @@ test('older boards still shift and knowledge refusals stay actionable', async ()
     return 'deny' in result ? result.deny : null
   }
   expect(await deny({})).toBeNull()
-  expect(await deny({ [`${R}/board.md`]: '## Goal\nold goal\n## Decisions\nold choice\n## Dead ends\nnone' })).toBeNull()
+  expect(await deny({ [`${R}/BOARD.md`]: '## Goal\nold goal\n## Decisions\nold choice\n## Dead ends\nnone' })).toBeNull()
   expect(await deny({ [`${R}/knowledge/glossary.md`]: '---\nkind: glossary\nabout: a\n---' })).toContain('GLOSSARY.md now')
 })
 
@@ -126,7 +126,7 @@ test('saving a native shift uses only its own board and the configured owner fil
   const project = await at(
     memoryStore({
       [`${R}/letter.md`]: LETTER,
-      [`${R}/board.md`]: BOARD,
+      [`${R}/BOARD.md`]: BOARD,
       [`${R}/OWNER.md`]: current,
       [`${R}/owner.md`]: 'unrelated lowercase file',
       [`${ROOT}/.infinity-shift/board.md`]: 'unrelated folder',
@@ -140,7 +140,7 @@ test('saving a native shift uses only its own board and the configured owner fil
   if ('deny' in result) throw new Error(result.deny)
   const saved = await readSaved(project, result.shift.dir)
   expect(saved.files['OWNER.md']).toBe(current)
-  expect(saved.files['board.md']).toBe(BOARD)
+  expect(saved.files['BOARD.md']).toBe(BOARD)
   expect(Object.values(saved.files)).not.toContain('unrelated lowercase file')
   expect(await project.store.read(`${R}/owner.md`)).toBe('unrelated lowercase file')
   expect(await project.store.read(`${ROOT}/.infinity-shift/board.md`)).toBe('unrelated folder')

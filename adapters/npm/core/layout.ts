@@ -52,9 +52,9 @@ export const KNOWLEDGE_MAX_LINES = 400
 
 export const DIR = '.shift'
 
-// Current records and their names in the native archive.
+// Logical names shared by the tools, instructions and workspace.
 export const NAMES = {
-  board: 'board.md',
+  board: 'BOARD.md',
   letter: 'letter.md',
   owner: 'OWNER.md',
   glossary: 'GLOSSARY.md',
@@ -64,6 +64,16 @@ export const NAMES = {
   about: 'about.md',
   summary: 'summary.md',
 } as const
+
+// Keep the original storage key for existing revisions, draft hashes and snapshot identities.
+export const BOARD_KEY = 'board.md'
+export const recordName = (name: string) => (name === BOARD_KEY ? NAMES.board : name)
+export const storageName = (name: string) => (name === NAMES.board ? BOARD_KEY : name)
+
+export function logicalRecords<T>(records: Record<string, T>): Record<string, T> {
+  if (!Object.hasOwn(records, BOARD_KEY)) return records
+  return Object.fromEntries(Object.entries(records).map(([name, value]) => [recordName(name), value]))
+}
 
 export const BOARD = `${DIR}/${NAMES.board}`
 

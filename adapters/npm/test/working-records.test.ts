@@ -57,7 +57,7 @@ test('a fresh archive initializes the board and shared language rule together an
   const rule = 'Вести решения на языке пользователя до прямой отмены этого решения.'
   expect(first).toContain(rule)
   const records = await (await project(root)).working?.all()
-  expect(records?.['board.md']).toBeDefined()
+  expect(records?.['BOARD.md']).toBeDefined()
   expect(records?.['OWNER.md']?.text).toContain(rule)
   expect((await readWorkerContext(await project(root)))?.text).toContain(rule)
   await applyText(root, 'OWNER.md', 'none')
@@ -68,7 +68,7 @@ test('a fresh archive initializes the board and shared language rule together an
 test('fresh records survive a shift with the task workspace offline and no loose Markdown', async () => {
   const root = await scratch('working-records')
   await begin(root)
-  await applyText(root, 'board.md', BOARD)
+  await applyText(root, 'BOARD.md', BOARD)
   await applyText(root, 'letter.md', LETTER)
   await applyText(root, 'OWNER.md', 'none')
   await writeFile(join(root, '.shift/beads'), 'offline')
@@ -128,20 +128,20 @@ test('a start decides on the project as it is, not on a view a caller still hold
   await begin(root)
   const stale = await project(root)
   // The caller read the board through this project: its view is warm.
-  expect(await stale.store.read(join(root, '.shift/board.md'))).toContain('none')
+  expect(await stale.store.read(join(root, '.shift/BOARD.md'))).toContain('none')
   await rm(join(root, '.shift'), { recursive: true, force: true })
   const tool = TOOLS.find(t => t.name === 'shift_start')
   if (!tool) throw new Error('Missing start tool')
   const result = await tool.run({}, { project: async () => stale, subagent: false } as ToolCall)
   if ('deny' in result) throw new Error(result.deny)
   expect(result.result).toContain('Shift is started')
-  expect(await (await project(root)).store.read(join(root, '.shift/board.md'))).toContain('none')
+  expect(await (await project(root)).store.read(join(root, '.shift/BOARD.md'))).toContain('none')
 })
 
 test('a board in a folder that cannot be listed is still a board', async () => {
   const root = await scratch('start-unlistable')
   await mkdir(join(root, '.shift'))
-  await writeFile(join(root, '.shift/board.md'), BOARD)
+  await writeFile(join(root, '.shift/BOARD.md'), BOARD)
   // Searchable, not listable: the board can be opened by its name.
   await chmod(join(root, '.shift'), 0o311)
   try {
@@ -150,7 +150,7 @@ test('a board in a folder that cannot be listed is still a board', async () => {
     const result = await tool.run({}, { project: () => project(root), subagent: false } as ToolCall)
     if ('deny' in result) throw new Error(result.deny)
     expect(result.result).toContain('already running')
-    expect(await readFile(join(root, '.shift/board.md'), 'utf8')).toBe(BOARD)
+    expect(await readFile(join(root, '.shift/BOARD.md'), 'utf8')).toBe(BOARD)
   } finally {
     await chmod(join(root, '.shift'), 0o755)
   }
@@ -164,14 +164,18 @@ test('an imported file is adopted once, with conflict recovery and external sour
   await writeFile(join(base, 'letter.md'), LETTER)
   await writeFile(join(base, 'settings.toml'), '[files]\nowner = "policy.md"\n')
   await writeFile(join(root, 'policy.md'), 'visible policy')
-  expect(await edit(root, { action: 'import' })).toContain('board.md')
-  const name = 'board.md'
-  const { path, revision } = JSON.parse(await edit(root, { action: 'checkout', name }))
+  expect(await edit(root, { action: 'import' })).toContain('BOARD.md')
+  const name = 'BOARD.md'
+  const { path, revision } = JSON.parse(await edit(root, { action: 'checkout', name: 'board.md' }))
+  expect(JSON.parse(await edit(root, { action: 'checkout', name }))).toEqual({ path, revision })
+  expect(await edit(root, { action: 'list' })).toContain(`BOARD.md ${revision}`)
+  expect(await edit(root, { action: 'list' })).not.toContain('board.md')
+  expect(await edit(root, { action: 'read', name: 'board.md' })).toBe(await edit(root, { action: 'read', name }))
   const changed = BOARD.replace('the mod', 'the project')
   await writeFile(path, `${changed}\n`)
   const seen = (await changedRecords(await project(root, 'other'), null, 'other')).seen
   await edit(root, { action: 'replace', name, section: 'Goal', find: 'the mod', replacement: 'the project', revision }, 'other')
-  expect((await changedRecords(await project(root), seen, 'other')).body).toContain('board.md')
+  expect((await changedRecords(await project(root), seen, 'other')).body).toContain('BOARD.md')
   await expect(edit(root, { action: 'apply', name, revision })).rejects.toThrow('changed')
   expect(await readFile(path, 'utf8')).toBe(`${changed}\n`)
   expect(await edit(root, { action: 'drafts', name })).toContain(revision)
@@ -187,7 +191,7 @@ test('an imported file is adopted once, with conflict recovery and external sour
 test('apply reports the saved revision and preserves an edit made during cleanup', async () => {
   const root = await scratch('draft-cleanup')
   await begin(root)
-  const name = 'board.md'
+  const name = 'BOARD.md'
   const draft = JSON.parse(await edit(root, { action: 'checkout', name }))
   await writeFile(draft.path, BOARD)
   const tool = TOOLS.find(t => t.name === 'shift_record')
@@ -204,7 +208,7 @@ test('apply reports the saved revision and preserves an edit made during cleanup
   } as ToolCall)
   if ('deny' in result) throw new Error(result.deny)
   const read = await edit(root, { action: 'read', name })
-  expect(result.result).toContain(`board.md ${read.split('\n')[0]}`)
+  expect(result.result).toContain(`BOARD.md ${read.split('\n')[0]}`)
   expect(result.result).toContain('The record was saved')
   expect(await readFile(draft.path, 'utf8')).toBe(`${BOARD}\n`)
 })
@@ -240,7 +244,7 @@ test('numbered document edits share a revision with the workspace, keep CRLF and
     /^Error: Revision conflict: reread the whole document[^\n]*needed\.$/,
   )
   expect(await readFile(join(root, path), 'utf8')).toBe(`${source}Independent change.`)
-  for (const invalid of ['docs/../secret.md', '.shift/board.md', 'unmapped.md', '/outside.md'])
+  for (const invalid of ['docs/../secret.md', '.shift/BOARD.md', 'unmapped.md', '/outside.md'])
     await expect(edit(root, { ...command, path: invalid })).rejects.toThrow('editable Markdown')
 }, 15000)
 
@@ -283,9 +287,9 @@ test.skipIf(process.platform === 'win32')(
     await writeFile(join(root, '.shift/settings.toml'), 'commit = true\n[docs]\ndirs = ["docs"]\n[files]\nalways = ["extra.md"]\n')
     await writeFile(join(root, 'docs/confidential.md'), '# Data\n\n## Private details\n')
     await symlink('docs/confidential.md', join(root, 'extra.md'))
-    await writeFile(join(root, '.shift/board.md'), '# Board\n## Private heading\n\n> [!IMPORTANT]\n> Private usage of sensitive.ts')
+    await writeFile(join(root, '.shift/BOARD.md'), '# Board\n## Private heading\n\n> [!IMPORTANT]\n> Private usage of sensitive.ts')
     await writeFile(join(root, 'guide.md'), '# Guide\n\n## Public heading\n')
-    await symlink('../.shift/board.md', join(root, 'docs/alias.md'))
+    await symlink('../.shift/BOARD.md', join(root, 'docs/alias.md'))
     await symlink('../guide.md', join(root, 'docs/ok.md'))
     const p = await project(root)
     await sessionFiles(p)
@@ -328,4 +332,18 @@ test('explicitly mapped hidden folders support edits without reclassifying file-
   await edit(root, { action: 'replace', path, lines: '1', revision: read.result.split('\n')[0], replacement: '# Updated' })
   expect(await readFile(join(root, path), 'utf8')).toBe('# Updated\n')
   for (const file of ['documents.db', 'documents.db-lock']) execFileSync('git', ['check-ignore', '-q', `.shift/${file}`], { cwd: root })
+})
+
+test('a legacy loose board explicitly kept in files.always stays file-backed after import', async () => {
+  const root = await scratch('legacy-file-board')
+  const base = join(root, '.shift')
+  await mkdir(base)
+  await writeFile(join(base, 'board.md'), BOARD)
+  await writeFile(join(base, 'settings.toml'), 'schema_version = 3\n[files]\nalways = [".shift/board.md"]\n')
+  await edit(root, { action: 'import' })
+  const current = await project(root)
+  expect(current.working?.key('.shift/BOARD.md')).toBeNull()
+  expect((await current.working?.all())?.['BOARD.md']).toBeUndefined()
+  await writeFile(join(base, 'board.md'), 'updated')
+  expect(await current.store.read(join(base, 'BOARD.md'))).toBe('updated')
 })

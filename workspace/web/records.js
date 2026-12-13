@@ -1,6 +1,6 @@
 import { mapBounds } from '../../core/src/docs'
 import { GLOSSARY_LABELS } from '../../core/src/glossary'
-import { GLOSSARY, NAMES } from '../../core/src/layout'
+import { GLOSSARY, NAMES, recordName } from '../../core/src/layout'
 import { fenced, frontmatter } from '../../core/src/markdown'
 import { t } from './i18n'
 import { button, date, el } from './ui.js'
@@ -8,14 +8,17 @@ import { button, date, el } from './ui.js'
 export function mapLinks(text) {
   const lines = text.split('\n'),
     { start, end } = mapBounds(lines)
-  let path
+  let path,
+    knowledge = false
   return lines.map((line, i) => {
     if (i <= start || i >= end) return { line }
+    if (line.trimEnd() === '## Knowledge') knowledge = true
+    if (line.trimEnd() === '## Documents') knowledge = false
     const file = /^- `([^`]+)`/.exec(line)
     if (file) path = file[1]
     else if (line.trim() && !line.startsWith(' ')) path = null
-    const section = path && /^ {2}- (.+?)\\?$/.exec(line)?.[1]
-    return file || section ? { line, path, section } : { line }
+    const section = path && /^ {2}- (.+?)\\?$/.exec(line.trimEnd())?.[1]
+    return file || section ? { line, path, section, knowledge } : { line }
   })
 }
 
@@ -23,7 +26,12 @@ export function renderMap(content, text, open, reader) {
   const mapTargets = []
   const presentation = mapLinks(text)
     .map(({ line, path, section }) => {
-      if (!path) return line
+      if (!path) {
+        const hint = /^ +↳ ([^/]+?\.md) → (.+?)\r?$/.exec(line)
+        if (!hint) return line
+        const target = mapTargets.push(() => open.document(`.shift/knowledge/${hint[1]}`, hint[2])) - 1
+        return line.replace(hint[0].trim(), label => `  [${label.replaceAll(/[\\[\]]/g, '\\$&')}](#mapped-${target})`)
+      }
       const label = section || path
       const target = mapTargets.push(() => open.document(path, section)) - 1
       const link = `[${label.replaceAll(/[\\[\]]/g, '\\$&')}](#mapped-${target})`
@@ -191,7 +199,7 @@ export function renderShift(content, snap, open, reader) {
   content.append(shiftSummary(snap, true))
   content.append(el('p', () => (snap.receipt ? `${t('delivered')} · ${snap.receipt.session} · ${date(snap.receipt.at)}` : t('unknown'))))
   for (const [name, text] of Object.entries(snap.files)) {
-    content.append(el('h3', displayPath(name)))
+    content.append(el('h3', displayPath(recordName(name))))
     if (name.endsWith('.md')) views.append(name, text, name === NAMES.letter ? { openCase: open, caseIds: snap.caseIds } : {})
     else content.append(el('pre', text))
   }

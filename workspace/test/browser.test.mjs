@@ -214,7 +214,7 @@ test('a folded section can preview a folder and open a file without changing the
   for (const row of [
     page.locator('.tree-head').first(),
     page.locator('[data-page=map]'),
-    page.locator('[data-record="board.md"]'),
+    page.locator('[data-record="BOARD.md"]'),
     docs,
     intro,
     folder,
@@ -701,7 +701,7 @@ test('SHIFT lists current records, keeps the map interactive and leaves OWNER in
   await page.goto(url)
   const items = page.locator('#nav [data-record]')
   await items.first().waitFor()
-  assert.deepEqual(await items.allTextContents(), ['SHIFT.md', 'GLOSSARY.md', 'board.md'])
+  assert.deepEqual(await items.allTextContents(), ['SHIFT.md', 'GLOSSARY.md', 'BOARD.md'])
   assert.equal(await page.locator('#nav button[title="terms.md"]').count(), 0)
   assert.equal(await page.locator('#nav button[title="README.md"]').count(), 1)
   const terms = page.locator('[data-record="GLOSSARY.md"]')
@@ -713,14 +713,16 @@ test('SHIFT lists current records, keeps the map interactive and leaves OWNER in
   assert.equal(await terms.getAttribute('title'), 'Project glossary')
   assert.equal(run('glossary'), glossary)
   assert.equal(run('records', 'GLOSSARY.md'), glossary)
+  assert.equal(run('records', 'BOARD.md'), '# Project')
+  assert.equal(run('records', 'board.md'), '# Project')
   await page.reload()
   await page.locator('article h2', { hasText: 'Device' }).waitFor()
-  await page.locator('[data-record="board.md"]').click()
+  await page.locator('[data-record="BOARD.md"]').click()
   await page.locator('article h1', { hasText: 'Project' }).waitFor()
   await put('letter.md', '## Next\n\nResume here')
   await page.locator('[data-page=map]').click()
   await page.locator('article button', { hasText: 'README.md' }).waitFor()
-  assert.deepEqual(await items.allTextContents(), ['SHIFT.md', 'GLOSSARY.md', 'board.md'])
+  assert.deepEqual(await items.allTextContents(), ['SHIFT.md', 'GLOSSARY.md', 'BOARD.md'])
   assert.throws(() => run('records', 'letter.md'), /Unknown Shift record/)
   assert.deepEqual(
     run('records').map(row => row.name),
@@ -731,7 +733,7 @@ test('SHIFT lists current records, keeps the map interactive and leaves OWNER in
   for (const name of ['OWNER.md', 'letter.md', '../terms.md', 'knowledge/traps.md', 'settings.toml']) {
     assert.equal((await fetch(`${api}?id=${encodeURIComponent(name)}`)).status, 400)
   }
-  assert.equal((await fetch(`${api}?id=board.md`, { method: 'POST' })).status, 405)
+  assert.equal((await fetch(`${api}?id=BOARD.md`, { method: 'POST' })).status, 405)
   await page.evaluate(id => sessionStorage.setItem('open-projects', JSON.stringify([[id, 'letter.md']])), root.searchParams.get('project'))
   await page.reload()
   await page.locator('.board').waitFor()
@@ -1743,6 +1745,7 @@ test('glossary fields look the same in SHIFT, session files, reads and retained 
   assert.equal(run('glossary'), glossary)
   assert.equal((await page.locator('#content article pre').textContent()).trim(), 'Means: literal')
   await page.locator('[data-page=contexts]').click()
+  await page.locator('.entry.context', { hasText: 'c-1' }).waitFor()
   await rm(join(cwd, 'terms.md'))
   await page.goto(url)
   for (const row of rows) {
@@ -1758,6 +1761,7 @@ test('glossary fields look the same in SHIFT, session files, reads and retained 
   await page.locator('[data-page=history]').click()
   await page.locator('.entry.shift').click()
   await page.locator('#content article', { hasText: 'Means: plain text' }).waitFor()
+  assert.equal(await page.locator('#content h3', { hasText: /^BOARD\.md$/ }).count(), 1)
   assert.deepEqual(await fields.allTextContents(), labels)
 })
 
@@ -2685,4 +2689,68 @@ test('reset filters shares the second row with new case', { skip: !executablePat
   await reset.click()
   await reset.waitFor({ state: 'hidden' })
   assert.equal(await page.locator('.case-row').count(), 2)
+})
+
+test('knowledge has its own navigation and links to a document section without editing Markdown', { skip: !executablePath }, async t => {
+  const { cwd, page, run, url } = await workspace(t)
+  const file = '.shift/knowledge/traps.md',
+    document = 'docs/release.md'
+  const map = [
+    '# Map',
+    '<!-- shift:docs — generated -->',
+    '## Documents',
+    '- `docs/release.md` — Release',
+    '',
+    '  - Publish\\',
+    '    Before publishing.',
+    '',
+    '## Knowledge',
+    '- `.shift/knowledge/traps.md` — Traps',
+    '',
+    '  - Verify',
+    '<!-- /shift:docs -->',
+    '',
+  ].join('\n')
+  await mkdir(join(cwd, 'docs'))
+  await mkdir(join(cwd, '.shift/knowledge'))
+  await writeFile(join(cwd, '.shift/settings.toml'), 'schema_version = 3\ncommit = true\n[docs]\ndirs = ["docs"]\n')
+  await writeFile(join(cwd, '.shift/SHIFT.md'), map)
+  await writeFile(join(cwd, document), '# Release\n\n## Publish\n\nProcedure')
+  await writeFile(join(cwd, file), '# Traps\n\n## Verify\n\nLocal detail')
+  await page.goto(url)
+  const button = name => page.getByRole('button', { name, exact: true })
+  await page.locator('#nav .tree-head', { hasText: 'Знания (1)' }).waitFor()
+  await page.locator('#nav .tree-head', { hasText: 'Документация (1)' }).waitFor()
+  await button('Ловушки').click()
+  await button('Добавить связь').click()
+  await page.locator('[aria-label="Секция"]').click()
+  await page.getByRole('option', { name: 'Publish' }).click()
+  await button('Связать').click()
+  await page.locator('section button', { hasText: 'docs/release.md → Publish' }).click()
+  await page.getByText('Procedure', { exact: true }).waitFor()
+  await page.locator('section button', { hasText: 'traps.md → Verify' }).waitFor()
+  const link = run('link', file, 'Verify', document, 'Publish')
+  assert.deepEqual(run('links', document), [{ ...link, problem: '' }])
+  assert.equal(run('document', file), '# Traps\n\n## Verify\n\nLocal detail')
+  assert.equal(await readFile(join(cwd, '.shift/SHIFT.md'), 'utf8'), map)
+  assert.equal(run('map'), map.replace('Before publishing.', 'Before publishing.\n    ↳ traps.md → Verify'))
+  await page.locator('[data-page=map]').click()
+  await page.locator('article button', { hasText: '↳ traps.md → Verify' }).click()
+  await page.getByText('Local detail', { exact: true }).waitFor()
+  await button('Убрать связь').click()
+  await button('Убрать связь').waitFor({ state: 'detached' })
+  assert.deepEqual(run('links'), [])
+  if (process.platform !== 'win32') {
+    const invalid = 'docs/Release: notes.md'
+    await writeFile(join(cwd, invalid), '## Publish')
+    assert.throws(() => run('link', file, 'Verify', invalid), /Missing or inactive document/)
+  }
+  const next = run('link', file, 'Verify', document)
+  assert.notEqual(next.id, link.id)
+  assert.throws(() => run('unlink', link.id), /Revision conflict/)
+  assert.match(run('map'), /— Release\n {2}↳ traps.md → Verify/)
+  await writeFile(join(cwd, file), '## Verify\n\n### Verify')
+  assert.match(run('links')[0].problem, /ambiguous/)
+  assert.throws(() => run('link', file, 'Verify', document), /ambiguous/)
+  run('unlink', next.id)
 })

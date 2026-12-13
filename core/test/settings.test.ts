@@ -58,7 +58,7 @@ test('a shift snapshots the settings and is refused while they do not parse', as
   }
   const files = {
     [`${R}/letter.md`]: LETTER,
-    [`${R}/board.md`]: BOARD,
+    [`${R}/BOARD.md`]: BOARD,
     [`${R}/OWNER.md`]: '# Owner decisions\n\nnone',
   }
   const broken = await acceptShift(await loadProject(memoryStore({ ...files, [`${R}/settings.toml`]: 'knowledge = "docs"' }), ROOT), call)
@@ -89,7 +89,7 @@ test('a moved OWNER.md is named where it is: in refusals, the doctrine, the guid
   const seed = {
     [`${R}/settings.toml`]: '[files]\nowner = "docs/OWNER.md"',
     [`${R}/letter.md`]: LETTER,
-    [`${R}/board.md`]: BOARD,
+    [`${R}/BOARD.md`]: BOARD,
   }
   const call = {
     input: { letter: '.shift/letter.md', after: 'wait' as const, review: 'no_changes_needed' as const, about: 'a' },
@@ -131,7 +131,7 @@ test('a start writes usable defaults once, an empty board, and leaves optional c
   expect(begun.set.has('knowledge')).toBe(false)
   expect(begun.set.has('files.owner')).toBe(false)
   expect(begun.set.has('files.glossary')).toBe(false)
-  expect(await store.read(`${R}/board.md`)).toBe(EMPTY_BOARD)
+  expect(await store.read(`${R}/BOARD.md`)).toBe(EMPTY_BOARD)
   const owner = await store.read(`${R}/OWNER.md`)
   expect(owner).toContain('Вести решения на языке пользователя до прямой отмены этого решения.\n  Permanent')
   const stamps = await store.stamps(R)
@@ -143,14 +143,14 @@ test('a start writes usable defaults once, an empty board, and leaves optional c
   const again = await begin(store)
   expect(again.settingsText).toBe(begun.settingsText)
   expect(await store.read(`${R}/OWNER.md`)).toBe('none')
-  expect(await store.read(`${R}/board.md`)).toBe(EMPTY_BOARD)
+  expect(await store.read(`${R}/BOARD.md`)).toBe(EMPTY_BOARD)
 })
 
 test('a start keeps a board someone else created meanwhile, and changes nothing in a project that has records', async () => {
   const raced = memoryStore()
   const write = raced.write
   raced.write = async (path, text, expected) => {
-    if (path !== `${R}/board.md`) return write(path, text, expected)
+    if (path !== `${R}/BOARD.md`) return write(path, text, expected)
     raced.files.set(path, BOARD)
     throw new Error('File changed during initialization.')
   }
@@ -159,14 +159,14 @@ test('a start keeps a board someone else created meanwhile, and changes nothing 
   expect(begun).toMatchObject({ created: false })
   expect(begun.project.started).toBe(true)
   expect(begun.project.settingsText).toContain('schema_version = 3')
-  expect(await raced.read(`${R}/board.md`)).toBe(BOARD)
+  expect(await raced.read(`${R}/BOARD.md`)).toBe(BOARD)
   expect(await raced.read(`${R}/OWNER.md`)).toBeNull()
-  const other = memoryStore({ [`${R}/board.md`]: BOARD })
+  const other = memoryStore({ [`${R}/BOARD.md`]: BOARD })
   const already = await startProject(await loadProject(other, ROOT))
   if ('deny' in already) throw new Error(already.deny)
   expect(already).toMatchObject({ created: false })
   expect(other.files.has(settingsPath)).toBe(false)
-  expect(await other.read(`${R}/board.md`)).toBe(BOARD)
+  expect(await other.read(`${R}/BOARD.md`)).toBe(BOARD)
   const foreign = memoryStore({ [`${R}/sessions/example`]: '' })
   expect(await startProject(await loadProject(foreign, ROOT))).toEqual({ deny: expect.stringContaining("the shift skill's") })
   expect(foreign.files.has(settingsPath)).toBe(false)
@@ -180,7 +180,7 @@ test('settings at their defaults with no record are a project that has not start
   const seeds: Record<string, string>[] = [
     { [settingsPath]: 'enabled = false' },
     { [settingsPath]: 'knowledge = "local"' },
-    { [`${R}/board.md`]: BOARD },
+    { [`${R}/BOARD.md`]: BOARD },
     // A key the generated file leaves commented is a choice even at the default path; a key this Shift does not know
     // is the owner's own file, and its problem is told.
     { [settingsPath]: '[files]\nowner = ".shift/OWNER.md"' },
@@ -189,7 +189,7 @@ test('settings at their defaults with no record are a project that has not start
   for (const seed of seeds) expect((await loadProject(memoryStore(seed), ROOT)).started).toBe(true)
   expect((await loadProject(memoryStore({ [settingsPath]: 'enabld = false' }), ROOT)).problem).toContain('enabld')
   // A folder named like a record is not one.
-  expect((await loadProject(memoryStore({ [`${R}/board.md/notes.txt`]: 'x' }), ROOT)).started).toBe(false)
+  expect((await loadProject(memoryStore({ [`${R}/BOARD.md/notes.txt`]: 'x' }), ROOT)).started).toBe(false)
 })
 
 test('a start refuses when the owner turned Shift off since the project was loaded, and a failed board write is not a start', async () => {
@@ -199,25 +199,25 @@ test('a start refuses when the owner turned Shift off since the project was load
   expect(await startProject(cold)).toEqual({ deny: expect.stringContaining('enabled = false') })
   // Nothing was written for the refusal: not the settings, not the board, not the Git exclude.
   expect(off.files.get(settingsPath)).toBe('enabled = false')
-  expect(off.files.has(`${R}/board.md`)).toBe(false)
+  expect(off.files.has(`${R}/BOARD.md`)).toBe(false)
   expect(off.files.has(`${ROOT}/.git/info/exclude`)).toBe(false)
 
   // A failed write is not a start: the answer says why, and the project is still not started. A retry goes through.
   const failed = memoryStore({}, false)
   const write = failed.write
   failed.write = async (path, text, expected) => {
-    if (path !== `${R}/board.md`) return write(path, text, expected)
+    if (path !== `${R}/BOARD.md`) return write(path, text, expected)
     throw new Error('Storage process failed.')
   }
   expect(await startProject(await loadProject(failed, ROOT))).toEqual({ deny: expect.stringContaining('Storage process failed.') })
   expect((await loadProject(failed, ROOT)).started).toBe(false)
-  expect(failed.files.has(`${R}/board.md`)).toBe(false)
+  expect(failed.files.has(`${R}/BOARD.md`)).toBe(false)
   failed.write = write
   expect(await startProject(await loadProject(failed, ROOT))).toEqual({
     project: expect.objectContaining({ started: true }),
     created: true,
   })
-  expect(await failed.read(`${R}/board.md`)).toBe(EMPTY_BOARD)
+  expect(await failed.read(`${R}/BOARD.md`)).toBe(EMPTY_BOARD)
   expect(failed.files.get(`${ROOT}/.git/info/exclude`)).toContain('.shift/')
 
   // A database left where the board should be is a project that runs without one: nothing is written for it.
@@ -226,14 +226,14 @@ test('a start refuses when the owner turned Shift off since the project was load
     project: expect.objectContaining({ started: true }),
     noBoard: true,
   })
-  expect(remains.files.has(`${R}/board.md`)).toBe(false)
+  expect(remains.files.has(`${R}/BOARD.md`)).toBe(false)
   expect(remains.files.has(`${ROOT}/.git/info/exclude`)).toBe(false)
 
   // A folder where the board goes is not a board either.
-  const folder = memoryStore({ [`${R}/board.md/notes.txt`]: 'x' })
+  const folder = memoryStore({ [`${R}/BOARD.md/notes.txt`]: 'x' })
   const writeBoard = folder.write
   folder.write = async (path, text, expected) => {
-    if (path !== `${R}/board.md`) return writeBoard(path, text, expected)
+    if (path !== `${R}/BOARD.md`) return writeBoard(path, text, expected)
     throw new Error('EEXIST')
   }
   expect(await startProject(await loadProject(folder, ROOT))).toEqual({ deny: expect.stringContaining('Could not create') })
@@ -242,7 +242,7 @@ test('a start refuses when the owner turned Shift off since the project was load
   expect(await startProject(await loadProject(blocked, ROOT))).toEqual({
     deny: expect.stringContaining('Could not create .shift/OWNER.md'),
   })
-  expect(blocked.files.has(`${R}/board.md`)).toBe(false)
+  expect(blocked.files.has(`${R}/BOARD.md`)).toBe(false)
   expect((await loadProject(blocked, ROOT)).started).toBe(false)
 
   // Off written after the project was read cold and before the start reads it again: no migration, no write at all.
@@ -272,12 +272,12 @@ test('a project of its own without a board is not completed by a start, and sett
       project: expect.objectContaining({ started: true }),
       noBoard: true,
     })
-    expect(store.files.get(`${R}/board.md`)).toBeUndefined()
+    expect(store.files.get(`${R}/BOARD.md`)).toBeUndefined()
   }
   // Settings that do not parse stop a start, with or without a board.
   const broken: Record<string, string>[] = [
     { [settingsPath]: 'schema_version = 999' },
-    { [settingsPath]: 'schema_version = 999', [`${R}/board.md`]: BOARD },
+    { [settingsPath]: 'schema_version = 999', [`${R}/BOARD.md`]: BOARD },
   ]
   for (const files of broken) {
     expect(await startProject(await loadProject(memoryStore(files), ROOT))).toEqual({ deny: expect.stringContaining('schema 999') })
@@ -302,7 +302,7 @@ test('what appears between the first read and the initialization decides: no boa
     const answer = await startProject(await loadProject(store, ROOT))
     if (what === "another tool's folder") expect(answer).toEqual({ deny: expect.stringContaining("the shift skill's") })
     else expect(answer).toEqual({ project: expect.objectContaining({ started: true }), noBoard: true })
-    expect(store.files.has(`${R}/board.md`)).toBe(false)
+    expect(store.files.has(`${R}/BOARD.md`)).toBe(false)
     expect(store.files.has(`${ROOT}/.git/info/exclude`)).toBe(false)
     expect(store.files.get(settingsPath)).toBe(what === "the owner's choice" ? 'commit = true' : undefined)
   }
@@ -513,7 +513,7 @@ test('a retry imports the newly selected source after settings change during the
     [settingsPath]: source,
     [`${ROOT}/docs/a.md`]: 'rules A',
     [`${ROOT}/docs/b.md`]: 'rules B',
-    [`${R}/board.md`]: BOARD,
+    [`${R}/BOARD.md`]: BOARD,
     [`${R}/letter.md`]: LETTER,
     [`${R}/OWNER.md`]: '# Owner decisions\n\nnone',
   })

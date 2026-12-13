@@ -1,11 +1,11 @@
 // Generated from core/src by scripts/sync-core.ts — edit the source, not this copy.
 import { keepRecordsOut, staleLayout } from './flows'
-import { BOARD, DIR, EMPTY_BOARD, KINDS, KNOWLEDGE, NAMES, OWNER, SETTINGS } from './layout'
+import { BOARD, BOARD_KEY, DIR, EMPTY_BOARD, KINDS, KNOWLEDGE, NAMES, OWNER, SETTINGS } from './layout'
 import { pendingMap, prepareMapImport } from './map-import'
 import { basename } from './paths'
 import { ARCHIVE_DB } from './saved'
 import { DEFAULT_SETTINGS, type ParsedSettings, parseSettings, type Settings, settingsDocument } from './settings'
-import type { Store } from './store'
+import { legacyBoardStore, type Store } from './store'
 import { FIRST_DECISION, OFF_START } from './texts/prompts'
 import { WorkingRecords } from './working'
 
@@ -66,10 +66,9 @@ async function readable(store: Store, path: string): Promise<boolean> {
 
 // Whether the project keeps anything of Shift's. One listing of the folder tells; a folder that exists but lists no
 // file — unreadable, or holding only folders — is read file by file, so that a record that is there still counts.
-async function hasRecords(store: Store, root: string): Promise<boolean> {
+async function hasRecords(store: Store, root: string, listed: Record<string, string> | null): Promise<boolean> {
   if (await store.exists(`${root}/${ARCHIVE_DB}/data.mdb`)) return true
   const dir = `${root}/${DIR}`
-  const listed = await store.stamps(dir).catch(() => null)
   if (listed === null || (Object.keys(listed).length === 0 && (await store.exists(dir).catch(() => false)))) {
     if ((await Promise.all(RECORD_FILES.map(name => readable(store, `${dir}/${name}`)))).some(Boolean)) return true
   } else if (RECORD_FILES.some(name => Object.hasOwn(listed, name))) return true
@@ -146,7 +145,14 @@ export async function loadProject(
   }
   // Classified from what was read last: a project with no record and no settings, or settings that are nothing but
   // the defaults, has not started Shift.
-  const cold = !(await hasRecords(store, root)) && (source === null || plainDefaults(source))
+  const dir = `${root}/${DIR}`
+  const listed = await store.stamps(dir).catch(() => null)
+  const looseBoard =
+    listed && Object.keys(listed).length
+      ? Object.hasOwn(listed, BOARD_KEY) && !Object.hasOwn(listed, NAMES.board)
+      : (await readable(store, `${dir}/${BOARD_KEY}`)) && !(await store.exists(`${root}/${BOARD}`))
+  if (looseBoard) store = legacyBoardStore(store, root)
+  const cold = !looseBoard && !(await hasRecords(store, root, listed)) && (source === null || plainDefaults(source))
   if (lifecycle !== 'init' && cold)
     return {
       store,
