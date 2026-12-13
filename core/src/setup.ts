@@ -1,13 +1,13 @@
 import { docsReport } from './docs'
 import { currentWorkProblem, sessionFiles, staleLayout } from './flows'
-import { atPlaces, BOARD, GUIDE_TOOL, MOD, SETTINGS } from './layout'
+import { BOARD, GUIDE_TOOL, MOD, SETTINGS } from './layout'
 import { formatK } from './markdown'
 import type { Project } from './project'
 import { DEFAULT_SETTINGS, SETTING_KEYS, settingValue } from './settings'
 import { readRecords } from './store'
-import { doctrine, GRAPH_LAYOUT } from './texts/doctrine'
+import { GRAPH_LAYOUT } from './texts/doctrine'
 import { fileBlock } from './texts/prompts'
-import { shownTools } from './tools'
+import { sessionDoctrine } from './tools'
 
 // How the mod is set up in this project: every setting with its value here and the version it came in, the files of
 // the session's block and whether the block the session holds is older than them, the record layout.
@@ -29,7 +29,7 @@ export async function setupReport(project: Project, loaded: string | null): Prom
 
   // Read as they are: a report writes nothing, not even the docs' tocs and map.
   const files = await sessionFiles(project, { refresh: false })
-  const doctrineChars = atPlaces(doctrine(shownTools(settings).map(tool => tool.name)), settings.files).length
+  const doctrineChars = sessionDoctrine(settings).doctrine.length
   // The files the block held, each tag where a block starts — after the block's opening or a file's end — so a
   // record's own example of a tag is no file.
   const held = [...(loaded ?? '').matchAll(/(?:^<[^\n]*>|<\/file>)\n+<file path="([^"]+)">\n/g)].map(found => found[1] ?? '')

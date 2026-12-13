@@ -8,6 +8,7 @@ import { onSettled } from 'solid-js'
 import { caseList, type ListField, type ListItem } from '../case-list'
 import { commands } from './composer/commands'
 import { decode, encode, extensions, paste } from './composer/document'
+import { dropLine } from './composer/drop-line'
 import canvas from './composer/visual.module.css'
 import styles from './editor.module.css'
 import { t } from './i18n'
@@ -21,7 +22,13 @@ interface ListProps {
   change: (key: ListField, value: string) => void
 }
 
-function tools(removed: boolean, movable: boolean, move: (from: number, to: number) => void, mark: (index: number) => void) {
+function tools(
+  removed: boolean,
+  movable: boolean,
+  move: (from: number, to: number) => void,
+  mark: (index: number) => void,
+  guide: ReturnType<typeof dropLine>,
+) {
   const bar = document.createElement('span')
   bar.className = styles.tools || ''
   const row = () => bar.closest<HTMLElement>('li[data-item]')
@@ -40,7 +47,7 @@ function tools(removed: boolean, movable: boolean, move: (from: number, to: numb
     grip.className = styles.grip || ''
     let target: HTMLElement | undefined
     function clear() {
-      if (target) delete target.dataset.drop
+      guide.clear()
       target = undefined
     }
     grip.onkeydown = event => {
@@ -53,11 +60,10 @@ function tools(removed: boolean, movable: boolean, move: (from: number, to: numb
     }
     grip.onpointermove = event => {
       if (!grip.hasPointerCapture(event.pointerId)) return
-      clear()
       const hit = document.elementFromPoint(event.clientX, event.clientY)?.closest<HTMLElement>('li[data-item]')
-      if (!hit || hit === row() || hit.parentElement !== row()?.parentElement) return
+      if (!hit || hit === row() || hit.parentElement !== row()?.parentElement) return clear()
       target = hit
-      hit.dataset.drop = Number(hit.dataset.item) < index() ? 'before' : 'after'
+      guide.show(hit, Number(hit.dataset.item) > index())
     }
     grip.onpointerup = () => {
       if (!target) return
@@ -98,6 +104,7 @@ const criterion = TaskItem.extend({
 
 function mount(root: HTMLElement, props: ListProps, label: string) {
   const { field, source } = props
+  const guide = dropLine(root)
   const checks = field === 'criteria'
   const itemName = checks ? 'taskItem' : 'listItem'
   const listName = checks ? 'taskList' : 'bulletList'
@@ -236,7 +243,7 @@ function mount(root: HTMLElement, props: ListProps, label: string) {
             if (!last) {
               const movable = list.childCount > 2
               decorations.push(
-                Decoration.widget(pos + 1, () => tools(removed, movable, move, mark), {
+                Decoration.widget(pos + 1, () => tools(removed, movable, move, mark, guide), {
                   key: `${node.attrs.rowId}:${removed}:${movable}`,
                   side: -1,
                   stopEvent: () => true,

@@ -79,7 +79,7 @@ test('fresh records survive a shift with the task workspace offline and no loose
     at: 1,
   })
   if (!('shift' in accepted)) throw new Error(accepted.deny)
-  await settleShift(p, { shift: accepted.shift, messages: [], before: 100, after: 1 })
+  await settleShift(p, { shift: accepted.shift, before: 100, after: 1 })
   expect((await resumeShift(await project(root))).prompt).toContain('HOLD-THIS')
   expect((await readdir(join(root, '.shift'))).filter(n => n.endsWith('.md'))).toEqual([])
   expect(await readdir(join(root, '.shift/drafts'))).toEqual([])
@@ -346,4 +346,89 @@ test('a legacy loose board explicitly kept in files.always stays file-backed aft
   expect((await current.working?.all())?.['BOARD.md']).toBeUndefined()
   await writeFile(join(base, 'board.md'), 'updated')
   expect(await current.store.read(join(base, 'BOARD.md'))).toBe('updated')
+})
+
+const mechanism =
+  '---\nkind: mechanism\nabout: Why retries stop\n---\n# Delivery\n## Entry points\n- `src.ts` — deliver\n## Flow\nA receipt stops retries.\n## Verification\nRetry twice. Expect one receipt.\n'
+const mechanismName = 'knowledge/mechanism-delivery.md'
+async function readMechanism(root: string, extra: Record<string, unknown> = {}, worker = false) {
+  const tool = TOOLS.find(t => t.name === 'shift_read')
+  if (!tool) throw Error('missing shift_read')
+  const result = await tool.run({ path: `.shift/${mechanismName}`, ...extra }, {
+    project: () => project(root),
+    subagent: worker,
+  } as ToolCall)
+  if ('deny' in result) throw Error(result.deny)
+  return result.result
+}
+
+test('mechanism names must be usable in the map and by verification before a record is created', async () => {
+  const root = await scratch('mechanism-name')
+  await begin(root)
+  for (const suffix of ['', 'a:b', 'a`b']) {
+    const name = `knowledge/mechanism-${suffix}.md`
+    await expect(edit(root, { action: 'replace', name, revision: 'new', lines: 'all', replacement: mechanism })).rejects.toThrow()
+    await expect(edit(root, { action: 'inspect', name })).rejects.toThrow('Choose knowledge/mechanism-')
+    expect((await (await project(root)).working?.all())?.[name]).toBeUndefined()
+  }
+})
+
+test('mechanism verification fences both the record and actual sources across branches', async () => {
+  const root = await scratch('mechanism')
+  const git = (...args: string[]) => execFileSync('git', args, { cwd: root, encoding: 'utf8' }).trim()
+  git('init', '-q', '-b', 'first')
+  const source = join(root, 'src.ts')
+  await writeFile(source, 'a')
+  git('add', 'src.ts')
+  git('-c', 'user.name=Test', '-c', 'user.email=test@example.org', 'commit', '-qm', 'first')
+  await begin(root)
+  const name = mechanismName
+  const save = (text: string, revision = 'new') => edit(root, { action: 'replace', name, revision, lines: 'all', replacement: text })
+  const inspect = async () => (await edit(root, { action: 'inspect', name })).split('\n')[0] ?? ''
+  const confirm = (revision: string) => edit(root, { action: 'confirm', name, revision })
+  const version = (await save(mechanism)).split(' ')[1] ?? ''
+  expect(await readMechanism(root)).toContain('Unverified')
+  const token = await inspect()
+  await writeFile(source, 'b')
+  await expect(confirm(token)).rejects.toThrow('changed')
+  await writeFile(source, 'a')
+  await confirm(await inspect())
+  expect(await readMechanism(root)).toBe(mechanism)
+  git('switch', '-qc', 'other')
+  expect(await readMechanism(root)).toBe(mechanism)
+  await writeFile(source, 'c')
+  expect(await readMechanism(root, { section: 'Flow' }, true)).toContain('Changed: src.ts')
+  expect(await readMechanism(root, { numbered: true })).toStartWith('1 | ---')
+  expect(await readMechanism(root)).toContain('Changed: src.ts')
+  await confirm(await inspect())
+  expect(await readMechanism(root)).toBe(mechanism)
+  const old = await inspect()
+  await save(mechanism.replace('one receipt', 'one acknowledgement'), version)
+  await expect(confirm(old)).rejects.toThrow('changed')
+  expect(await readMechanism(root)).toContain('Unverified')
+  await confirm(await inspect())
+  await rm(source)
+  expect(await readMechanism(root)).toContain('Unavailable: src.ts')
+  await symlink(join(root, '.shift/history.db'), source)
+  await expect(inspect()).rejects.toThrow('linked')
+}, 20000)
+
+test('file-backed mechanisms use a private baseline without Git, including untracked sources', async () => {
+  const root = await scratch('mechanism-file')
+  await mkdir(join(root, '.shift/knowledge'), { recursive: true })
+  await writeFile(join(root, '.shift/settings.toml'), 'commit = true\n[docs]\ndirs = []')
+  await writeFile(join(root, '.shift/BOARD.md'), BOARD)
+  await writeFile(join(root, 'src.ts'), 'A')
+  await writeFile(join(root, '.shift', mechanismName), mechanism.replace(/^about:.*\n/m, ''))
+  await expect(edit(root, { action: 'inspect', name: mechanismName })).rejects.toThrow('about')
+  await writeFile(join(root, '.shift', mechanismName), mechanism)
+  const revision = (await edit(root, { action: 'inspect', name: mechanismName })).split('\n')[0] ?? ''
+  expect(await readMechanism(root)).toContain('Unverified')
+  expect(await readdir(join(root, '.shift'))).not.toContain('history.db')
+  await edit(root, { action: 'confirm', name: mechanismName, revision })
+  expect(await readMechanism(root)).toBe(mechanism)
+  await writeFile(join(root, 'src.ts'), 'B')
+  expect(await readMechanism(root)).toContain('Changed: src.ts')
+  await writeFile(join(root, '.shift', mechanismName), mechanism.replace('retries', 'repeat attempts'))
+  expect(await readMechanism(root)).toContain('Unverified')
 })

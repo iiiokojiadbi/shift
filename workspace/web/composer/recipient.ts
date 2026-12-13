@@ -14,7 +14,11 @@ const choices: Recipient[] = ['main', 'all', 'worker']
 export const recipients = Extension.create({
   name: 'recipients',
   addGlobalAttributes() {
-    return [{ types: ['heading', 'doc'], attributes: { recipient: { default: null, rendered: false, keepOnSplit: false } } }]
+    const internal = { default: null, rendered: false, keepOnSplit: false }
+    return [
+      { types: ['heading', 'doc'], attributes: { recipient: internal } },
+      { types: ['heading'], attributes: { originalGroup: internal } },
+    ]
   },
 })
 

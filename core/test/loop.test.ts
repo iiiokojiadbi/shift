@@ -59,11 +59,11 @@ const harness = (letGo: LetGoHarness['letGo'], prompts: string[] = []): LetGoHar
     prompts.push(prompt)
   },
 })
-const digest: LetGoHarness['letGo'] = async () => ({ messages: [{ role: 'user', text: 'DIGEST' }], after: 20_000 })
+const completed: LetGoHarness['letGo'] = async () => ({ after: 20_000 })
 
 test('an aborted turn lets nothing go; a failed let-go is told as an error; both are written down', async () => {
   const aborted = await setUp()
-  await afterTurn(aborted.project, aborted.loop, harness(digest), true)
+  await afterTurn(aborted.project, aborted.loop, harness(completed), true)
   expect(aborted.rows).toEqual([['warning', expect.stringContaining('not made — the turn was aborted')]])
   expect(aborted.kept.state.pending).toBeNull()
   expect(frontmatter((await readSaved(aborted.project, aborted.dir)).about).get('result')).toBe('not shifted: the turn was aborted')
@@ -110,7 +110,7 @@ test('a failure whose about.md cannot be written is still told, and says so', as
   project.store.archive = async () => {
     throw new Error('disk full')
   }
-  await afterTurn(project, loop, harness(digest), true)
+  await afterTurn(project, loop, harness(completed), true)
   expect(rows).toEqual([
     ['warning', expect.stringMatching(/not made — the turn was aborted \(and about\.md was not written: Error: disk full\)$/)],
   ])
@@ -118,7 +118,7 @@ test('a failure whose about.md cannot be written is still told, and says so', as
 
 test('a failure after the let-go is told and written as let go but not settled', async () => {
   const broken = await setUp()
-  const throwing = { ...harness(digest), afterLetGo: async () => Promise.reject(new Error('disk')) }
+  const throwing = { ...harness(completed), afterLetGo: async () => Promise.reject(new Error('disk')) }
   await afterTurn(broken.project, broken.loop, throwing, false)
   expect(broken.rows).toEqual([['error', expect.stringContaining('the history was let go, but the message after it failed')]])
   // The agent lost its history and got nothing back: it is sent to its records.
@@ -129,12 +129,12 @@ test('a failure after the let-go is told and written as let go but not settled',
 test('continue starts the next turn; on wait the note waits for the owner', async () => {
   const prompts: string[] = []
   const going = await setUp()
-  await afterTurn(going.project, going.loop, harness(digest, prompts), false)
+  await afterTurn(going.project, going.loop, harness(completed, prompts), false)
   expect(prompts[0]).toContain('Shift done')
   expect(going.rows[0]?.[1]).toContain('continuing from the letter')
 
   const waiting = await setUp('wait')
-  await afterTurn(waiting.project, waiting.loop, harness(digest), false)
+  await afterTurn(waiting.project, waiting.loop, harness(completed), false)
   expect(waiting.kept.state.note?.context).toContain('HOLD-THIS')
   const note = await waitingNote(waiting.loop)
   expect(waiting.kept.state.note).not.toBeNull()
@@ -165,7 +165,7 @@ test('a turn that does not start after the shift is told, not recorded against t
   const { project, loop, rows, dir } = await setUp()
   const harness: LetGoHarness = {
     fill: async () => 300_000,
-    letGo: async () => ({ messages: [], after: 20_000 }),
+    letGo: async () => ({ after: 20_000 }),
     continueWith: async () => Promise.reject(new Error('busy')),
   }
   await afterTurn(project, loop, harness, false)
@@ -182,7 +182,7 @@ test('a harness that carries the message starts the turn with one line, never th
   const carries: (string | undefined)[] = []
   const carrying: LetGoHarness['letGo'] = async (_instructions, carry) => {
     carries.push(carry)
-    return { messages: [{ role: 'user', text: 'DIGEST' }], after: 20_000, carried: true }
+    return { after: 20_000, carried: true }
   }
   await afterTurn(project, loop, harness(carrying, prompts), false)
 
@@ -201,7 +201,7 @@ test('a wake line that does not start the turn waits as the note, never the whol
   const { project, loop } = await setUp()
   const stuck: LetGoHarness = {
     fill: async () => 300_000,
-    letGo: async () => ({ messages: [], after: 20_000, carried: true }),
+    letGo: async () => ({ after: 20_000, carried: true }),
     continueWith: async () => Promise.reject(new Error('busy')),
   }
   await afterTurn(project, loop, stuck, false)
@@ -218,7 +218,7 @@ test('durable wait delivery is acknowledged before the waiting outcome is publis
     project,
     loop,
     {
-      ...harness(digest),
+      ...harness(completed),
       parkWait: async note => {
         observed.push((await about()) ?? '')
         letters.push(note.context)
@@ -241,7 +241,7 @@ test('a wait shift carries nothing: a harness is never asked to put the letter i
     loop,
     harness(async (_instructions, carry) => {
       carries.push(carry)
-      return { messages: [], after: 20_000 }
+      return { after: 20_000 }
     }),
     false,
   )
@@ -255,7 +255,7 @@ test('two ends of one turn let go once; a fill that cannot be read does not stop
   const counting: LetGoHarness = {
     ...harness(async () => {
       letGoes++
-      return { messages: [], after: 20_000 }
+      return { after: 20_000 }
     }),
     fill: async () => Promise.reject(new Error('no reading')),
   }
@@ -270,7 +270,7 @@ test('the owner speaking while a wait shift lets go gets the letter right after 
   const during: LetGoHarness['letGo'] = async instructions => {
     // The owner's message comes in while the history is let go: no letter yet.
     expect(await waitingNote(loop)).toBeNull()
-    return digest(instructions)
+    return completed(instructions)
   }
   await afterTurn(project, loop, harness(during, prompts), false)
   expect(prompts).toHaveLength(1)
@@ -278,7 +278,7 @@ test('the owner speaking while a wait shift lets go gets the letter right after 
   expect(kept.state).toMatchObject({ note: null, letting: null })
 
   const quiet = await setUp('wait')
-  await afterTurn(quiet.project, quiet.loop, harness(digest, []), false)
+  await afterTurn(quiet.project, quiet.loop, harness(completed, []), false)
   expect(quiet.kept.state.note?.context).toContain('<letter shift=')
   expect(quiet.kept.state.letting).toBeNull()
 })
@@ -289,7 +289,7 @@ test('the owner speaking after the turn ends and before the let-go is heard too'
   expect(await waitingNote(loop)).toBeNull()
   expect(kept.state.letting).toEqual({ heard: true })
   const prompts: string[] = []
-  await afterTurn(project, loop, harness(digest, prompts), false)
+  await afterTurn(project, loop, harness(completed, prompts), false)
   expect(prompts[0]).toContain('<letter shift=')
   expect(kept.state).toMatchObject({ note: null, letting: null })
 })
@@ -308,7 +308,7 @@ test("the owner's message held during a shift goes after the letter in one promp
     expect(await holdOwner(loop, { text: 'FIRST' })).toBe(true)
     const during: LetGoHarness['letGo'] = async instructions => {
       expect(await holdOwner(loop, { text: 'SECOND', attachments: ['IMAGE'] })).toBe(true)
-      return digest(instructions)
+      return completed(instructions)
     }
     await afterTurn(
       project,
@@ -340,7 +340,7 @@ test("the owner's held message is never lost: a turn that does not start keeps i
     failing.project,
     failing.loop,
     {
-      ...harness(digest),
+      ...harness(completed),
       continueWith: async () => Promise.reject(new Error('dropped')),
     },
     false,
@@ -354,7 +354,7 @@ test("the owner's held message is never lost: a turn that does not start keeps i
   const aborted = await setUp()
   await holdOwner(aborted.loop, { text: 'WHY' })
   const prompts: string[] = []
-  await afterTurn(aborted.project, aborted.loop, harness(digest, prompts), true)
+  await afterTurn(aborted.project, aborted.loop, harness(completed, prompts), true)
   expect(prompts).toEqual([expect.stringContaining('was not made — the turn was aborted')])
   expect(prompts[0]).toEndWith('WHY')
   expect(aborted.kept.state).toMatchObject({ note: null, letting: null })
@@ -368,7 +368,7 @@ test("the owner's message kept in a harness's hook until the shift is over takes
     let waiting: Promise<boolean> | undefined
     const during: LetGoHarness['letGo'] = async instructions => {
       waiting = awaitShift(loop, () => new Promise(done => setTimeout(done, 1)), 60_000)
-      return digest(instructions)
+      return completed(instructions)
     }
     await afterTurn(project, loop, harness(during, prompts), false)
     expect(await waiting).toBe(true)
@@ -386,13 +386,13 @@ test("the owner's message kept in a harness's hook until the shift is over takes
   const tired = await setUp()
   expect(await awaitShift(tired.loop, async () => {}, 500)).toBe(false)
   const prompts: string[] = []
-  await afterTurn(tired.project, tired.loop, harness(digest, prompts), false)
+  await afterTurn(tired.project, tired.loop, harness(completed, prompts), false)
   expect(prompts).toEqual([expect.stringContaining('Shift done')])
 })
 
 test('a delivered letter clears only itself; a newer shift or /unshift drops an older one', async () => {
   const waiting = await setUp('wait')
-  await afterTurn(waiting.project, waiting.loop, harness(digest), false)
+  await afterTurn(waiting.project, waiting.loop, harness(completed), false)
   const offered = await waitingNote(waiting.loop)
   // A newer note parked before the older offer is told as delivered stays.
   const newer = { context: 'NEWER', dir: 'x', files: [] }
@@ -405,7 +405,7 @@ test('a delivered letter clears only itself; a newer shift or /unshift drops an 
   // A letter left waiting is older than the next shift's, which continues.
   const going = await setUp()
   going.kept.state = { ...going.kept.state, note: { context: 'OLD', dir: 'y', files: [] } }
-  await afterTurn(going.project, going.loop, harness(digest, []), false)
+  await afterTurn(going.project, going.loop, harness(completed, []), false)
   expect(going.kept.state.note).toBeNull()
 })
 
@@ -418,7 +418,7 @@ test("a harness's reason reaches the agent in the mod's words, a path as it is",
 
 test("the owner's /shift takes a letter still waiting; an older letter does not hide the owner from a newer shift", async () => {
   const waiting = await setUp('wait')
-  await afterTurn(waiting.project, waiting.loop, harness(digest), false)
+  await afterTurn(waiting.project, waiting.loop, harness(completed), false)
   const now = await shiftNow(waiting.loop, 'please')
   expect(now.text).toMatch(/<letter shift=[\s\S]*The owner asks you to shift now/)
   await now.delivered()
@@ -431,7 +431,7 @@ test("the owner's /shift takes a letter still waiting; an older letter does not 
   const prompts: string[] = []
   const during: LetGoHarness['letGo'] = async instructions => {
     expect((await waitingNote(newer.loop))?.context).toBe('LETTER A')
-    return digest(instructions)
+    return completed(instructions)
   }
   await afterTurn(newer.project, newer.loop, harness(during, prompts), false)
   expect(prompts[0]).toContain('<letter shift=')
@@ -440,7 +440,7 @@ test("the owner's /shift takes a letter still waiting; an older letter does not 
 test('a stale host receipt preserves only held owner input alongside the current archive letter', async () => {
   const waiting = await setUp('wait')
   const project = { ...waiting.project, actor: 's' }
-  await afterTurn(project, waiting.loop, harness(digest), false)
+  await afterTurn(project, waiting.loop, harness(completed), false)
   const stale = {
     dir: '.shift/shifts/old',
     files: [],
@@ -487,7 +487,7 @@ test('an invalid pending receipt admits the owner to the current wait without st
   const pending = kept.state.pending
   if (!pending) throw Error('Expected an accepted shift')
   project.actor = pending.sessionId
-  await afterTurn(project, loop, harness(digest), false)
+  await afterTurn(project, loop, harness(completed), false)
   kept.state = {
     ...kept.state,
     pending: { ...pending, dir: '.shift/shifts/old' },

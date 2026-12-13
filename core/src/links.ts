@@ -35,11 +35,13 @@ export function linkSource(a: string, b: string) {
   const group = (path: string) => (path.startsWith(`${KNOWLEDGE}/`) ? knowledgeGroup(path.slice(KNOWLEDGE.length + 1)) : 'document')
   const left = group(a)
   const right = group(b)
-  if (left === right) return null
+  if (left === 'mechanism' || right === 'mechanism' || left === right) return null
   return left === 'experience' || right === 'document' ? a : b
 }
 
 export function linkProblem(row: Omit<KnowledgeLink, 'id'>, targets: LinkTarget[]) {
+  if ([row.file, row.document].some(path => path.startsWith(`${KNOWLEDGE}/`) && knowledgeGroup(basename(path)) === 'mechanism'))
+    return 'Mechanisms are standalone and cannot be linked'
   const knowledge = targets.find(item => item.path === row.file && item.path.startsWith(`${KNOWLEDGE}/`))
   const doc = targets.find(item => item.path === row.document)
   if (!knowledge) return 'Missing knowledge file'

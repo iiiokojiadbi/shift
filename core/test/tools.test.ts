@@ -54,6 +54,43 @@ test('every row has its texts; the docs tools only where the mod keeps docs, non
   expect(TOOLS.some(tool => tool.name.startsWith('task_'))).toBe(false)
 })
 
+test('docs_mentioning scans once per batch and lists matching documents only once', async () => {
+  const project = await memoryProject(
+    started({
+      [`${R}/settings.toml`]: '[docs]\ndirs = ["docs", "README.md", "missing.md"]\nexclude = ["docs/old.md"]',
+      [`${ROOT}/README.md`]: 'fetch.js, fetch.js and docs/a.md',
+      [`${ROOT}/docs/a.md`]: 'a.md, fetch.js, fetchXjs, prefetch.js, old-file.ts',
+      [`${ROOT}/docs/b.md`]: 'docs/a.md and prefetch.js',
+      [`${ROOT}/docs/old.md`]: 'fetch.js',
+    }),
+  )
+  const read = project.store.read
+  const reads: string[] = []
+  project.store.read = async path => {
+    reads.push(path)
+    return read(path)
+  }
+  const mentions = tool('docs_mentioning')
+  const call = callOn(project)
+  const files = [' src/fetch.js ', 'lib/fetch.js', 'src/fetch.js', `${ROOT}/docs/a.md`, 'file.ts', 'absent.ts']
+  expect(await mentions.run({ files }, call)).toEqual({
+    result: 'docs/a.md\ndocs/b.md\nREADME.md',
+  })
+  expect(reads).toHaveLength(new Set(reads).size)
+  expect(reads).not.toContain(`${ROOT}/docs/old.md`)
+  expect(await mentions.run({ files: ['file.ts', 'fetchxjs'] }, call)).toEqual({ result: 'No matches.' })
+  expect(await mentions.run({ file: './docs/a.md' }, call)).toEqual({ result: '`a.md` is mentioned in:\n- docs/b.md\n- README.md' })
+  expect(await mentions.run({ files: ['docs/a.md', 'docs/./a.md', 'docs//a.md', `${ROOT}/docs/sub/../a.md`] }, call)).toEqual({
+    result: 'docs/b.md\nREADME.md',
+  })
+  expect(await mentions.run({ files: ['docs/a.md', 'other/a.md'] }, call)).toEqual({
+    result: 'docs/a.md\ndocs/b.md\nREADME.md',
+  })
+  for (const raw of [{}, { files: [] }, { files: 'a' }, { files: ['a', ' '] }, { files: [42] }, { file: 'b', files: ['a'] }]) {
+    expect(await mentions.run(raw, call)).toHaveProperty('deny')
+  }
+})
+
 test('only the main role can use privileged tools and native children cannot elevate', async () => {
   const reads = ['shift_read', 'doc_outline', 'docs_mentioning']
   const project = await memoryProject(started())
@@ -103,6 +140,22 @@ test('a run parses its arguments and refuses; only the main agent shifts, once a
   expect(await tool('shift_history').run({ count: 0 }, callOn(project))).toEqual({ deny: expect.stringContaining('count') })
   expect(await tool('doc_outline').run({}, callOn(project))).toEqual({ deny: expect.stringContaining('path') })
   expect(await tool('shift_status').run({}, callOn(project))).toEqual({ result: 'STATUS' })
+})
+
+test('the shift schema, refusal and letter guide share the same scope for review', async () => {
+  const call = callOn(await memoryProject(started()))
+  const shift = tool('shift')
+  const schema = shift.schema as { properties: { review: { description: string; enum: string[] } } }
+  const review = schema.properties.review
+  expect(review.enum).toEqual(['updated', 'no_changes_needed'])
+  expect(review.description).toContain('owner decisions and knowledge')
+  expect(review.description).toContain('procedures and pitfalls')
+  expect(review.description).toContain('this stretch')
+  expect(await shift.run({ letter: '.shift/letter.md', after: 'wait' }, call)).toEqual({
+    deny: expect.stringContaining(review.description),
+  })
+  const guide = await tool('shift_guide').run({ section: 'letter' }, call)
+  expect(guide).toEqual({ result: expect.stringContaining(review.description) })
 })
 
 test('a shift review is required before writing and leaves the usual record checks in force', async () => {
@@ -233,6 +286,27 @@ test('a doctrine built without a session start names the files where the setting
   expect(doctrineBody).not.toContain('doc_outline')
 })
 
+test('the main session and guides name the effective knowledge placement before the first shift', async () => {
+  for (const mode of [undefined, 'local', 'project', 'split']) {
+    const settings = mode ? `knowledge = "${mode}"\n` : ''
+    const p = await memoryProject({ ...started(), [`${R}/settings.toml`]: `${settings}[files]\nowner = "rules.md"` })
+    const expected = `Knowledge placement: ${mode ?? 'local'}.`
+    const start = await startSession(p)
+    const call = callOn(p)
+    const immediate = await tool('shift_start').run({}, call)
+    if ('deny' in immediate) throw Error(immediate.deny)
+    expect(countTokens(start.doctrine)).toBeLessThanOrEqual(500)
+    for (const text of [start.doctrine, start.doctrineBody, immediate.result]) expect(text).toContain(expected)
+    for (const section of ['knowledge', 'records', undefined]) {
+      const guide = await tool('shift_guide').run({ section }, call)
+      if ('deny' in guide) throw Error(guide.deny)
+      expect(guide.result).toContain(expected)
+      if (mode === 'split') expect(guide.result).toContain('rules.md')
+      if (section === 'knowledge') expect(countTokens(guide.result)).toBeLessThanOrEqual(300)
+    }
+  }
+})
+
 test('size table shows only sizes and the three newest available letters', async () => {
   const project = await memoryProject(started())
   for (const key of ['one', 'two', 'three', 'four']) {
@@ -264,6 +338,8 @@ test('the standing instructions route to small topics without repeating the cata
   const { doctrine } = sessionDoctrine(project.settings)
   expect(countTokens(doctrine)).toBeLessThanOrEqual(500)
   expect(doctrine).toContain('project memory')
+  expect(doctrine).toContain('Record verified reusable procedures and non-obvious pitfalls as you discover them')
+  expect(doctrine).toContain('owner decisions and knowledge')
   expect(doctrine).not.toMatch(/\bworkers?\b/i)
   expect(doctrine).not.toContain('## Tools')
   expect(doctrine).toContain('docs_mentioning')
@@ -291,6 +367,19 @@ test('the standing instructions route to small topics without repeating the cata
     if (!('result' in result)) throw Error(result.deny)
     expect(result.result).toContain(detail)
     expect(countTokens(result.result)).toBeLessThanOrEqual(300)
+    if (section === 'knowledge') {
+      for (const cue of [
+        'first verification',
+        'existing topic',
+        'Unverified',
+        'Knowledge placement: local.',
+        'private',
+        '**Shows.**',
+        '**Why.**',
+        '**Do.**',
+      ])
+        expect(result.result).toContain(cue)
+    }
     if (section === 'letter') {
       for (const heading of LETTER_SECTIONS) expect(result.result).toContain(heading)
       expect(result.result).toContain(`${ABOUT_MAX} characters`)
@@ -360,7 +449,8 @@ test('workers receive shared records without extra files, board, letter or direc
   const read = (path: string, section?: string) => tool('shift_read').run({ path, section }, callOn(project, { role: 'worker' }))
   const block = await readWorkerContext(project)
   expect(block?.observation.role).toBe('worker')
-  for (const part of [map.trim(), 'Owner rule', 'Project term', 'worker instructions']) expect(block?.text).toContain(part)
+  for (const part of [map.trim(), 'Owner rule', 'Project term', 'worker instructions', 'verified procedures and pitfalls'])
+    expect(block?.text).toContain(part)
   for (const part of ['Loose', 'Private', 'When to shift']) expect(block?.text).not.toContain(part)
   expect((await sessionFiles(project, { refresh: false })).map(file => file.path)).toContain('extra.md')
   expect(await read('.shift/SHIFT.md')).toEqual({ result: map })
@@ -458,10 +548,64 @@ test('mapping private files cannot expose them in a worker map, outline, read, r
     expect(JSON.stringify(await tool('docs_mentioning').run({ file: 'needle.ts' }, args))).not.toMatch(
       /OWNER|(?:board|BOARD)\.md|letter\.md|private\.md|tmp\.md/,
     )
+    expect(await tool('docs_mentioning').run({ files: ['needle.ts', 'Visible'] }, args)).toEqual({
+      result: 'docs/manual.md',
+    })
   }
   await project.store.write(`${ROOT}/docs/private.md`, `${secret} changed`)
   await project.store.write(`${R}/BOARD.md`, `${secret} changed`)
   const next = await readWorkerContext(project, prior?.watch)
   expect(next?.notice).toBe('')
   expect(JSON.stringify(next?.watch)).not.toMatch(/Hidden|(?:board|BOARD)\.md|letter\.md|private\.md/)
+})
+
+test('Native hands off project docs even with a stale managed map, retaining standalone mechanisms for both roles', async () => {
+  const path = `${R}/knowledge/mechanism-resume.md`
+  const text =
+    '---\nkind: mechanism\nabout: Retry safety\n---\n# Letter delivery\n## Entry points\n- `secret-path.ts` — run\n## Verification\nRetry once.'
+  const store = memoryStore(
+    started({
+      [path]: text,
+      [`${ROOT}/docs/old.md`]: '# Team notes\n## Obsolete\n',
+      [`${R}/settings.toml`]: 'commit = true\n[docs]\ndirs = ["docs", ".shift/knowledge"]\ntoc = true',
+    }),
+  )
+  const managed = await loadProject(store, ROOT)
+  const map = (await sessionFiles(managed))[0]?.text ?? ''
+  expect(map).toContain('docs/old.md')
+  expect(map.match(/mechanism-resume/g)).toHaveLength(1)
+  expect(store.files.get(path)).toBe(text)
+  const teamDoc = store.files.get(`${ROOT}/docs/old.md`)
+  expect(sessionDoctrine(managed.settings).doctrine).toContain('Managed docs')
+  store.files.set(`${R}/settings.toml`, '[docs]\ndirs = []\ntoc = true')
+  const p = await loadProject(store, ROOT)
+  const worker = await readWorkerContext(p)
+  const native = await tool('shift_read').run({ path: `${R.slice(ROOT.length + 1)}/SHIFT.md` }, callOn(p))
+  if ('deny' in native) throw Error(native.deny)
+  for (const block of [worker?.text, native.result, (await sessionFiles(p))[0]?.text]) {
+    expect(block).toContain('### Mechanisms')
+    expect(block).toContain('Letter delivery — Retry safety')
+    expect(block).not.toMatch(/secret-path|Entry points|Verification|old.md|Obsolete/)
+  }
+  expect(store.files.get(`${ROOT}/docs/old.md`)).toBe(teamDoc)
+  const doctrine = sessionDoctrine(p.settings).doctrine
+  expect(doctrine).toContain('Native documentation')
+  expect(doctrine).not.toContain('docs_mentioning')
+  expect(doctrine).toContain('skip retracing')
+  expect(countTokens(doctrine)).toBeLessThanOrEqual(500)
+  for (const section of ['docs', 'records', undefined]) {
+    const reply = await tool('shift_guide').run({ section }, callOn(p))
+    if ('deny' in reply) throw Error(reply.deny)
+    expect(reply.result).toContain('Native documentation')
+    expect(reply.result).not.toContain('Give each mapped document')
+  }
+  const guide = await tool('shift_guide').run({ section: 'mechanism' }, callOn(p))
+  if ('deny' in guide) throw Error(guide.deny)
+  expect(guide.result).toContain('Save yourself a second investigation')
+  expect(countTokens(guide.result)).toBeLessThanOrEqual(300)
+  const setup = await tool('shift_setup').run({}, callOn(p))
+  if ('deny' in setup) throw Error(setup.deny)
+  expect(setup.result).not.toContain('Sections missing a map summary')
+  for (const action of ['inspect', 'confirm'])
+    expect(await tool('shift_record').run({ action }, callOn(p, { subagent: true }))).toHaveProperty('deny')
 })

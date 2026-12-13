@@ -6,8 +6,8 @@ import { isInside, normalize } from './paths'
 export type Settings = {
   // false turns the mod off in this project: no tools, no doctrine, no hints, no shifts.
   enabled: boolean
-  // Where knowledge goes; null until the owner said, and then it stays in the records' knowledge folder.
-  knowledge: Placement | null
+  // Optional in the file. The set of explicit keys distinguishes an owner choice from the safe default.
+  knowledge: Placement
   history: { full: number; brief: number }
   hints: { soft: boolean }
   // true lets the project's git take the records in; false keeps them out, the mod excludes them itself.
@@ -40,7 +40,7 @@ export function historyWindow(settings: Settings): number {
 
 export const DEFAULT_SETTINGS: Settings = {
   enabled: true,
-  knowledge: null,
+  knowledge: 'local',
   history: { full: 1, brief: 9 },
   hints: { soft: true },
   commit: false,
@@ -165,7 +165,8 @@ export const SETTING_KEYS: readonly Key[] = [
     since: '0.3.0',
     kind: 'docs',
     at: ['docs', 'dirs'],
-    about: 'List of project-relative directories or individual Markdown files to map and maintain. [] disables project documentation.',
+    about:
+      'List of project-relative directories or individual Markdown files to map and maintain. [] selects Native (use existing docs as written). A nonempty list selects Managed.',
   },
   {
     key: 'docs.max_pinned',

@@ -2,6 +2,27 @@
 
 The adapters share the project's version number. Newest first.
 
+## 0.55.0
+
+**Upgrade note** — [Update Shift in every client](docs/install.md#upgrade-an-existing-project) before creating your first mechanism. Older clients can refuse a shift when they encounter this new record format.
+
+### Added
+
+- [Mechanisms](docs/records.md#knowledge-and-where-it-goes) preserve an agent’s explanation of hard-to-trace code. Check selected files against the last explicit confirmation when opening the explanation.
+- [Native and Managed guidance](docs/records.md#settings) follows the existing documentation settings. Use `[docs] dirs = []` to keep project documentation outside the map while retaining local knowledge.
+
+### Changed
+
+- Agents can pass all changed paths to `docs_mentioning` in one `files` array. Each matching document appears once, without repeating the input filenames. The single `file` form still works.
+- The main session sees where to keep knowledge from the first prompt. Projects without a placement setting use `local` automatically.
+- Agents record [reusable procedures and pitfalls](docs/records.md#knowledge-and-where-it-goes) when verified. The existing `review` also covers affected knowledge and discoveries from the whole stretch.
+- [Saved shifts](docs/records.md#saved-shifts) keep the letter, project records and available token counts without copying the host’s digest into `summary.md` or recording `summary_chars` in `about.md`.
+
+### Fixed
+
+- Resuming a session retries a missing instruction update, including changes to knowledge placement, without repeating the saved project files.
+- Moving a heading in [Decisions](docs/workspace.md#edit-documentation-and-owner-decisions) moves its group with all rules and their recipient or conditions. Editors show the insertion point during a drag, and the board highlights the destination column.
+
 ## 0.54.0
 
 **Upgrade note** — [Update all clients](docs/install.md#upgrade-an-existing-project) that share a project before creating `experience` records or writing manual runbook steps. Older clients can reject those records during a shift. Existing files need no migration.

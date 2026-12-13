@@ -49,7 +49,6 @@ export type AboutMeta = {
   review?: ShiftReview
   tokensBefore?: number | undefined
   tokensAfter?: number | undefined
-  summaryChars?: number | undefined
   result: string
 }
 

@@ -81,6 +81,51 @@ test('working batches and snapshot acceptance use the same revision rules', asyn
   assert.equal((await call({ action: 'working-list' }))['board.md'].text, 'edited')
 })
 
+test('a pending shift from before the archive format change still matches a retry', async t => {
+  const path = temporary(t)
+  const pending = { ...begin('original'), about: '---\ntokens: unknown\nsession: writer\n---' }
+  const old = pending.about.replace('session:', 'summary_chars: unknown\nsession:')
+  const id = await archiveCall(path, { ...pending, about: old })
+  assert.equal((await archiveCall(path, { action: 'read', id })).about, pending.about)
+  assert.equal(await archiveCall(path, pending), id)
+  assert.equal(await archiveCall(path, { ...pending, key: 'retry' }), id)
+  await assert.rejects(archiveCall(path, { ...pending, about: pending.about.replace('writer', 'other') }), /already used/)
+  await archiveCall(path, outcome(id))
+  const saved = await archiveCall(path, { action: 'read', id })
+  assert.deepEqual(saved.files, pending.files)
+  assert.equal(saved.about, 'complete')
+})
+
+test('an older live client can finish without adding a digest or losing a waiting letter', async t => {
+  const path = temporary(t)
+  const call = request => archiveCall(path, request)
+  const about = '---\ntokens: 13K → 3K\nsession: writer\n---\n'
+  const files = { 'summary.md': 'host text\n' }
+  for (const state of ['failed', 'unsettled', 'complete']) {
+    const request = { ...begin(state), about: '---\ntokens: unknown\nsession: writer\n---' }
+    const id = await call(request)
+    const retry = request.about.replace('session:', 'summary_chars: unknown\nsession:')
+    assert.equal(await call({ ...request, about: retry, key: 'retry' }), id)
+    const complete = state === 'complete'
+    const count = complete ? files['summary.md'].length : 'unknown'
+    const old = outcome(id, {
+      state,
+      session: 'writer',
+      wait: complete,
+      about: about.replace('session:', `summary_chars: ${count}\nsession:`),
+      files: complete ? files : {},
+    })
+    await assert.rejects(call({ ...old, files: { ...files, 'letter.md': 'rewrite' } }), /fixed at acceptance/)
+    assert.equal(await call(old), id)
+    assert.equal(await call(old), id)
+    const saved = await call({ action: 'read', id })
+    assert.equal(saved.about, about)
+    assert.equal(saved.state, state)
+    assert.deepEqual(saved.files, request.files)
+    assert.equal(await call({ action: 'waiting', session: 'writer' }), complete ? id : '')
+  }
+})
+
 test('completion order, retention preview, history search and receipt protection survive reopening', async t => {
   const path = temporary(t)
   const call = r => archiveCall(path, r)
@@ -101,7 +146,9 @@ test('completion order, retention preview, history search and receipt protection
 
   await assert.rejects(call({ action: 'delete', id: pending }), /pending letter/)
   await assert.rejects(call({ action: 'delete', id: held }), /waiting letter/)
-  await assert.rejects(call(outcome(pending, { files: { 'board.md': 'bad rewrite' } })), /digest/)
+  for (const name of ['board.md', 'summary.md']) {
+    await assert.rejects(call(outcome(pending, { files: { [name]: 'bad rewrite' } })), /fixed at acceptance/)
+  }
   assert.equal((await call({ action: 'read', id: pending, file: 'letter.md' })).state, 'pending')
   await call(outcome(pending, { state: 'unsettled' }))
   await assert.rejects(call(outcome(pending, { state: 'failed' })), /unsettled letter/)

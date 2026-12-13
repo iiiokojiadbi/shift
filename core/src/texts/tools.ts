@@ -17,8 +17,8 @@ import {
   TOOL,
 } from '../layout'
 
-export const REVIEW_DESCRIPTION =
-  'Confirm you reviewed the documentation, section summaries and owner decisions affected by this work. Use updated if you brought them up to date, or no_changes_needed if they were already current.'
+export const REVIEW_SCOPE = 'affected documentation, section summaries, owner decisions and knowledge'
+export const REVIEW_DESCRIPTION = `Review ${REVIEW_SCOPE}. Check for missed procedures and pitfalls or hard-won explanations of mechanisms verified this stretch. Use updated if you added or revised any of these during the stretch, otherwise no_changes_needed. The letter alone does not count.`
 
 export const TOOL_DESCRIPTION = `Shift the main session after reviewing records and writing the letter. For the format use ${GUIDE_TOOL}(section="letter"). After acceptance end the turn with one line for continue or your full answer for wait.`
 
@@ -27,6 +27,7 @@ export const GUIDE_SECTIONS = [
   'owner',
   'glossary',
   'knowledge',
+  'mechanism',
   'docs',
   'editing',
   'letter',
@@ -35,7 +36,7 @@ export const GUIDE_SECTIONS = [
   'migration',
 ] as const
 export const GUIDE_DESCRIPTION =
-  'Request one topic before writing. Use editing for edits by revision, letter for a shift, flow for refusals and history, records for the detailed reference or migration for upgrades.'
+  'Request one topic before writing. Use mechanism to save and verify how code works for your next stretch, editing for edits by revision, letter for a shift, flow for refusals and history, records for the detailed reference or migration for upgrades.'
 
 export const SETUP_DESCRIPTION =
   "Show the project's effective settings, defaults and the version that introduced each key, the record checks a shift makes, the files loaded into the session and any changes since they were loaded, document remarks and the layout of .shift/. Call without a section to list every missing map summary in active mapped documents and local knowledge."
@@ -65,12 +66,14 @@ export const OUTLINE_SCHEMA = {
 }
 
 export const MENTIONS_DESCRIPTION =
-  'Which documents of the project mention a file: its name without the folder, as a whole word. Call it after changing code, before calling the work done, to check those documents against the change.'
+  'Pass changed paths together in files. Returns only documents that mention a filename as a whole word, ignoring folders. Use files or file, never both.'
 
 export const MENTIONS_SCHEMA = {
   type: 'object',
-  properties: { file: { type: 'string', description: 'The file whose name to look for; a path or just the name.' } },
-  required: ['file'],
+  properties: {
+    files: { type: 'array', items: { type: 'string' }, minItems: 1, description: 'Changed paths or filenames.' },
+    file: { type: 'string', description: 'Single path or filename.' },
+  },
 }
 
 export const GUIDE_SCHEMA = {
@@ -153,14 +156,21 @@ export const TOOL_TEXTS: Record<string, ToolText> = {
   [RECORD_TOOL]: {
     label: 'Working records',
     description:
-      'For mapped project documents use replace with path, revision from shift_read(numbered=true), lines and replacement. After conflicts reread the whole document and reconsider the edit. Read internal Markdown by logical name. Replace at the current revision with replacement and either lines or a unique literal find. For a full letter use list to get its revision, then replace with lines="all". For record formats, drafts, import or delete use shift_guide with the record topic or section="editing".',
+      'For mapped project documents use replace with path, revision from shift_read(numbered=true), lines and replacement. After conflicts reread the whole document and reconsider the edit. Read internal Markdown by logical name. Replace at the current revision with replacement and either lines or a unique literal find. For a full letter use list to get its revision, then replace with lines="all". For mechanism inspect and confirm see shift_guide(section="mechanism"). For record formats, drafts, import or delete use shift_guide with the record topic or section="editing".',
     schema: {
       type: 'object',
       properties: {
-        action: { type: 'string', enum: ['list', 'read', 'replace', 'checkout', 'apply', 'drafts', 'discard', 'delete', 'import'] },
+        action: {
+          type: 'string',
+          enum: ['list', 'read', 'replace', 'checkout', 'apply', 'drafts', 'discard', 'delete', 'import', 'inspect', 'confirm'],
+        },
         path: { type: 'string', description: 'Editable mapped document, instead of name. Only for replace with lines.' },
         name: { type: 'string', description: 'BOARD.md, letter.md, OWNER.md, GLOSSARY.md, SHIFT.md or knowledge/<name>.md' },
-        revision: { type: 'string', description: 'Current revision from list or read. Use "new" only for a missing record.' },
+        revision: {
+          type: 'string',
+          description:
+            'Current revision from list or read. Use "new" only for a missing record. For confirm use the m- revision from inspect.',
+        },
         numbered: { type: 'boolean', description: 'Read with 1-based line numbers, excluding the revision header.' },
         lines: { type: 'string', description: 'Replace whole lines "7", "7-12" inclusive, or "all". Omit find and section.' },
         find: { type: 'string' },
@@ -203,7 +213,7 @@ export const TOOL_TEXTS: Record<string, ToolText> = {
     schema: OUTLINE_SCHEMA,
   },
   [MENTIONS_TOOL]: {
-    label: 'Documents mentioning a file',
+    label: 'Documents mentioning files',
     description: MENTIONS_DESCRIPTION,
     schema: MENTIONS_SCHEMA,
   },

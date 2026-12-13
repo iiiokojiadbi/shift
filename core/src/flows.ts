@@ -1,7 +1,7 @@
 import { OUTCOME, readAbout, renderAbout, shiftFill } from './about'
 import { contentCheck, describeChange, type OutlinePrint, outlinePrint, type WorkerWatch, workerChanges } from './changes'
 import { docsReport, isDoc, presentedMap, refreshDocs, withMap, withToc, workerAccess } from './docs'
-import { renderHistory, renderSummary } from './history'
+import { renderHistory } from './history'
 import { ABOUT_MAX, BOARD, BOARD_KEY, DIR, GUIDE_TOOL, HOLD, KNOWLEDGE, LETTER, LETTER_SECTIONS, NAMES, SETTINGS } from './layout'
 import { formatK, frontmatter, openingParagraph, sections, textFingerprint } from './markdown'
 import { basename, dirname, join, resolvePath } from './paths'
@@ -303,20 +303,17 @@ export type LetGo = {
   shift: PendingShift
   carried?: boolean | undefined
   parkWait?(note: WaitNote): Promise<void>
-  // What the history was let go into, as the harness gives it back.
-  messages: readonly { role: string; text: string }[]
   before: number | undefined
   after: number | undefined
 }
 
-// After the let-go: the summary and the outcome on disk, then continue or wait, as the agent asked. `back` is what
+// After the let-go: save the outcome, then continue or wait, as the agent asked. `back` is what
 // the message hands back, read before the let-go when the harness carries it into the replacement history.
 export async function settleShift(project: Project, letGo: LetGo, back?: HandedBack): Promise<Settled> {
   const { shift, before, after } = letGo
-  const summary = renderSummary(letGo.messages)
   const shrank = `${before === undefined ? '?' : formatK(before)} → ${after === undefined ? '?' : formatK(after)}`
   const outcome = (result: string) => {
-    const about = renderAbout({ ...shift, tokensBefore: before, tokensAfter: after, summaryChars: summary.length, result })
+    const about = renderAbout({ ...shift, tokensBefore: before, tokensAfter: after, result })
     return archiveCall(project, {
       action: 'finish',
       id: shift.dir,
@@ -324,7 +321,6 @@ export async function settleShift(project: Project, letGo: LetGo, back?: HandedB
       session: project.deliveryKey ?? shift.sessionId,
       wait: !letGo.carried,
       about,
-      files: { [NAMES.summary]: summary },
       ...retention(project),
     })
   }
@@ -356,7 +352,7 @@ export async function shiftBase(project: Project, sessionId: string): Promise<nu
 }
 
 // Rebuild older cached blocks that could contain an unpublished documentation map.
-export const SESSION_FILES_VERSION = 7
+export const SESSION_FILES_VERSION = 8
 
 // What comes into every session: SHIFT.md with a fresh map of the docs, OWNER.md, GLOSSARY.md, with
 // paths from the project's root; none when the mod is off here. `refresh: false` reads them as they are, writing nothing.
@@ -371,7 +367,7 @@ export async function readWorkerContext(project: Project, previous?: WorkerWatch
   if (!project.started || !project.settings.enabled || (await staleLayout(project)) !== null) return null
   const allowed = workerAccess(project)
   const shared = await sharedRecords(project, 'worker', allowed)
-  const block = renderWorkerContext(shared)
+  const block = renderWorkerContext(shared, project.settings.docs.dirs.length > 0)
   const changes = await workerChanges(project, shared, previous, allowed).catch(() => ({
     watch: previous,
     notice: '',

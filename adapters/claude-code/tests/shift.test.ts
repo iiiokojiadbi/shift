@@ -258,7 +258,8 @@ test('continue: after the turn the history is let go with the hold, and the lett
   expect(submitted[0]).not.toContain('knowledge/traps.md')
   expect(archive.entries[0]?.files['SHIFT.md']).toContain('  - Edits')
   expect(submitted[0]).not.toContain('third replacement')
-  expect(archive.entries[0]?.files['summary.md']).toContain('SUMMARY')
+  expect(archive.entries[0]?.files['summary.md']).toBeUndefined()
+  expect(archive.entries[0]?.about).not.toContain('summary_chars:')
   expect(archive.entries[0]?.about).toContain('continuing')
   expect(archive.entries[0]?.about).toContain('tokens: 120K → 50K')
 })
@@ -316,9 +317,8 @@ test('continue: the message rides in the compaction history, and one line starts
   expect(submitted).toHaveLength(1)
   expect(submitted[0]).not.toContain('<letter shift=')
   expect(submitted[0]).toContain('Continue from "Next"')
-  // What settled the shift is the engine's own compaction, not the message appended to it.
-  expect(archive.entries[0]?.files['summary.md']).toContain('SUMMARY')
-  expect(archive.entries[0]?.files['summary.md']).not.toContain('<letter shift=')
+  expect(replaced.messages?.[0]).toMatchObject({ text: 'SUMMARY' })
+  expect(archive.entries[0]?.files['summary.md']).toBeUndefined()
   expect(archive.entries[0]?.about).toContain('continuing')
   expect(archive.entries[0]?.about).toContain('tokens: 120K → 50K')
 })
@@ -336,9 +336,11 @@ test('continue: an unrelated compaction neither takes the message nor settles th
         release = () => resolve({ text: undefined })
       }),
   )
-  on('session.compact', (_$: unknown, e: { trigger: string }) => ({
-    messages: [{ role: 'user', text: `T-${e.trigger}`, toolUses: [], toolResults: [] }],
-  }))
+  const triggers: (string | undefined)[] = []
+  on('session.compact', (_$: unknown, e: { trigger?: string }) => {
+    triggers.push(e.trigger)
+    return { messages: [{ role: 'user', text: `T-${e.trigger}`, toolUses: [], toolResults: [] }] }
+  })
   on('prompt.submit', (_$: unknown, e: { text: string }) => {
     submitted.push(e.text)
     return { text: e.text }
@@ -365,8 +367,8 @@ test('continue: an unrelated compaction neither takes the message nor settles th
   // Nothing stood for the shift's own compaction: the history is let go the plain way and the letter goes as the prompt.
   expect(submitted).toHaveLength(1)
   expect(submitted[0]).toContain('<letter shift=')
-  expect(archive.entries[0]?.files['summary.md']).toContain('T-undefined')
-  expect(archive.entries[0]?.files['summary.md']).not.toContain('T-auto')
+  expect(triggers).toEqual(['auto', undefined])
+  expect(archive.entries[0]?.about).toContain('continuing')
 })
 
 test('continue: a /compact that does not compact lets the history go the plain way, the letter as the prompt', async ($, on) => {
@@ -656,6 +658,8 @@ test('after Edit and Write the map follows, the toc and remarks come with the ne
   expect(String(head.result)).toMatch(/\d+ {2}One/)
   const mentions = await $.tool.call({ tool: 'mcp__shift__docs_mentioning', file: 'src/a.md' })
   expect(String(mentions.result)).toContain('No document in `docs/` mentions `a.md`.')
+  const batch = await $.tool.call({ tool: 'mcp__shift__docs_mentioning', files: ['src/a.md', 'src/b.md'] })
+  expect(String(batch.result)).toContain('No matches.')
 })
 
 test('a Write the engine held for review wrote nothing, so no document follows it', async ($, on) => {

@@ -10,6 +10,7 @@
   --pale: var(--ui-muted);
   --active: var(--ui-muted);
   --accent: var(--ui-primary);
+  --drop-indicator: #2563eb;
   --rail: 272px;
   color: var(--ink);
   background: var(--bg);

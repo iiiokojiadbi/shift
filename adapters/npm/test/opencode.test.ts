@@ -34,6 +34,7 @@ async function setup(
   storage: Map<string, unknown>,
   failCommandReloads = 0,
   control: {
+    onCompact?: () => void
     serverArgv?: string[]
     gate?: () => Promise<void>
     history?: Map<string, OwnerMessage[]>
@@ -97,8 +98,11 @@ async function setup(
       context: async ({ sessionID }: { sessionID: string }) => control.history?.get(sessionID) ?? [],
       compact: async ({ sessionID }: { sessionID: string }) => {
         compacted.push(sessionID)
-        throw new Error('Unexpected compaction.')
+        if (!control.onCompact) throw new Error('Unexpected compaction.')
+        control.onCompact()
+        return { id: 'manual' }
       },
+      wait: async () => {},
     },
     model: { default: async () => undefined },
     event: { subscribe: () => events.readable },
@@ -280,6 +284,31 @@ test('the shift tool refuses an invalid review before creating a pending archive
     expect(native.latest(root)).toBeUndefined()
     expect((await tool.execute({ ...args, review: 'updated' }, call)).content).toContain('Shift accepted')
     expect(native.latest(root)?.about).toContain('review: updated')
+  } finally {
+    await host.close()
+  }
+})
+
+test('a manual shift estimates the new fill without archiving the host text', async () => {
+  const root = await scratch('opencode-fill')
+  await mkdir(join(root, '.shift'))
+  await writeFile(join(root, '.shift/board.md'), BOARD)
+  await writeFile(join(root, '.shift/letter.md'), LETTER)
+  await writeFile(join(root, '.shift/OWNER.md'), OWNER)
+  const started = Promise.withResolvers<void>()
+  const host = await setup(root, new Map(), 0, { onCompact: started.resolve })
+  try {
+    await host.notify('session.execution.started', 'main')
+    await host.notify('session.step.ended', 'main', { tokens: { input: 80000 } })
+    await host.tools.get('shift')?.execute({ letter: '.shift/letter.md', after: 'wait', review: 'updated' }, { sessionID: 'main' })
+    await host.notify('session.execution.succeeded', 'main')
+    await started.promise
+    await host.notify('session.compaction.ended', 'main', { reason: 'manual', text: 'host'.repeat(2000) })
+    for (let i = 0; i < 20 && native.latest(root)?.state === 'pending'; i++) await Bun.sleep(10)
+    const saved = native.latest(root)
+    expect(saved?.state).toBe('complete')
+    expect(saved?.about).toContain('tokens: 80K → 17K')
+    expect(saved?.files['summary.md']).toBeUndefined()
   } finally {
     await host.close()
   }

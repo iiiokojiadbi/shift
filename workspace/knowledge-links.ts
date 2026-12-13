@@ -4,6 +4,7 @@ import { type KnowledgeLink, knowledgeLinks, linkablePath, linkProblem, linkTarg
 import { frontmatter } from '../adapters/npm/core/markdown'
 import { keepRecordsOut } from '../adapters/npm/core/privacy'
 import type { Project } from '../adapters/npm/core/project'
+import { isMechanism } from '../adapters/npm/core/records'
 import { archiveCall } from '../adapters/npm/core/saved'
 import { readKnowledge } from '../adapters/npm/core/store'
 
@@ -13,7 +14,7 @@ async function targets(project: Project, wanted?: Set<string>) {
   const { root, settings, store } = project
   const { dirs, maxDepth } = settings.docs
   const rows = (await readKnowledge(project))
-    .filter(({ name }) => linkablePath(`${KNOWLEDGE}/${name}`))
+    .filter(({ name }) => !isMechanism(`${KNOWLEDGE}/${name}`) && linkablePath(`${KNOWLEDGE}/${name}`))
     .map(({ name, text }) => linkTarget(`${KNOWLEDGE}/${name}`, text))
   for (const path of await docPaths(store, root, dirs, maxDepth)) {
     if (wanted && !wanted.has(path)) continue

@@ -6,6 +6,7 @@ export const archiveFiles = [
   'documents.mjs',
   'store.mjs',
   'migration.mjs',
+  'mechanisms.mjs',
   'cli.mjs',
   'dependencies.cjs',
   'operations.mjs',

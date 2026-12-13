@@ -42,7 +42,6 @@ export function renderAbout(meta: AboutMeta): string {
     // A harness's reason may run over lines; the line keeps all of it.
     `result: ${meta.result.replace(/\s*\r?\n\s*/g, ' ')}`,
     `tokens: ${tokens}`,
-    `summary_chars: ${meta.summaryChars ?? 'unknown'}`,
     `session: ${meta.sessionId}`,
     '---',
     '',

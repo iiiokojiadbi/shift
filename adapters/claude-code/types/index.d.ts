@@ -56,10 +56,8 @@ export type WaitNote = {
   held?: readonly { text: string; attachments?: readonly unknown[] }[]
 }
 
-// What the engine's compaction gave back while a shift let go: its messages and the fills around it, as the compact
-// hook sees them before the shift's message is appended.
+// The fills observed by the compact hook before appending the letter.
 export type LetGoDone = {
-  messages: readonly { role: string; text: string }[]
   tokensBefore?: number
   tokensAfter?: number
 }
@@ -73,7 +71,18 @@ declare module 'claude-code' {
     mcp__shift__shift: { letter: string; after: ShiftAfter; review: ShiftReview; about?: string }
     mcp__shift__shift_start: { language?: 'ru' | 'en' }
     mcp__shift__shift_guide: {
-      section?: 'board' | 'owner' | 'glossary' | 'knowledge' | 'docs' | 'editing' | 'letter' | 'flow' | 'records' | 'migration'
+      section?:
+        | 'board'
+        | 'owner'
+        | 'glossary'
+        | 'knowledge'
+        | 'mechanism'
+        | 'docs'
+        | 'editing'
+        | 'letter'
+        | 'flow'
+        | 'records'
+        | 'migration'
     }
     mcp__shift__shift_sizes: Record<never, never>
     mcp__shift__shift_record: {
@@ -98,7 +107,7 @@ declare module 'claude-code' {
     mcp__shift__shift_status: Record<never, never>
     mcp__shift__shift_setup: { section?: 'runtime' | 'tasks' | 'sbd' }
     mcp__shift__doc_outline: { path: string }
-    mcp__shift__docs_mentioning: { file: string }
+    mcp__shift__docs_mentioning: { file: string } | { files: string[] }
   }
 
   interface PluginState {

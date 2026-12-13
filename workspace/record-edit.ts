@@ -5,9 +5,10 @@ import { join } from 'node:path'
 import { readingPath, readMapped } from '../adapters/npm/core/docs'
 import { documentVersion } from '../adapters/npm/core/documents'
 import { KNOWLEDGE } from '../adapters/npm/core/layout'
+import { mechanismStatus } from '../adapters/npm/core/mechanisms'
 import { basename, dirname, isInside } from '../adapters/npm/core/paths'
 import type { Project } from '../adapters/npm/core/project'
-import { checkKnowledge, checkOwner } from '../adapters/npm/core/records'
+import { checkKnowledge, checkOwner, isMechanism } from '../adapters/npm/core/records'
 
 const conflict = 'Revision conflict: Markdown changed. Reread the whole document and reapply only the edits still needed.'
 // Serialize the disk store's final expected-text check and rename across CLI and web processes.
@@ -86,10 +87,15 @@ export async function editRecord(project: Project, section: string, id?: string,
       .update(JSON.stringify([path, rev ?? 'file', text]))
       .digest('hex')
   const revision = version(base, record ? record.revision : undefined)
-  if (!change) return { text: base ?? '', revision }
+  const result = async (text: string, revision: string) => ({
+    text,
+    revision,
+    ...(knowledge && isMechanism(path) ? { mechanism: await mechanismStatus(project, path, text) } : {}),
+  })
+  if (!change) return result(base ?? '', revision)
   if (change.revision !== revision) throw Error(conflict)
   if (typeof change.text !== 'string' || !change.text.trim() || change.text.includes('\0')) throw Error('Expected nonempty Markdown')
-  if (change.text === base) return { text: base, revision }
+  if (change.text === base) return result(base, revision)
   const problem = owner ? checkOwner(change.text) : knowledge ? checkKnowledge({ name: basename(path), text: change.text }) : null
   if (problem) throw Error(problem)
   const text = change.text
@@ -104,5 +110,5 @@ export async function editRecord(project: Project, section: string, id?: string,
     release?.()
   }
   const saved = name && (await project.working?.all())?.[name]
-  return { text, revision: version(text, saved ? saved.revision : undefined) }
+  return result(text, version(text, saved ? saved.revision : undefined))
 }

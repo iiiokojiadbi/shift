@@ -23,7 +23,9 @@ import {
   SHIFT_FILE,
   TOOL,
 } from '../layout'
-import { type GUIDE_SECTIONS, REVIEW_DESCRIPTION } from './tools'
+import type { Placement } from '../settings'
+import { knowledgePlacement } from './prompts'
+import { type GUIDE_SECTIONS, REVIEW_DESCRIPTION, REVIEW_SCOPE } from './tools'
 import { UPGRADE_GUIDE } from './upgrade-guide'
 
 // A list of sections in their order, each with what goes in it: a section without its text does not compile.
@@ -61,7 +63,7 @@ const OWNER_PLACEMENT = `\`${OWNER}\` holds project-wide owner rules. Keep decis
 const OWNER_FORMAT =
   'Write each rule as a bullet followed by Permanent or Until <observable outcome>. Permanent defaults to all. Keep one recipient per group of permanent rules. Repeat Permanent main or Permanent worker on each rule in a targeted group. Read the complete owner record before editing it, since the session copy omits rules for the other role. The optional prefix [tasks ID] · or [tasks ID, ID] · points to related cards.'
 const CLOSE_CASE = `When closing a case, preserve any lasting project rule in \`${OWNER}\` and useful knowledge according to the project's documentation rules. Remove expired rules and empty groups without separate approval.`
-const SECTION_SUMMARIES = `When you create or edit a \`##\` section in an active mapped document or a local knowledge file, put a one-line summary on the next nonblank line after the heading. Use \`<!-- shift:summary Read before changing delivery during a shift. -->\` and say when to open the section. When revising a section, check the summary against the finished text and update it if the meaning changed. When a section matches your situation, open it with \`${READ_TOOL}\` before acting.`
+const SECTION_SUMMARIES = `When you create or edit a \`##\` section in an active mapped document or a local runbook or experience file, put a one-line summary on the next nonblank line after the heading. Use \`<!-- shift:summary Read before changing delivery during a shift. -->\` and say when to open the section. When revising a section, check the summary against the finished text and update it if the meaning changed. When a section matches your situation, open it with \`${READ_TOOL}\` before acting.`
 const NEXT_CONTENT = 'the known result so far, the next concrete action and how to tell when that action is complete'
 
 const OWNER_RULES = `${OWNER_PLACEMENT}
@@ -82,14 +84,27 @@ ${CLOSE_CASE} ${REVIEW_OWNER}`
 
 const OWNER_LEGACY = `A closed case settles an expiry condition when the rule names that closure. Keep an uncertain rule in force until it is clarified. Remove exact duplicates of standing instructions. Keep one-off requests in the letter or on the case card. An existing free-form record can cross its first shift and later shifts while it matches the latest saved OWNER. Convert the whole record on edit.`
 
-const KNOWLEDGE_RULES = `Follow \`${SHIFT_FILE}\`. Keep knowledge local by default. For "project" use project docs. For "split" follow the owner's boundary. Keep private facts local. Store local knowledge under \`${KNOWLEDGE}/\`. Reuse a file for the same subject. Give each file frontmatter with kind and about, then ## topics with shift:summary hints.
-- \`runbook-<subject>.md\` (kind: runbook) describes when to act, the steps and how to verify success. Include prerequisites and recovery where useful. For a ### task, give a command block or **Steps.**, then ${KINDS.runbook.join(' and ')} with the expected result.
-- \`experience-<subject>.md\` (kind: experience) records a symptom or lesson. For a ### entry give ${KINDS.experience.join(' and ')}. Add limits or a source when useful. Keep shared project facts in documentation and terms in \`${GLOSSARY}\`.
-Existing traps, lessons and facts appear under Experience. Preserve their fields on edit.
+const KNOWLEDGE_RULES = `At first verification, record what you would otherwise rediscover. Update an existing topic first. Keep one-offs on the case, hypotheses in Unverified, private details local and terms in \`${GLOSSARY}\`.
 
-Use \`sft links\` and \`sft link --help\` to suggest either kind from documentation, or experience from a runbook. Link the closest unique ## heading. Keep private references out of shared Markdown. Read relevant linked topics with ${READ_TOOL} before acting.
+In \`${KNOWLEDGE}/\` use one file per subject, frontmatter kind and about. No dates. Limit files to ${KNOWLEDGE_MAX_LINES} lines.
+- runbook-<subject>.md: trigger, steps and outcome. Each ### task needs a command or **Steps.**, then ${KINDS.runbook.join(' and ')}.
+- experience-<subject>.md: symptom and remedy. Each ### entry needs ${KINDS.experience.join(' and ')}. Preserve legacy formats.
+- mechanism-<subject>.md: save your explanation of hard-to-trace code for your next stretch. See shift_guide(section="mechanism"). Keep it self-contained. No links to docs or section hints.
 
-No dates. Limit each file to ${KNOWLEDGE_MAX_LINES} lines. Fix or remove stale entries on use. Keep one copy of each lesson. Promote recurring checks to the procedure.`
+For runbook and experience use ## topics with shift:summary hints. Use sft link --help for links to managed docs or from experience to a runbook. Correct stale knowledge on use.`
+
+const MECHANISM_RULES = `Save yourself a second investigation. If tracing code revealed how a non-obvious behavior works, explain it in your own words. Skip obvious code and explanations already easy to find. Open an existing mechanism before tracing again.
+
+Save knowledge/mechanism-<subject>.md with kind: mechanism and about in frontmatter. Give it a # title and scope. Under ## Entry points use only bullets, one per key file:
+- \`src/session.ts\` — resume checks for a pending letter
+
+In ## Flow explain steps or components and what must hold, e.g. a lost letter retries until acknowledged. Under ## Verification give a check and expected result. No links or section hints.
+
+Saving never confirms. Call shift_record(action="inspect", name=...) on the saved explanation. Review the full text against the sources and perform its check. If correct, call shift_record(action="confirm", name=..., revision="m-...") with the inspection token. On conflict reread, inspect and verify again. Edit file-backed Markdown directly and use the same two calls.
+
+Use ordinary shift_read for change warnings. On a warning, recheck before relying on the explanation. Matching files cannot prove dependencies or behavior unchanged.`
+
+const NATIVE_DOCS = `Native documentation. Find, read and update project docs using project tools and conventions. Update affected guidance alongside the code. Leave existing structure intact. Shift does not map these docs or require metadata, section hints or a table of contents. Use shift_read for local knowledge. Keep shared requirements accessible without Shift.`
 
 const GLOSSARY_RULES = `\`${GLOSSARY}\` holds the project's own words, one article each — names, codes, abbreviations, terms that mean something particular here:
 
@@ -112,14 +127,17 @@ A \`> [!IMPORTANT]\` block in one of those documents is pinned: the map shows it
 
 Those documents the mod keeps as you write them. After an Edit or a Write the map follows at once; with \`[docs] toc = true\` each document carries a toc between \`${TOC_START}\` and \`${TOC_END}\` under its \`# \` title, written by the mod from its \`##\` and \`###\` and the \`> \` line under a heading — never edit it by hand. The rest waits until the run is over, so a set of documents can be written in any order: with the next message the mod writes the tocs of the files you wrote — by any tool, a script's change is found by its file's stamp — and checks them, in one note — the tocs it wrote, so read such a file again before editing it, and the remarks: no description, a description or a file over the limits the settings set, a link to a document that is not there. The documents with remarks also come after a shift. Use \`${SETUP_TOOL}\` to list missing map summaries.`
 
-export function doctrineBody(tools: readonly string[]): string {
+export function doctrineBody(tools: readonly string[], knowledge: Placement = 'local'): string {
+  const docs = tools.includes(MENTIONS_TOOL)
+    ? `Managed docs: update mapped documents with the code. Pass all changed paths to ${MENTIONS_TOOL} in one files array. Maintain shift:summary under each new or revised ## in mapped docs.`
+    : NATIVE_DOCS
   return `# Shift
 
 Your records are your project memory. After a shift, use your letter to pick up where you left off.
 
 Read \`${BOARD}\` at startup. Create it if missing. Keep goals and focus there, next steps in the letter. On return check Next against the current board. Record the outcome before moving on.
 
-Follow \`${SHIFT_FILE}\`. Keep knowledge local by default. Open relevant sections and linked ↳ topics with ${READ_TOOL} before acting. Update docs alongside interface, workflow and design changes. Verify and fix stale guidance. ${tools.includes(MENTIONS_TOOL) ? `Check ${MENTIONS_TOOL} for other references. ` : ''}For new or revised ## sections in active docs and knowledge, maintain \`<!-- shift:summary When to open this section. -->\` below the heading.
+Follow \`${SHIFT_FILE}\`. ${knowledgePlacement(knowledge)} Open relevant sections and linked ↳ topics with ${READ_TOOL} before acting. ${docs} Verify and fix stale guidance. Record verified reusable procedures and non-obvious pitfalls as you discover them. In runbooks and experience keep \`<!-- shift:summary When to open this section. -->\` under ## headings. Save hard-won explanations of code as mechanisms so your next stretch can skip retracing it. See shift_guide(section="mechanism").
 
 Track cases and ideas with sft. Check cases.language with sft settings --json. Use sft case list, then sft case show ID --json. Record decisions and results at the current revision. Run sft for commands or sft case edit --help for examples.
 
@@ -127,19 +145,19 @@ Track cases and ideas with sft. Check cases.language with sft settings --json. U
 
 Use ${RECORD_TOOL} for internal records and configured paths for file-backed records. After any revision conflict reread the whole item and reassess the edit. Never just substitute a newer revision. Before unfamiliar edits use ${GUIDE_TOOL}(section="board") or select owner, glossary, knowledge, docs or editing.
 
-Keep working until a hint unless the owner requests a shift. A soft hint allows a shift at a stage boundary. At the final hint shift now. Review affected docs, section summaries and owner rules, update records, write the letter and call ${TOOL} with review. For the format use ${GUIDE_TOOL}(section="letter").`
+Keep working until a hint unless the owner requests a shift. A soft hint allows a shift at a stage boundary. At the final hint shift now. Review ${REVIEW_SCOPE}. Update records, write the letter and call ${TOOL} with review. For the format use ${GUIDE_TOOL}(section="letter").`
 }
 
 // In a tag that names the mod: the agent tells this section from the owner's own instructions.
-export function doctrine(tools: readonly string[]): string {
+export function doctrine(tools: readonly string[], knowledge: Placement = 'local'): string {
   return `<${MOD} note="how the ${MOD} mod works: records and when to shift">
-${doctrineBody(tools)}
+${doctrineBody(tools, knowledge)}
 </${MOD}>`
 }
 
 const DOC_WRITING = `When you change what someone using or maintaining the project needs to know, update the relevant document in the same change, before taking the next item. When you encounter stale guidance, check the implementation and correct it within the project's knowledge rules. Keep descriptions and headings accurate so you can find the details again after a shift.
 
-1. Name the reader's question. If a message can arrive during a shift, for example, the reader needs to know whether the agent receives its letter before answering. Use the map to find the document that explains that behavior. Where enabled, use \`${MENTIONS_TOOL}\` to catch other documents naming a changed file. A document can explain the behavior without naming the file.
+1. Name the reader's question. If a message can arrive during a shift, for example, the reader needs to know whether the agent receives its letter before answering. Use the map to find the document that explains that behavior. Where enabled, use \`${MENTIONS_TOOL}\` once with all changed paths in \`files\` to catch other documents naming those files. A document can explain the behavior without naming the file.
 2. Rewrite the affected passage in place. Say what happens, under which conditions, and why the distinction matters. Put exact commands and limits with the interface they belong to. For example, attach a character limit to the specific field and file. Link other mentions to that passage. Create a document when a distinct topic has no home. Give it a short \`description:\` saying what question it answers and when to open it. For example: "Which message reaches the agent first. Read before changing delivery during a shift." Use \`##\` headings a reader can choose from the map, such as "Messages received during a shift". Verify any command, field name or limit you publish against its source.
 3. Keep durable behavior in its document. Update Current focus when the change affects what other chats should do during this stage. For example, while two adapters still deliver messages in different orders, say which adapter needs the ordering check. Retire the line once both pass.
 4. When the owner gives a decision, find earlier wording on the same subject. Name the scope (project, harness, task or field), fold refinements into the existing rule, and keep a quote where its wording matters. Recover an ambiguous reference from its source when possible. Ask if the evidence leaves two meanings that would lead to different actions.
@@ -147,28 +165,32 @@ const DOC_WRITING = `When you change what someone using or maintaining the proje
 
 export const GRAPH_LAYOUT = `Default internal Markdown records live in .shift/history.db. Each chat writes its own letter. Record paths in the guide identify their logical names. An explicit project file source, or commit = true, stays file-backed. .shift/history.db stores letters and versioned project records for retained shifts. Copy the whole project with all writers stopped to transfer both stores and configured files.`
 
-const EDITING_RULES = `Use ${RECORD_TOOL}(action="read", name="BOARD.md", numbered=true) for stored records. For existing mapped documents use ${READ_TOOL}(path, numbered=true). Keep the revision. Replace with ${RECORD_TOOL}(action="replace", revision=..., lines="7-12", replacement=...) and the same name or path. Supply only new Markdown. Lines start at 1 and include both ends. Use "7" for one line or "all" for the whole text. Internal records also accept a unique find instead of lines. Use revision="new" for a missing record. After a conflict reread the whole item and reassess the edit.
+function editingRules(managed: boolean) {
+  const mapped = managed ? ` For existing mapped documents use ${READ_TOOL}(path, numbered=true).` : ''
+  return `Use ${RECORD_TOOL}(action="read", name="BOARD.md", numbered=true) for stored records.${mapped} Keep the revision. Replace with ${RECORD_TOOL}(action="replace", revision=..., lines="7-12", replacement=...) and the same name or path. Supply only new Markdown. Lines start at 1 and include both ends. Use "7" for one line or "all" for the whole text. Internal records also accept a unique find instead of lines. Use revision="new" for a missing record. After a conflict reread the whole item and reassess the edit.
 
 For a draft, use checkout on the record, edit its returned path and apply its revision. Recover interrupted edits with drafts or remove them with discard. Import validates all candidate records before adopting them together. To retire current knowledge, move any loose original first, then delete at its revision. Edit file-backed records directly.`
+}
+const DOC_FORMAT = `Managed documentation. Follow the knowledge rules in \`${SHIFT_FILE}\`. Give each mapped document a frontmatter description saying when to open it. Group topics under ## headings. ${SECTION_SUMMARIES}
 
-const DOC_FORMAT = `Follow the knowledge rules in \`${SHIFT_FILE}\`. Give each mapped document a frontmatter description saying when to open it. Group topics under ## headings. ${SECTION_SUMMARIES}
+Update the relevant passage when behavior changes. Verify commands and limits. Where enabled, pass all changed paths to ${MENTIONS_TOOL} in one files array. Keep pins (> [!IMPORTANT]) brief and essential. Shift generates the map and any enabled table of contents. Leave both to Shift. Use ${SETUP_TOOL} for missing summaries and the records section for detailed writing guidance.`
 
-Update the relevant passage when behavior changes. Verify commands and limits. Use ${MENTIONS_TOOL} where enabled to check other references. Keep pins (> [!IMPORTANT]) brief and essential. Shift generates the map and any enabled table of contents. Leave both to Shift. Use ${SETUP_TOOL} for missing summaries and the records section for detailed writing guidance.`
-
-export const GUIDE_RECORDS = [
-  '## What goes where',
-  GRAPH_LAYOUT,
-  EDITING_RULES,
-  `Write the next step in the letter. ${TASK_TRACKING}`,
-  BOARD_RULES,
-  OWNER_RULES,
-  OWNER_LEGACY,
-  GLOSSARY_RULES,
-  KNOWLEDGE_RULES,
-  SHIFT_RULES,
-  DOC_WRITING,
-].join('\n\n')
-
+function recordGuide(managed: boolean) {
+  return [
+    '## What goes where',
+    GRAPH_LAYOUT,
+    editingRules(managed),
+    `Write the next step in the letter. ${TASK_TRACKING}`,
+    BOARD_RULES,
+    OWNER_RULES,
+    OWNER_LEGACY,
+    GLOSSARY_RULES,
+    KNOWLEDGE_RULES,
+    MECHANISM_RULES,
+    ...(managed ? [SHIFT_RULES, DOC_WRITING] : [NATIVE_DOCS]),
+  ].join('\n\n')
+}
+export const GUIDE_RECORDS = recordGuide(true)
 const LETTER_RULES = `Check the board and update affected records. Write ${LETTER} with four nonempty sections under ## headings. Write "none" where empty.
 ${described(LETTER_SECTIONS, {
   'Where I am': `open with 2–3 short sentences in one paragraph (up to ${ABOUT_MAX} characters) describing the work, evidence and current state. It becomes the history description`,
@@ -196,10 +218,21 @@ export const GUIDES: Record<(typeof GUIDE_SECTIONS)[number], string> = {
   owner: OWNER_RULES,
   glossary: GLOSSARY_RULES,
   knowledge: KNOWLEDGE_RULES,
+  mechanism: MECHANISM_RULES,
   docs: DOC_FORMAT,
-  editing: EDITING_RULES,
+  editing: editingRules(true),
   letter: LETTER_RULES,
   flow: GUIDE_FLOW,
   records: GUIDE_RECORDS,
   migration: UPGRADE_GUIDE,
+}
+
+export function guideFor(section: (typeof GUIDE_SECTIONS)[number] | undefined, managed: boolean) {
+  if (!managed) {
+    if (section === 'docs') return NATIVE_DOCS
+    if (section === 'editing') return editingRules(false)
+    if (section === 'records') return recordGuide(false)
+    if (!section) return [GUIDE_FLOW, recordGuide(false), UPGRADE_GUIDE].join('\n\n')
+  }
+  return section ? GUIDES[section] : GUIDE
 }

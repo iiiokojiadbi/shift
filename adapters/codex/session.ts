@@ -1,7 +1,5 @@
-import { createReadStream } from 'node:fs'
 import { realpath, stat } from 'node:fs/promises'
 import { isAbsolute, relative, resolve, sep } from 'node:path'
-import { createInterface } from 'node:readline'
 import {
   acknowledgeWait,
   acknowledgeWrite,
@@ -80,24 +78,6 @@ export function toolSpec(project: Project, role: ShiftRole = 'main') {
   if (role === 'main' && project.started && project.settings.enabled)
     for (const tool of extraTools) tools.push({ ...tool, type: 'function', inputSchema: { type: 'object', properties: {} } })
   return { type: 'namespace', name: namespace, description: 'The project work records and the shift.', tools }
-}
-
-// Read only the stretch appended since the request. Some histories expose an opaque checkpoint.
-async function digest(path: string | undefined, start: number | undefined) {
-  if (!path || start === undefined) return []
-  let text = ''
-  const stream = createReadStream(path, { start, encoding: 'utf8' })
-  try {
-    for await (const line of createInterface({ input: stream, crlfDelay: Infinity })) {
-      const row = JSON.parse(line)
-      if (row.type === 'compacted' && typeof row.payload?.message === 'string') text = row.payload.message
-    }
-  } catch {
-    // A rotated or partially flushed history may not expose the digest.
-  } finally {
-    stream.destroy()
-  }
-  return text ? [{ role: 'digest', text }] : []
 }
 
 export class Session {
@@ -470,15 +450,17 @@ export class Session {
           parkWait: receipt ? async () => {} : undefined,
           letGo: async instructions => {
             await this.inject(instructions)
-            const path = this.path ?? fields((await this.request('thread/read', { threadId: this.id })).thread).path
-            const history = typeof path === 'string' ? path : undefined
-            const start = history
-              ? await stat(history).then(
-                  s => s.size,
-                  () => undefined,
-                )
-              : undefined
-            if (file && receipt) prepareHandover(file, this.root, receipt.dir, start)
+            if (file && receipt) {
+              const path = this.path ?? fields((await this.request('thread/read', { threadId: this.id })).thread).path
+              const start =
+                typeof path === 'string'
+                  ? await stat(path).then(
+                      s => s.size,
+                      () => undefined,
+                    )
+                  : undefined
+              prepareHandover(file, this.root, receipt.dir, start)
+            }
             const done = deferred<void>()
             // The completion can precede the RPC acknowledgement.
             void done.promise.catch(() => {})
@@ -488,9 +470,8 @@ export class Session {
             const timer = setTimeout(() => this.tell('Still waiting for the server to finish the shift.'), 60_000)
             try {
               await Promise.all([this.request('thread/compact/start', { threadId: this.id }), done.promise])
-              const messages = await digest(history, start)
               if (file && receipt) withSessionDb(file, db => readyHandover(db, receipt))
-              return { messages }
+              return {}
             } catch (error) {
               if (file && receipt)
                 withSessionDb(file, db =>

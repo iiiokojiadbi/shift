@@ -5,6 +5,7 @@ import { Selection, type Transaction } from '@tiptap/pm/state'
 import { t } from '../i18n'
 import { icon, localize } from '../ui'
 import { isMetadata } from './document'
+import { dropLine } from './drop-line'
 import type { Option, popup } from './popup'
 
 export function blockCommands(editor: Editor, index: number, slash?: { from: number; to: number }): Option[] {
@@ -58,21 +59,37 @@ function lineCenter(block: Element) {
   return rect.top + rect.height / 2
 }
 
-// A rule is a row inside a list. Keep its nested content and recipient together.
+// A heading moves the entire section, but a rule can still move on its own.
+interface Group {
+  first: number
+  last: number
+  from: number
+  to: number
+}
+
 interface Row {
   node: Block
   from: number
   index: number
+  group?: Group | undefined
 }
 
 function rowsOf(doc: Block, owner: boolean) {
   const rows: Row[] = []
+  let group: Group | undefined
   doc.forEach((node, from, index) => {
+    if (owner && node.type.name === 'heading' && node.attrs.level === 2) {
+      group = { first: rows.length, last: rows.length, from, to: from }
+    }
     if (owner && node.type.name === 'bulletList') {
       node.forEach((item, offset) => {
-        rows.push({ node: item, from: from + 1 + offset, index })
+        rows.push({ node: item, from: from + 1 + offset, index, group })
       })
-    } else rows.push({ node, from, index })
+    } else rows.push({ node, from, index, group })
+    if (group) {
+      group.last = rows.length - 1
+      group.to = from + node.nodeSize
+    }
   })
   return rows
 }
@@ -205,6 +222,17 @@ export function gutter(editor: Editor, root: HTMLElement, menu: ReturnType<typeo
     const { doc, tr } = editor.state
     const { node, from } = row
     closeHistory(tr)
+    const group = row.group
+    if (typeof action === 'number' && group?.first === index) {
+      const target = rows[action]?.group
+      if (!target || target === group) return
+      const content = doc.slice(group.from, group.to).content
+      tr.delete(group.from, group.to)
+      const at = tr.mapping.map(action < index ? target.from : target.to)
+      tr.insert(at, content)
+      focusRow(editor, tr, at)
+      return
+    }
     let dest = from
     if (action !== 'duplicate') {
       // Removing the only item must remove its list wrapper too.
@@ -222,9 +250,11 @@ export function gutter(editor: Editor, root: HTMLElement, menu: ReturnType<typeo
   function actions() {
     const list: Option[] = []
     const i = active
-    if (i > firstMovable) list.push({ label: t('moveUp'), glyph: '↑', run: () => modify(i, i - 1) })
-    if (i + 1 < rows.length) list.push({ label: t('moveDown'), glyph: '↓', run: () => modify(i, i + 1) })
     const row = rows[i]
+    const group = row?.group?.first === i ? row.group : undefined
+    const down = (group?.last ?? i) + 1
+    if (i > firstMovable && (!group || rows[i - 1]?.group)) list.push({ label: t('moveUp'), glyph: '↑', run: () => modify(i, i - 1) })
+    if (down < rows.length) list.push({ label: t('moveDown'), glyph: '↓', run: () => modify(i, down) })
     if (row?.node.type.name === 'table') {
       const pos = row.from + 4
       const c = () =>
@@ -246,9 +276,10 @@ export function gutter(editor: Editor, root: HTMLElement, menu: ReturnType<typeo
     menu.show(grip.getBoundingClientRect(), list, 'menu')
   }
   let drag: { start: number; target?: number } | undefined
+  const guide = dropLine(root)
   function clear() {
     drag = undefined
-    doc.querySelector('[data-moving]')?.removeAttribute('data-moving')
+    guide.clear()
   }
   grip.onpointerdown = e => {
     if (e.button !== 0 || !e.isPrimary || root.closest('fieldset:disabled')) return
@@ -258,9 +289,18 @@ export function gutter(editor: Editor, root: HTMLElement, menu: ReturnType<typeo
   grip.onpointermove = e => {
     if (!drag || (Math.abs(e.clientY - drag.start) < 4 && drag.target === undefined)) return
     const i = indexAt(e.clientY)
-    doc.querySelector('[data-moving]')?.removeAttribute('data-moving')
-    drag.target = i < 0 ? rows.length - 1 : Math.max(firstMovable, i)
-    if (drag.target !== active) element(drag.target)?.setAttribute('data-moving', drag.target < active ? 'before' : 'after')
+    let target = i < 0 ? rows.length - 1 : Math.max(firstMovable, i)
+    const group = rows[active]?.group
+    if (group?.first === active) {
+      const other = rows[target]?.group
+      if (!other) target = rows.findIndex(row => row.group)
+      else if (other === group) target = active
+      else target = target < active ? other.first : other.last
+    }
+    drag.target = target
+    const block = target !== active && element(target)
+    if (block) guide.show(block, target > active)
+    else guide.clear()
   }
   grip.onpointerup = () => {
     if (!drag) return
@@ -274,6 +314,7 @@ export function gutter(editor: Editor, root: HTMLElement, menu: ReturnType<typeo
     if (e.detail === 0) actions()
   }
   return () => {
+    clear()
     resize.disconnect()
     root.removeEventListener('pointermove', follow)
   }

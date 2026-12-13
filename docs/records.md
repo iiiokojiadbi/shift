@@ -21,7 +21,7 @@ description: How Shift stores records and tasks, upgrades an existing project, a
 
 A record describes current state. Its sections, line limit and date check keep it usable between shifts. Earlier versions remain readable in retained snapshots.
 
-The main session receives the work rules at startup. Before writing an unfamiliar record, ask for one topic, for example `shift_guide(section="owner")`. Other short sections cover `board`, `glossary`, `knowledge`, `docs`, `editing` (revisions and drafts) and `letter`. Ordinary reads return the requested content without a guide.
+The main session receives the work rules at startup. Before writing an unfamiliar record, ask for one topic, for example `shift_guide(section="owner")`. Other short sections cover `board`, `glossary`, `knowledge`, `mechanism`, `docs`, `editing` (revisions and drafts) and `letter`. Ordinary reads return the requested content without a guide.
 
 For more detail, `records` covers record formats and documentation, `flow` covers the shift procedure, refusals and history, and `migration` contains the upgrade instructions below. Calling `shift_guide` without a section still returns the entire guide.
 
@@ -66,7 +66,7 @@ Folders alone — `.shift/bin`, `.shift/beads`, `.shift/shifts` — are not reco
 
 ### Update the installed plugin
 
-Update the Shift package in each host you use, then reload the plugin or reopen the session to load the new tools. On the next main-session map refresh, Shift updates the generated block in `.shift/SHIFT.md` and preserves the project-authored rules outside it. As the agent works, it adds one-line `shift:summary` comments to sections it creates or revises in mapped documentation and knowledge. Run `shift_setup` when you want to see all outstanding gaps.
+Update the Shift package in each host you use, then reload the plugin or reopen the session to load the new tools. On the next main-session map refresh, Shift updates the generated block in `.shift/SHIFT.md` and preserves the project-authored rules outside it. As the agent works, it adds one-line `shift:summary` comments to sections it creates or revises in managed documentation, runbooks and experience. Upgrade all clients before creating mechanisms. Earlier versions can refuse shifts containing the new kind. Run `shift_setup` when you want to see all outstanding gaps.
 
 Saved shifts retain their original snapshots. A pending shift accepted by an earlier version can finish without a `review` value. Each new `shift` call requires `review="updated"` or `review="no_changes_needed"`.
 
@@ -124,7 +124,9 @@ The main session receives all three files at startup and after each shift. At st
 
 Directory scans stop at a link back to an ancestor. Explicitly listed files and separate directory aliases keep their configured paths. Every active document keeps its description and sections in the map regardless of map size. Mark an archived reference with `archived: true` in its frontmatter and describe when to consult it. Its map entry shows its path, archive status, description and any explicit pins. Its full outline remains available through `doc_outline`.
 
-Each active mapped document and knowledge topic needs a one-sentence hint under every level-two heading. The map lists each hint beneath the section it describes. Put the comment immediately below the heading:
+After changing code, check the relevant sections in the map and pass the changed paths together to `docs_mentioning(files=["src/a.ts", "src/b.ts"])`. The result lists each matching document once without repeating the input filenames. The search ignores folders and matches whole names. `No matches.` only means the names were absent from the documents visible to the caller. A section can still describe the behavior. The older `file` argument remains available for a single path.
+
+Each active managed document, runbook and experience topic needs a one-sentence hint under every level-two heading. The map lists each hint beneath the section it describes. Put the comment immediately below the heading:
 
 ```md
 ## Delivery
@@ -142,27 +144,72 @@ Reading or saving in one session leaves the other sessions' observations intact.
 A `> [!IMPORTANT]` block in a mapped document is pinned: the map shows it under the document with its section in every session — for the few lines an agent must always have in front of it without opening the document. GitHub draws the same quote as a highlighted note, so a person reading the document sees the line as important too. Pins are optional, and nothing is pinned until the agent pins it; past `[docs] max_pinned` the map, the report after a shift and the note after a run say so, and never refuse.
 
 ## Knowledge and where it goes
-<!-- shift:summary Choose between documentation, runbooks and experience, and link the relevant topics. -->
+<!-- shift:summary Choose a runbook, experience or mechanism and learn how to verify an explanation against the code. -->
 
-Documentation explains how the project works. Its paths come from `[docs] dirs` and can include `docs`, `.shift/docs` or both. Shift stores two kinds of local knowledge independently of those directories. Both use working records in LMDB by default and Markdown under `.shift/knowledge/` in file-backed projects. A clean clone without these records cannot supply private procedures.
+Record a procedure or pitfall as soon as you verify something another agent would otherwise have to rediscover. A first occurrence is enough. Search the map and update the closest existing topic before creating one. Workers send findings and evidence to the main session. Keep details specific to one case on its card and unresolved hypotheses in the letter’s `Unverified` section.
+
+For a runbook, identify the trigger, the steps that matter and an observable success check. For experience, describe how to recognize the problem and what you verified resolves it. For example, a procedure for checking a package can link to experience about a resumed session showing old instructions. If every check now needs a fresh session, make that a step in the procedure and remove the duplicate advice.
+
+Documentation explains how the project works. Its paths come from `[docs] dirs` and can include `docs`, `.shift/docs` or both. Shift stores three kinds of local knowledge independently of those directories. All use working records in LMDB by default and Markdown under `.shift/knowledge/` in file-backed projects. A clean clone without these records cannot supply private procedures.
 
 | Group | Logical record | What to write |
 |---|---|---|
 | Runbooks | `knowledge/runbook-<subject>.md` | When to act, steps, expected results and recovery where relevant |
 | Experience | `knowledge/experience-<subject>.md` | A symptom or lesson, why it matters, what to do and any limits or evidence |
+| Mechanisms | `knowledge/mechanism-<subject>.md` | How code behaves, the entry points that matter and how to test the explanation |
 
-Use one file per subject within a group. Set frontmatter `kind` to `runbook` or `experience`, describe its scope in `about` and add a summary under each `##` topic. The topic itself can describe a complete procedure. For individual `###` tasks include a command block or `**Steps.**`, then `**Shows.**` with the expected outcome. An experience entry at `###` needs `**Why.**` and `**Do.**`. Keep project facts in documentation and terms in the glossary. Promote recurring checks to the procedure and remove duplicate advice.
+For runbooks and experience, use one file per subject within a group. Set frontmatter `kind` to `runbook` or `experience`, describe its scope in `about` and add a summary under each `##` topic. The topic itself can describe a complete procedure. For individual `###` tasks include a command block or `**Steps.**`, then `**Shows.**` with the expected outcome. An experience entry at `###` needs `**Why.**` and `**Do.**`. Keep project facts in documentation and terms in the glossary. Promote recurring checks to the procedure and remove duplicate advice.
 
 Older `traps`, `lessons` and `facts` files appear under Experience with their existing validation, links and revisions. No rename or automatic rewrite is required. Upgrade all clients before creating `experience` records or using the new manual task format. Earlier clients can reject unfamiliar entries at shift time.
 
-The generated map shows titles, descriptions and level-two topics. Use `shift_read(path, section?)` for a unique heading and its subtree, or omit the section for the whole file. Connect either kind to a mapped document and experience to a runbook with [sft link](workspace.md#read-the-context). The map points to each related topic without loading its text or modifying either source. Both paths must be visible to the reader. Check `shift_setup` after a rename. Local knowledge and links between its two groups also work with documentation disabled.
+For runbooks and experience the generated map shows titles, descriptions and level-two topics. Use `shift_read(path, section?)` for a unique heading and its subtree, or omit the section for the whole file. Connect either kind to a mapped document and experience to a runbook with [sft link](workspace.md#read-the-context). The map points to each related topic without loading its text or modifying either source. Both paths must be visible to the reader. Check `shift_setup` after a rename. Experience can link to runbooks even in Native mode.
 
-Whether knowledge goes into the project's own docs or stays local is the owner's choice per project — `knowledge = "local" | "project" | "split"`, a split's boundary a rule in OWNER.md; until the owner said, it stays local: the agent does not write a project's shared files on its own guess.
+**Mechanisms** save your next stretch from repeating a difficult investigation. Before tracing unfamiliar code, check the map for an existing explanation. Record one behavior in your own words when following several calls revealed something that would be expensive to rediscover. Skip obvious code and explanations already easy to find. Keep mechanisms self-contained, without documentation links or section hints. Only the title and `about` appear beside the path in the map.
+
+```md
+---
+kind: mechanism
+about: Why resuming can retry a letter without delivering it twice.
+---
+# Letter delivery
+## Entry points
+- `adapters/codex/hooks.ts` — check whether the transcript retained the offer
+- `core/src/loop.ts` — acknowledge the pending letter
+- `runtime/archive/operations.mjs` — clear the matching wait
+## Flow
+An offer alone leaves the letter pending. Once the transcript contains the
+offered context, the hook acknowledges that shift ID. A stale receipt cannot
+clear a newer letter.
+## Verification
+Simulate a resume after losing the first offer. Expect a retry. Persist that
+retry in the transcript, then resume again. Expect no further delivery.
+```
+
+Use a single `## Entry points` list with a backtick-quoted project path at the start of each bullet. Select ordinary, unlinked files outside `.git` and `.shift`. Describe the steps or components under a separate heading. Include one `## Verification` with the check and its expected outcome.
+
+1. Save the Markdown as usual. Only the main session confirms a mechanism. For a saved explanation, call `shift_record(action="inspect", name="knowledge/mechanism-delivery.md")` to get an inspection token.
+2. Review the whole explanation against the entry points and perform its check. If it holds, call `shift_record(action="confirm", name="knowledge/mechanism-delivery.md", revision="m-...")` with that token. On conflict reread, inspect again and repeat the check. The same calls work for file-backed knowledge.
+3. Open with ordinary `shift_read` for a warning if unverified, changed or unavailable. Numbered reads preserve source lines for editing. Recheck before relying on a warning's affected steps. You can confirm unchanged text after checking new code.
+
+Confirmation stores a private baseline in LMDB with the explanation fingerprint, selected file hashes, verification time and available Git context. It uses working tree bytes, including uncommitted and untracked files. There is one baseline across branches. Reading never updates it. Matching files alone cannot prove that dependencies or behavior stayed the same. There is no background scan.
+
+The main session sees the active `knowledge` setting at startup, in `shift_guide(section="knowledge")` and after a shift. With the key omitted, `local` applies without asking the owner. Shift leaves the example in `settings.toml` commented out. Existing choices stay in effect.
+
+- `local` keeps new knowledge in Shift.
+- `project` puts shared knowledge in project documentation. Keep private details local.
+- `split` follows the boundary in the configured owner record. Keep anything outside a clear sharing rule local.
 
 The map stays inside `.shift` in every project. Its logical name is `.shift/SHIFT.md`, stored in the working database by default. The placement decision applies to the documents and knowledge it points to. During an [upgrade](#upgrading-an-existing-project), a temporary marker identifies map rules staged for migration until the settings write succeeds. A retry preserves independent edits to the internal map. While an import is pending, session context and snapshots omit uncommitted rules.
 
 ## Settings
-<!-- shift:summary Look up configuration keys, defaults and settings migrations. -->
+<!-- shift:summary Choose Native or Managed documentation and check configuration keys, defaults and settings migrations. -->
+
+In `.shift/settings.toml`, the `dirs` list under `[docs]` selects how Shift handles project documentation. There is no separate mode key.
+
+- **Native** (`dirs = []`). Read and update documents using the project's usual tools and conventions. Shift leaves them out of the map and skips its formatting checks and table of contents updates. Leave existing documents as they are unless the work calls for a change.
+- **Managed** (a nonempty list, for example `dirs = ["docs", "AGENTS.md"]`). Shift maps the selected paths. Maintain [descriptions and section summaries](#ownermd-glossarymd-shiftmd) there. Set `toc = true` to maintain tables of contents automatically. Omitting `dirs` currently selects `["docs"]`.
+
+Both modes keep [local runbooks, experience and mechanisms](#knowledge-and-where-it-goes) in the map. Owner decisions, cases, ideas and shift history work the same way in both modes.
 
 For board order, case defaults and interface language, see [workspace settings](workspace.md#configure-the-workspace).
 
@@ -185,16 +232,18 @@ An explicit restore picks the letter waiting for that chat, even if another chat
 
 `shift_history` lists retained IDs, including unsuccessful attempts. Each page reads up to 50 entries. Pass its oldest ID as `before` for the preceding page. Use `action="read"` with an ID and record name, `compare` with two retained IDs in either order, `export` to retrieve a complete snapshot as JSON, or `search` with text to find saved shift records. `delete` removes an eligible shift.
 
-Acceptance saves the letter and records before the harness lets go. The saved shift’s `about.md` includes the agent’s `review` value. Earlier snapshots can lack this field. A single transaction records completion, protects waiting letters and rotates the oldest completed shifts. The history window holds ten completed shifts by default. When shift 11 completes, the window contains shifts 2 through 11. The agent receives letter 11 in full and short descriptions of shifts 2 through 10, oldest first. Their full records can be opened by ID. Set `[history] full = 2` and `brief = 18` to retain twenty shifts. After shift 21, descriptions 2 through 19 appear first, followed by the full text of letter 20 as historical context, then the current letter 21. Only the current board and session records are delivered. Only completed shifts fill earlier full and brief slots. With a short history the most recent available letters fill the full slots first. Pending, unsettled and undelivered letters remain recoverable. A completed continue stays protected from rotation until its host accepts the message or records it in replacement history. Identical record contents share a SHA-256 key. Every retained snapshot names all its contents, so deleting a shift leaves the others independently readable. If settings cannot be read, including when a parent directory denies access, settlement and delivery receipts still succeed with rotation deferred. Rotation resumes at the next completion or receipt with valid settings. Freed database pages are reused for future writes.
+Acceptance saves the letter and records before the harness lets go. The file list stays fixed from then on. Shift records the outcome and available token counts before and after the shift in `about.md`, alongside the agent’s `review` value. The host keeps its own digest. Earlier snapshots can contain `summary.md` and `summary_chars` or lack `review`. If a running adapter still sends the previous format after an update, the archive discards the digest and its length while preserving the shift ID, token counts and delivery state.
+
+A single transaction records completion, protects waiting letters and rotates the oldest completed shifts. The history window holds ten completed shifts by default. When shift 11 completes, the window contains shifts 2 through 11. The agent receives letter 11 in full and short descriptions of shifts 2 through 10, oldest first. Their full records can be opened by ID. Set `[history] full = 2` and `brief = 18` to retain twenty shifts. After shift 21, descriptions 2 through 19 appear first, followed by the full text of letter 20 as historical context, then the current letter 21. Only the current board and session records are delivered. Only completed shifts fill earlier full and brief slots. With a short history the most recent available letters fill the full slots first. Pending, unsettled and undelivered letters remain recoverable. A completed continue stays protected from rotation until its host accepts the message or records it in replacement history. Identical record contents share a SHA-256 key. Every retained snapshot names all its contents, so deleting a shift leaves the others independently readable. If settings cannot be read, including when a parent directory denies access, settlement and delivery receipts still succeed with rotation deferred. Rotation resumes at the next completion or receipt with valid settings. Freed database pages are reused for future writes.
 
 To transfer a project, stop writers and copy the whole `.shift/` directory along with any project files selected by settings. The next session restores the saved letter. Use `sft case list` to open the transferred case board. Diverged copies have independent histories.
 
 ## What the mod refuses
-<!-- shift:summary Identify the record or project condition that prevents a shift. -->
+<!-- shift:summary Check which record errors, missing review or project conditions prevent a shift. -->
 
 In a project that has not started Shift, every tool but `shift_start` is refused, whatever the harness registered.
 
-Every new `shift` call requires `review="updated"` or `review="no_changes_needed"`. If an upgraded client still shows the old arguments, reload its tools before retrying. A shift accepted by an earlier version can finish with its original metadata.
+Every new `shift` call requires `review="updated"` or `review="no_changes_needed"`. The agent [reviews the affected material](concept.md#the-loop) once for the stretch, including newly verified procedures and pitfalls. Shift validates the supplied value and record formats. The agent judges whether anything is missing. If an upgraded client still shows the old arguments, reload its tools before retrying. A shift accepted by an earlier version can finish with its original metadata.
 
 Before saving a letter, Shift checks its four sections, the board, owner rules, glossary, knowledge files, settings and git exclusion. A refusal identifies the affected record. The archive compares the snapshot with the same chat's last completed shift to detect unchanged work. A failed attempt can be retried. `shift_setup` checks the current project records on demand.
 

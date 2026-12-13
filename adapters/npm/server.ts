@@ -121,7 +121,7 @@ type Session = {
   busy: boolean
   // The Hold of the shift being let go, and what its let-go ended in.
   hold: string | undefined
-  letGo: ((end: { text: string } | { error: string }) => void) | undefined
+  letGo: ((end: { chars: number } | { error: string }) => void) | undefined
   // The inbox item of the let-go the mod asked for: its cancel ends the wait for it.
   letGoID: string | undefined
   // Runs started in the session: a tool that ends after its run did knows its turn is over.
@@ -481,7 +481,7 @@ const plugin: Definition = {
         letGo: async instructions => {
           const session = await state(sessionID)
           const before = session.fill
-          const ended = new Promise<{ text: string } | { error: string }>(done => {
+          const ended = new Promise<{ chars: number } | { error: string }>(done => {
             session.letGo = done
           })
           session.hold = instructions
@@ -491,9 +491,9 @@ const plugin: Definition = {
             if ('error' in end) return { skip: end.error }
             await ctx.session.wait({ sessionID })
             // The next step measures it; until then the digest and the kept tail stand for it.
-            const after = Math.round(end.text.length / CHARS_PER_TOKEN) + Math.min(before ?? 0, KEPT_TOKENS)
+            const after = Math.round(end.chars / CHARS_PER_TOKEN) + Math.min(before ?? 0, KEPT_TOKENS)
 
-            return { messages: [{ role: 'digest', text: end.text }], before, after }
+            return { before, after }
           } finally {
             session.hold = undefined
             session.letGo = undefined
@@ -811,7 +811,7 @@ const plugin: Definition = {
           session.block = undefined
           session.looks = { ...session.looks, map: undefined, mapNotes: [] }
           await saveContext(data.sessionID, session)
-          if (data.reason !== 'auto') session.letGo?.({ text: data.text ?? '' })
+          if (data.reason !== 'auto') session.letGo?.({ chars: data.text?.length ?? 0 })
           return
         case 'session.revert.committed':
           session.block = undefined

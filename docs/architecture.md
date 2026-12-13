@@ -66,6 +66,7 @@ Each is one place for its concern; the interface is what a caller must know.
 | `setup.ts` | read-only setup report | Shows effective settings, record checks, the session block and document diagnostics. Tasks and runtime checks are separate sections dispatched by the tool table. |
 | `documents.ts`, `runtime/archive/documents.mjs` | mapped document edits | The tool and workspace share a project-local revision cache. The runtime reconciles disk text under the LMDB writer lock and replaces the file only after checking the revision and disk again. |
 | `map.ts`, `changes.ts` | per-session documentation observations | Each observer compares document and section fingerprints with its own checkpoint. A weak map tracks the last full comparison for each live snapshot. The adapters persist checkpoints independently of this clock. |
+| `mechanisms.ts`, `runtime/archive/mechanisms.mjs` | standalone code explanations | The main session inspects a saved record and explicitly confirms its fingerprint against the selected files. The archive keeps one private baseline per mechanism. Ordinary reads compare on demand. |
 | `links.ts` | connections between documentation, runbooks and experience | Read private link metadata with the working records in one archive transaction. Suggest either knowledge group from a mapped document and experience from a runbook. Add short topic references to the visible map after role filtering. The source Markdown stays unchanged. The workspace validates links against current headings before creation. |
 | `docs.ts` | the project's documents | `refreshDocs` (tocs and the map in one pass, pinned blocks under their documents; `tocs: false` for the map alone), `followWrite` (mid-run: the map only), `settleDocs` (after the run: the tocs and remarks of the files written), `docsReport`, `docOutline`, `docsMentioning` and `readMapped` (whole document or knowledge file, or one heading and its descendants); `[docs] dirs` takes folders or single `.md` files. The map's and a toc's markers count only on lines of their own outside code fences, so a sentence or an example naming them is never replaced; a document written again before its note went is settled again. `docStamps` observes mapped documents and local knowledge revisions, excluding the generated map itself; the next prompt settles one a script changed like one written |
 | `input.ts` | tool arguments | `parseShiftInput`, `parseHistoryCount`, `parsePath` over one set of helpers |
@@ -94,7 +95,7 @@ sequenceDiagram
   A-->>H: the turn ends
   H->>L: afterTurn(project, loop, harness, aborted)
   L->>H: letGo(instructions from the Hold, the message for a continue)
-  L->>F: settleShift — summary.md, about.md outcome, the message after
+  L->>F: settleShift — outcome and token counts in about.md, the message after
   alt continue
     L->>H: continueWith(prompt — or WAKE when the harness carried the message)
   else wait

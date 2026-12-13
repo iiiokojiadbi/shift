@@ -2,10 +2,6 @@
 import { readAbout } from './about'
 import type { HistoryEntry } from './types'
 
-export function renderSummary(messages: readonly { role: string; text: string }[]): string {
-  return `${messages.map(m => `## ${m.role}\n\n${m.text}`).join('\n\n')}\n`
-}
-
 export function renderHistory(entries: HistoryEntry[], total: number): string {
   if (entries.length === 0) return 'No shifts in this project yet.'
 

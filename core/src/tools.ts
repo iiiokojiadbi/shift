@@ -21,16 +21,29 @@ import {
   TOOL,
 } from './layout'
 import { holdShift, type Loop } from './loop'
+import { sectionRange } from './markdown'
+import { mechanismNotice } from './mechanisms'
 import { type ContextHost, observeContext } from './observed-context'
 import { type Project, startProject } from './project'
+import { isMechanism } from './records'
 import type { ShiftRole } from './role'
 import { MAIN_SHIFT_TOOLS } from './role'
 import { historyAction, isSaved } from './saved'
 import type { Settings } from './settings'
 import { setupReport } from './setup'
 import { sizeReport } from './sizes'
-import { doctrine, doctrineBody, GUIDE, GUIDES } from './texts/doctrine'
-import { ALREADY_STARTED, DISABLED, EXCLUDED, NO_BOARD, NOT_STARTED, renderSessionFiles, SHIFT_TOO_EARLY, STARTED } from './texts/prompts'
+import { doctrine, doctrineBody, guideFor } from './texts/doctrine'
+import {
+  ALREADY_STARTED,
+  DISABLED,
+  EXCLUDED,
+  knowledgePlacement,
+  NO_BOARD,
+  NOT_STARTED,
+  renderSessionFiles,
+  SHIFT_TOO_EARLY,
+  STARTED,
+} from './texts/prompts'
 import { GUIDE_SECTIONS, TOOL_TEXTS, type ToolText } from './texts/tools'
 
 const WORKER_TOOLS: ReadonlySet<string> = new Set([READ_TOOL, OUTLINE_TOOL, MENTIONS_TOOL])
@@ -106,8 +119,10 @@ const ROWS: readonly Row[] = [
       const section = GUIDE_SECTIONS.find(candidate => candidate === raw.section)
       if (raw.section !== undefined && !section) return { deny: `section must be one of ${GUIDE_SECTIONS.join(', ')}.` }
       const project = await call.project()
-      const guide = section ? GUIDES[section] : GUIDE
-      return { result: atPlaces(guide.trimEnd(), project.settings.files) }
+      const guide = guideFor(section, project.settings.docs.dirs.length > 0)
+      const showPlacement = !section || section === 'knowledge' || section === 'records'
+      const prefix = showPlacement ? `${knowledgePlacement(project.settings.knowledge)}\n\n` : ''
+      return { result: atPlaces(prefix + guide.trimEnd(), project.settings.files) }
     },
   },
   {
@@ -166,7 +181,17 @@ const ROWS: readonly Row[] = [
       try {
         const project = await call.project()
         let result: string
-        if (raw.numbered === true) {
+        const resolved = readingPath(path, project.settings.docs.dirs, project.settings.docs.maxDepth)
+        if (isMechanism(resolved)) {
+          const text = await readMapped(project, path, undefined, call.role === 'main' ? 'main' : 'worker')
+          if (raw.numbered) result = numberedText(text, raw.section)
+          else {
+            const section = raw.section === undefined ? undefined : sectionRange(text, raw.section)
+            result =
+              (await mechanismNotice(project, resolved, text)) +
+              (section ? text.split('\n').slice(section.first, section.after).join('\n').trimEnd() : text)
+          }
+        } else if (raw.numbered === true) {
           if (call.subagent || (call.role !== undefined && call.role !== 'main')) {
             const source = await readMapped(project, path, undefined, 'worker')
             result = numberedText(source, raw.section)
@@ -176,11 +201,10 @@ const ROWS: readonly Row[] = [
           }
         } else result = await readMapped(project, path, raw.section, !call.subagent && call.role === 'main' ? 'main' : 'worker')
         if (call.host) {
-          const { dirs, maxDepth } = project.settings.docs
           await observeContext(project, call.host, call.subagent ? call.childSession : project.actor, 'shift-read', {
             kind: 'read',
             role: call.role === 'worker' ? 'worker' : 'main',
-            path: readingPath(path, dirs, maxDepth),
+            path: resolved,
             ...(raw.section === undefined ? {} : { heading: raw.section }),
             text: result,
           })
@@ -222,11 +246,26 @@ const ROWS: readonly Row[] = [
     name: MENTIONS_TOOL,
     docs: true,
     run: async (raw, call) => {
+      const files = raw.files
+      if (files !== undefined) {
+        if (
+          raw.file !== undefined ||
+          !Array.isArray(files) ||
+          !files.length ||
+          files.some(file => typeof file !== 'string' || !file.trim())
+        )
+          return { deny: 'Pass files as a nonempty array of paths, or file alone for one path.' }
+        return {
+          result: await docsMentioning(
+            await call.project(),
+            files.map(file => file.trim()),
+            call.role !== 'main',
+          ),
+        }
+      }
       const file = parsePath(raw, 'file')
-
-      return file === null
-        ? { deny: 'file is the file whose name to look for.' }
-        : { result: await docsMentioning(await call.project(), file, call.role !== 'main') }
+      if (!file) return { deny: 'Pass the changed paths in files or one path in file.' }
+      return { result: await docsMentioning(await call.project(), file, call.role !== 'main') }
     },
   },
 ]
@@ -296,8 +335,8 @@ export function sessionDoctrine(settings: Settings): { doctrine: string; doctrin
   const names = shownTools(settings).map(tool => tool.name)
 
   return {
-    doctrine: atPlaces(doctrine(names), settings.files),
-    doctrineBody: atPlaces(doctrineBody(names), settings.files),
+    doctrine: atPlaces(doctrine(names, settings.knowledge), settings.files),
+    doctrineBody: atPlaces(doctrineBody(names, settings.knowledge), settings.files),
   }
 }
 

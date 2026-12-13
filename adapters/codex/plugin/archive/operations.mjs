@@ -1,8 +1,10 @@
+import { mechanismOperation } from './mechanisms.mjs'
 import { contentID, currentRecords, workingOperation } from './records.mjs'
 
-export const readActions = new Set(['page', 'links-list', 'working-list', 'list', 'read', 'waiting', 'search'])
+export const readActions = new Set(['mechanism-status', 'page', 'links-list', 'working-list', 'list', 'read', 'waiting', 'search'])
 
 export function missingArchive(action) {
+  if (action === 'mechanism-status') return { state: 'unverified' }
   if (action === 'links-list' || action === 'search') return []
   if (action === 'working-list') return {}
   if (action === 'page') return { entries: [], total: 0 }
@@ -12,6 +14,7 @@ export function missingArchive(action) {
 
 export function mayCreate(r) {
   return (
+    r.action === 'mechanism-confirm' ||
     r.action === 'link-add' ||
     r.action === 'working-write' ||
     (r.action === 'begin' && r.key && r.about && r.files['letter.md'] && r.files['board.md'])
@@ -102,14 +105,29 @@ function receipt(store, r) {
   return current ?? ''
 }
 
+// A running adapter can still send the previous format after its archive CLI was updated on disk.
+// Only strip the field between the two metadata lines that surrounded it in that format.
+function withoutDigestCount(about) {
+  return about.replace(/(\ntokens: [^\n]*\n)summary_chars: (?:unknown|\d+)\n(?=session: )/, '$1')
+}
+
 function begin(store, r) {
   if (!mayCreate(r)) throw new Error('missing shift records')
   const initial = initialID(r)
+  const about = withoutDigestCount(r.about)
+  // The same pending request may be retried by either version, even with another request key.
+  let alternate
   for (const [, entry] of store.shifts.entries(true)) {
-    if (entry.key === r.key || (entry.state === 'pending' && entry.initial === initial)) {
-      if (entry.initial !== initial) throw new Error('shift request key already used for different records')
-      return entry.id
+    if (entry.key !== r.key && entry.state !== 'pending') continue
+    if (entry.initial === initial) return entry.id
+    if (about.includes('\ntokens: unknown\nsession: ')) {
+      alternate ??= initialID({
+        ...r,
+        about: about === r.about ? about.replace('\ntokens: unknown\n', '\ntokens: unknown\nsummary_chars: unknown\n') : about,
+      })
+      if (entry.initial === alternate) return entry.id
     }
+    if (entry.key === r.key) throw new Error('shift request key already used for different records')
   }
   if (r.expected !== undefined) {
     const revisions = Object.fromEntries(Object.entries(currentRecords(store, r.session)).map(([name, record]) => [name, record.revision]))
@@ -124,7 +142,7 @@ function begin(store, r) {
     if (sameRecords(original, current)) return ''
   }
   const id = `s-${store.next('shifts').toString(16).padStart(16, '0')}`
-  save(store, { id, key: r.key, initial, state: 'pending', about: r.about, files: {} }, r.files)
+  save(store, { id, key: r.key, initial, state: 'pending', about, files: {} }, r.files)
   return id
 }
 
@@ -133,6 +151,15 @@ function finish(store, r) {
     throw new Error('invalid shift outcome')
   }
   const entry = getShift(store, r.id)
+  // Keep the original equality check for outcomes actually written by older runtimes.
+  if (entry.state === 'pending' || entry.state === 'unsettled' || withoutDigestCount(entry.about) === entry.about) {
+    const about = withoutDigestCount(r.about)
+    if (about !== r.about) {
+      const files = { ...r.files }
+      if (r.state === 'complete') delete files['summary.md']
+      r = { ...r, about, files }
+    }
+  }
   if (entry.state === 'complete' || entry.state === 'failed') {
     if (
       r.state !== entry.state ||
@@ -144,12 +171,12 @@ function finish(store, r) {
     return entry.id
   }
   if (entry.state === 'unsettled' && r.state === 'failed') throw new Error('cannot discard an unsettled letter')
-  if (Object.keys(r.files).some(name => name !== 'summary.md')) throw new Error('only the digest can be added on completion')
+  if (Object.keys(r.files).length) throw new Error('snapshot files are fixed at acceptance')
 
   entry.state = r.state
   entry.about = r.about
   if (r.state === 'complete') entry.completion = store.next('shifts')
-  save(store, entry, r.files)
+  store.shifts.set(entry.id, entry)
   if (r.state === 'complete') {
     if (r.session) {
       if (r.wait) store.waiting.set(r.session, entry.id)
@@ -224,6 +251,7 @@ function updateLinks(store, r) {
 }
 
 export function transact(store, r) {
+  if (r.action === 'mechanism-status' || r.action === 'mechanism-confirm') return mechanismOperation(store, r)
   if (r.action === 'links-list') return store.links?.() ?? []
   if (r.action === 'link-add' || r.action === 'link-remove') return updateLinks(store, r)
   if (r.action === 'working-list' && r.key === 'with-links')

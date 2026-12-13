@@ -255,6 +255,41 @@ test('resume restores a missing delivery and history replaced while detached', a
   expect(await hook('SessionStart', { source: 'resume', session_id: 'new-thread' })).toContain(marker)
 })
 
+test('resume retries only the latest knowledge instructions until they reach surviving history', async () => {
+  const { root, transcript, hook } = await fixture()
+  const settings = join(root, '.shift/settings.toml')
+  const original = await readFile(settings, 'utf8')
+  await writeFile(settings, `knowledge = "project"\n${original}`)
+  await writeFile(join(root, '.shift/workspace-id'), '3ae6434e-2939-48f5-bc7d-f64660177371')
+  const resume = () => hook('SessionStart', { source: 'resume' })
+  const persist = (text: string) =>
+    appendFile(
+      transcript,
+      `${JSON.stringify({ type: 'response_item', payload: { type: 'message', role: 'developer', content: [{ text }] } })}\n`,
+    )
+  const initial = await hook('SessionStart', { source: 'startup' })
+  expect(initial).toContain('Knowledge placement: project.')
+  await persist(initial)
+  await writeFile(settings, original)
+  expect(await resume()).toContain('Knowledge placement: local.')
+  const retry = await resume()
+  expect(retry).toContain('Knowledge placement: local.')
+  expect(retry).not.toContain('Unrelated decision marker')
+  await persist(retry)
+  expect(await resume()).toBe('')
+  const rows = archive.query<{ id: string }[]>(root, { action: 'context-list' })
+  expect(rows).toHaveLength(2)
+  expect(archive.query(root, { action: 'context-read', id: rows[0]?.id })).toMatchObject({
+    doctrine: expect.stringContaining('Knowledge placement: local.'),
+    files: null,
+  })
+  await writeFile(settings, `knowledge = "project"\n${original}`)
+  const back = await resume()
+  expect(back).toContain('Knowledge placement: project.')
+  await persist(back)
+  expect(await resume()).toBe('')
+})
+
 test('an unrecorded letter survives resume and a display command; its recorded retry is acknowledged once', async () => {
   const { root, home, transcript, hook, rawHook } = await fixture()
   const id = archive.seed(root, LETTER, BOARD)

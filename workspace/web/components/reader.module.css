@@ -72,6 +72,12 @@
   width: auto;
   min-height: auto;
 }
+.proof {
+  margin-right: auto;
+  align-self: center;
+  overflow-wrap: anywhere;
+  color: var(--sub);
+}
 .mode {
   gap: 6px;
   display: flex;

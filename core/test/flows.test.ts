@@ -151,7 +151,7 @@ test('a legacy pending shift settles and resumes without a review field', async 
     about: renderAbout({ ...meta, result: 'pending' }),
   })
   const shift: PendingShift = { ...meta, dir, letter: LETTER, hold: 'HOLD-THIS', board: `${R}/BOARD.md`, owner: `${R}/OWNER.md` }
-  await settleShift(store, { shift, before: 100, after: 10, messages: [] })
+  await settleShift(store, { shift, before: 100, after: 10 })
   const saved = await readSaved(store, dir)
   expect(saved.about).not.toContain('review:')
   expect(readAbout(saved.about).review).toBeNull()
@@ -164,7 +164,7 @@ test('the history reads the last shifts, oldest first', async () => {
     store.files.set(`${R}/BOARD.md`, BOARD.replace('the mod', name))
     const result = await acceptShift(store, { input: { ...INPUT, about: name }, sessionId: 's1', at: AT + index })
     if ('deny' in result) throw Error(result.deny)
-    await settleShift(store, { shift: result.shift, before: 100, after: 10, messages: [] })
+    await settleShift(store, { shift: result.shift, before: 100, after: 10 })
   }
   const text = await shiftHistory(store, 2)
   expect(text).not.toContain('review:')
@@ -180,7 +180,7 @@ test('resume restores the saved letter last', async () => {
   const store = await project()
   expect((await resumeShift(store)).text).toContain('No shifts')
   const shift = await accepted(store)
-  await settleShift(store, { shift, before: 100, after: 10, messages: [] })
+  await settleShift(store, { shift, before: 100, after: 10 })
   const resumed = await resumeShift(store)
   expect(resumed.text).toContain(shift.dir)
   expect(resumed.prompt).toContain(LETTER)
@@ -191,16 +191,23 @@ test('resume restores the saved letter last', async () => {
 test('after the let-go: continue goes on from the letter, however many came before; a wait leaves the note', async () => {
   const store = await project()
   const shift = await accepted(store)
-  const letGo = { shift, messages: [{ role: 'user', text: 'DIGEST' }], before: 300_000, after: 20_000 }
+  const letGo = { shift, before: 300_000, after: 20_000 }
 
+  const pending = await readSaved(store, DIR)
+  expect(pending.about).not.toContain('summary_chars:')
+  expect(pending.files).not.toHaveProperty('summary.md')
   const going = await settleShift(store, letGo)
   expect(going).toMatchObject({
     after: 'continue',
     row: `shift s-0000000000000001 done (300K → 20K), continuing from the letter — shift_history ${DIR}`,
   })
-  expect((await readSaved(store, DIR)).files['summary.md']).toContain('DIGEST')
-  expect(frontmatter((await readSaved(store, DIR)).about).get('result')).toBe('shifted (300K → 20K), continuing')
-  expect(frontmatter((await readSaved(store, DIR)).about).get('review')).toBe('updated')
+  const saved = await readSaved(store, DIR)
+  expect(saved.files).toEqual(pending.files)
+  const meta = frontmatter(saved.about)
+  expect(meta.has('summary_chars')).toBe(false)
+  expect(meta.get('tokens')).toBe('300K → 20K')
+  expect(meta.get('result')).toBe('shifted (300K → 20K), continuing')
+  expect(meta.get('review')).toBe('updated')
 
   // No count of shifts without the owner: the agent works on through as many as the work takes.
   for (let n = 0; n < 5; n++) expect((await settleShift(store, letGo)).after).toBe('continue')
@@ -226,7 +233,7 @@ test('a let-go that failed is written down; the base comes back only from this s
   expect(retry.dir).toBe('s-0000000000000002')
   expect(frontmatter((await readSaved(store, DIR)).about).get('result')).toBe('not shifted: busy')
 
-  await settleShift(store, { shift: retry, messages: [], before: 300_000, after: 20_000 })
+  await settleShift(store, { shift: retry, before: 300_000, after: 20_000 })
   expect(await shiftBase(store, 's1')).toBe(20_000)
   expect(await shiftBase(store, 's2')).toBeNull()
 })
@@ -273,7 +280,7 @@ test('an OWNER.md the settings put in the root is looked at as one in .shift/', 
 test('a later failure preserves the base of the completed shift', async () => {
   const store = await project()
   const shift = await accepted(store)
-  await settleShift(store, { shift, before: 300000, after: 20000, messages: [] })
+  await settleShift(store, { shift, before: 300000, after: 20000 })
   store.files.set(`${R}/BOARD.md`, BOARD.replace('the mod', 'a new goal'))
   await shiftNotMade(store, await accepted(store, AT + 1), 'busy', 100000)
   expect(await shiftBase(store, 's1')).toBe(20000)
@@ -282,7 +289,7 @@ test('a later failure preserves the base of the completed shift', async () => {
 test('an unchanged shift is refused against the last complete archive entry of this session', async () => {
   const store = await project()
   const shift = await accepted(store)
-  await settleShift(store, { shift, before: 100, after: 10, messages: [] })
+  await settleShift(store, { shift, before: 100, after: 10 })
   const input = { input: INPUT, sessionId: 's1', at: AT + 1 }
   expect(await acceptShift(store, input)).toMatchObject({ deny: expect.stringContaining('Nothing changed') })
   store.files.set(`${R}/OWNER.md`, 'none')

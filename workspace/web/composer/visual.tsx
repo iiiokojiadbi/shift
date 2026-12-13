@@ -6,6 +6,7 @@ import './controls.css'
 import { Editor } from '@tiptap/core'
 import { TextSelection } from '@tiptap/pm/state'
 import { onSettled } from 'solid-js'
+import { decisionDocument } from './decision-document'
 import { extensions, loadDocument, paste } from './document'
 import { type EditFocus, findCaret } from './inline'
 import { ownerRules, protectDecisionEdge } from './owner'
@@ -36,7 +37,7 @@ export function Visual(props: VisualProps) {
     const blocks = extensions(undefined, record)
     const editor: Editor = new Editor({
       element: root,
-      extensions: props.owner === 'permanent' ? [...blocks, recipients] : blocks,
+      extensions: props.owner ? [...blocks, recipients] : blocks,
       injectCSS: false,
       editorProps: {
         attributes: { name: props.name, 'aria-label': props.label, role: 'textbox', 'aria-multiline': 'true' },
@@ -61,7 +62,11 @@ export function Visual(props: VisualProps) {
       },
     })
     const audience = props.owner === 'permanent' ? recipientEditor(editor, props.initialRecipients ?? []) : undefined
-    const serialize = loadDocument(editor, props.value, audience?.load, props.generatedToc)
+    const serialize = loadDocument(editor, props.value, {
+      prepare: audience?.load,
+      generatedToc: props.generatedToc,
+      decisions: props.owner ? decisionDocument(editor.schema, props.value) : undefined,
+    })
     if (props.owner === 'temporary') ownerRules(editor)
     props.ready?.(editor)
     let pending: typeof editor.state.doc | undefined

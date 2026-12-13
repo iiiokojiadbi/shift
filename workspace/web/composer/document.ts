@@ -106,15 +106,25 @@ export function preview(source: string) {
   return Array.from(content.childNodes)
 }
 
+interface LoadOptions {
+  prepare?: (node: Block) => Block
+  generatedToc?: boolean
+  decisions?: {
+    parts: ReturnType<typeof markdownBlocks>
+    read: (raw: string) => Block
+    write: (node: Block) => string
+  }
+}
+
 // Only rewrite modified blocks. ProseMirror reuses untouched nodes across transactions.
-export function loadDocument(editor: Editor, source: string, prepare?: (node: Block) => Block, generatedToc = false) {
+export function loadDocument(editor: Editor, source: string, { prepare, generatedToc, decisions }: LoadOptions) {
   const eol = source.includes('\r\n') ? '\r\n' : '\n'
-  const parts = markdownBlocks(source, generatedToc)
-  const rendered = editor.view.dom.getAttribute('name') === 'record' ? noteBlocks(source) : undefined
+  const parts = decisions?.parts ?? markdownBlocks(source, generatedToc)
+  const rendered = !decisions && editor.view.dom.getAttribute('name') === 'record' ? noteBlocks(source) : undefined
   const original = parts.map(({ start, end, protectedSource }, index) => {
     const raw = source.slice(start, end)
     const before = source.slice(parts[index - 1]?.end ?? 0, start)
-    const decoded = decode(editor.schema, raw, protectedSource)
+    const decoded = decisions?.read(raw) ?? decode(editor.schema, raw, protectedSource)
     const node = prepare ? prepare(decoded) : decoded
     const note = protectedSource && raw.includes('[^') && rendered?.get(start)
     if (note) notes.set(node, note)
@@ -145,6 +155,7 @@ export function loadDocument(editor: Editor, source: string, prepare?: (node: Bl
       )
   }
   const positions = new WeakMap(original.map((part, index) => [part.node, index]))
+  const write = decisions?.write ?? encode
   const cached = new WeakMap<Block, string>()
   for (const part of original) cached.set(part.node, part.raw)
   return (doc: Block) => {
@@ -162,7 +173,7 @@ export function loadDocument(editor: Editor, source: string, prepare?: (node: Bl
           const previous = blocks[i - 1]
           const neighbors = index !== undefined && previous && positions.get(previous) === index - 1
           const gap = !i ? (original[0]?.before ?? '') : neighbors ? original[index]?.before : sameLayout && part ? part.before : eol + eol
-          const text = cached.get(node) ?? (part?.node.eq(node) ? part.raw : encode(node).replaceAll('\n', eol))
+          const text = cached.get(node) ?? (part?.node.eq(node) ? part.raw : write(node).replaceAll('\n', eol))
           cached.set(node, text)
           return (gap ?? eol + eol) + text
         })

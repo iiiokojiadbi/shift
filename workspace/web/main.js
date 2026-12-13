@@ -1,5 +1,6 @@
 import '@ui-sdk/core/web.css'
 import { KNOWLEDGE_GROUPS, knowledgeGroup, NAMES, recordName, storageName } from '../../core/src/layout'
+import { isMechanism } from '../../core/src/records'
 import { configure, t } from './i18n'
 import './tokens.css'
 import './layout.css'
@@ -624,7 +625,8 @@ function readDocument(data, path, section, anchor) {
     anchor,
     follow: followReference,
     openDocument: (file, hash) => open.document(file, undefined, hash),
-    related: { path, section, endpoint: endpoint('links'), open: open.document },
+    mechanism: data.mechanism,
+    related: isMechanism(path) ? undefined : { path, section, endpoint: endpoint('links'), open: open.document },
   })
 }
 const open = {

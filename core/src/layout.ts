@@ -61,7 +61,6 @@ export const NAMES = {
   settings: 'settings.toml',
   knowledge: 'knowledge',
   about: 'about.md',
-  summary: 'summary.md',
 } as const
 
 // Keep the original storage key for existing revisions, draft hashes and snapshot identities.
@@ -115,8 +114,9 @@ export const HOLD = LETTER_SECTIONS[3]
 export const AFTER = ['continue', 'wait'] as const
 export const SHIFT_REVIEWS = ['updated', 'no_changes_needed'] as const
 // Existing records keep their names, revisions and entry formats.
-export const KNOWLEDGE_GROUPS = ['runbook', 'experience'] as const
+export const KNOWLEDGE_GROUPS = ['runbook', 'experience', 'mechanism'] as const
 export function knowledgeGroup(name: string) {
+  if (/^mechanism(?:-|\.)/.test(name)) return 'mechanism'
   return /^runbook(?:-|\.)/.test(name) ? 'runbook' : 'experience'
 }
 export const KINDS = {
@@ -125,6 +125,7 @@ export const KINDS = {
   runbook: ['**Shows.**'],
   facts: ['**Source.**'],
   experience: ['**Why.**', '**Do.**'],
+  mechanism: [],
 } as const satisfies Record<string, readonly string[]>
 
 // The length limit for the description shown in shift history.

@@ -56,13 +56,10 @@ export type Loop = {
 export type LetGoHarness = {
   // How full the history is now; undefined before the first reading.
   fill(): Promise<number | undefined>
-  // Lets the history go with the instructions: what it went into and the fills around it, or why it did not. `carry`
+  // Lets the history go with the instructions: reports the fills around it, or why it did not. `carry`
   // is the message a harness able to put it into the replacement history takes; `carried` says that it did, and then
   // the message is never told again as the turn's prompt.
-  letGo(
-    instructions: string,
-    carry?: string,
-  ): Promise<{ messages: readonly { role: string; text: string }[]; before?: number; after?: number; carried?: boolean } | { skip: string }>
+  letGo(instructions: string, carry?: string): Promise<{ before?: number; after?: number; carried?: boolean } | { skip: string }>
   // Starts the agent's next turn with the prompt, and what the owner's held messages carried besides their text.
   continueWith(prompt: string, attachments?: readonly unknown[], receipt?: WaitNote): Promise<void>
   // The host confirms a queued letter when its message appears in branch history.
@@ -172,7 +169,6 @@ async function letGoShift(project: Project, loop: Loop, harness: LetGoHarness, s
       project,
       {
         shift,
-        messages: done.messages,
         parkWait: harness.parkWait,
         carried: done.carried,
         before: done.before ?? before,

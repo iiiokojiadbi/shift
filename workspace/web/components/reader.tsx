@@ -4,10 +4,11 @@ import { Plugin, PluginKey } from '@tiptap/pm/state'
 import { Decoration, DecorationSet } from '@tiptap/pm/view'
 import { createSignal, onSettled, Show } from 'solid-js'
 import { sectionRange } from '../../../core/src/markdown'
+import type { MechanismStatus } from '../../../core/src/mechanisms'
 import { type Duration, decisionPage, permanentRecipients, saveDecisionPage } from '../../decisions'
 import { checkDecisionBlocks, ownerError } from '../composer/owner'
 import { Visual } from '../composer/visual'
-import { t } from '../i18n'
+import { date, t } from '../i18n'
 import { fragment } from '../markdown'
 import { api, run } from '../ui'
 import { Action, Confirmation } from './controls'
@@ -16,6 +17,7 @@ import { Related, type RelatedView } from './related'
 
 interface Reader {
   text: string
+  mechanism?: MechanismStatus
   presentation?: string
   related?: RelatedView
   mapTargets?: (() => Promise<void>)[]
@@ -135,6 +137,22 @@ function excerpt(source: string, heading: string) {
   return { text, replace: (value: string) => source.slice(0, start) + value + source.slice(start + text.length) }
 }
 
+function checkLabel(check: MechanismStatus) {
+  if (check.state === 'unknown') return t('mechanismUnknown')
+  if (check.state === 'unverified') return t('mechanismUnverified')
+  return [
+    check.state === 'match' && t('mechanismMatch'),
+    check.changed?.length ? t('mechanismChanged', { paths: check.changed.join(', ') }) : '',
+    check.unavailable?.length ? t('mechanismMissing', { paths: check.unavailable.join(', ') }) : '',
+    check.at && date(check.at),
+    check.branch,
+    check.commit?.slice(0, 8),
+    check.dirty && t('mechanismDirty'),
+  ]
+    .filter(Boolean)
+    .join(' · ')
+}
+
 function TextView(props: Reader) {
   const edit = props.edit
   const related = props.related
@@ -172,6 +190,7 @@ function TextView(props: Reader) {
   const [base, setBase] = createSignal(initial)
   const [value, setValue] = createSignal(initial)
   const [generation, reset] = createSignal(1)
+  const [check, setCheck] = createSignal(props.mechanism)
   const [busy, setBusy] = createSignal(false)
   const [problem, setProblem] = createSignal('')
   const [discard, setDiscard] = createSignal(false)
@@ -206,7 +225,12 @@ function TextView(props: Reader) {
     setBusy(true)
     let text = value()
     try {
-      if (owner) text = saveDecisionPage(original, owner, text, audience())
+      if (owner) {
+        const order = ownerEditor?.state.doc.content.content
+          .filter(node => node.type.name === 'heading' && node.attrs.level === 2)
+          .map(node => node.attrs.originalGroup)
+        text = saveDecisionPage(original, owner, text, audience(), order)
+      }
       if (part) text = part.replace(text)
       // Older workspace servers return only the saved text. Check it again
       // before using a fresh revision for the next write.
@@ -216,6 +240,7 @@ function TextView(props: Reader) {
         revision = current.revision
       }
       const result = await api(edit.path, { action: 'replace', input: { text, revision } })
+      setCheck(result.mechanism)
       revision = result.revision
       original = result.text
       if (part) part = currentSection()
@@ -255,6 +280,9 @@ function TextView(props: Reader) {
   return (
     <div class={styles.reader}>
       <div class={styles.mode}>
+        <Show keyed when={check()}>
+          {status => <small class={styles.proof}>{dirty() ? t('mechanismUnverified') : checkLabel(status)}</small>}
+        </Show>
         <Show when={problem()}>
           <span role="alert">{problem()}</span>
         </Show>

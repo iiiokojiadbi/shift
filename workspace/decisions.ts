@@ -148,16 +148,35 @@ function writeRecord(source: string, title: string, groups: Group[]) {
   return source.includes('\r\n') ? text.replaceAll('\n', '\r\n') : text
 }
 
-export function saveDecisionPage(source: string, page: Duration, value: string, recipients?: readonly Recipient[]) {
+export function saveDecisionPage(
+  source: string,
+  page: Duration,
+  value: string,
+  recipients?: readonly Recipient[],
+  order?: readonly (number | null)[],
+) {
   const record = parse(source)
   if (!record) throw new DecisionError('legacy')
   // Keep the other page's groups in place. Within mixed groups fill the existing
   // slots in order so a one-line edit leaves neighboring decisions untouched.
   const edits = editedGroups(value, page, recipients)
   const ordered = [...edits]
+  // Titles can repeat. Keep the hidden half of a mixed group with the exact
+  // heading that moved. A renamed group still leaves the other page untouched.
+  const origins = new Map<Group, Group>()
+  if (order) {
+    const visible = record.groups.filter(group => group.heading && group.rules.some(rule => belongs(rule, page)))
+    for (const [index, slot] of order.entries()) {
+      const previous = slot == null ? undefined : visible[slot]
+      const edited = edits[index + 1]
+      if (previous && edited && previous.heading === edited.heading && !origins.has(previous)) origins.set(previous, edited)
+    }
+  }
+  const reserved = new Set(origins.values())
   const groups: Group[] = []
   for (const group of record.groups) {
-    const index = edits.findIndex(item => item.heading === group.heading)
+    const match = origins.get(group)
+    const index = match ? edits.indexOf(match) : edits.findIndex(item => item.heading === group.heading && !reserved.has(item))
     if (index < 0) {
       groups.push({ heading: group.heading, rules: group.rules.filter(rule => !belongs(rule, page)) })
       continue

@@ -22,6 +22,7 @@ import {
 } from '../layout'
 import type { Placement, Settings } from '../settings'
 import type { HandedBack, PendingShift, Recent, SessionFile, ShiftAfter, Work } from '../types'
+import { REVIEW_SCOPE } from './tools'
 
 // The `note=` of each kind of note the mod tells the agent, so it tells the note from what the note came with.
 export const NOTE_KINDS = {
@@ -57,22 +58,19 @@ export function unassistedInstructions(files: Settings['files']): string {
 // The board and the knowledge map follow a shift. Session files are delivered separately.
 // Each file goes in a tag with its path: the records carry headings and code blocks of their own, so neither can mark where a file ends.
 export function renderWork(work: Work | null, knowledge: Placement | null, owner: string): string {
-  if (work === null) return `There is no board at ${BOARD}.`
-  return [`**Board**\n\n${fileBlock(BOARD, work.board)}`, `Knowledge placement: ${placement(knowledge, owner)}.`].join('\n\n---\n\n')
+  const board = work === null ? `There is no board at ${BOARD}.` : `**Board**\n\n${fileBlock(BOARD, work.board)}`
+  return [board, knowledgePlacement(knowledge, owner)].join('\n\n---\n\n')
 }
 
-// Where new knowledge goes, by the owner's \`knowledge\` setting.
-function placement(knowledge: Placement | null, owner: string): string {
-  if (knowledge === 'local') return 'here: the owner set knowledge = "local"'
-  if (knowledge === 'project') return 'to the project\'s docs: the owner set knowledge = "project"'
-  if (knowledge === 'split') return `split by the boundary in ${owner}: the owner set knowledge = "split"`
-
-  return `here until the owner sets knowledge in ${SETTINGS}; ask them once`
+export function knowledgePlacement(knowledge: Placement | null, owner = OWNER): string {
+  if (knowledge === 'project') return 'Knowledge placement: project. Use project docs for shared knowledge. Keep private facts local.'
+  if (knowledge === 'split') return `Knowledge placement: split. Follow ${owner}. Keep uncertain items local.`
+  return 'Knowledge placement: local. Keep knowledge in Shift.'
 }
 
-export function renderWorkerContext(records: readonly SessionFile[]) {
+export function renderWorkerContext(records: readonly SessionFile[], managed = true) {
   const doctrine = `<${MOD} note="worker instructions">
-Follow the owner's decisions and use the project glossary. Check the documentation map and open relevant sections and linked ↳ topics with shift_read when available. Report results, conflicts and any needed record changes to the main session. Only the main session manages Shift records and makes shifts.
+Follow the owner's decisions and use the project glossary. ${managed ? 'Follow the project style and use the map for managed docs.' : 'Native docs: use project tools and conventions without adding Shift markup.'} Open relevant knowledge and linked ↳ topics with shift_read when available. Report results, conflicts, verified procedures and pitfalls, mechanisms worth explaining so the next stretch can skip retracing code, and needed record changes to the main session. Only the main session manages Shift records and makes shifts.
 </${MOD}>`
   const files = records.length ? records.map(each => fileBlock(each.path, each.text)).join('\n\n') : null
   const observation = { role: 'worker' as const, doctrine, files }
@@ -188,7 +186,7 @@ export function resumePrompt(letter: string, back: HandedBack, outcome: string |
 // What starts the turn after /unshift when the owner wrote nothing with it: the letter is already in the history.
 export const RESUME_GO = `<${MOD} note="from the mod after /${RESUME_COMMAND}">Pick up from the shift above: continue from "${NEXT}".</${MOD}>`
 
-export const SHIFT_CHECKLIST = `Check the board and affected docs, section summaries and owner rules. Update records. Write ${LETTER} with ## headings (${LETTER_SECTIONS.join(', ')}). Open with 2–3 sentences on results (up to ${ABOUT_MAX} characters). In Next include the case ID if applicable, next action and completion check. Use "none" for empty sections. Call \`${TOOL}\` with \`review\` (updated or no_changes_needed) and \`after\` (continue independently or wait for the owner).`
+export const SHIFT_CHECKLIST = `Check the board and ${REVIEW_SCOPE}. Update records. Write ${LETTER} with ## headings (${LETTER_SECTIONS.join(', ')}). Open with 2–3 sentences on results (up to ${ABOUT_MAX} characters). In Next include the case ID if applicable, next action and completion check. Use "none" for empty sections. Call \`${TOOL}\` with \`review\` (updated or no_changes_needed) and \`after\` (continue independently or wait for the owner).`
 
 // The owner's /shift: their word to shift now, the first hint or not, with what they typed after the command.
 export const SHIFT_NOW = (words: string) =>

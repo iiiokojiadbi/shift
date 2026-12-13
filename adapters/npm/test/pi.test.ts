@@ -192,7 +192,8 @@ test('a shift lets go once the run settles and continues; an aborted run lets no
     '.shift/OWNER.md': 'none\n',
     '.shift/settings.toml': 'commit = true\n',
   }
-  const going = load(await project(records))
+  const root = await project(records)
+  const going = load(root)
   await going.on('session_start')
   await expect(going.call('shift', { letter: '.shift/letter.md', after: 'continue' })).rejects.toThrow('Pass review')
   expect(await going.call('shift', { review: 'no_changes_needed', letter: '.shift/letter.md', after: 'continue', about: 'a' })).toContain(
@@ -205,6 +206,9 @@ test('a shift lets go once the run settles and continues; an aborted run lets no
   expect(await going.on('input', { text: 'OWNER WORDS', source: 'interactive', streamingBehavior: 'steer' })).toEqual({ action: 'handled' })
   expect(await going.on('input', { text: '/tasks', source: 'interactive' })).toBeUndefined()
   await going.on('agent_settled', { aborted: false })
+  const saved = native.latest(root)
+  expect(saved?.about).toContain('tokens: 300K → 20K')
+  expect(saved?.files['summary.md']).toBeUndefined()
   expect(going.sent).toHaveLength(1)
   expect(going.sent[0]).toContain('Shift done')
   expect(going.sent[0]).toEndWith('OWNER WORDS')

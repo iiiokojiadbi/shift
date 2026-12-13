@@ -34,8 +34,7 @@ var NAMES = {
   shift: "SHIFT.md",
   settings: "settings.toml",
   knowledge: "knowledge",
-  about: "about.md",
-  summary: "summary.md"
+  about: "about.md"
 };
 var BOARD_KEY = "board.md";
 var recordName = (name) => name === BOARD_KEY ? NAMES.board : name;
@@ -72,8 +71,10 @@ var NEXT = LETTER_SECTIONS[1];
 var HOLD = LETTER_SECTIONS[3];
 var AFTER = ["continue", "wait"];
 var SHIFT_REVIEWS = ["updated", "no_changes_needed"];
-var KNOWLEDGE_GROUPS = ["runbook", "experience"];
+var KNOWLEDGE_GROUPS = ["runbook", "experience", "mechanism"];
 function knowledgeGroup(name) {
+  if (/^mechanism(?:-|\.)/.test(name))
+    return "mechanism";
   return /^runbook(?:-|\.)/.test(name) ? "runbook" : "experience";
 }
 var KINDS = {
@@ -81,7 +82,8 @@ var KINDS = {
   lessons: ["**Why.**", "**Not when.**"],
   runbook: ["**Shows.**"],
   facts: ["**Source.**"],
-  experience: ["**Why.**", "**Do.**"]
+  experience: ["**Why.**", "**Do.**"],
+  mechanism: []
 };
 var ABOUT_MAX = 400;
 var HISTORY_DEFAULT = 10;
@@ -325,7 +327,7 @@ function historyWindow(settings) {
 }
 var DEFAULT_SETTINGS = {
   enabled: true,
-  knowledge: null,
+  knowledge: "local",
   history: { full: 1, brief: 9 },
   hints: { soft: true },
   commit: false,
@@ -432,7 +434,7 @@ var SETTING_KEYS = [
     since: "0.3.0",
     kind: "docs",
     at: ["docs", "dirs"],
-    about: "List of project-relative directories or individual Markdown files to map and maintain. [] disables project documentation."
+    about: "List of project-relative directories or individual Markdown files to map and maintain. [] selects Native (use existing docs as written). A nonempty list selects Managed."
   },
   {
     key: "docs.max_pinned",
@@ -890,11 +892,13 @@ function linkSource(a, b) {
   const group = (path) => path.startsWith(`${KNOWLEDGE}/`) ? knowledgeGroup(path.slice(KNOWLEDGE.length + 1)) : "document";
   const left = group(a);
   const right = group(b);
-  if (left === right)
+  if (left === "mechanism" || right === "mechanism" || left === right)
     return null;
   return left === "experience" || right === "document" ? a : b;
 }
 function linkProblem(row, targets) {
+  if ([row.file, row.document].some((path) => path.startsWith(`${KNOWLEDGE}/`) && knowledgeGroup(basename(path)) === "mechanism"))
+    return "Mechanisms are standalone and cannot be linked";
   const knowledge = targets.find((item) => item.path === row.file && item.path.startsWith(`${KNOWLEDGE}/`));
   const doc = targets.find((item) => item.path === row.document);
   if (!knowledge)
@@ -962,7 +966,6 @@ function renderAbout(meta) {
     ...meta.review === undefined ? [] : [`review: ${meta.review}`],
     `result: ${meta.result.replace(/\s*\r?\n\s*/g, " ")}`,
     `tokens: ${tokens}`,
-    `summary_chars: ${meta.summaryChars ?? "unknown"}`,
     `session: ${meta.sessionId}`,
     "---",
     ""
@@ -986,26 +989,191 @@ function readAbout(text) {
   };
 }
 
+// adapters/npm/core/texts/tools.ts
+var REVIEW_SCOPE = "affected documentation, section summaries, owner decisions and knowledge";
+var REVIEW_DESCRIPTION = `Review ${REVIEW_SCOPE}. Check for missed procedures and pitfalls or hard-won explanations of mechanisms verified this stretch. Use updated if you added or revised any of these during the stretch, otherwise no_changes_needed. The letter alone does not count.`;
+var TOOL_DESCRIPTION = `Shift the main session after reviewing records and writing the letter. For the format use ${GUIDE_TOOL}(section="letter"). After acceptance end the turn with one line for continue or your full answer for wait.`;
+var GUIDE_SECTIONS = [
+  "board",
+  "owner",
+  "glossary",
+  "knowledge",
+  "mechanism",
+  "docs",
+  "editing",
+  "letter",
+  "flow",
+  "records",
+  "migration"
+];
+var GUIDE_DESCRIPTION = "Request one topic before writing. Use mechanism to save and verify how code works for your next stretch, editing for edits by revision, letter for a shift, flow for refusals and history, records for the detailed reference or migration for upgrades.";
+var SETUP_DESCRIPTION = "Show the project's effective settings, defaults and the version that introduced each key, the record checks a shift makes, the files loaded into the session and any changes since they were loaded, document remarks and the layout of .shift/. Call without a section to list every missing map summary in active mapped documents and local knowledge.";
+var SETUP_SCHEMA = { type: "object", properties: {} };
+var HISTORY_DESCRIPTION = `Past shifts in brief, oldest first: their IDs, outcomes and descriptions. count — how many of the latest (default ${HISTORY_DEFAULT}).`;
+var STATUS_DESCRIPTION = "How full the history is: used of the window, where the harness lets it go by itself, the growth since the last shift, when the next shift hints come, and what the history grew from most. Read-only.";
+var STATUS_SCHEMA = { type: "object", properties: {} };
+var OUTLINE_DESCRIPTION = "A document's description and its ## and ### sections with line numbers, to read only the section you need. path — from the project's root.";
+var OUTLINE_SCHEMA = {
+  type: "object",
+  properties: { path: { type: "string", description: "The document, from the project's root." } },
+  required: ["path"]
+};
+var MENTIONS_DESCRIPTION = "Pass changed paths together in files. Returns only documents that mention a filename as a whole word, ignoring folders. Use files or file, never both.";
+var MENTIONS_SCHEMA = {
+  type: "object",
+  properties: {
+    files: { type: "array", items: { type: "string" }, minItems: 1, description: "Changed paths or filenames." },
+    file: { type: "string", description: "Single path or filename." }
+  }
+};
+var GUIDE_SCHEMA = {
+  type: "object",
+  properties: {
+    section: { type: "string", enum: [...GUIDE_SECTIONS], description: "Optional part to read. Omit for the complete guide." }
+  }
+};
+var HISTORY_SCHEMA = {
+  type: "object",
+  properties: {
+    action: { type: "string", enum: ["list", "read", "compare", "export", "delete", "search"] },
+    id: { type: "string", description: "Saved shift ID." },
+    query: { type: "string", description: "Local search across saved shift records." },
+    before: { type: "string", description: "List shifts older than this saved ID (exclusive)." },
+    other: { type: "string", description: "Second ID to compare against." },
+    file: { type: "string", description: "Record to read, default letter.md." },
+    count: {
+      type: "integer",
+      minimum: 1,
+      maximum: HISTORY_MAX,
+      description: `How many of the latest shifts to show, default ${HISTORY_DEFAULT}.`
+    }
+  }
+};
+var TOOL_SCHEMA = {
+  type: "object",
+  properties: {
+    letter: {
+      type: "string",
+      description: `The logical path of the applied working letter, usually ${LETTER}. Open "Where I am" with 2–3 short sentences about the work and its outcome. Shift uses that paragraph in history.`
+    },
+    after: {
+      type: "string",
+      enum: [...AFTER],
+      description: "continue — you go on right after the shift; wait — you wait for the owner."
+    },
+    review: { type: "string", enum: [...SHIFT_REVIEWS], description: REVIEW_DESCRIPTION },
+    about: {
+      type: "string",
+      description: `Optional legacy description. Omit when using the opening paragraph of the letter.`
+    }
+  },
+  required: ["letter", "after", "review"]
+};
+var START_DESCRIPTION = "Initialize Shift in this project when the owner explicitly asks to start using it. Do not call it otherwise.";
+var TOOL_TEXTS = {
+  [START_TOOL]: {
+    label: "Start Shift",
+    description: START_DESCRIPTION,
+    schema: {
+      type: "object",
+      properties: {
+        language: {
+          type: "string",
+          enum: ["ru", "en"],
+          description: "Initial rule wording: ru (default) for Russian, en otherwise. Future decisions follow the user's language."
+        }
+      }
+    }
+  },
+  [READ_TOOL]: {
+    label: "Read knowledge or documentation",
+    description: "Read the project map at .shift/SHIFT.md or a project document or local knowledge file it lists. Pass an exact heading to read its text and nested entries. Omit section for the whole file. Use numbered=true for absolute line numbers. For the main session this opens an editable project document and returns its revision.",
+    schema: {
+      type: "object",
+      properties: { path: { type: "string" }, section: { type: "string" }, numbered: { type: "boolean" } },
+      required: ["path"]
+    }
+  },
+  [RECORD_TOOL]: {
+    label: "Working records",
+    description: 'For mapped project documents use replace with path, revision from shift_read(numbered=true), lines and replacement. After conflicts reread the whole document and reconsider the edit. Read internal Markdown by logical name. Replace at the current revision with replacement and either lines or a unique literal find. For a full letter use list to get its revision, then replace with lines="all". For mechanism inspect and confirm see shift_guide(section="mechanism"). For record formats, drafts, import or delete use shift_guide with the record topic or section="editing".',
+    schema: {
+      type: "object",
+      properties: {
+        action: {
+          type: "string",
+          enum: ["list", "read", "replace", "checkout", "apply", "drafts", "discard", "delete", "import", "inspect", "confirm"]
+        },
+        path: { type: "string", description: "Editable mapped document, instead of name. Only for replace with lines." },
+        name: { type: "string", description: "BOARD.md, letter.md, OWNER.md, GLOSSARY.md, SHIFT.md or knowledge/<name>.md" },
+        revision: {
+          type: "string",
+          description: 'Current revision from list or read. Use "new" only for a missing record. For confirm use the m- revision from inspect.'
+        },
+        numbered: { type: "boolean", description: "Read with 1-based line numbers, excluding the revision header." },
+        lines: { type: "string", description: 'Replace whole lines "7", "7-12" inclusive, or "all". Omit find and section.' },
+        find: { type: "string" },
+        replacement: { type: "string", description: "New Markdown without line numbers. An empty string deletes the selection." },
+        section: { type: "string" }
+      },
+      required: ["action"]
+    }
+  },
+  [GUIDE_TOOL]: {
+    label: "Shift guide",
+    description: GUIDE_DESCRIPTION,
+    schema: GUIDE_SCHEMA
+  },
+  [TOOL]: { label: "Shift", description: TOOL_DESCRIPTION, schema: TOOL_SCHEMA },
+  [HISTORY_TOOL]: {
+    label: "Shift history",
+    description: HISTORY_DESCRIPTION,
+    schema: HISTORY_SCHEMA
+  },
+  [STATUS_TOOL]: {
+    label: "Shift status",
+    description: STATUS_DESCRIPTION,
+    schema: STATUS_SCHEMA
+  },
+  [SIZES_TOOL]: {
+    label: "Shift sizes",
+    description: "Report estimated token counts by entity for the session and continuation, and for the last three saved letters. Returns sizes and paths only.",
+    schema: SETUP_SCHEMA
+  },
+  [SETUP_TOOL]: {
+    label: "Shift setup",
+    description: `${SETUP_DESCRIPTION} Use section runtime for archive information or tasks for Shift board commands.`,
+    schema: { type: "object", properties: { section: { type: "string", enum: ["runtime", "tasks", "sbd"] } } }
+  },
+  [OUTLINE_TOOL]: {
+    label: "Document outline",
+    description: OUTLINE_DESCRIPTION,
+    schema: OUTLINE_SCHEMA
+  },
+  [MENTIONS_TOOL]: {
+    label: "Documents mentioning files",
+    description: MENTIONS_DESCRIPTION,
+    schema: MENTIONS_SCHEMA
+  }
+};
+
 // adapters/npm/core/texts/prompts.ts
 function renderWork(work, knowledge, owner) {
-  if (work === null)
-    return `There is no board at ${BOARD}.`;
-  return [`**Board**
+  const board = work === null ? `There is no board at ${BOARD}.` : `**Board**
 
-${fileBlock(BOARD, work.board)}`, `Knowledge placement: ${placement(knowledge, owner)}.`].join(`
+${fileBlock(BOARD, work.board)}`;
+  return [board, knowledgePlacement(knowledge, owner)].join(`
 
 ---
 
 `);
 }
-function placement(knowledge, owner) {
-  if (knowledge === "local")
-    return 'here: the owner set knowledge = "local"';
+function knowledgePlacement(knowledge, owner = OWNER) {
   if (knowledge === "project")
-    return `to the project's docs: the owner set knowledge = "project"`;
+    return "Knowledge placement: project. Use project docs for shared knowledge. Keep private facts local.";
   if (knowledge === "split")
-    return `split by the boundary in ${owner}: the owner set knowledge = "split"`;
-  return `here until the owner sets knowledge in ${SETTINGS}; ask them once`;
+    return `Knowledge placement: split. Follow ${owner}. Keep uncertain items local.`;
+  return "Knowledge placement: local. Keep knowledge in Shift.";
 }
 function renderSessionFiles(files) {
   if (files.length === 0)
@@ -1073,7 +1241,7 @@ function continuePrompt(letter, back) {
 }
 var WAKE = `The shift is done and your letter is above. Continue from "${NEXT}".`;
 var RESUME_GO = `<${MOD} note="from the mod after /${RESUME_COMMAND}">Pick up from the shift above: continue from "${NEXT}".</${MOD}>`;
-var SHIFT_CHECKLIST = `Check the board and affected docs, section summaries and owner rules. Update records. Write ${LETTER} with ## headings (${LETTER_SECTIONS.join(", ")}). Open with 2–3 sentences on results (up to ${ABOUT_MAX} characters). In Next include the case ID if applicable, next action and completion check. Use "none" for empty sections. Call \`${TOOL}\` with \`review\` (updated or no_changes_needed) and \`after\` (continue independently or wait for the owner).`;
+var SHIFT_CHECKLIST = `Check the board and ${REVIEW_SCOPE}. Update records. Write ${LETTER} with ## headings (${LETTER_SECTIONS.join(", ")}). Open with 2–3 sentences on results (up to ${ABOUT_MAX} characters). In Next include the case ID if applicable, next action and completion check. Use "none" for empty sections. Call \`${TOOL}\` with \`review\` (updated or no_changes_needed) and \`after\` (continue independently or wait for the owner).`;
 var TURN_END = {
   continue: "End the turn with one line and do nothing more",
   wait: "End the turn with your answer to the owner, whole — what you did and found, what you ask them to decide — and do nothing more: it is all the owner reads before you wait, they see neither your records nor this call"
@@ -1338,6 +1506,35 @@ function checkOwner(owner, { allowLegacy = false } = {}) {
   return rules ? null : `${OWNER}: write a decision or "none".`;
 }
 var isKind = (kind) => Object.hasOwn(KINDS, kind);
+function isMechanism(path) {
+  return path.startsWith(`${KNOWLEDGE}/`) && /^mechanism(?:-[^/\\:`\p{Cc}]+)?\.md$/u.test(path.slice(KNOWLEDGE.length + 1));
+}
+function mechanismSources(text) {
+  if (frontmatter(text).get("kind") !== "mechanism" || !title(text))
+    throw Error("Expected kind: mechanism and a # title.");
+  const topics = blocks(text, 2);
+  function body(name) {
+    const hits = topics.filter((row) => row.title === name);
+    const value = hits[0]?.body.replace(/<!--[\s\S]*?-->/g, "").trim();
+    if (hits.length !== 1 || !value)
+      throw Error(`Provide one nonempty ## ${name} section.`);
+    return value;
+  }
+  body("Verification");
+  const paths = new Set;
+  for (const line of unfenced(body("Entry points")).split(`
+`)) {
+    if (!line.trim())
+      continue;
+    const path = /^\s*[-*+]\s+`([^`]+)`(?:\s|$)/.exec(line)?.[1];
+    if (!path || !isInside(path) || normalize(path) !== path || /[\\:\p{Cc}]/u.test(path) || path.split("/").some((p) => /^\.(git|shift)$/i.test(p)))
+      throw Error("List each entry point as - `src/file.ts` followed by its role. Use project paths outside .git and .shift.");
+    paths.add(path);
+  }
+  if (!paths.size)
+    throw Error("List the source files under ## Entry points.");
+  return [...paths];
+}
 var hasCommand = (body) => /^ {0,3}(```|~~~)/m.test(body) || /^ {4}\S/m.test(body);
 function checkKnowledge({ name, text }) {
   const where = `${KNOWLEDGE}/${name}`;
@@ -1355,6 +1552,16 @@ function checkKnowledge({ name, text }) {
   const size = overLimit(where, text, KNOWLEDGE_MAX_LINES, `drop what is dead, then split the rest by topic into ${kind}-<topic>.md files.`) ?? dated(where, text, "Knowledge has no dates: an entry that lied is fixed or removed when it is used.");
   if (size !== null)
     return size;
+  if (kind === "mechanism") {
+    if (!isMechanism(where))
+      return `${where} needs a valid mechanism-<subject>.md name.`;
+    try {
+      mechanismSources(text);
+      return null;
+    } catch (error) {
+      return `${where} ${String(error)} See shift_guide(section="mechanism").`;
+    }
+  }
   const fields = KINDS[kind];
   const lacking = blocks(text, 3).filter((e) => fields.some((f) => !e.body.includes(f)) || kind === "runbook" && !hasCommand(e.body) && !e.body.includes("**Steps.**"));
   if (lacking.length > 0) {
@@ -1369,13 +1576,13 @@ function knowledgeMap(files) {
       const about = frontmatter(text).get("about");
       return [
         `- \`${KNOWLEDGE}/${name}\` — ${[title(text), about].filter(Boolean).join(" — ")}`,
-        ...mapSectionRows(mappedSections(text))
+        ...group === "mechanism" ? [] : mapSectionRows(mappedSections(text))
       ].join(`
 `);
     });
     if (!entries.length)
       return [];
-    return [group === "runbook" ? "### Runbooks" : "### Experience", ...entries];
+    return [{ runbook: "### Runbooks", experience: "### Experience", mechanism: "### Mechanisms" }[group], ...entries];
   }).join(`
 
 `);
@@ -1482,7 +1689,7 @@ function withToc(text) {
 `);
 }
 function isDoc(path, dirs, maxDepth = DOCS_MAX_DEPTH) {
-  return path.endsWith(".md") && dirs.map(trimDir).some((entry) => {
+  return dirname(path) !== KNOWLEDGE && path.endsWith(".md") && dirs.map(trimDir).some((entry) => {
     if (isFile(entry))
       return path === entry;
     if (!path.startsWith(`${entry}/`))
@@ -1510,7 +1717,7 @@ function internalFile(settings, path) {
   return recordPaths(settings).some((file) => file.toLowerCase() === path.toLowerCase()) || /^\.shift\/(drafts|sessions)\//i.test(path);
 }
 function excludedDoc(settings, path) {
-  return internalFile(settings, path) || settings.docs.exclude.includes(path);
+  return dirname(path) === KNOWLEDGE || internalFile(settings, path) || settings.docs.exclude.includes(path);
 }
 function workerAccess({ settings, store, root }) {
   const { files, docs } = settings;
@@ -1683,6 +1890,8 @@ async function docsReport(project, scope = "shift") {
         gaps.push(...missingSummaryRows(doc.path, doc.sections));
     }
     for (const { name, text } of await readKnowledge(project)) {
+      if (isMechanism(`${KNOWLEDGE}/${name}`))
+        continue;
       gaps.push(...missingSummaryRows(`${KNOWLEDGE}/${name}`, mappedSections(text)));
       if (links.length && linkablePath(`${KNOWLEDGE}/${name}`))
         targets.push(linkTarget(`${KNOWLEDGE}/${name}`, text));
@@ -1755,17 +1964,38 @@ async function docsMentioning(project, file, worker = false) {
   const dirs = settings.docs.dirs;
   if (dirs.length === 0)
     return "The owner turned the docs off: `[docs] dirs = []`.";
-  const name = basename(file);
-  if (name === "")
-    return "Name a file.";
-  const pattern = new RegExp(`(?<![\\w-])${escapeRegExp2(name)}(?![\\w-])`);
-  const found = [];
-  for (const path of await docPaths(store, root, dirs, settings.docs.maxDepth)) {
-    if (excludedDoc(settings, path) || path === fromRoot(root, file) || allowed && !await allowed(path))
-      continue;
-    if (pattern.test(await store.read(`${root}/${path}`) ?? ""))
-      found.push(path);
+  const batch = typeof file !== "string";
+  const queries = new Map;
+  for (const input of batch ? file : [file]) {
+    const relative = fromRoot(root, input);
+    const path = relative.startsWith("/") ? relative : normalize(relative) ?? relative;
+    const name = basename(input);
+    if (!name)
+      return "Name a file.";
+    const prior = queries.get(name);
+    if (!prior)
+      queries.set(name, { pattern: new RegExp(`(?<![\\w-])${escapeRegExp2(name)}(?![\\w-])`), skip: path });
+    else if (prior.skip !== path)
+      prior.skip = null;
   }
+  const found = [];
+  for (const path of await docCandidates(store, root, dirs, settings.docs.maxDepth)) {
+    if (excludedDoc(settings, path) || allowed && !await allowed(path))
+      continue;
+    const body = await store.read(`${root}/${path}`);
+    if (!body)
+      continue;
+    for (const { pattern, skip } of queries.values()) {
+      if (path === skip || !pattern.test(body))
+        continue;
+      found.push(path);
+      break;
+    }
+  }
+  if (batch)
+    return found.join(`
+`) || "No matches.";
+  const name = basename(file);
   if (worker && !found.length)
     return `No shared document mentions \`${name}\`.`;
   const where = dirs.map((dir) => entryName(trimDir(dir))).join(", ");
@@ -1793,6 +2023,9 @@ async function walkDocDirs(store, root, dir, remaining, visit, ancestors = new S
   ancestors.delete(identity);
 }
 async function docPaths(store, root, dirs, maxDepth = DOCS_MAX_DEPTH) {
+  return docCandidates(store, root, dirs, maxDepth, async (entry) => await store.read(`${root}/${entry}`) !== null);
+}
+async function docCandidates(store, root, dirs, maxDepth, exists) {
   const paths = new Set;
   const visit = async (dir) => {
     for (const name of await store.list(`${root}/${dir}`, "file"))
@@ -1802,7 +2035,7 @@ async function docPaths(store, root, dirs, maxDepth = DOCS_MAX_DEPTH) {
   for (const entry of dirs.map(trimDir)) {
     if (!isFile(entry))
       await walkDocDirs(store, root, entry, maxDepth, visit);
-    else if (await store.read(`${root}/${entry}`) !== null)
+    else if (!exists || await exists(entry))
       paths.add(entry);
   }
   return [...paths].sort((a, b) => a.localeCompare(b));
@@ -1823,11 +2056,11 @@ function renderMap(docs, settings, missing, knowledge = "") {
   const { dirs } = settings;
   const end = [...knowledge ? ["", "## Knowledge", "", knowledge] : [], "", MAP_END];
   if (dirs.length === 0) {
-    const off = "off: the owner set `[docs] dirs = []` in the settings. No map of the documents; do not add descriptions, headings or anything else to the project's docs for it.";
+    const off = "off: the owner set `[docs] dirs = []` in the settings. Native documentation. Use project tools and conventions. No document map or Shift formatting.";
     return [MAP_START, "", `## Documents`, "", off, ...end].join(`
 `);
   }
-  const empty = dirs.map(trimDir).filter((entry) => !settings.exclude.includes(entry) && !docs.some((doc) => isDoc(doc.path, [entry], settings.maxDepth))).map((entry) => `- ${entryName(entry)} — ${isFile(entry) ? "no such file" : missing.includes(entry) ? "no such folder" : "no documents"}`);
+  const empty = dirs.map(trimDir).filter((entry) => entry !== KNOWLEDGE && dirname(entry) !== KNOWLEDGE && !settings.exclude.includes(entry) && !docs.some((doc) => isDoc(doc.path, [entry], settings.maxDepth))).map((entry) => `- ${entryName(entry)} — ${isFile(entry) ? "no such file" : missing.includes(entry) ? "no such folder" : "no documents"}`);
   if (docs.length === 0)
     return [MAP_START, "", `## Documents`, "", "none:", ...empty, ...end].join(`
 `);
@@ -1899,6 +2132,18 @@ function mapBounds(lines) {
   return { start, end };
 }
 async function presentedMap(project, raw, allowed) {
+  if (!project.settings.docs.dirs.length) {
+    const lines = raw.split(`
+`);
+    const { start, end } = mapBounds(lines);
+    if (end >= 0) {
+      const at = lines.findIndex((line, i) => i > start && i < end && line.trimEnd() === "## Knowledge");
+      const knowledge = at < 0 ? "" : lines.slice(at + 1, end).join(`
+`).trim();
+      raw = [...lines.slice(0, start), renderMap([], project.settings.docs, [], knowledge), ...lines.slice(end + 1)].join(`
+`);
+    }
+  }
   const text = allowed ? await workerMap(raw, allowed) : raw;
   if (!text.includes("## Knowledge"))
     return text;
@@ -2129,164 +2374,6 @@ var UNASSISTED_HINT = `The harness let the history go by itself, without your sh
 async function holdShift(loop, shift) {
   await loop.update((state) => ({ ...state, pending: shift }));
 }
-// adapters/npm/core/texts/tools.ts
-var REVIEW_DESCRIPTION = "Confirm you reviewed the documentation, section summaries and owner decisions affected by this work. Use updated if you brought them up to date, or no_changes_needed if they were already current.";
-var TOOL_DESCRIPTION = `Shift the main session after reviewing records and writing the letter. For the format use ${GUIDE_TOOL}(section="letter"). After acceptance end the turn with one line for continue or your full answer for wait.`;
-var GUIDE_SECTIONS = [
-  "board",
-  "owner",
-  "glossary",
-  "knowledge",
-  "docs",
-  "editing",
-  "letter",
-  "flow",
-  "records",
-  "migration"
-];
-var GUIDE_DESCRIPTION = "Request one topic before writing. Use editing for edits by revision, letter for a shift, flow for refusals and history, records for the detailed reference or migration for upgrades.";
-var SETUP_DESCRIPTION = "Show the project's effective settings, defaults and the version that introduced each key, the record checks a shift makes, the files loaded into the session and any changes since they were loaded, document remarks and the layout of .shift/. Call without a section to list every missing map summary in active mapped documents and local knowledge.";
-var SETUP_SCHEMA = { type: "object", properties: {} };
-var HISTORY_DESCRIPTION = `Past shifts in brief, oldest first: their IDs, outcomes and descriptions. count — how many of the latest (default ${HISTORY_DEFAULT}).`;
-var STATUS_DESCRIPTION = "How full the history is: used of the window, where the harness lets it go by itself, the growth since the last shift, when the next shift hints come, and what the history grew from most. Read-only.";
-var STATUS_SCHEMA = { type: "object", properties: {} };
-var OUTLINE_DESCRIPTION = "A document's description and its ## and ### sections with line numbers, to read only the section you need. path — from the project's root.";
-var OUTLINE_SCHEMA = {
-  type: "object",
-  properties: { path: { type: "string", description: "The document, from the project's root." } },
-  required: ["path"]
-};
-var MENTIONS_DESCRIPTION = "Which documents of the project mention a file: its name without the folder, as a whole word. Call it after changing code, before calling the work done, to check those documents against the change.";
-var MENTIONS_SCHEMA = {
-  type: "object",
-  properties: { file: { type: "string", description: "The file whose name to look for; a path or just the name." } },
-  required: ["file"]
-};
-var GUIDE_SCHEMA = {
-  type: "object",
-  properties: {
-    section: { type: "string", enum: [...GUIDE_SECTIONS], description: "Optional part to read. Omit for the complete guide." }
-  }
-};
-var HISTORY_SCHEMA = {
-  type: "object",
-  properties: {
-    action: { type: "string", enum: ["list", "read", "compare", "export", "delete", "search"] },
-    id: { type: "string", description: "Saved shift ID." },
-    query: { type: "string", description: "Local search across saved shift records." },
-    before: { type: "string", description: "List shifts older than this saved ID (exclusive)." },
-    other: { type: "string", description: "Second ID to compare against." },
-    file: { type: "string", description: "Record to read, default letter.md." },
-    count: {
-      type: "integer",
-      minimum: 1,
-      maximum: HISTORY_MAX,
-      description: `How many of the latest shifts to show, default ${HISTORY_DEFAULT}.`
-    }
-  }
-};
-var TOOL_SCHEMA = {
-  type: "object",
-  properties: {
-    letter: {
-      type: "string",
-      description: `The logical path of the applied working letter, usually ${LETTER}. Open "Where I am" with 2–3 short sentences about the work and its outcome. Shift uses that paragraph in history.`
-    },
-    after: {
-      type: "string",
-      enum: [...AFTER],
-      description: "continue — you go on right after the shift; wait — you wait for the owner."
-    },
-    review: { type: "string", enum: [...SHIFT_REVIEWS], description: REVIEW_DESCRIPTION },
-    about: {
-      type: "string",
-      description: `Optional legacy description. Omit when using the opening paragraph of the letter.`
-    }
-  },
-  required: ["letter", "after", "review"]
-};
-var START_DESCRIPTION = "Initialize Shift in this project when the owner explicitly asks to start using it. Do not call it otherwise.";
-var TOOL_TEXTS = {
-  [START_TOOL]: {
-    label: "Start Shift",
-    description: START_DESCRIPTION,
-    schema: {
-      type: "object",
-      properties: {
-        language: {
-          type: "string",
-          enum: ["ru", "en"],
-          description: "Initial rule wording: ru (default) for Russian, en otherwise. Future decisions follow the user's language."
-        }
-      }
-    }
-  },
-  [READ_TOOL]: {
-    label: "Read knowledge or documentation",
-    description: "Read the project map at .shift/SHIFT.md or a project document or local knowledge file it lists. Pass an exact heading to read its text and nested entries. Omit section for the whole file. Use numbered=true for absolute line numbers. For the main session this opens an editable project document and returns its revision.",
-    schema: {
-      type: "object",
-      properties: { path: { type: "string" }, section: { type: "string" }, numbered: { type: "boolean" } },
-      required: ["path"]
-    }
-  },
-  [RECORD_TOOL]: {
-    label: "Working records",
-    description: 'For mapped project documents use replace with path, revision from shift_read(numbered=true), lines and replacement. After conflicts reread the whole document and reconsider the edit. Read internal Markdown by logical name. Replace at the current revision with replacement and either lines or a unique literal find. For a full letter use list to get its revision, then replace with lines="all". For record formats, drafts, import or delete use shift_guide with the record topic or section="editing".',
-    schema: {
-      type: "object",
-      properties: {
-        action: { type: "string", enum: ["list", "read", "replace", "checkout", "apply", "drafts", "discard", "delete", "import"] },
-        path: { type: "string", description: "Editable mapped document, instead of name. Only for replace with lines." },
-        name: { type: "string", description: "BOARD.md, letter.md, OWNER.md, GLOSSARY.md, SHIFT.md or knowledge/<name>.md" },
-        revision: { type: "string", description: 'Current revision from list or read. Use "new" only for a missing record.' },
-        numbered: { type: "boolean", description: "Read with 1-based line numbers, excluding the revision header." },
-        lines: { type: "string", description: 'Replace whole lines "7", "7-12" inclusive, or "all". Omit find and section.' },
-        find: { type: "string" },
-        replacement: { type: "string", description: "New Markdown without line numbers. An empty string deletes the selection." },
-        section: { type: "string" }
-      },
-      required: ["action"]
-    }
-  },
-  [GUIDE_TOOL]: {
-    label: "Shift guide",
-    description: GUIDE_DESCRIPTION,
-    schema: GUIDE_SCHEMA
-  },
-  [TOOL]: { label: "Shift", description: TOOL_DESCRIPTION, schema: TOOL_SCHEMA },
-  [HISTORY_TOOL]: {
-    label: "Shift history",
-    description: HISTORY_DESCRIPTION,
-    schema: HISTORY_SCHEMA
-  },
-  [STATUS_TOOL]: {
-    label: "Shift status",
-    description: STATUS_DESCRIPTION,
-    schema: STATUS_SCHEMA
-  },
-  [SIZES_TOOL]: {
-    label: "Shift sizes",
-    description: "Report estimated token counts by entity for the session and continuation, and for the last three saved letters. Returns sizes and paths only.",
-    schema: SETUP_SCHEMA
-  },
-  [SETUP_TOOL]: {
-    label: "Shift setup",
-    description: `${SETUP_DESCRIPTION} Use section runtime for archive information or tasks for Shift board commands.`,
-    schema: { type: "object", properties: { section: { type: "string", enum: ["runtime", "tasks", "sbd"] } } }
-  },
-  [OUTLINE_TOOL]: {
-    label: "Document outline",
-    description: OUTLINE_DESCRIPTION,
-    schema: OUTLINE_SCHEMA
-  },
-  [MENTIONS_TOOL]: {
-    label: "Documents mentioning a file",
-    description: MENTIONS_DESCRIPTION,
-    schema: MENTIONS_SCHEMA
-  }
-};
-
 // adapters/npm/core/input.ts
 var SHIFT_REVIEW_REQUIRED = `Pass review as ${quote(SHIFT_REVIEWS, " or ")}. ${REVIEW_DESCRIPTION}`;
 function isShiftReview(value) {
@@ -2744,7 +2831,7 @@ var UPGRADE_GUIDE = `## Upgrading an existing project
 
 ### Update the installed plugin
 
-Update the Shift package in each host you use, then reload the plugin or reopen the session to load the new tools. On the next main-session map refresh, Shift updates the generated block in \`.shift/SHIFT.md\` and preserves the project-authored rules outside it. As the agent works, it adds one-line \`shift:summary\` comments to sections it creates or revises in mapped documentation and knowledge. Run \`shift_setup\` when you want to see all outstanding gaps.
+Update the Shift package in each host you use, then reload the plugin or reopen the session to load the new tools. On the next main-session map refresh, Shift updates the generated block in \`.shift/SHIFT.md\` and preserves the project-authored rules outside it. As the agent works, it adds one-line \`shift:summary\` comments to sections it creates or revises in managed documentation, runbooks and experience. Upgrade all clients before creating mechanisms. Earlier versions can refuse shifts containing the new kind. Run \`shift_setup\` when you want to see all outstanding gaps.
 
 Saved shifts retain their original snapshots. A pending shift accepted by an earlier version can finish without a \`review\` value. Each new \`shift\` call requires \`review="updated"\` or \`review="no_changes_needed"\`.
 
@@ -2802,7 +2889,7 @@ var TASK_TRACKING = "Track cases and ideas in Shift with the sft CLI. Check case
 var OWNER_PLACEMENT = `\`${OWNER}\` holds project-wide owner rules. Keep decisions and evidence specific to a case on its Shift card.`;
 var OWNER_FORMAT = "Write each rule as a bullet followed by Permanent or Until <observable outcome>. Permanent defaults to all. Keep one recipient per group of permanent rules. Repeat Permanent main or Permanent worker on each rule in a targeted group. Read the complete owner record before editing it, since the session copy omits rules for the other role. The optional prefix [tasks ID] · or [tasks ID, ID] · points to related cards.";
 var CLOSE_CASE = `When closing a case, preserve any lasting project rule in \`${OWNER}\` and useful knowledge according to the project's documentation rules. Remove expired rules and empty groups without separate approval.`;
-var SECTION_SUMMARIES = `When you create or edit a \`##\` section in an active mapped document or a local knowledge file, put a one-line summary on the next nonblank line after the heading. Use \`<!-- shift:summary Read before changing delivery during a shift. -->\` and say when to open the section. When revising a section, check the summary against the finished text and update it if the meaning changed. When a section matches your situation, open it with \`${READ_TOOL}\` before acting.`;
+var SECTION_SUMMARIES = `When you create or edit a \`##\` section in an active mapped document or a local runbook or experience file, put a one-line summary on the next nonblank line after the heading. Use \`<!-- shift:summary Read before changing delivery during a shift. -->\` and say when to open the section. When revising a section, check the summary against the finished text and update it if the meaning changed. When a section matches your situation, open it with \`${READ_TOOL}\` before acting.`;
 var NEXT_CONTENT = "the known result so far, the next concrete action and how to tell when that action is complete";
 var OWNER_RULES = `${OWNER_PLACEMENT}
 
@@ -2820,14 +2907,25 @@ Group rules under ## headings, up to ${OWNER_MAX_LINES} lines. Write "none" when
 
 ${CLOSE_CASE} ${REVIEW_OWNER}`;
 var OWNER_LEGACY = `A closed case settles an expiry condition when the rule names that closure. Keep an uncertain rule in force until it is clarified. Remove exact duplicates of standing instructions. Keep one-off requests in the letter or on the case card. An existing free-form record can cross its first shift and later shifts while it matches the latest saved OWNER. Convert the whole record on edit.`;
-var KNOWLEDGE_RULES = `Follow \`${SHIFT_FILE}\`. Keep knowledge local by default. For "project" use project docs. For "split" follow the owner's boundary. Keep private facts local. Store local knowledge under \`${KNOWLEDGE}/\`. Reuse a file for the same subject. Give each file frontmatter with kind and about, then ## topics with shift:summary hints.
-- \`runbook-<subject>.md\` (kind: runbook) describes when to act, the steps and how to verify success. Include prerequisites and recovery where useful. For a ### task, give a command block or **Steps.**, then ${KINDS.runbook.join(" and ")} with the expected result.
-- \`experience-<subject>.md\` (kind: experience) records a symptom or lesson. For a ### entry give ${KINDS.experience.join(" and ")}. Add limits or a source when useful. Keep shared project facts in documentation and terms in \`${GLOSSARY}\`.
-Existing traps, lessons and facts appear under Experience. Preserve their fields on edit.
+var KNOWLEDGE_RULES = `At first verification, record what you would otherwise rediscover. Update an existing topic first. Keep one-offs on the case, hypotheses in Unverified, private details local and terms in \`${GLOSSARY}\`.
 
-Use \`sft links\` and \`sft link --help\` to suggest either kind from documentation, or experience from a runbook. Link the closest unique ## heading. Keep private references out of shared Markdown. Read relevant linked topics with ${READ_TOOL} before acting.
+In \`${KNOWLEDGE}/\` use one file per subject, frontmatter kind and about. No dates. Limit files to ${KNOWLEDGE_MAX_LINES} lines.
+- runbook-<subject>.md: trigger, steps and outcome. Each ### task needs a command or **Steps.**, then ${KINDS.runbook.join(" and ")}.
+- experience-<subject>.md: symptom and remedy. Each ### entry needs ${KINDS.experience.join(" and ")}. Preserve legacy formats.
+- mechanism-<subject>.md: save your explanation of hard-to-trace code for your next stretch. See shift_guide(section="mechanism"). Keep it self-contained. No links to docs or section hints.
 
-No dates. Limit each file to ${KNOWLEDGE_MAX_LINES} lines. Fix or remove stale entries on use. Keep one copy of each lesson. Promote recurring checks to the procedure.`;
+For runbook and experience use ## topics with shift:summary hints. Use sft link --help for links to managed docs or from experience to a runbook. Correct stale knowledge on use.`;
+var MECHANISM_RULES = `Save yourself a second investigation. If tracing code revealed how a non-obvious behavior works, explain it in your own words. Skip obvious code and explanations already easy to find. Open an existing mechanism before tracing again.
+
+Save knowledge/mechanism-<subject>.md with kind: mechanism and about in frontmatter. Give it a # title and scope. Under ## Entry points use only bullets, one per key file:
+- \`src/session.ts\` — resume checks for a pending letter
+
+In ## Flow explain steps or components and what must hold, e.g. a lost letter retries until acknowledged. Under ## Verification give a check and expected result. No links or section hints.
+
+Saving never confirms. Call shift_record(action="inspect", name=...) on the saved explanation. Review the full text against the sources and perform its check. If correct, call shift_record(action="confirm", name=..., revision="m-...") with the inspection token. On conflict reread, inspect and verify again. Edit file-backed Markdown directly and use the same two calls.
+
+Use ordinary shift_read for change warnings. On a warning, recheck before relying on the explanation. Matching files cannot prove dependencies or behavior unchanged.`;
+var NATIVE_DOCS = `Native documentation. Find, read and update project docs using project tools and conventions. Update affected guidance alongside the code. Leave existing structure intact. Shift does not map these docs or require metadata, section hints or a table of contents. Use shift_read for local knowledge. Keep shared requirements accessible without Shift.`;
 var GLOSSARY_RULES = `\`${GLOSSARY}\` holds the project's own words, one article each — names, codes, abbreviations, terms that mean something particular here:
 
 \`\`\`
@@ -2847,14 +2945,15 @@ ${SECTION_SUMMARIES}
 A \`> [!IMPORTANT]\` block in one of those documents is pinned: the map shows it under its document with its section, so it is in front of you in every session without opening the document. Pin only what you would get wrong in any task without it, in a line or two; change it in the document, never in the map. Nothing is pinned until you pin it. Past \`[docs] max_pinned\` the map says so and still shows every block — unpin what is not needed in every task.
 
 Those documents the mod keeps as you write them. After an Edit or a Write the map follows at once; with \`[docs] toc = true\` each document carries a toc between \`${TOC_START}\` and \`${TOC_END}\` under its \`# \` title, written by the mod from its \`##\` and \`###\` and the \`> \` line under a heading — never edit it by hand. The rest waits until the run is over, so a set of documents can be written in any order: with the next message the mod writes the tocs of the files you wrote — by any tool, a script's change is found by its file's stamp — and checks them, in one note — the tocs it wrote, so read such a file again before editing it, and the remarks: no description, a description or a file over the limits the settings set, a link to a document that is not there. The documents with remarks also come after a shift. Use \`${SETUP_TOOL}\` to list missing map summaries.`;
-function doctrineBody(tools) {
+function doctrineBody(tools, knowledge = "local") {
+  const docs = tools.includes(MENTIONS_TOOL) ? `Managed docs: update mapped documents with the code. Pass all changed paths to ${MENTIONS_TOOL} in one files array. Maintain shift:summary under each new or revised ## in mapped docs.` : NATIVE_DOCS;
   return `# Shift
 
 Your records are your project memory. After a shift, use your letter to pick up where you left off.
 
 Read \`${BOARD}\` at startup. Create it if missing. Keep goals and focus there, next steps in the letter. On return check Next against the current board. Record the outcome before moving on.
 
-Follow \`${SHIFT_FILE}\`. Keep knowledge local by default. Open relevant sections and linked ↳ topics with ${READ_TOOL} before acting. Update docs alongside interface, workflow and design changes. Verify and fix stale guidance. ${tools.includes(MENTIONS_TOOL) ? `Check ${MENTIONS_TOOL} for other references. ` : ""}For new or revised ## sections in active docs and knowledge, maintain \`<!-- shift:summary When to open this section. -->\` below the heading.
+Follow \`${SHIFT_FILE}\`. ${knowledgePlacement(knowledge)} Open relevant sections and linked ↳ topics with ${READ_TOOL} before acting. ${docs} Verify and fix stale guidance. Record verified reusable procedures and non-obvious pitfalls as you discover them. In runbooks and experience keep \`<!-- shift:summary When to open this section. -->\` under ## headings. Save hard-won explanations of code as mechanisms so your next stretch can skip retracing it. See shift_guide(section="mechanism").
 
 Track cases and ideas with sft. Check cases.language with sft settings --json. Use sft case list, then sft case show ID --json. Record decisions and results at the current revision. Run sft for commands or sft case edit --help for examples.
 
@@ -2862,42 +2961,48 @@ Track cases and ideas with sft. Check cases.language with sft settings --json. U
 
 Use ${RECORD_TOOL} for internal records and configured paths for file-backed records. After any revision conflict reread the whole item and reassess the edit. Never just substitute a newer revision. Before unfamiliar edits use ${GUIDE_TOOL}(section="board") or select owner, glossary, knowledge, docs or editing.
 
-Keep working until a hint unless the owner requests a shift. A soft hint allows a shift at a stage boundary. At the final hint shift now. Review affected docs, section summaries and owner rules, update records, write the letter and call ${TOOL} with review. For the format use ${GUIDE_TOOL}(section="letter").`;
+Keep working until a hint unless the owner requests a shift. A soft hint allows a shift at a stage boundary. At the final hint shift now. Review ${REVIEW_SCOPE}. Update records, write the letter and call ${TOOL} with review. For the format use ${GUIDE_TOOL}(section="letter").`;
 }
-function doctrine(tools) {
+function doctrine(tools, knowledge = "local") {
   return `<${MOD} note="how the ${MOD} mod works: records and when to shift">
-${doctrineBody(tools)}
+${doctrineBody(tools, knowledge)}
 </${MOD}>`;
 }
 var DOC_WRITING = `When you change what someone using or maintaining the project needs to know, update the relevant document in the same change, before taking the next item. When you encounter stale guidance, check the implementation and correct it within the project's knowledge rules. Keep descriptions and headings accurate so you can find the details again after a shift.
 
-1. Name the reader's question. If a message can arrive during a shift, for example, the reader needs to know whether the agent receives its letter before answering. Use the map to find the document that explains that behavior. Where enabled, use \`${MENTIONS_TOOL}\` to catch other documents naming a changed file. A document can explain the behavior without naming the file.
+1. Name the reader's question. If a message can arrive during a shift, for example, the reader needs to know whether the agent receives its letter before answering. Use the map to find the document that explains that behavior. Where enabled, use \`${MENTIONS_TOOL}\` once with all changed paths in \`files\` to catch other documents naming those files. A document can explain the behavior without naming the file.
 2. Rewrite the affected passage in place. Say what happens, under which conditions, and why the distinction matters. Put exact commands and limits with the interface they belong to. For example, attach a character limit to the specific field and file. Link other mentions to that passage. Create a document when a distinct topic has no home. Give it a short \`description:\` saying what question it answers and when to open it. For example: "Which message reaches the agent first. Read before changing delivery during a shift." Use \`##\` headings a reader can choose from the map, such as "Messages received during a shift". Verify any command, field name or limit you publish against its source.
 3. Keep durable behavior in its document. Update Current focus when the change affects what other chats should do during this stage. For example, while two adapters still deliver messages in different orders, say which adapter needs the ordering check. Retire the line once both pass.
 4. When the owner gives a decision, find earlier wording on the same subject. Name the scope (project, harness, task or field), fold refinements into the existing rule, and keep a quote where its wording matters. Recover an ambiguous reference from its source when possible. Ask if the evidence leaves two meanings that would lead to different actions.
 5. When a design is superseded and its rationale is still useful, mark the reference \`archived: true\` and describe when to consult it. Keep current instructions in the active document. Read the resulting map entry as a new agent would: can you find the right document and tell when its instructions apply? Edit the description, heading or section summary that needs clarification.`;
 var GRAPH_LAYOUT = `Default internal Markdown records live in .shift/history.db. Each chat writes its own letter. Record paths in the guide identify their logical names. An explicit project file source, or commit = true, stays file-backed. .shift/history.db stores letters and versioned project records for retained shifts. Copy the whole project with all writers stopped to transfer both stores and configured files.`;
-var EDITING_RULES = `Use ${RECORD_TOOL}(action="read", name="BOARD.md", numbered=true) for stored records. For existing mapped documents use ${READ_TOOL}(path, numbered=true). Keep the revision. Replace with ${RECORD_TOOL}(action="replace", revision=..., lines="7-12", replacement=...) and the same name or path. Supply only new Markdown. Lines start at 1 and include both ends. Use "7" for one line or "all" for the whole text. Internal records also accept a unique find instead of lines. Use revision="new" for a missing record. After a conflict reread the whole item and reassess the edit.
+function editingRules(managed) {
+  const mapped = managed ? ` For existing mapped documents use ${READ_TOOL}(path, numbered=true).` : "";
+  return `Use ${RECORD_TOOL}(action="read", name="BOARD.md", numbered=true) for stored records.${mapped} Keep the revision. Replace with ${RECORD_TOOL}(action="replace", revision=..., lines="7-12", replacement=...) and the same name or path. Supply only new Markdown. Lines start at 1 and include both ends. Use "7" for one line or "all" for the whole text. Internal records also accept a unique find instead of lines. Use revision="new" for a missing record. After a conflict reread the whole item and reassess the edit.
 
 For a draft, use checkout on the record, edit its returned path and apply its revision. Recover interrupted edits with drafts or remove them with discard. Import validates all candidate records before adopting them together. To retire current knowledge, move any loose original first, then delete at its revision. Edit file-backed records directly.`;
-var DOC_FORMAT = `Follow the knowledge rules in \`${SHIFT_FILE}\`. Give each mapped document a frontmatter description saying when to open it. Group topics under ## headings. ${SECTION_SUMMARIES}
+}
+var DOC_FORMAT = `Managed documentation. Follow the knowledge rules in \`${SHIFT_FILE}\`. Give each mapped document a frontmatter description saying when to open it. Group topics under ## headings. ${SECTION_SUMMARIES}
 
-Update the relevant passage when behavior changes. Verify commands and limits. Use ${MENTIONS_TOOL} where enabled to check other references. Keep pins (> [!IMPORTANT]) brief and essential. Shift generates the map and any enabled table of contents. Leave both to Shift. Use ${SETUP_TOOL} for missing summaries and the records section for detailed writing guidance.`;
-var GUIDE_RECORDS = [
-  "## What goes where",
-  GRAPH_LAYOUT,
-  EDITING_RULES,
-  `Write the next step in the letter. ${TASK_TRACKING}`,
-  BOARD_RULES,
-  OWNER_RULES,
-  OWNER_LEGACY,
-  GLOSSARY_RULES,
-  KNOWLEDGE_RULES,
-  SHIFT_RULES,
-  DOC_WRITING
-].join(`
+Update the relevant passage when behavior changes. Verify commands and limits. Where enabled, pass all changed paths to ${MENTIONS_TOOL} in one files array. Keep pins (> [!IMPORTANT]) brief and essential. Shift generates the map and any enabled table of contents. Leave both to Shift. Use ${SETUP_TOOL} for missing summaries and the records section for detailed writing guidance.`;
+function recordGuide(managed) {
+  return [
+    "## What goes where",
+    GRAPH_LAYOUT,
+    editingRules(managed),
+    `Write the next step in the letter. ${TASK_TRACKING}`,
+    BOARD_RULES,
+    OWNER_RULES,
+    OWNER_LEGACY,
+    GLOSSARY_RULES,
+    KNOWLEDGE_RULES,
+    MECHANISM_RULES,
+    ...managed ? [SHIFT_RULES, DOC_WRITING] : [NATIVE_DOCS]
+  ].join(`
 
 `);
+}
+var GUIDE_RECORDS = recordGuide(true);
 var LETTER_RULES = `Check the board and update affected records. Write ${LETTER} with four nonempty sections under ## headings. Write "none" where empty.
 ${described(LETTER_SECTIONS, {
   "Where I am": `open with 2–3 short sentences in one paragraph (up to ${ABOUT_MAX} characters) describing the work, evidence and current state. It becomes the history description`,
@@ -2926,13 +3031,29 @@ var GUIDES = {
   owner: OWNER_RULES,
   glossary: GLOSSARY_RULES,
   knowledge: KNOWLEDGE_RULES,
+  mechanism: MECHANISM_RULES,
   docs: DOC_FORMAT,
-  editing: EDITING_RULES,
+  editing: editingRules(true),
   letter: LETTER_RULES,
   flow: GUIDE_FLOW,
   records: GUIDE_RECORDS,
   migration: UPGRADE_GUIDE
 };
+function guideFor(section, managed) {
+  if (!managed) {
+    if (section === "docs")
+      return NATIVE_DOCS;
+    if (section === "editing")
+      return editingRules(false);
+    if (section === "records")
+      return recordGuide(false);
+    if (!section)
+      return [GUIDE_FLOW, recordGuide(false), UPGRADE_GUIDE].join(`
+
+`);
+  }
+  return section ? GUIDES[section] : GUIDE;
+}
 
 // adapters/npm/core/documents.ts
 var DOCUMENT_CONFLICT = "Revision conflict: reread the whole document, review the changes and reapply only the edits still needed.";
@@ -2959,6 +3080,59 @@ async function documentVersion(project, path, change) {
   if (row.text === null)
     throw Error("Document removed. Read the current map before editing.");
   return { text: row.text, revision: row.revision };
+}
+
+// adapters/npm/core/mechanisms.ts
+async function request(project, path, text) {
+  const problem = checkKnowledge({ name: path.slice(KNOWLEDGE.length + 1), text });
+  if (problem)
+    throw Error(problem);
+  const file = path.slice(DIR.length + 1);
+  const current = project.working?.key(path) ? (await project.working.all())[file] : undefined;
+  if (current && current.text !== text)
+    throw Error("Mechanism changed. Reopen it before checking.");
+  return { file, text, revision: current?.revision ?? "", sources: mechanismSources(text) };
+}
+async function mechanismStatus(project, path, text) {
+  try {
+    return await archiveCall(project, { action: "mechanism-status", ...await request(project, path, text) });
+  } catch {
+    return { state: "unknown" };
+  }
+}
+async function mechanismNotice(project, path, text) {
+  const status = await mechanismStatus(project, path, text);
+  if (status.state === "match")
+    return "";
+  const issues = [
+    status.changed?.length && `Changed: ${status.changed.join(", ")}`,
+    status.unavailable?.length && `Unavailable: ${status.unavailable.join(", ")}`
+  ].filter(Boolean).join(". ");
+  const reason = issues || (status.state === "unknown" ? "Check unavailable" : "Unverified mechanism");
+  return `[${reason}. Recheck the explanation before relying on it.]
+
+`;
+}
+async function verifyMechanism(project, raw) {
+  const path = `${DIR}/${String(raw.name)}`;
+  if (!isMechanism(path) || project.problem)
+    throw Error("Choose knowledge/mechanism-<subject>.md in a configured project.");
+  const text = await project.store.read(`${project.root}/${path}`);
+  if (!text)
+    throw Error("Save the mechanism before inspecting it.");
+  const entry = await request(project, path, text);
+  if (raw.action === "inspect") {
+    const { token } = await archiveCall(project, { action: "mechanism-inspect", ...entry });
+    return `${token}
+Review this explanation against the entry points and run its verification before confirming.`;
+  }
+  if (typeof raw.revision !== "string" || !/^m-[a-f0-9]{64}$/.test(raw.revision))
+    throw Error("Pass the m- revision from inspect after verifying the mechanism.");
+  const kept = await keepRecordsOut(project, "history");
+  if ("deny" in kept)
+    throw Error(kept.deny);
+  await archiveCall(project, { action: "mechanism-confirm", key: raw.revision, ...entry });
+  return `${entry.file} confirmed.`;
 }
 
 // adapters/npm/core/editing.ts
@@ -3033,6 +3207,8 @@ async function editDocument(p, raw, receipt) {
 async function editRecord(p, raw, receipt) {
   if (raw.path !== undefined)
     return editDocument(p, raw, receipt);
+  if (raw.action === "inspect" || raw.action === "confirm")
+    return verifyMechanism(p, raw);
   const w = p.working;
   if (!w)
     throw new Error("This project uses file-backed records. Edit its Markdown files directly.");
@@ -3062,8 +3238,10 @@ async function editRecord(p, raw, receipt) {
     if (!r.revision)
       return 'Record missing. Use checkout or replace with lines="all" and revision="new" to create it.';
     const text = raw.numbered === true ? numberedText(r.text) : r.text;
+    const path = `${DIR}/${name}`;
+    const note = isMechanism(path) && !raw.numbered ? await mechanismNotice(p, path, r.text) : "";
     return `${r.revision}
-${text}`;
+${note}${text}`;
   }
   const session = w.session;
   if (!session)
@@ -3221,8 +3399,12 @@ var ROWS = [
       if (raw.section !== undefined && !section)
         return { deny: `section must be one of ${GUIDE_SECTIONS.join(", ")}.` };
       const project = await call.project();
-      const guide = section ? GUIDES[section] : GUIDE;
-      return { result: atPlaces(guide.trimEnd(), project.settings.files) };
+      const guide = guideFor(section, project.settings.docs.dirs.length > 0);
+      const showPlacement = !section || section === "knowledge" || section === "records";
+      const prefix = showPlacement ? `${knowledgePlacement(project.settings.knowledge)}
+
+` : "";
+      return { result: atPlaces(prefix + guide.trimEnd(), project.settings.files) };
     }
   },
   {
@@ -3286,7 +3468,18 @@ var ROWS = [
       try {
         const project = await call.project();
         let result;
-        if (raw.numbered === true) {
+        const resolved = readingPath(path, project.settings.docs.dirs, project.settings.docs.maxDepth);
+        if (isMechanism(resolved)) {
+          const text = await readMapped(project, path, undefined, call.role === "main" ? "main" : "worker");
+          if (raw.numbered)
+            result = numberedText(text, raw.section);
+          else {
+            const section = raw.section === undefined ? undefined : sectionRange(text, raw.section);
+            result = await mechanismNotice(project, resolved, text) + (section ? text.split(`
+`).slice(section.first, section.after).join(`
+`).trimEnd() : text);
+          }
+        } else if (raw.numbered === true) {
           if (call.subagent || call.role !== undefined && call.role !== "main") {
             const source = await readMapped(project, path, undefined, "worker");
             result = numberedText(source, raw.section);
@@ -3298,11 +3491,10 @@ ${numberedText(saved.text, raw.section)}`;
         } else
           result = await readMapped(project, path, raw.section, !call.subagent && call.role === "main" ? "main" : "worker");
         if (call.host) {
-          const { dirs, maxDepth } = project.settings.docs;
           await observeContext(project, call.host, call.subagent ? call.childSession : project.actor, "shift-read", {
             kind: "read",
             role: call.role === "worker" ? "worker" : "main",
-            path: readingPath(path, dirs, maxDepth),
+            path: resolved,
             ...raw.section === undefined ? {} : { heading: raw.section },
             text: result
           });
@@ -3347,8 +3539,18 @@ ${numberedText(saved.text, raw.section)}`;
     name: MENTIONS_TOOL,
     docs: true,
     run: async (raw, call) => {
+      const files = raw.files;
+      if (files !== undefined) {
+        if (raw.file !== undefined || !Array.isArray(files) || !files.length || files.some((file) => typeof file !== "string" || !file.trim()))
+          return { deny: "Pass files as a nonempty array of paths, or file alone for one path." };
+        return {
+          result: await docsMentioning(await call.project(), files.map((file) => file.trim()), call.role !== "main")
+        };
+      }
       const file = parsePath(raw, "file");
-      return file === null ? { deny: "file is the file whose name to look for." } : { result: await docsMentioning(await call.project(), file, call.role !== "main") };
+      if (!file)
+        return { deny: "Pass the changed paths in files or one path in file." };
+      return { result: await docsMentioning(await call.project(), file, call.role !== "main") };
     }
   }
 ];
@@ -3398,8 +3600,8 @@ async function sessionBlock(project, word, host) {
 function sessionDoctrine(settings) {
   const names = shownTools(settings).map((tool) => tool.name);
   return {
-    doctrine: atPlaces(doctrine(names), settings.files),
-    doctrineBody: atPlaces(doctrineBody(names), settings.files)
+    doctrine: atPlaces(doctrine(names, settings.knowledge), settings.files),
+    doctrineBody: atPlaces(doctrineBody(names, settings.knowledge), settings.files)
   };
 }
 
@@ -3413,7 +3615,7 @@ async function setupReport(project, loaded) {
     return `- \`${tomlKey(key)}\` = ${value ?? "unset"} — ${where}, since ${since}: ${about}`;
   });
   const files = await sessionFiles(project, { refresh: false });
-  const doctrineChars = atPlaces(doctrine(shownTools(settings).map((tool) => tool.name)), settings.files).length;
+  const doctrineChars = sessionDoctrine(settings).doctrine.length;
   const held = [...(loaded ?? "").matchAll(/(?:^<[^\n]*>|<\/file>)\n+<file path="([^"]+)">\n/g)].map((found) => found[1] ?? "");
   const gone = held.filter((path) => !files.some((file) => file.path === path));
   const stale = [
@@ -10231,7 +10433,7 @@ ${prettifyError(result.error)}`);
 async function targets(project, wanted) {
   const { root, settings, store } = project;
   const { dirs, maxDepth } = settings.docs;
-  const rows = (await readKnowledge(project)).filter(({ name }) => linkablePath(`${KNOWLEDGE}/${name}`)).map(({ name, text }) => linkTarget(`${KNOWLEDGE}/${name}`, text));
+  const rows = (await readKnowledge(project)).filter(({ name }) => !isMechanism(`${KNOWLEDGE}/${name}`) && linkablePath(`${KNOWLEDGE}/${name}`)).map(({ name, text }) => linkTarget(`${KNOWLEDGE}/${name}`, text));
   for (const path of await docPaths(store, root, dirs, maxDepth)) {
     if (wanted && !wanted.has(path))
       continue;
@@ -10348,14 +10550,19 @@ async function editRecord2(project, section, id, change) {
   const record = name && (await project.working?.all())?.[name];
   const version = (text, rev) => createHash("sha256").update(JSON.stringify([path, rev ?? "file", text])).digest("hex");
   const revision = version(base, record ? record.revision : undefined);
+  const result = async (text, revision) => ({
+    text,
+    revision,
+    ...knowledge && isMechanism(path) ? { mechanism: await mechanismStatus(project, path, text) } : {}
+  });
   if (!change)
-    return { text: base ?? "", revision };
+    return result(base ?? "", revision);
   if (change.revision !== revision)
     throw Error(conflict);
   if (typeof change.text !== "string" || !change.text.trim() || change.text.includes("\x00"))
     throw Error("Expected nonempty Markdown");
   if (change.text === base)
-    return { text: base, revision };
+    return result(base, revision);
   const problem = owner ? checkOwner(change.text) : knowledge ? checkKnowledge({ name: basename(path), text: change.text }) : null;
   if (problem)
     throw Error(problem);
@@ -10371,7 +10578,7 @@ async function editRecord2(project, section, id, change) {
     release?.();
   }
   const saved = name && (await project.working?.all())?.[name];
-  return { text, revision: version(text, saved ? saved.revision : undefined) };
+  return result(text, version(text, saved ? saved.revision : undefined));
 }
 // core/src/layout.ts
 var DIR2 = ".shift";
@@ -10383,8 +10590,7 @@ var NAMES2 = {
   shift: "SHIFT.md",
   settings: "settings.toml",
   knowledge: "knowledge",
-  about: "about.md",
-  summary: "summary.md"
+  about: "about.md"
 };
 var BOARD2 = `${DIR2}/${NAMES2.board}`;
 var LETTER2 = `${DIR2}/${NAMES2.letter}`;
@@ -10518,7 +10724,7 @@ var SETTING_KEYS2 = [
     since: "0.3.0",
     kind: "docs",
     at: ["docs", "dirs"],
-    about: "List of project-relative directories or individual Markdown files to map and maintain. [] disables project documentation."
+    about: "List of project-relative directories or individual Markdown files to map and maintain. [] selects Native (use existing docs as written). A nonempty list selects Managed."
   },
   {
     key: "docs.max_pinned",

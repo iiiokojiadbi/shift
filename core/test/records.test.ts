@@ -126,6 +126,7 @@ test('the effective limit sets the soft and final milestones, once each per stre
   const final = step(420_000)
   expect(final).toContain('420K of 500K used')
   expect(final).toContain(SHIFT_CHECKLIST)
+  expect(SHIFT_CHECKLIST).toContain('owner decisions and knowledge')
   expect(SHIFT_NOW('Keep the tests')).toContain(SHIFT_CHECKLIST)
   expect(SHIFT_NOW('Keep the tests')).toContain('Keep the tests')
   for (const item of [...LETTER_SECTIONS, `${ABOUT_MAX} characters`, 'no_changes_needed', 'updated'])

@@ -412,8 +412,8 @@ export const register: Register = on => {
 
   // Any let-go of the main history starts a new stretch; one the agent did not ask for is told to it at its next look.
   // A shift's message rides in the replacement history here: the let-go runs /compact as a command for this hook to be
-  // raised (handover.ts), so everything admitted after the compaction reads the letter first. What the engine gave back
-  // is kept before the message is appended, and the shift settles from it.
+  // raised (handover.ts), so everything admitted after the compaction reads the letter first. Only the token readings
+  // pass back to the shift loop.
   on('session.compact', async ($, e, next) => {
     if ((await roleOf($, e)) !== 'main') return next(e)
     const done = await next(e)
@@ -427,7 +427,7 @@ export const register: Register = on => {
     const carried = await read($, carry)
     if (carried === null || e.agentId !== undefined || e.trigger !== 'manual') return done
     if ((e.instructions ?? '').trim() !== carried.instructions.trim()) return done
-    await update($, letGoDone, () => ({ messages: done.messages, tokensBefore: done.tokensBefore, tokensAfter: done.tokensAfter }))
+    await update($, letGoDone, () => ({ tokensBefore: done.tokensBefore, tokensAfter: done.tokensAfter }))
 
     return { ...done, messages: [...done.messages, { role: 'user' as const, text: carried.text, toolUses: [] }] }
   }).catch((_$, e, next) => next(e))

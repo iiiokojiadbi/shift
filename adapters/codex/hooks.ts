@@ -80,10 +80,11 @@ type HookState = {
 
 // Resume rebuilds model history from the rollout. A checkpoint alone cannot prove the hook output
 // made it into that history: the process may have stopped, or the history may have been replaced.
-async function retainedContext(path: string, receipt: ContextReceipt, marker: string) {
+async function retainedContext(path: string, receipt: ContextReceipt, marker: string, doctrine?: string) {
   const stream = createReadStream(path, { start: receipt.offset, encoding: 'utf8' })
   const escapedMarker = JSON.stringify(marker).slice(1, -1)
   let retained = false
+  let current = false
   try {
     for await (const line of createInterface({ input: stream, crlfDelay: Infinity })) {
       if (!line.includes(escapedMarker) && !line.includes('"compacted"') && !line.includes('"thread_rolled_back"')) continue
@@ -95,23 +96,20 @@ async function retainedContext(path: string, receipt: ContextReceipt, marker: st
       }
       const item = fields(row.payload)
       if (row.type === 'compacted' || (row.type === 'event_msg' && item.type === 'thread_rolled_back')) retained = false
-      if (
-        row.type === 'response_item' &&
-        item.type === 'message' &&
-        item.role === 'developer' &&
-        Array.isArray(item.content) &&
-        item.content.some(part => {
-          const text = fields(part).text
-          if (typeof text !== 'string') return false
-          const start = text.indexOf(marker)
-          return start >= 0 && fingerprint(text.slice(start, start + receipt.length)) === receipt.hash
-        })
-      )
-        retained = true
+      if (row.type !== 'response_item' || item.type !== 'message' || item.role !== 'developer' || !Array.isArray(item.content)) continue
+      for (const part of item.content) {
+        const text = fields(part).text
+        if (typeof text !== 'string') continue
+        const start = text.indexOf(marker)
+        if (start < 0) continue
+        if (!retained && fingerprint(text.slice(start, start + receipt.length)) === receipt.hash) retained = true
+        // A later instruction-only update supersedes the original one, even when the setting changes back.
+        if (retained && doctrine) current = text.startsWith(doctrine, start)
+      }
     }
-    return retained
+    return retained ? { current } : undefined
   } catch {
-    return false
+    return undefined
   } finally {
     stream.destroy()
   }
@@ -186,7 +184,7 @@ async function contextFor(input: Fields, project: Project, state: HookState, res
     resume &&
     transcript &&
     state.context &&
-    (await retainedContext(transcript, state.context, start.doctrine.slice(0, start.doctrine.indexOf('\n'))))
+    (await retainedContext(transcript, state.context, start.doctrine.slice(0, start.doctrine.indexOf('\n')), start.doctrine))
   const fresh = !state.map || (event === 'SessionStart' && !kept)
   const doctrineHash = fingerprint(start.doctrine)
   // A cached command skips the probe. Retain its last warning until the next probe.
@@ -235,7 +233,14 @@ async function contextFor(input: Fields, project: Project, state: HookState, res
     state.context = offset === undefined ? undefined : { offset, length: block.length, hash: fingerprint(block) }
     notes.unshift(block)
   } else {
-    if (state.doctrineHash !== undefined && state.doctrineHash !== doctrineHash) notes.unshift(start.doctrine)
+    if (kept ? !kept.current : state.doctrineHash !== undefined && state.doctrineHash !== doctrineHash) {
+      notes.unshift(start.doctrine)
+      await observeContext(project, 'codex', project.actor, resume ? 'session-start' : 'prompt', {
+        role: 'main',
+        doctrine: start.doctrine,
+        files: null,
+      })
+    }
     notes.push(changes.note)
   }
   state.doctrineHash = doctrineHash

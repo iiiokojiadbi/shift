@@ -4,9 +4,10 @@ import { DOCUMENT_CONFLICT, documentVersion } from './documents'
 import { DIR, recordName, SHIFT_FILE, storageName } from './layout'
 import { pendingMap } from './map-import'
 import { sectionRange } from './markdown'
+import { mechanismNotice, verifyMechanism } from './mechanisms'
 import { keepRecordsOut } from './privacy'
 import type { Project } from './project'
-import { recordProblem } from './records'
+import { isMechanism, recordProblem } from './records'
 import { archiveCall } from './saved'
 
 function field(raw: Record<string, unknown>, name: string): string {
@@ -78,6 +79,7 @@ async function editDocument(p: Project, raw: Record<string, unknown>, receipt?: 
 
 export async function editRecord(p: Project, raw: Record<string, unknown>, receipt?: Receipt) {
   if (raw.path !== undefined) return editDocument(p, raw, receipt)
+  if (raw.action === 'inspect' || raw.action === 'confirm') return verifyMechanism(p, raw)
   const w = p.working
   if (!w) throw new Error('This project uses file-backed records. Edit its Markdown files directly.')
   const action = field(raw, 'action')
@@ -109,7 +111,9 @@ export async function editRecord(p: Project, raw: Record<string, unknown>, recei
   if (action === 'read') {
     if (!r.revision) return 'Record missing. Use checkout or replace with lines="all" and revision="new" to create it.'
     const text = raw.numbered === true ? numberedText(r.text) : r.text
-    return `${r.revision}\n${text}`
+    const path = `${DIR}/${name}`
+    const note = isMechanism(path) && !raw.numbered ? await mechanismNotice(p, path, r.text) : ''
+    return `${r.revision}\n${note}${text}`
   }
   const session = w.session
   if (!session) throw new Error('A session identity is required to edit records.')

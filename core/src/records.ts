@@ -19,7 +19,20 @@ import {
   OWNER_SECTION,
   SETTINGS,
 } from './layout'
-import { blocks, dated, frontmatter, mappedSections, mapSectionRows, missingSections, overLimit, quote, sections, title } from './markdown'
+import {
+  blocks,
+  dated,
+  frontmatter,
+  mappedSections,
+  mapSectionRows,
+  missingSections,
+  overLimit,
+  quote,
+  sections,
+  title,
+  unfenced,
+} from './markdown'
+import { isInside, normalize } from './paths'
 import type { Project } from './project'
 import { readSaved, type SavedEntry, savedEntries } from './saved'
 import type { Kind, KnowledgeFile, Work } from './types'
@@ -173,6 +186,40 @@ export function checkOwner(owner: string | null, { allowLegacy = false } = {}): 
 
 export const isKind = (kind: string): kind is Kind => Object.hasOwn(KINDS, kind)
 
+export function isMechanism(path: string) {
+  return path.startsWith(`${KNOWLEDGE}/`) && /^mechanism(?:-[^/\\:`\p{Cc}]+)?\.md$/u.test(path.slice(KNOWLEDGE.length + 1))
+}
+
+// Entry points are part of the explanation. Never infer dependencies from
+// examples, arbitrary inline code, links or filenames mentioned in prose.
+export function mechanismSources(text: string): string[] {
+  if (frontmatter(text).get('kind') !== 'mechanism' || !title(text)) throw Error('Expected kind: mechanism and a # title.')
+  const topics = blocks(text, 2)
+  function body(name: string) {
+    const hits = topics.filter(row => row.title === name)
+    const value = hits[0]?.body.replace(/<!--[\s\S]*?-->/g, '').trim()
+    if (hits.length !== 1 || !value) throw Error(`Provide one nonempty ## ${name} section.`)
+    return value
+  }
+  body('Verification')
+  const paths = new Set<string>()
+  for (const line of unfenced(body('Entry points')).split('\n')) {
+    if (!line.trim()) continue
+    const path = /^\s*[-*+]\s+`([^`]+)`(?:\s|$)/.exec(line)?.[1]
+    if (
+      !path ||
+      !isInside(path) ||
+      normalize(path) !== path ||
+      /[\\:\p{Cc}]/u.test(path) ||
+      path.split('/').some(p => /^\.(git|shift)$/i.test(p))
+    )
+      throw Error('List each entry point as - `src/file.ts` followed by its role. Use project paths outside .git and .shift.')
+    paths.add(path)
+  }
+  if (!paths.size) throw Error('List the source files under ## Entry points.')
+  return [...paths]
+}
+
 // A runbook entry can describe manual steps or include a command.
 const hasCommand = (body: string) => /^ {0,3}(```|~~~)/m.test(body) || /^ {4}\S/m.test(body)
 
@@ -192,6 +239,15 @@ export function checkKnowledge({ name, text }: KnowledgeFile): string | null {
     dated(where, text, 'Knowledge has no dates: an entry that lied is fixed or removed when it is used.')
   if (size !== null) return size
 
+  if (kind === 'mechanism') {
+    if (!isMechanism(where)) return `${where} needs a valid mechanism-<subject>.md name.`
+    try {
+      mechanismSources(text)
+      return null
+    } catch (error) {
+      return `${where} ${String(error)} See shift_guide(section="mechanism").`
+    }
+  }
   const fields: readonly string[] = KINDS[kind]
   const lacking = blocks(text, 3).filter(
     e => fields.some(f => !e.body.includes(f)) || (kind === 'runbook' && !hasCommand(e.body) && !e.body.includes('**Steps.**')),
@@ -213,11 +269,11 @@ export function knowledgeMap(files: readonly KnowledgeFile[]): string {
         const about = frontmatter(text).get('about')
         return [
           `- \`${KNOWLEDGE}/${name}\` — ${[title(text), about].filter(Boolean).join(' — ')}`,
-          ...mapSectionRows(mappedSections(text)),
+          ...(group === 'mechanism' ? [] : mapSectionRows(mappedSections(text))),
         ].join('\n')
       })
     if (!entries.length) return []
-    return [group === 'runbook' ? '### Runbooks' : '### Experience', ...entries]
+    return [{ runbook: '### Runbooks', experience: '### Experience', mechanism: '### Mechanisms' }[group], ...entries]
   }).join('\n\n')
 }
 

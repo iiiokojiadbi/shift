@@ -13,6 +13,20 @@ import { workspaceEndpoint } from '../server/lifecycle.mjs'
 
 const executablePath = process.env.SHIFT_TEST_BROWSER
 const cli = fileURLToPath(new URL('../cli.mjs', import.meta.url))
+async function dragWithGuide(page, grip, target, edge, boundary = target) {
+  await grip.hover()
+  await page.mouse.down()
+  const box = await target.boundingBox()
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2, { steps: 6 })
+  const guide = page.locator('.md-drop-line')
+  const line = await guide.boundingBox({ timeout: 1000 })
+  const end = await boundary.boundingBox()
+  assert.ok(line && line.width > 100 && line.height >= 2)
+  assert.ok(Math.abs(line.y + line.height / 2 - end.y - (edge === 'after' ? end.height : 0)) < 3)
+  await page.mouse.up()
+  assert.equal(await guide.count(), 0)
+}
+
 async function workspace(t) {
   const base = join(tmpdir(), 'shift')
   await mkdir(base, { recursive: true })
@@ -1116,7 +1130,7 @@ test('case lists add, check, reorder and remove individual items without editing
   await add('Добавить критерий', 'criteria', 'Same')
   await add('Добавить критерий', 'criteria', 'Another')
   await checks.first().hover()
-  await grip(checks.first()).dragTo(checks.last())
+  await dragWithGuide(page, grip(checks.first()), checks.last(), 'after')
   await checks.nth(1).getByText('Another', { exact: true }).waitFor()
   await checks.last().getByRole('checkbox', { checked: true }).waitFor()
   await checks.first().hover()
@@ -1373,7 +1387,7 @@ test('visual Markdown adds blocks from the gutter and slash menu, reorders and u
   await page.keyboard.press('Control+z')
   assert.equal(await text.locator('h2').count(), 1)
   await text.locator('h2').hover()
-  await button('Действия с блоком').first().dragTo(text.locator('p').first())
+  await dragWithGuide(page, button('Действия с блоком').first(), text.locator('p').first(), 'before')
   await text.locator('h2:first-child').waitFor()
   await button('Сохранить').click()
   await page.getByRole('dialog').waitFor({ state: 'hidden' })
@@ -2568,6 +2582,83 @@ test('the owner gutter stays in place between a group heading and an empty view'
   }
 })
 
+test('owner headings move whole groups with their recipient, conditions and ungrouped prefix intact', {
+  skip: !executablePath,
+}, async t => {
+  const { page, cwd, url, run } = await workspace(t)
+  const prefix = '- Ungrouped\n  Permanent'
+  const a = '## Alpha\n\n- One\n  Permanent main\n- Two\n  Permanent main'
+  const b = '## Beta\n\n- Three\n  Permanent worker\n- Four\n  Permanent worker'
+  const c = '## Gamma\n\n- Five\n  Until ready\n- Six\n  Until deployed'
+  const d = '## Delta\n\n- Seven\n  Until reviewed'
+  const source = [prefix, a, b, c, d].join('\n\n')
+  await writeFile(join(cwd, '.shift/OWNER.md'), source)
+  await page.goto(url)
+  await page.locator('[data-page=decisions]').click()
+  const editor = page.locator('[name=record]')
+  const headings = editor.locator('h2')
+  const grip = page.locator('#content .md-rail button').last()
+  await headings.first().hover()
+  await grip.dragTo(headings.last())
+  assert.deepEqual((await editor.locator('li > p').allTextContents()).slice(1), ['Three', 'Four', 'One', 'Two'])
+  await page.keyboard.press('Control+z')
+  assert.deepEqual((await editor.locator('li > p').allTextContents()).slice(1), ['One', 'Two', 'Three', 'Four'])
+  await headings.first().hover()
+  await dragWithGuide(page, grip, editor.getByText('Three', { exact: true }), 'after', editor.locator('li').last())
+  await saveRecord(page)
+  assert.equal(run('decisions'), [prefix, b, a, c, d].join('\n\n'))
+  await headings.last().hover()
+  await grip.click()
+  await page.locator('.md-popup:visible').getByRole('button', { name: 'Поднять блок' }).click()
+  await saveRecord(page)
+  assert.equal(run('decisions'), source)
+  await page.locator('[data-page=temporary]').click()
+  await editor.getByText('Delta', { exact: true }).hover()
+  await dragWithGuide(page, grip, editor.locator('li').first(), 'before', headings.first())
+  await saveRecord(page)
+  assert.equal(run('decisions'), [prefix, a, b, d, c].join('\n\n'))
+})
+
+test('literal tags and repeated owner headings keep the original recipients and matching temporary rules', {
+  skip: !executablePath,
+}, async t => {
+  const { page, cwd, url, run } = await workspace(t)
+  const a = '## Alpha\n\n- First <path>\n  Permanent worker\n- Wait A\n  Until ready'
+  const b = '## Beta <kbd>Tab</kbd>\n\n- Private <src>\n  Permanent main\n- Next\n  Permanent main\n- Wait B\n  Until ready'
+  const c = '## Alpha\n\n- Last\n  Permanent\n- Wait C\n  Until checked'
+  await writeFile(join(cwd, '.shift/OWNER.md'), [a, b, c].join('\n\n'))
+  await page.goto(url)
+  await page.locator('[data-page=decisions]').click()
+  const editor = page.locator('[name=record]')
+  const headings = editor.locator('h2')
+  const recipients = headings.locator('[aria-haspopup=listbox]')
+  await headings.first().hover()
+  assert.deepEqual(await recipients.allTextContents(), ['worker', 'main', 'all'])
+  assert.equal(await editor.locator('kbd, path, src').count(), 0)
+  const grip = page.locator('#content .md-rail button').last()
+  await grip.dragTo(headings.last())
+  await saveRecord(page)
+  assert.equal(run('decisions'), [b, c, a].join('\n\n'))
+  assert.deepEqual(await recipients.allTextContents(), ['main', 'all', 'worker'])
+  await recipients.first().click()
+  await page.getByRole('option', { name: 'worker' }).click()
+  await saveRecord(page)
+  const changed = b.replaceAll('Permanent main', 'Permanent worker')
+  assert.equal(run('decisions'), [changed, c, a].join('\n\n'))
+  const rules = editor.locator('li')
+  await rules.nth(1).hover()
+  await grip.dragTo(rules.first())
+  await saveRecord(page)
+  const reordered = changed.replace('Private <src>\n  Permanent worker\n- Next', 'Next\n  Permanent worker\n- Private <src>')
+  assert.equal(run('decisions'), [reordered, c, a].join('\n\n'))
+  await page.locator('[data-page=temporary]').click()
+  await editor.getByText('Wait C', { exact: false }).first().waitFor()
+  await headings.last().hover()
+  await grip.dragTo(headings.nth(1))
+  await saveRecord(page)
+  assert.equal(run('decisions'), [reordered, a, c].join('\n\n'))
+})
+
 test('owner list controls follow a single rule for insert, drag, duplicate and delete', { skip: !executablePath }, async t => {
   const { page, cwd, url, run } = await workspace(t)
   const long = 'A long decision '.repeat(13).trim()
@@ -2841,4 +2932,52 @@ test('a runbook links to experience and to a mapped private document from the sa
   await button('Связать').click()
   await button('Добавить связь').waitFor()
   assert.equal(run('links', file).find(row => row.document === doc && row.topic === 'Cache').section, 'Packaging')
+})
+
+test('a standalone mechanism is visible in Native without a links panel or managed docs', { skip: !executablePath }, async t => {
+  const { cwd, page, run, url } = await workspace(t)
+  const path = '.shift/knowledge/mechanism-queue.md'
+  const map = [
+    '# Map',
+    '<!-- shift:docs — generated -->',
+    '## Documents',
+    '- `docs/old.md` — Stale guide',
+    '## Knowledge',
+    '### Mechanisms',
+    '- `.shift/knowledge/mechanism-queue.md` — Retries — How the queue drains',
+    '<!-- /shift:docs -->',
+  ].join('\n')
+  await mkdir(join(cwd, '.shift/knowledge'))
+  await writeFile(join(cwd, '.shift/settings.toml'), 'schema_version = 3\ncommit = true\n[docs]\ndirs = []\n')
+  await writeFile(join(cwd, '.shift/SHIFT.md'), map)
+  await writeFile(join(cwd, 'queue.ts'), 'send()')
+  const text =
+    '---\nkind: mechanism\nabout: How the queue drains\n---\n# Retries\n## Entry points\n- `queue.ts` — delivery\n## Flow\nWait for confirmation.\n## Verification\nExpect one message.'
+  await writeFile(join(cwd, path), text)
+  const tool = (action, key) =>
+    JSON.parse(
+      execFileSync(
+        process.execPath,
+        [fileURLToPath(new URL('../../runtime/archive/cli.mjs', import.meta.url)), join(cwd, '.shift/history.db')],
+        { input: JSON.stringify({ action, file: 'knowledge/mechanism-queue.md', text, sources: ['queue.ts'], key }) },
+      ),
+    )
+  const open = async () => {
+    await page.goto(url)
+    const button = name => page.getByRole('button', { name, exact: true })
+    if (!(await button('Retries').isVisible())) await button('Механизмы').click()
+    await button('Retries').click()
+    await page.getByText('Wait for confirmation.').waitFor()
+    assert.equal(await button('Добавить связь').count(), 0)
+    assert.equal(await button('Stale guide').count(), 0)
+  }
+  await open()
+  await page.getByText('Описание не проверено').waitFor()
+  assert.throws(() => run('link', path, 'Flow', 'docs/old.md'), /standalone/)
+  tool('mechanism-confirm', tool('mechanism-inspect').token)
+  await open()
+  await page.getByText(/Выбранные файлы совпадают/).waitFor()
+  await writeFile(join(cwd, 'queue.ts'), 'sendTwice()')
+  await open()
+  await page.getByText(/Изменились: queue.ts/).waitFor()
 })

@@ -8,7 +8,7 @@ import { projectOf } from './disk'
 // The engine lists a module's state from atoms declared in the same file, so each file declares the ones it touches.
 const loop = atom({ plugin: 'shift', key: 'loop' } as const, FRESH_LOOP)
 const doctrineText = atom({ plugin: 'shift', key: 'doctrine' } as const, null)
-// The message the compaction's replacement history takes, and what that compaction gave back: the compact hook reads
+// The message the compaction's replacement history takes, and its token readings: the compact hook reads
 // the first and writes the second while this let-go runs.
 const carry = atom({ plugin: 'shift', key: 'carry' } as const, null as { text: string; instructions: string } | null)
 const letGoDone = atom({ plugin: 'shift', key: 'letGoDone' } as const, null as LetGoDone | null)
@@ -50,7 +50,7 @@ export async function handOver($: EngineInterface, aborted: boolean): Promise<vo
               () => undefined,
             )
 
-            return { messages: carried.messages, before: carried.tokensBefore, after: after ?? carried.tokensAfter ?? 0, carried: true }
+            return { before: carried.tokensBefore, after: after ?? carried.tokensAfter ?? 0, carried: true }
           }
         }
         const done = await $.session.compact({ instructions })
@@ -62,7 +62,7 @@ export async function handOver($: EngineInterface, aborted: boolean): Promise<vo
           () => undefined,
         )
 
-        return { messages: done.messages, before: done.tokensBefore, after: after ?? done.tokensAfter }
+        return { before: done.tokensBefore, after: after ?? done.tokensAfter }
       },
       continueWith: async (prompt, attachments) => {
         // What the owner's held messages carried goes as they gave it.
@@ -78,7 +78,7 @@ export async function handOver($: EngineInterface, aborted: boolean): Promise<vo
 }
 
 // The let-go with a message to carry: the built-in /compact run as a command, its hook (register.ts) appending the
-// message, and what the engine gave back — null when the command was refused or the compaction was skipped, so the
+// message, and the token readings — null when the command was refused or the compaction was skipped, so the
 // caller lets the history go the plain way.
 async function compactWithMessage($: EngineInterface, instructions: string, message: string): Promise<LetGoDone | null> {
   await update($, carry, () => ({ text: message, instructions }))

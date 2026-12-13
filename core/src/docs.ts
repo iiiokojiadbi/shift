@@ -18,7 +18,7 @@ import {
 import { basename, dirname, fromRoot, isInside, normalize, resolvePath } from './paths'
 import { keepRecordsOut } from './privacy'
 import type { Project } from './project'
-import { knowledgeMap, ownerForSession } from './records'
+import { isMechanism, knowledgeMap, ownerForSession } from './records'
 import type { DocsSettings, Settings } from './settings'
 import { readKnowledge, type Store } from './store'
 
@@ -55,6 +55,7 @@ export function withToc(text: string): string | null {
 
 export function isDoc(path: string, dirs: readonly string[], maxDepth = DOCS_MAX_DEPTH): boolean {
   return (
+    dirname(path) !== KNOWLEDGE &&
     path.endsWith('.md') &&
     dirs.map(trimDir).some(entry => {
       if (isFile(entry)) return path === entry
@@ -88,7 +89,7 @@ function internalFile(settings: Settings, path: string) {
 }
 
 export function excludedDoc(settings: Settings, path: string): boolean {
-  return internalFile(settings, path) || settings.docs.exclude.includes(path)
+  return dirname(path) === KNOWLEDGE || internalFile(settings, path) || settings.docs.exclude.includes(path)
 }
 
 // A mapped directory can overlap private files. Check both the configured
@@ -330,6 +331,7 @@ export async function docsReport(project: Project, scope: 'shift' | 'setup' = 's
       if (!doc.archived) gaps.push(...missingSummaryRows(doc.path, doc.sections))
     }
     for (const { name, text } of await readKnowledge(project)) {
+      if (isMechanism(`${KNOWLEDGE}/${name}`)) continue
       gaps.push(...missingSummaryRows(`${KNOWLEDGE}/${name}`, mappedSections(text)))
       if (links.length && linkablePath(`${KNOWLEDGE}/${name}`)) targets.push(linkTarget(`${KNOWLEDGE}/${name}`, text))
     }
@@ -419,20 +421,37 @@ export async function readMapped(project: Project, input: string, section?: stri
   return text.split('\n').slice(first, after).join('\n').trimEnd()
 }
 
-// The documents that name a file — its name without the folder, as a whole word — to check them against a change.
-export async function docsMentioning(project: Project, file: string, worker = false): Promise<string> {
+// Return each matching document once, without echoing the list of changed files.
+export async function docsMentioning(project: Project, file: string | readonly string[], worker = false): Promise<string> {
   const { store, root, settings } = project
   const allowed = worker ? workerAccess(project) : undefined
   const dirs = settings.docs.dirs
   if (dirs.length === 0) return 'The owner turned the docs off: `[docs] dirs = []`.'
-  const name = basename(file)
-  if (name === '') return 'Name a file.'
-  const pattern = new RegExp(`(?<![\\w-])${escapeRegExp(name)}(?![\\w-])`)
-  const found: string[] = []
-  for (const path of await docPaths(store, root, dirs, settings.docs.maxDepth)) {
-    if (excludedDoc(settings, path) || path === fromRoot(root, file) || (allowed && !(await allowed(path)))) continue
-    if (pattern.test((await store.read(`${root}/${path}`)) ?? '')) found.push(path)
+  const batch = typeof file !== 'string'
+  const queries = new Map<string, { pattern: RegExp; skip: string | null }>()
+  for (const input of batch ? file : [file]) {
+    const relative = fromRoot(root, input)
+    const path = relative.startsWith('/') ? relative : (normalize(relative) ?? relative)
+    const name = basename(input)
+    if (!name) return 'Name a file.'
+    const prior = queries.get(name)
+    // A document cannot mention itself, but it can mention a namesake in another folder.
+    if (!prior) queries.set(name, { pattern: new RegExp(`(?<![\\w-])${escapeRegExp(name)}(?![\\w-])`), skip: path })
+    else if (prior.skip !== path) prior.skip = null
   }
+  const found: string[] = []
+  for (const path of await docCandidates(store, root, dirs, settings.docs.maxDepth)) {
+    if (excludedDoc(settings, path) || (allowed && !(await allowed(path)))) continue
+    const body = await store.read(`${root}/${path}`)
+    if (!body) continue
+    for (const { pattern, skip } of queries.values()) {
+      if (path === skip || !pattern.test(body)) continue
+      found.push(path)
+      break
+    }
+  }
+  if (batch) return found.join('\n') || 'No matches.'
+  const name = basename(file)
   if (worker && !found.length) return `No shared document mentions \`${name}\`.`
   const where = dirs.map(dir => entryName(trimDir(dir))).join(', ')
 
@@ -480,13 +499,24 @@ async function walkDocDirs(
 // Every document the settings name, from the project's root, sorted: each .md file under a folder — a missing folder
 // has none, a hidden one is skipped — and a named document that is there.
 export async function docPaths(store: Store, root: string, dirs: readonly string[], maxDepth = DOCS_MAX_DEPTH): Promise<string[]> {
+  return docCandidates(store, root, dirs, maxDepth, async entry => (await store.read(`${root}/${entry}`)) !== null)
+}
+
+// A caller that reads the contents itself can check named documents in the same pass.
+async function docCandidates(
+  store: Store,
+  root: string,
+  dirs: readonly string[],
+  maxDepth: number,
+  exists?: (entry: string) => Promise<boolean>,
+): Promise<string[]> {
   const paths = new Set<string>()
   const visit = async (dir: string): Promise<void> => {
     for (const name of await store.list(`${root}/${dir}`, 'file')) if (name.endsWith('.md')) paths.add(`${dir}/${name}`)
   }
   for (const entry of dirs.map(trimDir)) {
     if (!isFile(entry)) await walkDocDirs(store, root, entry, maxDepth, visit)
-    else if ((await store.read(`${root}/${entry}`)) !== null) paths.add(entry)
+    else if (!exists || (await exists(entry))) paths.add(entry)
   }
 
   return [...paths].sort((a, b) => a.localeCompare(b))
@@ -547,13 +577,19 @@ export function renderMap(docs: readonly Doc[], settings: DocsSettings, missing:
   const end = [...(knowledge ? ['', '## Knowledge', '', knowledge] : []), '', MAP_END]
   if (dirs.length === 0) {
     const off =
-      "off: the owner set `[docs] dirs = []` in the settings. No map of the documents; do not add descriptions, headings or anything else to the project's docs for it."
+      'off: the owner set `[docs] dirs = []` in the settings. Native documentation. Use project tools and conventions. No document map or Shift formatting.'
 
     return [MAP_START, '', `## Documents`, '', off, ...end].join('\n')
   }
   const empty = dirs
     .map(trimDir)
-    .filter(entry => !settings.exclude.includes(entry) && !docs.some(doc => isDoc(doc.path, [entry], settings.maxDepth)))
+    .filter(
+      entry =>
+        entry !== KNOWLEDGE &&
+        dirname(entry) !== KNOWLEDGE &&
+        !settings.exclude.includes(entry) &&
+        !docs.some(doc => isDoc(doc.path, [entry], settings.maxDepth)),
+    )
     .map(entry => `- ${entryName(entry)} — ${isFile(entry) ? 'no such file' : missing.includes(entry) ? 'no such folder' : 'no documents'}`)
   if (docs.length === 0) return [MAP_START, '', `## Documents`, '', 'none:', ...empty, ...end].join('\n')
   const folders = new Map<string, Doc[]>()
@@ -622,6 +658,22 @@ export function mapBounds(lines: readonly string[]) {
 
 // Apply the role filter before resolving links, even when reading a previously published map.
 export async function presentedMap(project: Project, raw: string, allowed?: ReturnType<typeof workerAccess>) {
+  // A worker or the workspace may open the previous map before the next main refresh.
+  if (!project.settings.docs.dirs.length) {
+    const lines = raw.split('\n')
+    const { start, end } = mapBounds(lines)
+    if (end >= 0) {
+      const at = lines.findIndex((line, i) => i > start && i < end && line.trimEnd() === '## Knowledge')
+      const knowledge =
+        at < 0
+          ? ''
+          : lines
+              .slice(at + 1, end)
+              .join('\n')
+              .trim()
+      raw = [...lines.slice(0, start), renderMap([], project.settings.docs, [], knowledge), ...lines.slice(end + 1)].join('\n')
+    }
+  }
   const text = allowed ? await workerMap(raw, allowed) : raw
   if (!text.includes('## Knowledge')) return text
   const links = await knowledgeLinks(project)

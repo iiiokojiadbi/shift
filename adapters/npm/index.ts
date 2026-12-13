@@ -554,7 +554,6 @@ export default function shift(pi: ExtensionAPI): void {
             onError: error => done({ skip: error.message }),
             onComplete: (result: CompactionResult) =>
               done({
-                messages: [{ role: 'digest', text: result.summary }],
                 before: result.tokensBefore ?? undefined,
                 after: result.estimatedTokensAfter ?? undefined,
               }),

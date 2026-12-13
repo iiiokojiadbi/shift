@@ -71,7 +71,7 @@ test('a shift snapshots the settings and is refused while they do not parse', as
   expect((await readSaved(project, accepted.shift.dir)).files['settings.toml']).toBe('knowledge = "split"')
 })
 
-test('the map of knowledge says where knowledge goes', () => {
+test('the restored board defaults to local knowledge without asking for a choice', () => {
   const work = {
     board: BOARD,
     owner: null,
@@ -79,10 +79,11 @@ test('the map of knowledge says where knowledge goes', () => {
     glossary: null,
     shift: null,
   }
-  expect(renderWork(work, null, '.shift/OWNER.md')).toContain(
-    'Knowledge placement: here until the owner sets knowledge in .shift/settings.toml; ask them once',
-  )
-  expect(renderWork(work, 'project', '.shift/OWNER.md')).toContain("Knowledge placement: to the project's docs")
+  expect(DEFAULT_SETTINGS.knowledge).toBe('local')
+  expect(renderWork(work, null, '.shift/OWNER.md')).toBe(renderWork(work, 'local', '.shift/OWNER.md'))
+  expect(renderWork(work, null, '.shift/OWNER.md')).not.toContain('ask')
+  expect(renderWork(work, 'project', '.shift/OWNER.md')).toContain('Knowledge placement: project.')
+  expect(renderWork(work, 'split', 'docs/policy.md')).toContain('docs/policy.md')
 })
 
 test('a moved OWNER.md is named where it is: in refusals, the doctrine, the guide and the summarizer', async () => {

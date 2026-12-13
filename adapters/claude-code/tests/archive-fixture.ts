@@ -1,5 +1,5 @@
 // Generated from core/test/archive-fixture.ts by scripts/sync-core.ts — edit the source, not this copy.
-// A small stand-in for the native process protocol. The Go archive tests exercise
+// A small stand-in for the archive process protocol. The runtime tests exercise
 // transactions, retention, retries and the on-disk format.
 type Entry = { id: string; about: string; state: string; files: Record<string, string> }
 export type ArchiveFixture = {
@@ -41,9 +41,9 @@ export function archiveFixture(state: ArchiveFixture, stdin: string): string {
     }
     case 'finish':
       if (!entry) throw new Error('Unknown saved shift')
+      if (Object.keys(query.files ?? {}).length) throw new Error('snapshot files are fixed at acceptance')
       entry.state = query.state
       entry.about = query.about
-      Object.assign(entry.files, query.files)
       if (query.session && query.state === 'complete') {
         if (query.wait) state.waiting[query.session] = entry.id
         else delete state.waiting[query.session]

@@ -3,6 +3,7 @@ import { dirname, join } from 'node:path'
 import { archiveFormat } from './bbolt.mjs'
 import { contextCall } from './context.mjs'
 import { documentCall } from './documents.mjs'
+import { prepareMechanism } from './mechanisms.mjs'
 import { publishArchive, useLegacy } from './migration.mjs'
 import { mayCreate, missingArchive, readActions, transact } from './operations.mjs'
 import { draftOperation } from './records.mjs'
@@ -15,6 +16,7 @@ const writeActions = new Set([
   'delete',
   'working-write',
   'working-delete',
+  'mechanism-confirm',
   'link-add',
   'link-remove',
   'migrate',
@@ -109,6 +111,11 @@ export async function archiveCall(path, raw) {
   if (r.action.startsWith('draft-')) {
     privateDirectory(dirname(path), true)
     return draftOperation(path, r)
+  }
+  if (['mechanism-confirm', 'mechanism-inspect', 'mechanism-status'].includes(r.action)) {
+    privateDirectory(dirname(path), false)
+    const inspected = prepareMechanism(path, r, raw.sources)
+    if (inspected) return inspected
   }
   const readOnly = readActions.has(r.action)
   if (!readOnly && !writeActions.has(r.action)) throw new Error('unknown archive operation')

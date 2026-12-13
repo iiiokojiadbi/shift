@@ -72,6 +72,8 @@ export function archiveStore(db, transaction) {
   const buckets = Object.fromEntries(bucketNames.map(name => [name, table(db, name, transaction)]))
   return {
     ...buckets,
+    proof: key => db.get(key, { transaction }),
+    setProof: (key, value) => db.putSync(key, value),
     links: () => db.get('meta:knowledge-links', { transaction }) ?? [],
     setLinks: rows => db.putSync('meta:knowledge-links', rows),
     initialized: db.get('meta:initialized', { transaction }) === true,

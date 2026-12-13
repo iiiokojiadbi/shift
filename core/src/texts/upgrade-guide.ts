@@ -4,7 +4,7 @@ export const UPGRADE_GUIDE = `## Upgrading an existing project
 
 ### Update the installed plugin
 
-Update the Shift package in each host you use, then reload the plugin or reopen the session to load the new tools. On the next main-session map refresh, Shift updates the generated block in \`.shift/SHIFT.md\` and preserves the project-authored rules outside it. As the agent works, it adds one-line \`shift:summary\` comments to sections it creates or revises in mapped documentation and knowledge. Run \`shift_setup\` when you want to see all outstanding gaps.
+Update the Shift package in each host you use, then reload the plugin or reopen the session to load the new tools. On the next main-session map refresh, Shift updates the generated block in \`.shift/SHIFT.md\` and preserves the project-authored rules outside it. As the agent works, it adds one-line \`shift:summary\` comments to sections it creates or revises in managed documentation, runbooks and experience. Upgrade all clients before creating mechanisms. Earlier versions can refuse shifts containing the new kind. Run \`shift_setup\` when you want to see all outstanding gaps.
 
 Saved shifts retain their original snapshots. A pending shift accepted by an earlier version can finish without a \`review\` value. Each new \`shift\` call requires \`review="updated"\` or \`review="no_changes_needed"\`.
 

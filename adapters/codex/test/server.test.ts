@@ -160,7 +160,9 @@ trust_level = "trusted"
         }
         const snapshot = archive.latest(project)
         expect(snapshot?.state).toBe('complete')
-        expect(snapshot?.files['summary.md']).toContain('Fixture digest.')
+        expect(snapshot?.files['summary.md']).toBeUndefined()
+        expect(snapshot?.about).not.toContain('summary_chars:')
+        expect(snapshot?.about).toContain('tokens: ')
       } finally {
         release.resolve()
         child.stdin.end()
