@@ -2,6 +2,20 @@
 
 The adapters share the project's version number. Newest first.
 
+## 0.59.0
+
+**Upgrade note** — Existing projects need a [storage migration](docs/install.md#upgrade-an-existing-project). Stop all Shift clients and background services. Back up each project, including its private `.shift/` directory, and the workspace catalog. Install Bun 1.4.5 or newer, update the CLI and plugins, then run `sft migrate --project PATH --json` for each project. Check for `verified: true` before reopening clients. See [conversion and recovery](docs/records.md#upgrade-the-archive) for Windows, rollback and the two-release migration window.
+
+### Added
+
+- [Private memory versions](docs/records.md#private-memory-versions) are optional. Run `sft backup enable` to save records, cases and ideas in a separate local Git repository for each project. Letters, shift history and remote backups are opt-in. Restore into an empty destination to verify a backup.
+- Change notices identify the source of an internal edit when Shift can verify the exact change. Each agent still sees only records available to its role.
+
+### Changed
+
+- Shift runs on Bun with built-in SQLite across all four hosts. Shift no longer needs a separate Node.js runtime. Hosts and installers may have their own requirements.
+- The migration command converts LMDB and bbolt data, retains the original files and verifies the converted stores. After an interruption, keep the files in place and rerun the command.
+
 ## 0.58.0
 
 **Upgrade note** — [Update Shift in every client](docs/install.md#upgrade-an-existing-project) before growing `OWNER.md` beyond 150 lines. Older clients still enforce the line limit.
