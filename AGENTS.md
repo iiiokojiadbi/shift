@@ -43,11 +43,11 @@ This project keeps internal Markdown and saved shifts in `.shift/history.db` and
 | `adapters/npm/` | pi and opencode entry points, the Node file store, and the shared npm runtime loader |
 | `runtime/archive/` | LMDB record archive and bbolt migration |
 | `workspace/` | Case board, project catalog, local server and CLI |
-| `scripts/` | Core sync, runtime builds, packaging and release checks |
+| `scripts/` | Plugin assembly, runtime builds, packaging and release checks |
 
 - Put behavior shared by adapters in the core over a port. Keep host wiring, state placement, measurement, the host call and delivery in the adapter.
 - A flow takes the loaded `Project`. Load it once per hook or tool call using the adapter's project helper.
-- Edit shared logic in `core/src/`, then run `bun run sync-core`. Regenerate after `bun run fix` touches the core. The [upgrade chapter](docs/records.md#upgrading-an-existing-project) generates the bundled guide.
+- Edit shared logic in `core/src/`, archive code in `runtime/archive/` and workspace files in `workspace/`. Run `bun run build` to prepare `dist/plugin/` and its local catalogs. Keep generated files out of Git. The [upgrade chapter](docs/records.md#upgrading-an-existing-project) supplies the bundled guide.
 - Write code, repository docs, prompts, tools and internal Shift records in English, except for owner decisions, which follow the owner's language rule. Follow the owner's language choice for task tracker entries. Use “shift” in model-facing instructions and interpolate limits from the constants the validation uses.
 
 ## Checks and releases

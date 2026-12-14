@@ -2,12 +2,20 @@
 
 The adapters share the project's version number. Newest first.
 
-## Unreleased
+## 0.57.0
+
+**Upgrade note** — If you registered a local checkout as a marketplace, run `bun run build` and [register its `dist/` directory](docs/development.md#other-development-installs) to keep testing local code. The root catalogs now install the published npm package. Existing npm users can update as usual.
+
+### Added
 
 - Open Context size in the workspace to inspect Shift’s token contribution by role, group and file. This replaces the sizes picker command. The agent retains the `shift_sizes` tool.
 - A new main chat can recover the latest waiting letter once with `shift_history(action="take", id="…")` after a short hint. The original chat keeps its wait.
-- Explicit waits expire after a history window of later completions. Existing waits get a full window after upgrade. If you return late, check the board before continuing.
 - The workspace can remove an interrupted snapshot after confirmation. Stop the originating session first. Current records stay intact.
+
+### Changed
+
+- Explicit waits expire after a history window of later completions. Existing waits get a full window after upgrade. If you return late, check the board before continuing.
+- All four adapters now build from one shared source tree. The npm package includes one TypeScript core, archive and workspace.
 
 ## 0.56.0
 

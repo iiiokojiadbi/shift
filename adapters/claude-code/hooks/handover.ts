@@ -1,8 +1,8 @@
 import type { EngineInterface, PromptSubmitArgs } from 'claude-code'
 import { atom, read, update } from 'claude-code'
+import { afterTurn, FRESH_LOOP, type Loop, type Project, startSession } from '../../../core/src/index'
 import type { LetGoDone } from '../types/index'
 import { loadFiles } from './context'
-import { afterTurn, FRESH_LOOP, type Loop, type Project, startSession } from './core/index'
 import { projectOf } from './disk'
 
 // The engine lists a module's state from atoms declared in the same file, so each file declares the ones it touches.

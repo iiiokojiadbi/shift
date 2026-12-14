@@ -1,5 +1,5 @@
 ---
-description: Working on the repo: tooling, the commands and what each checks, the generated core copies, tests, installing for development, and local packaging commands. Before developing, testing or installing a checkout.
+description: Set up a checkout, build the shared plugin, run checks, and prepare a local preview or npm package.
 ---
 
 # shift: development
@@ -19,38 +19,42 @@ description: Working on the repo: tooling, the commands and what each checks, th
 
 Run `bun install` to install dependencies and Git hooks (lefthook). Bun runs the build scripts. The workspace build runs Vite under Node.js (20.19+ on the 20 line or 22.12+). Biome lints and formats source files. TypeScript checks the core, adapters and workspace separately.
 
+For a fresh clone, run `bun run setup:types` before the first type check or commit. This opens the installed client using the current profile with the built plugin in an empty temporary project. Select a development profile first if you have another copy enabled. Exit at the interactive prompt without submitting a message. The script saves only the host API declarations, built-in tool declarations and compiler settings under the adapter's ignored `.claude-plugin/types/`. Repeat after changing the host version. Building and packing work without this step.
+
 ## Commands
-<!-- shift:summary Look up the command for a build, sync, test or package check. -->
+<!-- shift:summary Find the build, type setup, test or package check for a checkout. -->
 
 | Command | What it does |
 |---|---|
-| `bun run sync-core` | embeds the upgrade guide, copies `core/src/` into the Claude Code and npm packages, and copies `data.ts` and `archive-fixture.ts` into the Claude Code tests. `--check` reads the working tree. `--staged` checks the Git index |
+| `bun run build` | builds the workspace, bundled runtime and one local plugin in `dist/plugin/` with both catalogs under `dist/` |
+| `bun run build:guide` | embeds the upgrade chapter in the core for direct source imports |
+| `bun run setup:types` | opens a local plugin session to generate type declarations for the adapter |
 | `bun run shift:sizes [project]` | runs the detailed [context size report](workspace.md#read-the-context) for main. Prints counts and paths without file contents |
-| `bun run check` | checks generated core copies, the bundled Codex runtime, workspace assets and Biome |
-| `bun run build:codex` | builds `adapters/codex/plugin/runtime.js` from the Codex adapter, shared store and core |
+| `bun run check` | runs Biome and builds the local plugin from source |
+| `bun run build:workspace` | builds the browser assets and Node bundles for the checkout CLI |
 | `bun run fix` | biome with fixes |
 | `bun run typecheck` | `tsc` over every package: `types:core`, `types:claude-code`, `types:npm`, `types:codex`, `types:workspace` |
 | `bun run test` | archive migration and workspace tests (`test:archive`, `test:workspace`), core tests (`test:core`), and the npm, Claude Code and Codex adapter suites (`test:npm`, `test:claude-code`, `test:codex`) |
 | `bun run pack:npm /tmp/shift/<new-directory>` | assembles the main npm tarball outside the checkout without registry access |
-| `bun run preview` | regenerates the checkout builds and saves a private, versioned [local preview](#installing-for-development) without changing the selected build |
+| `bun run preview` | builds from source and saves a private, versioned [local preview](#installing-for-development) without changing the selected build |
 | `bun run preview:select <id>` | verifies a saved build and moves the local marketplace entry to it, leaving installed copies alone |
-| `bun scripts/check-packed-npm.ts <pack-output>` | installs the tarball in a temporary profile and exercises its CLI and archive |
+| `bun scripts/check-packed-npm.ts <pack-output>` | installs the tarball in a temporary profile and checks its hooks, CLI and archive |
 | `bun run validate` | `claude plugin validate` of the Claude Code plugin: the hooks module and its state contract |
 
 Edit `workspace/index.html` and the browser sources under `workspace/web/`. Start with the standard `@ui-sdk/core/web.css` theme, use CSS Modules for component layout and share values through `tokens.css`. Keep UI SDK imports inside `web/components/`. To add a language, add the ID to `workspace/options.ts`, copy the English catalog into `web/locales/`, translate its values and register the catalog and language name in `web/i18n.ts`. The workspace tests check matching keys and interpolation fields.
 
-Run `bun run build:workspace` to regenerate `workspace/app.js`, `workspace/style.css`, `workspace/project.mjs` and the checkout plugin copies. The installed CLI serves those assets directly. The archive tests use a compressed legacy fixture. Pinned npm dependencies supply the native LMDB and legacy file-lock bindings. Regular builds and tests use Node.js and Bun.
+For changes to the client or CLI, `bun run build:workspace` produces `workspace/app.js`, `workspace/style.css`, `workspace/project.mjs` and `workspace/cli/case-list.mjs`. Run `node workspace/cli.mjs` to try them. A full build also prepares the local catalogs and their shared plugin. Packaging builds from source in a fresh staging directory. Files left in `dist/` never enter npm.
 
-`bun run sync-core` also embeds the [project upgrade instructions](records.md#upgrading-an-existing-project) in `shift_guide(section="migration")`. Update that chapter with changes to upgrade behavior, sync it and rebuild the Codex runtime. The copy checks cover the Markdown source and the generated text.
+The [upgrade chapter](records.md#upgrading-an-existing-project) supplies `shift_guide(section="migration")`. Edit the chapter and run `bun run build:guide` before using the changed guide directly from source. Installation, full builds and packaging generate it automatically.
 
-The pre-commit hook runs, by the files staged, the same scripts per package — a command is written once, in `package.json`: the copy check against the index (`sync-core --staged`: a source staged without its copies fails), biome (it stages its own fixes), the core's types and tests, the plugin's validation, types and tests, the npm package's types and tests. Each job prints one line when it passes and its whole output when it fails.
+The pre-commit hook formats staged files, builds once and runs the applicable checks in parallel. Standalone `test:*` commands prepare their own inputs. The internal `suite:*` commands reuse the current build.
 
 ## Tests
 <!-- shift:summary Choose a suite and identify the host or fixture it exercises. -->
 
-- **Workspace** — Run `bun run build:workspace` before exercising the generated client. Set `SHIFT_TEST_BROWSER` to the path of a local Chromium executable and run `bun run test:workspace` for the CLI, HTTP, Markdown and browser checks. Without that variable the browser cases skip. Playwright Core uses the local browser and a disposable project, including a separate catalog and loopback server. The drag test checks that filters and unrelated cards stay mounted through a move and an external edit.
+- **Workspace** — Set `SHIFT_TEST_BROWSER` to the path of a local Chromium executable and run `bun run test:workspace` for the CLI, HTTP, Markdown and browser checks. Without that variable the browser cases skip. Playwright Core uses the local browser and a disposable project, including a separate catalog and loopback server. The drag test checks that filters and unrelated cards stay mounted through a move and an external edit.
 - **Core** — `core/test/*.test.ts` uses the in-memory store in `memory.ts` and records from `data.ts` and `fixtures.ts`. `archive-fixture.ts` stands in for the native archive. Test behavior through the module's interface.
-- **Claude Code** — `adapters/claude-code/tests/shift.test.ts`, the wiring only, over `tests/data.ts` — GENERATED from `core/test/data.ts`, never edit. `stubSession` fakes `$.fs`, `$.process`, the session and the UI over a map; `on('session.id')` may be registered once per test, so a test that changes the session passes it as the last argument.
+- **Claude Code** — `bun run test:claude-code` runs `adapters/claude-code/tests/shift.test.ts` in the built plugin with the fixtures from `core/test/`. The plugin tests and fixtures stay out of the release. The package check runs the same tests against a temporary installation.
 - **pi and opencode** — `adapters/npm/test/` covers both adapters, the shared file store and native working records. For real files use `scratch()` and `afterAll(cleanup)` from `adapters/npm/test/scratch.ts`.
 
 - **Codex** — `bun run test:codex` starts an isolated installed CLI with a loopback fixture model. It checks the actual model inputs, the wait and continue transitions, owner input arriving during a shift and the saved outcome without host text. The resume test starts separate CLI processes and compares the saved input prefix, instructions, tools and cache key across both reattachments. The integration cases skip when the CLI is absent. Set `SHIFT_TEST_TARBALL` to an absolute path to exercise its installed manifest, hooks and MCP code.
@@ -60,7 +64,7 @@ The pre-commit hook runs, by the files staged, the same scripts per package — 
 
 ### Local previews
 
-Run `bun run preview` while developing. It syncs the core, builds the workspace and plugin, then packs the working tree under `${XDG_STATE_HOME:-$HOME/.local/state}/shift/previews/builds/<id>/`. The ID comes from the tarball, so edits between commits get distinct builds and identical packages reuse the same directory. Only the extracted plugin's local manifest gets a preview version. Keep the snapshots and the installed plugin cache untouched. Editing even a web asset in an installed bundle changes the fingerprint checked before running hooks.
+Run `bun run preview` while developing. It builds and packs the working tree under `${XDG_STATE_HOME:-$HOME/.local/state}/shift/previews/builds/<id>/`. The ID comes from the tarball, so edits between commits get distinct builds and identical packages reuse the same directory. Only the extracted plugin's local manifest gets a preview version. Keep the snapshots and the installed plugin cache untouched. Editing even a web asset in an installed bundle changes the fingerprint checked before running hooks.
 
 For a CLI-only update, run `npm install -g "<printed path to candidate.tgz>"`. This replaces the global `sft` separately. A running web server keeps its loaded code until restarted.
 
@@ -70,10 +74,12 @@ Use an isolated `CODEX_HOME` for testing. Installation enables the preview throu
 
 ### Other development installs
 
-- Codex from this checkout requires Bun and Codex CLI. In the project to work on, run `bun /path/to/shift/adapters/codex/index.ts`. Inside this repository, `bun run shift:codex` does the same. For a JSON-RPC client, pass `--stdio` as the first argument and negotiate the experimental API. To install the marketplace plugin from this checkout, run `bun run build:workspace` and `bun run build:codex`. Then use `codex plugin marketplace add .` and `codex plugin add shift@shift`.
+For local marketplace installs, run `bun run build` and register the absolute path to `dist/`. The repository root now resolves the published package. Switch any old local registration to `dist/` before testing checkout changes. Rebuild and refresh the local installation after edits.
+
+- Codex from source requires Bun and Codex CLI. In the target project, run `bun /path/to/shift/adapters/codex/index.ts`. Inside this repository, `bun run shift:codex` does the same. For a JSON-RPC client, pass `--stdio` as the first argument and negotiate the experimental API. For the local plugin, run `codex plugin marketplace add "$PWD/dist"` and `codex plugin add shift@shift` in a test profile.
 
 - Claude Code from the catalog: `claude plugin marketplace add iiiokojiadbi/agent-plugins`, then `claude plugin install shift@iiiokojiadbi`.
-- Claude Code in place: `claude plugin marketplace add <path to this repo>` and `claude plugin install shift@shift`; edits apply on `/reload-plugins`. Do not have both installed at once.
+- Claude Code local build: `claude plugin marketplace add "$PWD/dist"` and `claude plugin install shift@shift`. Keep only one copy enabled.
 - pi from npm: `pi install npm:@iiiokojiadbi/shift`.
 - pi in place: `pi -e ./adapters/npm` for one run, or `pi install ./adapters/npm`. Not beside the npm package: the tools conflict.
 - opencode from npm: `opencode plugin add @iiiokojiadbi/shift` (it writes `plugins` in `~/.config/opencode/opencode.json`).

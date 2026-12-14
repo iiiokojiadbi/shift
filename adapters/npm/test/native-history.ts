@@ -1,6 +1,6 @@
 // Install the checkout or a candidate tarball in a disposable marketplace.
 import { execFileSync } from 'node:child_process'
-import { cp, mkdir, symlink } from 'node:fs/promises'
+import { cp, mkdir, symlink, writeFile } from 'node:fs/promises'
 import { basename, join, resolve } from 'node:path'
 import { scratch } from './scratch'
 
@@ -10,13 +10,21 @@ export async function historyRuntime() {
   const repo = resolve(import.meta.dirname, '../../..')
   const dir = await scratch('history-runtime')
   const marketplace = join(dir, 'marketplace')
-  const plugin = join(marketplace, 'adapters/codex/plugin')
-  await cp(join(repo, '.agents/plugins'), join(marketplace, '.agents/plugins'), { recursive: true })
+  const plugin = join(marketplace, 'plugin')
   const tarball = process.env.SHIFT_TEST_TARBALL
   if (tarball) {
+    const catalog = join(marketplace, '.agents/plugins')
+    await mkdir(catalog, { recursive: true })
+    await writeFile(
+      join(catalog, 'marketplace.json'),
+      JSON.stringify({ name: 'shift', plugins: [{ name: 'shift', source: { source: 'local', path: './plugin' } }] }),
+    )
     await mkdir(plugin, { recursive: true })
     execFileSync('tar', ['-xzf', resolve(tarball), '--strip-components=1', '-C', plugin])
-  } else await cp(join(repo, 'adapters/codex/plugin'), plugin, { recursive: true })
+  } else {
+    await cp(join(repo, 'dist/.agents/plugins'), join(marketplace, '.agents/plugins'), { recursive: true })
+    await cp(join(repo, 'dist/plugin'), plugin, { recursive: true })
+  }
   await symlink(join(repo, 'node_modules'), join(plugin, 'node_modules'), 'dir')
   function run(root: string, input: string) {
     return execFileSync('node', [join(plugin, 'archive/cli.mjs'), join(root, '.shift/history.db')], { input, encoding: 'utf8' })
@@ -44,9 +52,9 @@ export async function historyRuntime() {
     })
     await mkdir(npm, { recursive: true })
     await cp(join(repo, 'adapters/npm/store.ts'), join(npm, 'store.ts'))
-    await symlink(join(repo, 'runtime/archive'), join(npm, 'archive'), 'dir')
+    await symlink(join(repo, 'runtime'), join(dir, 'source/runtime'), 'dir')
+    await symlink(join(repo, 'scripts'), join(dir, 'source/scripts'), 'dir')
     await cp(join(repo, 'adapters/npm/package.json'), join(npm, 'package.json'))
-    await symlink(join(repo, 'adapters/npm/core'), join(npm, 'core'), 'dir')
     await symlink(join(repo, 'core'), join(dir, 'source/core'), 'dir')
     await symlink(join(repo, 'node_modules'), join(dir, 'source/node_modules'), 'dir')
     return join(adapters, 'codex/index.ts')

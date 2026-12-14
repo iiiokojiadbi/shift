@@ -2,7 +2,6 @@ import { afterAll, beforeAll, expect, test } from 'bun:test'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { chmod, mkdir, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { BOARD, LETTER } from '../../../core/test/data'
 import {
   acceptShift,
   changedRecords,
@@ -16,7 +15,8 @@ import {
   settleShift,
   TOOLS,
   type ToolCall,
-} from '../core'
+} from '../../../core/src'
+import { BOARD, LETTER } from '../../../core/test/data'
 import { nodeStore } from '../store'
 import { historyRuntime } from './native-history'
 import { cleanup, scratch } from './scratch'

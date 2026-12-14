@@ -6,22 +6,7 @@
     "useIgnoreFile": true
   },
   "files": {
-    "includes": [
-      "**",
-      "!**/*.md",
-      "!**/.claude-plugin/types",
-      "!adapters/*/hooks/core",
-      "!adapters/npm/core",
-      "!adapters/codex/plugin/runtime.js",
-      "!workspace/project.mjs",
-      "!workspace/cli/case-list.mjs",
-      "!workspace/app.js",
-      "!workspace/style.css",
-      "!adapters/*/archive",
-      "!adapters/*/workspace",
-      "!adapters/codex/plugin/archive",
-      "!adapters/codex/plugin/workspace"
-    ]
+    "includes": ["**", "!**/*.md", "!**/.claude-plugin/types", "!dist"]
   },
   "formatter": {
     "indentStyle": "space",

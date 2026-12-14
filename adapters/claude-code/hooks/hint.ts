@@ -1,7 +1,15 @@
 import type { EngineInterface } from 'claude-code'
 import { atom, read, update } from 'claude-code'
-import type { GaugeKeeper } from './core/index'
-import { contentChars, countGrowth as countChars, FRESH_GAUGE, gaugeStatus, growthOf, hintOptions, shiftBase } from './core/index'
+import type { GaugeKeeper } from '../../../core/src/index'
+import {
+  contentChars,
+  countGrowth as countChars,
+  FRESH_GAUGE,
+  gaugeStatus,
+  growthOf,
+  hintOptions,
+  shiftBase,
+} from '../../../core/src/index'
 import { projectOf } from './disk'
 
 // The engine lists a module's state from atoms declared in the same file, so each file declares the ones it touches.

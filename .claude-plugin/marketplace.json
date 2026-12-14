@@ -4,7 +4,7 @@
   "plugins": [
     {
       "name": "shift",
-      "source": "./adapters/claude-code",
+      "source": { "source": "npm", "package": "@iiiokojiadbi/shift" },
       "description": "Keep project records and continue long work from a letter after a shift. Includes an optional project task tracker."
     }
   ]

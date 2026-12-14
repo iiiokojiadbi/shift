@@ -1,7 +1,5 @@
 import type { EngineInterface, Register } from 'claude-code'
 import { atom, read, update } from 'claude-code'
-import type { LetGoDone } from '../types/index'
-import { forgetSession, loadFiles, persistMap, sessionKey } from './context'
 import {
   acknowledgeWrite,
   afterTool,
@@ -47,7 +45,9 @@ import {
   tasksView,
   unassistedInstructions,
   type WorkerWatch,
-} from './core/index'
+} from '../../../core/src/index'
+import type { LetGoDone } from '../types/index'
+import { forgetSession, loadFiles, persistMap, sessionKey } from './context'
 import { projectOf } from './disk'
 import { handOver, loopOf } from './handover'
 import { countGrowth, keeperOf, statusText } from './hint'

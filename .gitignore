@@ -1,4 +1,10 @@
 node_modules/
 .claude/
 .shift/
-.claude-plugin/types/
+**/.claude-plugin/types/
+/dist/
+/core/src/texts/upgrade-guide.ts
+/workspace/app.js
+/workspace/style.css
+/workspace/project.mjs
+/workspace/cli/case-list.mjs

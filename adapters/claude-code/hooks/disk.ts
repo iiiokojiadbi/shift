@@ -1,5 +1,5 @@
 import type { EngineInterface } from 'claude-code'
-import { loadProject, type Project, type Store } from './core/index'
+import { loadProject, type Project, type Store } from '../../../core/src/index'
 
 function fsErrorCode(error: unknown): string | undefined {
   const cause = error as { code?: string; message?: string } | null

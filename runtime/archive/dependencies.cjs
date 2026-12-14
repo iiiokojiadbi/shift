@@ -38,11 +38,11 @@ module.exports = function dependency(name) {
   const modules = path.resolve(root, '../..')
   if (path.basename(root) === 'shift' && path.basename(path.dirname(root)) === '@iiiokojiadbi' && path.basename(modules) === 'node_modules')
     localDirs.push(path.dirname(modules))
-  const checkoutRoots = { runtime: 1, 'adapters/npm': 2, 'adapters/codex/plugin': 3, 'adapters/claude-code': 2 }
+  const checkoutRoots = { runtime: 1, 'dist/plugin': 2 }
   for (const [suffix, depth] of Object.entries(checkoutRoots)) {
     if (!root.endsWith(path.sep + suffix.split('/').join(path.sep))) continue
     const source = path.resolve(root, ...Array(depth).fill('..'))
-    if (fs.existsSync(path.join(source, 'scripts/sync-core.ts'))) localDirs.push(source)
+    if (fs.existsSync(path.join(source, 'scripts/pack-npm.ts'))) localDirs.push(source)
   }
   for (const dir of localDirs) {
     const result = installed(dir, name)

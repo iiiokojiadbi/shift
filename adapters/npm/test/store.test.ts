@@ -1,7 +1,7 @@
 import { afterAll, expect, test } from 'bun:test'
 import { mkdir, readFile, readlink, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { docPaths, docStamps } from '../core/index'
+import { docPaths, docStamps } from '../../../core/src/index'
 import { nodeStore, projectAt } from '../store'
 import { cleanup, scratch } from './scratch'
 

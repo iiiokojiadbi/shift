@@ -15,7 +15,7 @@ import type {
   Project,
   ShiftRole,
   WaitNote,
-} from './core/index'
+} from '../../core/src/index'
 import {
   acknowledgeWait,
   acknowledgeWrite,
@@ -80,8 +80,8 @@ import {
   tasksView,
   unassistedInstructions,
   type WorkerWatch,
-} from './core/index'
-import { hasArchive } from './core/saved'
+} from '../../core/src/index'
+import { hasArchive } from '../../core/src/saved'
 import { projectAt, startupPort } from './store'
 
 type Definition = Plugin.Plugin

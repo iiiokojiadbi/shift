@@ -1,10 +1,17 @@
 import { execFile } from 'node:child_process'
-import type { Stats } from 'node:fs'
+import { existsSync, type Stats } from 'node:fs'
 import { access, chmod, link, mkdir, readdir, readFile, readlink, realpath, rename, stat, unlink, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, delimiter, dirname, resolve } from 'node:path'
 import { promisify } from 'node:util'
-import { loadProject, lookupPath, type Project, STARTUP_LOOKUP_TIMEOUT, type StartupRolePort, type Store } from './core/index'
+import { loadProject, lookupPath, type Project, STARTUP_LOOKUP_TIMEOUT, type StartupRolePort, type Store } from '../../core/src/index'
+
+// Only the source adapter lives two directories below the workspace and runtime.
+const here = import.meta.dirname
+const checkout =
+  basename(here) === 'npm' && basename(dirname(here)) === 'adapters' && existsSync(resolve(here, '../../scripts/pack-npm.ts'))
+const workspace = resolve(here, checkout ? '../../workspace/cli.mjs' : 'workspace/cli.mjs')
+const archive = resolve(here, checkout ? '../../runtime/archive/cli.mjs' : 'archive/cli.mjs')
 
 let writes = 0
 
@@ -30,13 +37,12 @@ export function startupPort(root: string): StartupRolePort {
 export const nodeStore: Store = {
   nativeRecords: true,
   openWorkspace: async root => {
-    await promisify(execFile)('node', [resolve(import.meta.dirname, 'workspace/cli.mjs'), 'web', '--project', root, '--no-open'], {
+    await promisify(execFile)('node', [workspace, 'web', '--project', root, '--no-open'], {
       timeout: 150000,
     })
   },
   archive: async (root, request) => {
-    const entry = resolve(import.meta.dirname, 'archive/cli.mjs')
-    const child = promisify(execFile)('node', [entry, resolve(root, '.shift/history.db')], {
+    const child = promisify(execFile)('node', [archive, resolve(root, '.shift/history.db')], {
       timeout: 150_000,
       maxBuffer: 64 * 1024 * 1024,
     })

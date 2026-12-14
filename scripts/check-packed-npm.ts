@@ -5,6 +5,7 @@ import { cp, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { promisify } from 'node:util'
+import { addPluginTests } from './pack-npm'
 
 const output = process.argv[2]
 if (!output) throw Error('Usage: bun scripts/check-packed-npm.ts ARTIFACT_DIRECTORY')
@@ -42,6 +43,17 @@ try {
     man.bin.sft,
   ])
     assert.ok((await stat(join(root, path))).isFile())
+  for (const path of ['hooks/core', 'tests', '.claude-plugin/types']) await assert.rejects(stat(join(root, path)), { code: 'ENOENT' })
+  assert.ok((await stat(join(root, 'core/index.ts'))).isFile())
+  const pluginCheck = (action: string) =>
+    execFileSync('claude', ['plugin', action, root], {
+      cwd: dir,
+      env: { ...env, HOME: dir, USERPROFILE: dir, CLAUDE_CONFIG_DIR: join(dir, 'profile') },
+      timeout: 60000,
+    })
+  pluginCheck('validate')
+  await addPluginTests(root)
+  pluginCheck('test')
   const project = join(dir, 'project')
   await mkdir(join(project, '.shift'), { recursive: true })
   const archive = (req: object) =>

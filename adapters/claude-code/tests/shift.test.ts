@@ -1,9 +1,9 @@
 import type { TestBody } from 'claude-code/testing'
 import { expect, mock, test } from 'claude-code/testing'
-import { doctrine, growthOf, SHIFT_NOW, shiftFill } from '../hooks/core/index'
+import { doctrine, growthOf, SHIFT_NOW, shiftFill } from '../../../core/src/index'
+import { archiveFixture, emptyArchive } from '../../../core/test/archive-fixture'
+import { BOARD, LETTER, OWNER, TRAPS } from '../../../core/test/data'
 import { claudeStore, projectOf } from '../hooks/disk'
-import { archiveFixture, emptyArchive } from './archive-fixture'
-import { BOARD, LETTER, OWNER, TRAPS } from './data'
 
 const AT = Date.UTC(2026, 9, 23, 14, 5, 9)
 const ID = 's-0000000000000001'

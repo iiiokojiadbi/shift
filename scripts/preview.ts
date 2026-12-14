@@ -45,9 +45,6 @@ async function verify(id: string) {
 }
 
 async function build() {
-  for (const script of ['sync-core', 'build:workspace', 'build:codex']) {
-    execFileSync(process.execPath, ['run', script], { cwd: checkout, stdio: 'inherit' })
-  }
   const commit = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: checkout, encoding: 'utf8' }).trim()
   await mkdir(builds, { recursive: true, mode: 0o700 })
   const stage = await mkdtemp(join(root, '.prepare-'))

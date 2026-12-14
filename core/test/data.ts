@@ -1,5 +1,4 @@
-// The records a shift accepts, as the tests use them: one copy, so a fixture never drifts between files. Data only,
-// no imports: scripts/sync-core.ts copies it into the Claude Code plugin's tests, which load only the plugin's files.
+// Shared test records. Keep these data-only so the plugin test runner can load them in isolation.
 
 export const ROOT = '/p'
 export const R = `${ROOT}/.shift`

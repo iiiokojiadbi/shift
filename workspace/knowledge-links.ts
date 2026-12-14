@@ -1,12 +1,12 @@
-import { docPaths, excludedDoc } from '../adapters/npm/core/docs'
-import { KNOWLEDGE } from '../adapters/npm/core/layout'
-import { type KnowledgeLink, knowledgeLinks, linkablePath, linkProblem, linkTarget } from '../adapters/npm/core/links'
-import { frontmatter } from '../adapters/npm/core/markdown'
-import { keepRecordsOut } from '../adapters/npm/core/privacy'
-import type { Project } from '../adapters/npm/core/project'
-import { isMechanism } from '../adapters/npm/core/records'
-import { archiveCall } from '../adapters/npm/core/saved'
-import { readKnowledge } from '../adapters/npm/core/store'
+import { docPaths, excludedDoc } from '../core/src/docs'
+import { KNOWLEDGE } from '../core/src/layout'
+import { type KnowledgeLink, knowledgeLinks, linkablePath, linkProblem, linkTarget } from '../core/src/links'
+import { frontmatter } from '../core/src/markdown'
+import { keepRecordsOut } from '../core/src/privacy'
+import type { Project } from '../core/src/project'
+import { isMechanism } from '../core/src/records'
+import { archiveCall } from '../core/src/saved'
+import { readKnowledge } from '../core/src/store'
 
 // Resolve names from the configured sources, never from unchecked client paths.
 // A saved map can be one refresh behind a rename in the editor.

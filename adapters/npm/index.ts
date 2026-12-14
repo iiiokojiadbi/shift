@@ -23,7 +23,7 @@ import type {
   SessionFile,
   ShiftRole,
   WaitNote,
-} from './core/index'
+} from '../../core/src/index'
 import {
   acknowledgeWrite,
   addGrowth,
@@ -79,7 +79,7 @@ import {
   TOOLS,
   tasksView,
   type WorkerWatch,
-} from './core/index'
+} from '../../core/src/index'
 import { projectAt, startupPort } from './store'
 
 const OURS: ReadonlySet<string> = new Set(TOOLS.map(tool => tool.name))

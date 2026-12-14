@@ -10,7 +10,7 @@ import {
   SESSION_FILES_VERSION,
   sessionFiles,
   staleLayout,
-} from './core/index'
+} from '../../../core/src/index'
 
 const files = atom({ plugin: 'shift', key: 'files' } as const, null)
 const filesSession = atom({ plugin: 'shift', key: 'filesSession' } as const, null)
