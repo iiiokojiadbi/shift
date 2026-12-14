@@ -7,6 +7,7 @@ import {
   afterTurn,
   afterWrite,
   atPrompt,
+  awaitReplacement,
   beforeTool,
   countGrowth,
   type Courier,
@@ -35,6 +36,7 @@ import {
   readingPath,
   readWorkerContext,
   renderSessionFiles,
+  type ReportReplacement,
   resumeShift,
   sessionDoctrine,
   sessionFiles,
@@ -106,7 +108,7 @@ export class Session {
   private acceptingTurn?: string
   private barrier?: ReturnType<typeof deferred<void>>
   private queued = 0
-  private transition?: { done: ReturnType<typeof deferred<void>>; turn?: string; completedItem: boolean }
+  private transition?: { report: ReportReplacement; turn?: string; completedItem: boolean }
   private readonly loop: Loop
   private readonly courier: Courier
 
@@ -428,8 +430,8 @@ export class Session {
     }
     if (method !== 'turn/completed') return
     if (transition && turn.id === transition.turn) {
-      if (transition.completedItem && turn.status === 'completed') transition.done.resolve()
-      else transition.done.reject(new Error('The server ended the turn without a completed shift.'))
+      if (transition.completedItem && turn.status === 'completed') transition.report({ outcome: 'replaced' })
+      else transition.report({ outcome: 'unknown', reason: 'The server ended the turn without a completed shift.' })
     }
     if (this.acceptingTurn !== undefined && turn.id === this.acceptingTurn) {
       this.acceptingTurn = undefined
@@ -458,7 +460,25 @@ export class Session {
           fill: async () => this.reading.tokens,
           // The installed prompt hook owns delivery, including a turn the owner started
           // independently before this MCP client observed the end of the shift.
-          confirmsInHistory: !!receipt,
+          admission: receipt
+            ? {
+                phase,
+                ownerTurn: () => {
+                  if (!this.activeTurn) return
+                  this.promptProgress = deferred<void>()
+                  return this.promptProgress.promise.finally(() => {
+                    this.promptProgress = undefined
+                  })
+                },
+                wake: async () => {
+                  await this.request('thread/queue/add', {
+                    threadId: this.id,
+                    clientUserMessageId: crypto.randomUUID(),
+                    input: [textInput(wakeInput(receipt.dir, receipt.root))],
+                  })
+                },
+              }
+            : undefined,
           parkWait: receipt ? async () => {} : undefined,
           letGo: async instructions => {
             await this.inject(instructions)
@@ -473,23 +493,23 @@ export class Session {
                   : undefined
               prepareHandover(file, this.root, receipt.dir, start)
             }
-            const done = deferred<void>()
-            // The completion can precede the RPC acknowledgement.
-            void done.promise.catch(() => {})
-            this.transition = { done, completedItem: false }
             this.reading = { ...this.reading, tokens: undefined }
-            // The request may already have changed history. Only the server can confirm its outcome.
             const timer = setTimeout(() => this.tell('Still waiting for the server to finish the shift.'), 60_000)
             try {
-              await Promise.all([this.request('thread/compact/start', { threadId: this.id }), done.promise])
-              if (file && receipt) withSessionDb(file, db => readyHandover(db, receipt))
-              return {}
+              const result = await awaitReplacement(async report => {
+                this.transition = { report, completedItem: false }
+                await this.request('thread/compact/start', { threadId: this.id })
+              })
+              if (result.outcome === 'replaced' && file && receipt) withSessionDb(file, db => readyHandover(db, receipt))
+              return result
             } catch (error) {
+              // A disconnect can follow installation. Keep the prepared offset for recovery on resume.
+              if (!fields(error).rpcError || this.transition?.completedItem || (receipt && phase() !== 'prepared')) throw error
               if (file && receipt)
                 withSessionDb(file, db =>
                   db.query("DELETE FROM handover WHERE root = ? AND dir = ? AND phase = 'prepared'").run(this.root, receipt.dir),
                 )
-              throw error
+              return { outcome: 'refused', reason: String(error) }
             } finally {
               clearTimeout(timer)
               this.transition = undefined
@@ -500,22 +520,6 @@ export class Session {
             this.prepared = false
           },
           continueWith: async text => {
-            if (receipt && phase() && !text.startsWith('<shift note=')) {
-              // A competing turn can start before its prompt hook claims the letter.
-              // Let that hook run first. A display command ends with the letter still ready.
-              while (this.activeTurn && phase() === 'ready') {
-                this.promptProgress = deferred<void>()
-                await this.promptProgress.promise
-                this.promptProgress = undefined
-              }
-              if (phase() === 'ready')
-                await this.request('thread/queue/add', {
-                  threadId: this.id,
-                  clientUserMessageId: crypto.randomUUID(),
-                  input: [textInput(wakeInput(receipt.dir, receipt.root))],
-                })
-              return
-            }
             const prepared = await this.prompt({ threadId: this.id, input: [textInput(shiftContext(text))] }, false)
             if (this.queued) {
               await this.inject([fields(fields(prepared.params.additionalContext).shift).value, text].filter(Boolean).join('\n\n'))
@@ -559,7 +563,7 @@ export class Session {
     this.activeTurn = undefined
     this.promptProgress?.resolve()
     this.turnEnd.resolve()
-    this.transition?.done.reject(new Error('The app server disconnected during the shift.'))
+    this.transition?.report({ outcome: 'unknown', reason: 'The app server disconnected during the shift.' })
     this.barrier?.resolve()
   }
 }

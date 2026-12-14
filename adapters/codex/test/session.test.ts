@@ -1,6 +1,7 @@
 import { afterAll, expect, test } from 'bun:test'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { BOARD, LETTER, OWNER } from '../../../core/test/data'
 import { nodeStore } from '../../npm/store'
 import { cleanup, scratch } from '../../npm/test/scratch'
 import { type Fields, fields } from '../protocol'
@@ -55,4 +56,40 @@ test('a scripted edit refreshes pins in the map and names only the affected sect
   await session.ownerRequest('turn/start', { input: [] })
   expect(calls[2]?.additionalContext).toBeUndefined()
   await expect(session.tool('shift_guide', {}, 'turn')).rejects.toThrow('disabled')
+})
+
+test('a late RPC error cannot turn a completed replacement into a refusal', async () => {
+  const root = await scratch('codex-conflict')
+  const records = join(root, '.shift')
+  await mkdir(records)
+  await writeFile(join(records, 'BOARD.md'), BOARD)
+  await writeFile(join(records, 'letter.md'), LETTER)
+  await writeFile(join(records, 'OWNER.md'), OWNER)
+  const calls: string[] = []
+  const session = new Session(
+    'cid',
+    root,
+    undefined,
+    async method => {
+      calls.push(method)
+      if (method === 'thread/compact/start') {
+        session.event('turn/started', { turn: { id: 'compact' } })
+        session.event('item/completed', { item: { type: 'contextCompaction' }, turnId: 'compact' })
+        session.event('turn/completed', { turn: { id: 'compact', status: 'completed' } })
+        throw Object.assign(Error('internal error'), { rpcError: { code: -32603 } })
+      }
+      return {}
+    },
+    () => {},
+    join(root, 'session'),
+  )
+  session.event('turn/started', { turn: { id: 't1' } })
+  await session.tool('shift', { letter: '.shift/letter.md', after: 'continue', review: 'updated' }, 't1')
+  session.event('turn/completed', { turn: { id: 't1', status: 'completed' } })
+  for (let i = 0; i < 200 && session.shifting; i++) await Bun.sleep(10)
+  expect(session.shifting).toBe(false)
+  expect(calls).toContain('thread/compact/start')
+  expect(calls).not.toContain('turn/start')
+  const list = await nodeStore.archive?.(root, JSON.stringify({ action: 'list' }))
+  expect(JSON.parse(list ?? '[]')[0]?.state).toBe('unsettled')
 })

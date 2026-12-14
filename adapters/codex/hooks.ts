@@ -9,6 +9,7 @@ import {
   afterToolRecords,
   archivedWait,
   beforeTool,
+  containsOffer,
   deliveryStatus,
   docStamps,
   FRESH_LOOKS,
@@ -109,7 +110,7 @@ async function retainedContext(path: string, receipt: ContextReceipt, marker: st
         if (typeof text !== 'string') continue
         const start = text.indexOf(marker)
         if (start < 0) continue
-        if (!retained && fingerprint(text.slice(start, start + receipt.length)) === receipt.hash) retained = true
+        if (!retained && containsOffer(text, marker, receipt.length, receipt.hash, fingerprint)) retained = true
         // A later instruction-only update supersedes the original one, even when the setting changes back.
         if (retained && doctrine) current = text.startsWith(doctrine, start)
       }

@@ -17,20 +17,21 @@ import type {
   WaitNote,
 } from '../../core/src/index'
 import {
-  acknowledgeWait,
   acknowledgeWrite,
   addGrowth,
   afterTool,
   afterTurn,
   afterWrite,
   atPrompt,
+  awaitReplacement,
   awaitShift,
   beforeTool,
   checkpointChanged,
   compactInstructions,
+  confirmDelivery,
+  containsOffer,
   contentChars,
   countGrowth,
-  DELIVERED,
   discarded,
   FRESH_GAUGE,
   FRESH_LOOKS,
@@ -39,7 +40,6 @@ import {
   HELD_NOTE,
   hintOptions,
   initialMap,
-  isNotice,
   isSaved,
   isShiftReview,
   letGoGauge,
@@ -47,13 +47,14 @@ import {
   mapCheckpoint,
   mayUseShiftTool,
   MOD,
-  NAMES,
   observeContext,
   OWNER_NOT_STARTED,
   ownerStarted,
   readWorkerContext,
   refreshDocs,
   renderSessionFiles,
+  type Replacement,
+  type ReportReplacement,
   restoredLoop,
   RESUME_COMMAND,
   RESUME_DESCRIPTION,
@@ -127,9 +128,10 @@ type Session = {
   busy: boolean
   // The Hold of the shift being let go, and what its let-go ended in.
   hold: string | undefined
-  letGo: ((end: { chars: number } | { error: string }) => void) | undefined
-  // The inbox item of the let-go the mod asked for: its cancel ends the wait for it.
-  letGoID: string | undefined
+  manualInput?: string
+  lastEnd?: string
+  compactionSeq?: number
+  letGo?: { report: ReportReplacement; before?: number; id?: string; early: Map<string, Replacement> }
   // Runs started in the session: a tool that ends after its run did knows its turn is over.
   runs: number
   // The doctrine and the session's files as the session started or last let go: a block read anew every
@@ -209,7 +211,9 @@ const plugin: Definition = {
     }
 
     async function openSession(sessionID: string): Promise<Session> {
-      const note = ((await ctx.storage.get(waitKey(sessionID))) ?? null) as WaitNote | null
+      // Keep an outstanding archive receipt and the note it replaced in one storage update.
+      const wait = (await ctx.storage.get(waitKey(sessionID))) as WaitNote | { received: string; note: WaitNote | null } | undefined
+      const { note, received } = wait && 'received' in wait ? wait : { note: wait ?? null, received: undefined }
       const waitOffers = ((await ctx.storage.get(waitOfferKey(sessionID))) ?? []) as WaitOffer[]
       // A shift accepted before the plugin reloaded lets go at the next run's end.
       const pending = ((await ctx.storage.get(pendingKey(sessionID))) ?? null) as PendingShift | null
@@ -232,10 +236,10 @@ const plugin: Definition = {
         : saved?.block?.files
       const removed = pending && begun.enabled && (await discarded(current, pending))
       const restored = removed
-        ? { ...FRESH_LOOP, note: note ?? { dir: pending.dir, files: [], context: '' } }
-        : restoredLoop({ ...FRESH_LOOP, note, pending })
+        ? { ...FRESH_LOOP, received, note: note ?? { dir: pending.dir, files: [], context: '' } }
+        : restoredLoop({ ...FRESH_LOOP, received, note, pending })
       if (removed) {
-        if (!note) await keep(waitKey(sessionID), restored.note)
+        if (!note) await saveWait(sessionID, restored)
         await keep(pendingKey(sessionID), null)
       }
       const fresh: Session = {
@@ -253,7 +257,6 @@ const plugin: Definition = {
         busy: false,
         hold: undefined,
         letGo: undefined,
-        letGoID: undefined,
         runs: 0,
         block: saved?.block && { files: files ?? null, doctrine: begun.doctrine },
       }
@@ -351,9 +354,8 @@ const plugin: Definition = {
     }
 
     // A row for the owner: a synthetic message the owner sees by its description; the agent reads it with the next one.
-    async function tell(sessionID: string, row: string, _level: Level): Promise<void> {
-      // Queued: a running turn does not take it as a message to answer.
-      await ctx.session.synthetic({ sessionID, text: row, description: row, resume: false, delivery: 'queue' }).catch(() => {})
+    async function tell(sessionID: string, row: string, _level: Level, delivery: 'steer' | 'queue' = 'queue'): Promise<void> {
+      await ctx.session.synthetic({ sessionID, text: row, description: row, resume: false, delivery }).catch(() => {})
     }
 
     function loopOf(sessionID: string): Loop {
@@ -369,7 +371,7 @@ const plugin: Definition = {
             session.loop = after
             try {
               if (after.pending !== before.pending) await keep(pendingKey(sessionID), after.pending)
-              if (after.note !== before.note) await keep(waitKey(sessionID), after.note)
+              if (after.note !== before.note || after.received !== before.received) await saveWait(sessionID, after)
             } catch (error) {
               // Not kept, not changed: a shift the storage did not take is not let go either.
               session.loop = before
@@ -379,8 +381,13 @@ const plugin: Definition = {
           session.updating = turn.catch(() => {})
           await turn
         },
-        tell: (row, level) => void tell(sessionID, row, level),
+        // A queued status or retry warning can open another turn even with resume disabled.
+        tell: (row, level) => void tell(sessionID, row, level, 'steer'),
       }
+    }
+
+    async function saveWait(sessionID: string, { received, note }: LoopState) {
+      await keep(waitKey(sessionID), received ? { received, note } : note)
     }
 
     async function keep(key: string, value: unknown): Promise<void> {
@@ -401,21 +408,15 @@ const plugin: Definition = {
     }
 
     async function confirmWait(sessionID: string, session: Session, offer: WaitOffer, project: Project): Promise<void> {
-      if (offer.waiting && project.store.archive && (await hasArchive(project))) await acknowledgeWait(project, offer.waiting)
       const loop = loopOf(sessionID)
-      let deliveredFiles: readonly string[] = [NAMES.letter]
-      await loop.update(current => {
-        const note = current.note
-        if (!note || waitNoteDigest(note) !== offer.noteDigest) return current
-        if (note.files.length) deliveredFiles = note.files
-        return { ...current, note: null }
-      })
+      const archive = offer.waiting && project.store.archive && (await hasArchive(project)) ? project : undefined
+      // A standalone receipt in the inbox would make the host answer the status row.
+      await confirmDelivery(loop, archive, offer.waiting, note => waitNoteDigest(note) === offer.noteDigest)
       await saveWaitOffers(
         sessionID,
         session,
         session.waitOffers.filter(candidate => candidate.waiting !== offer.waiting || candidate.noteDigest !== offer.noteDigest),
       )
-      if (offer.waiting && !isNotice(offer.waiting)) loop.tell(DELIVERED(deliveredFiles, offer.waiting), 'info')
     }
 
     // A project loaded once for the hook at hand, and only when something asks for it.
@@ -503,30 +504,35 @@ const plugin: Definition = {
     }
 
     // opencode lets go through a compaction the runner takes once the session is idle; the Hold rides on its hook.
+    function settle(project: Project, sessionID: string, aborted: boolean) {
+      const loop = loopOf(sessionID)
+      void afterTurn(project, loop, letGoOf(sessionID), aborted).catch(error => loop.tell(String(error), 'error'))
+    }
+
     function letGoOf(sessionID: string): LetGoHarness {
       return {
         fill: async () => (await state(sessionID)).fill,
         letGo: async instructions => {
           const session = await state(sessionID)
-          const before = session.fill
-          const ended = new Promise<{ chars: number } | { error: string }>(done => {
-            session.letGo = done
-          })
           session.hold = instructions
           try {
-            session.letGoID = (await ctx.session.compact({ sessionID, delivery: 'queue' })).id
-            const end = await ended
-            if ('error' in end) return { skip: end.error }
-            await ctx.session.wait({ sessionID })
-            // The next step measures it; until then the digest and the kept tail stand for it.
-            const after = Math.round(end.chars / CHARS_PER_TOKEN) + Math.min(before ?? 0, KEPT_TOKENS)
-
-            return { before, after }
+            return await awaitReplacement(async report => {
+              if (stopped) return report(streamClosed)
+              const attempt: NonNullable<Session['letGo']> = { report, before: session.fill, early: new Map() }
+              session.letGo = attempt
+              // A terminal event can beat the reply that identifies the queued item.
+              const { id } = await ctx.session.compact({ sessionID, delivery: 'queue' })
+              attempt.id = id
+              const result = attempt.early.get(id)
+              if (result) report(result)
+            })
           } finally {
             session.hold = undefined
             session.letGo = undefined
-            session.letGoID = undefined
           }
+        },
+        afterLetGo: async () => {
+          await ctx.session.wait({ sessionID })
         },
         continueWith: async prompt => {
           await ctx.session.synthetic({ sessionID, text: prompt, description: CONTINUED })
@@ -612,7 +618,7 @@ const plugin: Definition = {
         let held = false
         if (pending !== null || letting != null) {
           // Idle with a shift no let-go has claimed: its run's end was missed, and the message must not wait for it.
-          if (pending !== null && letting == null && !session.busy) void afterTurn(await project(), loop, letGoOf(sessionID), false)
+          if (pending !== null && letting == null && !session.busy) settle(await project(), sessionID, false)
           held = await awaitShift(loop, ms => new Promise(done => setTimeout(done, ms)), HOLD_LIMIT)
         }
         await receive(session, async () => {
@@ -758,7 +764,7 @@ const plugin: Definition = {
             // A shift accepted after its run ended — interrupted while it was written — is not made, never one of a later
             // turn.
             if (tool.name === TOOL && session && (!session.busy || session.runs !== run))
-              void afterTurn(await projectAt(root, call.sessionID), loopOf(call.sessionID), letGoOf(call.sessionID), true)
+              settle(await projectAt(root, call.sessionID), call.sessionID, true)
 
             return { content: done.result }
           },
@@ -809,16 +815,29 @@ const plugin: Definition = {
       })
     })
 
+    function reportResult(session: Session, id: string | undefined, result: Replacement) {
+      const attempt = session.letGo
+      if (!attempt) return
+      if (id === undefined || id === attempt.id) attempt.report(result)
+      else if (!attempt.id && !attempt.early.has(id)) attempt.early.set(id, result)
+    }
+
     // The runs and the let-gos, by the server's events; a let-go is awaited outside the loop that reads its end.
-    async function onEvent(event: { type: string; data?: unknown }): Promise<void> {
+    async function onEvent(event: { type: string; id?: string; durable?: { seq: number }; data?: unknown }): Promise<void> {
       const data = (event.data ?? {}) as Ended & {
         tokens?: Tokens
         reason?: string
         inboxID?: string
+        inputID?: string
         item?: { type: string; payload?: { text?: string } }
       }
       if (typeof data.sessionID !== 'string' || (await apart(data.sessionID))) return
       const session = await state(data.sessionID)
+      // A replayed end has no input ID and would otherwise look like a fresh manual end.
+      if (event.type.startsWith('session.compaction.') && event.durable) {
+        if (session.compactionSeq !== undefined && event.durable.seq <= session.compactionSeq) return
+        session.compactionSeq = event.durable.seq
+      }
       switch (event.type) {
         case 'session.inbox.enqueued': {
           const text = data.item?.type === 'user' ? data.item.payload?.text : undefined
@@ -844,13 +863,25 @@ const plugin: Definition = {
         }
         // Only a let-go asked for answers the shift's: one opencode makes by itself is `auto`. While a shift is pending
         // that one carries the shift's Hold, and the shift still lets go of what came after it.
+        case 'session.compaction.started':
+          // The end event omits the input ID. The session runner serializes manual compactions.
+          if (data.reason === 'manual') session.manualInput = data.inputID
+          return
         case 'session.compaction.ended':
+          if (event.id && event.id === session.lastEnd) return
+          session.lastEnd = event.id
           session.gauge = letGoGauge(data.reason === 'auto')
           session.fill = undefined
           session.block = undefined
           session.looks = { ...session.looks, map: undefined, mapNotes: [] }
+          if (data.reason === 'manual') {
+            const before = session.letGo?.before
+            // The digest and kept tail estimate the fill until the next step.
+            const after = Math.round((data.text?.length ?? 0) / CHARS_PER_TOKEN) + Math.min(before ?? 0, KEPT_TOKENS)
+            reportResult(session, data.inputID ?? session.manualInput, { outcome: 'replaced', before, after })
+            session.manualInput = undefined
+          }
           await saveContext(data.sessionID, session)
-          if (data.reason !== 'auto') session.letGo?.({ chars: data.text?.length ?? 0 })
           return
         case 'session.revert.committed':
           session.block = undefined
@@ -858,10 +889,16 @@ const plugin: Definition = {
           await saveContext(data.sessionID, session)
           return
         case 'session.compaction.failed':
-          if (data.reason !== 'auto') session.letGo?.({ error: `the harness did not let the history go: ${errorText(data.error)}` })
+          if (data.reason === 'manual') {
+            reportResult(session, data.inputID ?? session.manualInput, {
+              outcome: 'refused',
+              reason: `the harness did not let the history go: ${errorText(data.error)}`,
+            })
+            if (!data.inputID || data.inputID === session.manualInput) session.manualInput = undefined
+          }
           return
         case 'session.inbox.cancelled':
-          if (data.inboxID !== undefined && data.inboxID === session.letGoID) session.letGo?.({ error: 'the let-go was cancelled' })
+          if (data.inboxID !== undefined) reportResult(session, data.inboxID, { outcome: 'refused', reason: 'the let-go was cancelled' })
           return
         // A run is over, whichever way it ended: a shift held in it lets go now, unless the owner interrupted it.
         case 'session.execution.succeeded':
@@ -872,22 +909,31 @@ const plugin: Definition = {
           await runEnded(courierOf(data.sessionID, project))
           if (session.loop.pending === null) return
           const aborted = event.type === 'session.execution.interrupted'
-          void afterTurn(await project(), loopOf(data.sessionID), letGoOf(data.sessionID), aborted)
+          settle(await project(), data.sessionID, aborted)
           return
         }
       }
     }
 
-    void (async () => {
+    const streamClosed = { outcome: 'unknown', reason: 'The session event stream closed.' } as const
+    function stop() {
+      if (stopped) return
+      stopped = true
+      for (const open of sessions.values()) {
+        void open.then(
+          session => session.letGo?.report(streamClosed),
+          () => {},
+        )
+      }
+    }
+    async function subscribe() {
       for await (const event of ctx.event.subscribe()) {
         if (stopped) return
         await onEvent(event as { type: string; data?: unknown }).catch(() => {})
       }
-    })()
-
-    return () => {
-      stopped = true
     }
+    void subscribe().then(stop, stop)
+    return stop
   },
 }
 
@@ -913,12 +959,7 @@ function waitNoteDigest(note: WaitNote | null): string | null {
 }
 
 function matchesWaitOffer(offer: WaitOffer, messageID: string, text: string): boolean {
-  if (offer.messageID !== messageID || !offer.prefix) return false
-  // Other prompt hooks can add text around the offer. Match the whole waiting note wherever it ended up.
-  for (let start = text.indexOf(offer.prefix); start >= 0; start = text.indexOf(offer.prefix, start + 1)) {
-    if (promptDigest(text.slice(start, start + offer.length)) === offer.digest) return true
-  }
-  return false
+  return offer.messageID === messageID && containsOffer(text, offer.prefix, offer.length, offer.digest, promptDigest)
 }
 
 // The shift a session accepted and has not let go yet: a reload of the plugin must not drop it.

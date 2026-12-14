@@ -4,10 +4,10 @@ import { Database } from 'bun:sqlite'
 import { createHash } from 'node:crypto'
 import { createReadStream } from 'node:fs'
 import { createInterface } from 'node:readline'
-import { isSaved, WAKE } from '../../core/src'
+import { type DeliveryPhase, isSaved, WAKE } from '../../core/src'
 import { contextBody, shiftContext } from './protocol'
 
-export type Handover = { root: string; dir: string; offset: number | null; phase: 'prepared' | 'ready' | 'offered' | 'delivered' }
+export type Handover = { root: string; dir: string; offset: number | null; phase: DeliveryPhase }
 
 export function withSessionDb<T>(file: string, run: (db: Database) => T): T {
   const db = new Database(`${file}.sqlite`)

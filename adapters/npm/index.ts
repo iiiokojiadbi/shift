@@ -22,7 +22,6 @@ import type {
   Project,
   SessionFile,
   ShiftRole,
-  WaitNote,
 } from '../../core/src/index'
 import {
   acknowledgeWrite,
@@ -31,6 +30,7 @@ import {
   afterTurn,
   afterWrite,
   atPrompt,
+  awaitReplacement,
   beforeTool,
   checkpointChanged,
   contentChars,
@@ -129,6 +129,9 @@ export default function shift(pi: ExtensionAPI): void {
   let launched: Promise<ShiftRole> | undefined
   const roleEntry = `${MOD}:role`
   let loop: LoopState = FRESH_LOOP
+  // The host mutates the session manager in place when it changes branches.
+  // Old callbacks can settle the archive but cannot write or wake the new tip.
+  let generation = 0
   let gauge: Gauge = FRESH_GAUGE
   // Set by the owner's own input, consumed by the run it starts.
   let ownerTyped = false
@@ -160,6 +163,7 @@ export default function shift(pi: ExtensionAPI): void {
   async function confirmLetter(ctx: ExtensionContext) {
     if (!offer) return
     const pending = offer
+    const active = loopOf(ctx)
     const branch = ctx.sessionManager.getBranch()
     for (let i = branch.length - 1; i >= 0; i--) {
       const entry = branch[i]
@@ -179,7 +183,7 @@ export default function shift(pi: ExtensionAPI): void {
               .map(part => part.text)
               .join('')
       if (hashText(text) !== pending.hash) continue
-      await dropWaiting(loopOf(ctx), pending.localOnly ? undefined : await branchProject(ctx), pending.id, pending.cached)
+      await dropWaiting(active, pending.localOnly ? undefined : await branchProject(ctx), pending.id, pending.cached)
       if (pending === offer) {
         pi.appendEntry(OFFER_ENTRY, null)
         offer = null
@@ -189,6 +193,7 @@ export default function shift(pi: ExtensionAPI): void {
   }
 
   function restoreBranch(ctx: ExtensionContext) {
+    generation++
     const offered = ctx.sessionManager.getBranch().findLast(entry => entry.type === 'custom' && entry.customType === OFFER_ENTRY)
     offer = offered?.type === 'custom' ? (offered.data as LetterOffer | null) : null
     looks = FRESH_LOOKS
@@ -275,7 +280,7 @@ export default function shift(pi: ExtensionAPI): void {
     started = start.started
     for (const row of start.rows) tell(ctx, row.text, row.level)
     pi.setActiveTools([...pi.getActiveTools().filter(name => !OURS.has(name)), ...start.tools.map(tool => tool.name)])
-    if (enabled) loop = { ...loop, note: branchNote(ctx) }
+    if (enabled) loop = { ...FRESH_LOOP, ...branchWait(ctx) }
   }
 
   // The project's phase as it is now, not as this process last saw it: the owner may have removed Shift's records or
@@ -402,7 +407,7 @@ export default function shift(pi: ExtensionAPI): void {
     ) {
       pi.appendEntry(LETTER_BRANCH, randomUUID())
     }
-    loop = { ...loop, note: branchNote(ctx) }
+    loop = { ...FRESH_LOOP, ...branchWait(ctx) }
     gauge = FRESH_GAUGE
     restoreBranch(ctx)
   })
@@ -539,10 +544,12 @@ export default function shift(pi: ExtensionAPI): void {
   // would come only after the shift is over, too late to be held, and run before the shift's message.
   pi.on('agent_settled', async (event, ctx) => {
     if (!enabled) return
+    const branch = generation
     await confirmLetter(ctx)
-    if (loop.pending === null) return
+    if (branch !== generation || loop.pending === null) return
+    const active = loopOf(ctx)
     void branchProject(ctx)
-      .then(project => afterTurn(project, loopOf(ctx), letGoOf(ctx), event.aborted))
+      .then(project => afterTurn(project, active, letGoOf(ctx, branch), event.aborted))
       .catch((error: unknown) => tell(ctx, `the shift did not finish: ${String(error)}`, 'error'))
   })
 
@@ -572,42 +579,62 @@ export default function shift(pi: ExtensionAPI): void {
 
   // The loop's state in the extension's runtime; a wait note also in a session entry, so it survives a reload.
   function loopOf(ctx: ExtensionContext): Loop {
+    const branch = generation
     return {
-      read: async () => loop,
+      read: async () => (branch === generation ? loop : FRESH_LOOP),
       update: async change => {
+        if (branch !== generation) return
         const before = loop
-        loop = change(loop)
-        if (loop.pending && loop.pending !== before.pending) pi.appendEntry(DELIVERY_ENTRY, loop.pending.dir)
-        if (loop.note !== before.note) pi.appendEntry(WAIT_ENTRY, { note: loop.note })
+        const next = change(before)
+        if (next.pending && next.pending !== before.pending) pi.appendEntry(DELIVERY_ENTRY, next.pending.dir)
+        const held = next.letting?.held
+        if (next.note !== before.note || next.received !== before.received || held !== before.letting?.held) {
+          // Input marked handled leaves pi's queue. Park it before returning, even if the
+          // process dies before the host reports a result or the archive has a wait.
+          const note = held?.length ? { dir: '', context: '', files: [], held } : next.note
+          pi.appendEntry(WAIT_ENTRY, { note, received: next.received })
+        }
+        loop = next
       },
       tell: (row, level) => tell(ctx, row, level),
     }
   }
 
   // pi compacts with callbacks; the next turn starts from a custom message.
-  function letGoOf(ctx: ExtensionContext): LetGoHarness {
+  function letGoOf(ctx: ExtensionContext, branch: number): LetGoHarness {
     return {
       fill: async () => ctx.getContextUsage()?.tokens ?? undefined,
       letGo: instructions =>
-        new Promise<Awaited<ReturnType<LetGoHarness['letGo']>>>(done => {
+        awaitReplacement(report => {
+          if (branch !== generation) return report({ outcome: 'unknown', reason: 'The active branch changed.' })
+          const boundary = () => ctx.sessionManager.getBranch().findLast(entry => entry.type === 'compaction')?.id
+          const previous = boundary()
           ctx.compact({
             customInstructions: instructions,
-            onError: error => done({ skip: error.message }),
+            onError: error => {
+              // pi can throw from post-compaction work after appending the new history.
+              let unchanged = false
+              try {
+                unchanged = branch === generation && boundary() === previous
+              } catch {
+                // A lost branch cannot establish that the original history is intact.
+              }
+              report({ outcome: unchanged ? 'refused' : 'unknown', reason: error.message })
+            },
             onComplete: (result: CompactionResult) =>
-              done({
+              report({
+                outcome: 'replaced',
                 before: result.tokensBefore ?? undefined,
                 after: result.estimatedTokensAfter ?? undefined,
               }),
           })
-        }).catch((error: unknown) => ({ skip: `did not start: ${String(error)}` })),
-      confirmsInHistory: true,
+        }),
+      admission: 'queued',
       continueWith: async (prompt, attachments, receipt) => {
+        if (branch !== generation) throw new Error('The active branch changed.')
         // The images of the owner's held messages go with it as pi gave them.
         const content = withImages(prompt, attachments)
-        if (receipt) {
-          await loopOf(ctx).update(state => ({ ...state, note: receipt }))
-          offerLetter(receipt.dir, prompt, undefined, receipt.localOnly)
-        }
+        if (receipt) offerLetter(receipt.dir, prompt, undefined, receipt.localOnly)
         pi.sendMessage({ customType: MOD, content, display: true }, { triggerTurn: true })
       },
     }
@@ -655,18 +682,20 @@ function withImages(text: string, attachments?: readonly unknown[]) {
 // The wait note of the branch the session stands on: its last wait entry, written whenever the note changes. A note
 // cleared by a message rewound off this branch still waits on it: every clearing is followed by the message that
 // carries the letter — the mod's, or the owner's /shift. The system prompt pi records as a message carries none.
-function branchNote(ctx: ExtensionContext): WaitNote | null {
+type BranchWait = Pick<LoopState, 'note' | 'received'>
+function branchWait(ctx: ExtensionContext): BranchWait {
   let followed = false
   for (const entry of ctx.sessionManager.getBranch().toReversed()) {
     if (entry.type === 'custom' && entry.customType === OFFER_ENTRY && entry.data === null) followed = true
     if ((entry.type === 'custom_message' && entry.customType === MOD) || (entry.type === 'message' && entry.message.role !== 'system'))
       followed = true
+    if (entry.type === 'custom' && entry.customType === DELIVERY_ENTRY) break
     if (entry.type !== 'custom' || entry.customType !== WAIT_ENTRY) continue
-    const note = (entry.data as { note: WaitNote | null } | undefined)?.note ?? null
-    if (note !== null || followed) return note
+    const wait = entry.data as BranchWait | undefined
+    if (wait && (wait.note !== null || wait.received || followed)) return wait
   }
 
-  return null
+  return { note: null }
 }
 
 // What a let-go summarizes: the conversation, not the system prompt pi records as a message of its own.

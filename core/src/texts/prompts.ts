@@ -274,6 +274,11 @@ export const NOT_MADE_NOTE = (name: string, why: string) =>
 Shift ${name} was not made — ${why}. Nothing was let go: your history is whole, and your records stay as you wrote them; its saved records remain in history. Go on from where you stopped, and shift again later.
 </${MOD}>`
 
+export const UNCONFIRMED_NOTE = (dir: string) =>
+  `<${MOD} note="unconfirmed shift">
+The host did not confirm whether it let the history go. Check shift_history(action="read", id="${dir}"), ${BOARD} and the owner's latest message before continuing. Do not repeat the shift automatically.
+</${MOD}>`
+
 // A shift let go and its message not built: the agent has lost its history and got nothing back.
 export const UNSETTLED_NOTE = (name: string, why: string, dir: string) =>
   `<${MOD} note="from the mod: the history was let go, the records were not handed back">

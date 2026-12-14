@@ -87,7 +87,7 @@ function load(root: string, chars = 200_000, entries?: () => unknown[]) {
       buildSessionProjection: () => ({ messages: [] }),
     },
     getContextUsage: () => ({ tokens: chars / 4, contextWindow: 200_000 }),
-    compact: (options: { onComplete: (result: unknown) => void }) =>
+    compact: (options: { onComplete: (result: unknown) => void; onError: (error: Error) => void }) =>
       options.onComplete({ summary: 'DIGEST', tokensBefore: 300_000, estimatedTokensAfter: 20_000 }),
     model: undefined,
   }
@@ -111,6 +111,7 @@ function load(root: string, chars = 200_000, entries?: () => unknown[]) {
     setTokens: (tokens: number) => {
       ctx.getContextUsage = () => ({ tokens, contextWindow: 200_000 })
     },
+    ctx,
     api: pi,
     command: (name: string, args = '') => commands.get(name)?.(args, ctx),
     active: () => active,
@@ -852,4 +853,87 @@ test('a rewound branch with a removed snapshot keeps just the queued owner input
     }
     entries.push(...pi.saved)
   }
+})
+
+test.each(['receipt', 'held', 'late error'])('pi restores branch evidence after interruption (%s)', async scenario => {
+  const root = await project({
+    '.shift/letter.md': '## Where I am\nBRANCH LETTER\n## Next\ngo\n## Unverified\nnone\n## Hold\nhold',
+    '.shift/BOARD.md': '## Goal\ng\n## Current focus\nnow',
+    '.shift/OWNER.md': 'none',
+    '.shift/settings.toml': 'commit = true',
+  })
+  const pi = load(root)
+  await pi.on('session_start')
+  expect(await pi.call('shift', { letter: '.shift/letter.md', after: 'continue', review: 'updated' })).toContain('Shift accepted')
+  if (scenario === 'late error') {
+    pi.ctx.compact = options => {
+      pi.saved.push({ type: 'compaction', id: 'changed' })
+      options.onError(new Error('projection failed'))
+    }
+    await pi.on('agent_settled', { aborted: false })
+    expect(pi.sent).toEqual([])
+    expect(native.latest(root)?.state).toBe('unsettled')
+    return
+  }
+  const id = native.latest(root)?.id
+  const waiting = () => native.query(root, { action: 'waiting', session: JSON.stringify(['s1', id]) })
+  if (scenario === 'held') {
+    const image = { type: 'image', mimeType: 'image/png', data: 'AA==' }
+    expect(await pi.on('input', { text: 'Captured words', source: 'interactive', images: [image] })).toEqual({ action: 'handled' })
+  } else {
+    await pi.on('agent_settled', { aborted: false })
+    expect(pi.sent[0]).toContain('BRANCH LETTER')
+    pi.saved.push({ type: 'custom_message', customType: 'shift', content: pi.sent[0] })
+    const archive = nodeStore.archive
+    nodeStore.archive = async (path, input) => {
+      if (JSON.parse(input).action === 'received') throw Error('offline')
+      return native.run(path, input)
+    }
+    try {
+      await pi.on('agent_settled', { aborted: false })
+      expect(waiting()).toBe(id)
+    } finally {
+      nodeStore.archive = archive
+    }
+  }
+  const resumed = load(root, 200_000, () => [...branch(200_000), ...pi.saved, ...resumed.saved])
+  await resumed.on('session_start')
+  await resumed.on('input', { text: 'hello', source: 'interactive' })
+  const result = await resumed.on('before_agent_start', { messageType: 'user', systemPromptOptions: { sections: {}, contextFiles: [] } })
+  const text = JSON.stringify(result ?? {})
+  expect(text).not.toContain('BRANCH LETTER')
+  if (scenario === 'held') {
+    expect(text).toContain('Captured words')
+    expect(text).toContain('AA==')
+  } else expect(waiting()).toBe('')
+})
+
+test.each(['wait', 'continue'])('a late %s result cannot change the new pi branch', async after => {
+  const root = await project({
+    '.shift/letter.md': '## Where I am\nBRANCH LETTER\n## Next\ngo\n## Unverified\nnone\n## Hold\nhold',
+    '.shift/BOARD.md': '## Goal\ng\n## Current focus\nnow',
+    '.shift/OWNER.md': 'none',
+    '.shift/settings.toml': 'commit = true',
+  })
+  const pi = load(root)
+  await pi.on('session_start')
+  expect(await pi.call('shift', { letter: '.shift/letter.md', after, review: 'updated' })).toContain('Shift accepted')
+  const callback = Promise.withResolvers<Parameters<typeof pi.ctx.compact>[0]>()
+  pi.ctx.compact = callback.resolve
+  const settling = pi.on('agent_settled', { aborted: false })
+  const request = await callback.promise
+  request.onComplete({ tokensBefore: 200000, estimatedTokensAfter: 20000 })
+  pi.saved.splice(0)
+  pi.saved.push({
+    type: 'custom',
+    customType: 'shift:wait',
+    data: { note: { dir: '', context: '', files: [], held: [{ text: 'Branch B input' }] } },
+  })
+  await pi.on('session_tree', { newLeafId: 'different', oldLeafId: 'original' })
+  await settling
+  expect(pi.sent).toEqual([])
+  await pi.on('input', { text: 'hello', source: 'interactive' })
+  const delivered = await pi.on('before_agent_start', { messageType: 'user', systemPromptOptions: { sections: {}, contextFiles: [] } })
+  expect(JSON.stringify(delivered)).not.toContain('BRANCH LETTER')
+  expect(JSON.stringify(delivered)).toContain('Branch B input')
 })

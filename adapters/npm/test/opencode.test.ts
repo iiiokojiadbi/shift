@@ -35,7 +35,7 @@ async function setup(
   failCommandReloads = 0,
   control: {
     window?: number
-    onCompact?: () => void
+    onCompact?: () => void | Promise<void>
     serverArgv?: string[]
     gate?: () => Promise<void>
     history?: Map<string, OwnerMessage[]>
@@ -47,8 +47,8 @@ async function setup(
   const events = new TransformStream()
   const writer = events.writable.getWriter()
   // A second write waits until the plugin has finished processing the first event.
-  const notify = async (name: string, sessionID: string, data: object = {}) => {
-    await writer.write({ type: name, data: { sessionID, reason: 'auto', ...data } })
+  const notify = async (name: string, sessionID: string, data: object = {}, id?: string) => {
+    await writer.write({ id, type: name, data: { sessionID, reason: 'auto', ...data } })
     await writer.write({ type: 'drain' })
   }
   const enqueue = (sessionID: string, inboxID: string, text: string) =>
@@ -83,6 +83,7 @@ async function setup(
   }
   const transform = async () => {}
   const compacted: string[] = []
+  const synthetic: { sessionID: string; description: string; resume?: boolean; delivery?: string }[] = []
   const argv = process.argv
   if (control.serverArgv) process.argv = control.serverArgv
   const initializing = plugin.setup({
@@ -95,12 +96,14 @@ async function setup(
     session: {
       hook,
       get: async ({ sessionID }: { sessionID: string }) => ({ parentID: control.parentOf?.(sessionID) ?? null }),
-      synthetic: async () => {},
+      synthetic: async (message: (typeof synthetic)[number]) => {
+        synthetic.push(message)
+      },
       context: async ({ sessionID }: { sessionID: string }) => control.history?.get(sessionID) ?? [],
       compact: async ({ sessionID }: { sessionID: string }) => {
         compacted.push(sessionID)
         if (!control.onCompact) throw new Error('Unexpected compaction.')
-        control.onCompact()
+        await control.onCompact()
         return { id: 'manual' }
       },
       wait: async () => {},
@@ -148,7 +151,7 @@ async function setup(
     await send('prompt', { sessionID, prompt: input })
     return input.text
   }
-  return { tools, commands, send, context, prompt, notify, enqueue, compacted, close: () => writer.close() }
+  return { tools, commands, send, context, prompt, notify, enqueue, compacted, synthetic, close: () => writer.close() }
 }
 
 test('a native child loses owner tools at the first prompt and cannot claim the parent letter or start Shift', async () => {
@@ -295,28 +298,73 @@ test('the shift tool refuses an invalid review before creating a pending archive
   }
 })
 
-test('a manual shift estimates the new fill without archiving the host text', async () => {
+test('an interruption during acceptance cannot queue a status turn', async () => {
+  const root = await scratch('opencode-interrupt')
+  await mkdir(join(root, '.shift'))
+  await writeFile(join(root, '.shift/board.md'), BOARD)
+  await writeFile(join(root, '.shift/letter.md'), LETTER)
+  await writeFile(join(root, '.shift/OWNER.md'), OWNER)
+  const host = await setup(root, new Map())
+  const archive = nodeStore.archive
+  try {
+    await host.notify('session.execution.started', 'main')
+    nodeStore.archive = async (path, input) => {
+      if (JSON.parse(input).action === 'begin') await host.notify('session.execution.interrupted', 'main')
+      return native.run(path, input)
+    }
+    await host.tools.get('shift')?.execute({ letter: '.shift/letter.md', after: 'wait', review: 'updated' }, { sessionID: 'main' })
+    for (let i = 0; i < 40 && !host.synthetic.length; i++) await Bun.sleep(10)
+    expect(native.latest(root)?.state).toBe('failed')
+    expect(host.synthetic).toMatchObject([{ sessionID: 'main', resume: false, delivery: 'steer' }])
+  } finally {
+    nodeStore.archive = archive
+    await host.close()
+  }
+})
+
+test.each(['manual', 'foreign first', 'closed'])('the active shift needs its own manual result (%s)', async scenario => {
   const root = await scratch('opencode-fill')
   await mkdir(join(root, '.shift'))
   await writeFile(join(root, '.shift/board.md'), BOARD)
   await writeFile(join(root, '.shift/letter.md'), LETTER)
   await writeFile(join(root, '.shift/OWNER.md'), OWNER)
   const started = Promise.withResolvers<void>()
-  const host = await setup(root, new Map(), 0, { onCompact: started.resolve })
+  const reply = Promise.withResolvers<void>()
+  const host = await setup(root, new Map(), 0, {
+    onCompact: () => {
+      started.resolve()
+      return reply.promise
+    },
+  })
   try {
     await host.notify('session.execution.started', 'main')
     await host.notify('session.step.ended', 'main', { tokens: { input: 80000 } })
     await host.tools.get('shift')?.execute({ letter: '.shift/letter.md', after: 'wait', review: 'updated' }, { sessionID: 'main' })
     await host.notify('session.execution.succeeded', 'main')
+    if (scenario === 'closed') {
+      await host.close()
+      for (let i = 0; i < 20 && native.latest(root)?.state === 'pending'; i++) await Bun.sleep(10)
+      expect(native.latest(root)?.state).toBe('unsettled')
+      return
+    }
     await started.promise
+    if (scenario === 'foreign first') {
+      await host.notify('session.compaction.failed', 'main', { reason: 'manual', inputID: 'other' })
+      await host.notify('session.compaction.started', 'main', { reason: 'manual', inputID: 'another' })
+      for (let i = 0; i < 2; i++) await host.notify('session.compaction.ended', 'main', { reason: 'manual', text: 'foreign' }, 'other-end')
+      await host.notify('session.compaction.started', 'main', { reason: 'manual', inputID: 'manual' })
+    }
     await host.notify('session.compaction.ended', 'main', { reason: 'manual', text: 'host'.repeat(2000) })
+    reply.resolve()
     for (let i = 0; i < 20 && native.latest(root)?.state === 'pending'; i++) await Bun.sleep(10)
     const saved = native.latest(root)
     expect(saved?.state).toBe('complete')
     expect(saved?.about).toContain('tokens: 80K → 17K')
+    expect(host.synthetic).toMatchObject([{ sessionID: 'main', resume: false, delivery: 'steer' }])
     expect(saved?.files['summary.md']).toBeUndefined()
   } finally {
-    await host.close()
+    reply.resolve()
+    if (scenario !== 'closed') await host.close()
   }
 })
 
@@ -363,79 +411,102 @@ test('a restarted plugin ignores former folder receipts and passes each owner me
   }
 })
 
-test.each(['event', 'history', 'restart'])('a waiting letter survives lost preparation and is confirmed once by %s', async confirmation => {
-  const root = await scratch('opencode-wait')
-  const sessionID = 'owner'
-  const storage = new Map<string, unknown>()
-  const history = new Map<string, OwnerMessage[]>()
-  let server = await setup(root, storage, 0, { history })
-  const reopen = async () => {
-    await server.close()
-    server = await setup(root, storage, 0, { history })
-  }
-  const about = '---\ndescription: Admission fixture\nafter: wait\n---'
-  const seed = (body: string) => {
-    const id = native.query<string>(root, { action: 'begin', key: body, about, files: { 'letter.md': body, 'board.md': 'Current work.' } })
-    native.query(root, { action: 'finish', id, state: 'complete', about, limit: 30, session: sessionID, wait: true })
-    return id
-  }
-  const waiting = () => native.query(root, { action: 'waiting', session: sessionID })
-  const submit = async (messageID: string, text: string) => {
-    const input = { text, files: [{ uri: 'file:///current.png' }], skills: [{ id: 'skill' }], agents: [{ id: 'agent' }] }
-    await server.send('prompt', { sessionID, messageID, prompt: input })
-    expect(input.skills).toEqual([{ id: 'skill' }])
-    expect(input.agents).toEqual([{ id: 'agent' }])
-    return input
-  }
-  try {
-    await server.tools.get('shift_start')?.execute({}, { sessionID: 'setup' })
-    const letter = 'WAITING PRIVATE LETTER'
-    const id = seed(letter)
-    storage.set(`wait:${sessionID}`, {
-      dir: id,
-      context: letter,
-      held: [{ text: 'Owner words previously held.', attachments: [{ uri: 'file:///held.png' }] }],
-      files: ['letter.md'],
-    })
-    const lost = await submit('lost', 'First owner prompt.')
-    expect(lost.text).toContain(letter)
-    expect(waiting()).toBe(id)
-    if (confirmation === 'restart') await reopen()
-
-    const accepted = await submit('accepted', 'Second owner prompt.')
-    expect(accepted.text.split(letter)).toHaveLength(2)
-    expect(accepted.text.split('Second owner prompt.')).toHaveLength(2)
-    expect(accepted.text).toContain('Owner words previously held.')
-    expect(accepted.files.map(file => file.uri)).toEqual(['file:///held.png', 'file:///current.png'])
-    const enriched = `Plugin prefix\n\n${accepted.text}\n\nPlugin suffix`
-    await server.enqueue('other', 'accepted', enriched)
-    await server.enqueue(sessionID, 'other', enriched)
-    await server.enqueue(sessionID, 'accepted', enriched.replace(letter, ''))
-    expect(waiting()).toBe(id)
-
-    if (confirmation === 'event') {
-      await server.enqueue(sessionID, 'accepted', enriched)
-      expect(waiting()).toBe('')
-    } else {
-      history.set(sessionID, [{ type: 'user', id: 'accepted', text: enriched }])
-      if (confirmation === 'restart') await reopen()
-      expect(waiting()).toBe(id)
+test.each(['event', 'history', 'restart', 'receipt retry'])(
+  'a waiting letter survives lost preparation and is confirmed once by %s',
+  async confirmation => {
+    const root = await scratch('opencode-wait')
+    const sessionID = 'owner'
+    const storage = new Map<string, unknown>()
+    const history = new Map<string, OwnerMessage[]>()
+    let server = await setup(root, storage, 0, { history })
+    const reopen = async () => {
+      await server.close()
+      server = await setup(root, storage, 0, { history })
     }
-    const next = await submit('next', 'Third owner prompt.')
-    expect(next.text).toBe('Third owner prompt.')
-    expect(next.files).toEqual([{ uri: 'file:///current.png' }])
-    expect(waiting()).toBe('')
-    expect(storage.has(`wait:${sessionID}`)).toBe(false)
+    const about = '---\ndescription: Admission fixture\nafter: wait\n---'
+    const seed = (body: string) => {
+      const id = native.query<string>(root, {
+        action: 'begin',
+        key: body,
+        about,
+        files: { 'letter.md': body, 'board.md': 'Current work.' },
+      })
+      native.query(root, { action: 'finish', id, state: 'complete', about, limit: 30, session: sessionID, wait: true })
+      return id
+    }
+    const waiting = () => native.query(root, { action: 'waiting', session: sessionID })
+    const submit = async (messageID: string, text: string) => {
+      const input = { text, files: [{ uri: 'file:///current.png' }], skills: [{ id: 'skill' }], agents: [{ id: 'agent' }] }
+      await server.send('prompt', { sessionID, messageID, prompt: input })
+      expect(input.skills).toEqual([{ id: 'skill' }])
+      expect(input.agents).toEqual([{ id: 'agent' }])
+      return input
+    }
+    try {
+      await server.tools.get('shift_start')?.execute({}, { sessionID: 'setup' })
+      const letter = 'WAITING PRIVATE LETTER'
+      const id = seed(letter)
+      storage.set(`wait:${sessionID}`, {
+        dir: id,
+        context: letter,
+        held: [{ text: 'Owner words previously held.', attachments: [{ uri: 'file:///held.png' }] }],
+        files: ['letter.md'],
+      })
+      const lost = await submit('lost', 'First owner prompt.')
+      expect(lost.text).toContain(letter)
+      expect(waiting()).toBe(id)
+      if (confirmation === 'restart') await reopen()
 
-    const newer = seed('NEWER LETTER')
-    const offered = await submit('newer', 'Fourth owner prompt.')
-    expect(offered.text).toContain('NEWER LETTER')
-    await server.enqueue(sessionID, 'accepted', accepted.text)
-    expect(waiting()).toBe(newer)
-  } finally {
-    await server.close()
-  }
-})
+      const accepted = await submit('accepted', 'Second owner prompt.')
+      expect(accepted.text.split(letter)).toHaveLength(2)
+      expect(accepted.text.split('Second owner prompt.')).toHaveLength(2)
+      expect(accepted.text).toContain('Owner words previously held.')
+      expect(accepted.files.map(file => file.uri)).toEqual(['file:///held.png', 'file:///current.png'])
+      const enriched = `Plugin prefix\n\n${accepted.text}\n\nPlugin suffix`
+      await server.enqueue('other', 'accepted', enriched)
+      await server.enqueue(sessionID, 'other', enriched)
+      await server.enqueue(sessionID, 'accepted', enriched.replace(letter, ''))
+      expect(waiting()).toBe(id)
+
+      if (confirmation === 'receipt retry') {
+        const archive = nodeStore.archive
+        nodeStore.archive = async (path, input) => {
+          if (JSON.parse(input).action === 'received') throw Error('offline')
+          return native.run(path, input)
+        }
+        try {
+          await server.enqueue(sessionID, 'accepted', enriched)
+          expect(waiting()).toBe(id)
+          expect(server.synthetic).toContainEqual(expect.objectContaining({ sessionID, resume: false, delivery: 'steer' }))
+        } finally {
+          nodeStore.archive = archive
+        }
+        await reopen()
+      } else if (confirmation === 'event') {
+        await server.enqueue(sessionID, 'accepted', enriched)
+        expect(waiting()).toBe('')
+      } else {
+        history.set(sessionID, [{ type: 'user', id: 'accepted', text: enriched }])
+        if (confirmation === 'restart') await reopen()
+        expect(waiting()).toBe(id)
+      }
+      const next = await submit('next', 'Third owner prompt.')
+      expect(next.text).toBe('Third owner prompt.')
+      expect(next.files).toEqual([{ uri: 'file:///current.png' }])
+      expect(waiting()).toBe('')
+      expect(storage.has(`wait:${sessionID}`)).toBe(false)
+      expect(server.synthetic.some(message => message.description.includes('went with your message'))).toBe(false)
+
+      const newer = seed('NEWER LETTER')
+      const offered = await submit('newer', 'Fourth owner prompt.')
+      expect(offered.text).toContain('NEWER LETTER')
+      await server.enqueue(sessionID, 'accepted', accepted.text)
+      expect(waiting()).toBe(newer)
+    } finally {
+      await server.close()
+    }
+  },
+)
 
 test('a delayed admission clears only the held input that went with its prompt', async () => {
   const root = await scratch('opencode-held-receipt')

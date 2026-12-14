@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test'
 import { acceptShift } from '../src/flows'
 import { letGoGauge } from '../src/hint'
+import { awaitReplacement, containsOffer, type ReportReplacement } from '../src/lifecycle'
 import {
   afterTurn,
   awaitShift,
@@ -12,6 +13,7 @@ import {
   type Loop,
   loopHint,
   type LoopState,
+  restoredLoop,
   shiftNow,
   waitingNote,
 } from '../src/loop'
@@ -59,7 +61,7 @@ const harness = (letGo: LetGoHarness['letGo'], prompts: string[] = []): LetGoHar
     prompts.push(prompt)
   },
 })
-const completed: LetGoHarness['letGo'] = async () => ({ after: 20_000 })
+const completed: LetGoHarness['letGo'] = async () => ({ outcome: 'replaced', after: 20_000 })
 
 test('an aborted turn lets nothing go; a failed let-go is told as an error; both are written down', async () => {
   const aborted = await setUp()
@@ -75,10 +77,10 @@ test('an aborted turn lets nothing go; a failed let-go is told as an error; both
   await afterTurn(
     failed.project,
     failed.loop,
-    harness(async () => Promise.reject(new Error('busy')), prompts),
+    harness(async () => ({ outcome: 'refused', reason: 'busy' }), prompts),
     false,
   )
-  expect(failed.rows).toEqual([['error', expect.stringContaining('not made — the let-go failed: Error: busy')]])
+  expect(failed.rows).toEqual([['error', expect.stringContaining('not made — busy')]])
   // To continue: the agent goes on at once, its history whole.
   expect(prompts).toEqual([expect.stringContaining('<shift note="from the mod: the shift was not made">')])
   expect(failed.kept.state.note).toBeNull()
@@ -88,7 +90,7 @@ test('an aborted turn lets nothing go; a failed let-go is told as an error; both
   await afterTurn(
     waiting.project,
     waiting.loop,
-    harness(async () => Promise.reject(new Error('busy')), prompts),
+    harness(async () => ({ outcome: 'refused', reason: 'busy' }), prompts),
     false,
   )
   expect(prompts).toHaveLength(1)
@@ -98,7 +100,7 @@ test('an aborted turn lets nothing go; a failed let-go is told as an error; both
 test('a failure note that cannot start the next turn waits for the owner instead', async () => {
   const { project, loop, kept } = await setUp()
   const stuck: LetGoHarness = {
-    ...harness(async () => Promise.reject(new Error('busy'))),
+    ...harness(async () => ({ outcome: 'refused', reason: 'busy' })),
     continueWith: async () => Promise.reject(new Error('dropped')),
   }
   await afterTurn(project, loop, stuck, false)
@@ -165,7 +167,7 @@ test('a turn that does not start after the shift is told, not recorded against t
   const { project, loop, rows, dir } = await setUp()
   const harness: LetGoHarness = {
     fill: async () => 300_000,
-    letGo: async () => ({ after: 20_000 }),
+    letGo: async () => ({ outcome: 'replaced', after: 20_000 }),
     continueWith: async () => Promise.reject(new Error('busy')),
   }
   await afterTurn(project, loop, harness, false)
@@ -182,7 +184,7 @@ test('a harness that carries the message starts the turn with one line, never th
   const carries: (string | undefined)[] = []
   const carrying: LetGoHarness['letGo'] = async (_instructions, carry) => {
     carries.push(carry)
-    return { after: 20_000, carried: true }
+    return { outcome: 'replaced', after: 20_000, carried: true }
   }
   await afterTurn(project, loop, harness(carrying, prompts), false)
 
@@ -201,7 +203,7 @@ test('a wake line that does not start the turn waits as the note, never the whol
   const { project, loop } = await setUp()
   const stuck: LetGoHarness = {
     fill: async () => 300_000,
-    letGo: async () => ({ after: 20_000, carried: true }),
+    letGo: async () => ({ outcome: 'replaced', after: 20_000, carried: true }),
     continueWith: async () => Promise.reject(new Error('busy')),
   }
   await afterTurn(project, loop, stuck, false)
@@ -241,7 +243,7 @@ test('a wait shift carries nothing: a harness is never asked to put the letter i
     loop,
     harness(async (_instructions, carry) => {
       carries.push(carry)
-      return { after: 20_000 }
+      return { outcome: 'replaced', after: 20_000 }
     }),
     false,
   )
@@ -255,7 +257,7 @@ test('two ends of one turn let go once; a fill that cannot be read does not stop
   const counting: LetGoHarness = {
     ...harness(async () => {
       letGoes++
-      return { after: 20_000 }
+      return { outcome: 'replaced', after: 20_000 }
     }),
     fill: async () => Promise.reject(new Error('no reading')),
   }
@@ -526,7 +528,7 @@ test('a discarded or unverifiable pending shift leaves history and held owner in
       {
         ...harness(async () => {
           calls++
-          return {}
+          return { outcome: 'replaced' }
         }),
         continueWith: async (text, files) => {
           prompts.push(text)
@@ -540,4 +542,271 @@ test('a discarded or unverifiable pending shift leaves history and held owner in
     expect(prompts[0]).toContain('Held input')
     expect(prompts[0]).not.toContain(LETTER)
   }
+})
+
+test('transport loss protects the accepted snapshot and held input without retrying or waking', async () => {
+  const { project, loop, dir, rows } = await setUp()
+  project.actor = 's'
+  await holdOwner(loop, { text: 'owner edit', attachments: ['image'] })
+  const prompts: string[] = []
+  const host = harness(async () => {
+    throw Error('connection lost')
+  }, prompts)
+  await afterTurn(project, loop, host, false)
+  await afterTurn(project, loop, host, false)
+  expect(await readSaved(project, dir)).toMatchObject({
+    state: 'unsettled',
+    about: expect.stringContaining('history replacement unconfirmed'),
+  })
+  expect(rows).toHaveLength(1)
+  expect(prompts).toEqual([])
+  const next = await waitingNote(loop, project)
+  expect(next?.context).toContain('unconfirmed shift')
+  expect(next?.context).toEndWith('owner edit')
+  expect(next?.attachments).toEqual(['image'])
+  await next?.delivered()
+  expect(await waitingNote(loop, project)).toBeNull()
+})
+
+test('the ongoing send owns the archive wait until the host admits the prompt', async () => {
+  const { project, loop } = await setUp()
+  project.actor = 's'
+  let sent = 0
+  await afterTurn(
+    project,
+    loop,
+    {
+      ...harness(completed),
+      continueWith: async () => {
+        sent++
+        expect(await waitingNote(loop, project)).toBeNull()
+      },
+    },
+    false,
+  )
+  expect(sent).toBe(1)
+  expect(await waitingNote(loop, project)).toBeNull()
+})
+
+test('a queued prompt survives until confirmed, including held input and attachments', async () => {
+  const { project, loop, dir } = await setUp()
+  project.actor = 's'
+  await holdOwner(loop, { text: 'pending input', attachments: ['picture'] })
+  let offered = ''
+  await afterTurn(
+    project,
+    loop,
+    {
+      ...harness(completed),
+      admission: 'queued',
+      continueWith: async (prompt, files, receipt) => {
+        offered = prompt
+        expect(receipt?.dir).toBe(dir)
+        expect(files).toEqual(['picture'])
+        expect((await loop.read()).note?.context).toBe(prompt)
+      },
+    },
+    false,
+  )
+  const next = await waitingNote(loop, project)
+  expect(next?.context).toBe(offered)
+  expect(next?.attachments).toEqual(['picture'])
+  await next?.delivered()
+  expect(await waitingNote(loop, project)).toBeNull()
+})
+
+test('the prompt hook wins a competing wake, a display command leaves it ready', async () => {
+  for (const claimed of [true, false]) {
+    const { project, loop } = await setUp()
+    let busy = true
+    let wakes = 0
+    const prompts: string[] = []
+    await afterTurn(
+      project,
+      loop,
+      {
+        ...harness(completed, prompts),
+        admission: {
+          phase: () => (busy || !claimed ? 'ready' : 'offered'),
+          ownerTurn: () => {
+            if (!busy) return
+            busy = false
+            return Promise.resolve()
+          },
+          wake: async () => {
+            wakes++
+          },
+        },
+      },
+      false,
+    )
+    expect(wakes).toBe(claimed ? 0 : 1)
+    expect(prompts).toEqual([])
+  }
+})
+
+test('a replacement needs the request and the first terminal event in either order', async () => {
+  const start = Promise.withResolvers<void>()
+  const early = awaitReplacement(report => {
+    report({ outcome: 'replaced', before: 100 })
+    report({ outcome: 'refused', reason: 'duplicate' })
+    return start.promise
+  })
+  let observed = false
+  void early.then(() => {
+    observed = true
+  })
+  await Bun.sleep(1)
+  expect(observed).toBe(false)
+  start.resolve()
+  expect(await early).toEqual({ outcome: 'replaced', before: 100 })
+  let late!: ReportReplacement
+  const other = awaitReplacement(report => {
+    late = report
+  })
+  await Promise.resolve()
+  late({ outcome: 'refused', reason: 'cancelled' })
+  late({ outcome: 'replaced' })
+  expect(await other).toEqual({ outcome: 'refused', reason: 'cancelled' })
+  const lost = awaitReplacement(report => {
+    report({ outcome: 'replaced' })
+    report({ outcome: 'unknown', reason: 'disconnected' })
+    return new Promise(() => {})
+  })
+  expect((await lost).outcome).toBe('unknown')
+})
+
+test('offer matching checks the entire payload even when its first line occurs twice', () => {
+  const hash = (text: string) => text
+  expect(containsOffer('start...start letter!', 'start', 12, 'start letter', hash)).toBe(true)
+  expect(containsOffer('start altered', 'start', 12, 'start letter', hash)).toBe(false)
+})
+
+test('a slow owner lookup cannot steal a letter from a newer admission', async () => {
+  const { project, loop } = await setUp()
+  project.actor = 's'
+  const archive = project.store.archive!
+  const reading = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<void>()
+  project.store.archive = async (root, input) => {
+    if (JSON.parse(input).key === 'delivery') {
+      reading.resolve()
+      await release.promise
+    }
+    return archive(root, input)
+  }
+  const competing = waitingNote(loop, project)
+  await reading.promise
+  let result
+  await afterTurn(
+    project,
+    loop,
+    {
+      ...harness(completed),
+      continueWith: async () => {
+        release.resolve()
+        result = await competing
+      },
+    },
+    false,
+  )
+  expect(result).toBeNull()
+})
+
+test('a restart during enqueue restores held input and a late transport error cannot undo admission', async () => {
+  const { project, loop, dir } = await setUp()
+  project.actor = 's'
+  await holdOwner(loop, { text: 'queued input', attachments: ['file'] })
+  let during: LoopState | undefined
+  const watch = {
+    ...loop,
+    update: async (change: (current: LoopState) => LoopState) => {
+      await loop.update(current => {
+        const next = change(current)
+        if (next.sending) during ??= next
+        return next
+      })
+    },
+  }
+  await afterTurn(
+    project,
+    watch,
+    {
+      ...harness(completed),
+      admission: 'queued',
+      continueWith: async () => {
+        await dropWaiting(loop, project, dir)
+        throw Error('late failure')
+      },
+    },
+    false,
+  )
+  expect(await waitingNote(loop, project)).toBeNull()
+  if (!during) throw Error('missing checkpoint')
+  const recovered = await waitingNote({ ...loop, read: async () => restoredLoop(during!) })
+  expect(recovered?.context).toEndWith('queued input')
+  expect(recovered?.attachments).toEqual(['file'])
+})
+
+test('a completed send cannot release owner input held for the next shift', async () => {
+  const { project, loop, kept } = await setUp()
+  const pending = kept.state.pending!
+  let calls = 0
+  await afterTurn(
+    project,
+    loop,
+    {
+      ...harness(completed),
+      continueWith: async () => {
+        if (++calls > 1) return
+        await holdShift(loop, { ...pending, dir: 's-0000000000000022' })
+        await holdOwner(loop, { text: 'second', attachments: ['image'] })
+      },
+    },
+    false,
+  )
+  expect(calls).toBe(1)
+  expect(kept.state.letting?.held).toEqual([{ text: 'second', attachments: ['image'] }])
+})
+
+test('a failed archive receipt retries only the acknowledgement', async () => {
+  const { project, loop, kept, dir } = await setUp()
+  project.actor = 's'
+  const archive = project.store.archive!
+  let writes = 0
+  project.store.archive = async (root, input) => {
+    if (JSON.parse(input).action === 'received' && ++writes === 1) throw Error('offline')
+    return archive(root, input)
+  }
+  await afterTurn(project, loop, harness(completed), false)
+  expect(kept.state.received).toBe(dir)
+  expect(await waitingNote(loop, project)).toBeNull()
+  expect(kept.state.received).toBeUndefined()
+  expect(writes).toBe(2)
+})
+
+test('a failed checkpoint for an unknown outcome never starts a turn with held input alone', async () => {
+  const { project, loop } = await setUp()
+  await holdOwner(loop, { text: 'held', attachments: ['file'] })
+  const prompts: string[] = []
+  let failed = false
+  const update: Loop['update'] = change =>
+    loop.update(current => {
+      const next = change(current)
+      if (!failed && next.note) {
+        failed = true
+        throw Error('write failed')
+      }
+      return next
+    })
+  await expect(
+    afterTurn(
+      project,
+      { ...loop, update },
+      harness(async () => ({ outcome: 'unknown', reason: 'lost' }), prompts),
+      false,
+    ),
+  ).rejects.toThrow('write failed')
+  expect(prompts).toEqual([])
+  expect((await waitingNote(loop))?.attachments).toEqual(['file'])
 })

@@ -12,6 +12,7 @@ export const OUTCOME = {
   continuing: (shrank: string) => `shifted (${shrank}), continuing`,
   waiting: (shrank: string, why: string) => `shifted (${shrank}), ${why}`,
   notShifted: (why: string) => `not shifted: ${why}`,
+  unknown: (why: string) => `history replacement unconfirmed: ${why}`,
   unsettled: (why: string) => `let go, not settled: ${why}`,
 }
 

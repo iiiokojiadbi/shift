@@ -23,7 +23,7 @@ import {
   sinceLetter,
   waitContext,
 } from './texts/prompts'
-import { CONTINUING, NOT_MADE, UNSETTLED, WAITING } from './texts/rows'
+import { CONTINUING, NOT_MADE, UNCONFIRMED, UNSETTLED, WAITING } from './texts/rows'
 import type { HandedBack, PendingShift, SessionFile, Settled, ShiftInput, WaitNote, Work } from './types'
 import { sourceOf } from './working'
 
@@ -305,7 +305,13 @@ export async function handBack(project: Project, dir: string, actor?: string, pr
 export async function shiftNotMade(project: Project, shift: PendingShift, why: string, tokensBefore: number | undefined): Promise<string> {
   const row = NOT_MADE(basename(shift.dir), why)
 
-  return recordFailure(project, shift, renderAbout({ ...shift, tokensBefore, result: OUTCOME.notShifted(why) }), row)
+  return recordFailure(project, shift, renderAbout({ ...shift, tokensBefore, result: OUTCOME.notShifted(why) }), row, 'failed')
+}
+
+// Until the host supplies evidence, protect the snapshot without advancing the delivery baseline.
+export async function shiftUnconfirmed(project: Project, shift: PendingShift, why: string, tokensBefore: number | undefined) {
+  const about = renderAbout({ ...shift, tokensBefore, result: OUTCOME.unknown(why) })
+  return recordFailure(project, shift, about, UNCONFIRMED(basename(shift.dir), why), 'unsettled')
 }
 
 // The harness let the history go, but what follows failed: about.md and the row say so, the letter stays on disk.
@@ -317,16 +323,22 @@ export async function shiftUnsettled(
 ): Promise<string> {
   const row = UNSETTLED(basename(shift.dir), why)
 
-  return recordFailure(project, shift, renderAbout({ ...shift, tokensBefore, result: OUTCOME.unsettled(why) }), row)
+  return recordFailure(project, shift, renderAbout({ ...shift, tokensBefore, result: OUTCOME.unsettled(why) }), row, 'unsettled')
 }
 
 // A failure's about.md, written before the row is told; a failed write still leaves the row.
-async function recordFailure(project: Project, shift: PendingShift, about: string, row: string): Promise<string> {
+async function recordFailure(
+  project: Project,
+  shift: PendingShift,
+  about: string,
+  row: string,
+  state: 'failed' | 'unsettled',
+): Promise<string> {
   try {
     await archiveCall(project, {
       action: 'finish',
       id: shift.dir,
-      state: readAbout(about).result?.startsWith('not shifted') ? 'failed' : 'unsettled',
+      state,
       about,
       ...retention(project),
     })

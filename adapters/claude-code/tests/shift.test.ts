@@ -4,6 +4,7 @@ import { doctrine, growthOf, SHIFT_NOW, shiftFill } from '../../../core/src/inde
 import { archiveFixture, emptyArchive } from '../../../core/test/archive-fixture'
 import { BOARD, LETTER, OWNER, TRAPS } from '../../../core/test/data'
 import { claudeStore, projectOf } from '../hooks/disk'
+import { directRefusal } from '../hooks/handover'
 
 const AT = Date.UTC(2026, 9, 23, 14, 5, 9)
 const ID = 's-0000000000000001'
@@ -267,6 +268,7 @@ test('continue: after the turn the history is let go with the hold, and the lett
   const submitted: string[] = []
   const archive = stubSession(on, files)
   const clock = mock.clock(on, { now: AT })
+  on('command.run', () => ({ text: undefined }))
   on('session.compact', (_$: unknown, e: { instructions?: string }) => {
     compacted.push(e.instructions ?? '')
     return { messages: [{ role: 'user', text: 'SUMMARY', toolUses: [], toolResults: [] }], tokensBefore: 120000, tokensAfter: 9000 }
@@ -411,6 +413,47 @@ test('continue: an unrelated compaction neither takes the message nor settles th
   expect(archive.entries[0]?.about).toContain('continuing')
 })
 
+test('continue: a lost command response never causes a second let-go or an automatic wake', async ($, on) => {
+  const archive = stubSession(on, project())
+  const clock = mock.clock(on, { now: AT })
+  const calls: string[] = []
+  // No command handler. The test host rejects the request.
+  on('session.compact', () => {
+    calls.push('compact')
+    return { skip: 'unexpected' }
+  })
+  on('prompt.submit', () => {
+    calls.push('prompt')
+    return { text: '' }
+  })
+  on('turn.complete', () => ({ text: '' }))
+  await $.tool.call({ tool: 'mcp__shift__shift', letter: '.shift/letter.md', after: 'continue', review: 'updated', about: 'ABOUT' })
+  await $.turn.complete({ turnId: 't1', answer: 'ok', durationMs: 1, isAborted: false, reason: 'answer' })
+  await clock.advance(500)
+  expect(calls).toEqual([])
+  expect(archive.entries[0]?.state).toBe('unsettled')
+  expect(archive.entries[0]?.about).toContain('history replacement unconfirmed')
+})
+
+test('only an explicit headless refusal before any command proves history intact', async () => {
+  const refusal = new Error('shift: $.session.compact: not available in a headless (-p / SDK) session yet')
+  expect(directRefusal(refusal, undefined)).toBe(true)
+  expect(directRefusal(refusal, 'letter')).toBe(false)
+  expect(directRefusal(new Error('lost contact'), undefined)).toBe(false)
+})
+
+test('wait: a host skip leaves history intact', async ($, on) => {
+  const archive = stubSession(on, project())
+  const clock = mock.clock(on, { now: AT })
+  on('session.compact', () => ({ skip: 'unavailable' }))
+  on('turn.complete', () => ({ text: '' }))
+  await $.tool.call({ tool: 'mcp__shift__shift', letter: '.shift/letter.md', after: 'wait', review: 'updated' })
+  await $.turn.complete({ turnId: 't1', answer: 'ok', durationMs: 1, isAborted: false, reason: 'answer' })
+  await clock.advance(500)
+  expect(archive.entries[0]?.state).toBe('failed')
+  expect(archive.entries[0]?.about).toContain('unavailable')
+})
+
 test('continue: a /compact that does not compact lets the history go the plain way, the letter as the prompt', async ($, on) => {
   const files = project()
   const submitted: string[] = []
@@ -445,6 +488,7 @@ test("the owner's message while a shift is under way is held and goes after the 
   const submitted: string[] = []
   stubSession(on, files)
   const clock = mock.clock(on, { now: AT })
+  on('command.run', () => ({ text: undefined }))
   on('session.compact', () => ({ messages: [{ role: 'user', text: 'SUMMARY', toolUses: [], toolResults: [] }] }))
   on('prompt.submit', (_$: unknown, e: { text: string }) => {
     submitted.push(e.text)

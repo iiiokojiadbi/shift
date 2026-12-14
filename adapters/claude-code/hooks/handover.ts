@@ -50,11 +50,19 @@ export async function handOver($: EngineInterface, aborted: boolean): Promise<vo
               () => undefined,
             )
 
-            return { before: carried.tokensBefore, after: after ?? carried.tokensAfter ?? 0, carried: true }
+            return { outcome: 'replaced', before: carried.tokensBefore, after: after ?? carried.tokensAfter, carried: true }
           }
         }
-        const done = await $.session.compact({ instructions })
-        if (done.messages === undefined) return { skip: done.skip ?? 'the harness did not let the history go' }
+        let done
+        try {
+          done = await $.session.compact({ instructions })
+        } catch (error) {
+          // This explicit capability refusal precedes any replacement. A command
+          // already dispatched for a carry may have changed history independently.
+          if (directRefusal(error, message)) return { outcome: 'refused', reason: 'the host cannot let go in a headless session' }
+          throw error
+        }
+        if (done.messages === undefined) return { outcome: 'refused', reason: done.skip ?? 'the harness did not let the history go' }
 
         // Let go already: a reading that fails after it must not make the shift look not made.
         const after = await $.session.usage().then(
@@ -62,7 +70,7 @@ export async function handOver($: EngineInterface, aborted: boolean): Promise<vo
           () => undefined,
         )
 
-        return { before: done.tokensBefore, after: after ?? done.tokensAfter }
+        return { outcome: 'replaced', before: done.tokensBefore, after: after ?? done.tokensAfter }
       },
       continueWith: async (prompt, attachments) => {
         // What the owner's held messages carried goes as they gave it.
@@ -77,20 +85,23 @@ export async function handOver($: EngineInterface, aborted: boolean): Promise<vo
   )
 }
 
+export function directRefusal(error: unknown, message: string | undefined): boolean {
+  return message === undefined && String(error).includes('$.session.compact: not available in a headless')
+}
+
 // The let-go with a message to carry: the built-in /compact run as a command, its hook (register.ts) appending the
 // message, and the token readings — null when the command was refused or the compaction was skipped, so the
 // caller lets the history go the plain way.
 async function compactWithMessage($: EngineInterface, instructions: string, message: string): Promise<LetGoDone | null> {
-  await update($, carry, () => ({ text: message, instructions }))
   await update($, letGoDone, () => null)
-  const ran = await $.command.run({ command: 'compact', args: instructions }).then(
-    () => true,
-    () => false,
-  )
-  // Cleared whatever happened: a compaction later must append nothing.
-  await update($, carry, () => null)
-
-  return ran ? read($, letGoDone) : null
+  await update($, carry, () => ({ text: message, instructions }))
+  try {
+    await $.command.run({ command: 'compact', args: instructions })
+    return await read($, letGoDone)
+  } finally {
+    // An exception can follow a replacement. Never dispatch a second request on lost contact.
+    await update($, carry, () => null)
+  }
 }
 
 // The session's files and the doctrine as the records are now: read at the session's start, before a carried message

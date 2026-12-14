@@ -1,7 +1,8 @@
 import { readAbout } from './about'
-import { handBack, resumeShift, settleShift, shiftNotMade, shiftUnsettled } from './flows'
+import { handBack, resumeShift, settleShift, shiftNotMade, shiftUnconfirmed, shiftUnsettled } from './flows'
 import { type GaugeKeeper, offerHint, takeHint } from './hint'
 import { NAMES } from './layout'
+import { type PromptDelivery, type Replacement, wakeIfNeeded } from './lifecycle'
 import { basename } from './paths'
 import type { Project } from './project'
 import { archiveCall, deliveryStatus, isNotice, isSaved, noticeId, readSaved, retention, type SavedEntry } from './saved'
@@ -15,6 +16,7 @@ import {
   retiredLetter,
   SHIFT_NOW,
   sinceLetter,
+  UNCONFIRMED_NOTE,
   UNSETTLED_NOTE,
   waitContext,
   WAKE,
@@ -36,10 +38,14 @@ export type LoopState = {
   // take the owner's message back holds it here instead, and one that can keep it in its hook waits for the shift's
   // message as a note: either way it reaches the agent after the letter, never before it.
   letting?: Letting | null
+  // A prompt already being admitted must not be copied to a competing owner turn.
+  sending?: string
+  // A host admission succeeded but the archive acknowledgement needs another attempt.
+  received?: string
 }
 
 // The let-go's own state: whether the owner spoke, their messages held, and how many wait in a harness's hook.
-export type Letting = { heard: boolean; held?: HeldMessage[]; waiting?: number }
+export type Letting = { dir?: string; heard: boolean; held?: HeldMessage[]; waiting?: number }
 
 // An owner's message held back while a shift is under way; what it carried besides the text, as the harness gave it.
 export type HeldMessage = { text: string; attachments?: readonly unknown[] }
@@ -60,11 +66,11 @@ export type LetGoHarness = {
   // Lets the history go with the instructions: reports the fills around it, or why it did not. `carry`
   // is the message a harness able to put it into the replacement history takes; `carried` says that it did, and then
   // the message is never told again as the turn's prompt.
-  letGo(instructions: string, carry?: string): Promise<{ before?: number; after?: number; carried?: boolean } | { skip: string }>
+  letGo(instructions: string, carry?: string): Promise<Replacement>
   // Starts the agent's next turn with the prompt, and what the owner's held messages carried besides their text.
   continueWith(prompt: string, attachments?: readonly unknown[], receipt?: WaitNote & { localOnly?: boolean }): Promise<void>
-  // The host confirms a queued letter when its message appears in branch history.
-  confirmsInHistory?: boolean
+  // Return from continueWith proves admission by default. A queue needs a later receipt.
+  admission?: 'queued' | PromptDelivery
   // What the harness refreshes once the history is let go, before the message after it.
   afterLetGo?(): Promise<void>
   // Parks a wait letter in durable history before the waiting outcome is observable.
@@ -76,6 +82,11 @@ export const FRESH_LOOP: LoopState = { pending: null, note: null }
 // A host may reopen with an unusable pending receipt. Release the owner's
 // already held input to the next prompt without starting a let-go.
 export function restoredLoop(state: LoopState): LoopState {
+  // Sending belongs to a live call only. On reload its saved offer can be retried.
+  return validLoop(state.sending ? { ...state, sending: undefined } : state)
+}
+
+function validLoop(state: LoopState): LoopState {
   if (!state.pending || isSaved(state.pending.dir)) return state
   const held = state.letting?.held ?? []
   const note = state.note
@@ -128,16 +139,13 @@ export async function discarded(project: Project, pending: PendingShift) {
 // Once the turn has ended: a pending shift lets the history go, unless the turn was aborted. Every outcome is written
 // to the shift's about.md and told to the owner; nothing is lost silently.
 export async function afterTurn(project: Project, loop: Loop, harness: LetGoHarness, aborted: boolean): Promise<void> {
-  // The let-go is marked before the shift is claimed, so an owner's message never falls between the two: a harness may
-  // keep them apart. Claimed in the change that clears it: two ends of a turn never let go twice.
-  await loop.update(state => {
-    const current = restoredLoop(state)
-    return current.pending === null ? current : { ...current, letting: lettingOf(current) }
-  })
+  // Claim in the same update that takes responsibility for arriving owner input.
   const claim: { shift?: PendingShift | null } = {}
-  await loop.update(current => {
+  await loop.update(state => {
+    const current = validLoop(state)
     claim.shift = current.pending
-    return current.pending === null ? current : { ...current, pending: null, letting: lettingOf(current) }
+    if (!current.pending) return current
+    return { ...current, pending: null, letting: { ...lettingOf(current), dir: current.pending.dir } }
   })
   const { shift } = claim
   if (shift === undefined || shift === null) return
@@ -156,15 +164,30 @@ export async function afterTurn(project: Project, loop: Loop, harness: LetGoHarn
       const message = retiredLetter('discarded')
       const key = noticeId(shift.dir)
       const notice = { context: message, dir: key, files: [] }
-      if ((await loop.read()).letting?.heard) await finish(loop, harness, message, notice, () => acknowledgeWait(project, key))
-      else await loop.update(state => ({ ...state, note: state.note ?? notice }))
+      if ((await loop.read()).letting?.heard) await finish(loop, harness, message, notice, () => confirmDelivery(loop, project, key))
+      else {
+        await loop.update(state => ({ ...state, note: state.note ?? notice }))
+        await finish(loop, harness, '', { context: '', dir: shift.dir, files: [] })
+      }
       return
     }
     await letGoShift(project, loop, harness, shift, aborted)
-  } finally {
-    // Whatever way the shift ended, a message the owner sent meanwhile is never dropped with it.
-    await finish(loop, harness, '', { context: '', dir: shift.dir, files: [] })
+  } catch (error) {
+    // In particular, a failed checkpoint must never trigger a new turn with
+    // the held text alone. A retry only parks the input still owned here.
+    await parkRecovery(loop, shift.dir)
+    throw error
   }
+  await finish(loop, harness, '', { context: '', dir: shift.dir, files: [] })
+}
+
+async function parkRecovery(loop: Loop, dir: string) {
+  await loop.update(current => {
+    if (current.letting?.dir !== dir) return current
+    const held = current.letting.held ?? []
+    const note = { dir, files: [FAILURE_NOTE], context: withHeld(UNCONFIRMED_NOTE(dir), held), held }
+    return { ...current, letting: null, note }
+  })
 }
 
 function lettingOf(current: LoopState): Letting {
@@ -184,16 +207,26 @@ async function letGoShift(project: Project, loop: Loop, harness: LetGoHarness, s
   // A continue shift's message is built before the let-go: a harness able to put it into the replacement history takes
   // it there, so everything admitted after the compaction reads the letter first.
   const back = shift.after === 'continue' ? await handBack(project, shift.dir, shift.sessionId).catch(() => null) : null
-  const done = await harness
-    .letGo(compactInstructions(shift), back === null ? undefined : continuePrompt(shift.letter, back))
-    .catch((error: unknown) => ({ skip: `the let-go failed: ${String(error)}` }))
-  if ('skip' in done) {
-    // The harness's reason, in the mod's words wherever it goes: the note, the row and about.md.
-    const why = ourWords(done.skip)
+  const carry = back === null ? undefined : continuePrompt(shift.letter, back)
+  let done: Replacement
+  try {
+    done = await harness.letGo(compactInstructions(shift), carry)
+  } catch (error) {
+    done = { outcome: 'unknown', reason: String(error) }
+  }
+  if (done.outcome === 'unknown') {
+    loop.tell(await shiftUnconfirmed(project, shift, ourWords(done.reason), before), 'error')
+    // No second attempt or wake on ambiguous evidence. Keep the owner's input for recovery.
+    await parkRecovery(loop, shift.dir)
+    return
+  }
+  if (done.outcome === 'refused') {
+    const why = ourWords(done.reason)
     loop.tell(await shiftNotMade(project, shift, why, before), 'error')
     await tellAgent(loop, harness, shift, NOT_MADE_NOTE(name, why), true)
     return
   }
+  const carried = carry !== undefined && done.carried === true
   let settled: Settled
   try {
     await harness.afterLetGo?.()
@@ -202,9 +235,9 @@ async function letGoShift(project: Project, loop: Loop, harness: LetGoHarness, s
       {
         shift,
         parkWait: harness.parkWait,
-        carried: done.carried,
+        carried,
         before: done.before ?? before,
-        after: done.after ?? (await harness.fill()),
+        after: done.after ?? (await harness.fill().catch(() => undefined)),
       },
       back ?? undefined,
     )
@@ -226,9 +259,8 @@ async function letGoShift(project: Project, loop: Loop, harness: LetGoHarness, s
   await dropWaiting(loop).catch(() => undefined)
   // A message the harness carried is in the history already: the turn starts from one line, never the whole message
   // told twice. A note kept for a turn that did not start carries that line too.
-  const carried = done.carried === true
   const text = carried ? WAKE : settled.prompt
-  const confirm = !carried && isSaved(shift.dir) ? () => acknowledgeWait(project, shift.dir) : undefined
+  const confirm = !carried && isSaved(shift.dir) ? () => confirmDelivery(loop, project, shift.dir) : undefined
   await finish(loop, harness, text, carried ? { ...settled.note, context: text } : settled.note, confirm)
 }
 
@@ -260,12 +292,12 @@ async function leave(loop: Loop, harness: LetGoHarness, note: WaitNote, project?
       if (status.notice) {
         const key = noticeId(status.notice.id)
         fresh = { dir: key, files: [], context: retiredLetter(status.notice.reason) }
-        confirm = () => acknowledgeWait(project, key)
+        confirm = () => confirmDelivery(loop, project, key)
       } else if (status.removed || (status.id && status.id !== id))
         fresh = { dir: id, files: [], context: 'This letter is no longer waiting. Check the current board.' }
       else {
         fresh = { ...note, context: await archivedWait(project, id, status.saved) }
-        confirm = () => acknowledgeWait(project, id)
+        confirm = () => confirmDelivery(loop, project, id)
       }
     } catch {
       fresh = { dir: id, files: [FAILURE_NOTE], context: 'Could not verify the waiting letter. Check shift_history and the current board.' }
@@ -279,31 +311,52 @@ async function leave(loop: Loop, harness: LetGoHarness, note: WaitNote, project?
 // keeps them with the note for the owner's next message. An owner's message waiting in the harness's hook takes the
 // prompt itself, as a note, and goes after the let-go: started apart, the prompt would follow the owner's message.
 async function finish(loop: Loop, harness: LetGoHarness, prompt: string, keep: WaitNote, delivered?: () => Promise<void>): Promise<void> {
-  const taken: { held: HeldMessage[]; waits: boolean } = { held: [], waits: false }
+  const taken: { held: HeldMessage[]; waits: boolean } = { held: [], waits: true }
   await loop.update(current => {
-    if (current.letting == null) return current
+    const attempt = isNotice(keep.dir) ? keep.dir.slice(7) : keep.dir
+    if (current.letting?.dir !== attempt) return current
     taken.held = current.letting.held ?? []
     taken.waits = (current.letting.waiting ?? 0) > 0
     const text = withHeld(prompt, taken.held)
-    return taken.waits && text !== ''
-      ? { ...current, note: { ...keep, context: text, held: taken.held }, letting: null }
-      : { ...current, letting: null }
+    // Release the held input and park it for a queue in one state transition.
+    const park = taken.waits || (harness.admission === 'queued' && (delivered || taken.held.length))
+    return {
+      ...current,
+      note: text && park ? { ...keep, context: text, held: taken.held } : current.note,
+      letting: null,
+      sending: !taken.waits && text ? keep.dir : undefined,
+    }
   })
   const text = withHeld(prompt, taken.held)
   if (taken.waits || text === '') return
   try {
+    const admission = harness.admission
     const note =
-      delivered || (harness.confirmsInHistory && taken.held.length)
-        ? { ...keep, context: text, held: taken.held, localOnly: !delivered }
-        : undefined
-    await harness.continueWith(text, attachmentsOf(taken.held), note)
+      delivered || (admission && taken.held.length) ? { ...keep, context: text, held: taken.held, localOnly: !delivered } : undefined
+    if (typeof admission === 'object' && delivered && !taken.held.length && !isNotice(keep.dir)) {
+      await wakeIfNeeded(admission)
+    } else {
+      await harness.continueWith(text, attachmentsOf(taken.held), note)
+    }
   } catch (error) {
     const kept = { ...keep, context: withHeld(keep.context, taken.held), held: taken.held }
-    await loop.update(current => ({ ...current, note: kept }))
-    loop.tell(NOT_CONTINUED(String(error), keep.files.includes(FAILURE_NOTE) ? FAILURE_NOTE : undefined), 'error')
+    let failed = false
+    await loop.update(current => {
+      if (current.sending !== keep.dir) return current
+      // The branch may have confirmed the queued offer before a late send error.
+      if (harness.admission === 'queued' && (delivered || taken.held.length) && !sameNote(current.note, kept))
+        return { ...current, sending: undefined }
+      failed = true
+      return { ...current, sending: undefined, note: kept }
+    })
+    if (failed) loop.tell(NOT_CONTINUED(String(error), keep.files.includes(FAILURE_NOTE) ? FAILURE_NOTE : undefined), 'error')
     return
   }
-  if (!harness.confirmsInHistory) await delivered?.()
+  try {
+    if (!harness.admission) await delivered?.()
+  } finally {
+    await loop.update(current => (current.sending === keep.dir ? { ...current, sending: undefined } : current))
+  }
 }
 
 function withHeld(context: string, held: readonly HeldMessage[]): string {
@@ -324,7 +377,7 @@ function attachmentsOf(held: readonly HeldMessage[]): readonly unknown[] | undef
 export async function holdOwner(loop: Loop, message: HeldMessage): Promise<boolean> {
   const held = { now: false }
   await loop.update(state => {
-    const current = restoredLoop(state)
+    const current = validLoop(state)
     held.now = current.pending !== null || current.letting != null
     return held.now
       ? { ...current, letting: { ...lettingOf(current), heard: true, held: [...(current.letting?.held ?? []), message] } }
@@ -378,13 +431,42 @@ export async function acknowledgeWait(project: Project, id: string) {
     ...retention(project),
   })
 }
+// One receipt path for synchronous admission and host evidence replayed after
+// a restart. Only the cached note that accompanied this offer can be cleared.
+export async function confirmDelivery(
+  loop: Loop,
+  project: Project | undefined,
+  id: string,
+  matches?: (note: WaitNote) => boolean,
+): Promise<void> {
+  let retry = false
+  if (project && (isSaved(id) || isNotice(id))) {
+    try {
+      await acknowledgeWait(project, id)
+    } catch {
+      retry = true
+      loop.tell('The host received the message. Shift will retry saving its receipt on the next prompt.', 'warning')
+    }
+  }
+  await loop.update(current => {
+    const clear = current.note && matches?.(current.note)
+    const received = retry ? id : current.received === id ? undefined : current.received
+    if (!clear && received === current.received) return current
+    return { ...current, received, note: clear ? null : current.note }
+  })
+}
+
 export async function waitingNote(
   loop: Loop,
   project?: Project,
 ): Promise<{ dir: string; context: string; attachments?: readonly unknown[] | undefined; delivered: () => Promise<void> } | null> {
   let state = await loop.read()
+  if (state.received && project) {
+    await confirmDelivery(loop, project, state.received)
+    state = await loop.read()
+  }
   if (state.pending && !isSaved(state.pending.dir)) {
-    await loop.update(restoredLoop)
+    await loop.update(validLoop)
     state = await loop.read()
   }
   const { note: stored, pending, letting } = state
@@ -396,14 +478,29 @@ export async function waitingNote(
     )
   const status = await deliveryStatus(project, stored?.dir)
   const id = status.id
+  // The archive wait becomes visible before the host can start a turn.
+  // Its active attempt owns that letter, even if the owner submits in this gap.
+  const latest = await loop.read()
+  if (
+    id &&
+    (id === state.received ||
+      id === latest.received ||
+      id === pending?.dir ||
+      id === letting?.dir ||
+      id === state.sending ||
+      id === latest.letting?.dir ||
+      id === latest.sending)
+  )
+    return null
+  if (stored && (stored.dir === state.sending || !sameNote(latest.note, stored))) return null
   if (status.removed || status.notice) {
     const held = stored?.held ?? []
     const notice = status.notice
     const dir = notice ? noticeId(notice.id) : id
     const text = notice ? retiredLetter(notice.reason) : id && project ? await archivedWait(project, id, status.saved) : ''
+    if (dir && state.received === dir) return null
     const clear = async () => {
-      if (dir && project) await acknowledgeWait(project, dir)
-      if (stored) await loop.update(current => (sameNote(current.note, stored) ? { ...current, note: null } : current))
+      await confirmDelivery(loop, project, dir, stored ? note => sameNote(note, stored) : undefined)
     }
     if (!text && !held.length) {
       await clear()
@@ -422,8 +519,7 @@ export async function waitingNote(
     attachments: attachmentsOf(note?.held ?? []),
     delivered: async () => {
       // Only this note: one parked since is newer, and waits for the next message.
-      if (project && id && (!note || note.dir === id)) await acknowledgeWait(project, id)
-      if (note) await loop.update(state => (sameNote(state.note, note) ? { ...state, note: null } : state))
+      await confirmDelivery(loop, project, note?.dir ?? id, note ? current => sameNote(current, note) : undefined)
       if (note?.dir || id) loop.tell(DELIVERED(note?.files.length ? note.files : [NAMES.letter], note?.dir ?? id), 'info')
     },
   }
@@ -459,22 +555,18 @@ export async function resumeWithInput(loop: Loop, project: Project) {
     attachments: attachmentsOf(held),
     cached: cached?.dir,
     delivered: async () => {
-      if (resumed.waiting) await acknowledgeWait(project, resumed.waiting)
-      if (cached) await loop.update(state => (sameNote(state.note, cached) ? { ...state, note: null } : state))
+      await confirmDelivery(loop, project, resumed.waiting ?? '', cached ? note => sameNote(note, cached) : undefined)
     },
   }
 }
 
 // A waiting letter delivered another way — by /unshift, or by a newer shift's — is not delivered again.
 export async function dropWaiting(loop: Loop, project?: Project, expected?: string, cached?: string): Promise<void> {
-  if (project && expected) await acknowledgeWait(project, expected)
-  await loop.update(current =>
-    current.note === null ||
-    (expected !== undefined &&
-      current.note.dir !== expected &&
-      current.note.dir !== (cached ?? (isNotice(expected) ? expected.slice(7) : expected)))
-      ? current
-      : { ...current, note: null },
+  await confirmDelivery(
+    loop,
+    project,
+    expected ?? '',
+    note => expected === undefined || note.dir === expected || note.dir === (cached ?? (isNotice(expected) ? expected.slice(7) : expected)),
   )
 }
 

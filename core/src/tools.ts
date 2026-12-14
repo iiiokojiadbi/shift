@@ -160,7 +160,8 @@ const ROWS: readonly Row[] = [
     run: async (raw, call) => {
       const input = parseShiftInput(raw)
       if (typeof input === 'string') return { deny: input }
-      if ((await call.loop.read()).pending !== null) return { deny: 'The shift is already accepted: end the turn as its result said.' }
+      const { pending, letting } = await call.loop.read()
+      if (pending !== null || letting != null) return { deny: 'The shift is already accepted: end the turn as its result said.' }
       const cannot = await call.cannotLetGo()
       if (cannot !== null) return { deny: SHIFT_TOO_EARLY(cannot) }
       const accepted = await acceptShift(await call.project(), { input, at: await call.now(), sessionId: await call.sessionId() })

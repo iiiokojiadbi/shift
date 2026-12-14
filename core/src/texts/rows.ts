@@ -12,6 +12,9 @@ export const CONTINUING = (name: string, shrank: string, dir: string) =>
 export const WAITING = (name: string, shrank: string) =>
   `shift ${name} done (${shrank}) — waiting for you, the letter goes with your next message`
 
+export const UNCONFIRMED = (name: string, why: string) =>
+  `shift ${name}: could not confirm history replacement — ${why}. Check the saved letter before continuing.`
+
 export const UNSETTLED = (name: string, why: string) =>
   `shift ${name}: the history was let go, but the message after it failed — ${why}; the accepted letter is in shift history`
 
