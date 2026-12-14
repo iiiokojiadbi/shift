@@ -315,7 +315,7 @@ test('a project that lost its records while the board was being written is not a
   let reads = 0
   store.read = async path => {
     // The sixth read is the one after the board was written.
-    if (path === settingsPath && ++reads === 6) for (const key of [...store.files.keys()]) if (key !== settingsPath) store.files.delete(key)
+    if (path === settingsPath && ++reads === 6) for (const key of store.files.keys()) if (key !== settingsPath) store.files.delete(key)
     return read(path)
   }
   expect(await startProject(await loadProject(store, ROOT))).toEqual({ deny: expect.stringContaining('did not survive') })

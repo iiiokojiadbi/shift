@@ -6,15 +6,15 @@ import { createSignal, onSettled, Show } from 'solid-js'
 import { sectionRange } from '../../../core/src/markdown'
 import type { MechanismStatus } from '../../../core/src/mechanisms'
 import { budgetLevel, type OwnerBudget } from '../../../core/src/owner-budget'
-import { type Duration, decisionPage, groupCosts, permanentRecipients, type Recipient, saveDecisionPage } from '../../decisions'
+import { decisionPage, type Duration, groupCosts, permanentRecipients, type Recipient, saveDecisionPage } from '../../decisions'
 import { checkDecisionBlocks, ownerError } from '../composer/owner'
 import { Visual } from '../composer/visual'
 import { date, t } from '../i18n'
 import { fragment } from '../markdown'
 import { api, run } from '../ui'
 import { Action, Confirmation } from './controls'
-import styles from './reader.module.css'
 import { Related, type RelatedView } from './related'
+import styles from './reader.module.css'
 
 interface Reader {
   text: string

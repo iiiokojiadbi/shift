@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { lookupPath, type StartupRolePort, startupRole } from '../src/role'
+import { lookupPath, startupRole, type StartupRolePort } from '../src/role'
 
 function terminal(vars: Record<string, string> = {}, reply?: unknown) {
   const calls: (readonly string[])[] = []

@@ -4,8 +4,8 @@ import { createSignal, For, Show } from 'solid-js'
 import type { SizeRow, SizeTree } from '../../core/src/sizes'
 import { Action, Segments } from './components/controls'
 import { locale, t } from './i18n'
-import styles from './sizes.module.css'
 import { icon, run } from './ui'
+import styles from './sizes.module.css'
 
 interface Navigation {
   branches: Map<string, boolean>

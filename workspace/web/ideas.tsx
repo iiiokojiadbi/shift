@@ -3,9 +3,9 @@ import { createMemo, createSignal, For, onSettled, Show } from 'solid-js'
 import { Action, Confirmation, TextField } from './components/controls'
 import type { EditFocus } from './composer/inline'
 import { t } from './i18n'
-import styles from './ideas.module.css'
 import { CompactField, InlineMarkup } from './markup'
 import { run } from './ui'
+import styles from './ideas.module.css'
 
 interface Idea {
   id: number
@@ -205,7 +205,12 @@ function Ideas(props: Collection) {
     }
   })
   return (
-    <div ref={container} class={styles.ideas}>
+    <div
+      ref={element => {
+        container = element
+      }}
+      class={styles.ideas}
+    >
       <div class={styles.tools}>
         <TextField
           label={t('searchIdeas')}

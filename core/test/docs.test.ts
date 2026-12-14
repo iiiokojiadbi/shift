@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { docOutline, docStamps, docsMentioning, docsReport, followWrite, outline, readMapped, settleDocs, withToc } from '../src/docs'
+import { docOutline, docsMentioning, docsReport, docStamps, followWrite, outline, readMapped, settleDocs, withToc } from '../src/docs'
 import { readWorkerContext, sessionFiles } from '../src/flows'
 import { formatK, pinned } from '../src/markdown'
 import { loadProject, type Project } from '../src/project'

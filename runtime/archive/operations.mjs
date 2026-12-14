@@ -137,7 +137,8 @@ function rotate(store, limit, expireWait = false) {
   const expired = expiredEntries(store, limit, '', expireWait)
   if (expireWait && expired.length) {
     const ids = new Set(expired.map(entry => entry.id))
-    for (const [session, id] of [...store.waiting.entries()]) {
+    const waiting = [...store.waiting.entries()]
+    for (const [session, id] of waiting) {
       if (ids.has(id)) release(store, session, id, 'expired')
     }
   }
@@ -147,7 +148,8 @@ function rotate(store, limit, expireWait = false) {
     for (const digest of Object.values(entry.files)) referenced.add(digest)
   }
   // Materialize the keys before deleting from the same transaction.
-  for (const digest of [...store.contents.keys()]) {
+  const contents = [...store.contents.keys()]
+  for (const digest of contents) {
     if (!referenced.has(digest)) store.contents.delete(digest)
   }
 }
@@ -468,7 +470,8 @@ function discard(store, r) {
   const entry = getShift(store, r.id)
   if (!r.revision || cleanupOffer(store, entry) !== r.revision)
     throw Error('Revision conflict. Reopen the shift and check its current state.')
-  for (const [session, id] of [...store.waiting.entries()]) {
+  const waiting = [...store.waiting.entries()]
+  for (const [session, id] of waiting) {
     if (id === entry.id) release(store, session, id, 'discarded')
   }
   store.setProof(`meta:discard:${r.id}`, true)

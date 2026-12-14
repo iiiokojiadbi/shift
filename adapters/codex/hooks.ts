@@ -19,34 +19,34 @@ import {
   MAIN_SHIFT_TOOLS,
   mayUseShiftTool,
   missedShift,
+  observeContext,
   OWNER_NOT_STARTED,
   type OwnerTotals,
-  observeContext,
   PROGRESS_PREFIX,
   type Project,
   promptRecords,
-  RESUME_COMMAND,
-  type RecordCourier,
   readWorkerContext,
+  type RecordCourier,
   refreshDocs,
   renderSessionFiles,
+  RESUME_COMMAND,
   resumeShift,
+  savedShiftRole,
+  sessionFiles,
   SHIFT_COMMAND,
   SHIFT_NOW,
   SHIFT_REVIEW_REQUIRED,
   type ShiftRole,
-  START_TOOL,
-  type StartupRolePort,
-  savedShiftRole,
-  sessionFiles,
   staleLayout,
+  START_TOOL,
   startSession,
   startupRole,
+  type StartupRolePort,
+  taskCounts,
   TASKS_COMMAND,
+  tasksView,
   TOOL,
   TOOLS,
-  taskCounts,
-  tasksView,
   type WorkerWatch,
   workingLetterHint,
   wrap,
@@ -55,7 +55,7 @@ import { projectAt } from '../npm/store'
 import { recentEdits } from './edits'
 import { freshSample, type Sample, sample } from './gauge'
 import { queuedShift, readHandover, readyHandover, replacedSince, wakeInput } from './handover'
-import { type MapPrints, mapAtTool, mapHash, observeMap } from './map'
+import { mapAtTool, mapHash, type MapPrints, observeMap } from './map'
 import { stateFile } from './profile'
 import { contextBody, type Fields, fields } from './protocol'
 

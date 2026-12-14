@@ -3,7 +3,7 @@ import { BOARD, BOARD_KEY, DIR, EMPTY_BOARD, KINDS, KNOWLEDGE, NAMES, OWNER, SET
 import { pendingMap, prepareMapImport } from './map-import'
 import { basename } from './paths'
 import { ARCHIVE_DB } from './saved'
-import { DEFAULT_SETTINGS, type ParsedSettings, parseSettings, SETTINGS_SCHEMA, type Settings, settingsDocument } from './settings'
+import { DEFAULT_SETTINGS, type ParsedSettings, parseSettings, type Settings, SETTINGS_SCHEMA, settingsDocument } from './settings'
 import { legacyBoardStore, type Store } from './store'
 import { FIRST_DECISION, OFF_START } from './texts/prompts'
 import { queueUpgrade, UPGRADE_MARK } from './upgrade'

@@ -119,7 +119,9 @@ export function Visual(props: VisualProps) {
   })
   return (
     <div
-      ref={root}
+      ref={element => {
+        root = element
+      }}
       class={styles.canvas}
       data-appendable={appendable || undefined}
       data-owner={props.owner}

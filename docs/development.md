@@ -17,7 +17,7 @@ description: Set up a checkout, build the shared plugin, run checks, and prepare
 ## Tooling
 <!-- shift:summary Set up the package manager, formatter, type checker and Git hooks. -->
 
-Use Bun 1.4.5 or newer. Run `bun install` to install dependencies and Git hooks (lefthook). Bun runs Vite, the scripts and the test suites. `bun fmt` formats JS and TS using `bunfig.toml`. Biome checks lint rules, import order and the remaining file formats. TypeScript checks each project. npm is needed for packing and publishing. The development LMDB dependency supplies test fixtures only.
+Use Bun 1.4.5 or newer. Run `bun install` to install dependencies and Git hooks (lefthook). Bun runs Vite, the scripts and the test suites. `bun fmt` formats JavaScript, TypeScript and JSON and sorts imports according to `bunfig.toml`. Oxlint runs under Bun as a development dependency. The pre-commit hook applies lint fixes and formatting to staged files. TypeScript checks each project. npm is needed for packing and publishing. The development LMDB dependency supplies test fixtures only.
 
 For a fresh clone, run `bun run setup:types` before the first type check or commit. This opens the installed client using the current profile with the built plugin in an empty temporary project. Select a development profile first if you have another copy enabled. Exit at the interactive prompt without submitting a message. The script saves only the host API declarations, built-in tool declarations and compiler settings under the adapter's ignored `.claude-plugin/types/`. Repeat after changing the host version. Building and packing work without this step.
 
@@ -30,7 +30,8 @@ For a fresh clone, run `bun run setup:types` before the first type check or comm
 | `bun run build:guide` | embeds the upgrade chapter in the core for direct source imports |
 | `bun run setup:types` | opens a local plugin session to generate type declarations for the adapter |
 | `bun run shift:sizes [project]` | runs the detailed [context size report](workspace.md#read-the-context) for main. Prints counts and paths without file contents |
-| `bun run check` | runs Biome and Bun formatting checks and builds the local plugin from source |
+| `bun run lint` | runs Oxlint with import checks and fails on warnings |
+| `bun run check` | checks lint, formatting and import order and builds the local plugin from source |
 | `bun run build:workspace` | builds the browser assets and Bun bundles for the checkout CLI |
 | `bun run fix` | applies lint, import and formatting fixes |
 | `bun run typecheck` | `tsc` over every package: `types:core`, `types:claude-code`, `types:npm`, `types:codex`, `types:workspace` |

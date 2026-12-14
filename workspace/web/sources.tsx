@@ -1,8 +1,8 @@
-import { createSignal, For, flush, Show } from 'solid-js'
+import { createSignal, flush, For, Show } from 'solid-js'
 import { Action, TextField } from './components/controls'
 import { type EditFocus, InlineText } from './composer/inline'
-import styles from './editor.module.css'
 import { t } from './i18n'
+import styles from './editor.module.css'
 
 function link(text: string) {
   if (!/^https?:\/\/\S+$/i.test(text)) return

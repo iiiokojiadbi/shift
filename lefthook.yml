@@ -7,12 +7,12 @@ output:
 pre-commit:
   piped: true
   jobs:
-    - name: biome
-      glob: "*.{ts,tsx,js,mjs,cjs,json,jsonc}"
-      run: bunx biome check --write --no-errors-on-unmatched --files-ignore-unknown=true {staged_files}
+    - name: lint
+      glob: "*.{js,jsx,mjs,cjs,ts,tsx,mts,cts}"
+      run: bun run lint --fix {staged_files}
       stage_fixed: true
     - name: bun format
-      glob: "*.{ts,tsx,js,mjs,cjs}"
+      glob: "*.{js,jsx,mjs,cjs,ts,tsx,mts,cts,json,jsonc}"
       run: bun fmt {staged_files}
       stage_fixed: true
     - name: build plugin

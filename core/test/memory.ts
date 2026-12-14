@@ -1,7 +1,6 @@
 import { EMPTY_BOARD } from '../src/layout'
 import { loadProject, type Project } from '../src/project'
 import type { Store } from '../src/store'
-
 import { archiveFixture, emptyArchive } from './archive-fixture'
 
 const ROOT = '/p'

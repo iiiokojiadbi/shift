@@ -9,11 +9,11 @@ import { caseList, type ListField, type ListItem } from '../case-list'
 import { commands } from './composer/commands'
 import { decode, encode, extensions, paste } from './composer/document'
 import { dropLine } from './composer/drop-line'
-import canvas from './composer/visual.module.css'
-import styles from './editor.module.css'
 import { t } from './i18n'
 import { markdownBlocks } from './markdown'
 import { icon } from './ui'
+import canvas from './composer/visual.module.css'
+import styles from './editor.module.css'
 
 interface ListProps {
   epic?: boolean
@@ -356,7 +356,9 @@ export function CaseList(props: ListProps) {
     <section class={styles.section}>
       <h3>{label()}</h3>
       <div
-        ref={root}
+        ref={element => {
+          root = element
+        }}
         data-list=""
         style={{ '--empty-hint': JSON.stringify(t(props.field === 'criteria' ? 'addCriterion' : 'addDecision')) }}
         class={`${canvas.canvas} ${styles.points}`}

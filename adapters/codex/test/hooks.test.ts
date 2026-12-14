@@ -10,7 +10,6 @@ import { settingsDocument } from '../../../core/src/settings'
 import { BOARD, LETTER } from '../../../core/test/data'
 import { historyRuntime } from '../../npm/test/native-history'
 import { cleanup, outsideTerminalEnv, scratch } from '../../npm/test/scratch'
-
 import { prepareHandover, wakeInput, withSessionDb } from '../handover'
 import { bindRole, checkpointRole, runHook, sessionState } from '../hooks'
 import { Session } from '../session'

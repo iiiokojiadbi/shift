@@ -1171,7 +1171,7 @@ test('a project started again in a session that left it is read anew, not restor
 
   await $.session.start({ cwd: '/proj', surface: null } as never)
   expect(await block()).toContain('тесты зеленые')
-  for (const path of [...files.keys()]) files.delete(path)
+  files.clear()
   expect(await block()).toBe('')
   files.set('/proj/.shift/OWNER.md', '# Owner decisions\n\n## Scope\n\n- a fresh rule\n  Permanent')
   expect(String((await $.tool.call({ tool: 'mcp__shift__shift_start' })).result)).toContain('it has no board')
@@ -1195,7 +1195,7 @@ test('a project that lost its records goes quiet at the next prompt, and its com
 
   await $.session.start({ cwd: '/proj', surface: null } as never)
   expect((await compose()).sections.map(section => section.id)).toContain('shift:doctrine')
-  for (const path of [...files.keys()]) files.delete(path)
+  files.clear()
   expect((await compose()).sections).toEqual([])
   expect(await command('shift-tasks')).toEqual({ text: 'Shift is not started in this project. Ask the agent to start it.' })
   expect(await command('unshift')).toEqual({ text: 'Shift is not started in this project. Ask the agent to start it.' })
@@ -1219,7 +1219,7 @@ test('a project the owner turned off and then emptied shows the start tool at th
 
   await $.session.start({ cwd: '/proj', surface: null } as never)
   expect(registered).toEqual([])
-  for (const path of [...files.keys()]) files.delete(path)
+  files.clear()
   expect((await compose()).sections).toEqual([])
   expect(registered).toEqual(['shift_start'])
 })

@@ -33,7 +33,7 @@ import {
 } from './markdown'
 import { isInside, normalize } from './paths'
 import type { Project } from './project'
-import { readSaved, type SavedEntry, savedEntries } from './saved'
+import { readSaved, savedEntries, type SavedEntry } from './saved'
 import type { Kind, KnowledgeFile, Work } from './types'
 
 export function checkLetter(text: string): string | null {

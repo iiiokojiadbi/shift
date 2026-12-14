@@ -10,8 +10,8 @@ import {
   holdShift,
   type LetGoHarness,
   type Loop,
-  type LoopState,
   loopHint,
+  type LoopState,
   shiftNow,
   waitingNote,
 } from '../src/loop'

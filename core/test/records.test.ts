@@ -18,9 +18,9 @@ import {
   renderHistory,
   renderRecent,
   renderStatus,
+  sections,
   SHIFT_CHECKLIST,
   SHIFT_NOW,
-  sections,
   shiftFill,
   shiftHint,
 } from '../src/index'

@@ -1,5 +1,5 @@
 import { BOARD, BOARD_KEY, DIR, DOCS_MAX_DEPTH, GLOSSARY, KNOWLEDGE, LETTER, MOD, NAMES, OWNER, SETTINGS, SHIFT_FILE } from './layout'
-import { annotateMap, knowledgeLinks, type LinkTarget, linkablePath, linkProblem, linkTarget } from './links'
+import { annotateMap, knowledgeLinks, linkablePath, linkProblem, type LinkTarget, linkTarget } from './links'
 import {
   frontmatter,
   type Heading,

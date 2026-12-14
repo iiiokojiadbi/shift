@@ -8,8 +8,8 @@ import {
   afterWrite,
   atPrompt,
   beforeTool,
-  type Courier,
   countGrowth,
+  type Courier,
   docStamps,
   dropWaiting,
   FAILURE_NOTE,
@@ -21,10 +21,10 @@ import {
   hintOptions,
   isSaved,
   isShiftReview,
+  letGoGauge,
   type Looks,
   type Loop,
   type LoopState,
-  letGoGauge,
   MAIN_SHIFT_TOOLS,
   mayUseShiftTool,
   NOT_STARTED,
@@ -36,28 +36,28 @@ import {
   readWorkerContext,
   renderSessionFiles,
   resumeShift,
-  SHIFT_REVIEW_REQUIRED,
-  type ShiftRole,
-  SOURCES,
-  START_TOOL,
   sessionDoctrine,
   sessionFiles,
+  SHIFT_REVIEW_REQUIRED,
   shiftBase,
+  type ShiftRole,
   shownTools,
+  SOURCES,
+  START_TOOL,
   startSession,
-  TASKS_DESCRIPTION,
-  TOOL,
   taskCounts,
+  TASKS_DESCRIPTION,
   tasksView,
-  type WorkerWatch,
+  TOOL,
   waitingNote,
+  type WorkerWatch,
 } from '../../core/src'
 import { projectAt } from '../npm/store'
 import { readOnlyActions, recentEdits } from './edits'
 import { usageReading } from './gauge'
 import { prepareHandover, readHandover, readyHandover, wakeInput, withSessionDb } from './handover'
 import { hookWrite } from './hooks'
-import { type MapPrints, mapAtTool, mapHash, observeMap } from './map'
+import { mapAtTool, mapHash, type MapPrints, observeMap } from './map'
 import { deferred, type Fields, fields, type Request, shiftContext, textInput } from './protocol'
 
 export const namespace = 'shift'

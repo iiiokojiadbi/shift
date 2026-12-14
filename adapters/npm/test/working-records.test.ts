@@ -13,8 +13,8 @@ import {
   sessionFiles,
   settingsDocument,
   settleShift,
-  TOOLS,
   type ToolCall,
+  TOOLS,
 } from '../../../core/src'
 import { BOARD, LETTER } from '../../../core/test/data'
 import { nodeStore } from '../store'

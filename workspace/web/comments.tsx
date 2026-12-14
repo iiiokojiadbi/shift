@@ -2,10 +2,10 @@ import { createSignal, For, Show } from 'solid-js'
 import { Action } from './components/controls'
 import type { EditFocus } from './composer/inline'
 import type { Case } from './draft'
-import styles from './editor.module.css'
 import { date, t } from './i18n'
 import { CompactField, InlineMarkup, MarkupField } from './markup'
 import { run } from './ui'
+import styles from './editor.module.css'
 
 export type CommentRequest = (
   action: 'comment' | 'editComment' | 'deleteComment',
@@ -131,7 +131,11 @@ export function Comments(props: CommentProps) {
           </div>
         )}
       </For>
-      <div ref={draft}>
+      <div
+        ref={element => {
+          draft = element
+        }}
+      >
         <Show when={target() === null}>
           <Show keyed when={composer() + 1}>
             {_key => <MarkupField name="comment" label={t('comment')} onKeyDown={shortcut} value={text()} change={change} />}

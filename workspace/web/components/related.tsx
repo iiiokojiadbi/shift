@@ -1,7 +1,7 @@
 import { Button } from '@ui-sdk/solid/button'
 import { createMemo, createSignal, For, onSettled, Show } from 'solid-js'
 import { KNOWLEDGE } from '../../../core/src/layout'
-import { type KnowledgeLink, type LinkTarget, linkSource } from '../../../core/src/links'
+import { type KnowledgeLink, linkSource, type LinkTarget } from '../../../core/src/links'
 import { t } from '../i18n'
 import { api, run } from '../ui'
 import { Action, Choice } from './controls'

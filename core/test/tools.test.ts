@@ -8,7 +8,7 @@ import { loadProject } from '../src/project'
 import { archiveCall } from '../src/saved'
 import { DEFAULT_SETTINGS } from '../src/settings'
 import { contextSizes } from '../src/sizes'
-import { mayUseShiftTool, sessionDoctrine, shownTools, startSession, TOOLS, type ToolCall } from '../src/tools'
+import { mayUseShiftTool, sessionDoctrine, shownTools, startSession, type ToolCall, TOOLS } from '../src/tools'
 import { BOARD, LETTER, OWNER, R, ROOT, TRAPS } from './fixtures'
 import { memoryProject, memoryStore, started } from './memory'
 

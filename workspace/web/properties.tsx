@@ -2,10 +2,10 @@ import { For, Show } from 'solid-js'
 import { Action, Choice } from './components/controls'
 import type { FieldName, Values } from './draft'
 import type { EditorProps, Relation } from './editor'
-import styles from './editor.module.css'
 import { date, t } from './i18n'
 import { Sources } from './sources'
 import { run } from './ui'
+import styles from './editor.module.css'
 
 interface PropertyProps extends Pick<EditorProps, 'draft' | 'links' | 'candidates' | 'openCase' | 'preferences'> {
   values: Values

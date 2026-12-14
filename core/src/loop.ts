@@ -16,8 +16,8 @@ import {
   SHIFT_NOW,
   sinceLetter,
   UNSETTLED_NOTE,
-  WAKE,
   waitContext,
+  WAKE,
 } from './texts/prompts'
 import { DELIVERED, NOT_CONTINUED } from './texts/rows'
 import type { PendingShift, Settled, WaitNote } from './types'

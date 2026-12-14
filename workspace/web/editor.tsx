@@ -4,11 +4,11 @@ import { CaseList } from './case-list-editor'
 import { type CommentRequest, Comments } from './comments'
 import { Action, Confirmation, Modal, TextField } from './components/controls'
 import { type Case, changedFields, type Draft, type FieldName, type Values } from './draft'
-import styles from './editor.module.css'
 import { type configure, t } from './i18n'
 import { MarkupField } from './markup'
 import { Properties } from './properties'
 import { run } from './ui'
+import styles from './editor.module.css'
 
 export interface Relation {
   id: string
@@ -220,7 +220,13 @@ function Editor(props: EditorProps) {
           </>
         }
       >
-        <div ref={container} inert={busy()} class={styles.columns}>
+        <div
+          ref={element => {
+            container = element
+          }}
+          inert={busy()}
+          class={styles.columns}
+        >
           <fieldset class={styles.fields} disabled={busy()}>
             {section('description', t('description'))}
             <Show when={!epic()}>

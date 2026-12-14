@@ -1,14 +1,14 @@
 import { createHash } from 'node:crypto'
 import {
   type ConfirmedEdit,
-  observeMap as compareMap,
   contentCheck,
   docStamps,
   type MapPrints,
+  observeMap as compareMap,
   type Project,
   refreshDocs,
-  type SessionFile,
   sameDocumentStamps,
+  type SessionFile,
   staleLayout,
   wrap,
 } from '../../core/src'

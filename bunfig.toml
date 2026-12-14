@@ -4,3 +4,5 @@ semi = false
 singleQuote = true
 arrowParens = "avoid"
 flavor = "oxfmt"
+sortImports = { newlinesBetween = false }
+sortPackageJson = false

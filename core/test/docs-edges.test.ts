@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test'
 import { afterWrite, atPrompt, type Courier, FRESH_LOOKS, type Looks } from '../src/delivery'
-import { brokenLinks, docOutline, docStamps, docsReport, MAP_END, MAP_START, refreshDocs, settleDocs, withMap, withToc } from '../src/docs'
+import { brokenLinks, docOutline, docsReport, docStamps, MAP_END, MAP_START, refreshDocs, settleDocs, withMap, withToc } from '../src/docs'
 import { checkGlossary } from '../src/glossary'
 import { FRESH_GAUGE, type GaugeKeeper, letGoGauge, offerHint } from '../src/hint'
 import { FRESH_LOOP, type LoopState } from '../src/loop'

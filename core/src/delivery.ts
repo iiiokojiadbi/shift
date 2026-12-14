@@ -3,8 +3,8 @@ import { backupNotice } from './backup'
 import { docStamps, followWrite, MAP_START, mapBounds, refreshDocs, settleDocs } from './docs'
 import {
   type ChangedBy,
-  type ConfirmedEdit,
   changedRecords,
+  type ConfirmedEdit,
   handBack,
   recordFingerprint,
   recordPrint,
