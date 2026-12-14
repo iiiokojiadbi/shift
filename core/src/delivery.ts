@@ -1,4 +1,5 @@
 import { readAbout } from './about'
+import { backupNotice } from './backup'
 import { docStamps, followWrite, MAP_START, mapBounds, refreshDocs, settleDocs } from './docs'
 import {
   type ChangedBy,
@@ -38,6 +39,7 @@ export type Looks = {
   written?: readonly string[]
   docs?: Record<string, string>
   ownerStarted?: boolean
+  backupIssue?: string
   upgradeDelivered?: boolean
   docsFormat?: string
 }
@@ -45,11 +47,14 @@ export type Looks = {
 export const FRESH_LOOKS: Looks = { seen: null, running: 0 }
 
 // Save only observations that need to survive reattachment. Running tools belong to the old process.
-export type MapCheckpoint = Pick<Looks, 'map' | 'mapNotes' | 'seen' | 'docs' | 'docsFormat' | 'upgradeDelivered' | 'ownerStarted'>
+export type MapCheckpoint = Pick<
+  Looks,
+  'map' | 'mapNotes' | 'seen' | 'docs' | 'docsFormat' | 'backupIssue' | 'upgradeDelivered' | 'ownerStarted'
+>
 
 export function mapCheckpoint(looks: Looks): MapCheckpoint {
-  const { map, mapNotes, seen, docs, docsFormat, upgradeDelivered, ownerStarted } = looks
-  return { map, mapNotes, seen, docs, docsFormat, upgradeDelivered, ownerStarted }
+  const { map, mapNotes, seen, docs, docsFormat, backupIssue, upgradeDelivered, ownerStarted } = looks
+  return { map, mapNotes, seen, docs, docsFormat, backupIssue, upgradeDelivered, ownerStarted }
 }
 
 export function checkpointChanged(before: Looks, after: Looks): boolean {
@@ -58,6 +63,7 @@ export function checkpointChanged(before: Looks, after: Looks): boolean {
     before.mapNotes !== after.mapNotes ||
     before.docsFormat !== after.docsFormat ||
     before.ownerStarted !== after.ownerStarted ||
+    before.backupIssue !== after.backupIssue ||
     before.upgradeDelivered !== after.upgradeDelivered ||
     !same(before.seen, after.seen)
   )
@@ -122,7 +128,7 @@ export function acknowledgeWrite(
   if (!looks.seen || looks.seen[path]?.split('#').pop() !== previous) return looks
   const seen = { ...looks.seen }
   if (after === null) delete seen[path]
-  else seen[path] = recordPrint(project, path, after, '', budget)
+  else seen[path] = recordPrint(project, path, after, project.working?.saved.get(project.working.key(path) ?? '') ?? '', budget)
   return { ...looks, seen }
 }
 
@@ -258,8 +264,11 @@ export async function promptRecords(
 ) {
   if (runStarts) await courier.updateLooks(current => ({ ...current, running: 0 }))
   const notes: Note[] = []
-  const { running, upgradeDelivered } = await courier.looks()
+  const { running, upgradeDelivered, backupIssue } = await courier.looks()
   const project = await courier.project()
+  const issue = running === 0 ? await backupNotice(project).catch(() => undefined) : undefined
+  if (issue && issue !== backupIssue) notes.push({ kind: 'records', body: `${issue} Run shift_setup(section="backup").` })
+  if (issue === '' && backupIssue) await courier.updateLooks(current => ({ ...current, backupIssue: '' }))
   const acknowledge =
     running === 0 && project.upgradeMark && !(await staleLayout(project)) ? await upgradeOffer(project).catch(() => undefined) : undefined
   // A previous prompt already carried the note. Retry its receipt even if this prompt has no notes to deliver.
@@ -296,6 +305,7 @@ export async function promptRecords(
     waiting,
     recovery,
     delivered: async () => {
+      if (issue && issue !== backupIssue) await courier.updateLooks(current => ({ ...current, backupIssue: issue }))
       if (acknowledge && !upgradeDelivered)
         await acknowledge().catch(() => courier.updateLooks(current => ({ ...current, upgradeDelivered: true })))
       if (mapNotes.length) await takeMapNotes(courier, mapNotes)

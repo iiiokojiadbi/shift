@@ -13,6 +13,7 @@ import {
 } from '../project.mjs'
 import { openWorkspace, serve } from '../server/lifecycle.mjs'
 import { projects } from '../storage/catalog.mjs'
+import { backupCommand, restoreBackup } from './backup.mjs'
 import { caseCommand } from './cases.mjs'
 import { commands, fields, help, optionsFor } from './help.mjs'
 import { ideaCommand } from './ideas.mjs'
@@ -44,7 +45,9 @@ export async function execute() {
       project: { type: 'string' },
       revision: { type: 'string' },
       'no-open': { type: 'boolean' },
-      ...Object.fromEntries(['archive', 'open', 'clear-points', 'check', 'uncheck', 'delete'].map(name => [name, { type: 'boolean' }])),
+      ...Object.fromEntries(
+        ['history', 'letters', 'archive', 'open', 'clear-points', 'check', 'uncheck', 'delete'].map(name => [name, { type: 'boolean' }]),
+      ),
       ...Object.fromEntries(
         [
           ...fields,
@@ -67,9 +70,9 @@ export async function execute() {
   const [group, ...rest] = positionals
   if (!group || group === 'help') return help(rest.join(' '))
   if (group === 'serve' && !rest.length && !values.help) return serve()
-  const subgroup = group === 'case' || group === 'idea'
+  const subgroup = group === 'backup' || group === 'case' || group === 'idea'
   const key = subgroup && rest.length ? `${group} ${rest.shift()}` : group
-  if (values.help || key === 'case' || key === 'idea' || !Object.hasOwn(commands, key)) return help(key)
+  if (values.help || key === 'backup' || key === 'case' || key === 'idea' || !Object.hasOwn(commands, key)) return help(key)
   const allowed = ['project', 'json', ...optionsFor(key)]
   for (const name of Object.keys(values)) {
     if (!allowed.includes(name)) throw Error(`Option --${name} is unavailable for ${key}. See sft ${key} --help.`)
@@ -93,11 +96,20 @@ export async function execute() {
   }
   if (rest.length < min || rest.length > max) throw Error(help(key))
   if (values.project !== undefined && !values.project.trim()) throw Error('Expected a nonempty path after --project.')
+  if (key === 'backup restore') {
+    if (values.project !== undefined) throw Error('Supply the target folder directly')
+    return output(await restoreBackup(rest), values.json)
+  }
   if (key === 'projects' && !values.project) return output(await projects(), values.json)
   const project = await workspaceProject(values.project ?? process.cwd())
   const root = project?.root
   if (!root && (values.project || !['web', 'projects', 'settings'].includes(key)))
     throw Error('Select a started Shift project with --project PATH.')
+  if (group === 'backup') {
+    const data = await backupCommand(project, key, rest, values)
+    if (['backup sync', 'backup enable'].includes(key) && data.state.endsWith('-error')) process.exitCode = 1
+    return output(data, values.json)
+  }
   if (key === 'settings') return output(workspaceSettings(root), values.json)
   let result
   if (key === 'projects') result = await projects()

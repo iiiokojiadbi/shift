@@ -1,5 +1,6 @@
 import { closeSync, lstatSync, mkdirSync, openSync } from 'node:fs'
 import { dirname, join } from 'node:path'
+import { commitWrite, report, retryIfNeeded } from './backup.mjs'
 import { archiveFormat } from './bbolt.mjs'
 import { contextCall } from './context.mjs'
 import dependency from './dependencies.cjs'
@@ -31,6 +32,7 @@ function request(raw) {
   for (const key of [
     'action',
     'before',
+    'origin',
     'text',
     'revision',
     'file',
@@ -138,6 +140,7 @@ async function taskCounts(dir) {
 }
 
 export async function archiveCall(path, raw) {
+  if (raw?.action === 'backup-status') return raw.retry ? retryIfNeeded(dirname(path)) : report(dirname(path))
   if (raw?.action === 'task-counts') return taskCounts(dirname(path))
   // Local calculation only. Never open a database for a token count.
   if (raw?.action === 'count-tokens') {
@@ -192,7 +195,7 @@ export async function archiveCall(path, raw) {
         })
       }
       if (readOnly) return readStore(db, transaction => transact(archiveStore(db, transaction), r))
-      return db.transactionSync(() => transact(archiveStore(db), r))
+      return commitWrite(db, dirname(path), 'history.db', r.action, () => transact(archiveStore(db), r))
     } finally {
       await db.close()
     }

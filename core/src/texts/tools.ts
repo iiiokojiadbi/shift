@@ -234,8 +234,8 @@ export const TOOL_TEXTS: Record<string, ToolText> = {
   },
   [SETUP_TOOL]: {
     label: 'Shift setup',
-    description: `${SETUP_DESCRIPTION} Use section migration for a read-only upgrade check, runtime for archive information or tasks for Shift board commands.`,
-    schema: { type: 'object', properties: { section: { type: 'string', enum: ['migration', 'runtime', 'tasks', 'sbd'] } } },
+    description: `${SETUP_DESCRIPTION} Use backup for backup health, migration for a read-only upgrade check, runtime for archive information or tasks for Shift board commands.`,
+    schema: { type: 'object', properties: { section: { type: 'string', enum: ['backup', 'migration', 'runtime', 'tasks', 'sbd'] } } },
   },
   [OUTLINE_TOOL]: {
     label: 'Document outline',

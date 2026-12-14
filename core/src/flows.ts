@@ -25,6 +25,7 @@ import {
 } from './texts/prompts'
 import { CONTINUING, NOT_MADE, UNSETTLED, WAITING } from './texts/rows'
 import type { HandedBack, PendingShift, SessionFile, Settled, ShiftInput, WaitNote, Work } from './types'
+import { sourceOf } from './working'
 
 // The flows that do not depend on the harness: an adapter hands them the loaded project and what only it knows.
 
@@ -117,7 +118,8 @@ export async function changedRecords(
         if (!old || !current || old.hash !== current.hash) {
           const detail = old && current ? describeChange(old, current) : ''
           const status = was ? 'changed' : 'created'
-          external.set(path, status + (by === 'other' ? ' outside your tools' : '') + (detail ? ` — ${detail}` : ''))
+          const source = await sourceOf(project, path, was.split('#')[0] ?? '', stamp)
+          external.set(path, status + (source || (by === 'other' ? ' outside your tools' : '')) + (detail ? ` — ${detail}` : ''))
         }
       }
     }

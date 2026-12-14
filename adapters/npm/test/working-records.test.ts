@@ -546,3 +546,43 @@ test('OWNER writes return a single role budget notice and preserve full delivery
   expect(await save(80)).not.toContain('tokens')
   expect(await save(150)).toContain('OWNER · main')
 }, 15000)
+
+test('notices identify only a single observed internal change after filtering each role', async () => {
+  const root = await scratch('origin')
+  await begin(root)
+  const read = () => project(root, 'observer')
+  let main = (await changedRecords(await read(), null, 'other')).seen
+  let worker = (await readWorkerContext(await read()))?.watch
+  async function save(rule: string, via: 'Web' | 'CLI' | 'Main', secret = 'Private') {
+    const current = (await project(root)).working
+    const revision = (await current?.all())?.['OWNER.md']?.revision
+    if (!current || !revision) throw Error('Missing internal rules')
+    await current.put(
+      { 'OWNER.md': { revision, text: `# Owner\n\n## Shared\n\n- ${rule}\n  Permanent\n\n## Hidden\n\n- ${secret}\n  Permanent main` } },
+      undefined,
+      via,
+    )
+  }
+  for (const [channel, label] of [
+    ['Web', 'via Web'],
+    ['CLI', 'via CLI'],
+    ['Main', 'by Main'],
+  ] as const) {
+    await save(channel, channel)
+    const next = await changedRecords(await read(), main, 'other')
+    const visible = await readWorkerContext(await read(), worker)
+    expect(next.body).toContain(label)
+    expect(visible?.notice).toContain(label)
+    expect(visible?.notice).not.toContain('Private')
+    main = next.seen
+    worker = visible?.watch
+  }
+  await save('Main', 'Web', 'Only for main')
+  const invisible = await readWorkerContext(await read(), worker)
+  expect(invisible?.notice).toBe('')
+  expect(invisible?.persistWatch).toBe(true)
+  await save('Changed', 'CLI')
+  expect((await changedRecords(await read(), main, 'other')).body).not.toContain('via CLI')
+  expect((await readWorkerContext(await read(), worker))?.notice).not.toContain('via CLI')
+  expect((await readWorkerContext(await read(), invisible?.watch))?.notice).toContain('via CLI')
+}, 15000)

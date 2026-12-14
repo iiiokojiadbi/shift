@@ -26,6 +26,8 @@ The default catalog address is `http://127.0.0.1:42583/`. The project URL includ
 
 The server runs as a detached process bound to IPv4 loopback. Local clients can read registered projects and edit cases without signing in. The first client starts the server and further clients reuse it. The catalog lives in the user's private state directory. `SHIFT_WORKSPACE_HOME` selects a separate catalog with its own port. Set `SHIFT_WEB_PORT` to override the port. `sft web enable` opts the current project into startup with a main session. The server exits after ten minutes without an API request. A visible browser tab keeps it available. A worker can use the documentation while the workspace is closed.
 
+Open **Memory versions** to check [private backups](records.md#private-memory-versions), inspect queued work and see the most recent local commit and push. Select a commit to read its changes as plain text. Reopen the page to refresh it after a sync. Configuration and recovery are available through `sft backup`.
+
 ## Configure the workspace
 <!-- shift:summary Set shared defaults, project preferences and the prefix for new card IDs. -->
 

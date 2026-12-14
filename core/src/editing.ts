@@ -294,7 +294,7 @@ export async function editRecord(p: Project, raw: Record<string, unknown>, recei
   // A crash after committing an apply can leave its draft. Identical text is
   // already saved, so the same request can finish cleaning up without a write.
   const expected = action === 'apply' && r.text === next && r.revision ? r.revision : revision
-  const written = await w.put({ [name]: { text: next, revision: expected } })
+  const written = await w.put({ [name]: { text: next, revision: expected } }, undefined, 'Main')
   const saved = written[name]
   if (!saved) throw new Error('Missing record after write.')
   const budget = name === NAMES.owner ? await ownerSnapshot(p, saved.text) : undefined

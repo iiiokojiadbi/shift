@@ -88,7 +88,7 @@ export async function editRecord(
   if (base === null && (await project.store.exists(address, 'checked'))) throw Error('Unreadable owner record')
   if (base?.includes('\ufffd') || base?.includes('\0')) throw Error('Expected UTF-8 Markdown')
   const name = project.working?.key(path)
-  const record = name && (await project.working?.all())?.[name]
+  const record = name ? (await project.working?.all())?.[name] : undefined
   const version = (text: string | null, rev?: string) =>
     createHash('sha256')
       .update(JSON.stringify([path, rev ?? 'file', text]))
@@ -109,7 +109,9 @@ export async function editRecord(
   const text = change.text
   const release = !record && base !== null ? claim(file) : undefined
   try {
-    await project.store.write(address, text, base)
+    if (name && (record || base === null) && project.working)
+      await project.working.put({ [name]: { revision: record?.revision ?? '', text } }, undefined, report ? 'Web' : 'CLI')
+    else await project.store.write(address, text, base)
   } catch (error) {
     if (error instanceof Error && /changed during initialization|changed\. Reread the whole record/.test(error.message))
       throw Error(conflict)

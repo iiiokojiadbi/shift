@@ -8,6 +8,7 @@ import { nodeStore } from '../adapters/npm/store'
 import { presentedMap, workerAccess } from '../core/src/docs'
 import { loadProject, type Project, readMapped, join as recordPath } from '../core/src/index'
 import { BOARD, LETTER, NAMES, OWNER, recordName } from '../core/src/layout'
+import { keepRecordsOut } from '../core/src/privacy'
 import { visibleMap } from '../core/src/project'
 import { ownerForSession } from '../core/src/records'
 import { archiveCall, isSaved, readSaved, savedEntries } from '../core/src/saved'
@@ -34,6 +35,12 @@ const disk = {
     proc.child.stdin?.end(request)
     return (await proc).stdout
   },
+}
+export async function protectBackup(root: string) {
+  const project = await loadProject(disk, root)
+  if (project.settings.commit) throw Error('Backup requires internal records')
+  const protection = await keepRecordsOut(project)
+  if ('deny' in protection) throw Error(protection.deny)
 }
 export async function workspaceProject(start: string, { exact = false } = {}) {
   if (!statSync(start, { throwIfNoEntry: false })?.isDirectory()) throw Error('Project directory not found')
@@ -143,4 +150,5 @@ export async function projectView(project: Project, section: string, key?: strin
   throw Error('Unknown project view')
 }
 
+export { recordProblem } from '../core/src/records'
 export { addDecision, decisionPage } from './decisions'

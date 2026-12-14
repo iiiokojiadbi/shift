@@ -2,6 +2,7 @@ import { docStamps, TOC_END, TOC_START, withMap, workerAccess } from './docs'
 import { lineOutside, mappedSections, textFingerprint } from './markdown'
 import type { Project } from './project'
 import type { SessionFile } from './types'
+import { sourceOf } from './working'
 
 // Keep the deadline with the live observation only. A cold hook or restored
 // checkpoint verifies the content once, without persisting a heartbeat.
@@ -84,7 +85,9 @@ export async function workerChanges(project: Project, shared: SessionFile[], pre
   const settings = project.settings.files
   for (const path of [settings.owner, settings.glossary, settings.shift]) delete stamps[path]
   for (const { path, text } of shared) {
-    files[path] = { stamp: '', print: outlinePrint(path === settings.shift ? withMap(text, '').trim() : text) }
+    const key = project.working?.key(path)
+    const stamp = key ? ((await project.working?.all())?.[key]?.revision ?? '') : ''
+    files[path] = { stamp, print: outlinePrint(path === settings.shift ? withMap(text, '').trim() : text) }
   }
   for (const [path, stamp] of Object.entries(stamps)) {
     if (!(await allowed(path))) continue
@@ -101,10 +104,10 @@ export async function workerChanges(project: Project, shared: SessionFile[], pre
   if (old) {
     for (const [path, entry] of Object.entries(files)) {
       const prior = old[path]
-      if (!prior) rows.push(`+ ${path}`)
+      if (!prior) rows.push(`+ ${path}${await sourceOf(project, path, '', entry.stamp)}`)
       else if (prior.print.hash !== entry.print.hash) {
         const detail = describeChange(prior.print, entry.print)
-        rows.push(`~ ${path}${detail ? ` — ${detail}` : ''}`)
+        rows.push(`~ ${path}${await sourceOf(project, path, prior.stamp, entry.stamp)}${detail ? ` — ${detail}` : ''}`)
       }
     }
     for (const path of Object.keys(old)) {
@@ -118,7 +121,11 @@ export async function workerChanges(project: Project, shared: SessionFile[], pre
   check.finish(files)
   // An unchanged rewrite only updates the fast path in memory. A previously
   // visible path that became private must still be retired from the checkpoint.
-  const persistWatch = !old || rows.length > 0 || Object.keys(old).length !== Object.keys(files).length
+  const persistWatch =
+    !old ||
+    rows.length > 0 ||
+    Object.keys(files).some(path => files[path]?.stamp.startsWith('r-') && files[path]?.stamp !== old[path]?.stamp) ||
+    Object.keys(old).length !== Object.keys(files).length
   if (old && !persistWatch && Object.keys(files).every(path => old[path]?.stamp === files[path]?.stamp)) {
     check.finish(old)
     return { watch: previous, notice: '', persistWatch }

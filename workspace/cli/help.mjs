@@ -1,5 +1,39 @@
 import { statuses } from '../storage/cases.mjs'
 export const commands = {
+  'backup enable': [
+    '[--history] [--letters]',
+    'Start local Git backups of internal records, settings, cases, links and ideas',
+    0,
+    0,
+    'backup enable',
+  ],
+  'backup status': ['', 'Check backup health, repository path and project branch', 0, 0, 'backup status'],
+  'backup sync': ['', 'Drain queued changes and retry a configured push', 0, 0, 'backup sync'],
+  'backup remote': [
+    'PRIVATE-REPO',
+    'Connect an owner-approved private repository for automatic pushes',
+    1,
+    1,
+    'backup remote /path/to/private.git',
+  ],
+  'backup log': ['', 'List recent backup commits', 0, 0, 'backup log'],
+  'backup diff': ['COMMIT', 'Inspect the changes introduced by a backup commit', 1, 1, 'backup diff abc1234'],
+  'backup read': ['NAME', 'Read a complete internal record and current revision before a revert', 1, 1, 'backup read BOARD.md'],
+  'backup revert': [
+    'COMMIT NAME --revision REV',
+    'Replace one current record with its saved text after reading its current revision',
+    2,
+    2,
+    'backup revert abc1234 BOARD.md --revision r-0000000000000012',
+  ],
+  'backup restore': [
+    'BARE-REPO TARGET [COMMIT|shift/PROJECT-ID]',
+    'Rebuild and verify a trusted local backup in a project without .shift',
+    2,
+    3,
+    'backup restore /path/to/memory.git ./recovered',
+  ],
+  'backup disable': ['', 'Stop backups and retain the local repository', 0, 0, 'backup disable'],
   web: ['[enable|disable] [--no-open]', 'Open the workspace or enable/disable automatic startup', 0, 1, 'web enable'],
   settings: ['', 'Show project settings or global defaults', 0, 0, 'settings --json'],
   projects: ['', 'List registered Shift projects', 0, 0, 'projects --json'],
@@ -82,6 +116,8 @@ export const commands = {
 }
 export const fields = ['title', 'description', 'source', 'criteria', 'decision', 'summary', 'status', 'kind', 'parent']
 export function optionsFor(key) {
+  if (key === 'backup enable') return ['history', 'letters']
+  if (key === 'backup revert') return ['revision']
   if (key === 'case item') return ['revision', 'check', 'uncheck', 'delete']
   if (key === 'idea item') return ['revision', 'delete']
   if (key === 'case comment') return ['reply', 'revision', 'from']
@@ -121,9 +157,12 @@ const sections = [
   ],
   ['IDEAS', ['idea list', 'idea show', 'idea create', 'idea edit', 'idea item', 'idea delete', 'idea save']],
   ['PROJECT KNOWLEDGE', ['records', 'glossary', 'decisions', 'map', 'document', 'links', 'link', 'unlink']],
+  ['PRIVATE BACKUPS', Object.keys(commands).filter(key => key.startsWith('backup '))],
   ['SESSION RECORDS', ['contexts', 'history']],
 ]
 const hints = {
+  history: ' Include retained completed shifts. Letters require --letters.',
+  letters: ' Include working letters and any letters in saved shifts.',
   project: 'PATH   Use another started project.',
   json: '       Return full structured results. Writes normally print a short receipt.',
   check: '       Mark a criterion complete.',
@@ -157,7 +196,7 @@ const hints = {
 }
 
 export function help(key = '') {
-  if (!key || key === 'case' || key === 'idea') {
+  if (!key || key === 'backup' || key === 'case' || key === 'idea') {
     const lines = []
     for (const [title, names] of sections) {
       if (key && !names[0].startsWith(`${key} `)) continue

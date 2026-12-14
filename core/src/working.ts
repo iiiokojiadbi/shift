@@ -6,7 +6,25 @@ import { ownerRevisionProblem, recordProblem } from './records'
 import { ARCHIVE_DB, archiveCall } from './saved'
 import type { Store } from './store'
 
-export type CurrentRecord = { revision: string; text: string }
+export type CurrentRecord = { revision: string; text: string; previous?: string; origin?: string }
+
+// Match the whole observed transition. A last writer alone cannot explain skipped revisions.
+export async function sourceOf(project: Project, path: string, previous: string, current: string) {
+  const key = project.working?.key(path)
+  if (!key || !current) return ''
+  const record = (await project.working?.all())?.[key]
+  if (record?.revision !== current || record.previous !== previous) return ''
+  switch (record.origin) {
+    case 'Web':
+      return ' via Web'
+    case 'CLI':
+      return ' via CLI'
+    case 'Main':
+      return ' by Main'
+    default:
+      return ''
+  }
+}
 type Current = Record<string, CurrentRecord>
 const names: string[] = [BOARD, LETTER, OWNER, GLOSSARY, SHIFT_FILE]
 const fileKeys: Record<string, 'owner' | 'glossary'> = {
@@ -66,10 +84,12 @@ export class WorkingRecords {
     return p.slice(DIR.length + 1)
   }
 
-  async put(changes: Current, session = this.session) {
+  saved = new Map<string, string>()
+  async put(changes: Current, session = this.session, origin?: 'Main' | 'Web' | 'CLI') {
     const before = await this.all()
     const stored = Object.fromEntries(Object.entries(changes).map(([name, value]) => [storageName(name), value]))
-    const updated = logicalRecords(await archiveCall<Current>(this.project, { action: 'working-write', session, changes: stored }))
+    const updated = logicalRecords(await archiveCall<Current>(this.project, { action: 'working-write', session, changes: stored, origin }))
+    for (const name of Object.keys(changes)) if (updated[name]) this.saved.set(name, updated[name].revision)
     this.loaded =
       session === this.session
         ? Promise.resolve({ ...before, ...Object.fromEntries(Object.entries(updated).filter(([n]) => Object.hasOwn(changes, n))) })

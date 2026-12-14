@@ -1,0 +1,175 @@
+import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import { mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import test from 'node:test'
+import { setTimeout as delay } from 'node:timers/promises'
+import { fileURLToPath } from 'node:url'
+import { archiveCall } from '../../runtime/archive/archive.mjs'
+import { enable, info, report, sync } from '../../runtime/archive/backup.mjs'
+import { configuration, queueKey } from '../../runtime/archive/backup-data.mjs'
+import { restore } from '../../runtime/archive/restore.mjs'
+import { openStore } from '../../runtime/archive/store.mjs'
+
+const cli = fileURLToPath(new URL('../cli.mjs', import.meta.url))
+const board = '## Goal\n\n- Verify\n\n## Current focus\n\nFirst\n'
+const git = (dir, ...args) => execFileSync('git', [`--git-dir=${dir}`, ...args], { encoding: 'utf8' })
+const call = root => r => archiveCall(join(root, '.shift/history.db'), r)
+const write = (text, revision = '') => ({ action: 'working-write', changes: { 'board.md': { text, revision } } })
+async function setup(t) {
+  const base = join(tmpdir(), 'shift')
+  mkdirSync(base, { recursive: true })
+  const parent = mkdtempSync(join(base, 'private-versions-'))
+  const old = process.env.XDG_STATE_HOME
+  process.env.XDG_STATE_HOME = join(parent, 'state')
+  t.after(() => {
+    if (old === undefined) delete process.env.XDG_STATE_HOME
+    else process.env.XDG_STATE_HOME = old
+    rmSync(parent, { recursive: true, force: true })
+  })
+  const root = join(parent, 'one')
+  const dir = join(root, '.shift')
+  mkdirSync(dir, { recursive: true })
+  writeFileSync(join(dir, 'settings.toml'), 'schema_version = 3\n')
+  const run = (cwd, ...args) =>
+    JSON.parse(execFileSync(process.execPath, [cli, '--json', ...args], { cwd, encoding: 'utf8', stdio: 'pipe' }))
+  await call(root)(write(board))
+  return { root, dir, parent, run }
+}
+
+test('a private backup restores IDs, text, revision fences, links and counters without chat state', async t => {
+  const { root, dir, parent, run } = await setup(t)
+  const request = call(root)
+  const runHere = (...args) => run(root, ...args)
+  const source = await request({
+    action: 'working-write',
+    changes: { 'letter.md': { text: 'NEVER EXPORT' }, 'knowledge/traps.md': { text: 'A' }, 'knowledge/drop.md': { text: 'B' } },
+  })
+  const revision = source['knowledge/drop.md'].revision
+  await request({ action: 'working-delete', file: 'knowledge/drop.md', revision })
+  const link = { action: 'link-add', topic: 'Test', file: 'knowledge/traps.md', document: 'guide.md' }
+  await request(link)
+  await request({ ...link, topic: 'Other' })
+  await request({ action: 'link-remove', id: 'k-2' })
+  runHere('case', 'prefix', 'DOC')
+  runHere('case', 'create', 'Group', '--kind', 'epic')
+  runHere('case', 'create', 'Child', '--parent', 'DOC-1')
+  runHere('case', 'archive', 'DOC-2', '--revision', '1')
+  runHere('idea', 'create', 'Original')
+  runHere('idea', 'create', 'Deleted')
+  runHere('idea', 'delete', '2', '--revision', '1')
+  assert.equal(info(dir).state, 'off')
+  const initial = runHere('backup', 'enable')
+  assert.equal(initial.state, 'local')
+  const { repository } = info(dir)
+  assert.doesNotMatch(git(repository, 'ls-tree', '-r', '--name-only', 'HEAD'), /letters|shifts|\.db|backup-id/)
+  assert.doesNotMatch(git(repository, 'log', '-p'), /NEVER EXPORT/)
+  const target = join(parent, 'two')
+  assert.equal(runHere('backup', 'restore', repository, target).verified, true)
+  await assert.rejects(restore(repository, target), /without .shift/)
+  const recovered = call(target)
+  const working = await recovered({ action: 'working-list' })
+  assert.equal(working['knowledge/traps.md'].text, 'A')
+  assert.equal(working['letter.md'], undefined)
+  assert.equal(run(target, 'backup', 'read', 'BOARD.md').text, board)
+  assert.throws(() => runHere('backup', 'read', 'letter.md'), /internal project record/)
+  const change = { action: 'working-write', changes: { 'knowledge/drop.md': { text: 'C' } } }
+  await recovered(change)
+  await assert.rejects(recovered({ ...change, changes: { 'knowledge/drop.md': { text: 'D', revision } } }), /changed/)
+  assert.equal((await recovered({ ...link, topic: 'Restored' })).id, 'k-3')
+  assert.equal(run(target, 'case', 'show', 'DOC-2').archived, true)
+  assert.equal(run(target, 'case', 'show', 'DOC-2').parent, 'DOC-1')
+  assert.equal(run(target, 'case', 'create', 'New').id, 'DOC-3')
+  assert.equal(run(target, 'idea', 'create', 'Next').id, 3)
+  const saved = await request(write(`${board}Second`, source['board.md'].revision))
+  const current = saved['board.md'].revision
+  runHere('backup', 'sync')
+  const log = runHere('backup', 'log')
+  assert.match(runHere('backup', 'diff', log[0].id), /Second/)
+  const revert = ['backup', 'revert', initial.commit, 'BOARD.md', '--revision']
+  assert.throws(() => runHere(...revert, source['board.md'].revision), /Revision conflict/)
+  runHere(...revert, current)
+  assert.equal((await request({ action: 'working-list' }))['board.md'].text, board)
+  const id = runHere('backup', 'sync').commit
+  assert.equal(runHere('backup', 'sync').commit, id)
+  renameSync(join(dir, 'history.db'), join(dir, 'missing'))
+  assert.equal((await sync(dir)).state, 'local-error')
+  assert.equal(git(repository, 'rev-parse', 'HEAD').trim(), id)
+})
+
+test('failed Git keeps intermediate edits, automatic recovery is idempotent and shared branches stay separate', async t => {
+  const { root, dir, parent, run } = await setup(t)
+  const here = (...args) => run(root, 'backup', ...args)
+  here('enable')
+  const { repository, branch } = info(dir)
+  renameSync(repository, `${repository}.away`)
+  const edit = call(root)
+  const a = await edit(write(`${board}Second`, 'r-0000000000000001'))
+  await edit(write(`${board}Third`, a['board.md'].revision))
+  assert.equal((await sync(dir)).state, 'local-error')
+  assert.equal((await report(dir)).count, 2)
+  renameSync(`${repository}.away`, repository)
+  const db = openStore(join(dir, 'history.db'))
+  const queue = db.get(queueKey)
+  await db.close()
+  const state = await sync(dir)
+  assert.equal(state.state, 'local')
+  assert.match(git(repository, 'log', '-p'), /Second/)
+  const replay = openStore(join(dir, 'history.db'))
+  replay.putSync(queueKey, queue)
+  await replay.close()
+  assert.equal((await sync(dir)).commit, state.commit)
+  const shared = join(parent, 'shared.git')
+  execFileSync('git', ['init', '--bare', '-q', shared])
+  here('remote', shared)
+  assert.equal(here('sync').state, 'synced')
+  assert.equal(here('disable').state, 'off')
+  here('enable')
+  here('remote', shared)
+  assert.equal(here('sync').state, 'synced')
+  const other = join(parent, 'other')
+  await restore(repository, other)
+  run(other, 'backup', 'enable')
+  run(other, 'backup', 'remote', shared)
+  run(other, 'idea', 'create', 'Different')
+  assert.equal(run(other, 'backup', 'sync').state, 'synced')
+  const otherBranch = info(join(other, '.shift')).branch
+  assert.notEqual(otherBranch, branch)
+  assert.throws(() => git(shared, 'merge-base', branch, otherBranch))
+  await assert.rejects(restore(shared, join(parent, 'ambiguous')), /Choose/)
+  const separate = join(parent, 'separate')
+  await restore(shared, separate, otherBranch)
+  assert.equal(run(separate, 'idea', 'show', '1').text, 'Different')
+  renameSync(shared, `${shared}.away`)
+  run(root, 'idea', 'create', 'Offline')
+  assert.equal((await sync(dir)).state, 'remote-error')
+  renameSync(`${shared}.away`, shared)
+  assert.equal((await sync(dir)).state, 'synced')
+  run(root, 'idea', 'create', 'Automatic')
+  for (let i = 0; i < 80 && !git(shared, 'ls-tree', '-r', branch).includes('ideas/2.json'); i++) await delay(100)
+  assert.match(git(shared, 'ls-tree', '-r', branch), /ideas\/2.json/)
+})
+
+test('saved shifts and private letters require individual opt-ins and restore never rearms waiting', async t => {
+  const { root, dir, parent } = await setup(t)
+  const request = call(root)
+  const id = await request({ action: 'begin', key: 'x', about: 'pending', files: { 'board.md': board, 'letter.md': 'private-body' } })
+  await request({ action: 'finish', id, about: 'description: private-body', state: 'complete', limit: 2, wait: true, session: 'one' })
+  await enable(dir, { history: true })
+  const { repository } = info(dir)
+  assert.doesNotMatch(git(repository, 'log', '-p'), /private-body/)
+  const target = join(parent, 'recovered')
+  await restore(repository, target)
+  assert.equal((await call(target)({ action: 'read', id })).files['board.md'], board)
+  assert.equal(await call(target)({ action: 'waiting', session: 'one' }), '')
+  const base = configuration(dir).base
+  writeFileSync(join(base, 'scheduled'), '')
+  await request(write('x'.repeat(8 * 1024 * 1024), 'r-0000000000000001'))
+  assert.equal((await report(dir)).overflow, true)
+  await request(write(`${board}New`, 'r-0000000000000002'))
+  const recovered = await sync(dir)
+  assert.equal(recovered.gap, recovered.commit)
+  assert.equal(git(repository, 'show', 'HEAD:records/BOARD.md'), `${board}New`)
+  assert.equal((await report(dir)).overflow, false)
+})

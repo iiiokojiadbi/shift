@@ -1,3 +1,4 @@
+import { backupReport } from './backup'
 import type { Receipt } from './delivery'
 import { docOutline, docsMentioning, readingPath, readMapped } from './docs'
 import { documentVersion } from './documents'
@@ -237,10 +238,11 @@ const ROWS: readonly Row[] = [
     run: async (raw, call) => {
       const project = await call.project()
       if (raw.section === undefined) return { result: await setupReport(project, await call.loaded()) }
+      if (raw.section === 'backup') return { result: await backupReport(project) }
       if (raw.section === 'migration') return { result: await migrationReport(project) }
       if (raw.section === 'tasks' || raw.section === 'sbd') return { result: await tasksView(project) }
       if (raw.section === 'runtime') return { result: 'LMDB archive' }
-      return { deny: 'Expected section migration, runtime or tasks.' }
+      return { deny: 'Expected section backup, migration, runtime or tasks.' }
     },
   },
   {

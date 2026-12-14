@@ -1,6 +1,11 @@
 // Explicit inventory: development databases, test fixtures and dependency caches must never enter a release.
 export const archiveFiles = [
   'archive.mjs',
+  'backup-data.mjs',
+  'backup-git.mjs',
+  'backup.mjs',
+  'publish-memory.mjs',
+  'restore.mjs',
   'bbolt.mjs',
   'context.mjs',
   'documents.mjs',
@@ -27,6 +32,8 @@ export const workspaceFiles = [
   'cli/output.mjs',
   'criteria.mjs',
   'storage/cases.mjs',
+  'storage/backup.mjs',
+  'cli/backup.mjs',
   'storage/ideas.mjs',
   'storage/catalog.mjs',
   'storage/transactions.mjs',

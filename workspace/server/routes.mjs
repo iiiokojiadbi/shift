@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import {
   changeLink,
   discardShift,
@@ -9,6 +10,7 @@ import {
   workspaceProject,
   workspaceSettings,
 } from '../project.mjs'
+import { backup } from '../storage/backup.mjs'
 import { cases } from '../storage/cases.mjs'
 import { projectIdentity, projects, registeredProject } from '../storage/catalog.mjs'
 import { ideas } from '../storage/ideas.mjs'
@@ -48,7 +50,7 @@ export function routes({ catalog, port, origin }) {
       if (req.method === 'GET' && url.pathname === '/api/projects') return send(200, await projects())
       if (req.method === 'GET' && url.pathname === '/api/settings') return send(200, workspaceSettings())
       const match =
-        /^\/api\/project\/([a-f0-9-]+)\/(settings|cases|ideas|links|decisions|map|records|document|history|contexts|sizes)$/.exec(
+        /^\/api\/project\/([a-f0-9-]+)\/(settings|cases|ideas|links|decisions|map|records|document|history|contexts|sizes|backup)$/.exec(
           url.pathname,
         )
       const project = match && (await registeredProject(match[1]))
@@ -60,6 +62,24 @@ export function routes({ catalog, port, origin }) {
         id = url.searchParams.get('id')
       const editable = section === 'document' || section === 'decisions'
       if (req.method === 'GET') {
+        if (section === 'backup') {
+          const dir = join(project.root, '.shift')
+          try {
+            if (id) return send(200, backup.diff(dir, id))
+            const { state, count, overflow, gap, remote, savedAt, pushedAt, commit, pushed } = await backup.report(dir)
+            const summary = { state, count, overflow, gap: !!gap, remote, savedAt, pushedAt, outgoing: !!remote && commit !== pushed }
+            if (!['configuration', 'off'].includes(state)) {
+              try {
+                summary.history = backup.history(dir)
+              } catch {
+                summary.state = 'local-error'
+              }
+            }
+            return send(200, summary)
+          } catch {
+            return send(400, { error: 'Backup unavailable' })
+          }
+        }
         const view = url.searchParams.get('view')
         if ((section === 'map' || section === 'decisions') && (view === 'main' || view === 'worker'))
           return send(200, await sessionPreview(current, section, view))

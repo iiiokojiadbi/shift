@@ -3,6 +3,8 @@ import { createRequire } from 'node:module'
 import { basename, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
+import { backup } from './backup.mjs'
+
 const require = createRequire(import.meta.url)
 const archive = new URL('../../archive/dependencies.cjs', import.meta.url)
 const dependency = require(existsSync(archive) ? fileURLToPath(archive) : '../../runtime/archive/dependencies.cjs')
@@ -20,6 +22,9 @@ export async function transact(directory, operation) {
     .then(async () => {
       const db = dependency('lmdb').open({ path: physical, compression: false, permissionsMode: 0o600, overlappingSync: false })
       try {
+        const name = basename(directory)
+        if ((name === 'cases' || name === 'ideas') && basename(dirname(directory)) === '.shift')
+          return backup.commitWrite(db, dirname(directory), name, `Update ${name}`, operation)
         return db.transactionSync(() => operation(db))
       } finally {
         await db.close()

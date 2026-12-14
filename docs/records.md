@@ -6,6 +6,7 @@ description: How Shift stores records and tasks, upgrades an existing project, a
 
 <!-- toc -->
 - Layout
+- Private memory versions
 - Starting a project
 - Upgrading an existing project
   - Review the project first
@@ -58,6 +59,23 @@ Use `replace` with one revision and `edits` to change several parts of the same 
 For a recoverable draft, use `checkout`, edit the returned file, then `apply` with its base revision. `drafts` finds interrupted edits for that name in this chat. A conflict or validation failure keeps the draft. Read the current revision, reconcile in a new checkout, then discard the superseded draft. Successful application removes the applied draft. If an editor replaces it during cleanup, the replacement stays at its path. An interrupted cleanup can also leave a recovery file listed by drafts. Compare its text with the current record and remove it after reconciliation. The shift tool still accepts the logical letter path `.shift/letter.md`.
 
 Project documentation, settings and explicit file sources stay on disk. With `commit = true` working records stay file-backed for version control. Before switching an existing database-backed project to file sources, copy its current records to the desired paths and verify their contents. The archive preserves earlier versions.
+
+## Private memory versions
+<!-- shift:summary Choose backup scope, check Git failures or recover records in a fresh project. -->
+
+Versions are off by default. In a project with internal LMDB records, run `sft backup enable` to create a private local Git repository outside the project. Run `sft backup status` for its path, project branch, queue and last successful commit. Local history alone cannot recover a lost disk.
+
+- The repository contains internal Markdown, knowledge links, cases (including archived cases), ideas, counters and project settings. Review the project TOML files before connecting a remote. Comments are included. Never put credentials in them.
+- Store project documents and any loose files separately. Use `shift_setup(section="migration")` before moving loose records inside Shift. File-backed projects need to switch to internal records first. Context logs, draft checkouts, pending deliveries, caches, global preferences and credentials for Git stay outside the backup.
+- At first enablement, `--history` includes retained completed shifts. Without `--letters` their letter and first-paragraph description are omitted. `--letters` includes working letters and any letters in the selected history. Rotation or deletion from Shift leaves previous commits readable. `sft backup disable` stops scheduling and preserves local history. Re-enable with the original options and explicitly reconnect the remote if needed.
+
+Each database queues its own changes with the transaction. Commits preserve order within each database. There is no cross-database transaction. A local publisher runs after edits and reconciles project settings during sync. Only the latest state is guaranteed after a queue reaches 512 transactions or about 8 MiB per database. Later writes advance a gap marker until a full snapshot catches up. A failed push leaves commits local. New activity can retry an interrupted backup. The main agent receives a short warning for a local failure, a queue overflow or a push delayed by 15 minutes. Inspect `shift_setup(section="backup")` or `sft backup status` and retry with `sft backup sync`. Get owner approval before changing the destination or rewriting history.
+
+To keep an off-machine copy, first verify who can read the destination. With explicit owner approval use `sft backup remote PRIVATE-REPO` with a private GitHub HTTPS URL without credentials or an absolute path to a trusted Git repository. Run `sft backup sync` to send local history. Future writes can push automatically. Each project uses a separate `shift/<id>` branch with its own root commit. A shared repository grants readers access to all branches. Git will refuse a conflicting push.
+
+Use `sft backup log` and `sft backup diff COMMIT` to choose a version. To bring one existing record back, read it with `sft backup read BOARD.md` and run `sft backup revert COMMIT BOARD.md --revision REV`. A conflict requires rereading the current text and reconsidering the change. The old text becomes a new revision.
+
+To recover a project, use a trusted bare repository or a fresh bare clone of the remote. Run `sft backup restore BARE-REPO TARGET` for the local tip, or append a commit ID or the project branch from status. A shared repository requires an explicit selection. TARGET must have no `.shift`. Shift rebuilds and reopens the databases, compares their logical data with the selected tree and publishes the verified directory. Check the restored board, links, cases and settings. Backups stay disabled and old deliveries stay inactive. Keep the original repository until recovery is verified.
 
 ## Starting a project
 <!-- shift:summary Check what the first start creates, how the decision language is chosen and how to recover a missing board. -->
@@ -164,7 +182,7 @@ Each active managed document, runbook and experience topic needs a one-sentence 
 
 When revising a section, reread its hint against the finished text and update it if the meaning has changed. As part of the edit, add any missing hints for sections you create or change. The agent confirms this review once when calling `shift`. The Documents section of `shift_setup` lists all outstanding gaps, including untouched topics in older projects. Open a matching section with `shift_read(path, section)` before acting on the topic. Existing projects get the new layout on the next main-session map refresh. Headings without a hint still appear. Refresh replaces the generated block between its markers and preserves project-authored rules outside them. Read the current map with `shift_read(path=".shift/SHIFT.md")` in projects that use the record database.
 
-A new stretch receives the full current map. Each main and worker session compares mapped documents, local knowledge and its shared records against its own observations. Main sessions also check working records and settings. A change notice identifies a new or deleted path, an affected section or, for short unsectioned files, a range of lines when available. Open the current source before acting. Notices omit body text and revision tokens. Cases, ideas, generated tables of contents and the generated part of the map are outside this check.
+A new stretch receives the full current map. Each main and worker session compares mapped documents, local knowledge and its shared records against its own observations. Main sessions also check working records and settings. A change notice identifies a new or deleted path, an affected section or, for short unsectioned files, a range of lines when available. Open the current source before acting. Notices omit body text and revision tokens. For an internal record, a notice can identify a direct change through the web editor, CLI or main agent. Shift compares the previous and saved revisions in LMDB with the recipient's observations, independently of Git. Skipped revisions, deletions and unconfirmed file edits receive no source label. Hidden rules never trigger a visible change by themselves. Cases, ideas, generated tables of contents and the generated part of the map are outside this check.
 
 A quick check compares file timestamps and sizes. At the first check after 20 seconds of elapsed time, Shift also compares content fingerprints to catch edits that preserved both values. A restored checkpoint or a new hook process checks content on first use. The deadline lives only in memory. No background polling, periodic writes or change log are needed.
 

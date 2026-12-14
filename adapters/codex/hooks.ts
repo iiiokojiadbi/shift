@@ -207,6 +207,7 @@ async function contextFor(input: Fields, project: Project, state: HookState, res
       ...FRESH_LOOKS,
       ownerStarted: state.looks.ownerStarted,
       upgradeDelivered: state.looks.upgradeDelivered,
+      backupIssue: state.looks.backupIssue,
       docs: await docStamps(project),
     }
   } else if (state.docsSettings !== docsSettings) {

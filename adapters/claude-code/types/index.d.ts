@@ -116,7 +116,7 @@ declare module 'claude-code' {
       query?: string
     }
     mcp__shift__shift_status: Record<never, never>
-    mcp__shift__shift_setup: { section?: 'migration' | 'runtime' | 'tasks' | 'sbd' }
+    mcp__shift__shift_setup: { section?: 'backup' | 'migration' | 'runtime' | 'tasks' | 'sbd' }
     mcp__shift__shift_read:
       | { path: string; section?: string; numbered?: boolean }
       | { reads: Array<{ path: string; section?: string; numbered?: boolean }> }

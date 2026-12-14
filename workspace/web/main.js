@@ -5,6 +5,7 @@ import { configure, t } from './i18n'
 import './tokens.css'
 import './layout.css'
 import { defaults, languages } from '../options'
+import { renderBackup } from './backup'
 import { renderBoard } from './board'
 import { languageSwitch } from './components/navigation'
 import { reader } from './components/reader'
@@ -258,6 +259,7 @@ function sidebar() {
       tab('contexts', 'contexts', 'chat'),
       tab('sizes', 'sizes', 'sizes'),
       tab('journal', 'journal', 'journal'),
+      tab('backup', 'backup', 'archive'),
     )
     topics = el('div')
     topics.id = 'project-topics'
@@ -512,7 +514,7 @@ async function viewRequest(path, key) {
   try {
     return await request(path)
   } catch (error) {
-    if ((key === 'ideas' || key === 'sizes' || recordTabs.has(key)) && error.status === 404) return { data: null }
+    if ((key === 'backup' || key === 'ideas' || key === 'sizes' || recordTabs.has(key)) && error.status === 404) return { data: null }
     throw error
   }
 }
@@ -567,6 +569,19 @@ function render(key, section, data, etag) {
     })
     live = { section, etag, board }
     dispose = board.dispose
+  } else if (key === 'backup') {
+    if (!data) content.append(el('p', () => t('oldServer')))
+    else
+      renderBackup(content, data, id =>
+        detail(
+          'backup',
+          `backup?id=${id}`,
+          text => {
+            content.append(el('pre', text))
+          },
+          id.slice(0, 12),
+        ),
+      )
   } else if (key === 'sizes') {
     if (!data) {
       content.append(el('p', () => t('oldServer')))

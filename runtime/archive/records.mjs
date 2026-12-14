@@ -64,7 +64,8 @@ export function workingOperation(store, r) {
     if ((current?.revision ?? '') !== change.revision) throw revisionConflict(name)
     if (current?.text === change.text) continue
     const revision = `r-${store.next('working').toString(16).padStart(16, '0')}`
-    const next = { revision, text: change.text }
+    const origin = name !== 'letter.md' && ['Web', 'CLI', 'Main'].includes(r.origin) ? r.origin : null
+    const next = { revision, text: change.text, ...(origin ? { origin, previous: current?.revision ?? '' } : {}) }
     store.working.set(recordKey(name, r.session), next)
     records[name] = next
   }

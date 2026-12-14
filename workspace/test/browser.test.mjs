@@ -9,6 +9,7 @@ import test from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { chromium } from 'playwright-core'
+import { archiveCall } from '../../runtime/archive/archive.mjs'
 import { workspaceEndpoint } from '../server/lifecycle.mjs'
 
 const executablePath = process.env.SHIFT_TEST_BROWSER
@@ -36,7 +37,14 @@ async function workspace(t) {
   await once(probe, 'listening')
   const port = String(probe.address().port)
   await new Promise(resolve => probe.close(resolve))
-  const env = { ...process.env, HOME: cwd, USERPROFILE: cwd, SHIFT_WORKSPACE_HOME: join(cwd, 'state'), SHIFT_WEB_PORT: port }
+  const env = {
+    ...process.env,
+    HOME: cwd,
+    USERPROFILE: cwd,
+    XDG_STATE_HOME: join(cwd, 'private'),
+    SHIFT_WORKSPACE_HOME: join(cwd, 'state'),
+    SHIFT_WEB_PORT: port,
+  }
   await mkdir(join(cwd, '.shift'))
   await writeFile(join(cwd, '.shift/board.md'), '# Project')
   const run = (...args) => JSON.parse(execFileSync(process.execPath, [cli, ...args, '--json'], { cwd, env, encoding: 'utf8' }))
@@ -226,6 +234,7 @@ test('a folded section can preview a folder and open a file without changing the
   await page.locator('#collapse button').click()
   await page.locator('[data-page=journal]').focus()
   for (const row of [
+    page.locator('[data-page=backup]'),
     page.locator('.tree-head').first(),
     page.locator('[data-page=map]'),
     page.locator('[data-record="BOARD.md"]'),
@@ -3212,4 +3221,25 @@ test('OWNER budgets measure both roles and editing a mixed group preserves each 
   )
   await page.getByRole('button', { name: 'OWNER.md', exact: true }).click()
   await page.locator('[data-size=ownerGroup]').first().waitFor()
+})
+
+test('memory versions show local status and open an individual commit as plain text', { skip: !executablePath }, async t => {
+  const { page, run, cwd, url } = await workspace(t)
+  await writeFile(join(cwd, '.shift/settings.toml'), 'schema_version = 3\n')
+  await archiveCall(join(cwd, '.shift/history.db'), {
+    action: 'working-write',
+    changes: { 'board.md': { text: '## Goal\n\n- Verify\n\n## Current focus\n\nTest' } },
+  })
+  assert.equal(run('backup', 'enable').state, 'local')
+  run('idea', 'create', '<b>Versioned idea</b>')
+  run('backup', 'sync')
+  await page.goto(url)
+  await page
+    .getByText(/Memory versions|Версии памяти/)
+    .first()
+    .click()
+  await page.getByText(/Local Git only|Только локальный Git/).waitFor()
+  await page.getByText('Update ideas').click()
+  await page.locator('pre').filter({ hasText: '<b>Versioned idea</b>' }).waitFor()
+  assert.equal(await page.locator('pre b').count(), 0)
 })
