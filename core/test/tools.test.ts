@@ -338,6 +338,7 @@ test('the standing instructions route to small topics without repeating the cata
   const { doctrine } = sessionDoctrine(project.settings)
   expect(countTokens(doctrine)).toBeLessThanOrEqual(500)
   expect(doctrine).toContain('project memory')
+  expect(doctrine).toContain('short working letter')
   expect(doctrine).toContain('Record verified reusable procedures and non-obvious pitfalls as you discover them')
   expect(doctrine).toContain('owner decisions and knowledge')
   expect(doctrine).not.toMatch(/\bworkers?\b/i)
@@ -422,6 +423,20 @@ test('a knowledge-only project delivers topics at startup and reads an entry wit
   expect(entry).toEqual({ result: expect.stringContaining('### The script stopped') })
   expect(await read('.shift/knowledge/traps.md', 'Edits')).toEqual({ result: expect.stringContaining('## Edits') })
   expect(await read('knowledge/traps.md')).toEqual({ result: TRAPS })
+  const reads = [
+    { path: 'knowledge/traps.md', section: 'Edits' },
+    { path: '.shift/SHIFT.md', section: 'Knowledge' },
+  ]
+  for (const role of ['main', 'worker'] as const) {
+    const batch = (raw: Record<string, unknown>) => tool('shift_read').run(raw, callOn(project, { role }))
+    const found = await batch({ reads })
+    if (!('result' in found)) throw Error(found.deny)
+    expect(found.result).toContain('### The script stopped')
+    expect(found.result).toContain('.shift/SHIFT.md\n## Knowledge')
+    expect(await batch({ reads, path: 'knowledge/traps.md' })).toHaveProperty('deny')
+    expect(await batch({ reads: [...reads, { path: '.shift/letter.md', numbered: true }] })).toHaveProperty('deny')
+    expect(await batch({ reads: [] })).toHaveProperty('deny')
+  }
   expect(await read('knowledge/../OWNER.md')).toHaveProperty('deny')
   expect(await read('docs/manual.md')).toHaveProperty('deny')
 })
@@ -592,6 +607,8 @@ test('Native hands off project docs even with a stale managed map, retaining sta
   expect(doctrine).toContain('Native documentation')
   expect(doctrine).not.toContain('docs_mentioning')
   expect(doctrine).toContain('skip retracing')
+  expect(doctrine).toContain('Refine existing explanations in place')
+  expect(worker?.text).toContain('mechanisms worth explaining or clarifying')
   expect(countTokens(doctrine)).toBeLessThanOrEqual(500)
   for (const section of ['docs', 'records', undefined]) {
     const reply = await tool('shift_guide').run({ section }, callOn(p))
@@ -602,10 +619,83 @@ test('Native hands off project docs even with a stale managed map, retaining sta
   const guide = await tool('shift_guide').run({ section: 'mechanism' }, callOn(p))
   if ('deny' in guide) throw Error(guide.deny)
   expect(guide.result).toContain('Save yourself a second investigation')
+  expect(guide.result).toContain('refine it in place and recheck it')
   expect(countTokens(guide.result)).toBeLessThanOrEqual(300)
   const setup = await tool('shift_setup').run({}, callOn(p))
   if ('deny' in setup) throw Error(setup.deny)
   expect(setup.result).not.toContain('Sections missing a map summary')
   for (const action of ['inspect', 'confirm'])
     expect(await tool('shift_record').run({ action }, callOn(p, { subagent: true }))).toHaveProperty('deny')
+})
+
+test('migration setup compares the shared import sources and hidden glossary without exposing their text', async () => {
+  const disk = memoryStore({
+    [`${R}/board.md`]: BOARD,
+    [`${R}/OWNER.md`]: OWNER,
+    [`${R}/GLOSSARY.md`]: 'private loose terms',
+    [`${R}/history.db`]: JSON.stringify({
+      entries: [],
+      waiting: { other: 'private' },
+      working: {
+        'board.md': { text: BOARD, revision: '1' },
+        'GLOSSARY.md': { text: 'private stored terms', revision: '2' },
+        'letter.md': { text: 'private letter', revision: '3' },
+      },
+    }),
+    [`${R}/settings.toml`]: 'schema_version = 3\n[files]\nglossary = "terms.md"\n[docs]\ndirs = []',
+    [`${ROOT}/terms.md`]: 'private stored terms',
+    [`${R}/SHIFT.md`]: '# Rules\n\n<!-- shift:docs — earlier version -->\nbacklog\n<!-- /shift:docs -->',
+    [`${R}/tasks/42`]: 'private task',
+    [`${R}/knowledge/glossary.md`]: 'private legacy terms',
+    [`${R}/drafts/tmp.md`]: 'private draft',
+  })
+  disk.nativeRecords = true
+  const initial = [...disk.files]
+  const p = await loadProject(disk, ROOT, 'main')
+  const section = { section: 'migration' }
+  const setup = tool('shift_setup')
+  const result = await setup.run(section, callOn(p))
+  if ('deny' in result) throw Error(result.deny)
+  for (const phrase of [
+    'Native',
+    'Waiting letters: 1',
+    'Configured GLOSSARY.md: terms.md',
+    'loose .shift/GLOSSARY.md differ',
+    'stored GLOSSARY.md match',
+    'Loose board alias',
+    'Identical loose and stored copies: BOARD.md',
+    'Loose import candidates: OWNER.md',
+    'Merge terms',
+    'tasks',
+    'drafts',
+  ])
+    expect(result.result).toContain(phrase)
+  expect(result.result).not.toContain('private')
+  expect(result.result).not.toContain('tracker rules in .shift/SHIFT.md')
+  expect(result.result).not.toContain('## Settings')
+  for (const args of [section, {}]) {
+    const guide = await tool('shift_guide').run(args, callOn(p))
+    if ('deny' in guide) throw Error(guide.deny)
+    expect(guide.result).toContain('stage a verified copy at `.shift/GLOSSARY.md`')
+  }
+  expect(await setup.run({}, callOn(p))).toMatchObject({ result: expect.stringContaining('Stored GLOSSARY.md is inactive') })
+  for (const extra of [{ subagent: true }, { role: 'worker' as const }])
+    expect(await setup.run(section, callOn(p, extra))).toHaveProperty('deny')
+  expect([...disk.files]).toEqual(initial)
+})
+
+test('the migration check flags unreadable directories and never quotes invalid glossary text', async () => {
+  const p = await memoryProject(
+    started({
+      [`${R}/settings.toml`]: '[files]\nglossary="terms.md"',
+      [`${ROOT}/terms.md`]: '## PRIVATE_HEADING\nSECRET_LINE',
+    }),
+  )
+  p.store.listing = async path => (path.endsWith('drafts') || path.endsWith('knowledge') ? 'denied' : 'ok')
+  const result = await tool('shift_setup').run({ section: 'migration' }, callOn(p))
+  if ('deny' in result) throw Error(result.deny)
+  expect(result.result).toContain('cannot list .shift/knowledge')
+  expect(result.result).toContain('cannot list .shift/drafts')
+  expect(result.result).toContain('Review glossary format at terms.md')
+  expect(result.result).not.toMatch(/SECRET_LINE|PRIVATE_HEADING|pass every check/)
 })

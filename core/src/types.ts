@@ -7,7 +7,15 @@ export type ShiftReview = (typeof SHIFT_REVIEWS)[number]
 // The fill the stretch started from, the fill at the last hint, a harness-made let-go the agent is not told of yet,
 // the characters the stretch's history grew by, per source, and whether the count holds the whole stretch:
 // a fresh process starts with none of it and restores it once from the last shift and the history.
-export type Gauge = { base: number | null; hinted: number | null; unassisted: boolean; growth: Record<string, number>; whole: boolean }
+export type Gauge = {
+  base: number | null
+  hinted: number | null
+  progressAt?: number
+  offeredProgress?: number
+  unassisted: boolean
+  growth: Record<string, number>
+  whole: boolean
+}
 
 export type ShiftInput = { letter: string; after: ShiftAfter; review: ShiftReview; about?: string }
 
@@ -58,6 +66,7 @@ export type Reading = {
   threshold: number | undefined
   hintTargets?: HintTargets
   softHints?: boolean
+  progress?: boolean
 }
 
 export type HistoryEntry = { name: string; about: string | null; letter?: string }

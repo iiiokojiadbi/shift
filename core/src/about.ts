@@ -28,7 +28,8 @@ export type About = {
 }
 
 export function renderAbout(meta: AboutMeta): string {
-  const fill = (tokens: number | undefined) => (tokens === undefined ? '?' : formatK(tokens))
+  // Unlike the display in result, this count restores the stretch base. Only abbreviate exact thousands.
+  const fill = (tokens: number | undefined) => (tokens === undefined ? '?' : tokens % 1000 === 0 ? formatK(tokens) : String(tokens))
   const tokens =
     meta.tokensBefore === undefined && meta.tokensAfter === undefined ? 'unknown' : `${fill(meta.tokensBefore)} → ${fill(meta.tokensAfter)}`
 
@@ -52,7 +53,7 @@ export function readAbout(text: string): About {
   const after = meta.get('after') ?? meta.get('then') ?? null
   const review = meta.get('review')
   const result = meta.get('result') ?? null
-  // `tokens: 300K → 20K`, a fill under 1000 printed as it is.
+  // `tokens: 300K → 20K`, also accepts exact counts without K.
   const fill = /→ (\d+)(K?)$/.exec(meta.get('tokens') ?? '')
 
   return {

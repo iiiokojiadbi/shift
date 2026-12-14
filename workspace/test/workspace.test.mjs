@@ -611,3 +611,38 @@ test('the browser and tool use the same document revision across sessions', asyn
   assert.equal(await readFile(join(dir, local), 'utf8'), 'Updated')
   await assert.rejects(editRecord(project, 'docs', '.shift/board.md'), /editable Markdown|Read-only/)
 })
+
+test('case text files support retries, stdin and exact Markdown without silent field conflicts', async t => {
+  const base = join(tmpdir(), 'shift')
+  await mkdir(base, { recursive: true })
+  const cwd = await mkdtemp(join(base, 'case-file-'))
+  t.after(() => rm(cwd, { recursive: true, force: true }))
+  await mkdir(join(cwd, '.shift'))
+  await writeFile(join(cwd, '.shift/board.md'), '# Stage goals')
+  const env = { ...process.env, HOME: cwd, USERPROFILE: cwd, SHIFT_WORKSPACE_HOME: join(cwd, 'state') }
+  const run = async (...args) => JSON.parse((await exec(process.execPath, [cli, 'case', ...args, '--json'], { cwd, env })).stdout)
+  const text = '## Итог\r\n\r\n- Проверили **текст**.\r\n'
+  await writeFile(join(cwd, 'text.md'), text)
+  await assert.rejects(run('create', 'Example', '--from', 'text.md', '--status', 'hold'), /Choose a status/)
+  await assert.rejects(run('create', 'Example', '--from', 'missing.md'), /missing.md/)
+  await assert.rejects(run('create', 'Example', '--from', 'text.md', '--description', 'oops'), /inline/)
+  await writeFile(join(cwd, 'bad.md'), Buffer.from([0xc3, 0x28]))
+  await assert.rejects(run('create', 'Example', '--from', 'bad.md'), /valid UTF-8/)
+  for (const flag of ['--from', '--summary-from']) {
+    await assert.rejects(run('create', 'Example', flag, 'text.md', `${flag}=text.md`), /only once/)
+  }
+  const item = await run('create', 'Example', '--from', 'text.md', '--status', 'Hold')
+  assert.equal(item.description, text)
+  assert.equal((await run('list')).length, 1)
+  await assert.rejects(run('edit', item.id, '--from', '-', '--summary-from', '-', '--revision', '1'), /stdin/)
+  await writeFile(join(cwd, 'text.md'), `${text}More`)
+  const saved = await run('edit', item.id, '--revision', '1', '--from', 'text.md')
+  assert.equal(saved.description, `${text}More`)
+  const child = spawn(process.execPath, [cli, 'case', 'edit', item.id, '--revision', '2', '--summary-from', '-'], { cwd, env })
+  child.stdin.end(text)
+  assert.equal((await once(child, 'exit'))[0], 0)
+  assert.equal((await run('show', item.id)).summary, text)
+  await run('comment', item.id, '--from', 'text.md')
+  const updated = await run('edit-comment', item.id, '1', '--revision', '4', '--from', 'text.md')
+  assert.equal(updated.comments[0].text, `${text}More`)
+})

@@ -20,6 +20,7 @@ export const workspaceFiles = [
   'cli/commands.mjs',
   'cli/help.mjs',
   'cli/ideas.mjs',
+  'cli/input.mjs',
   'cli/items.mjs',
   'cli/case-list.mjs',
   'visibility.mjs',

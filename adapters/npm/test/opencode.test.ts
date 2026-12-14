@@ -34,6 +34,7 @@ async function setup(
   storage: Map<string, unknown>,
   failCommandReloads = 0,
   control: {
+    window?: number
     onCompact?: () => void
     serverArgv?: string[]
     gate?: () => Promise<void>
@@ -104,7 +105,11 @@ async function setup(
       },
       wait: async () => {},
     },
-    model: { default: async () => undefined },
+    options: {},
+    model: {
+      default: async () => (control.window ? { data: { id: 'fixture', providerID: 'test' } } : undefined),
+      list: async () => ({ data: [{ id: 'fixture', providerID: 'test', limit: { context: control.window } }] }),
+    },
     event: { subscribe: () => events.readable },
     tool: {
       transform: collect,
@@ -632,5 +637,24 @@ test('a dedicated worker server scopes its first chat and a shared server ignore
       if (value === undefined) delete process.env[name]
       else process.env[name] = value
     }
+  }
+})
+
+test('context progress counts to the buffered limit on a session with a known window', async () => {
+  const root = await scratch('opencode-progress')
+  await mkdir(join(root, '.shift'))
+  await writeFile(join(root, '.shift/BOARD.md'), BOARD)
+  await writeFile(join(root, '.shift/settings.toml'), '[hints]\nprogress = true\n')
+  const host = await setup(root, new Map(), 0, { window: 200_000 })
+  try {
+    const prompt = async (input: number) => {
+      await host.notify('session.step.ended', 'main', { tokens: { input } })
+      return host.prompt('main')
+    }
+    expect(await prompt(20_000)).not.toContain('Context estimate:')
+    expect(await prompt(70_000)).toContain('~100K tokens left')
+    expect(await prompt(70_000)).not.toContain('Context estimate:')
+  } finally {
+    await host.close()
   }
 })

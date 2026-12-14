@@ -13,7 +13,7 @@ test('transcript reminders and status follow the usable window when it changes',
   async function report(window: number, tokens: number, softHints = true) {
     const info = { model_context_window: window, last_token_usage: { total_tokens: tokens } }
     await appendFile(transcript, `${JSON.stringify({ payload: { type: 'token_count', info } })}\n`)
-    return sample(usage, transcript, false, softHints)
+    return sample(usage, transcript, false, { soft: softHints, progress: false })
   }
 
   expect(await report(475_000, 20_000)).toBeNull()
@@ -48,9 +48,9 @@ test('a completed turn, an unrelated cancellation or a compaction retires the of
     const state = freshSample()
     const transcript = join(root, name)
     await appendFile(transcript, tokens(50000) + tokens(206137))
-    expect(await sample(state, transcript, false, true, 'first')).toContain('Shift now')
+    expect(await sample(state, transcript, false, undefined, 'first')).toContain('Shift now')
     await appendFile(transcript, ending)
-    expect(await sample(state, transcript, name === 'compact', true, 'next')).toBeNull()
+    expect(await sample(state, transcript, name === 'compact', undefined, 'next')).toBeNull()
     expect(state.offer).toBeUndefined()
   }
 })
@@ -62,11 +62,54 @@ test('an interrupted hint survives large tool output and an incomplete cancellat
     const info = { model_context_window: 258400, last_token_usage: { total_tokens } }
     await appendFile(transcript, `${JSON.stringify({ payload: { type: 'token_count', info } })}\n`)
   }
-  expect(await sample(usage, transcript, false, true, 'first')).toContain('Shift now')
+  expect(await sample(usage, transcript, false, undefined, 'first')).toContain('Shift now')
   const result = { type: 'response_item', payload: { type: 'function_call_output', output: 'a'.repeat(270000) } }
   await appendFile(transcript, `${JSON.stringify(result)}\n{"type":"event_msg","payload":{"type":"turn_aborted",`)
   expect(await sample(usage, transcript, false)).toBeNull()
   await appendFile(transcript, '"turn_id":"first"}}\n{"type":"event_msg","payload":{"type":"task_started"}}\n')
-  expect(await sample(usage, transcript, false, true, 'second')).toContain('Shift now')
-  expect(await sample(usage, transcript, false, true, 'second')).toBeNull()
+  expect(await sample(usage, transcript, false, undefined, 'second')).toContain('Shift now')
+  expect(await sample(usage, transcript, false, undefined, 'second')).toBeNull()
+})
+
+test('one context update per sample uses the latest fill and yields to a shift reminder', async () => {
+  const transcript = join(await scratch('codex-progress'), 'transcript')
+  const usage = freshSample()
+  const hints = { soft: true, progress: true }
+  async function report(...counts: number[]) {
+    for (const total_tokens of counts) {
+      const info = { model_context_window: 475_000, last_token_usage: { total_tokens } }
+      await appendFile(transcript, `${JSON.stringify({ payload: { type: 'token_count', info } })}\n`)
+    }
+    return sample(usage, transcript, false, hints)
+  }
+  expect(await report(25_000, 74_999)).toBeNull()
+  expect(await report(75_000, 125_000, 189_000)).toContain('~286K tokens left')
+  expect(usage.offer).toBeUndefined()
+  expect(await report(190_000)).toBeNull()
+  expect(await report(250_000, 300_000, 350_000)).toContain('grown by')
+  expect(await report(355_000)).toBeNull()
+  expect(await report(375_000, 410_000)).toContain('Shift now')
+  expect(await report(450_000)).toBeNull()
+  expect(await sample(usage, transcript, true, hints)).toBeNull()
+  expect(await report(40_000, 90_000)).toContain('~385K tokens left')
+})
+
+test('resizing the window does not replay a progress step absorbed by either reminder', async () => {
+  for (const [window, base, crossing, next, reminder] of [
+    [475_000, 50_000, 300_000, 1_000_000, 'grown by'],
+    [258_400, 6_000, 206_000, 475_000, 'Shift now'],
+  ] as const) {
+    const transcript = join(await scratch('codex-resize'), 'transcript')
+    const usage = freshSample()
+    async function report(model_context_window: number, total_tokens: number) {
+      const info = { model_context_window, last_token_usage: { total_tokens } }
+      await appendFile(transcript, `${JSON.stringify({ payload: { type: 'token_count', info } })}\n`)
+      return sample(usage, transcript, false, { soft: true, progress: true })
+    }
+    expect(await report(window, base)).toBeNull()
+    expect(await report(window, crossing - 50_000)).toContain('Context estimate:')
+    expect(await report(window, crossing)).toContain(reminder)
+    expect(await report(next, crossing)).toBeNull()
+    expect(await report(next, crossing + 50_000)).toContain('Context estimate:')
+  }
 })

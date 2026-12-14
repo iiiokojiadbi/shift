@@ -146,6 +146,34 @@ test('numbered letter edits use the registered tool and return only the saved re
   expect(String((await $.tool.call({ tool, name, action: 'read' })).result)).toContain('## Where I am\nDone.')
 })
 
+test('batched reads through the host keep event metadata out of tool arguments', async ($, on) => {
+  const files = project()
+  files.delete('/proj/.shift/letter.md')
+  files.set('/proj/docs/a.md', '# Reference\n## Usage\nFirst\n## Related\nSecond\n')
+  stubSession(on, files)
+  const tool = 'mcp__shift__shift_record'
+  const name = 'letter.md'
+  await $.tool.call({ tool, name, action: 'replace', lines: 'all', revision: 'new', replacement: LETTER })
+  const reads = [
+    { name, section: 'Next' },
+    { name, section: 'Hold', numbered: true },
+  ]
+  const record = await $.tool.call({ tool, action: 'read', reads })
+  expect(String(record.result)).toContain('## Next')
+  expect(String(record.result)).toContain('8 | HOLD-THIS')
+  const docs = await $.tool.call({
+    tool: 'mcp__shift__shift_read',
+    reads: [
+      { path: 'docs/a.md', section: 'Related' },
+      { path: 'docs/a.md', section: 'Usage' },
+    ],
+  })
+  expect(String(docs.result)).toContain('## Related')
+  expect(String(docs.result)).toContain('## Usage')
+  const denied = await $.tool.call({ tool, action: 'read', reads, agentId: 'child' } as never)
+  expect(denied.deny).toContain('Only the main session')
+})
+
 test('the shift tool snapshots the letter and the project records, and accepts once', async ($, on) => {
   const files = project()
   const archive = stubSession(on, files)
@@ -1326,4 +1354,19 @@ test('visibility decisions of other plugins survive Shift demotion', async ($, o
   expect(await offer('mcp__another__doc_outline')).toEqual({ isOffered: false })
   expect((await offer('mcp__shift__doc_outline')).isOffered).toBe(false)
   expect(await offer('mcp__shift__shift_status')).toEqual({ isOffered: false, breakPromptCache: true })
+})
+
+test('context progress on a tool result leaves the final shift reminder intact', async ($, on) => {
+  const files = project()
+  files.set('/proj/.shift/settings.toml', '[hints]\nprogress = true\nsoft = false\n')
+  let tokens = 20_000
+  stubSession(on, files, [], () => tokens, 0, [], undefined, 500_000)
+  on('tool.call', { tool: 'Bash' }, () => ({ result: { stdout: '', stderr: '', interrupted: false } }) as never)
+  const output = async () => String((await $.tool.call({ tool: 'Bash', command: 'x' } as never)).context)
+  await output()
+  tokens = 70_000
+  expect(await output()).toContain('<shift note="context usage">\nContext estimate: ~430K tokens left')
+  expect(await output()).not.toContain('Context estimate:')
+  tokens = 420_000
+  expect(await output()).toContain('Shift now')
 })

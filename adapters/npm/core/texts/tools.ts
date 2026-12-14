@@ -129,6 +129,20 @@ export type ToolText = { label: string; description: string; schema: Record<stri
 export const START_DESCRIPTION =
   'Initialize Shift in this project when the owner explicitly asks to start using it. Do not call it otherwise.'
 
+function readsSchema(key: 'name' | 'path') {
+  return {
+    type: 'array',
+    minItems: 1,
+    description: 'Batch reads instead of single-file arguments.',
+    items: {
+      type: 'object',
+      required: [key],
+      properties: { [key]: { type: 'string' }, section: { type: 'string' }, numbered: { type: 'boolean' } },
+      additionalProperties: false,
+    },
+  }
+}
+
 export const TOOL_TEXTS: Record<string, ToolText> = {
   [START_TOOL]: {
     label: 'Start Shift',
@@ -150,14 +164,13 @@ export const TOOL_TEXTS: Record<string, ToolText> = {
       'Read the project map at .shift/SHIFT.md or a project document or local knowledge file it lists. Pass an exact heading to read its text and nested entries. Omit section for the whole file. Use numbered=true for absolute line numbers. For the main session this opens an editable project document and returns its revision.',
     schema: {
       type: 'object',
-      properties: { path: { type: 'string' }, section: { type: 'string' }, numbered: { type: 'boolean' } },
-      required: ['path'],
+      properties: { path: { type: 'string' }, section: { type: 'string' }, numbered: { type: 'boolean' }, reads: readsSchema('path') },
     },
   },
   [RECORD_TOOL]: {
     label: 'Working records',
     description:
-      'For mapped project documents use replace with path, revision from shift_read(numbered=true), lines and replacement. After conflicts reread the whole document and reconsider the edit. Read internal Markdown by logical name. Replace at the current revision with replacement and either lines or a unique literal find. For a full letter use list to get its revision, then replace with lines="all". For mechanism inspect and confirm see shift_guide(section="mechanism"). For record formats, drafts, import or delete use shift_guide with the record topic or section="editing".',
+      'Read internal records by name, optionally a whole section or sections with nested content. Use list with name for one revision if text is known. Replace at that revision using lines and replacement, unique find and replacement, or edits. For mapped documents use path and the revision from shift_read(numbered=true). After conflicts reread the whole item and reassess. See shift_guide for editing or mechanism verification.',
     schema: {
       type: 'object',
       properties: {
@@ -165,7 +178,7 @@ export const TOOL_TEXTS: Record<string, ToolText> = {
           type: 'string',
           enum: ['list', 'read', 'replace', 'checkout', 'apply', 'drafts', 'discard', 'delete', 'import', 'inspect', 'confirm'],
         },
-        path: { type: 'string', description: 'Editable mapped document, instead of name. Only for replace with lines.' },
+        path: { type: 'string', description: 'Editable mapped document, instead of name. Only for replace with lines or edits.' },
         name: { type: 'string', description: 'BOARD.md, letter.md, OWNER.md, GLOSSARY.md, SHIFT.md or knowledge/<name>.md' },
         revision: {
           type: 'string',
@@ -177,6 +190,23 @@ export const TOOL_TEXTS: Record<string, ToolText> = {
         find: { type: 'string' },
         replacement: { type: 'string', description: 'New Markdown without line numbers. An empty string deletes the selection.' },
         section: { type: 'string' },
+        reads: readsSchema('name'),
+        sections: { type: 'array', items: { type: 'string' }, minItems: 1 },
+        edits: {
+          type: 'array',
+          minItems: 1,
+          description: 'Atomic edits. Use disjoint lines with replacement, or unique leaf sections with replacement or append.',
+          items: {
+            type: 'object',
+            properties: {
+              lines: { type: 'string' },
+              section: { type: 'string' },
+              replacement: { type: 'string' },
+              append: { type: 'string' },
+            },
+            additionalProperties: false,
+          },
+        },
       },
       required: ['action'],
     },
@@ -205,8 +235,8 @@ export const TOOL_TEXTS: Record<string, ToolText> = {
   },
   [SETUP_TOOL]: {
     label: 'Shift setup',
-    description: `${SETUP_DESCRIPTION} Use section runtime for archive information or tasks for Shift board commands.`,
-    schema: { type: 'object', properties: { section: { type: 'string', enum: ['runtime', 'tasks', 'sbd'] } } },
+    description: `${SETUP_DESCRIPTION} Use section migration for a read-only upgrade check, runtime for archive information or tasks for Shift board commands.`,
+    schema: { type: 'object', properties: { section: { type: 'string', enum: ['migration', 'runtime', 'tasks', 'sbd'] } } },
   },
   [OUTLINE_TOOL]: {
     label: 'Document outline',

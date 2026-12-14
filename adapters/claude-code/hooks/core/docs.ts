@@ -293,7 +293,7 @@ export async function settleDocs(project: Project, paths: readonly string[]): Pr
 // The documents with remarks and the root's Markdown files with a broken link, short enough to read after a shift:
 // documents without a description as one line with a count, the other remarks for the first few documents and a count
 // of the rest. Null when there are none.
-export async function docsReport(project: Project, scope: 'shift' | 'setup' = 'shift'): Promise<string | null> {
+export async function docsReport(project: Project, scope: 'shift' | 'setup' | 'migration' = 'shift'): Promise<string | null> {
   const { store, root, settings } = project
   const docs = settings.docs
   const docsOff = docs.dirs.length === 0
@@ -340,6 +340,17 @@ export async function docsReport(project: Project, scope: 'shift' | 'setup' = 's
       const issue = linkProblem(row, targets)
       if (issue) unresolved.push(`- ${row.id}: ${issue} — ${row.file} → ${row.topic} / ${row.document} ${row.section}. Check sft links.`)
     }
+  }
+  if (scope === 'migration') {
+    const count = (topics: readonly MappedSection[]) => topics.filter(topic => !topic.summary).length
+    const inDocs = kept.reduce((n, doc) => n + (doc.archived ? 0 : count(doc.sections)), 0)
+    const inKnowledge = (await readKnowledge(project)).reduce(
+      (n, file) => n + (isMechanism(`${KNOWLEDGE}/${file.name}`) ? 0 : count(mappedSections(file.text))),
+      0,
+    )
+    return inDocs || inKnowledge || undescribed.length || lines.length || pins
+      ? `Missing summaries: ${inDocs} in documents, ${inKnowledge} in knowledge. Missing descriptions: ${undescribed.length}. See shift_setup for details. Update touched sections as you work.`
+      : null
   }
   const report = [
     ...(docsOff ? [offNote] : []),

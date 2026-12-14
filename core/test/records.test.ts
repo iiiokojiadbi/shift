@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { replaceLines, replacePassage } from '../src/editing'
+import { editBatch, replaceLines, replacePassage } from '../src/editing'
 import {
   ABOUT_MAX,
   addGrowth,
@@ -290,4 +290,38 @@ test('procedure and experience groups preserve legacy paths and support manual s
   expect(map.split('### Experience')[1]).toContain('knowledge/traps.md')
   expect(map.split('### Experience')[1]).toContain('knowledge/experience-build.md')
   expect(knowledgeMap([])).toBe('')
+})
+
+test('line batches use the original positions and reject conflicting or mixed edits', () => {
+  const text = 'a\r\nb\r\nc\r\nd'
+  const first = { lines: '1-2', replacement: 'one\ntwo\nthree' }
+  const last = { lines: '4', replacement: 'four' }
+  for (const edits of [
+    [first, last],
+    [last, first],
+  ])
+    expect(editBatch(text, edits)).toBe('one\r\ntwo\r\nthree\r\nc\r\nfour')
+  expect(
+    editBatch(text, [
+      { lines: '1', replacement: '' },
+      { lines: '2', replacement: '' },
+    ]),
+  ).toBe('c\r\nd')
+  expect(() => editBatch(text, [first, { lines: '2-3', replacement: 'X' }])).toThrow('overlap')
+  expect(() => editBatch(text, [last, last])).toThrow('overlap')
+  expect(() => editBatch(text, [first, { section: 'Other', replacement: 'no' }])).toThrow()
+  expect(() => editBatch(text, [first, { lines: '5', replacement: 'no' }])).toThrow('Invalid lines')
+})
+
+test('section batches retain summaries and line endings and refuse comment boundaries', () => {
+  const text = '## First\r\n<!-- shift:summary Keep this. -->\r\n\r\ntext\r\n\r\n## Last'
+  expect(
+    editBatch(text, [
+      { section: 'First', replacement: 'edited' },
+      { section: 'Last', append: 'new' },
+    ]),
+  ).toBe(`${text.replace('text', 'edited')}\r\nnew`)
+  const hidden = '## Intro\n<!--\n## Example\nhidden\n-->\nvisible\n## Next'
+  for (const section of ['Intro', 'Example']) expect(() => editBatch(hidden, [{ section, replacement: 'oops' }])).toThrow()
+  expect(() => editBatch(text, [{ section: 'First', append: '<!--' }])).toThrow('comments')
 })

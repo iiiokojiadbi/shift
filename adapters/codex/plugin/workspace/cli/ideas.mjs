@@ -1,15 +1,6 @@
-import { readFile } from 'node:fs/promises'
 import { parseIdeaChanges } from '../project.mjs'
 import { ideas } from '../storage/ideas.mjs'
-
-async function readInput(path) {
-  if (path !== '-') return readFile(path, 'utf8')
-  if (process.stdin.isTTY) throw Error('Pipe input to --from - or supply a file path.')
-  process.stdin.setEncoding('utf8')
-  let text = ''
-  for await (const chunk of process.stdin) text += chunk
-  return text
-}
+import { readInput } from './input.mjs'
 
 function number(value, label) {
   if (!/^[1-9]\d*$/.test(value) || !Number.isSafeInteger(Number(value))) throw Error(`Expected a positive ${label}.`)

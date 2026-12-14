@@ -45,6 +45,8 @@ opencode plugin add @iiiokojiadbi/shift
 
 ## Start in a project
 
+**One working directory, one main session.** We recommend against running two main Shift sessions in the same directory because both update the shared board and project records. For independent sessions, use separate Git worktrees, each with its own `.shift/`. Workers can share their main session’s directory.
+
 Reopen your host in the project and ask the agent to **start Shift**. Until you ask, Shift leaves the project untouched. Give the agent a task as usual. It chooses when to shift and can continue on its own or wait for you.
 
 To try it yourself, use `$shift:shift` in Codex or `/shift` elsewhere. See [what the agent gets back](docs/workflow.md#what-carries-forward) and [how to resume](docs/workflow.md#start-in-a-project).

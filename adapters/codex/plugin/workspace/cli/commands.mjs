@@ -16,6 +16,7 @@ import { projects } from '../storage/catalog.mjs'
 import { caseCommand } from './cases.mjs'
 import { commands, fields, help, optionsFor } from './help.mjs'
 import { ideaCommand } from './ideas.mjs'
+import { readInput } from './input.mjs'
 import { itemCommand } from './items.mjs'
 import { output, receipt } from './output.mjs'
 
@@ -33,7 +34,8 @@ function markdownArgs(args) {
 }
 
 export async function execute() {
-  const { values, positionals } = parseArgs({
+  const { values, positionals, tokens } = parseArgs({
+    tokens: true,
     args: markdownArgs(process.argv.slice(2)),
     allowPositionals: true,
     options: {
@@ -44,10 +46,21 @@ export async function execute() {
       'no-open': { type: 'boolean' },
       ...Object.fromEntries(['archive', 'open', 'clear-points', 'check', 'uncheck', 'delete'].map(name => [name, { type: 'boolean' }])),
       ...Object.fromEntries(
-        [...fields, 'previous', 'reply', 'search', 'order', 'point', 'from', 'link', 'unlink', 'group', 'until', 'recipient'].map(name => [
-          name,
-          { type: 'string', multiple: ['source', 'link', 'unlink', 'point'].includes(name) },
-        ]),
+        [
+          ...fields,
+          'previous',
+          'reply',
+          'search',
+          'order',
+          'point',
+          'from',
+          'summary-from',
+          'link',
+          'unlink',
+          'group',
+          'until',
+          'recipient',
+        ].map(name => [name, { type: 'string', multiple: ['source', 'link', 'unlink', 'point'].includes(name) }]),
       ),
     },
   })
@@ -61,7 +74,23 @@ export async function execute() {
   for (const name of Object.keys(values)) {
     if (!allowed.includes(name)) throw Error(`Option --${name} is unavailable for ${key}. See sft ${key} --help.`)
   }
+  for (const name of ['from', 'summary-from']) {
+    if (tokens.filter(token => token.kind === 'option' && token.name === name).length > 1) throw Error(`Supply --${name} only once.`)
+  }
   const [, , min, max] = commands[key]
+  if (group === 'case' && (values.from !== undefined || values['summary-from'] !== undefined)) {
+    const comment = key.endsWith('comment')
+    if (values.from !== undefined && (comment ? rest.length !== min - 1 : values.description !== undefined))
+      throw Error(`Use --from instead of inline text. See sft ${key} --help.`)
+    if (values['summary-from'] !== undefined && values.summary !== undefined) throw Error('Use --summary or --summary-from.')
+    if (values.from === '-' && values['summary-from'] === '-') throw Error('Read stdin only once.')
+    if (values.from !== undefined) {
+      const text = await readInput(values.from)
+      if (comment) rest.push(text)
+      else values.description = text
+    }
+    if (values['summary-from'] !== undefined) values.summary = await readInput(values['summary-from'])
+  }
   if (rest.length < min || rest.length > max) throw Error(help(key))
   if (values.project !== undefined && !values.project.trim()) throw Error('Expected a nonempty path after --project.')
   if (key === 'projects' && !values.project) return output(await projects(), values.json)

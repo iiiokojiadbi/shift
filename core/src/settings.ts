@@ -9,7 +9,7 @@ export type Settings = {
   // Optional in the file. The set of explicit keys distinguishes an owner choice from the safe default.
   knowledge: Placement
   history: { full: number; brief: number }
-  hints: { soft: boolean }
+  hints: { soft: boolean; progress: boolean }
   // true lets the project's git take the records in; false keeps them out, the mod excludes them itself.
   commit: boolean
   // Where the files loaded into every session live, relative to the project's root; `always` are the project's own
@@ -42,7 +42,7 @@ export const DEFAULT_SETTINGS: Settings = {
   enabled: true,
   knowledge: 'local',
   history: { full: 1, brief: 9 },
-  hints: { soft: true },
+  hints: { soft: true, progress: false },
   commit: false,
   files: { shift: SHIFT_FILE, owner: OWNER, glossary: GLOSSARY, always: [] },
   docs: {
@@ -124,6 +124,13 @@ export const SETTING_KEYS: readonly Key[] = [
     kind: 'flag',
     at: ['hints', 'soft'],
     about: 'true allows an early reminder when the host has room. false delivers only the final reminder.',
+  },
+  {
+    key: 'hints.progress',
+    since: 'schema 3',
+    kind: 'flag',
+    at: ['hints', 'progress'],
+    about: 'Show estimated context remaining every 50,000 tokens of growth. Off by default, independent of shift reminders.',
   },
   {
     key: 'docs.max_depth',
@@ -222,11 +229,13 @@ const EXAMPLES: Record<string, string> = {
 }
 
 const SCHEMA_HELP = 'Settings format version, maintained by Shift during migration.'
+const OLD_DIRS_HELP =
+  '# Shift: List of project-relative directories or individual Markdown files to map and maintain. [] disables project documentation.'
 const GENERATED_HELP = new Set([SCHEMA_HELP, ...SETTING_KEYS.map(key => key.about)].map(help => `# Shift: ${help}`))
 
 type Row = { raw: string; name?: string; value?: Value }
 type Sections = Map<string, Row[]>
-type Document = ParsedSettings & { next: string }
+type Document = ParsedSettings & { next: string; version: number }
 
 function commentsOf(row: Row): Row[] {
   const comment = row.raw.slice(withoutComment(row.raw).length)
@@ -388,7 +397,7 @@ export function settingsDocument(text: string, upgrade: boolean): Document | str
     sections.set(table, kept)
   }
   if (!Number.isSafeInteger(historyWindow(settings))) return `${SETTINGS}: history.full + history.brief must be a safe whole number.`
-  if (!upgrade) return { settings, set, next: text }
+  if (!upgrade) return { settings, set, version, next: text }
   if (version < SETTINGS_SCHEMA) {
     const root = sections.get('') ?? []
     if (!root.some(row => row.name === 'schema_version'))
@@ -410,7 +419,7 @@ export function settingsDocument(text: string, upgrade: boolean): Document | str
   for (const [table, rows] of sections) {
     const annotated: Row[] = []
     for (const row of rows) {
-      if (GENERATED_HELP.has(row.raw)) continue
+      if (GENERATED_HELP.has(row.raw) || (table === 'docs' && row.raw === OLD_DIRS_HELP)) continue
       const name = exampleName(row)
       const key = table ? `${table}.${name}` : name
       const about = key === 'schema_version' ? SCHEMA_HELP : SETTING_KEYS.find(setting => setting.key === key)?.about
@@ -420,7 +429,7 @@ export function settingsDocument(text: string, upgrade: boolean): Document | str
     if (annotated.length !== rows.length || annotated.some((row, index) => row.raw !== rows[index]?.raw)) changed = true
     sections.set(table, annotated)
   }
-  if (!changed) return { settings, set, next: text }
+  if (!changed) return { settings, set, version, next: text }
   const newline = text.includes('\r\n') ? '\r\n' : '\n'
   const blocks = [...sections.values()].map(rows =>
     rows
@@ -428,7 +437,7 @@ export function settingsDocument(text: string, upgrade: boolean): Document | str
       .join(newline)
       .trimEnd(),
   )
-  return { settings, set, next: blocks.join(newline + newline) + newline }
+  return { settings, set, version, next: blocks.join(newline + newline) + newline }
 }
 
 export function parseSettings(text: string): ParsedSettings | string {

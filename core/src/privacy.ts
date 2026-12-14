@@ -6,15 +6,19 @@ import { NOT_IGNORED } from './texts/prompts'
 // adds them to the repository's own exclude file. The exclude file's path when it did; null when nothing was needed.
 export async function keepRecordsOut(
   project: Project,
-  documents: boolean | 'history' = false,
+  documents: boolean | 'history' | 'upgrade' = false,
 ): Promise<{ excluded: string | null } | { deny: string }> {
   const { store, root } = project
   if (project.settings.commit && !documents) return { excluded: null }
-  const db = documents === 'history' ? 'history.db' : 'documents.db'
+  const db = documents === 'history' || documents === 'upgrade' ? 'history.db' : 'documents.db'
   const pattern = project.settings.commit ? `**/${DIR}/${db}*` : `${DIR}/`
   const check = async () => {
-    if (!project.settings.commit) return store.git(root, ['check-ignore', '-q', pattern])
-    for (const name of [db, `${db}-lock`]) {
+    if (!project.settings.commit) {
+      const result = await store.git(root, ['check-ignore', '-q', pattern])
+      if (documents !== 'upgrade' || result?.code !== 0) return result
+      return store.git(root, ['check-ignore', '-q', `${DIR}/history.db.upgrade`])
+    }
+    for (const name of [db, `${db}-lock`, ...(documents === 'upgrade' ? [`${db}.upgrade`] : [])]) {
       const result = await store.git(root, ['check-ignore', '-q', `${DIR}/${name}`])
       if (result?.code !== 0) return result
     }

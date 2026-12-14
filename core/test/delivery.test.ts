@@ -6,8 +6,10 @@ import {
   atPrompt,
   beforeTool,
   type Courier,
+  checkpointChanged,
   FRESH_LOOKS,
   type Looks,
+  mapCheckpoint,
   runEnded,
 } from '../src/delivery'
 import { docStamps, MAP_END, MAP_START, refreshDocs } from '../src/docs'
@@ -15,11 +17,12 @@ import { acceptShift, readWorkerContext, sessionFiles, settleShift } from '../sr
 import type { GaugeKeeper } from '../src/hint'
 import { FRESH_LOOP, type Loop, type LoopState } from '../src/loop'
 import { initialMap } from '../src/map'
+import { loadProject } from '../src/project'
 import { historyAction } from '../src/saved'
 import { sizeReport } from '../src/sizes'
 import type { Gauge, Reading } from '../src/types'
 import { BOARD, LETTER, OWNER, R, ROOT, TRAPS } from './fixtures'
-import { memoryProject } from './memory'
+import { memoryProject, memoryStore } from './memory'
 
 const TOOL = { own: false, readOnly: false }
 
@@ -500,4 +503,100 @@ test('document receipts advance section fingerprints before another edit or a re
     expect(message).toContain(`${changed} (changed)`)
     expect(message).not.toContain(`${quiet} (changed)`)
   }
+})
+
+test('a prompt reserves its estimate against a concurrent tool but a dropped prompt can retry', async () => {
+  const { courier, kept, rows } = await setUp({ tokens: 20_000, window: 500_000, threshold: undefined, progress: true })
+  const prompt = () => atPrompt(courier, { runStarts: false, owner: true })
+  await (await prompt()).delivered()
+  const before = await beforeTool(courier)
+  kept.reading.tokens = 70_000
+  const dropped = await prompt()
+  expect(dropped.notes.join(' ')).toContain('~430K tokens left')
+  expect(await afterTool(courier, before, TOOL)).toEqual([])
+  const retry = await prompt()
+  expect(retry.notes).toEqual(dropped.notes)
+  await retry.delivered()
+  expect((await prompt()).notes).toEqual([])
+  expect(rows.filter(row => row.includes('~430K'))).toHaveLength(1)
+})
+
+test('an old board queues one quiet migration request, retried on drop and remembered across sessions', async () => {
+  const { courier, rows } = await setUp()
+  const disk = memoryStore({
+    [`${R}/board.md`]: BOARD,
+    [`${R}/settings.toml`]: 'schema_version = 2\n[docs]\ndirs = []',
+  })
+  disk.nativeRecords = true
+  const start = () => loadProject(disk, ROOT, 'main', undefined, 'start')
+  const initial = await start()
+  expect(initial.settings.docs.dirs).toEqual([])
+  expect((await readWorkerContext(initial))?.text).not.toContain('one-time project upgrade')
+  const prompt = () => atPrompt({ ...courier, project: () => loadProject(disk, ROOT, 'main') }, { runStarts: true, owner: true })
+  const dropped = await prompt()
+  const note = dropped.notes.find(line => line.includes('one-time project upgrade'))
+  if (!note) throw Error('Missing migration note')
+  expect(note).toContain('shift_setup(section="migration")')
+  expect(note).toContain('shift_guide(section="migration")')
+  expect(note).toContain('before a hint')
+  await start()
+  const retry = await prompt()
+  expect(retry.notes).toContain(note)
+  await retry.delivered()
+  expect(rows).toEqual([])
+  await start()
+  expect((await prompt()).notes).not.toContain(note)
+  expect(disk.files.has(`${R}/history.db`)).toBe(false)
+})
+
+test('startup does not request migration on a fresh project, a help refresh, a backup, a disabled project or a foreign layout', async () => {
+  const seeds: Record<string, string>[] = [
+    {},
+    { [`${R}/settings.toml`]: 'schema_version = 2\nknowledge = "project"' },
+    { [`${R}/BOARD.md`]: BOARD, [`${R}/settings.toml`]: 'schema_version = 3', [`${R}/history.db.bbolt`]: 'backup' },
+    { [`${R}/BOARD.md`]: BOARD, [`${R}/settings.toml`]: 'schema_version = 2\nenabled = false' },
+    { [`${R}/sessions/a`]: 'foreign', [`${R}/OWNER.md`]: OWNER },
+    { [`${R}/BOARD.md`]: BOARD, [`${R}/settings.toml`]: 'schema_version = 100' },
+  ]
+  for (const seed of seeds) {
+    const disk = memoryStore(seed)
+    disk.nativeRecords = true
+    await loadProject(disk, ROOT, 'main', undefined, 'start')
+    expect(disk.files.has(`${R}/history.db.upgrade`)).toBe(false)
+  }
+})
+
+test('a failed migration queue leaves the old settings retryable and failed acknowledgment stays quiet', async () => {
+  const { courier } = await setUp()
+  const path = `${R}/settings.toml`
+  const disk = memoryStore({ [`${R}/BOARD.md`]: BOARD, [path]: 'schema_version = 2' })
+  const write = disk.write
+  disk.nativeRecords = true
+  const start = () => loadProject(disk, ROOT, 'main', undefined, 'start')
+  disk.write = async () => {
+    throw Error('access denied')
+  }
+  expect((await start()).problem).toContain('upgrade review')
+  expect(disk.files.get(path)).toBe('schema_version = 2')
+  disk.write = write
+  expect((await start()).problem).toBeNull()
+  disk.write = async (file, text, expected) => {
+    if (file.endsWith('history.db.upgrade')) throw Error('access denied')
+    return write(file, text, expected)
+  }
+  const prompt = () => atPrompt({ ...courier, project: () => loadProject(disk, ROOT, 'main') }, { owner: true, runStarts: true })
+  const first = await prompt()
+  expect(first.notes.join(' ')).toContain('one-time project upgrade')
+  const before = await courier.looks()
+  await first.delivered()
+  const saved = await courier.looks()
+  expect(checkpointChanged(before, saved)).toBe(true)
+  expect(mapCheckpoint(saved).upgradeDelivered).toBe(true)
+  await courier.updateLooks(() => ({ ...FRESH_LOOKS, ...mapCheckpoint(saved) }))
+  expect((await prompt()).notes.join(' ')).not.toContain('one-time project upgrade')
+  expect(disk.files.get(`${R}/history.db.upgrade`)).toBe('review-v1\n')
+  disk.write = write
+  expect((await prompt()).notes.join(' ')).not.toContain('one-time project upgrade')
+  expect(disk.files.get(`${R}/history.db.upgrade`)).toBe('offered-v1\n')
+  expect((await courier.looks()).upgradeDelivered).toBeFalsy()
 })

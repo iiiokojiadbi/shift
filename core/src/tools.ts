@@ -1,7 +1,7 @@
 import type { Receipt } from './delivery'
 import { docOutline, docsMentioning, readingPath, readMapped } from './docs'
 import { documentVersion } from './documents'
-import { editRecord, numberedText } from './editing'
+import { editRecord, numberedText, readBatch } from './editing'
 import { acceptShift, keepRecordsOut, sessionFiles, shiftHistory, staleLayout, tasksView } from './flows'
 import { parseHistoryCount, parsePath, parseShiftInput } from './input'
 import {
@@ -30,7 +30,7 @@ import type { ShiftRole } from './role'
 import { MAIN_SHIFT_TOOLS } from './role'
 import { historyAction, isSaved } from './saved'
 import type { Settings } from './settings'
-import { setupReport } from './setup'
+import { migrationReport, setupReport } from './setup'
 import { sizeReport } from './sizes'
 import { doctrine, doctrineBody, guideFor } from './texts/doctrine'
 import {
@@ -92,6 +92,34 @@ export type Tool = ToolText & {
   run: (raw: Record<string, unknown>, call: ToolCall) => Promise<ToolDone>
 }
 
+async function readOne(project: Project, call: ToolCall, raw: Record<string, unknown>) {
+  const path = parsePath(raw, 'path')
+  if (!path) throw Error('Provide a knowledge or document path from the map.')
+  if (raw.section !== undefined && (typeof raw.section !== 'string' || !raw.section.trim())) throw Error('Name a section heading.')
+
+  let result: string
+  const resolved = readingPath(path, project.settings.docs.dirs, project.settings.docs.maxDepth)
+  if (isMechanism(resolved)) {
+    const text = await readMapped(project, path, undefined, !call.subagent && call.role === 'main' ? 'main' : 'worker')
+    if (raw.numbered) result = numberedText(text, raw.section)
+    else {
+      const section = raw.section === undefined ? undefined : sectionRange(text, raw.section)
+      result =
+        (await mechanismNotice(project, resolved, text)) +
+        (section ? text.split('\n').slice(section.first, section.after).join('\n').trimEnd() : text)
+    }
+  } else if (raw.numbered === true) {
+    if (call.subagent || (call.role !== undefined && call.role !== 'main')) {
+      const source = await readMapped(project, path, undefined, 'worker')
+      result = numberedText(source, raw.section)
+    } else {
+      const saved = await documentVersion(project, path)
+      result = `${saved.revision}\n${numberedText(saved.text, raw.section)}`
+    }
+  } else result = await readMapped(project, path, raw.section, !call.subagent && call.role === 'main' ? 'main' : 'worker')
+  return { path: resolved, text: result, ...(raw.section === undefined ? {} : { heading: raw.section }) }
+}
+
 type Row = Omit<Tool, keyof ToolText | 'writes' | 'docs'> & { writes?: boolean; docs?: boolean }
 
 const ROWS: readonly Row[] = [
@@ -119,10 +147,10 @@ const ROWS: readonly Row[] = [
       const section = GUIDE_SECTIONS.find(candidate => candidate === raw.section)
       if (raw.section !== undefined && !section) return { deny: `section must be one of ${GUIDE_SECTIONS.join(', ')}.` }
       const project = await call.project()
-      const guide = guideFor(section, project.settings.docs.dirs.length > 0)
+      const guide = guideFor(section, project.settings.docs.dirs.length > 0, project.settings.files)
       const showPlacement = !section || section === 'knowledge' || section === 'records'
-      const prefix = showPlacement ? `${knowledgePlacement(project.settings.knowledge)}\n\n` : ''
-      return { result: atPlaces(prefix + guide.trimEnd(), project.settings.files) }
+      const prefix = showPlacement ? `${knowledgePlacement(project.settings.knowledge, project.settings.files.owner)}\n\n` : ''
+      return { result: prefix + guide.trimEnd() }
     },
   },
   {
@@ -175,41 +203,20 @@ const ROWS: readonly Row[] = [
   {
     name: READ_TOOL,
     run: async (raw, call) => {
-      const path = parsePath(raw, 'path')
-      if (!path) return { deny: 'Provide a knowledge or document path from the map.' }
-      if (raw.section !== undefined && (typeof raw.section !== 'string' || !raw.section.trim())) return { deny: 'Name a section heading.' }
       try {
         const project = await call.project()
-        let result: string
-        const resolved = readingPath(path, project.settings.docs.dirs, project.settings.docs.maxDepth)
-        if (isMechanism(resolved)) {
-          const text = await readMapped(project, path, undefined, call.role === 'main' ? 'main' : 'worker')
-          if (raw.numbered) result = numberedText(text, raw.section)
-          else {
-            const section = raw.section === undefined ? undefined : sectionRange(text, raw.section)
-            result =
-              (await mechanismNotice(project, resolved, text)) +
-              (section ? text.split('\n').slice(section.first, section.after).join('\n').trimEnd() : text)
+        const requests = readBatch(raw, 'path')
+        const blocks = []
+        for (const request of requests ?? [raw]) blocks.push(await readOne(project, call, request))
+        if (call.host)
+          for (const block of blocks) {
+            await observeContext(project, call.host, call.subagent ? call.childSession : project.actor, 'shift-read', {
+              kind: 'read',
+              role: call.role === 'worker' || call.subagent ? 'worker' : 'main',
+              ...block,
+            })
           }
-        } else if (raw.numbered === true) {
-          if (call.subagent || (call.role !== undefined && call.role !== 'main')) {
-            const source = await readMapped(project, path, undefined, 'worker')
-            result = numberedText(source, raw.section)
-          } else {
-            const saved = await documentVersion(project, path)
-            result = `${saved.revision}\n${numberedText(saved.text, raw.section)}`
-          }
-        } else result = await readMapped(project, path, raw.section, !call.subagent && call.role === 'main' ? 'main' : 'worker')
-        if (call.host) {
-          await observeContext(project, call.host, call.subagent ? call.childSession : project.actor, 'shift-read', {
-            kind: 'read',
-            role: call.role === 'worker' ? 'worker' : 'main',
-            path: resolved,
-            ...(raw.section === undefined ? {} : { heading: raw.section }),
-            text: result,
-          })
-        }
-        return { result }
+        return { result: requests ? blocks.map(block => `${block.path}\n${block.text}`).join('\n\n') : (blocks[0]?.text ?? '') }
       } catch (error) {
         return { deny: String(error) }
       }
@@ -223,9 +230,10 @@ const ROWS: readonly Row[] = [
     run: async (raw, call) => {
       const project = await call.project()
       if (raw.section === undefined) return { result: await setupReport(project, await call.loaded()) }
+      if (raw.section === 'migration') return { result: await migrationReport(project) }
       if (raw.section === 'tasks' || raw.section === 'sbd') return { result: await tasksView(project) }
       if (raw.section === 'runtime') return { result: 'LMDB archive' }
-      return { deny: 'Expected section runtime or tasks.' }
+      return { deny: 'Expected section migration, runtime or tasks.' }
     },
   },
   {

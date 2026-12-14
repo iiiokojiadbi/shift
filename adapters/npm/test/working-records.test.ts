@@ -432,3 +432,99 @@ test('file-backed mechanisms use a private baseline without Git, including untra
   await writeFile(join(root, '.shift', mechanismName), mechanism.replace('retries', 'repeat attempts'))
   expect(await readMechanism(root)).toContain('Unverified')
 })
+
+test('record reads preserve whole sections and absolute lines, section writes are atomic', async () => {
+  const root = await scratch('record-sections')
+  await begin(root)
+  const name = 'letter.md'
+  const list = { action: 'list', name }
+  expect(await edit(root, list)).toBe(`${name} new`)
+  const text = LETTER.replace('HOLD-THIS', '### Nested\nHOLD-THIS').replaceAll('\n', '\r\n')
+  const create = await edit(root, { action: 'replace', name, lines: 'all', replacement: text, revision: 'new' })
+  const revision = create.split(' ')[1]
+  expect(await edit(root, list)).toEqual(create)
+  const reads = [
+    { name, section: 'Hold' },
+    { name: 'BOARD.md', section: 'Goal' },
+  ]
+  const batch = await edit(root, { action: 'read', reads })
+  expect(batch).toContain('HOLD-THIS')
+  expect(batch).toContain('## Goal')
+  expect(batch).not.toContain('## Current focus')
+  await expect(edit(root, { action: 'read', reads: [...reads, { name: 'BOARD.md', action: 'delete' }] })).rejects.toThrow('Each read')
+  const read = { action: 'read', name }
+  expect(await edit(root, { ...read, section: 'Hold' })).toBe(`${revision}\n## Hold\r\n### Nested\r\nHOLD-THIS`)
+  expect(await edit(root, { ...read, sections: ['Nested', 'Next', 'Hold', 'Next'], numbered: true })).toBe(
+    `${revision}\n3 | ## Next\r\n4 | claude plugin test\r\n\n7 | ## Hold\r\n8 | ### Nested\r\n9 | HOLD-THIS`,
+  )
+  await expect(edit(root, { ...read, section: 'Absent' })).rejects.toThrow('ambiguous')
+  const patch = (...edits: object[]) => edit(root, { action: 'replace', name, revision, edits })
+  const next = { section: 'Next', replacement: 'Verify output.' }
+  await expect(patch(next, { section: 'Hold', replacement: 'overwrite' })).rejects.toThrow('nested')
+  await expect(patch(next, next)).rejects.toThrow('only once')
+  await expect(patch(next, { section: 'Unverified', replacement: '' })).rejects.toThrow('empty')
+  await expect(patch(next, { section: 'Nested', append: '## Lost' })).rejects.toThrow('headings')
+  expect(await edit(root, read)).toBe(`${revision}\n${text}`)
+  const updated = await patch(next, { section: 'Nested', append: 'Another line.' })
+  expect(await edit(root, read)).toBe(`${updated.split(' ')[1]}\n${text.replace('claude plugin test', 'Verify output.')}\r\nAnother line.`)
+  await expect(patch(next)).rejects.toThrow('changed')
+}, 15000)
+
+test('a document batch reads numbered topics and commits only a whole valid edit at its revision', async () => {
+  const root = await scratch('batch-docs')
+  const path = 'docs/topics.md'
+  await mkdir(join(root, 'docs'))
+  await begin(root)
+  const source = '## One\n<!-- shift:summary Start here. -->\nold\n## Two\nkeep\n'
+  await writeFile(join(root, path), source)
+  const tool = TOOLS.find(t => t.name === 'shift_read')
+  if (!tool) throw Error('missing read tool')
+  const reads = [
+    { path, section: 'One', numbered: true },
+    { path, section: 'Two' },
+  ]
+  const response = await tool.run({ reads }, { project: () => project(root), role: 'main' } as ToolCall)
+  if ('deny' in response) throw Error(response.deny)
+  const revision = response.result.split('\n')[1]
+  expect(revision).toMatch(/^d-/)
+  expect(response.result).toContain('3 | old')
+  expect(response.result).toContain('docs/topics.md\n## Two\nkeep')
+  const patch = (edits: object[]) => edit(root, { action: 'replace', path, revision, edits })
+  const first = { section: 'One', replacement: 'new' }
+  await expect(patch([first, { section: 'Missing', append: 'fail' }])).rejects.toThrow('ambiguous')
+  expect(await readFile(join(root, path), 'utf8')).toBe(source)
+  const saved = await patch([first, { section: 'Two', append: 'end' }])
+  expect(saved).toMatch(/^docs\/topics\.md d-/)
+  await expect(patch([first])).rejects.toThrow('Revision conflict')
+  const next = {
+    action: 'replace',
+    path,
+    revision: saved.split(' ')[1],
+    edits: [
+      { lines: '3', replacement: 'line one\nline two' },
+      { lines: '6', replacement: 'done' },
+    ],
+  }
+  await edit(root, next)
+  expect(await readFile(join(root, path), 'utf8')).toBe(`${source.replace('old', 'line one\nline two')}done\n`)
+}, 15000)
+
+test('a file-backed upgrade protects the marker even with exact archive exclusions', async () => {
+  const root = await scratch('upgrade-git')
+  execFileSync('git', ['init', '-q', root])
+  await mkdir(join(root, '.shift'))
+  await writeFile(join(root, '.shift/BOARD.md'), BOARD)
+  const settings = join(root, '.shift/settings.toml')
+  const old = 'schema_version = 2\ncommit = true\n'
+  await writeFile(settings, old)
+  const open = () => loadProject(nodeStore, root, 'main', undefined, 'start')
+  const ignored = '.shift/history.db\n.shift/history.db-lock\n'
+  await writeFile(join(root, '.gitignore'), `${ignored}!.shift/history.db.upgrade\n`)
+  expect((await open()).problem).toContain('upgrade review')
+  expect(await readFile(settings, 'utf8')).toEqual(old)
+  expect(await readdir(join(root, '.shift'))).not.toContain('history.db.upgrade')
+  await writeFile(join(root, '.gitignore'), ignored)
+  expect((await open()).problem).toBeNull()
+  expect(await readdir(join(root, '.shift'))).toContain('history.db.upgrade')
+  execFileSync('git', ['-C', root, 'check-ignore', '-q', '.shift/history.db.upgrade'])
+})

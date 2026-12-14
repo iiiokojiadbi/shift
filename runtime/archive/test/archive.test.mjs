@@ -22,7 +22,9 @@ import { gunzipSync } from 'node:zlib'
 import { archiveCall } from '../archive.mjs'
 import { migrationMarker } from '../bbolt.mjs'
 import dependency from '../dependencies.cjs'
-import { contentID } from '../records.mjs'
+import { transact } from '../operations.mjs'
+import { contentID, recordKey } from '../records.mjs'
+import { legacyStore } from '../store.mjs'
 
 const cli = fileURLToPath(new URL('../cli.mjs', import.meta.url))
 const exec = promisify(execFile)
@@ -247,6 +249,13 @@ test('legacy reads and verified migration preserve receipts, pending replay and 
   assert.equal(await call(waiting), held)
   const working = await call(current)
   assert.equal(working['letter.md'].text, 'private')
+  const audit = { ...current, key: 'migration' }
+  const old = await call(audit)
+  assert.equal(old.format, 'bbolt')
+  assert.equal(old.waiting, 1)
+  assert.equal(old.pending, 1)
+  assert.notEqual(old.records['letter.md']?.text, 'private')
+  assert.equal((await call({ ...current, key: 'with-links' })).upgrade, true)
   const letter = (await call({ action: 'read', id: held })).files['letter.md']
   assert.equal(letter, 'overflow segment & '.repeat(800))
   const entries = await call({ action: 'list' })
@@ -262,6 +271,8 @@ test('legacy reads and verified migration preserve receipts, pending replay and 
   assert.deepEqual(readFileSync(`${path}.bbolt`), fixture)
   assert.equal(await call(waiting), held)
   assert.deepEqual(await call(current), working)
+  assert.deepEqual(await call(audit), { ...old, format: 'LMDB', converted: true })
+  assert.equal(await call({ ...current, key: 'upgrade' }), true)
   assert.deepEqual(await call({ action: 'list' }), entries)
   await assert.rejects(call({ action: 'delete', id: held }), /waiting letter/)
 
@@ -531,4 +542,80 @@ test('links are private metadata independent of record revisions, concurrent wri
     links: await call({ action: 'links-list' }),
   })
   assert.equal((await call({ action: 'links-list' })).length, 3)
+})
+
+test('letter comparison uses the accepted private version only after delivery, across rotation and retries', async t => {
+  const path = temporary(t)
+  const call = r => archiveCall(path, r)
+  const session = 'letter-branch',
+    key = 'delivery-branch',
+    file = 'letter.md'
+  const state = () => call({ action: 'letter-state', session, key })
+  const save = async (text, revision = '') => (await call(write(file, text, revision, session)))[file].revision
+  assert.equal(await state(), 'missing')
+  const shared = await call(write(file, 'shared'))
+  assert.equal(await state(), 'missing')
+  const first = await save('letter a', shared[file].revision)
+  const request = { ...begin('a'), file, session, expected: { [file]: first } }
+  const id = await call(request)
+  const second = await save('letter b', first)
+  assert.equal(await call(request), id)
+  assert.equal(await state(), 'unknown')
+  await call(outcome(id, { wait: true, session: key }))
+  assert.equal(await state(), 'waiting')
+  await call({ action: 'received', session: key, id: 'other', limit: 1 })
+  assert.equal(await state(), 'waiting')
+  await call({ action: 'received', session: key, id, limit: 1 })
+  assert.equal(await state(), 'changed')
+  assert.equal(await call({ action: 'letter-state', session: 'different' }), 'missing')
+  const third = await save('letter a', second)
+  assert.notEqual(third, first)
+  assert.equal(await state(), 'same')
+  const other = await call(begin('other'))
+  await call(outcome(other, { session: 'someone' }))
+  await assert.rejects(call({ action: 'read', id }), /unknown shift/)
+  assert.equal(await state(), 'same')
+  const fourth = await save('letter d', third)
+  const carried = await call({ ...begin('d'), session, file, expected: { [file]: fourth } })
+  assert.equal(await state(), 'changed')
+  await call(outcome(carried, { session: key, wait: false }))
+  assert.equal(await state(), 'same')
+  assert.equal((await call({ action: 'read', id: carried })).letterSource, undefined)
+  const last = await save('letter e', fourth)
+  const alternate = await call({ ...begin('e'), session, expected: { [file]: last } })
+  await call(outcome(alternate, { session: key, wait: false }))
+  assert.equal(await state(), 'changed')
+})
+
+test('pending shifts with identical content keep independent private delivery channels', async t => {
+  const path = temporary(t)
+  const call = r => archiveCall(path, r)
+  const file = 'letter.md'
+  const branch = async session => {
+    const saved = await call(write(file, 'letter shared', '', session))
+    return { ...begin('shared'), key: `request-${session}`, session, file, expected: { [file]: saved[file].revision } }
+  }
+  const first = await branch('first')
+  const second = await branch('second')
+  const a = await call(first)
+  const b = await call(second)
+  assert.notEqual(a, b)
+  assert.equal(await call({ ...first, key: 'retry' }), a)
+  await call(outcome(b, { wait: true, session: 'delivery' }))
+  await call({ action: 'received', session: 'delivery', id: b, limit: 2 })
+  assert.equal(await call({ action: 'letter-state', session: first.session }), 'unknown')
+  assert.equal(await call({ action: 'letter-state', session: second.session }), 'same')
+})
+
+test('a legacy archive can still distinguish waiting, missing and unverified private letters', () => {
+  const session = 'branch'
+  const waiting = new Map()
+  const working = new Map()
+  const store = legacyStore({ buckets: { working, waiting }, initialized: true })
+  const state = () => transact(store, { action: 'letter-state', session, key: 'delivery' })
+  assert.equal(state(), 'missing')
+  working.set(recordKey('letter.md', session), { revision: 'r-1', text: 'draft' })
+  assert.equal(state(), 'unknown')
+  waiting.set('delivery', 's-0000000000000001')
+  assert.equal(state(), 'waiting')
 })

@@ -18,6 +18,7 @@ import {
   FRESH_LOOP,
   type Gauge,
   gaugeStatus,
+  hintOptions,
   isSaved,
   isShiftReview,
   type Looks,
@@ -139,7 +140,7 @@ export class Session {
         },
         history: async () => ({}),
         base: async () => shiftBase(await projectAt(root, id), id),
-        reading: async () => ({ ...this.reading, softHints: (await projectAt(root, id)).settings.hints.soft }),
+        reading: async () => ({ ...this.reading, ...hintOptions((await projectAt(root, id)).settings.hints) }),
       },
     }
   }
@@ -269,12 +270,21 @@ export class Session {
             : name === 'shift'
               ? raw.letter
               : undefined
-      if (typeof file === 'string' && file) {
-        const root = await realpath(this.root)
-        const path = resolve(root, file)
-        const local = relative(root, await realpath(path).catch(() => path))
-        if (isAbsolute(local) || local === '..' || local.startsWith(`..${sep}`)) throw new Error('The file must be inside this project.')
-      }
+      const paths =
+        name === 'shift_read' && Array.isArray(raw.reads)
+          ? raw.reads.map(read =>
+              typeof read?.path === 'string'
+                ? readingPath(read.path.trim(), project.settings.docs.dirs, project.settings.docs.maxDepth)
+                : undefined,
+            )
+          : [file]
+      for (const file of paths)
+        if (typeof file === 'string' && file) {
+          const root = await realpath(this.root)
+          const path = resolve(root, file)
+          const local = relative(root, await realpath(path).catch(() => path))
+          if (isAbsolute(local) || local === '..' || local.startsWith(`..${sep}`)) throw new Error('The file must be inside this project.')
+        }
       if (name === 'shift' && !this.barrier) this.barrier = deferred<void>()
       const done = await tool.run(raw, {
         project: async () => project,

@@ -267,9 +267,12 @@ export const register: Register = on => {
   for (const tool of TOOLS) {
     on('tool.call', { tool: `mcp__${PLUGIN}__${tool.name}` as 'mcp__shift__shift' }, async ($, e, next) => {
       const role = await roleOf($, e)
+      // Keep the host envelope for role and session checks. Only registered inputs belong to the tool.
+      const fields = tool.schema.properties ?? {}
+      const args = Object.fromEntries(Object.entries(e).filter(([name]) => Object.hasOwn(fields, name)))
       // A tool that throws is refused here: the mod's catch of this event answers for every hook of it, and passes on.
       const done = await tool
-        .run(e as unknown as Record<string, unknown>, {
+        .run(args, {
           project: () => projectOf($),
           sessionId: () => $.session.id(),
           host: 'claude-code',

@@ -3,6 +3,7 @@ import { docsReport } from './docs'
 import { currentWorkProblem, sessionFiles, staleLayout } from './flows'
 import { BOARD, GUIDE_TOOL, MOD, SETTINGS } from './layout'
 import { formatK } from './markdown'
+import { migrationChecks, migrationInventory } from './migration'
 import type { Project } from './project'
 import { DEFAULT_SETTINGS, SETTING_KEYS, settingValue } from './settings'
 import { readRecords } from './store'
@@ -72,6 +73,10 @@ export async function setupReport(project: Project, loaded: string | null): Prom
     '',
     await recordsState(project),
     '',
+    '## Migration',
+    '',
+    await migrationReport(project, false),
+    '',
     '## The session block',
     '',
     'Loaded whole into every session, with what each costs:',
@@ -115,4 +120,23 @@ function tomlKey(key: string): string {
   const dot = key.indexOf('.')
 
   return dot === -1 ? key : `[${key.slice(0, dot)}] ${key.slice(dot + 1)}`
+}
+
+export async function migrationReport(project: Project, focused = true): Promise<string> {
+  if (!project.started || !project.settings.enabled) return 'Shift is not active here.'
+  if (project.problem) return 'Resolve the settings error before migration. See shift_setup.'
+  const stale = await staleLayout(project)
+  if (stale) return stale
+  try {
+    const rows = await migrationInventory(project)
+    if (focused) {
+      rows.push(await migrationChecks(project, rows))
+      const docs = await docsReport(project, 'migration')
+      if (docs) rows.push(docs)
+    }
+    rows.push('For upgrade steps use shift_guide(section="migration").')
+    return rows.join('\n')
+  } catch {
+    return 'Migration check incomplete. Check archive and file access. Preserve all sources.'
+  }
 }

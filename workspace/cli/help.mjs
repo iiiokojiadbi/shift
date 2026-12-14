@@ -84,7 +84,8 @@ export const fields = ['title', 'description', 'source', 'criteria', 'decision',
 export function optionsFor(key) {
   if (key === 'case item') return ['revision', 'check', 'uncheck', 'delete']
   if (key === 'idea item') return ['revision', 'delete']
-  if (key === 'case comment') return ['reply', 'revision']
+  if (key === 'case comment') return ['reply', 'revision', 'from']
+  if (key === 'case edit-comment') return ['revision', 'from']
   if (key === 'case prefix') return ['previous']
   if (key === 'idea list') return ['search']
   if (key === 'idea create') return ['point']
@@ -93,9 +94,9 @@ export function optionsFor(key) {
   if (key === 'idea save') return ['from']
   if (key === 'contexts') return ['kind']
   if (key === 'decisions') return ['group', 'until', 'recipient']
-  if (key === 'case create') return [...fields.filter(field => field !== 'title'), 'link']
-  if (key === 'case edit') return ['revision', ...fields, 'link', 'unlink']
-  if (['case archive', 'case restore', 'case edit-comment', 'case delete-comment'].includes(key)) return ['revision']
+  if (key === 'case create') return [...fields.filter(field => field !== 'title'), 'link', 'from', 'summary-from']
+  if (key === 'case edit') return ['revision', ...fields, 'link', 'unlink', 'from', 'summary-from']
+  if (['case archive', 'case restore', 'case delete-comment'].includes(key)) return ['revision']
   if (key === 'case list') return ['archive', 'open', 'status', 'criteria', 'order']
   if (key === 'web') return ['no-open']
   return []
@@ -151,6 +152,7 @@ const hints = {
   until: 'EVENT   Required end condition for a temporary decision.',
   recipient: 'main|all|worker   Set the whole permanent group. Omit the rule to change an existing group.',
   'no-open': '    Print the URL without opening a browser.',
+  'summary-from': 'FILE   Read the summary from a Markdown file or stdin (-).',
   from: 'FILE   Read from a file or from stdin with --from -.',
 }
 
@@ -182,6 +184,10 @@ export function help(key = '') {
   if (!Object.hasOwn(commands, key)) throw Error(`Unknown command "${key}". Run sft for the command map.`)
   const [args, hint, , , example] = commands[key]
   const flag = name => {
+    if (name === 'from' && key.startsWith('case '))
+      return key.endsWith('comment')
+        ? 'FILE   Read the comment instead of TEXT. Use - for stdin.'
+        : 'FILE   Read the description from Markdown. Use - for stdin.'
     if (name === 'status') return `STATUS   ${statuses.join(' | ')}`
     if (name === 'criteria' && key === 'case list') return 'any|todo|none   With criteria, unfinished criteria or no criteria.'
     if (name === 'kind' && key === 'contexts') return 'prepared|read   Session context or the document activity log.'
@@ -207,8 +213,14 @@ const examples = {
     'sft link .shift/knowledge/runbook-releases.md "Prepare the release" docs/development.md Release',
     'Run sft links to check both directions. Adding the same link again returns its existing ID.',
   ],
-  'case comment': ['sft case comment CASE-1 "Checked" --reply 1 --revision 3'],
-  'case edit': ['Read first: sft case show CASE-1 --json', 'For one criterion or decision: sft case item --help'],
+  'case create': ['sft case create "Verify" --from description.md'],
+  'case edit-comment': ['sft case edit-comment CASE-1 2 --revision 5 --from notes.md'],
+  'case comment': ['sft case comment CASE-1 --from -', 'sft case comment CASE-1 "Checked" --reply 1 --revision 3'],
+  'case edit': [
+    'sft case edit CASE-1 --revision 2 --from description.md --summary-from result.md',
+    'Read first: sft case show CASE-1 --json',
+    'For one criterion or decision: sft case item --help',
+  ],
   'idea edit': ['Read first: sft idea show 1 --json', 'For one point: sft idea item --help'],
   'case item': [
     'Read numbers and revision: sft case item CASE-1 criteria',

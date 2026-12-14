@@ -1,6 +1,7 @@
 import { TOC_END, TOC_START } from '../docs'
 import {
   ABOUT_MAX,
+  atPlaces,
   BOARD,
   BOARD_MAX_LINES,
   BOARD_SECTIONS,
@@ -22,7 +23,7 @@ import {
   SHIFT_FILE,
   TOOL,
 } from '../layout'
-import type { Placement } from '../settings'
+import type { Placement, Settings } from '../settings'
 import { knowledgePlacement } from './prompts'
 import { type GUIDE_SECTIONS, REVIEW_DESCRIPTION, REVIEW_SCOPE } from './tools'
 import { UPGRADE_GUIDE } from './upgrade-guide'
@@ -88,11 +89,11 @@ const KNOWLEDGE_RULES = `At first verification, record what you would otherwise 
 In \`${KNOWLEDGE}/\` use one file per subject, frontmatter kind and about. No dates. Limit files to ${KNOWLEDGE_MAX_LINES} lines.
 - runbook-<subject>.md: trigger, steps and outcome. Each ### task needs a command or **Steps.**, then ${KINDS.runbook.join(' and ')}.
 - experience-<subject>.md: symptom and remedy. Each ### entry needs ${KINDS.experience.join(' and ')}. Preserve legacy formats.
-- mechanism-<subject>.md: save your explanation of hard-to-trace code for your next stretch. See shift_guide(section="mechanism"). Keep it self-contained. No links to docs or section hints.
+- mechanism-<subject>.md: explain hard-to-trace code. Refine the same record as you learn more. See shift_guide(section="mechanism"). Keep it self-contained. No links to docs or section hints.
 
 For runbook and experience use ## topics with shift:summary hints. Use sft link --help for links to managed docs or from experience to a runbook. Correct stale knowledge on use.`
 
-const MECHANISM_RULES = `Save yourself a second investigation. If tracing code revealed how a non-obvious behavior works, explain it in your own words. Skip obvious code and explanations already easy to find. Open an existing mechanism before tracing again.
+const MECHANISM_RULES = `Save yourself a second investigation. Read the existing mechanism first. If a step is unclear or you verify an exception, refine it in place and recheck it. Write a new one in your own words only for a distinct, hard-to-trace behavior that lacks a clear explanation.
 
 Save knowledge/mechanism-<subject>.md with kind: mechanism and about in frontmatter. Give it a # title and scope. Under ## Entry points use only bullets, one per key file:
 - \`src/session.ts\` — resume checks for a pending letter
@@ -134,17 +135,17 @@ export function doctrineBody(tools: readonly string[], knowledge: Placement = 'l
 
 Your records are your project memory. After a shift, use your letter to pick up where you left off.
 
-Read \`${BOARD}\` at startup. Create it if missing. Keep goals and focus there, next steps in the letter. On return check Next against the current board. Record the outcome before moving on.
+Read \`${BOARD}\` at startup or create it. Keep goals and focus there. Check Next against it on return. Save results before moving on. To avoid retracing work, keep a short working letter current as next steps or risks change.
 
-Follow \`${SHIFT_FILE}\`. ${knowledgePlacement(knowledge)} Open relevant sections and linked ↳ topics with ${READ_TOOL} before acting. ${docs} Verify and fix stale guidance. Record verified reusable procedures and non-obvious pitfalls as you discover them. In runbooks and experience keep \`<!-- shift:summary When to open this section. -->\` under ## headings. Save hard-won explanations of code as mechanisms so your next stretch can skip retracing it. See shift_guide(section="mechanism").
+Follow \`${SHIFT_FILE}\`. ${knowledgePlacement(knowledge)} Open relevant sections and linked ↳ topics with ${READ_TOOL} before acting. ${docs} Check and fix stale guidance. Record verified reusable procedures and non-obvious pitfalls as you discover them. In runbooks and experience keep \`<!-- shift:summary When to open this section. -->\` under ## headings. Save mechanisms so your next stretch can skip retracing complex code. Refine existing explanations in place when needed. See shift_guide(section="mechanism").
 
-Track cases and ideas with sft. Check cases.language with sft settings --json. Use sft case list, then sft case show ID --json. Record decisions and results at the current revision. Run sft for commands or sft case edit --help for examples.
+Track cases and ideas with sft. Check cases.language with sft settings --json. Run sft case list, then sft case show ID --json. Save decisions and results at that revision. Run sft for commands or sft case edit --help for examples.
 
 \`${OWNER}\` holds project-wide owner rules. Read it in full before editing. This copy is filtered. Revise rules in place and remove expired rules when decisions change or cases close. Keep terms in \`${GLOSSARY}\`.
 
-Use ${RECORD_TOOL} for internal records and configured paths for file-backed records. After any revision conflict reread the whole item and reassess the edit. Never just substitute a newer revision. Before unfamiliar edits use ${GUIDE_TOOL}(section="board") or select owner, glossary, knowledge, docs or editing.
+Use ${RECORD_TOOL} for internal records, configured paths for files. After any revision conflict reread the whole item and reassess the edit. Never just substitute a newer revision. For unfamiliar edits see ${GUIDE_TOOL}(section="board") or select owner, glossary, knowledge, docs or editing.
 
-Keep working until a hint unless the owner requests a shift. A soft hint allows a shift at a stage boundary. At the final hint shift now. Review ${REVIEW_SCOPE}. Update records, write the letter and call ${TOOL} with review. For the format use ${GUIDE_TOOL}(section="letter").`
+Keep working until a hint unless the owner requests a shift. A soft hint allows a shift at a stage boundary. At the final hint shift now. Review ${REVIEW_SCOPE}. Update records, finish the letter and call ${TOOL} with review. For the format use ${GUIDE_TOOL}(section="letter").`
 }
 
 // In a tag that names the mod: the agent tells this section from the owner's own instructions.
@@ -166,9 +167,9 @@ export const GRAPH_LAYOUT = `Default internal Markdown records live in .shift/hi
 
 function editingRules(managed: boolean) {
   const mapped = managed ? ` For existing mapped documents use ${READ_TOOL}(path, numbered=true).` : ''
-  return `Use ${RECORD_TOOL}(action="read", name="BOARD.md", numbered=true) for stored records.${mapped} Keep the revision. Replace with ${RECORD_TOOL}(action="replace", revision=..., lines="7-12", replacement=...) and the same name or path. Supply only new Markdown. Lines start at 1 and include both ends. Use "7" for one line or "all" for the whole text. Internal records also accept a unique find instead of lines. Use revision="new" for a missing record. After a conflict reread the whole item and reassess the edit.
+  return `Use ${RECORD_TOOL}(action="read", name="BOARD.md", numbered=true) for stored records.${mapped} Use section or sections for whole topics including children. Batch files with reads, each with name or path and optional section. Reuse the revision. Replace with ${RECORD_TOOL}(action="replace", revision=..., lines="7-12", replacement=...) and the same name or path. Use new Markdown and absolute 1-based lines, inclusive. Use "7" for one line or "all" for the whole text. Internal records also accept a unique find instead of lines. For one or more leaf sections use edits=[{"section":"Next","replacement":"Check the result."},{"section":"Hold","append":"Keep the sample."}] instead. Use revision="new" for a missing record. After a conflict reread the whole item and reassess the edit.
 
-For a draft, use checkout on the record, edit its returned path and apply its revision. Recover interrupted edits with drafts or remove them with discard. Import validates all candidate records before adopting them together. To retire current knowledge, move any loose original first, then delete at its revision. Edit file-backed records directly.`
+For a draft use checkout, edit the returned file, then apply with its revision. Recover with drafts or remove with discard. Import validates all candidate records before adopting them together. To retire current knowledge, move any loose original first, then delete at its revision. Edit file-backed records directly.`
 }
 const DOC_FORMAT = `Managed documentation. Follow the knowledge rules in \`${SHIFT_FILE}\`. Give each mapped document a frontmatter description saying when to open it. Group topics under ## headings. ${SECTION_SUMMARIES}
 
@@ -198,7 +199,7 @@ ${described(LETTER_SECTIONS, {
   Hold: 'details and constraints to keep through the shift',
 })}
 
-Use shift_record(action="list") for the revision, then shift_record(action="replace", name="letter.md", revision=..., lines="all", replacement=...) with the new letter. Use revision="new" if missing. On conflict reread and reconcile. Edit a file-backed letter directly.
+Start fresh this stretch. Use shift_record(action="list", name="letter.md") for the revision, then replace with lines="all". Reuse the receipt revision and update changed sections with edits. Check all four before shifting. On conflict reread and reconcile. Edit file-backed letters directly.
 
 Call shift with the letter path, after and review. ${REVIEW_DESCRIPTION} Choose continue for autonomous work and wait for the owner's input.`
 
@@ -226,12 +227,15 @@ export const GUIDES: Record<(typeof GUIDE_SECTIONS)[number], string> = {
   migration: UPGRADE_GUIDE,
 }
 
-export function guideFor(section: (typeof GUIDE_SECTIONS)[number] | undefined, managed: boolean) {
+// Upgrade steps refer to literal destinations even when a configured source lives elsewhere.
+export function guideFor(section: (typeof GUIDE_SECTIONS)[number] | undefined, managed: boolean, files?: Settings['files']): string {
+  if (section === 'migration') return UPGRADE_GUIDE
+  const place = (text: string) => (files ? atPlaces(text, files) : text)
+  if (!section) return [place(GUIDE_FLOW.trimEnd()), place(managed ? GUIDE_RECORDS : recordGuide(false)), UPGRADE_GUIDE].join('\n\n')
   if (!managed) {
-    if (section === 'docs') return NATIVE_DOCS
-    if (section === 'editing') return editingRules(false)
-    if (section === 'records') return recordGuide(false)
-    if (!section) return [GUIDE_FLOW, recordGuide(false), UPGRADE_GUIDE].join('\n\n')
+    if (section === 'docs') return place(NATIVE_DOCS)
+    if (section === 'editing') return place(editingRules(false))
+    if (section === 'records') return place(recordGuide(false))
   }
-  return section ? GUIDES[section] : GUIDE
+  return place(GUIDES[section])
 }

@@ -77,7 +77,8 @@ Install or update separately with `npm install -g @iiiokojiadbi/shift@latest`. R
 
 1. Stop older clients and back up the entire project, including its private `.shift/` directory. For a bbolt archive, use an independent copy without hard links. On Windows and Linux with musl, [convert the archive offline](records.md#upgrade-the-archive) before resuming writes.
 2. Update the plugin in each host you use. Update the [workspace CLI](#workspace-cli) separately if installed. Reload the plugin or reopen the session.
-3. The main session refreshes the working map and preserves your rules. The agent adds section summaries as it edits documentation. Ask it to run `shift_setup` for a list of missing summaries.
+3. When upgrading a bbolt project or a board with older settings, the main agent gets a short migration note. It checks the inventory, reconciles any waiting letter and verifies the records before making a shift to resume your request. The note stays out of worker instructions. Its private delivery marker in `.shift/history.db.upgrade` tracks the offer, not completion. A previous backup alone does not trigger it.
+4. To check or resume manually, ask the main agent to run `shift_setup(section="migration")` and follow `shift_guide(section="migration")`. The full `shift_setup` lists missing summaries. Keep shared documents in place and tell the agent whether to bring a configured external glossary inside Shift.
 
 Saved shifts keep their original contents. A shift accepted by an older version can finish without `review`. New `shift` calls require it.
 

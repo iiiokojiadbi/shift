@@ -1,6 +1,7 @@
 // Generated from core/src by scripts/sync-core.ts — edit the source, not this copy.
 import { BOARD } from './layout'
 import { formatK } from './markdown'
+import type { Settings } from './settings'
 import { SHIFT_CHECKLIST } from './texts/prompts'
 import type { Gauge, HintTargets, Reading } from './types'
 
@@ -40,28 +41,54 @@ export const SOURCES = {
 // A history smaller than the base or the last hint was let go by a way the mod did not see (a cleared session, a
 // compaction it was not told of): counting from the old base would put the next hint far off, so it starts again here.
 function rebased(gauge: Gauge, tokens: number): Gauge {
-  return gauge.base !== null && tokens < (gauge.hinted ?? gauge.base) ? { ...gauge, base: tokens, hinted: null, growth: {} } : gauge
+  if (gauge.base === null || tokens >= (gauge.hinted ?? gauge.base)) return gauge
+  const { progressAt: _previous, offeredProgress: _offer, ...rest } = gauge
+  return { ...rest, base: tokens, hinted: null, growth: {} }
+}
+
+export function hintOptions({ soft, progress }: Settings['hints']) {
+  return { softHints: soft, progress }
+}
+
+const PROGRESS_STEP = 50_000
+export const PROGRESS_PREFIX = 'Context estimate: '
+
+// Keep progress separate from shift milestones. A late sample consumes all the steps it crossed.
+export function contextProgress(gauge: Gauge, reading: Reading) {
+  const { tokens, window, threshold, hintTargets: overrides } = reading
+  const limit = threshold ?? window
+  const base = gauge.base
+  if (base === null || tokens === undefined || tokens < base + PROGRESS_STEP) return { gauge, text: null }
+  const progressAt = base + Math.floor((tokens - base) / PROGRESS_STEP) * PROGRESS_STEP
+  if (progressAt <= Math.max(gauge.progressAt ?? 0, gauge.offeredProgress ?? 0)) return { gauge, text: null }
+  // A reminder consumes this crossing even if a later change of window resets hinted.
+  const next = { ...gauge, progressAt }
+  const target = overrides?.final ?? finalAt(limit)
+  if (progressAt <= (gauge.hinted ?? 0) || (gauge.hinted ?? 0) >= target || !(limit > tokens)) return { gauge: next, text: null }
+  const text = `${PROGRESS_PREFIX}~${formatK(limit - tokens)} tokens left. Update Next if plans change.`
+  return { gauge: next, text }
 }
 
 // A reading that crosses both milestones gives only the final hint.
-export function shiftHint(
-  current: Gauge,
-  { tokens, window, threshold, hintTargets: overrides, softHints }: Reading,
-): { gauge: Gauge; text: string | null } {
+export function shiftHint(current: Gauge, reading: Reading): { gauge: Gauge; text: string | null } {
+  const { tokens, window, threshold, hintTargets: overrides, softHints } = reading
   if (tokens === undefined) return { gauge: current, text: null }
   const gauge = rebased(current, tokens)
   if (gauge.base === null) return { gauge: { ...gauge, base: tokens, unassisted: false }, text: gauge.unassisted ? UNASSISTED_HINT : null }
 
   const limit = threshold ?? window
   const targets = hintTargets(limit, overrides, softHints)
-  const hinted = { ...gauge, hinted: tokens }
+  const reminder = (text: string) => {
+    const hinted = { ...gauge, hinted: tokens }
+    return { gauge: reading.progress ? contextProgress(hinted, reading).gauge : hinted, text }
+  }
   if (tokens >= firstFinal(gauge.base, limit, targets.final) && (gauge.hinted === null || gauge.hinted < targets.final))
-    return { gauge: hinted, text: finalHint(tokens, limit, gauge.growth) }
+    return reminder(finalHint(tokens, limit, gauge.growth))
 
   if (gauge.hinted === null && nextSoft(gauge.base, tokens, limit, targets) === tokens)
-    return { gauge: hinted, text: softHint(tokens - gauge.base, gauge.growth) }
+    return reminder(softHint(tokens - gauge.base, gauge.growth))
 
-  return { gauge, text: null }
+  return reading.progress ? contextProgress(gauge, reading) : { gauge, text: null }
 }
 
 function softHint(grown: number, growth: Record<string, number>): string {
@@ -162,7 +189,7 @@ export function renderStatus(current: Gauge, { tokens, window, threshold, hintTa
   return lines.join('\n')
 }
 
-export const UNASSISTED_HINT = `The harness let the history go by itself, without your shift: there is no letter, only its digest is in memory. Before going on, read the board \`${BOARD}\`. If resuming a case, read its current card with sft case show ID --json.`
+export const UNASSISTED_HINT = `The harness let the history go by itself, without your shift. Before going on, read the board \`${BOARD}\`. If resuming a case, read its current card with sft case show ID --json.`
 
 // The gauge as an adapter keeps it, and what only the harness knows; how it is kept is the core's. A fresh process
 // (a restart, a reload, a resumed session) starts with none of the stretch counted and restores it once.
@@ -212,14 +239,15 @@ export async function offerHint(keeper: GaugeKeeper): Promise<{ text: string; ta
     delete offered.gauge
     delete offered.text
     delete offered.seen
-    const now = complete(current)
+    // The next prompt retries an unconfirmed estimate. Tools respect the reservation meanwhile.
+    const { offeredProgress: _prior, ...now } = complete(current)
     const hint = shiftHint(now, reading)
     if (hint.text === null) return hint.gauge
     offered.gauge = hint.gauge
     offered.text = hint.text
     offered.seen = now
 
-    return now
+    return hint.text.startsWith(PROGRESS_PREFIX) ? { ...now, offeredProgress: hint.gauge.progressAt } : now
   })
   const { gauge: given, text, seen } = offered
   if (given === undefined || text === undefined || seen === undefined) return null
@@ -228,16 +256,17 @@ export async function offerHint(keeper: GaugeKeeper): Promise<{ text: string; ta
     text,
     // Never over a newer count: a tool's hint given meanwhile, or a stretch begun since, stands.
     take: () =>
-      keeper.update(current =>
-        !sameStretch(seen, current)
-          ? current
-          : {
-              ...current,
-              base: current.base ?? given.base,
-              hinted: current.hinted !== null && current.hinted >= (given.hinted ?? 0) ? current.hinted : given.hinted,
-              unassisted: current.unassisted && given.unassisted,
-            },
-      ),
+      keeper.update(current => {
+        if (!sameStretch(seen, current)) return current
+        const { offeredProgress: _offered, ...rest } = current
+        return {
+          ...rest,
+          base: current.base ?? given.base,
+          hinted: current.hinted !== null && current.hinted >= (given.hinted ?? 0) ? current.hinted : given.hinted,
+          ...(given.progressAt !== undefined && given.progressAt > (current.progressAt ?? 0) ? { progressAt: given.progressAt } : {}),
+          unassisted: current.unassisted && given.unassisted,
+        }
+      }),
   }
 }
 
@@ -284,7 +313,8 @@ async function restore(keeper: GaugeKeeper): Promise<void> {
     const merged = Object.entries(now.growth).reduce((sum, [source, chars]) => addGrowth(sum, source, chars), { ...now, growth })
     const from = now.base ?? base
 
-    return { ...merged, base: from, hinted: now.hinted ?? lastStep(from, reading), whole: true }
+    const restored = { ...merged, base: from, hinted: now.hinted ?? lastStep(from, reading), whole: true }
+    return reading.progress ? contextProgress(restored, reading).gauge : restored
   })
 }
 

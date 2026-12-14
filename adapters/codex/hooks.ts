@@ -18,6 +18,7 @@ import {
   mayUseShiftTool,
   OWNER_NOT_STARTED,
   observeContext,
+  PROGRESS_PREFIX,
   type Project,
   promptRecords,
   RESUME_COMMAND,
@@ -44,6 +45,7 @@ import {
   TOOLS,
   tasksView,
   type WorkerWatch,
+  workingLetterHint,
   wrap,
 } from '../../core/src'
 import { projectAt } from '../npm/store'
@@ -75,6 +77,7 @@ type HookState = {
   docsSettings?: string
   warnings?: string[]
   reportedProblem?: string | null
+  lastRecovery?: string
   usage: Sample
 }
 
@@ -196,7 +199,7 @@ async function contextFor(input: Fields, project: Project, state: HookState, res
   const docsSettings = JSON.stringify([project.settings.docs, project.settings.files.shift, present])
   if (fresh) {
     if (!(await staleLayout(project))) await refreshDocs(project)
-    state.looks = { ...FRESH_LOOKS, docs: await docStamps(project) }
+    state.looks = { ...FRESH_LOOKS, upgradeDelivered: state.looks.upgradeDelivered, docs: await docStamps(project) }
   } else if (state.docsSettings !== docsSettings) {
     if (!(await staleLayout(project))) await refreshDocs(project, { tocs: false })
   }
@@ -521,6 +524,28 @@ export async function runHook(input: Fields, dir: string, file: string, port?: S
       letter = last.prompt ?? `<shift note="from the owner's /unshift">${last.text}</shift>`
     }
     if (letter) notes.push(letter)
+    else if (
+      input.hook_event_name === 'SessionStart' &&
+      input.source === 'compact' &&
+      (!row || row.phase === 'delivered') &&
+      project.settings.enabled
+    ) {
+      const size = transcript
+        ? await stat(transcript).then(
+            info => info.size,
+            () => 0,
+          )
+        : 0
+      const boundary = JSON.stringify([transcript, size, input.turn_id])
+      if (state.lastRecovery !== boundary) {
+        const recovery = await workingLetterHint(project)
+        if (recovery) {
+          notes.push(wrap({ kind: 'hint', body: recovery }))
+          state.lastRecovery = boundary
+        }
+      }
+    }
+    if (submit || tool) delete state.lastRecovery
     if (waiting && letter) {
       state.offered = {
         dir: waiting,
@@ -542,10 +567,10 @@ export async function runHook(input: Fields, dir: string, file: string, port?: S
         state.usage,
         input.transcript_path,
         input.source === 'compact',
-        project.settings.hints.soft,
+        project.settings.hints,
         typeof input.turn_id === 'string' ? input.turn_id : undefined,
       )
-      if (hint) notes.push(wrap({ kind: 'hint', body: hint }))
+      if (hint && !(command === SHIFT_COMMAND && hint.startsWith(PROGRESS_PREFIX))) notes.push(wrap({ kind: 'hint', body: hint }))
     }
     db.query('INSERT OR REPLACE INTO checkpoint VALUES (1, ?)').run(JSON.stringify(state))
     db.exec('COMMIT')

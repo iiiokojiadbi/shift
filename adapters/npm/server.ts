@@ -37,6 +37,7 @@ import {
   FRESH_LOOP,
   gaugeStatus,
   HELD_NOTE,
+  hintOptions,
   initialMap,
   isShiftReview,
   letGoGauge,
@@ -444,7 +445,7 @@ const plugin: Definition = {
         history: async () => growthIn(await ctx.session.context({ sessionID })),
         base: async () => shiftBase(await project(), sessionID),
         reading: async () => ({
-          softHints: (await project()).settings.hints.soft,
+          ...hintOptions((await project()).settings.hints),
           tokens: (await state(sessionID)).fill,
           ...(await limits(sessionID)),
         }),

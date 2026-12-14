@@ -3,7 +3,7 @@ import type { Receipt } from './delivery'
 import { DOCUMENT_CONFLICT, documentVersion } from './documents'
 import { DIR, recordName, SHIFT_FILE, storageName } from './layout'
 import { pendingMap } from './map-import'
-import { sectionRange } from './markdown'
+import { headings, sectionRange } from './markdown'
 import { mechanismNotice, verifyMechanism } from './mechanisms'
 import { keepRecordsOut } from './privacy'
 import type { Project } from './project'
@@ -23,9 +23,14 @@ function recordLines(text: string) {
 
 export function replaceLines(text: string, lines: string, replacement: string) {
   if (lines === 'all') return replacement
+  const rows = recordLines(text)
+  const { start, end, value } = lineChange(rows, lines, replacement)
+  return rows.slice(0, start).join('') + value + rows.slice(end).join('')
+}
+
+function lineChange(rows: string[], lines: string, replacement: string) {
   const range = /^([1-9]\d*)(?:-([1-9]\d*))?$/.exec(lines)
   if (!range) throw new Error('Expected lines like "7", "7-12" or "all".')
-  const rows = recordLines(text)
   const first = Number(range[1])
   const last = Number(range[2] ?? range[1])
   if (last < first || last > rows.length)
@@ -36,7 +41,7 @@ export function replaceLines(text: string, lines: string, replacement: string) {
   const eol = sample?.endsWith('\r\n') ? '\r\n' : '\n'
   const body = replacement.replace(/\r?\n/g, eol)
   const suffix = body && !body.endsWith('\n') && end.endsWith('\n') ? eol : ''
-  return rows.slice(0, first - 1).join('') + body + suffix + rows.slice(last).join('')
+  return { start: first - 1, end: last, value: body + suffix }
 }
 
 export function replacePassage(text: string, find: string, replacement: string, section?: string) {
@@ -64,20 +69,155 @@ export function numberedText(text: string, section?: string) {
     .join('')
 }
 
+export function readBatch(raw: Record<string, unknown>, key: 'path' | 'name'): Record<string, unknown>[] | undefined {
+  if (raw.reads === undefined) return
+  if (
+    Object.keys(raw).some(k => raw[k] !== undefined && k !== 'reads' && !(key === 'name' && k === 'action')) ||
+    !Array.isArray(raw.reads) ||
+    !raw.reads.length
+  )
+    throw Error('Supply reads alone as a nonempty array.')
+  return raw.reads.map(row => {
+    if (
+      !row ||
+      typeof row !== 'object' ||
+      typeof row[key] !== 'string' ||
+      !row[key].trim() ||
+      Object.keys(row).some(k => row[k] !== undefined && ![key, 'section', 'numbered'].includes(k)) ||
+      (row.numbered !== undefined && typeof row.numbered !== 'boolean')
+    )
+      throw Error(`Each read needs a ${key} and optional section and numbered.`)
+    return row
+  })
+}
+
+function readSelection(text: string, raw: Record<string, unknown>) {
+  const numbered = raw.numbered === true
+  if (raw.sections === undefined && raw.section === undefined) return numbered ? numberedText(text) : text
+  if (raw.sections !== undefined && raw.section !== undefined) throw Error('Use section or sections, not both.')
+  const titles = raw.sections === undefined ? [raw.section] : raw.sections
+  if (!Array.isArray(titles) || !titles.length || titles.some(title => typeof title !== 'string' || !title.trim()))
+    throw Error('Provide exact section headings.')
+  const rows = recordLines(text)
+  const ranges = [...new Set<string>(titles)].map(title => sectionRange(text, title)).sort((a, b) => a.first - b.first)
+  // A parent already includes its descendants.
+  let through = 0
+  const blocks: string[] = []
+  for (const { first, after } of ranges) {
+    if (first < through) continue
+    through = after ?? rows.length
+    blocks.push(
+      rows
+        .slice(first, through)
+        .map((line, i) => (numbered ? `${i + first + 1} | ${line}` : line))
+        .join(''),
+    )
+  }
+  return blocks.join('\n')
+}
+
+// Locate all bodies in the same source. Leave headings, summaries and boundary whitespace in place.
+export function editBatch(text: string, edits: unknown) {
+  if (!Array.isArray(edits) || !edits.length) throw Error('Supply a nonempty edits array.')
+  const rows = recordLines(text)
+  if (edits.some(edit => edit?.lines !== undefined)) {
+    const ranges = edits
+      .map(edit => {
+        if (!edit || typeof edit !== 'object' || Object.keys(edit).some(k => k !== 'lines' && k !== 'replacement'))
+          throw Error('Use only line ranges with replacement in a line batch.')
+        return lineChange(rows, field(edit, 'lines'), field(edit, 'replacement'))
+      })
+      .sort((a, b) => b.start - a.start)
+    let before = rows.length
+    for (const { start, end, value } of ranges) {
+      if (end > before) throw Error('Batch ranges overlap.')
+      rows.splice(start, end - start, value)
+      before = start
+    }
+    return rows.join('')
+  }
+  const outline = headings(text)
+  const changes = edits
+    .map(edit => {
+      if (
+        !edit ||
+        typeof edit !== 'object' ||
+        Object.keys(edit).some(k => !['section', 'replacement', 'append'].includes(k)) ||
+        (edit.replacement === undefined) === (edit.append === undefined)
+      )
+        throw Error('Each edit needs a section and either replacement or append.')
+      const { first, after = rows.length } = sectionRange(text, field(edit, 'section'))
+      if (outline.some(h => h.line > first + 1 && h.line <= after)) throw Error('Choose a nested section or use lines to edit a parent.')
+      const append = edit.append !== undefined
+      const body = field(edit, append ? 'append' : 'replacement')
+      const before = rows.slice(0, first + 1).join('')
+      if (before.lastIndexOf('<!--') > before.lastIndexOf('-->') || /<!--|-->/.test(body))
+        throw Error('Use lines for changes involving comments.')
+      let start = first + 1
+      while (start < after && !rows[start]?.trim()) start++
+      if (start < after && rows[start]?.trim().startsWith('<!-- shift:summary')) {
+        if (!rows[start]?.trim().endsWith('-->')) throw Error('Use lines to edit a multiline summary.')
+        start++
+        while (start < after && !rows[start]?.trim()) start++
+      }
+      let end = after
+      while (end > start && !rows[end - 1]?.trim()) end--
+      if (rows.slice(start, end).some(row => /<!--|-->/.test(row))) throw Error('Use lines to preserve embedded comments.')
+      if (append) start = end
+      const last = rows[end - 1] ?? ''
+      const eol = (rows[first]?.endsWith('\n') ? rows[first] : rows[first - 1])?.endsWith('\r\n') ? '\r\n' : '\n'
+      const prefix = start === end && !last.endsWith('\n') ? eol : ''
+      const suffix = last.endsWith('\n') && !body.endsWith('\n') ? eol : ''
+      const value = body ? prefix + body.replace(/\r?\n/g, eol) + suffix : ''
+      return { first, start, end, value }
+    })
+    .sort((a, b) => b.first - a.first)
+  if (new Set(changes.map(c => c.first)).size !== changes.length) throw Error('Edit each section only once.')
+  for (const { start, end, value } of changes) rows.splice(start, end - start, value)
+  const next = rows.join('')
+  const updated = headings(next)
+  if (outline.length !== updated.length || outline.some((h, i) => h.title !== updated[i]?.title || h.level !== updated[i]?.level))
+    throw Error('Section edits must preserve headings. Use lines for structural changes.')
+  return next
+}
+
+function replacementText(text: string, raw: Record<string, unknown>) {
+  if (raw.edits !== undefined) {
+    if (['replacement', 'lines', 'find', 'section'].some(k => raw[k] !== undefined))
+      throw Error('Use edits without lines, find, section or replacement at the top level.')
+    return editBatch(text, raw.edits)
+  }
+  const replacement = field(raw, 'replacement')
+  if (raw.lines !== undefined) {
+    if (raw.find !== undefined || raw.section !== undefined) throw Error('Use lines without find or section.')
+    return replaceLines(text, field(raw, 'lines'), replacement)
+  }
+  return replacePassage(text, field(raw, 'find'), replacement, raw.section === undefined ? undefined : field(raw, 'section'))
+}
+
 async function editDocument(p: Project, raw: Record<string, unknown>, receipt?: Receipt) {
   const path = field(raw, 'path')
   if (raw.action !== 'replace' || raw.name !== undefined || raw.find !== undefined || raw.section !== undefined)
-    throw Error('Use path with replace, revision, lines and replacement only.')
+    throw Error('Use path with replace, revision and either lines with replacement or edits.')
   const revision = field(raw, 'revision')
   const current = await documentVersion(p, path)
   if (current.revision !== revision) throw Error(DOCUMENT_CONFLICT)
-  const text = replaceLines(current.text, field(raw, 'lines'), field(raw, 'replacement'))
+  const text = replacementText(current.text, raw)
   const saved = await documentVersion(p, path, { revision, text })
   await receipt?.(p, path, current.text, saved.text).catch(() => {})
   return `${path} ${saved.revision}`
 }
 
-export async function editRecord(p: Project, raw: Record<string, unknown>, receipt?: Receipt) {
+export async function editRecord(p: Project, raw: Record<string, unknown>, receipt?: Receipt): Promise<string> {
+  if (raw.reads !== undefined) {
+    if (raw.action !== 'read') throw Error('Use reads only with read.')
+    const results = []
+    for (const request of readBatch(raw, 'name') ?? [])
+      results.push(`${request.name}\n${await editRecord(p, { ...request, action: 'read' })}`)
+    return results.join('\n\n')
+  }
+  if (raw.sections !== undefined && raw.action !== 'read') throw Error('Use sections with read.')
+  if (raw.edits !== undefined && raw.action !== 'replace') throw Error('Use edits with replace.')
   if (raw.path !== undefined) return editDocument(p, raw, receipt)
   if (raw.action === 'inspect' || raw.action === 'confirm') return verifyMechanism(p, raw)
   const w = p.working
@@ -92,7 +232,7 @@ export async function editRecord(p: Project, raw: Record<string, unknown>, recei
     return names.length ? `Imported ${names.join(', ')}. Originals remain on disk.` : 'No new internal files to import.'
   }
   const all = await w.all()
-  if (action === 'list')
+  if (action === 'list' && raw.name === undefined)
     return (
       Object.entries(all)
         .filter(([n]) => w.key(`${DIR}/${n}`))
@@ -108,9 +248,10 @@ export async function editRecord(p: Project, raw: Record<string, unknown>, recei
   if (`${DIR}/${name}` === SHIFT_FILE && pendingMap(r.text)) throw new Error('Map import is pending. Retry at the next session start.')
   if (!r.revision && (await w.disk.exists(`${p.root}/${DIR}/${name}`)))
     throw new Error('Existing Markdown record. Use import to adopt the internal files, or edit the original file.')
+  if (action === 'list') return `${name} ${r.revision || 'new'}`
   if (action === 'read') {
     if (!r.revision) return 'Record missing. Use checkout or replace with lines="all" and revision="new" to create it.'
-    const text = raw.numbered === true ? numberedText(r.text) : r.text
+    const text = readSelection(r.text, raw)
     const path = `${DIR}/${name}`
     const note = isMechanism(path) && !raw.numbered ? await mechanismNotice(p, path, r.text) : ''
     return `${r.revision}\n${note}${text}`
@@ -144,16 +285,9 @@ export async function editRecord(p: Project, raw: Record<string, unknown>, recei
   if (action === 'apply') {
     next = await draft<string>('read', revision)
   } else {
-    const replacement = field(raw, 'replacement')
     if (!version || revision !== r.revision)
       throw new Error('Record changed. Read the whole record, review the changes and reapply only the edits still needed.')
-    if (raw.lines !== undefined) {
-      if (raw.find !== undefined || raw.section !== undefined) throw new Error('Use lines without find or section.')
-      next = replaceLines(r.text, field(raw, 'lines'), replacement)
-    } else {
-      const find = field(raw, 'find')
-      next = replacePassage(r.text, find, replacement, raw.section === undefined ? undefined : field(raw, 'section'))
-    }
+    next = replacementText(r.text, raw)
   }
   const bad = recordProblem(name, next)
   if (bad) throw new Error(bad)

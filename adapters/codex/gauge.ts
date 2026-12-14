@@ -1,7 +1,16 @@
 import { createReadStream } from 'node:fs'
 import { open, stat } from 'node:fs/promises'
 import { createInterface } from 'node:readline'
-import { FRESH_GAUGE, type Gauge, letGoGauge, type Reading, renderStatus, shiftHint } from '../../core/src'
+import {
+  contextProgress,
+  DEFAULT_SETTINGS,
+  FRESH_GAUGE,
+  type Gauge,
+  letGoGauge,
+  type Reading,
+  renderStatus,
+  shiftHint,
+} from '../../core/src'
 import { fields } from './protocol'
 
 const SAMPLE_BYTES = 256 * 1024
@@ -81,10 +90,11 @@ export function status({ gauge, reading }: Sample, softHints = true) {
 
 // The checkpoint ties the reading and the outstanding hint to their own rollout offsets.
 // Skip long tool results by seeking to the tail and retry an incomplete last record on the next call.
-export async function sample(state: Sample, transcript: string, reset: boolean, softHints = true, turn?: string) {
+export async function sample(state: Sample, transcript: string, reset: boolean, hints = DEFAULT_SETTINGS.hints, turn?: string) {
   const handle = await open(transcript, 'r').catch(() => null)
   if (!handle) return null
   let hint: string | null = null
+  let measured = false
   try {
     const { size } = await handle.stat()
     if (state.transcript && state.transcript !== transcript) state.offset = 0
@@ -119,7 +129,8 @@ export async function sample(state: Sample, transcript: string, reset: boolean, 
             delete state.offer
           }
           Object.assign(state, usageReading(state.reading, state.gauge, tokens, info.model_context_window))
-          const next = shiftHint(state.gauge, { ...state.reading, softHints })
+          measured = true
+          const next = shiftHint(state.gauge, { ...state.reading, softHints: hints.soft })
           state.gauge = next.gauge
           hint = next.text ?? hint
         } catch {
@@ -129,6 +140,12 @@ export async function sample(state: Sample, transcript: string, reset: boolean, 
       state.offset = start + newline + 1
     }
     if (hint) state.offer = { transcript, offset: size, text: hint, ...(turn ? { turn } : {}) }
+    // Progress only describes the latest sample. Never retry an old estimate or displace a shift reminder.
+    if (measured && hints.progress) {
+      const progress = contextProgress(state.gauge, state.reading)
+      state.gauge = progress.gauge
+      hint ??= progress.text
+    }
   } finally {
     await handle.close()
   }

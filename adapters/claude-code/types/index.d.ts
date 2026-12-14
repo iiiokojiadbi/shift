@@ -1,7 +1,15 @@
 // The contract must be self-contained: ShiftAfter, Gauge, PendingShift, Looks, WaitNote and LoopState mirror the core's types of the same name.
 export type ShiftAfter = 'continue' | 'wait'
 export type ShiftReview = 'updated' | 'no_changes_needed'
-export type Gauge = { base: number | null; hinted: number | null; unassisted: boolean; growth: Record<string, number>; whole: boolean }
+export type Gauge = {
+  base: number | null
+  hinted: number | null
+  progressAt?: number
+  offeredProgress?: number
+  unassisted: boolean
+  growth: Record<string, number>
+  whole: boolean
+}
 
 export type PendingShift = {
   after: ShiftAfter
@@ -94,6 +102,9 @@ declare module 'claude-code' {
       lines?: string
       find?: string
       replacement?: string
+      reads?: Array<{ name: string; section?: string; numbered?: boolean }>
+      sections?: string[]
+      edits?: Array<{ lines: string; replacement: string } | { section: string; replacement?: string; append?: string }>
       section?: string
     }
     mcp__shift__shift_history: {
@@ -105,7 +116,10 @@ declare module 'claude-code' {
       query?: string
     }
     mcp__shift__shift_status: Record<never, never>
-    mcp__shift__shift_setup: { section?: 'runtime' | 'tasks' | 'sbd' }
+    mcp__shift__shift_setup: { section?: 'migration' | 'runtime' | 'tasks' | 'sbd' }
+    mcp__shift__shift_read:
+      | { path: string; section?: string; numbered?: boolean }
+      | { reads: Array<{ path: string; section?: string; numbered?: boolean }> }
     mcp__shift__doc_outline: { path: string }
     mcp__shift__docs_mentioning: { file: string } | { files: string[] }
   }

@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test'
+import { renderAbout, shiftFill } from '../src/about'
 import { countGrowth, FRESH_GAUGE, type GaugeKeeper, gaugeStatus, lastStep, letGoGauge, offerHint, takeHint } from '../src/hint'
 import type { Gauge, Reading } from '../src/types'
 
@@ -91,4 +92,68 @@ test('a hint offered with a prompt never takes the count back below a hint given
   offered.kept.gauge = later.kept.gauge
   await hint?.take()
   expect(offered.kept.gauge?.hinted).toBe(900_000)
+})
+
+test('context estimates are opt-in, coalesce jumps and never claim either shift reminder', async () => {
+  const reading: Reading = { tokens: 20_000, window: 1_000_000, threshold: 900_000 }
+  const { port, kept } = keeper(reading)
+  expect(await takeHint(port)).toBeNull()
+  reading.tokens = 70_000
+  expect(await takeHint(port)).toBeNull()
+  reading.progress = true
+  expect(await takeHint(port)).toContain('~830K tokens left')
+  expect(await takeHint(port)).toBeNull()
+  reading.tokens = 225_000
+  expect(await takeHint(port)).toContain('~675K tokens left')
+  expect(await takeHint(port)).toBeNull()
+  expect(kept.gauge?.hinted).toBeNull()
+  reading.tokens = 540_000
+  expect(await takeHint(port)).toContain('grown by')
+  expect(await takeHint(port)).toBeNull()
+  reading.tokens = 570_000
+  expect(await takeHint(port)).toContain('~330K tokens left')
+  reading.tokens = 760_000
+  expect(await takeHint(port)).toContain('Shift now')
+  reading.tokens = 830_000
+  expect(await takeHint(port)).toBeNull()
+  reading.tokens = 10_000
+  expect(await takeHint(port)).toBeNull()
+  reading.tokens = 59_999
+  expect(await takeHint(port)).toBeNull()
+  reading.tokens = 60_000
+  expect(await takeHint(port)).toContain('~840K tokens left')
+})
+
+test('context estimates resume from the latest crossing and a dropped prompt does not claim one', async () => {
+  const reading: Reading = { tokens: 181_000, window: 1_000_000, threshold: undefined, progress: true, softHints: false }
+  const { port, kept } = keeper(reading, {}, 20_000)
+  kept.gauge = FRESH_GAUGE
+  expect(await takeHint(port)).toBeNull()
+  reading.tokens = 220_000
+  const offer = await offerHint(port)
+  expect(offer?.text).toContain('~780K tokens left')
+  expect((await offerHint(port))?.text).toBe(offer?.text)
+  reading.tokens = 620_000
+  expect(await takeHint(port)).toContain('~380K tokens left')
+  await offer?.take()
+  expect(await takeHint(port)).toBeNull()
+  reading.tokens = 670_000
+  await (await offerHint(port))?.take()
+  expect(await takeHint(port)).toBeNull()
+  kept.gauge = letGoGauge(false)
+  expect(await takeHint(port)).toBeNull()
+  reading.tokens = 720_000
+  expect(await takeHint(port)).toContain('~280K tokens left')
+})
+
+test('restart restores the exact base across a progress boundary', async () => {
+  const about = renderAbout({ about: 'a', sessionId: 's', at: 0, after: 'wait', result: 'shifted', tokensAfter: 20_600 })
+  const reading: Reading = { tokens: 70_700, window: 500_000, threshold: undefined, progress: true }
+  const { port, kept } = keeper(reading, {}, shiftFill(about, 's'))
+  kept.gauge = FRESH_GAUGE
+  expect(await takeHint(port)).toBeNull()
+  reading.tokens = 71_000
+  expect(await takeHint(port)).toBeNull()
+  reading.tokens = 120_600
+  expect(await takeHint(port)).toContain('Context estimate:')
 })

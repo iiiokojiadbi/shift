@@ -107,6 +107,9 @@ function load(root: string, chars = 200_000, entries?: () => unknown[]) {
     on,
     call,
     saved,
+    setTokens: (tokens: number) => {
+      ctx.getContextUsage = () => ({ tokens, contextWindow: 200_000 })
+    },
     api: pi,
     command: (name: string, args = '') => commands.get(name)?.(args, ctx),
     active: () => active,
@@ -314,6 +317,11 @@ test("a waiting letter: pi's own let-go waits for the shift, an extension's mess
   ])
   await told.on('session_start')
   await told.on('input', { text: 'hi', source: 'interactive' })
+  // This old project still needs its upgrade note, but its letter has already reached the branch.
+  const first = (await told.on('before_agent_start', run())) as { message: { content: string } }
+  expect(first.message.content).toContain('one-time project upgrade')
+  expect(first.message.content).not.toContain(note.context)
+  await told.on('input', { text: 'again', source: 'interactive' })
   expect(await told.on('before_agent_start', run())).toBeUndefined()
 })
 
@@ -675,4 +683,21 @@ test('Shift commands are available before the first prompt of a main chat', asyn
     await host.command(command)
     expect(host.saved).not.toContainEqual({ type: 'custom', customType: 'shift:role', data: 'worker' })
   }
+})
+
+test('context progress reaches the next prompt once when enabled', async () => {
+  const pi = load(await project({ '.shift/settings.toml': '[hints]\nprogress = true\n' }))
+  await pi.on('session_start')
+  const prompt = async () =>
+    JSON.stringify(
+      (await pi.on('before_agent_start', {
+        systemPromptOptions: { sections: {}, contextFiles: [] },
+        messageType: 'user',
+        text: 'Continue',
+      })) ?? '',
+    )
+  await prompt()
+  pi.setTokens(100_000)
+  expect(await prompt()).toContain('Context estimate:')
+  expect(await prompt()).not.toContain('Context estimate:')
 })

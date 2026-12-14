@@ -1,9 +1,20 @@
 import { mechanismOperation } from './mechanisms.mjs'
-import { contentID, currentRecords, workingOperation } from './records.mjs'
+import { contentID, currentRecords, recordKey, workingOperation } from './records.mjs'
 
-export const readActions = new Set(['mechanism-status', 'page', 'links-list', 'working-list', 'list', 'read', 'waiting', 'search'])
+export const readActions = new Set([
+  'letter-state',
+  'mechanism-status',
+  'page',
+  'links-list',
+  'working-list',
+  'list',
+  'read',
+  'waiting',
+  'search',
+])
 
 export function missingArchive(action) {
+  if (action === 'letter-state') return 'missing'
   if (action === 'mechanism-status') return { state: 'unverified' }
   if (action === 'links-list' || action === 'search') return []
   if (action === 'working-list') return {}
@@ -39,7 +50,7 @@ function initialID(r) {
 }
 
 function publicEntry(entry, files) {
-  const { key: _key, initial: _initial, receipt: _receipt, completion, ...rest } = entry
+  const { key: _key, initial: _initial, receipt: _receipt, letterSource: _source, completion, ...rest } = entry
   return { ...rest, ...(completion ? { completion: Number(completion) } : {}), files }
 }
 
@@ -92,12 +103,40 @@ function rotate(store, limit) {
   }
 }
 
+// The letter's channel can outlive several delivery keys. Keep one baseline per private
+// working letter, independent of retained history. Never sample live text at acknowledgement.
+function privateLetter(store, session) {
+  if (!session) return
+  const key = recordKey('letter.md', session)
+  const record = store.working.get(key)
+  if (record) return { channel: contentID(key), revision: record.revision, digest: contentID(record.text) }
+}
+
+function markDelivered(store, entry) {
+  const source = entry.letterSource
+  if (!source) return
+  const key = `meta:letter:${source.channel}`
+  const previous = store.proof(key)
+  if (previous && previous.completion >= entry.completion) return
+  store.setProof(key, { revision: source.revision, digest: source.digest, completion: entry.completion })
+}
+
+function letterState(store, r) {
+  if (store.waiting.get(r.key || r.session)) return 'waiting'
+  const current = privateLetter(store, r.session)
+  if (!current) return 'missing'
+  const prior = store.proof?.(`meta:letter:${current.channel}`)
+  if (!prior) return 'unknown'
+  return current.revision === prior.revision || current.digest === prior.digest ? 'same' : 'changed'
+}
+
 function receipt(store, r) {
   if (!r.session) throw new Error('session is required')
   const current = store.waiting.get(r.session)
   if (r.action === 'received' && current !== undefined && current === r.id) {
     if (!r.deferRotation && r.limit < 1) throw new Error('missing retention limit')
     const entry = getShift(store, current)
+    markDelivered(store, entry)
     store.shifts.set(current, { ...entry, receipt: { session: r.session, at: new Date().toISOString() } })
     store.waiting.delete(r.session)
     if (!r.deferRotation) rotate(store, r.limit)
@@ -114,11 +153,16 @@ function withoutDigestCount(about) {
 function begin(store, r) {
   if (!mayCreate(r)) throw new Error('missing shift records')
   const initial = initialID(r)
+  const channel = r.session && contentID(recordKey('letter.md', r.session))
   const about = withoutDigestCount(r.about)
   // The same pending request may be retried by either version, even with another request key.
   let alternate
   for (const [, entry] of store.shifts.entries(true)) {
     if (entry.key !== r.key && entry.state !== 'pending') continue
+    if (entry.letterSource && entry.letterSource.channel !== channel) {
+      if (entry.key === r.key) throw Error('shift request key already used by another letter channel')
+      continue
+    }
     if (entry.initial === initial) return entry.id
     if (about.includes('\ntokens: unknown\nsession: ')) {
       alternate ??= initialID({
@@ -135,14 +179,16 @@ function begin(store, r) {
       throw new Error('working records changed before saving. Reread the records in full and reassess the shift before trying again.')
   }
   const prior = store.shifts.get(r.compare)
-  if (prior) {
+  if (prior && (!prior.letterSource || prior.letterSource.channel === channel)) {
     const original = { ...prior.files }
     delete original['summary.md']
     const current = Object.fromEntries(Object.entries(r.files).map(([name, body]) => [name, contentID(body)]))
     if (sameRecords(original, current)) return ''
   }
   const id = `s-${store.next('shifts').toString(16).padStart(16, '0')}`
-  save(store, { id, key: r.key, initial, state: 'pending', about, files: {} }, r.files)
+  const source = r.file === 'letter.md' && r.expected ? privateLetter(store, r.session) : undefined
+  const letterSource = source && source.digest === contentID(r.files['letter.md']) ? source : undefined
+  save(store, { id, key: r.key, initial, state: 'pending', about, files: {}, ...(letterSource ? { letterSource } : {}) }, r.files)
   return id
 }
 
@@ -180,7 +226,10 @@ function finish(store, r) {
   if (r.state === 'complete') {
     if (r.session) {
       if (r.wait) store.waiting.set(r.session, entry.id)
-      else store.waiting.delete(r.session)
+      else {
+        markDelivered(store, entry)
+        store.waiting.delete(r.session)
+      }
     }
     if (!r.deferRotation) rotate(store, r.limit)
   }
@@ -251,11 +300,27 @@ function updateLinks(store, r) {
 }
 
 export function transact(store, r) {
+  if (r.action === 'letter-state') return letterState(store, r)
   if (r.action === 'mechanism-status' || r.action === 'mechanism-confirm') return mechanismOperation(store, r)
   if (r.action === 'links-list') return store.links?.() ?? []
   if (r.action === 'link-add' || r.action === 'link-remove') return updateLinks(store, r)
-  if (r.action === 'working-list' && r.key === 'with-links')
-    return { records: currentRecords(store, r.session), links: store.links?.() ?? [] }
+  if (r.action === 'working-list' && r.key) {
+    const converted = store.proof?.('meta:upgrade-review') === true
+    const upgrade = store.legacy === true || converted
+    if (r.key === 'upgrade') return upgrade
+    if (r.key === 'with-links')
+      return { records: currentRecords(store, r.session), links: store.links?.() ?? [], ...(upgrade ? { upgrade } : {}) }
+    if (r.key === 'migration') {
+      // Match the shared import view. Never expose a session's private working letter.
+      return {
+        format: store.legacy ? 'bbolt' : 'LMDB',
+        converted,
+        records: currentRecords(store, ''),
+        waiting: [...store.waiting.entries()].length,
+        pending: [...store.shifts.entries()].filter(([, entry]) => entry.state === 'pending' || entry.state === 'unsettled').length,
+      }
+    }
+  }
   if (r.action === 'waiting' || r.action === 'received') return receipt(store, r)
   if (!store.initialized) {
     if (r.action === 'working-list' || r.action === 'page' || r.action === 'list' || r.action === 'search') return missingArchive(r.action)
@@ -284,7 +349,8 @@ export function transact(store, r) {
           .filter(([name]) => !r.file || r.file === name)
           .map(([name, digest]) => [name, readContent(store, name, digest)]),
       )
-      return { ...entry, ...(entry.completion ? { completion: Number(entry.completion) } : {}), files }
+      const { letterSource: _source, ...publicData } = entry
+      return { ...publicData, ...(entry.completion ? { completion: Number(entry.completion) } : {}), files }
     }
     case 'delete': {
       const entry = getShift(store, r.id)

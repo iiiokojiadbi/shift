@@ -3,15 +3,17 @@ import { BOARD, BOARD_KEY, DIR, EMPTY_BOARD, KINDS, KNOWLEDGE, NAMES, OWNER, SET
 import { pendingMap, prepareMapImport } from './map-import'
 import { basename } from './paths'
 import { ARCHIVE_DB } from './saved'
-import { DEFAULT_SETTINGS, type ParsedSettings, parseSettings, type Settings, settingsDocument } from './settings'
+import { DEFAULT_SETTINGS, type ParsedSettings, parseSettings, SETTINGS_SCHEMA, type Settings, settingsDocument } from './settings'
 import { legacyBoardStore, type Store } from './store'
 import { FIRST_DECISION, OFF_START } from './texts/prompts'
+import { queueUpgrade, UPGRADE_MARK } from './upgrade'
 import { WorkingRecords } from './working'
 
 // One project as an operation of the mod sees it: its files and its settings, read once when the operation starts.
 // A settings file that does not parse leaves the mod on with the defaults — turning it off by a typo would be silent —
 // and its problem is told to the owner at the session's start and refuses a shift until the owner fixes it.
 export type Project = {
+  upgradeMark?: boolean
   actor?: string | undefined
   // Some hosts scope delivery receipts to a branch or a particular accepted shift.
   deliveryKey?: string
@@ -91,8 +93,8 @@ export function visibleMap(project: Project, text: string | null) {
   return project.settings.docs.exclude.includes(pending.path) ? pending.rules : ''
 }
 
-// `lifecycle` says what the caller may write: `'start'` is a session's start, which migrates what is there and never
-// creates anything; `'init'` is the owner's word to start Shift in a project that has none. Every other load is read-only.
+// `lifecycle` says what the caller may write: `'start'` is a session's start, which migrates existing projects and
+// never starts a new one; `'init'` is the owner's word to start Shift in a project that has none. Every other load is read-only.
 export async function loadProject(
   store: Store,
   root: string,
@@ -101,12 +103,14 @@ export async function loadProject(
   lifecycle?: 'start' | 'init',
 ): Promise<Project> {
   const path = `${root}/${SETTINGS}`
+  let upgradeMark = false
   const project = (text: string | null, parsed: ParsedSettings | string): Project => {
     const problem = typeof parsed === 'string' ? parsed : null
     const p: Project = {
       store,
       root,
       actor,
+      ...(upgradeMark ? { upgradeMark } : {}),
       settingsText: text,
       problem,
       settings: typeof parsed === 'string' ? DEFAULT_SETTINGS : parsed.settings,
@@ -146,6 +150,7 @@ export async function loadProject(
   // the defaults, has not started Shift.
   const dir = `${root}/${DIR}`
   const listed = await store.stamps(dir).catch(() => null)
+  upgradeMark = listed?.[UPGRADE_MARK] !== undefined
   const looseBoard =
     listed && Object.keys(listed).length
       ? Object.hasOwn(listed, BOARD_KEY) && !Object.hasOwn(listed, NAMES.board)
@@ -183,7 +188,18 @@ export async function loadProject(
   if (typeof document === 'string') return project(source, document)
   const current = project(source, document)
   const initialize = source !== document.next || current.settings.docs.exclude.length > 0
-  if ((!initialize && current.settings.enabled) || (await staleLayout(current))) return current
+  if (await staleLayout(current)) return current
+  if (lifecycle === 'start' && !current.upgradeMark) {
+    try {
+      await queueUpgrade(current, document.version < SETTINGS_SCHEMA)
+    } catch {
+      current.problem =
+        'Unable to prepare the upgrade review. Check archive access, Git exclusions and write access to .shift/, then reopen the project.'
+      return current
+    }
+    upgradeMark = Boolean(current.upgradeMark)
+  }
+  if (!initialize && current.settings.enabled) return current
   const updated = parseSettings(document.next)
   if (typeof updated === 'string') return project(source, updated)
   const legacy = current.settings.files.legacyMap

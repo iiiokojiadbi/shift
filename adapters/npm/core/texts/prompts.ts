@@ -26,7 +26,11 @@ import type { HandedBack, PendingShift, Recent, SessionFile, ShiftAfter, Work } 
 import { REVIEW_SCOPE } from './tools'
 
 // The `note=` of each kind of note the mod tells the agent, so it tells the note from what the note came with.
+export const UPGRADE_NOTE =
+  'Before other work, run shift_setup(section="migration") and shift_guide(section="migration"). Reconcile any waiting letter with the board. Complete the safe migration steps now. Once verified, write a fresh letter preserving the original request and shift with review, even before a hint.'
+
 export const NOTE_KINDS = {
+  migration: 'one-time project upgrade',
   hint: 'a hint from the mod, not part of what it came with',
   records: "the mod's check of the records just changed",
   map: 'changes to the documentation map',
@@ -51,7 +55,7 @@ export function compactInstructions(shift: Pick<PendingShift, 'hold' | 'board' |
 // Added to an automatic compaction the agent did not ask for.
 export function unassistedInstructions(files: Settings['files']): string {
   return atPlaces(
-    `The agent did not shift before this point, so there is no letter. Its current board is identified by ${BOARD}, the owner's decisions at ${OWNER}. Keep the overall goal and how it evolved, open tasks with their status, decisions with their reasons, exact paths, commands, error texts and values. End with a short "Where to continue" section.`,
+    `The agent did not shift before this point. A working letter may exist. Its current board is identified by ${BOARD}, the owner's decisions at ${OWNER}. Keep the overall goal and how it evolved, open tasks with their status, decisions with their reasons, exact paths, commands, error texts and values. End with a short "Where to continue" section.`,
     files,
   )
 }
@@ -71,7 +75,7 @@ export function knowledgePlacement(knowledge: Placement | null, owner = OWNER): 
 
 export function renderWorkerContext(records: readonly SessionFile[], managed = true) {
   const doctrine = `<${MOD} note="worker instructions">
-Follow the owner's decisions and use the project glossary. ${managed ? 'Follow the project style and use the map for managed docs.' : 'Native docs: use project tools and conventions without adding Shift markup.'} Open relevant knowledge and linked ↳ topics with shift_read when available. Report results, conflicts, verified procedures and pitfalls, mechanisms worth explaining so the next stretch can skip retracing code, and needed record changes to the main session. Only the main session manages Shift records and makes shifts.
+Follow the owner's decisions and use the project glossary. ${managed ? 'Follow the project style and use the map for managed docs.' : 'Native docs: use project tools and conventions without adding Shift markup.'} Open relevant knowledge and linked ↳ topics with shift_read when available. Report results, conflicts, verified procedures and pitfalls, and needed record changes to the main session. Flag mechanisms worth explaining or clarifying so the next stretch can skip retracing code. Only the main session manages Shift records and makes shifts.
 </${MOD}>`
   const files = records.length ? records.map(each => fileBlock(each.path, each.text)).join('\n\n') : null
   const observation = { role: 'worker' as const, doctrine, files }

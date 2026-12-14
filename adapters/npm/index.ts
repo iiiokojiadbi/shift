@@ -42,6 +42,7 @@ import {
   formatK,
   gaugeStatus,
   HELD,
+  hintOptions,
   holdOwner,
   initialMap,
   isSaved,
@@ -596,7 +597,7 @@ export default function shift(pi: ExtensionAPI): void {
         const settings = SettingsManager.create(ctx.cwd).getCompactionSettings(ctx.model)
 
         return {
-          softHints: (await project()).settings.hints.soft,
+          ...hintOptions((await project()).settings.hints),
           tokens: usage?.tokens ?? undefined,
           window,
           threshold: settings.enabled ? window - settings.reserveTokens : undefined,

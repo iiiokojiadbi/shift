@@ -63,7 +63,8 @@ Each is one place for its concern; the interface is what a caller must know.
 | `records.ts`, `glossary.ts` | the checks of the records | `checkWork(work, project)` checks the current text. Setup and acceptance also compare a legacy owner record with its most recent snapshot; `checkWritten(path, work, project)` — only the checks of one file; a refusal names the files where the settings put them |
 | `paths.ts` | paths | `dirname` (`.` for a path with no folder), `basename`, `join` (where `.` is the folder itself), `normalize` (null when it climbs out), `resolvePath`, `fromRoot`, `isInside` — one place for a path's folder and name |
 | `settings.ts` | `settings.toml` | `SETTING_KEYS` — a row per key: the version it came in, the kind of its value, where it lives in `Settings`, what it does. `settingsDocument` prepares a schema migration in memory. `parseSettings` returns the settings and the keys set |
-| `setup.ts` | read-only setup report | Shows effective settings, record checks, the session block and document diagnostics. Tasks and runtime checks are separate sections dispatched by the tool table. |
+| `setup.ts` | read-only setup report | Shows effective settings, record checks, the session block and document diagnostics. The tool table also accepts sections for tasks, runtime and migration. |
+| `migration.ts`, `upgrade.ts` | upgrade review | The inventory compares configured paths, loose files and shared stored versions on demand. Main prompt delivery acknowledges the one-time offer independently of archive writes and letter delivery. |
 | `documents.ts`, `runtime/archive/documents.mjs` | mapped document edits | The tool and workspace share a project-local revision cache. The runtime reconciles disk text under the LMDB writer lock and replaces the file only after checking the revision and disk again. |
 | `map.ts`, `changes.ts` | per-session documentation observations | Each observer compares document and section fingerprints with its own checkpoint. A weak map tracks the last full comparison for each live snapshot. The adapters persist checkpoints independently of this clock. |
 | `mechanisms.ts`, `runtime/archive/mechanisms.mjs` | standalone code explanations | The main session inspects a saved record and explicitly confirms its fingerprint against the selected files. The archive keeps one private baseline per mechanism. Ordinary reads compare on demand. |
@@ -104,6 +105,8 @@ sequenceDiagram
 ```
 
 A harness that parks a wait letter in durable history acknowledges `parkWait` before the core publishes the waiting outcome. Every outcome is written to the shift's `about.md` and told to the owner: an aborted turn and a let-go the harness refused are `not shifted`, a failure after the history was let go is `let go, not settled`, a turn that does not start after a settled shift is a row only and its letter waits for the owner's next message. `afterTurn` claims the pending shift in the same change that clears it, so two ends of one turn never let go twice.
+
+For a shift using the chat’s private working letter, acceptance binds the snapshot to that letter’s channel, revision and content hash. Delivery may use a different key, for example after a branch change. Only a matching acknowledgement or a completed shift that carried the letter advances the channel’s comparison baseline. Use the accepted version even if the agent edited its working letter in the meantime. The baseline survives history rotation. See [unassisted recovery](hints.md#the-rule).
 
 ## Where a change goes
 <!-- shift:summary Find the files to update for a new tool, setting, record or adapter. -->

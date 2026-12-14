@@ -2,6 +2,27 @@
 
 The adapters share the project's version number. Newest first.
 
+## 0.56.0
+
+**Upgrade note** — If your project uses a bbolt archive or older settings, [back up the entire project before reopening it](docs/install.md#upgrade-an-existing-project). Refreshing the map at startup can trigger archive conversion. Use one main session per working directory. Workers can share that directory.
+
+### Added
+
+- The main agent gets a one-time [upgrade checklist](docs/records.md#upgrading-an-existing-project) in older projects. `shift_setup(section="migration")` identifies record sources and conflicts without quoting their contents. After verification the agent writes a letter and makes an early shift to resume your request.
+- Batch reads in `shift_read` and `shift_record` fetch whole sections with their subheadings. `shift_record` can return one record’s revision, append to a section or apply several edits to one record or document at the same revision. If any edit fails, the original stays intact.
+- [Case commands](docs/workspace.md#work-on-a-case) accept Markdown descriptions and comments via `--from` and results via `--summary-from`. Pass a file path or `-` for standard input.
+- Optional [context estimates](docs/hints.md#the-rule) tell the main agent how many tokens remain after each 50,000 tokens of growth. Set `progress = true` in `[hints]` to enable them. The default is off.
+
+### Changed
+
+- Agents keep a short working letter as plans change. After an unexpected context reset, Shift can suggest checking a private letter that differs from the last confirmed delivery. A waiting letter takes priority.
+- Agents refine existing [mechanisms](docs/records.md#knowledge-and-where-it-goes) in place and verify them again after changes.
+
+### Fixed
+
+- Updating the generated help for documentation settings preserves the project's own comments and avoids duplicate guidance.
+- The knowledge guide uses the configured owner file when knowledge placement is split.
+
 ## 0.55.0
 
 **Upgrade note** — [Update Shift in every client](docs/install.md#upgrade-an-existing-project) before creating your first mechanism. Older clients can refuse a shift when they encounter this new record format.

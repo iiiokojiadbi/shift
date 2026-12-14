@@ -1,7 +1,7 @@
 import type { EngineInterface } from 'claude-code'
 import { atom, read, update } from 'claude-code'
 import type { GaugeKeeper } from './core/index'
-import { contentChars, countGrowth as countChars, FRESH_GAUGE, gaugeStatus, growthOf, shiftBase } from './core/index'
+import { contentChars, countGrowth as countChars, FRESH_GAUGE, gaugeStatus, growthOf, hintOptions, shiftBase } from './core/index'
 import { projectOf } from './disk'
 
 // The engine lists a module's state from atoms declared in the same file, so each file declares the ones it touches.
@@ -44,7 +44,7 @@ export function keeperOf($: EngineInterface): GaugeKeeper {
       const { tokens, window } = (await $.session.usage()).context
 
       return {
-        softHints: (await projectOf($)).settings.hints.soft,
+        ...hintOptions((await projectOf($)).settings.hints),
         tokens,
         window,
         threshold: tokens === undefined ? undefined : await compactLimit($, window),

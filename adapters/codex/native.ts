@@ -186,7 +186,7 @@ async function serve() {
           const { file } = stateFile(id)
           const state = child ? undefined : await sessionState(file)
           // A child in an embedded host can reread its map through its own startup receipt.
-          const mapRead = name === READ_TOOL && args.path === SHIFT_FILE
+          const mapRead = name === READ_TOOL && args.path === SHIFT_FILE && args.reads === undefined
           const childReceipt = standalone && state?.parentSession !== undefined
           if (
             childReceipt &&

@@ -8,9 +8,12 @@ description: How Shift stores records and tasks, upgrades an existing project, a
 - Layout
 - Starting a project
 - Upgrading an existing project
+  - Review the project first
   - Update the installed plugin
   - Upgrade the archive
+  - Bring the glossary inside Shift
   - Migrate loose legacy records
+  - Verify and continue
 - Board and project tasks
 - OWNER.md, GLOSSARY.md, SHIFT.md
 - Knowledge and where it goes
@@ -42,10 +45,14 @@ Internal records are Markdown stored in `.shift/history.db`. Logical names such 
 
 For an existing mapped project document, the main session can call `shift_read(path="docs/records.md", numbered=true)`, then `shift_record(action="replace", path="docs/records.md", revision=..., lines="7-12", replacement=...)`. The file stays authoritative. The editor and tool share the latest observed text and revision in a private LMDB cache at `.shift/documents.db`. A new read reconciles external changes and interrupted saves. After a conflict reread the entire document and reconsider the edit before retrying. The cache serializes Shift writers. External editors can still race the last disk check and rename. Explicitly mapped folders such as `.github` and `.shift/docs` support the same edits. Local knowledge keeps its record validation even if its folder appears in the documentation settings. The document editor refuses symbolic links.
 
-Use `shift_record(action="read", name="BOARD.md", numbered=true)` to see the revision and numbered Markdown. Line 1 starts after the revision header. Blank lines count. A final newline adds no extra row. Plain `read` keeps the original text. A successful `replace` returns only the name and saved revision.
+Use `shift_record(action="read", name="BOARD.md", numbered=true)` to see the revision and numbered Markdown. Line 1 starts after the revision header. Blank lines count. A final newline adds no extra row. Plain `read` keeps the original text. A successful `replace` returns only the name and saved revision. Reuse it while the text is known. To check one version use `list` with `name`. Read a complete topic with `section` or pass `sections` for several headings in one internal record. Each includes nested headings, once, in source order. Read the full owner record before editing, and reread the entire item after any revision conflict.
+
+For multiple files, pass `reads` instead of the single selection. Each entry takes a `path` for `shift_read` or a `name` for `shift_record(action="read")`, optionally with `section` and `numbered`. Access checks apply to every entry.
+
+Use `replace` with one revision and `edits` to change several parts of the same record or mapped document in one save. Each entry supplies either an original line range and `replacement`, or a unique leaf `section` with `replacement` for its body or `append` for new lines. Use one addressing method throughout. Overlapping ranges and repeated headings fail the whole edit. Use lines for structural changes.
 
 - To change whole lines, use `action="replace"` with the same name and revision, `lines="7"` or `lines="7-12"` (inclusive), and `replacement` containing only the new text. An empty string deletes those lines. The tool keeps the surrounding lines. Read again before using new line numbers.
-- To rewrite a letter, take its revision from `shift_record(action="list")` and call `shift_record(action="replace", name="letter.md", revision=..., lines="all", replacement=...)`. This saves the exact new text. Use `revision="new"` only when creating a missing record. If the revision changed, read the current record and reconcile before retrying.
+- To rewrite a letter, take its revision from `shift_record(action="list", name="letter.md")` and call `shift_record(action="replace", name="letter.md", revision=..., lines="all", replacement=...)`. This saves the exact new text. Use `revision="new"` only when creating a missing record. If the revision changed, read the current record and reconcile before retrying.
 - For a smaller change, pass a unique literal `find` instead of `lines`. An optional `section` title limits the match to that heading's body.
 
 For a recoverable draft, use `checkout`, edit the returned file, then `apply` with its base revision. `drafts` finds interrupted edits for that name in this chat. A conflict or validation failure keeps the draft. Read the current revision, reconcile in a new checkout, then discard the superseded draft. Successful application removes the applied draft. If an editor replaces it during cleanup, the replacement stays at its path. An interrupted cleanup can also leave a recovery file listed by drafts. Compare its text with the current record and remove it after reconciliation. The shift tool still accepts the logical letter path `.shift/letter.md`.
@@ -62,7 +69,15 @@ A project counts as started when it keeps any record of Shift's — the board, a
 Folders alone — `.shift/bin`, `.shift/beads`, `.shift/shifts` — are not records. A project that has only those is not started; once it is, `shift_guide(section="migration")` covers adopting them.
 
 ## Upgrading an existing project
-<!-- shift:summary Upgrade the plugin, convert a legacy bbolt archive safely or import loose records. -->
+<!-- shift:summary Review an old project, migrate the archive and glossary, then verify the records before resuming work. -->
+
+### Review the project first
+
+When the main session gets the one-time upgrade note, do this before resuming other work. Run `shift_setup(section="migration")` for a read-only inventory. Check the board, the original request and any letter delivered to this chat. Resolve a pending shift before preparing another. Preserve other chats' waiting letters. Do not restore or acknowledge another chat's work to clear a count.
+
+Stop competing writers and verify an independent private backup of the project, including settings, configured files, loose records and the entire archive. Keep it outside the project. If a source is unreadable, two versions conflict or a change needs an owner decision, preserve both and resolve the blocker first. Continue the safe steps you can verify. Neither this report nor the notice authorizes deleting originals or changing project policy.
+
+Keep the current documentation mode. Native (`[docs] dirs = []`) follows project conventions without a document map. Managed uses the listed paths. Check existing descriptions, headings and summaries with `shift_setup`. Fill gaps as you revise the affected sections. Do not reformat the whole project, switch modes or move shared documentation for the upgrade. Both modes keep local knowledge.
 
 ### Update the installed plugin
 
@@ -76,28 +91,38 @@ The board now appears as `BOARD.md`. Existing `board.md` tool and CLI requests s
 
 ### Upgrade the archive
 
-Close older clients. Keep a complete backup of the project. Use an independent copy of the database. Shift refuses to migrate a bbolt file with hard links because retiring its contents would also change the linked copies. On Linux with glibc and on macOS, the first write to a legacy bbolt archive transfers it to LMDB under a compatible lock, verifies the converted records and keeps the original bytes in `history.db.bbolt`. Reading a legacy archive leaves its format in place. Old task data under `.shift/beads/` remains independent.
+Close older clients. Keep a complete backup of the project. Use an independent copy of the database. Shift refuses to migrate a bbolt file with hard links because retiring its contents would also change the linked copies. Refreshing a stale map at startup can already write to the archive. Make the backup before reopening the project. On Linux with glibc and on macOS, the first write to a legacy bbolt archive transfers it to LMDB under a compatible lock, verifies the converted records and keeps the original bytes in `history.db.bbolt`. Reading a legacy archive leaves its format in place. Old task data under `.shift/beads/` remains independent.
 
 On Linux with musl, the marketplace installation has no prebuilt lock binding for legacy reads or migration. Convert a separate copy on a Linux system with glibc and the same architecture using the command below. After verification, with all clients closed, replace the musl project's `history.db` with the converted file and keep the original backup.
 
 On Windows, fresh archives use the directory `history.db`. For a legacy bbolt file, stop all writers and convert a disposable copy on a Linux system with glibc and the same architecture. Pass `{"action":"migrate"}` on standard input to `node <installed-package>/archive/cli.mjs <copy>/history.db`; keep the returned digest and counts. Check the working records and waiting letters on the copy. With all clients closed, retain the original Windows file in the backup and place the verified LMDB file in a new `history.db` directory as `data.mdb`. The database creates its own lock file when opened. Reopen and verify the project before resuming writes.
 
-This completes the routine update. Continue below only if the project has loose legacy files to migrate.
+### Bring the glossary inside Shift
+
+Check the configured source, loose `.shift/GLOSSARY.md`, any stored `GLOSSARY.md` and older `knowledge/glossary.md` before switching. The migration report compares even a stored copy hidden by an explicit file setting. If the owner wants an internal glossary, preserve the external original and check Git tracking, references, aliases and `[files] always`. Do not remove or redirect a shared project file. If its purpose is unclear, ask.
+
+For an authorized move, stage a verified copy at `.shift/GLOSSARY.md` only when both internal copies are absent. Never overwrite an existing copy. Remove only the explicit `[files] glossary` override, keeping the backup. Reread the effective settings and active glossary. Reconcile different terms using the glossary guide and the current revision before relying on the internal record. With `commit = false`, import eligible loose records below. With `commit = true`, verify the file directly. A path in `always` stays file-backed. Check the final terms against every source. Keep other configured sources, including owner rules, at their chosen paths.
 
 ### Migrate loose legacy records
 
 If the old settings pointed to an external map with `[files] shift`, startup copies its rules into the internal map when one does not already exist. It rebuilds the generated section, excludes the former path from automatic documentation updates and keeps the original. If the source is inaccessible, startup keeps the old setting and retries at a later start. An existing internal map takes precedence. Use the steps below for loose internal records, including an older `.shift/SHIFT.md`. A directory with `.shift/sessions/` and no board belongs to the separate shift skill. Check the project root and leave that workspace alone.
 
-1. Inventory `.shift/`, configured file sources and any pending work. Stop other writers and make a verified private backup outside `.shift/` before importing or retiring originals. Check the effective settings and diagnostics with `shift_setup`.
+1. Check the inventory for loose sources that differ from stored versions. An imported record takes precedence over a loose copy. Compare the shared letter separately from the private letter for this session.
 2. Run `shift_record(action="import")` for existing internal `BOARD.md`, `letter.md`, `OWNER.md`, `GLOSSARY.md`, `SHIFT.md` and top-level `knowledge/*.md`. The tool validates the missing records as a batch. If it refuses, fix the named source or explicitly archive an obsolete record, then retry. Existing database revisions and loose sources are preserved. A loose letter imported this way seeds chats until they write their own. With `commit = true`, edit the configured files directly. In every project, explicit file sources stay in use at their configured paths.
-3. Review the content before cleanup. Keep the board's current goals and focus. Move lasting decisions and lessons to the appropriate records. If a legacy `knowledge/glossary.md` blocks import, merge its terms into the configured glossary and move the old file out of `.shift/`. If it already exists in the database, retire its loose source first, then use `shift_record(action="delete", name="knowledge/glossary.md", revision=...)` with its current revision. Preserve unresolved owner rules and update the record to the current format when editing it. If the board, owner record or letter is missing, use the guide's `records` and `flow` sections to rebuild it from the project's current evidence.
-4. Read records back with `shift_record(action="read", name=...)` and compare with the loose sources, including sources the import skipped because the database already had a record. Reconcile differences before retiring either version. For `SHIFT.md`, compare the project-authored rules because Shift regenerates the map. Run `shift_setup` again. Move verified loose duplicates into the private archive. Check references to an external map before retiring that copy. Keep `settings.toml`, `history.db`, recoverable drafts, configured files and the optional `bin/` and `beads/` directories.
-5. Archive the old `shifts/`, `briefs/` and `archive/` after checking their contents. Read those loose snapshots in the private archive. `shift_history` lists shifts saved in the database. Review `TASKS.md` and `tasks/` separately. Check IDs and outstanding work before creating any corresponding cases on the Shift board. Keep historical tasks in their original archive. Keep other files until you know their purpose.
+3. Review the content before cleanup. Keep the board's current goals and focus. Move lasting decisions and lessons to the appropriate records. If a legacy `knowledge/glossary.md` blocks import, merge and verify its terms first. With approval move its loose source into the backup. To retire a verified database copy with approval, use `shift_record(action="delete", name="knowledge/glossary.md", revision=...)` with its current revision. Preserve unresolved owner rules and update the record to the current format when editing it. If the board, owner record or letter is missing, use the guide's `records` and `flow` sections to rebuild it from the project's current evidence.
+4. Read records back with `shift_record(action="read", name=...)` and compare with the loose sources, including sources the import skipped because the database already had a record. Reconcile differences before retiring either version. For `SHIFT.md`, compare the project-authored rules because Shift regenerates the map. Run `shift_setup` again. Only retire verified loose duplicates into the private archive with authorization. Check references to an external map before retiring that copy. Keep `settings.toml`, `history.db`, recoverable drafts, configured files and the optional `bin/` and `beads/` directories.
+5. With approval, archive the old `shifts/`, `briefs/` and `archive/` after checking their contents. Read those loose snapshots in the private archive. `shift_history` lists shifts saved in the database. Review `TASKS.md` and `tasks/` separately. Check IDs and outstanding work before creating any corresponding cases on the Shift board. Keep historical tasks in their original archive. Keep other files until you know their purpose.
+
+### Verify and continue
+
+Review old tracker references in owner decisions and project-authored map rules, including any local backlog or beads data. Preserve open work, IDs, history and explicit owner constraints. Resolve contradictory instructions before switching trackers. Earlier traps, lessons and facts remain readable. No bulk rewrite is required.
+
+Repeat `shift_setup(section="migration")`, compare records and retained shifts against the backup and check delivery of any waiting letter for this chat. A successful import alone does not verify the result. A migration note is a one-time request to shift early after verification. Review the affected records and documentation, update the board, write a fresh four-section letter with the original task and next step, then call `shift` with `review` even before a hint. Use `continue` for remaining work you can resume yourself, otherwise `wait`. On return check the board and resume the task. Do not repeat the migration shift just because an old backup remains.
 
 ## Board and project tasks
 <!-- shift:summary Decide what belongs on the shared board, in a task or in the next letter. -->
 
-For unfinished work, use the letter’s existing sections to record what has been verified, what to do or observe next, and which result will finish the task. Track cases on the Shift board and keep case-specific decisions on the card. A shift can proceed without a case. Put the card ID and next concrete step in the working letter when a chat needs to resume a tracked case.
+Start a fresh working letter when a result would be costly to reconstruct. Keep it brief and update only what changes. Before shifting, check all four sections. For unfinished work, use the letter’s existing sections to record what has been verified, what to do or observe next, and which result will finish the task. Track cases on the Shift board and keep case-specific decisions on the card. A shift can proceed without a case. Put the card ID and next concrete step in the working letter when a chat needs to resume a tracked case.
 
 Use `sft case list` and `sft case show <ID>` for the Shift board. Ideas and their points stay separate from tracked work. An epic groups related cases by ID. Each case keeps its sources, criteria, decisions, comments and final summary under a stable project-local ID. [Workspace guide](workspace.md)
 
@@ -164,7 +189,7 @@ Older `traps`, `lessons` and `facts` files appear under Experience with their ex
 
 For runbooks and experience the generated map shows titles, descriptions and level-two topics. Use `shift_read(path, section?)` for a unique heading and its subtree, or omit the section for the whole file. Connect either kind to a mapped document and experience to a runbook with [sft link](workspace.md#read-the-context). The map points to each related topic without loading its text or modifying either source. Both paths must be visible to the reader. Check `shift_setup` after a rename. Experience can link to runbooks even in Native mode.
 
-**Mechanisms** save your next stretch from repeating a difficult investigation. Before tracing unfamiliar code, check the map for an existing explanation. Record one behavior in your own words when following several calls revealed something that would be expensive to rediscover. Skip obvious code and explanations already easy to find. Keep mechanisms self-contained, without documentation links or section hints. Only the title and `about` appear beside the path in the map.
+**Mechanisms** save your next stretch from repeating a difficult investigation. Before tracing unfamiliar code, check the map for an existing explanation. If a step is unclear or you verify an exception, refine the same record in place and repeat the verification below. Record one behavior in your own words when following several calls revealed something that would be expensive to rediscover. Skip obvious code and explanations already easy to find. Keep mechanisms self-contained, without documentation links or section hints. Only the title and `about` appear beside the path in the map.
 
 ```md
 ---
@@ -210,6 +235,8 @@ In `.shift/settings.toml`, the `dirs` list under `[docs]` selects how Shift hand
 - **Managed** (a nonempty list, for example `dirs = ["docs", "AGENTS.md"]`). Shift maps the selected paths. Maintain [descriptions and section summaries](#ownermd-glossarymd-shiftmd) there. Set `toc = true` to maintain tables of contents automatically. Omitting `dirs` currently selects `["docs"]`.
 
 Both modes keep [local runbooks, experience and mechanisms](#knowledge-and-where-it-goes) in the map. Owner decisions, cases, ideas and shift history work the same way in both modes.
+
+Under `[hints]`, `progress = false` keeps periodic context updates off by default. Set it to `true` for a short estimate every 50,000 tokens of growth. The separate `soft` option controls early shift reminders. See [Hints](hints.md#the-rule).
 
 For board order, case defaults and interface language, see [workspace settings](workspace.md#configure-the-workspace).
 

@@ -11,15 +11,16 @@ import {
   type Seen,
   staleLayout,
 } from './flows'
-import type { GaugeKeeper } from './hint'
-import { KNOWLEDGE, MOD, NAMES } from './layout'
+import { type GaugeKeeper, PROGRESS_PREFIX, UNASSISTED_HINT } from './hint'
+import { KNOWLEDGE, LETTER, MOD, NAMES } from './layout'
 import { type Loop, loopHint, loopOffer, waitingNote } from './loop'
 import { currentMap, type MapPrints, savedDocument } from './map'
 import { fromRoot } from './paths'
 import type { Project } from './project'
 import { archiveCall, hasArchive, readSaved } from './saved'
-import { continuePrompt, NOTE_KINDS, type NoteKind, waitContext } from './texts/prompts'
+import { continuePrompt, NOTE_KINDS, type NoteKind, UPGRADE_NOTE, waitContext } from './texts/prompts'
 import { TOLD } from './texts/rows'
+import { upgradeOffer } from './upgrade'
 
 // Everything the mod tells the agent goes through here: a hint, the check of the records changed, the docs settled
 // after a run, the waiting letter. An adapter fills two slots — a tool's result and the next prompt — and puts
@@ -36,17 +37,18 @@ export type Looks = {
   mapNotes?: string[]
   written?: readonly string[]
   docs?: Record<string, string>
+  upgradeDelivered?: boolean
   docsFormat?: string
 }
 
 export const FRESH_LOOKS: Looks = { seen: null, running: 0 }
 
 // Save only observations that need to survive reattachment. Running tools belong to the old process.
-export type MapCheckpoint = Pick<Looks, 'map' | 'mapNotes' | 'seen' | 'docs' | 'docsFormat'>
+export type MapCheckpoint = Pick<Looks, 'map' | 'mapNotes' | 'seen' | 'docs' | 'docsFormat' | 'upgradeDelivered'>
 
 export function mapCheckpoint(looks: Looks): MapCheckpoint {
-  const { map, mapNotes, seen, docs, docsFormat } = looks
-  return { map, mapNotes, seen, docs, docsFormat }
+  const { map, mapNotes, seen, docs, docsFormat, upgradeDelivered } = looks
+  return { map, mapNotes, seen, docs, docsFormat, upgradeDelivered }
 }
 
 export function checkpointChanged(before: Looks, after: Looks): boolean {
@@ -54,6 +56,7 @@ export function checkpointChanged(before: Looks, after: Looks): boolean {
     before.map !== after.map ||
     before.mapNotes !== after.mapNotes ||
     before.docsFormat !== after.docsFormat ||
+    before.upgradeDelivered !== after.upgradeDelivered ||
     !same(before.seen, after.seen)
   )
 }
@@ -137,13 +140,37 @@ export async function beforeTool(courier: RecordCourier, immediate = false): Pro
   return outside.body === null ? [] : [{ kind: 'records', body: outside.body, observed: { base: outside.base, seen: outside.seen } }]
 }
 
+// Called only at an unassisted boundary. A shared or file-backed letter cannot prove authorship.
+export async function workingLetterHint(project: Project): Promise<string> {
+  const w = project.working
+  if (!w?.session || w.key(LETTER) !== NAMES.letter) return ''
+  const state = await archiveCall<string>(project, {
+    action: 'letter-state',
+    session: w.session,
+    key: project.deliveryKey ?? project.actor,
+  }).catch(() => null)
+  if (state !== 'unknown' && state !== 'changed') return ''
+  const reason =
+    state === 'changed' ? 'Your working letter differs from the last delivered one.' : 'Your working letter may be out of date.'
+  return `${reason} Read letter.md with shift_record and check it against the board before relying on it.`
+}
+
+async function withLetterHint(courier: Courier, hint: string) {
+  if (hint !== UNASSISTED_HINT) return hint
+  const note = await courier
+    .project()
+    .then(workingLetterHint)
+    .catch(() => '')
+  return note ? `${hint} ${note}` : hint
+}
+
 // After a tool of the main agent: the notes from before it, what it changed in the records, and a hint if the fill
 // calls for one — wrapped, each told to the owner as it goes into the result. A file it wrote is only followed.
 export async function afterTool(courier: Courier, before: readonly Note[], done: ToolEnd | null): Promise<string[]> {
   const notes = await afterToolRecords(courier, before, done)
   if (done === null) return []
   const hint = await loopHint(courier.loop, courier.gauge).catch(() => null)
-  if (hint !== null) notes.push({ kind: 'hint', body: hint })
+  if (hint !== null) notes.push({ kind: 'hint', body: await withLetterHint(courier, hint) })
 
   return deliver(courier.loop, notes)
 }
@@ -191,8 +218,9 @@ export async function atPrompt(
   const records = await promptRecords(courier, runStarts, false)
   const notes = records.notes
   const hint = await loopOffer(courier.loop, courier.gauge).catch(() => null)
-  if (hint !== null) notes.push({ kind: 'hint', body: hint.text })
   const letter = owner ? await waitingNote(courier.loop, await courier.project()) : null
+  if (hint !== null && !(letter && hint.text === UNASSISTED_HINT))
+    notes.push({ kind: 'hint', body: await withLetterHint(courier, hint.text) })
 
   return {
     waiting: letter?.dir,
@@ -201,9 +229,7 @@ export async function atPrompt(
     delivered: async (includeLetter = true) => {
       await records.delivered()
       await hint?.take()
-      for (const note of notes)
-        if (note.kind !== 'map' && (note.kind !== 'records' || note.body.includes('The shift refuses')))
-          courier.loop.tell(TOLD(note.body), 'info')
+      for (const note of notes) if (tellOwner(note)) courier.loop.tell(TOLD(note.body), 'info')
       if (includeLetter) await letter?.delivered()
     },
   }
@@ -218,8 +244,15 @@ export async function promptRecords(
 ) {
   if (runStarts) await courier.updateLooks(current => ({ ...current, running: 0 }))
   const notes: Note[] = []
-  const { running } = await courier.looks()
+  const { running, upgradeDelivered } = await courier.looks()
   const project = await courier.project()
+  const acknowledge =
+    running === 0 && project.upgradeMark && !(await staleLayout(project)) ? await upgradeOffer(project).catch(() => undefined) : undefined
+  // A previous prompt already carried the note. Retry its receipt even if this prompt has no notes to deliver.
+  if (acknowledge && upgradeDelivered) {
+    const saved = await acknowledge().catch(() => false)
+    if (saved) await courier.updateLooks(current => ({ ...current, upgradeDelivered: false }))
+  } else if (acknowledge) notes.push({ kind: 'migration', body: UPGRADE_NOTE })
   const session = project.actor
   const durableWait =
     running === 0 && parkedWait && session && project.store.archive && (await hasArchive(project))
@@ -250,6 +283,8 @@ export async function promptRecords(
     waiting,
     recovery,
     delivered: async () => {
+      if (acknowledge && !upgradeDelivered)
+        await acknowledge().catch(() => courier.updateLooks(current => ({ ...current, upgradeDelivered: true })))
       if (mapNotes.length) await takeMapNotes(courier, mapNotes)
       // Kept unless a look since has kept newer records: putting back the older ones would tell their change again.
       if (outside?.body != null) await remember(courier, outside)
@@ -418,14 +453,18 @@ async function forget(courier: RecordCourier, paths: readonly string[]): Promise
   await courier.updateLooks(current => ({ ...current, written: (current.written ?? []).filter(path => !paths.includes(path)) }))
 }
 
+function tellOwner(note: Note) {
+  return note.kind !== 'migration' && note.kind !== 'map' && (note.kind !== 'records' || note.body.includes('The shift refuses'))
+}
+
 function deliver(loop: Loop, notes: readonly Note[]): string[] {
-  for (const note of notes)
-    if (note.kind !== 'map' && (note.kind !== 'records' || note.body.includes('The shift refuses'))) loop.tell(TOLD(note.body), 'info')
+  for (const note of notes) if (tellOwner(note)) loop.tell(TOLD(note.body), 'info')
 
   return notes.map(wrap)
 }
 
 // Every note in the mod's tag, by its kind: the agent tells it from what it came with.
 export function wrap({ kind, body }: Note): string {
-  return `<${MOD} note="${NOTE_KINDS[kind]}">\n${body}\n</${MOD}>`
+  const label = kind === 'hint' && body.startsWith(PROGRESS_PREFIX) ? 'context usage' : NOTE_KINDS[kind]
+  return `<${MOD} note="${label}">\n${body}\n</${MOD}>`
 }

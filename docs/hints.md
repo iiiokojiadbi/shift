@@ -18,9 +18,10 @@ A model rarely shifts by itself: without a hint it does not, and a frequent hint
 
 Use the harness's own let-go threshold as the effective limit L, falling back to its reported window. The base is the first reading after a shift. An adapter can supply reminder targets calibrated for its reported window; the Codex targets are in `docs/adapters.md`.
 
+- **Context updates (optional).** In `.shift/settings.toml`, set `progress = true` in `[hints]` to show the main agent estimated tokens left until L for every 50,000 tokens of growth from the base. The default is `false`. An update suggests keeping Next current if plans change. It does not invite a shift. A jump across several steps produces one estimate. A shift reminder takes priority at the same reading, even if the window size later changes, and updates stop at the final reminder. These estimates use normal host readings, which may lag behind actual usage.
 - **Soft.** Set `[hints] soft = false` to skip this reminder, including calibrated host targets. By default, offer an optional shift from 60% of L after at least 200K tokens of growth. The reading must still leave 10% of L before the final target.
 - **Final.** The default target is 84% of L. A stretch that starts at or above it waits for 5% of L in new growth, capped at half the remaining room with a minimum of one token. A large jump can deliver the final directly. Each stretch gets at most one final reminder.
-- **Unassisted.** After the harness lets the history go by itself, the agent is told at its next look to read the board.
+- **Unassisted.** After the harness lets the history go by itself, the agent should check the board. On a detected unassisted boundary, Shift can also suggest checking a private working letter. It compares the version and content against the accepted text last confirmed delivered in that letter channel. An identical body stays quiet even after a rewrite. With no confirmed baseline, a private letter is marked uncertain. A waiting delivery takes precedence. Shared files do not establish authorship.
 - **Rebase.** A fill below the base or the last hint starts a new count there.
 
 | Effective limit | Soft (low starting fill) | Final | Room left at final |
@@ -39,7 +40,7 @@ The gauge is the stretch's count: the fill it started from, the fill at the last
 
 The core keeps the gauge over a `GaugeKeeper` port; the adapter only stores it and reads its history. The gauge lives in the harness's memory, so a fresh process (a restart, a resumed session) restores it once, at the first look with a reading of the fill: the base from the last shift's `about.md` if that shift was this session's, the growth from the history as it is, plus whatever it counted meanwhile, and the last milestone inferred from the base and the current fill if the gauge has no saved hint.
 
-A hint at the next prompt is marked given only once that prompt went with it; a prompt that failed or was dropped gets it again with the next one.
+A pending context estimate is reserved for that prompt so a parallel tool result cannot repeat it. A hint at the next prompt is marked given only once that prompt went with it; a prompt that failed or was dropped gets it again with the next one.
 
 ## Delivery
 <!-- shift:summary Trace when a reminder reaches the next prompt or tool result. -->

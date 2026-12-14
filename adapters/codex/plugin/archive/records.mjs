@@ -25,7 +25,7 @@ function validRecord(name) {
   return short !== '.md' && posix.basename(short) === short && short.endsWith('.md') && !short.includes('\\') && !short.includes('\x00')
 }
 
-function recordKey(name, session) {
+export function recordKey(name, session) {
   return name === 'letter.md' && session ? `session/${contentID(session)}/letter.md` : name
 }
 

@@ -203,6 +203,7 @@ export async function acceptShift(project: Project, call: ShiftCall): Promise<{ 
   shift.dir = await archiveCall<string>(project, {
     action: 'begin',
     ...(project.working ? { expected: await project.working.revisions(), session: project.working.session } : {}),
+    ...(project.working?.key(input.letter) === NAMES.letter ? { file: NAMES.letter } : {}),
     key: JSON.stringify([call.sessionId, call.at]),
     files,
     about,

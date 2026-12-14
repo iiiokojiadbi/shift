@@ -19,6 +19,7 @@ const fileKeys: Record<string, 'owner' | 'glossary'> = {
 // consistent view; revisions fence both later edits and snapshot acceptance.
 export class WorkingRecords {
   links: KnowledgeLink[] = []
+  upgrade = false
   private loaded: Promise<Current> | undefined
   constructor(
     private project: Project,
@@ -30,13 +31,14 @@ export class WorkingRecords {
     this.loaded ??= this.disk.exists(`${this.project.root}/${ARCHIVE_DB}`).then(async exists => {
       if (!exists) return {}
       // Read private links and working Markdown in one transaction and one process.
-      const view = await archiveCall<Current | { records: Current; links: KnowledgeLink[] }>(this.project, {
+      const view = await archiveCall<Current | { records: Current; links: KnowledgeLink[]; upgrade?: boolean }>(this.project, {
         action: 'working-list',
         session: this.session,
         key: 'with-links',
       })
       if ('records' in view && Array.isArray(view.links)) {
         this.links = view.links
+        this.upgrade = view.upgrade === true
         return logicalRecords(view.records as Current)
       }
       return logicalRecords(view as Current)

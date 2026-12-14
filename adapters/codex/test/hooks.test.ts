@@ -11,7 +11,7 @@ import { BOARD, LETTER } from '../../../core/test/data'
 import { historyRuntime } from '../../npm/test/native-history'
 import { cleanup, outsideTerminalEnv, scratch } from '../../npm/test/scratch'
 
-import { prepareHandover, wakeInput } from '../handover'
+import { prepareHandover, wakeInput, withSessionDb } from '../handover'
 import { bindRole, checkpointRole, runHook, sessionState } from '../hooks'
 import { Session } from '../session'
 
@@ -501,6 +501,29 @@ test('only a matching file receipt suppresses a map delta across tool hooks', as
   expect(await hook('UserPromptSubmit')).toContain('Second (changed)')
   expect(await hook('UserPromptSubmit')).toBe('')
 })
+
+test.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+  'a compacted session retries a failed upgrade receipt without asking for another shift',
+  async () => {
+    const { root, hook } = await fixture()
+    await hook('SessionStart')
+    const dir = join(root, '.shift')
+    const mark = join(dir, 'history.db.upgrade')
+    await writeFile(mark, 'review-v1\n')
+    const note = 'one-time project upgrade'
+    await chmod(dir, 0o500)
+    try {
+      expect(await hook('SessionStart')).toContain(note)
+      expect(await readFile(mark, 'utf8')).toBe('review-v1\n')
+      expect(await hook('SessionStart', { source: 'compact' })).not.toContain(note)
+    } finally {
+      await chmod(dir, 0o700)
+    }
+    expect(await hook('UserPromptSubmit')).not.toContain(note)
+    expect(await readFile(mark, 'utf8')).toBe('offered-v1\n')
+    expect(await hook('SessionStart', { source: 'compact' })).not.toContain(note)
+  },
+)
 
 test('a legacy entry-only checkpoint upgrades without repeating the session map', async () => {
   const { doc, home, hook } = await fixture()
@@ -1123,3 +1146,42 @@ for (const rotate of [false, true]) {
     expect(await hook('UserPromptSubmit', { transcript_path: path, turn_id: 'c' })).not.toContain('Shift now')
   })
 }
+
+test('an unexpected compact points only the author to a private working letter without printing it', async () => {
+  const { root, home, hook } = await fixture()
+  await hook('SessionStart')
+  const hash = createHash('sha256').update('scope').digest('hex')
+  const file = join(home, 'plugins/data/shift-sessions', `session-${hash}.json`)
+  prepareHandover(file, root, 's-0000000000000001', 0)
+  withSessionDb(file, db => db.query("UPDATE handover SET phase = 'delivered' WHERE root = ?").run(root))
+  archive.query(root, { action: 'working-write', session: 'scope', changes: { 'letter.md': { text: LETTER, revision: '' } } })
+  const compact = { source: 'compact' }
+  const message = await hook('SessionStart', compact)
+  expect(message).toContain('working letter may be out of date')
+  expect(message).not.toContain('HOLD-THIS')
+  expect(await hook('SessionStart', compact)).not.toContain('working letter may be out of date')
+  expect(await hook('SessionStart', { ...compact, session_id: 'other' })).not.toContain('working letter may be out of date')
+  expect(await hook('SessionStart', { source: 'resume' })).not.toContain('working letter may be out of date')
+})
+
+test('context progress in installed hooks is off until the project enables it', async () => {
+  const { root, transcript, hook } = await fixture()
+  const report = async (total_tokens: number, prompt?: string) => {
+    const info = { model_context_window: 258400, last_token_usage: { total_tokens } }
+    await appendFile(transcript, `${JSON.stringify({ payload: { type: 'token_count', info } })}\n`)
+    return prompt ? hook('UserPromptSubmit', { prompt }) : hook('PostToolUse')
+  }
+  await hook('SessionStart')
+  await report(20_000)
+  expect(await report(70_000)).not.toContain('Context estimate:')
+  const file = join(root, '.shift/settings.toml')
+  const defaults = await readFile(file, 'utf8')
+  expect(defaults).toContain('progress = false')
+  await writeFile(file, defaults.replace('progress = false', 'progress = true'))
+  expect(await report(120_000)).toContain('~138K tokens left')
+  expect(await report(120_000)).not.toContain('Context estimate:')
+  const command = await report(170_000, '$shift:shift')
+  expect(command).toContain('The owner asks you to shift now')
+  expect(command).not.toContain('Context estimate:')
+  expect(await report(170_000)).not.toContain('Context estimate:')
+})

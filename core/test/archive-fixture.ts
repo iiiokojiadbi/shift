@@ -16,6 +16,9 @@ export function archiveFixture(state: ArchiveFixture, stdin: string): string {
     case 'links-list':
       return JSON.stringify(state.links ?? [])
     case 'working-list':
+      if (query.key === 'migration')
+        return JSON.stringify({ format: 'LMDB', records: state.working ?? {}, waiting: Object.keys(state.waiting).length, pending: 0 })
+      if (query.key === 'upgrade') return 'false'
       if (query.key === 'with-links') return JSON.stringify({ records: state.working ?? {}, links: state.links ?? [] })
       return JSON.stringify(state.working ?? {})
     case 'working-write': {

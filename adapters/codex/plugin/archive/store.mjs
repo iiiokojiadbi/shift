@@ -90,6 +90,7 @@ export function archiveStore(db, transaction) {
 
 export function legacyStore(snapshot) {
   return {
+    legacy: true,
     ...Object.fromEntries(
       bucketNames.map(name => [
         name,
@@ -117,6 +118,7 @@ export function populateStore(db, snapshot, migration) {
       for (const [key, value] of snapshot.buckets[name] ?? []) store[name].set(key, value)
     }
     db.putSync(migrationKey, migration)
+    db.putSync('meta:upgrade-review', true)
   })
 }
 
