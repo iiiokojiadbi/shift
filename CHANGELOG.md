@@ -2,6 +2,13 @@
 
 The adapters share the project's version number. Newest first.
 
+## 0.59.1
+
+### Fixed
+
+- The [compaction hook](docs/adapters.md#claude-code) now passes recovery instructions to background summaries. Preparing a summary leaves the context gauge and waiting letter untouched. When the host confirms an automatic replacement, Shift reloads the records and reminds the agent to check for a working letter.
+- The recovery hint can reach the agent before the first token count arrives. A tool finishing at the same time no longer repeats it.
+
 ## 0.59.0
 
 **Upgrade note** — Existing projects need a [storage migration](docs/install.md#upgrade-an-existing-project). Stop all Shift clients and background services. Back up each project, including its private `.shift/` directory, and the workspace catalog. Install Bun 1.4.5 or newer, update the CLI and plugins, then run `sft migrate --project PATH --json` for each project. Check for `verified: true` before reopening clients. See [conversion and recovery](docs/records.md#upgrade-the-archive) for Windows, rollback and the two-release migration window.
