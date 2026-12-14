@@ -10,7 +10,6 @@ import {
   beforeTool,
   type Courier,
   checkpointChanged,
-  dropWaiting,
   FRESH_GAUGE,
   FRESH_LOOKS,
   HELD,
@@ -22,12 +21,13 @@ import {
   mayUseShiftTool,
   OWNER_NOT_STARTED,
   observeContext,
+  ownerStarted,
   type Project,
   RESUME_COMMAND,
   RESUME_DESCRIPTION,
   RESUME_GO,
   readWorkerContext,
-  resumeShift,
+  resumeWithInput,
   runEnded,
   SHIFT_COMMAND,
   SHIFT_NOW_DESCRIPTION,
@@ -313,12 +313,25 @@ export const register: Register = on => {
   on('command.run', { command: RESUME_COMMAND }, async ($, e) => {
     const run = await running($, e)
     if ('text' in run) return run
-    const resumed = await resumeShift(run.project)
+    await ownerStarted(courierOf($))
+    const resumed = await resumeWithInput(loopOf($), run.project)
     const { prompt } = resumed
     if (prompt === undefined) return { text: resumed.text }
     // The newest letter goes now: one waiting for the owner's message is not told again.
-    await dropWaiting(loopOf($), await projectOf($), resumed.waiting)
     const words = e.args.trim()
+    if (resumed.attachments?.length) {
+      $.clock.after(
+        100,
+        () =>
+          void submitShift($, {
+            text: words ? `${prompt}\n\n${words}` : prompt,
+            attachments: resumed.attachments,
+            delivered: resumed.delivered,
+          }),
+      )
+      return { text: resumed.text }
+    }
+    await resumed.delivered()
     if (words !== '') $.clock.after(100, () => void $.prompt.submit({ text: words, asUser: true }))
     else {
       await update($, resumeKick, () => true)
@@ -390,7 +403,11 @@ export const register: Register = on => {
     }
     // A message queued while a tool runs does not start a run: what changed meanwhile may be that tool's.
     const told = await atPrompt(courierOf($), { runStarts: false, owner })
-    if (told.notes.length === 0) return next(e)
+    if (told.notes.length === 0) {
+      const entered = await next(e)
+      if (!('drop' in entered)) await told.delivered()
+      return entered
+    }
     // Told and cleared only once the message has entered with them, and the row stands under it: a failed hook or a
     // message dropped beneath keeps every note for the next one.
     const entries = told.notes.flatMap(pieces)

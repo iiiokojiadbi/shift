@@ -1,10 +1,10 @@
 import { readAbout } from './about'
-import { handBack, settleShift, shiftNotMade, shiftUnsettled } from './flows'
+import { handBack, resumeShift, settleShift, shiftNotMade, shiftUnsettled } from './flows'
 import { type GaugeKeeper, offerHint, takeHint } from './hint'
 import { NAMES } from './layout'
 import { basename } from './paths'
 import type { Project } from './project'
-import { archiveCall, hasArchive, isSaved, readSaved, retention } from './saved'
+import { archiveCall, deliveryStatus, isNotice, isSaved, noticeId, readSaved, retention, type SavedEntry } from './saved'
 import {
   compactInstructions,
   continuePrompt,
@@ -12,7 +12,9 @@ import {
   HELD_NOTE,
   NOT_MADE_NOTE,
   ourWords,
+  retiredLetter,
   SHIFT_NOW,
+  sinceLetter,
   UNSETTLED_NOTE,
   WAKE,
   waitContext,
@@ -60,7 +62,7 @@ export type LetGoHarness = {
   // the message is never told again as the turn's prompt.
   letGo(instructions: string, carry?: string): Promise<{ before?: number; after?: number; carried?: boolean } | { skip: string }>
   // Starts the agent's next turn with the prompt, and what the owner's held messages carried besides their text.
-  continueWith(prompt: string, attachments?: readonly unknown[], receipt?: WaitNote): Promise<void>
+  continueWith(prompt: string, attachments?: readonly unknown[], receipt?: WaitNote & { localOnly?: boolean }): Promise<void>
   // The host confirms a queued letter when its message appears in branch history.
   confirmsInHistory?: boolean
   // What the harness refreshes once the history is let go, before the message after it.
@@ -110,6 +112,19 @@ export async function loopOffer(loop: Loop, gauge: GaugeKeeper): Promise<{ text:
   return offerHint(gauge)
 }
 
+export async function discarded(project: Project, pending: PendingShift) {
+  return (
+    !!project.store.archive &&
+    isSaved(pending.dir) &&
+    (await archiveCall(project, {
+      action: 'waiting',
+      key: 'discarded',
+      session: project.deliveryKey ?? pending.sessionId,
+      id: pending.dir,
+    })) === true
+  )
+}
+
 // Once the turn has ended: a pending shift lets the history go, unless the turn was aborted. Every outcome is written
 // to the shift's about.md and told to the owner; nothing is lost silently.
 export async function afterTurn(project: Project, loop: Loop, harness: LetGoHarness, aborted: boolean): Promise<void> {
@@ -127,6 +142,24 @@ export async function afterTurn(project: Project, loop: Loop, harness: LetGoHarn
   const { shift } = claim
   if (shift === undefined || shift === null) return
   try {
+    let removed: boolean
+    try {
+      removed = !aborted && (await discarded(project, shift))
+    } catch {
+      // Do not let go on a failed read. Leave the accepted snapshot available to recover.
+      const message = 'Could not check the pending shift. History is intact. Check shift_history before retrying.'
+      loop.tell(message, 'error')
+      await finish(loop, harness, message, { context: message, dir: shift.dir, files: [FAILURE_NOTE] })
+      return
+    }
+    if (removed) {
+      const message = retiredLetter('discarded')
+      const key = noticeId(shift.dir)
+      const notice = { context: message, dir: key, files: [] }
+      if ((await loop.read()).letting?.heard) await finish(loop, harness, message, notice, () => acknowledgeWait(project, key))
+      else await loop.update(state => ({ ...state, note: state.note ?? notice }))
+      return
+    }
     await letGoShift(project, loop, harness, shift, aborted)
   } finally {
     // Whatever way the shift ended, a message the owner sent meanwhile is never dropped with it.
@@ -217,9 +250,27 @@ async function leave(loop: Loop, harness: LetGoHarness, note: WaitNote, project?
   })
   if (heard.now) {
     const id = project && isSaved(note.dir) ? note.dir : undefined
-    // The settled note already contains the letter. A transient archive read must preserve it and the held input.
-    const fresh = project && id ? { ...note, context: await archivedWait(project, id).catch(() => note.context) } : note
-    await finish(loop, harness, fresh.context, fresh, project && id ? () => acknowledgeWait(project, id) : undefined)
+    if (!project || !id) return finish(loop, harness, note.context, note)
+    // Recheck the exact wait in one snapshot. A second completion may have
+    // retired it between settlement and admission of the held owner message.
+    let fresh: WaitNote
+    let confirm: (() => Promise<void>) | undefined
+    try {
+      const status = await deliveryStatus(project, id)
+      if (status.notice) {
+        const key = noticeId(status.notice.id)
+        fresh = { dir: key, files: [], context: retiredLetter(status.notice.reason) }
+        confirm = () => acknowledgeWait(project, key)
+      } else if (status.removed || (status.id && status.id !== id))
+        fresh = { dir: id, files: [], context: 'This letter is no longer waiting. Check the current board.' }
+      else {
+        fresh = { ...note, context: await archivedWait(project, id, status.saved) }
+        confirm = () => acknowledgeWait(project, id)
+      }
+    } catch {
+      fresh = { dir: id, files: [FAILURE_NOTE], context: 'Could not verify the waiting letter. Check shift_history and the current board.' }
+    }
+    await finish(loop, harness, fresh.context, fresh, confirm)
   }
 }
 
@@ -241,7 +292,10 @@ async function finish(loop: Loop, harness: LetGoHarness, prompt: string, keep: W
   const text = withHeld(prompt, taken.held)
   if (taken.waits || text === '') return
   try {
-    const note = delivered ? { ...keep, context: text, held: taken.held } : undefined
+    const note =
+      delivered || (harness.confirmsInHistory && taken.held.length)
+        ? { ...keep, context: text, held: taken.held, localOnly: !delivered }
+        : undefined
     await harness.continueWith(text, attachmentsOf(taken.held), note)
   } catch (error) {
     const kept = { ...keep, context: withHeld(keep.context, taken.held), held: taken.held }
@@ -308,23 +362,19 @@ const WAIT_STEP = 250
 
 // The note waiting for the owner's message, if any, and what clears it once it went with that message: a failed
 // delivery keeps it for the next one.
-export async function archivedWait(project: Project, id: string) {
-  const entry = await readSaved(project, id, NAMES.letter)
+export async function archivedWait(project: Project, id: string, saved?: SavedEntry) {
+  const entry = saved ?? (await readSaved(project, id, NAMES.letter, 'delivery'))
   const letter = entry.files[NAMES.letter]
   if (!letter) throw new Error(`Missing letter in saved shift ${id}.`)
   const render = readAbout(entry.about).after === 'continue' ? continuePrompt : waitContext
-  return render(letter, await handBack(project, id, project.actor))
+  return sinceLetter(render(letter, await handBack(project, id, project.actor)), entry.newer)
 }
-async function waitingId(project?: Project) {
-  return project?.actor && project.store.archive && (await hasArchive(project))
-    ? archiveCall<string>(project, { action: 'waiting', session: project.deliveryKey ?? project.actor })
-    : ''
-}
+export { deliveryStatus, isNotice, retiredLetter }
 export async function acknowledgeWait(project: Project, id: string) {
   await archiveCall(project, {
     action: 'received',
     session: project.deliveryKey ?? project.actor,
-    id,
+    ...(isNotice(id) ? { key: 'notice', id: id.slice(7) } : { id }),
     ...retention(project),
   })
 }
@@ -344,8 +394,25 @@ export async function waitingNote(
     await loop.update(current =>
       current.pending === null && current.letting == null ? current : { ...current, letting: { ...current.letting, heard: true } },
     )
-  const id = await waitingId(project)
-  const archived = project && id && (!stored || stored.dir === id || !isSaved(stored.dir)) ? await archivedWait(project, id) : undefined
+  const status = await deliveryStatus(project, stored?.dir)
+  const id = status.id
+  if (status.removed || status.notice) {
+    const held = stored?.held ?? []
+    const notice = status.notice
+    const dir = notice ? noticeId(notice.id) : id
+    const text = notice ? retiredLetter(notice.reason) : id && project ? await archivedWait(project, id, status.saved) : ''
+    const clear = async () => {
+      if (dir && project) await acknowledgeWait(project, dir)
+      if (stored) await loop.update(current => (sameNote(current.note, stored) ? { ...current, note: null } : current))
+    }
+    if (!text && !held.length) {
+      await clear()
+      return null
+    }
+    return { dir, context: withHeld(text, held), attachments: attachmentsOf(held), delivered: clear }
+  }
+  const archived =
+    project && id && (!stored || stored.dir === id || !isSaved(stored.dir)) ? await archivedWait(project, id, status.saved) : undefined
   const note = stored && !isSaved(stored.dir) ? await recoverOwnerInput(loop, id, archived) : stored
   if (note === null && !id) return null
   const context = archived !== undefined && (!note || note.dir === id) ? withHeld(archived, note?.held ?? []) : (note?.context ?? '')
@@ -379,11 +446,35 @@ async function recoverOwnerInput(loop: Loop, id: string, archived = ''): Promise
   return recovered
 }
 
+// A manual restore may select a different snapshot. Never lose owner input
+// that had been queued with an older copy of the letter.
+export async function resumeWithInput(loop: Loop, project: Project) {
+  const cached = (await loop.read()).note
+  const resumed = await resumeShift(project, project.actor, cached?.dir)
+  const held = cached?.held ?? []
+  const prompt = withHeld(resumed.prompt ?? '', held)
+  return {
+    ...resumed,
+    prompt: prompt || undefined,
+    attachments: attachmentsOf(held),
+    cached: cached?.dir,
+    delivered: async () => {
+      if (resumed.waiting) await acknowledgeWait(project, resumed.waiting)
+      if (cached) await loop.update(state => (sameNote(state.note, cached) ? { ...state, note: null } : state))
+    },
+  }
+}
+
 // A waiting letter delivered another way — by /unshift, or by a newer shift's — is not delivered again.
-export async function dropWaiting(loop: Loop, project?: Project, expected?: string): Promise<void> {
+export async function dropWaiting(loop: Loop, project?: Project, expected?: string, cached?: string): Promise<void> {
   if (project && expected) await acknowledgeWait(project, expected)
   await loop.update(current =>
-    current.note === null || (expected && current.note.dir !== expected) ? current : { ...current, note: null },
+    current.note === null ||
+    (expected !== undefined &&
+      current.note.dir !== expected &&
+      current.note.dir !== (cached ?? (isNotice(expected) ? expected.slice(7) : expected)))
+      ? current
+      : { ...current, note: null },
   )
 }
 

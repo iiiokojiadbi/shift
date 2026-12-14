@@ -844,12 +844,12 @@ async function savedEntries(p, selection) {
   });
 }
 function retention(project) {
-  return project.problem ? { deferRotation: true } : { limit: historyWindow(project.settings) };
+  return project.problem ? { deferRotation: true } : { limit: historyWindow(project.settings), expireWait: true };
 }
-function readSaved(p, id, file) {
+function readSaved(p, id, file, key) {
   if (!isSaved(id))
     throw new Error("Pass a saved shift ID from shift_history.");
-  return archiveCall(p, { action: "read", id, file: file && storageName(file) }).then((entry) => ({
+  return archiveCall(p, { action: "read", id, key, file: file && storageName(file) }).then((entry) => ({
     ...entry,
     files: logicalRecords(entry.files)
   }));
@@ -884,6 +884,26 @@ async function historyAction(p, raw) {
   const id = String(raw.id ?? "");
   if (!isSaved(id))
     throw new Error("Pass a saved shift ID from shift_history.");
+  if (raw.action === "take") {
+    const session = p.deliveryKey ?? p.actor;
+    if (!session)
+      throw Error("A main chat is required to recover a letter.");
+    const board = await p.store.read(`${p.root}/${BOARD}`);
+    if (board === null)
+      throw Error("Missing current board. Check the project before recovery.");
+    const letter = await archiveCall(p, { action: "take", session, id, compare: p.actor });
+    if (!letter)
+      throw Error("This shift is no longer available for one-time recovery here. Check the current board and shift_history.");
+    return [
+      "Current board:",
+      board,
+      `<letter shift="${id}">`,
+      letter,
+      "</letter>",
+      "This letter is from another chat. Check Next against the current board and the owner's request before acting."
+    ].join(`
+`);
+  }
   if (raw.action === "delete") {
     await archiveCall(p, { action: "delete", id });
     return `Deleted saved shift ${id}.`;
@@ -921,7 +941,29 @@ async function historyAction(p, raw) {
     return delta.join(`
 `) || "Identical records.";
   }
-  throw new Error("Choose list, read, compare, export or delete.");
+  throw new Error("Choose list, read, take, search, compare, export or delete.");
+}
+async function missedShift(project) {
+  const session = project.deliveryKey ?? project.actor;
+  if (!session || !project.store.archive || !await hasArchive(project))
+    return "";
+  const id = await archiveCall(project, { action: "waiting", key: "missed", session, compare: project.actor });
+  return isSaved(id) ? `A letter awaits in another chat. If continuing that work, call shift_history(action="take", id="${id}") once.` : "";
+}
+var noticeId = (id) => `notice:${id}`;
+var isNotice = (key) => key.startsWith("notice:") && isSaved(key.slice(7));
+async function deliveryStatus(project, cached, actor = project?.actor, selection = "") {
+  if (!project?.store.archive || !actor || !await hasArchive(project))
+    return { id: "" };
+  const status = await archiveCall(project, {
+    action: "waiting",
+    session: project.deliveryKey ?? actor,
+    key: "delivery",
+    id: cached && isNotice(cached) ? cached.slice(7) : cached,
+    file: NAMES.letter,
+    compare: selection
+  });
+  return typeof status === "string" ? { id: status } : status;
 }
 
 // core/src/links.ts
@@ -1023,8 +1065,7 @@ var GUIDE_SECTIONS = [
 var GUIDE_DESCRIPTION = "Request one topic before writing. Use mechanism to save and verify how code works for your next stretch, editing for edits by revision, letter for a shift, flow for refusals and history, records for the detailed reference or migration for upgrades.";
 var SETUP_DESCRIPTION = "Show the project's effective settings, defaults and the version that introduced each key, the record checks a shift makes, the files loaded into the session and any changes since they were loaded, document remarks and the layout of .shift/. Call without a section to list every missing map summary in active mapped documents and local knowledge.";
 var TASKS_DESCRIPTION = "Show how to list cases and open the Shift board with sft";
-var SETUP_SCHEMA = { type: "object", properties: {} };
-var HISTORY_DESCRIPTION = `Past shifts in brief, oldest first: their IDs, outcomes and descriptions. count \u2014 how many of the latest (default ${HISTORY_DEFAULT}).`;
+var HISTORY_DESCRIPTION = `Past shifts in brief, oldest first: their IDs, outcomes and descriptions. Use take with the offered ID for a missed letter. count \u2014 how many of the latest (default ${HISTORY_DEFAULT}).`;
 var STATUS_DESCRIPTION = "How full the history is: used of the window, where the harness lets it go by itself, the growth since the last shift, when the next shift hints come, and what the history grew from most. Read-only.";
 var STATUS_SCHEMA = { type: "object", properties: {} };
 var OUTLINE_DESCRIPTION = "A document's description and its ## and ### sections with line numbers, to read only the section you need. path \u2014 from the project's root.";
@@ -1050,7 +1091,7 @@ var GUIDE_SCHEMA = {
 var HISTORY_SCHEMA = {
   type: "object",
   properties: {
-    action: { type: "string", enum: ["list", "read", "compare", "export", "delete", "search"] },
+    action: { type: "string", enum: ["list", "read", "compare", "export", "delete", "search", "take"] },
     id: { type: "string", description: "Saved shift ID." },
     query: { type: "string", description: "Local search across saved shift records." },
     before: { type: "string", description: "List shifts older than this saved ID (exclusive)." },
@@ -1181,8 +1222,8 @@ var TOOL_TEXTS = {
   },
   [SIZES_TOOL]: {
     label: "Shift sizes",
-    description: "Report estimated token counts by entity for the session and continuation, and for the last three saved letters. Returns sizes and paths only.",
-    schema: SETUP_SCHEMA
+    description: "Estimate Shift text tokens for main or worker. Use details=true for map entries and full files available on request. No file contents.",
+    schema: { type: "object", properties: { role: { type: "string", enum: ["main", "worker"] }, details: { type: "boolean" } } }
   },
   [SETUP_TOOL]: {
     label: "Shift setup",
@@ -1204,6 +1245,7 @@ var TOOL_TEXTS = {
 // core/src/texts/prompts.ts
 var UPGRADE_NOTE = 'Before other work, run shift_setup(section="migration") and shift_guide(section="migration"). Reconcile any waiting letter with the board. Complete the safe migration steps now. Once verified, write a fresh letter preserving the original request and shift with review, even before a hint.';
 var NOTE_KINDS = {
+  recovery: "optional recovery",
   migration: "one-time project upgrade",
   hint: "a hint from the mod, not part of what it came with",
   records: "the mod's check of the records just changed",
@@ -1272,14 +1314,17 @@ function deliveredFiles(work) {
     return [NAMES.letter];
   return [NAMES.letter, NAMES.board];
 }
+function renderHistoryEntry(entry) {
+  return entry.letter === undefined ? `- ${entry.name} \xB7 ${readAbout(entry.about ?? "").description ?? "no about.md"}` : `<previous_letter shift="${entry.name}">
+${entry.letter.trim()}
+</previous_letter>`;
+}
 function renderRecent(recent) {
   if (recent.entries.length === 0)
     return "No earlier shifts.";
   const earlier = recent.total - recent.entries.length;
   const shifts = (n) => n === 1 ? "1 shift" : `${n} shifts`;
-  const lines = recent.entries.map((entry) => entry.letter === undefined ? `- ${entry.name} \xB7 ${readAbout(entry.about ?? "").description ?? "no about.md"}` : `<previous_letter shift="${entry.name}">
-${entry.letter.trim()}
-</previous_letter>`);
+  const lines = recent.entries.map(renderHistoryEntry);
   return [
     `What you did before: the last ${shifts(recent.entries.length)}, oldest first.`,
     ...earlier > 0 ? [
@@ -1380,6 +1425,14 @@ ${texts.join(`
 
 `)}`;
 var FAILURE_NOTE = "the note that the shift failed";
+function sinceLetter(text, newer) {
+  return newer ? `${text}
+
+Other shifts completed after this letter. Check Next against the current board and the owner\u2019s message before acting.` : text;
+}
+function retiredLetter(reason) {
+  return (reason === "expired" ? "The waiting letter aged out of project history." : "The owner removed the interrupted shift.") + " Check the current board and the owner\u2019s message before continuing.";
+}
 
 // core/src/privacy.ts
 async function keepRecordsOut(project, documents = false) {
@@ -2832,22 +2885,29 @@ async function shiftHistory(project, count, before) {
     return "No earlier saved shifts.";
   return renderHistory(page.entries.map((e) => ({ name: e.id, about: e.about })), page.total);
 }
-async function resumeShift(project, actor = project.actor) {
-  const entries = await savedEntries(project);
-  const newest = entries.at(-1);
-  if (newest) {
-    const waiting = actor ? await archiveCall(project, { action: "waiting", session: project.deliveryKey ?? actor }) : "";
-    const saved = await readSaved(project, waiting || newest.id, NAMES.letter);
+async function resumeShift(project, actor = project.actor, cached) {
+  const status = await deliveryStatus(project, cached, actor, "resume");
+  const newest = status.resolved ? status.saved : (await savedEntries(project)).at(-1);
+  const notice = status.notice;
+  const warning = notice ? retiredLetter(notice.reason) : "";
+  const receipt = notice ? { waiting: noticeId(notice.id) } : {};
+  if (newest || status.id) {
+    const waiting = status.id;
+    const saved = status.saved ?? await readSaved(project, waiting || newest?.id || "", NAMES.letter, "delivery");
     const letter = saved.files[NAMES.letter];
     if (letter === undefined)
       throw new Error(`Missing letter in saved shift ${saved.id}.`);
     const about = readAbout(saved.about);
     return {
       text: `Picking up shift ${saved.id}.`,
-      ...waiting ? { waiting } : {},
-      prompt: resumePrompt(letter, await handBack(project, saved.id, actor, !!waiting), about.shifted ? null : about.result)
+      ...waiting ? { waiting } : receipt,
+      prompt: (warning ? `${warning}
+
+` : "") + sinceLetter(resumePrompt(letter, await handBack(project, saved.id, actor, !!waiting), about.shifted ? null : about.result), saved.newer)
     };
   }
+  if (notice)
+    return { text: warning, prompt: warning, ...receipt };
   return { text: "No shifts in this project yet." };
 }
 async function handBack(project, dir, actor, preview = true) {
@@ -2915,9 +2975,11 @@ async function shiftBase(project, sessionId) {
   const last = entries.toReversed().find((e) => e.state === "complete" && readAbout(e.about).session === sessionId);
   return last ? shiftFill(last.about, sessionId) : null;
 }
-async function sessionFiles(project, { refresh = true } = {}) {
+async function sessionFiles(project, { refresh = true, role = "main" } = {}) {
   if (!project.settings.enabled || await staleLayout(project) !== null)
     return [];
+  if (role === "worker")
+    return sharedRecords(project, role, workerAccess(project));
   if (refresh)
     await refreshDocs(project);
   return sharedRecords(project, "main");
@@ -3208,6 +3270,14 @@ async function loopOffer(loop, gauge) {
     return null;
   return offerHint(gauge);
 }
+async function discarded(project, pending) {
+  return !!project.store.archive && isSaved(pending.dir) && await archiveCall(project, {
+    action: "waiting",
+    key: "discarded",
+    session: project.deliveryKey ?? pending.sessionId,
+    id: pending.dir
+  }) === true;
+}
 async function afterTurn(project, loop, harness, aborted) {
   await loop.update((state) => {
     const current = restoredLoop(state);
@@ -3222,6 +3292,25 @@ async function afterTurn(project, loop, harness, aborted) {
   if (shift === undefined || shift === null)
     return;
   try {
+    let removed;
+    try {
+      removed = !aborted && await discarded(project, shift);
+    } catch {
+      const message = "Could not check the pending shift. History is intact. Check shift_history before retrying.";
+      loop.tell(message, "error");
+      await finish(loop, harness, message, { context: message, dir: shift.dir, files: [FAILURE_NOTE] });
+      return;
+    }
+    if (removed) {
+      const message = retiredLetter("discarded");
+      const key = noticeId(shift.dir);
+      const notice = { context: message, dir: key, files: [] };
+      if ((await loop.read()).letting?.heard)
+        await finish(loop, harness, message, notice, () => acknowledgeWait(project, key));
+      else
+        await loop.update((state) => ({ ...state, note: state.note ?? notice }));
+      return;
+    }
     await letGoShift(project, loop, harness, shift, aborted);
   } finally {
     await finish(loop, harness, "", { context: "", dir: shift.dir, files: [] });
@@ -3297,8 +3386,26 @@ async function leave(loop, harness, note, project) {
   });
   if (heard.now) {
     const id = project && isSaved(note.dir) ? note.dir : undefined;
-    const fresh = project && id ? { ...note, context: await archivedWait(project, id).catch(() => note.context) } : note;
-    await finish(loop, harness, fresh.context, fresh, project && id ? () => acknowledgeWait(project, id) : undefined);
+    if (!project || !id)
+      return finish(loop, harness, note.context, note);
+    let fresh;
+    let confirm;
+    try {
+      const status = await deliveryStatus(project, id);
+      if (status.notice) {
+        const key = noticeId(status.notice.id);
+        fresh = { dir: key, files: [], context: retiredLetter(status.notice.reason) };
+        confirm = () => acknowledgeWait(project, key);
+      } else if (status.removed || status.id && status.id !== id)
+        fresh = { dir: id, files: [], context: "This letter is no longer waiting. Check the current board." };
+      else {
+        fresh = { ...note, context: await archivedWait(project, id, status.saved) };
+        confirm = () => acknowledgeWait(project, id);
+      }
+    } catch {
+      fresh = { dir: id, files: [FAILURE_NOTE], context: "Could not verify the waiting letter. Check shift_history and the current board." };
+    }
+    await finish(loop, harness, fresh.context, fresh, confirm);
   }
 }
 async function finish(loop, harness, prompt, keep, delivered) {
@@ -3315,7 +3422,7 @@ async function finish(loop, harness, prompt, keep, delivered) {
   if (taken.waits || text === "")
     return;
   try {
-    const note = delivered ? { ...keep, context: text, held: taken.held } : undefined;
+    const note = delivered || harness.confirmsInHistory && taken.held.length ? { ...keep, context: text, held: taken.held, localOnly: !delivered } : undefined;
     await harness.continueWith(text, attachmentsOf(taken.held), note);
   } catch (error) {
     const kept = { ...keep, context: withHeld(keep.context, taken.held), held: taken.held };
@@ -3338,22 +3445,19 @@ function attachmentsOf(held) {
   const all = held.flatMap((message) => message.attachments ?? []);
   return all.length === 0 ? undefined : all;
 }
-async function archivedWait(project, id) {
-  const entry = await readSaved(project, id, NAMES.letter);
+async function archivedWait(project, id, saved) {
+  const entry = saved ?? await readSaved(project, id, NAMES.letter, "delivery");
   const letter = entry.files[NAMES.letter];
   if (!letter)
     throw new Error(`Missing letter in saved shift ${id}.`);
   const render = readAbout(entry.about).after === "continue" ? continuePrompt : waitContext;
-  return render(letter, await handBack(project, id, project.actor));
-}
-async function waitingId(project) {
-  return project?.actor && project.store.archive && await hasArchive(project) ? archiveCall(project, { action: "waiting", session: project.deliveryKey ?? project.actor }) : "";
+  return sinceLetter(render(letter, await handBack(project, id, project.actor)), entry.newer);
 }
 async function acknowledgeWait(project, id) {
   await archiveCall(project, {
     action: "received",
     session: project.deliveryKey ?? project.actor,
-    id,
+    ...isNotice(id) ? { key: "notice", id: id.slice(7) } : { id },
     ...retention(project)
   });
 }
@@ -3366,8 +3470,26 @@ async function waitingNote(loop, project) {
   const { note: stored, pending, letting } = state;
   if (pending !== null || letting != null)
     await loop.update((current) => current.pending === null && current.letting == null ? current : { ...current, letting: { ...current.letting, heard: true } });
-  const id = await waitingId(project);
-  const archived = project && id && (!stored || stored.dir === id || !isSaved(stored.dir)) ? await archivedWait(project, id) : undefined;
+  const status = await deliveryStatus(project, stored?.dir);
+  const id = status.id;
+  if (status.removed || status.notice) {
+    const held = stored?.held ?? [];
+    const notice = status.notice;
+    const dir = notice ? noticeId(notice.id) : id;
+    const text = notice ? retiredLetter(notice.reason) : id && project ? await archivedWait(project, id, status.saved) : "";
+    const clear = async () => {
+      if (dir && project)
+        await acknowledgeWait(project, dir);
+      if (stored)
+        await loop.update((current) => sameNote(current.note, stored) ? { ...current, note: null } : current);
+    };
+    if (!text && !held.length) {
+      await clear();
+      return null;
+    }
+    return { dir, context: withHeld(text, held), attachments: attachmentsOf(held), delivered: clear };
+  }
+  const archived = project && id && (!stored || stored.dir === id || !isSaved(stored.dir)) ? await archivedWait(project, id, status.saved) : undefined;
   const note = stored && !isSaved(stored.dir) ? await recoverOwnerInput(loop, id, archived) : stored;
   if (note === null && !id)
     return null;
@@ -3400,10 +3522,10 @@ async function recoverOwnerInput(loop, id, archived = "") {
   });
   return recovered;
 }
-async function dropWaiting(loop, project, expected) {
+async function dropWaiting(loop, project, expected, cached) {
   if (project && expected)
     await acknowledgeWait(project, expected);
-  await loop.update((current) => current.note === null || expected && current.note.dir !== expected ? current : { ...current, note: null });
+  await loop.update((current) => current.note === null || expected !== undefined && current.note.dir !== expected && current.note.dir !== (cached ?? (isNotice(expected) ? expected.slice(7) : expected)) ? current : { ...current, note: null });
 }
 function sameNote(a, b) {
   return a !== null && a.dir === b.dir && a.context === b.context;
@@ -3753,11 +3875,20 @@ async function afterToolRecords(courier, before, done) {
 async function afterWrite(courier, file) {
   await follow(courier, file);
 }
+async function ownerStarted(courier) {
+  await courier.updateLooks((current) => current.ownerStarted ? current : { ...current, ownerStarted: true });
+}
 async function atPrompt(courier, { runStarts, owner }) {
   const records = await promptRecords(courier, runStarts, false);
   const notes = records.notes;
   const hint = await loopOffer(courier.loop, courier.gauge).catch(() => null);
   const letter = owner ? await waitingNote(courier.loop, await courier.project()) : null;
+  const first = owner && !(await courier.looks()).ownerStarted;
+  if (first && !letter && !hint && !(await courier.loop.read()).pending) {
+    const missed = await missedShift(await courier.project()).catch(() => "");
+    if (missed)
+      notes.push({ kind: "recovery", body: missed });
+  }
   if (hint !== null && !(letter && hint.text === UNASSISTED_HINT))
     notes.push({ kind: "hint", body: await withLetterHint(courier, hint.text) });
   return {
@@ -3766,6 +3897,8 @@ async function atPrompt(courier, { runStarts, owner }) {
     notes: [...notes.map(wrap), ...letter === null ? [] : [letter.context]],
     delivered: async (includeLetter = true) => {
       await records.delivered();
+      if (first)
+        await ownerStarted(courier);
       await hint?.take();
       for (const note of notes)
         if (tellOwner(note))
@@ -3775,7 +3908,7 @@ async function atPrompt(courier, { runStarts, owner }) {
     }
   };
 }
-async function promptRecords(courier, runStarts, parkedWait = false, submitted = "", alreadyDelivered) {
+async function promptRecords(courier, runStarts, parkedWait = false, submitted = "", alreadyDelivered, cached) {
   if (runStarts)
     await courier.updateLooks((current) => ({ ...current, running: 0 }));
   const notes = [];
@@ -3791,11 +3924,14 @@ async function promptRecords(courier, runStarts, parkedWait = false, submitted =
   } else if (acknowledge)
     notes.push({ kind: "migration", body: UPGRADE_NOTE });
   const session = project.actor;
-  const durableWait = running === 0 && parkedWait && session && project.store.archive && await hasArchive(project) ? await archiveCall(project, { action: "waiting", session: project.deliveryKey ?? session }) : "";
+  const status = running === 0 && parkedWait ? await deliveryStatus(project, cached) : undefined;
+  const durableWait = status?.id || (status?.notice ? noticeId(status.notice.id) : "");
   let waiting = parkedWait && durableWait !== alreadyDelivered ? durableWait : "";
   let recovery = "";
-  if (waiting) {
-    const saved = await readSaved(project, waiting, NAMES.letter);
+  if (waiting && status?.notice)
+    recovery = retiredLetter(status.notice.reason);
+  else if (waiting) {
+    const saved = status?.saved ?? await readSaved(project, waiting, NAMES.letter, "delivery");
     if (readAbout(saved.about).after === "continue") {
       const letter = saved.files[NAMES.letter] ?? "";
       if (submitted.startsWith(`<shift id="${waiting}">
@@ -3804,7 +3940,7 @@ Shift done.`) && submitted.includes(letter.trim()))
       else
         recovery = continuePrompt(letter, await handBack(project, waiting, session));
     } else
-      recovery = waitContext(saved.files[NAMES.letter] ?? "", await handBack(project, waiting, session));
+      recovery = sinceLetter(waitContext(saved.files[NAMES.letter] ?? "", await handBack(project, waiting, session)), saved.newer);
   }
   const outside = running === 0 ? await look(courier, "other") : null;
   if (outside?.body === null)
@@ -3978,7 +4114,7 @@ async function forget(courier, paths) {
   await courier.updateLooks((current) => ({ ...current, written: (current.written ?? []).filter((path) => !paths.includes(path)) }));
 }
 function tellOwner(note) {
-  return note.kind !== "migration" && note.kind !== "map" && (note.kind !== "records" || note.body.includes("The shift refuses"));
+  return note.kind !== "recovery" && note.kind !== "migration" && note.kind !== "map" && (note.kind !== "records" || note.body.includes("The shift refuses"));
 }
 function deliver(loop, notes) {
   for (const note of notes)
@@ -4699,8 +4835,8 @@ function described(names, texts) {
   return names.map((name, at) => `- "${name}" \u2014 ${texts[name]}${at === names.length - 1 ? "." : ";"}`).join(`
 `);
 }
-var BOARD_RULES = `The board is a state, not a diary:
-- lines are rewritten in place, nothing new is appended on top of the old;
+var BOARD_RULES = `The board returns in full after each shift. Keep only current state:
+- rewrite in place when focus changes. Remove completed work and expired conditions. Leave outcomes on the case and release history in the changelog;
 - keep dates off the board; each shift records its own time;
 - no more than ${BOARD_MAX_LINES} lines.
 
@@ -4786,7 +4922,7 @@ function doctrineBody(tools, knowledge = "local") {
 
 Your records are your project memory. After a shift, use your letter to pick up where you left off.
 
-Read \`${BOARD}\` at startup or create it. Keep goals and focus there. Check Next against it on return. Save results before moving on. To avoid retracing work, keep a short working letter current as next steps or risks change.
+Read \`${BOARD}\` at startup or create it. Keep current goals and focus only. Remove finished work and save results on the case when tracked. On return check Next against the board. Update your short working letter as next steps or risks change.
 
 Follow \`${SHIFT_FILE}\`. ${knowledgePlacement(knowledge)} Open relevant sections and linked \u21B3 topics with ${READ_TOOL} before acting. ${docs} Check and fix stale guidance. Record verified reusable procedures and non-obvious pitfalls as you discover them. In runbooks and experience keep \`<!-- shift:summary When to open this section. -->\` under ## headings. Save mechanisms so your next stretch can skip retracing complex code. Refine existing explanations in place when needed. See shift_guide(section="mechanism").
 
@@ -4855,7 +4991,7 @@ ${REVIEW_OWNER}
 
 ${LETTER_RULES} After acceptance end the turn with one line for continue, or your complete answer to the owner for wait. If refused, correct the named record and call again. Shift checks the board, owner rules, glossary, knowledge, settings, letter and recorded progress. Read the restored letter with the board and current project records. When the letter names a case, read its current card with sft case show ID --json.
 
-List saved shifts with shift_history. For an older page, pass the oldest listed ID as before. Use its stable IDs to read a record, compare any pair, export or delete a completed entry. Search saved records locally with action="search" and query. The history window retains [history] full + brief shifts. Completed shifts supply the earlier descriptions and full letters, in that order. Continue from the current letter, delivered last. Read any retained letter by ID. Pending letters stay protected. To resume from a fresh chat use the unshift action.`;
+List saved shifts with shift_history. For an older page, pass the oldest listed ID as before. Use its stable IDs to read a record, compare any pair, export or delete a completed entry. Search saved records locally with action="search" and query. The history window retains [history] full + brief shifts. Completed shifts supply the earlier descriptions and full letters, in that order. Continue from the current letter, delivered last. Read any retained letter by ID. An explicit wait expires after a full window of later completions. Pending shifts remain protected. For a missed restore use action="take" once with the offered ID. Check Next against the current board and the owner's request. The original chat keeps its wait.`;
 var GUIDE = `${GUIDE_FLOW.trimEnd()}
 
 ${GUIDE_RECORDS}
@@ -5279,63 +5415,183 @@ The record was saved. Check remaining drafts before editing again. ${String(erro
 }
 
 // core/src/sizes.ts
-async function sizeReport(project, counter) {
+var labels = {
+  session: "Session",
+  doctrine: "Instructions",
+  continuation: "Continue message",
+  recent: "Recent shifts",
+  remarks: "Document remarks",
+  draft: "Working letter",
+  estimate: "Letter estimate (latest completion)",
+  missing: "Letter (missing)",
+  framing: "Message framing",
+  map: "Documentation and knowledge map",
+  rules: "Project rules and framing",
+  documentation: "Documentation",
+  runbook: "Runbooks",
+  experience: "Experience",
+  mechanism: "Mechanisms",
+  saved: "Saved letters",
+  available: "On demand",
+  file: "File",
+  unavailable: "Unavailable"
+};
+function grouped(rows) {
+  const groups = ["documentation", ...KNOWLEDGE_GROUPS];
+  return groups.flatMap((kind) => {
+    const children = rows.filter(({ path = "" }) => (path.startsWith(`${KNOWLEDGE}/`) ? knowledgeGroup(path.slice(KNOWLEDGE.length + 1)) : "documentation") === kind);
+    return children.length ? [{ kind, children }] : [];
+  });
+}
+async function measure(project, role, included, outside) {
+  const texts = [];
+  function collect(row) {
+    if (row.text !== undefined)
+      texts.push(row.text);
+    row.children?.forEach(collect);
+  }
+  included.forEach(collect);
+  outside.forEach(collect);
+  let counts;
+  if (project.store.archive) {
+    const result = await archiveCall(project, { action: "count-tokens", texts }).catch(() => null);
+    if (Array.isArray(result) && result.length === texts.length && result.every((n) => Number.isSafeInteger(n) && n >= 0))
+      counts = result;
+  }
+  const totalOf = (rows) => rows.reduce((n, row) => n + row.tokens, 0);
+  let next = 0;
+  function render({ kind, path, text, children, target, remainder }) {
+    const measured = text === undefined ? undefined : counts ? counts[next++] : Math.ceil(text.length / 4);
+    const items = children?.map(render);
+    const sum = items ? totalOf(items) : 0;
+    if (items && remainder && measured !== undefined && measured > sum)
+      items.push({ kind: remainder, tokens: measured - sum });
+    return { kind, path, target, tokens: measured ?? sum, children: items };
+  }
+  const rows = included.map(render);
+  return { role, method: counts ? "o200k_base" : "estimate", total: totalOf(rows), included: rows, outside: outside.map(render) };
+}
+async function contextSizes(project, { role = "main", details = true } = {}) {
+  const files = await sessionFiles(project, { refresh: false, role });
+  const worker = role === "worker" ? renderWorkerContext(files, project.settings.docs.dirs.length > 0) : null;
+  const doctrine = worker?.observation.doctrine ?? sessionDoctrine(project.settings).doctrine;
+  const session = worker?.text ?? [doctrine, renderSessionFiles(files)].filter(Boolean).join(`
+
+`);
+  const rows = [
+    { kind: "doctrine", text: doctrine },
+    ...files.map(({ path, text }) => ({ kind: "file", path, text: fileBlock(path, text) }))
+  ];
+  const included = [{ kind: "session", text: session, children: rows, remainder: "framing" }];
+  const outside = [];
+  const paths = project.settings.files;
+  for (const { path, text } of files) {
+    const target = path === paths.owner ? "decisions" : path === paths.shift || path === paths.glossary ? "record" : undefined;
+    const file = rows.find((row) => row.path === path);
+    if (!file)
+      continue;
+    if (target)
+      file.target = target;
+    if (path !== paths.shift)
+      continue;
+    const lines = text.split(`
+`);
+    const { start, end } = mapBounds(lines);
+    if (end < 0)
+      continue;
+    const map = { kind: "map", text: lines.slice(start, end + 1).join(`
+`) };
+    file.children = [map];
+    file.remainder = "rules";
+    if (!details)
+      continue;
+    const hints = [], available = [];
+    for (const [name, entry] of mapParts(text).entries) {
+      const hint = { kind: "file", path: name, text: entry };
+      hints.push(hint);
+      if (name === LETTER)
+        continue;
+      if (name === BOARD || name === paths.glossary || name === paths.owner) {
+        hint.target = name === paths.owner ? "decisions" : "record";
+        continue;
+      }
+      const body = await readMapped(project, name, undefined, role).catch(() => null);
+      if (body === null)
+        available.push({ kind: "unavailable", path: name });
+      else {
+        hint.target = "document";
+        const includedFile = rows.find((item) => item.path === name);
+        if (includedFile)
+          includedFile.target = "document";
+        else
+          available.push({ kind: "file", path: name, text: body, target: "document" });
+      }
+    }
+    map.children = grouped(hints);
+    map.remainder = "framing";
+    if (available.length)
+      outside.push({ kind: "available", children: grouped(available) });
+  }
+  if (role === "main") {
+    const retained = await hasArchive(project) ? (await archiveCall(project, { action: "list", key: "sizes", letters: 3 })).reverse() : [];
+    const latest = retained.filter((e) => e.state === "complete").sort((a, b) => (b.completion ?? 0) - (a.completion ?? 0))[0];
+    const draft = project.actor ? await project.store.read(`${project.root}/${LETTER}`) : null;
+    const saved = [];
+    for (const e of retained.slice(0, 3)) {
+      const letter = e.files?.[NAMES.letter];
+      if (letter !== undefined)
+        saved.push({ kind: "file", path: e.id, text: letter, target: "letter" });
+    }
+    if (saved.length)
+      outside.push({ kind: "saved", children: saved });
+    const back = await handBack(project, NEXT_SAVED, project.actor);
+    const letter = draft ?? latest?.files?.[NAMES.letter] ?? "";
+    const children = [];
+    if (back.work)
+      children.push({ kind: "file", path: BOARD, text: back.work.board, target: "record" });
+    const recent = { kind: "recent", text: renderRecent(back.recent) };
+    if (details && back.recent.entries.length) {
+      recent.children = back.recent.entries.map((entry) => ({
+        kind: "file",
+        path: entry.name,
+        text: renderHistoryEntry(entry),
+        target: "history"
+      }));
+      recent.remainder = "framing";
+    }
+    children.push(recent);
+    if (back.remarks)
+      children.push({ kind: "remarks", text: back.remarks });
+    if (draft === null && letter && latest)
+      children.push({ kind: "estimate", text: letter.trim(), path: latest.id, target: "letter" });
+    else
+      children.push({ kind: draft !== null ? "draft" : "missing", text: letter.trim() });
+    included.push({ kind: "continuation", text: continuePrompt(letter, back), children, remainder: "framing" });
+  }
+  return measure(project, role, included, outside);
+}
+async function sizeReport(project, options = {}) {
   if (!project.settings.enabled)
     return "Shift is disabled in this project.";
-  const count = counter ?? ((text) => Math.ceil(text.length / 4));
-  const sessionRows = [];
-  const continueRows = [];
-  const row = (label, tokens) => `${String(tokens).padStart(7)}  ${label.replace(/[\r\n]/g, " ")}`;
-  const files = await sessionFiles(project, { refresh: false });
-  const doctrine = sessionDoctrine(project.settings).doctrine;
-  sessionRows.push(row("Doctrine", count(doctrine)));
-  for (const file of files) {
-    sessionRows.push(row(file.path, count(fileBlock(file.path, file.text))));
-    if (file.path === project.settings.files.shift) {
-      const parts = file.text.split(`
-`);
-      const { start, end } = mapBounds(parts);
-      if (end >= 0)
-        sessionRows.push(row("  of which: documentation and knowledge map", count(parts.slice(start, end + 1).join(`
-`))));
+  const report = await contextSizes(project, { ...options, details: options.details ?? false });
+  const row = (label, n) => `${String(n).padStart(7)}  ${label.replace(/[\r\n]/g, " ")}`;
+  const lines = [
+    report.method === "estimate" ? "Estimated text tokens (4 characters per token)." : "Text tokens (o200k_base).",
+    row(report.role === "main" ? "Session + continue" : "Worker session", report.total)
+  ];
+  function list(rows, indent = "") {
+    for (const item of rows) {
+      lines.push(row(indent + (item.kind === "estimate" ? labels.estimate : item.path ?? labels[item.kind]) + (item.kind === "unavailable" ? " (unavailable)" : ""), item.tokens));
+      if (item.children)
+        list(item.children, `${indent}  `);
     }
   }
-  const session = count([doctrine, renderSessionFiles(files)].filter(Boolean).join(`
-
-`));
-  const retained = (await savedEntries(project)).reverse();
-  const saved = [];
-  for (const e of retained.slice(0, 3)) {
-    const letter = (await readSaved(project, e.id, NAMES.letter)).files[NAMES.letter];
-    if (letter !== undefined)
-      saved.push({ name: e.id, letter });
+  list(report.included);
+  if (report.outside.length) {
+    lines.push("Outside total:");
+    list(report.outside);
   }
-  const dir = NEXT_SAVED;
-  const back = await handBack(project, dir, project.actor);
-  if (back.work) {
-    continueRows.push(row(BOARD, count(back.work.board)));
-  }
-  continueRows.push(row("Recent shifts", count(renderRecent(back.recent))));
-  if (back.remarks)
-    continueRows.push(row("Document remarks", count(back.remarks)));
-  const draft = await project.store.read(`${project.root}/${LETTER}`);
-  const letter = draft ?? saved[0]?.letter ?? "";
-  continueRows.push(row(draft !== null ? "Working letter" : saved.length ? "Latest saved letter" : "Letter (missing)", count(letter)));
-  const continuation = count(continuePrompt(letter, back));
-  return [
-    counter ? "Text tokens (o200k_base)." : "Estimated text tokens (4 characters per token).",
-    row("Session + continue", session + continuation),
-    "",
-    row("Session", session),
-    ...sessionRows,
-    "",
-    row("Continue message", continuation),
-    ...continueRows,
-    "",
-    "Totals include message framing and the fallback task-command instructions. The next continuation uses estimated identifiers.",
-    "",
-    ...saved.length ? ["Saved letters in the shift archive (outside total)", ...saved.map((entry) => row(entry.name, count(entry.letter)))] : ["No saved letters."]
-  ].join(`
+  return lines.join(`
 `);
 }
 
@@ -5433,6 +5689,8 @@ var ROWS = [
     run: async (raw, call) => {
       if (raw.action && raw.action !== "list") {
         try {
+          if (raw.action === "take" && (await call.loop.read()).pending)
+            return { deny: "A shift is already pending here." };
           return { result: await historyAction(await call.project(), raw) };
         } catch (error) {
           return { deny: String(error) };
@@ -5485,7 +5743,14 @@ ${block.text}`).join(`
     }
   },
   { name: STATUS_TOOL, run: async (_raw, call) => ({ result: await call.status() }) },
-  { name: SIZES_TOOL, run: async (_raw, call) => ({ result: await sizeReport(await call.project()) }) },
+  {
+    name: SIZES_TOOL,
+    run: async (raw, call) => {
+      if (raw.role !== undefined && raw.role !== "main" && raw.role !== "worker")
+        return { deny: "Choose main or worker." };
+      return { result: await sizeReport(await call.project(), { role: raw.role, details: raw.details === true }) };
+    }
+  },
   {
     name: SETUP_TOOL,
     writes: true,
@@ -6708,14 +6973,19 @@ async function contextFor(input, project, state, restoring = false, alreadyDeliv
   if (fresh) {
     if (!await staleLayout(project))
       await refreshDocs(project);
-    state.looks = { ...FRESH_LOOKS, upgradeDelivered: state.looks.upgradeDelivered, docs: await docStamps(project) };
+    state.looks = {
+      ...FRESH_LOOKS,
+      ownerStarted: state.looks.ownerStarted,
+      upgradeDelivered: state.looks.upgradeDelivered,
+      docs: await docStamps(project)
+    };
   } else if (state.docsSettings !== docsSettings) {
     if (!await staleLayout(project))
       await refreshDocs(project, { tocs: false });
   }
   state.docsSettings = docsSettings;
   const legacyStamps = state.looks.docs;
-  const records = await promptRecords(courier, true, event !== "SessionStart" && !restoring, contextBody(String(input.prompt ?? "")), alreadyDelivered);
+  const records = await promptRecords(courier, true, event !== "SessionStart" && !restoring, contextBody(String(input.prompt ?? "")), alreadyDelivered, state.discardedId);
   const recordNotes = records.notes.map(wrap);
   const alreadyReported = problem && (state.reportedProblem === problem || recordNotes.some((note) => note.includes(problem)));
   const notes = changedWarnings.filter((row) => fresh || !problem || !alreadyReported || !row.includes(problem));
@@ -6794,7 +7064,6 @@ async function sessionState(file) {
 var pickerCommands = new Map([
   ["$shift:shift", SHIFT_COMMAND],
   ["$shift:unshift", RESUME_COMMAND],
-  ["$shift:sizes", SIZES_TOOL],
   ["$shift:tasks", TASKS_COMMAND]
 ]);
 function checkpointRole(state) {
@@ -6848,7 +7117,7 @@ async function runHook(input, dir, file, port) {
           permissionDecisionReason: tool === `${prefix}shift` ? "Only the main session can make a shift." : tool === `${prefix}${START_TOOL}` ? "Only the main session can start Shift." : MAIN_SHIFT_TOOLS
         }
       };
-    if (!child && ([SHIFT_COMMAND, RESUME_COMMAND, SIZES_TOOL, TASKS_COMMAND].some((name) => name === command) || queuedShift(prompt)))
+    if (!child && ([SHIFT_COMMAND, RESUME_COMMAND, TASKS_COMMAND].some((name) => name === command) || queuedShift(prompt)))
       return { continue: false, stopReason: MAIN_SHIFT_TOOLS };
     const start = event === "SessionStart" || event === "SubagentStart";
     if (role === "worker" && (start || event === "UserPromptSubmit" || event === "PreToolUse")) {
@@ -6900,21 +7169,21 @@ async function runHook(input, dir, file, port) {
   }
   const project = await projectAt(String(input.cwd), typeof input.session_id === "string" ? input.session_id : undefined, undefined, opening ? "start" : undefined);
   if (!project.started) {
-    if ([SHIFT_COMMAND, RESUME_COMMAND, SIZES_TOOL, TASKS_COMMAND].some((name) => name === command))
+    if ([SHIFT_COMMAND, RESUME_COMMAND, TASKS_COMMAND].some((name) => name === command))
       return { continue: false, stopReason: OWNER_NOT_STARTED };
     if (queuedShift(prompt))
       return { continue: false, stopReason: "The queued shift belongs to a different project or an earlier shift." };
     return {};
   }
-  if (!project.settings.enabled && [SHIFT_COMMAND, RESUME_COMMAND, SIZES_TOOL, TASKS_COMMAND].some((name) => name === command))
+  if (!project.settings.enabled && [SHIFT_COMMAND, RESUME_COMMAND, TASKS_COMMAND].some((name) => name === command))
     return { continue: false, stopReason: "Shift is disabled in this project." };
-  if (command === SIZES_TOOL || command === TASKS_COMMAND) {
+  if (command === TASKS_COMMAND) {
     let report;
     try {
       if (token !== prompt)
         report = `Usage: ${token}`;
       else
-        report = command === SIZES_TOOL ? await sizeReport(project) : await tasksView(project);
+        report = await tasksView(project);
     } catch (error) {
       report = `Could not display ${token}: ${String(error)}`;
     }
@@ -6949,8 +7218,10 @@ async function runHook(input, dir, file, port) {
     }
     const offer = state.offered;
     const retry = input.hook_event_name === "SessionStart" && input.source === "resume" || submit && (!input.turn_id || input.turn_id !== offer?.turn);
-    if (offer && isSaved(offer.dir) && transcript && await retainedContext(transcript, offer, offer.marker)) {
+    if (offer && (isSaved(offer.dir) || isNotice(offer.dir)) && transcript && await retainedContext(transcript, offer, offer.marker)) {
       await acknowledgeWait(project, offer.dir);
+      if (isNotice(offer.dir) && state.discardedId === offer.dir.slice(7))
+        delete state.discardedId;
       if (row?.dir === offer.dir && row.phase === "offered") {
         row.phase = "delivered";
         db.query("UPDATE handover SET phase = 'delivered' WHERE root = ? AND dir = ?").run(row.root, row.dir);
@@ -6969,19 +7240,43 @@ async function runHook(input, dir, file, port) {
       db.exec("COMMIT");
       return { continue: false, stopReason: "The shift already continued with the owner." };
     }
-    const handover = submit && row?.phase === "ready" ? row : null;
+    let handover = submit && row?.phase === "ready" ? row : null;
+    let ready;
+    if (handover && project.settings.enabled) {
+      const status = await deliveryStatus(project, handover.dir, project.actor, "cache");
+      ready = status.saved;
+      if (status.removed || status.id && status.id !== handover.dir) {
+        db.query("DELETE FROM handover WHERE root = ? AND dir = ?").run(project.root, handover.dir);
+        if (status.notice)
+          state.discardedId = status.notice.id;
+        handover = null;
+        if (wake) {
+          db.query("INSERT OR REPLACE INTO checkpoint VALUES (1, ?)").run(JSON.stringify(state));
+          db.exec("COMMIT");
+          return { continue: false, stopReason: "This shift is no longer awaiting delivery." };
+        }
+      }
+    }
     const delivery = project.settings.enabled ? await contextFor(input, project, state, !!handover || command === RESUME_COMMAND, state.offered?.dir ?? (row?.phase === "delivered" ? row.dir : undefined)) : { notes: [], waiting: "" };
     const { notes } = delivery;
     let waiting = delivery.waiting;
     let letter = delivery.letter;
     if (handover) {
       waiting = handover.dir;
-      letter = await archivedWait(project, waiting);
+      letter = await archivedWait(project, waiting, ready);
       db.query("UPDATE handover SET phase = 'offered' WHERE root = ? AND dir = ?").run(project.root, waiting);
     } else if (command === RESUME_COMMAND) {
-      const last = await resumeShift(project);
+      const last = await resumeShift(project, project.actor, state.discardedId);
       waiting = last.waiting ?? "";
       letter = last.prompt ?? `<shift note="from the owner's /unshift">${last.text}</shift>`;
+    }
+    if (submit && !state.looks.ownerStarted && project.settings.enabled) {
+      state.looks.ownerStarted = true;
+      if (!letter && !command && !row && !state.offered && !state.lastRecovery) {
+        const missed = await missedShift(project).catch(() => "");
+        if (missed)
+          notes.push(wrap({ kind: "recovery", body: missed }));
+      }
     }
     if (letter)
       notes.push(letter);

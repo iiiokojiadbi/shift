@@ -34,8 +34,8 @@ function described<Name extends string>(names: readonly Name[], texts: Record<Na
   return names.map((name, at) => `- "${name}" — ${texts[name]}${at === names.length - 1 ? '.' : ';'}`).join('\n')
 }
 
-const BOARD_RULES = `The board is a state, not a diary:
-- lines are rewritten in place, nothing new is appended on top of the old;
+const BOARD_RULES = `The board returns in full after each shift. Keep only current state:
+- rewrite in place when focus changes. Remove completed work and expired conditions. Leave outcomes on the case and release history in the changelog;
 - keep dates off the board; each shift records its own time;
 - no more than ${BOARD_MAX_LINES} lines.
 
@@ -136,7 +136,7 @@ export function doctrineBody(tools: readonly string[], knowledge: Placement = 'l
 
 Your records are your project memory. After a shift, use your letter to pick up where you left off.
 
-Read \`${BOARD}\` at startup or create it. Keep goals and focus there. Check Next against it on return. Save results before moving on. To avoid retracing work, keep a short working letter current as next steps or risks change.
+Read \`${BOARD}\` at startup or create it. Keep current goals and focus only. Remove finished work and save results on the case when tracked. On return check Next against the board. Update your short working letter as next steps or risks change.
 
 Follow \`${SHIFT_FILE}\`. ${knowledgePlacement(knowledge)} Open relevant sections and linked ↳ topics with ${READ_TOOL} before acting. ${docs} Check and fix stale guidance. Record verified reusable procedures and non-obvious pitfalls as you discover them. In runbooks and experience keep \`<!-- shift:summary When to open this section. -->\` under ## headings. Save mechanisms so your next stretch can skip retracing complex code. Refine existing explanations in place when needed. See shift_guide(section="mechanism").
 
@@ -210,7 +210,7 @@ ${REVIEW_OWNER}
 
 ${LETTER_RULES} After acceptance end the turn with one line for continue, or your complete answer to the owner for wait. If refused, correct the named record and call again. Shift checks the board, owner rules, glossary, knowledge, settings, letter and recorded progress. Read the restored letter with the board and current project records. When the letter names a case, read its current card with sft case show ID --json.
 
-List saved shifts with shift_history. For an older page, pass the oldest listed ID as before. Use its stable IDs to read a record, compare any pair, export or delete a completed entry. Search saved records locally with action="search" and query. The history window retains [history] full + brief shifts. Completed shifts supply the earlier descriptions and full letters, in that order. Continue from the current letter, delivered last. Read any retained letter by ID. Pending letters stay protected. To resume from a fresh chat use the unshift action.`
+List saved shifts with shift_history. For an older page, pass the oldest listed ID as before. Use its stable IDs to read a record, compare any pair, export or delete a completed entry. Search saved records locally with action="search" and query. The history window retains [history] full + brief shifts. Completed shifts supply the earlier descriptions and full letters, in that order. Continue from the current letter, delivered last. Read any retained letter by ID. An explicit wait expires after a full window of later completions. Pending shifts remain protected. For a missed restore use action="take" once with the offered ID. Check Next against the current board and the owner's request. The original chat keeps its wait.`
 
 export const GUIDE = `${GUIDE_FLOW.trimEnd()}\n\n${GUIDE_RECORDS}\n\n${UPGRADE_GUIDE}`
 

@@ -419,7 +419,7 @@ test('inaccessible settings defer rotation and startup writes until access retur
   store.exists = exists
   const recovered = await open(store)
   expect(recovered.settings.enabled).toBe(false)
-  expect(retention(recovered)).toEqual({ limit: 20 })
+  expect(retention(recovered)).toEqual({ limit: 20, expireWait: true })
 })
 
 test('a failed map import retries from the original schema and an existing internal map takes priority', async () => {

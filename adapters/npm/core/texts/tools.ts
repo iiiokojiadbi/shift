@@ -50,7 +50,7 @@ export const RESUME_DESCRIPTION = 'Pick up the work from the last shift: the let
 
 export const SETUP_SCHEMA = { type: 'object', properties: {} }
 
-export const HISTORY_DESCRIPTION = `Past shifts in brief, oldest first: their IDs, outcomes and descriptions. count — how many of the latest (default ${HISTORY_DEFAULT}).`
+export const HISTORY_DESCRIPTION = `Past shifts in brief, oldest first: their IDs, outcomes and descriptions. Use take with the offered ID for a missed letter. count — how many of the latest (default ${HISTORY_DEFAULT}).`
 
 export const STATUS_DESCRIPTION =
   'How full the history is: used of the window, where the harness lets it go by itself, the growth since the last shift, when the next shift hints come, and what the history grew from most. Read-only.'
@@ -87,7 +87,7 @@ export const GUIDE_SCHEMA = {
 export const HISTORY_SCHEMA = {
   type: 'object',
   properties: {
-    action: { type: 'string', enum: ['list', 'read', 'compare', 'export', 'delete', 'search'] },
+    action: { type: 'string', enum: ['list', 'read', 'compare', 'export', 'delete', 'search', 'take'] },
     id: { type: 'string', description: 'Saved shift ID.' },
     query: { type: 'string', description: 'Local search across saved shift records.' },
     before: { type: 'string', description: 'List shifts older than this saved ID (exclusive).' },
@@ -230,8 +230,8 @@ export const TOOL_TEXTS: Record<string, ToolText> = {
   [SIZES_TOOL]: {
     label: 'Shift sizes',
     description:
-      'Report estimated token counts by entity for the session and continuation, and for the last three saved letters. Returns sizes and paths only.',
-    schema: SETUP_SCHEMA,
+      'Estimate Shift text tokens for main or worker. Use details=true for map entries and full files available on request. No file contents.',
+    schema: { type: 'object', properties: { role: { type: 'string', enum: ['main', 'worker'] }, details: { type: 'boolean' } } },
   },
   [SETUP_TOOL]: {
     label: 'Shift setup',

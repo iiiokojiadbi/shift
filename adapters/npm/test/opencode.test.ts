@@ -658,3 +658,35 @@ test('context progress counts to the buffered limit on a session with a known wi
     await host.close()
   }
 })
+
+test('only the first owner input can offer another chat’s letter, even across a context reset and reload', async () => {
+  const root = await scratch('missed-restore')
+  const storage = new Map<string, unknown>()
+  let host = await setup(root, storage)
+  try {
+    await host.tools.get('shift_start')?.execute({}, { sessionID: 'original' })
+    expect(await host.prompt('already-here')).not.toContain('action="take"')
+    const about = '---\nafter: wait\nresult: shifted\n---'
+    const id = native.query<string>(root, {
+      action: 'begin',
+      key: 'old',
+      about,
+      files: { 'board.md': BOARD, 'letter.md': 'No automatic text' },
+    })
+    native.query(root, { action: 'finish', id, session: 'original', state: 'complete', about, limit: 10, wait: true })
+    expect(await host.prompt('already-here')).not.toContain('action="take"')
+    const hint = await host.prompt('fresh')
+    expect(hint).toContain(`action="take", id="${id}"`)
+    expect(hint).not.toContain('No automatic text')
+    await host.notify('session.compaction.ended', 'fresh')
+    await host.close()
+    host = await setup(root, storage)
+    expect(await host.prompt('fresh')).not.toContain('action="take"')
+    const history = host.tools.get('shift_history')
+    const result = await history?.execute({ action: 'take', id }, { sessionID: 'fresh' })
+    expect(result?.content).toContain('No automatic text')
+    expect(await host.prompt('original')).toContain('No automatic text')
+  } finally {
+    await host.close()
+  }
+}, 20000)

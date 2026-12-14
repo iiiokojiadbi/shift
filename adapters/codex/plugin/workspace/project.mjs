@@ -796,12 +796,12 @@ async function savedEntries(p, selection) {
   });
 }
 function retention(project) {
-  return project.problem ? { deferRotation: true } : { limit: historyWindow(project.settings) };
+  return project.problem ? { deferRotation: true } : { limit: historyWindow(project.settings), expireWait: true };
 }
-function readSaved(p, id, file) {
+function readSaved(p, id, file, key) {
   if (!isSaved(id))
     throw new Error("Pass a saved shift ID from shift_history.");
-  return archiveCall(p, { action: "read", id, file: file && storageName(file) }).then((entry) => ({
+  return archiveCall(p, { action: "read", id, key, file: file && storageName(file) }).then((entry) => ({
     ...entry,
     files: logicalRecords(entry.files)
   }));
@@ -836,6 +836,26 @@ async function historyAction(p, raw) {
   const id = String(raw.id ?? "");
   if (!isSaved(id))
     throw new Error("Pass a saved shift ID from shift_history.");
+  if (raw.action === "take") {
+    const session = p.deliveryKey ?? p.actor;
+    if (!session)
+      throw Error("A main chat is required to recover a letter.");
+    const board = await p.store.read(`${p.root}/${BOARD}`);
+    if (board === null)
+      throw Error("Missing current board. Check the project before recovery.");
+    const letter = await archiveCall(p, { action: "take", session, id, compare: p.actor });
+    if (!letter)
+      throw Error("This shift is no longer available for one-time recovery here. Check the current board and shift_history.");
+    return [
+      "Current board:",
+      board,
+      `<letter shift="${id}">`,
+      letter,
+      "</letter>",
+      "This letter is from another chat. Check Next against the current board and the owner's request before acting."
+    ].join(`
+`);
+  }
   if (raw.action === "delete") {
     await archiveCall(p, { action: "delete", id });
     return `Deleted saved shift ${id}.`;
@@ -873,7 +893,7 @@ async function historyAction(p, raw) {
     return delta.join(`
 `) || "Identical records.";
   }
-  throw new Error("Choose list, read, compare, export or delete.");
+  throw new Error("Choose list, read, take, search, compare, export or delete.");
 }
 
 // adapters/npm/core/links.ts
@@ -1016,8 +1036,7 @@ var GUIDE_SECTIONS = [
 ];
 var GUIDE_DESCRIPTION = "Request one topic before writing. Use mechanism to save and verify how code works for your next stretch, editing for edits by revision, letter for a shift, flow for refusals and history, records for the detailed reference or migration for upgrades.";
 var SETUP_DESCRIPTION = "Show the project's effective settings, defaults and the version that introduced each key, the record checks a shift makes, the files loaded into the session and any changes since they were loaded, document remarks and the layout of .shift/. Call without a section to list every missing map summary in active mapped documents and local knowledge.";
-var SETUP_SCHEMA = { type: "object", properties: {} };
-var HISTORY_DESCRIPTION = `Past shifts in brief, oldest first: their IDs, outcomes and descriptions. count — how many of the latest (default ${HISTORY_DEFAULT}).`;
+var HISTORY_DESCRIPTION = `Past shifts in brief, oldest first: their IDs, outcomes and descriptions. Use take with the offered ID for a missed letter. count — how many of the latest (default ${HISTORY_DEFAULT}).`;
 var STATUS_DESCRIPTION = "How full the history is: used of the window, where the harness lets it go by itself, the growth since the last shift, when the next shift hints come, and what the history grew from most. Read-only.";
 var STATUS_SCHEMA = { type: "object", properties: {} };
 var OUTLINE_DESCRIPTION = "A document's description and its ## and ### sections with line numbers, to read only the section you need. path — from the project's root.";
@@ -1043,7 +1062,7 @@ var GUIDE_SCHEMA = {
 var HISTORY_SCHEMA = {
   type: "object",
   properties: {
-    action: { type: "string", enum: ["list", "read", "compare", "export", "delete", "search"] },
+    action: { type: "string", enum: ["list", "read", "compare", "export", "delete", "search", "take"] },
     id: { type: "string", description: "Saved shift ID." },
     query: { type: "string", description: "Local search across saved shift records." },
     before: { type: "string", description: "List shifts older than this saved ID (exclusive)." },
@@ -1174,8 +1193,8 @@ var TOOL_TEXTS = {
   },
   [SIZES_TOOL]: {
     label: "Shift sizes",
-    description: "Report estimated token counts by entity for the session and continuation, and for the last three saved letters. Returns sizes and paths only.",
-    schema: SETUP_SCHEMA
+    description: "Estimate Shift text tokens for main or worker. Use details=true for map entries and full files available on request. No file contents.",
+    schema: { type: "object", properties: { role: { type: "string", enum: ["main", "worker"] }, details: { type: "boolean" } } }
   },
   [SETUP_TOOL]: {
     label: "Shift setup",
@@ -1212,6 +1231,18 @@ function knowledgePlacement(knowledge, owner = OWNER) {
     return `Knowledge placement: split. Follow ${owner}. Keep uncertain items local.`;
   return "Knowledge placement: local. Keep knowledge in Shift.";
 }
+function renderWorkerContext(records, managed = true) {
+  const doctrine = `<${MOD} note="worker instructions">
+Follow the owner's decisions and use the project glossary. ${managed ? "Follow the project style and use the map for managed docs." : "Native docs: use project tools and conventions without adding Shift markup."} Open relevant knowledge and linked ↳ topics with shift_read when available. Report results, conflicts, verified procedures and pitfalls, and needed record changes to the main session. Flag mechanisms worth explaining or clarifying so the next stretch can skip retracing code. Only the main session manages Shift records and makes shifts.
+</${MOD}>`;
+  const files = records.length ? records.map((each) => fileBlock(each.path, each.text)).join(`
+
+`) : null;
+  const observation = { role: "worker", doctrine, files };
+  return { observation, text: files === null ? doctrine : `${doctrine}
+
+${files}` };
+}
 function renderSessionFiles(files) {
   if (files.length === 0)
     return null;
@@ -1228,14 +1259,17 @@ function fileBlock(path, text) {
 ${text.trim()}
 </file>`;
 }
+function renderHistoryEntry(entry) {
+  return entry.letter === undefined ? `- ${entry.name} · ${readAbout(entry.about ?? "").description ?? "no about.md"}` : `<previous_letter shift="${entry.name}">
+${entry.letter.trim()}
+</previous_letter>`;
+}
 function renderRecent(recent) {
   if (recent.entries.length === 0)
     return "No earlier shifts.";
   const earlier = recent.total - recent.entries.length;
   const shifts = (n) => n === 1 ? "1 shift" : `${n} shifts`;
-  const lines = recent.entries.map((entry) => entry.letter === undefined ? `- ${entry.name} · ${readAbout(entry.about ?? "").description ?? "no about.md"}` : `<previous_letter shift="${entry.name}">
-${entry.letter.trim()}
-</previous_letter>`);
+  const lines = recent.entries.map(renderHistoryEntry);
   return [
     `What you did before: the last ${shifts(recent.entries.length)}, oldest first.`,
     ...earlier > 0 ? [
@@ -2218,6 +2252,36 @@ async function presentedMap(project, raw, allowed) {
   }
   return annotateMap(lines, start, end, links.filter((row) => !linkProblem(row, targets)));
 }
+function mapParts(text) {
+  const lines = text.split(`
+`);
+  const { start, end } = mapBounds(lines);
+  const entries = new Map;
+  if (end < 0)
+    return { other: "", entries };
+  const other = [];
+  let key;
+  for (const line of lines.slice(start + 1, end)) {
+    if (!line.trim()) {
+      if (key)
+        entries.set(key, `${entries.get(key)}
+`);
+      continue;
+    }
+    if (!line.startsWith(" "))
+      key = /^- `([^`]+)`/.exec(line)?.[1];
+    if (!key) {
+      if (!line.startsWith("### "))
+        other.push(line);
+    } else
+      entries.set(key, entries.has(key) ? `${entries.get(key)}
+${line}` : line);
+  }
+  for (const [path, entry] of entries)
+    entries.set(path, entry.replace(/\n+$/, ""));
+  return { other: other.join(`
+`), entries };
+}
 async function refreshDocs(project, { tocs = true } = {}) {
   const { store, root } = project;
   const settings = project.settings.docs;
@@ -2383,9 +2447,11 @@ async function handBack(project, dir, actor, preview = true) {
     remarks: await docsReport(project)
   };
 }
-async function sessionFiles(project, { refresh = true } = {}) {
+async function sessionFiles(project, { refresh = true, role = "main" } = {}) {
   if (!project.settings.enabled || await staleLayout(project) !== null)
     return [];
+  if (role === "worker")
+    return sharedRecords(project, role, workerAccess(project));
   if (refresh)
     await refreshDocs(project);
   return sharedRecords(project, "main");
@@ -3113,8 +3179,8 @@ function described(names, texts) {
   return names.map((name, at) => `- "${name}" — ${texts[name]}${at === names.length - 1 ? "." : ";"}`).join(`
 `);
 }
-var BOARD_RULES = `The board is a state, not a diary:
-- lines are rewritten in place, nothing new is appended on top of the old;
+var BOARD_RULES = `The board returns in full after each shift. Keep only current state:
+- rewrite in place when focus changes. Remove completed work and expired conditions. Leave outcomes on the case and release history in the changelog;
 - keep dates off the board; each shift records its own time;
 - no more than ${BOARD_MAX_LINES} lines.
 
@@ -3200,7 +3266,7 @@ function doctrineBody(tools, knowledge = "local") {
 
 Your records are your project memory. After a shift, use your letter to pick up where you left off.
 
-Read \`${BOARD}\` at startup or create it. Keep goals and focus there. Check Next against it on return. Save results before moving on. To avoid retracing work, keep a short working letter current as next steps or risks change.
+Read \`${BOARD}\` at startup or create it. Keep current goals and focus only. Remove finished work and save results on the case when tracked. On return check Next against the board. Update your short working letter as next steps or risks change.
 
 Follow \`${SHIFT_FILE}\`. ${knowledgePlacement(knowledge)} Open relevant sections and linked ↳ topics with ${READ_TOOL} before acting. ${docs} Check and fix stale guidance. Record verified reusable procedures and non-obvious pitfalls as you discover them. In runbooks and experience keep \`<!-- shift:summary When to open this section. -->\` under ## headings. Save mechanisms so your next stretch can skip retracing complex code. Refine existing explanations in place when needed. See shift_guide(section="mechanism").
 
@@ -3269,7 +3335,7 @@ ${REVIEW_OWNER}
 
 ${LETTER_RULES} After acceptance end the turn with one line for continue, or your complete answer to the owner for wait. If refused, correct the named record and call again. Shift checks the board, owner rules, glossary, knowledge, settings, letter and recorded progress. Read the restored letter with the board and current project records. When the letter names a case, read its current card with sft case show ID --json.
 
-List saved shifts with shift_history. For an older page, pass the oldest listed ID as before. Use its stable IDs to read a record, compare any pair, export or delete a completed entry. Search saved records locally with action="search" and query. The history window retains [history] full + brief shifts. Completed shifts supply the earlier descriptions and full letters, in that order. Continue from the current letter, delivered last. Read any retained letter by ID. Pending letters stay protected. To resume from a fresh chat use the unshift action.`;
+List saved shifts with shift_history. For an older page, pass the oldest listed ID as before. Use its stable IDs to read a record, compare any pair, export or delete a completed entry. Search saved records locally with action="search" and query. The history window retains [history] full + brief shifts. Completed shifts supply the earlier descriptions and full letters, in that order. Continue from the current letter, delivered last. Read any retained letter by ID. An explicit wait expires after a full window of later completions. Pending shifts remain protected. For a missed restore use action="take" once with the offered ID. Check Next against the current board and the owner's request. The original chat keeps its wait.`;
 var GUIDE = `${GUIDE_FLOW.trimEnd()}
 
 ${GUIDE_RECORDS}
@@ -3693,63 +3759,183 @@ The record was saved. Check remaining drafts before editing again. ${String(erro
 }
 
 // adapters/npm/core/sizes.ts
-async function sizeReport(project, counter) {
+var labels = {
+  session: "Session",
+  doctrine: "Instructions",
+  continuation: "Continue message",
+  recent: "Recent shifts",
+  remarks: "Document remarks",
+  draft: "Working letter",
+  estimate: "Letter estimate (latest completion)",
+  missing: "Letter (missing)",
+  framing: "Message framing",
+  map: "Documentation and knowledge map",
+  rules: "Project rules and framing",
+  documentation: "Documentation",
+  runbook: "Runbooks",
+  experience: "Experience",
+  mechanism: "Mechanisms",
+  saved: "Saved letters",
+  available: "On demand",
+  file: "File",
+  unavailable: "Unavailable"
+};
+function grouped(rows) {
+  const groups = ["documentation", ...KNOWLEDGE_GROUPS];
+  return groups.flatMap((kind) => {
+    const children = rows.filter(({ path = "" }) => (path.startsWith(`${KNOWLEDGE}/`) ? knowledgeGroup(path.slice(KNOWLEDGE.length + 1)) : "documentation") === kind);
+    return children.length ? [{ kind, children }] : [];
+  });
+}
+async function measure(project, role, included, outside) {
+  const texts = [];
+  function collect(row) {
+    if (row.text !== undefined)
+      texts.push(row.text);
+    row.children?.forEach(collect);
+  }
+  included.forEach(collect);
+  outside.forEach(collect);
+  let counts;
+  if (project.store.archive) {
+    const result = await archiveCall(project, { action: "count-tokens", texts }).catch(() => null);
+    if (Array.isArray(result) && result.length === texts.length && result.every((n) => Number.isSafeInteger(n) && n >= 0))
+      counts = result;
+  }
+  const totalOf = (rows) => rows.reduce((n, row) => n + row.tokens, 0);
+  let next = 0;
+  function render({ kind, path, text, children, target, remainder }) {
+    const measured = text === undefined ? undefined : counts ? counts[next++] : Math.ceil(text.length / 4);
+    const items = children?.map(render);
+    const sum = items ? totalOf(items) : 0;
+    if (items && remainder && measured !== undefined && measured > sum)
+      items.push({ kind: remainder, tokens: measured - sum });
+    return { kind, path, target, tokens: measured ?? sum, children: items };
+  }
+  const rows = included.map(render);
+  return { role, method: counts ? "o200k_base" : "estimate", total: totalOf(rows), included: rows, outside: outside.map(render) };
+}
+async function contextSizes(project, { role = "main", details = true } = {}) {
+  const files = await sessionFiles(project, { refresh: false, role });
+  const worker = role === "worker" ? renderWorkerContext(files, project.settings.docs.dirs.length > 0) : null;
+  const doctrine = worker?.observation.doctrine ?? sessionDoctrine(project.settings).doctrine;
+  const session = worker?.text ?? [doctrine, renderSessionFiles(files)].filter(Boolean).join(`
+
+`);
+  const rows = [
+    { kind: "doctrine", text: doctrine },
+    ...files.map(({ path, text }) => ({ kind: "file", path, text: fileBlock(path, text) }))
+  ];
+  const included = [{ kind: "session", text: session, children: rows, remainder: "framing" }];
+  const outside = [];
+  const paths = project.settings.files;
+  for (const { path, text } of files) {
+    const target = path === paths.owner ? "decisions" : path === paths.shift || path === paths.glossary ? "record" : undefined;
+    const file = rows.find((row) => row.path === path);
+    if (!file)
+      continue;
+    if (target)
+      file.target = target;
+    if (path !== paths.shift)
+      continue;
+    const lines = text.split(`
+`);
+    const { start, end } = mapBounds(lines);
+    if (end < 0)
+      continue;
+    const map = { kind: "map", text: lines.slice(start, end + 1).join(`
+`) };
+    file.children = [map];
+    file.remainder = "rules";
+    if (!details)
+      continue;
+    const hints = [], available = [];
+    for (const [name, entry] of mapParts(text).entries) {
+      const hint = { kind: "file", path: name, text: entry };
+      hints.push(hint);
+      if (name === LETTER)
+        continue;
+      if (name === BOARD || name === paths.glossary || name === paths.owner) {
+        hint.target = name === paths.owner ? "decisions" : "record";
+        continue;
+      }
+      const body = await readMapped(project, name, undefined, role).catch(() => null);
+      if (body === null)
+        available.push({ kind: "unavailable", path: name });
+      else {
+        hint.target = "document";
+        const includedFile = rows.find((item) => item.path === name);
+        if (includedFile)
+          includedFile.target = "document";
+        else
+          available.push({ kind: "file", path: name, text: body, target: "document" });
+      }
+    }
+    map.children = grouped(hints);
+    map.remainder = "framing";
+    if (available.length)
+      outside.push({ kind: "available", children: grouped(available) });
+  }
+  if (role === "main") {
+    const retained = await hasArchive(project) ? (await archiveCall(project, { action: "list", key: "sizes", letters: 3 })).reverse() : [];
+    const latest = retained.filter((e) => e.state === "complete").sort((a, b) => (b.completion ?? 0) - (a.completion ?? 0))[0];
+    const draft = project.actor ? await project.store.read(`${project.root}/${LETTER}`) : null;
+    const saved = [];
+    for (const e of retained.slice(0, 3)) {
+      const letter = e.files?.[NAMES.letter];
+      if (letter !== undefined)
+        saved.push({ kind: "file", path: e.id, text: letter, target: "letter" });
+    }
+    if (saved.length)
+      outside.push({ kind: "saved", children: saved });
+    const back = await handBack(project, NEXT_SAVED, project.actor);
+    const letter = draft ?? latest?.files?.[NAMES.letter] ?? "";
+    const children = [];
+    if (back.work)
+      children.push({ kind: "file", path: BOARD, text: back.work.board, target: "record" });
+    const recent = { kind: "recent", text: renderRecent(back.recent) };
+    if (details && back.recent.entries.length) {
+      recent.children = back.recent.entries.map((entry) => ({
+        kind: "file",
+        path: entry.name,
+        text: renderHistoryEntry(entry),
+        target: "history"
+      }));
+      recent.remainder = "framing";
+    }
+    children.push(recent);
+    if (back.remarks)
+      children.push({ kind: "remarks", text: back.remarks });
+    if (draft === null && letter && latest)
+      children.push({ kind: "estimate", text: letter.trim(), path: latest.id, target: "letter" });
+    else
+      children.push({ kind: draft !== null ? "draft" : "missing", text: letter.trim() });
+    included.push({ kind: "continuation", text: continuePrompt(letter, back), children, remainder: "framing" });
+  }
+  return measure(project, role, included, outside);
+}
+async function sizeReport(project, options = {}) {
   if (!project.settings.enabled)
     return "Shift is disabled in this project.";
-  const count = counter ?? ((text) => Math.ceil(text.length / 4));
-  const sessionRows = [];
-  const continueRows = [];
-  const row = (label, tokens) => `${String(tokens).padStart(7)}  ${label.replace(/[\r\n]/g, " ")}`;
-  const files = await sessionFiles(project, { refresh: false });
-  const doctrine = sessionDoctrine(project.settings).doctrine;
-  sessionRows.push(row("Doctrine", count(doctrine)));
-  for (const file of files) {
-    sessionRows.push(row(file.path, count(fileBlock(file.path, file.text))));
-    if (file.path === project.settings.files.shift) {
-      const parts = file.text.split(`
-`);
-      const { start, end } = mapBounds(parts);
-      if (end >= 0)
-        sessionRows.push(row("  of which: documentation and knowledge map", count(parts.slice(start, end + 1).join(`
-`))));
+  const report = await contextSizes(project, { ...options, details: options.details ?? false });
+  const row = (label, n) => `${String(n).padStart(7)}  ${label.replace(/[\r\n]/g, " ")}`;
+  const lines = [
+    report.method === "estimate" ? "Estimated text tokens (4 characters per token)." : "Text tokens (o200k_base).",
+    row(report.role === "main" ? "Session + continue" : "Worker session", report.total)
+  ];
+  function list(rows, indent = "") {
+    for (const item of rows) {
+      lines.push(row(indent + (item.kind === "estimate" ? labels.estimate : item.path ?? labels[item.kind]) + (item.kind === "unavailable" ? " (unavailable)" : ""), item.tokens));
+      if (item.children)
+        list(item.children, `${indent}  `);
     }
   }
-  const session = count([doctrine, renderSessionFiles(files)].filter(Boolean).join(`
-
-`));
-  const retained = (await savedEntries(project)).reverse();
-  const saved = [];
-  for (const e of retained.slice(0, 3)) {
-    const letter = (await readSaved(project, e.id, NAMES.letter)).files[NAMES.letter];
-    if (letter !== undefined)
-      saved.push({ name: e.id, letter });
+  list(report.included);
+  if (report.outside.length) {
+    lines.push("Outside total:");
+    list(report.outside);
   }
-  const dir = NEXT_SAVED;
-  const back = await handBack(project, dir, project.actor);
-  if (back.work) {
-    continueRows.push(row(BOARD, count(back.work.board)));
-  }
-  continueRows.push(row("Recent shifts", count(renderRecent(back.recent))));
-  if (back.remarks)
-    continueRows.push(row("Document remarks", count(back.remarks)));
-  const draft = await project.store.read(`${project.root}/${LETTER}`);
-  const letter = draft ?? saved[0]?.letter ?? "";
-  continueRows.push(row(draft !== null ? "Working letter" : saved.length ? "Latest saved letter" : "Letter (missing)", count(letter)));
-  const continuation = count(continuePrompt(letter, back));
-  return [
-    counter ? "Text tokens (o200k_base)." : "Estimated text tokens (4 characters per token).",
-    row("Session + continue", session + continuation),
-    "",
-    row("Session", session),
-    ...sessionRows,
-    "",
-    row("Continue message", continuation),
-    ...continueRows,
-    "",
-    "Totals include message framing and the fallback task-command instructions. The next continuation uses estimated identifiers.",
-    "",
-    ...saved.length ? ["Saved letters in the shift archive (outside total)", ...saved.map((entry) => row(entry.name, count(entry.letter)))] : ["No saved letters."]
-  ].join(`
+  return lines.join(`
 `);
 }
 
@@ -3847,6 +4033,8 @@ var ROWS = [
     run: async (raw, call) => {
       if (raw.action && raw.action !== "list") {
         try {
+          if (raw.action === "take" && (await call.loop.read()).pending)
+            return { deny: "A shift is already pending here." };
           return { result: await historyAction(await call.project(), raw) };
         } catch (error) {
           return { deny: String(error) };
@@ -3899,7 +4087,14 @@ ${block.text}`).join(`
     }
   },
   { name: STATUS_TOOL, run: async (_raw, call) => ({ result: await call.status() }) },
-  { name: SIZES_TOOL, run: async (_raw, call) => ({ result: await sizeReport(await call.project()) }) },
+  {
+    name: SIZES_TOOL,
+    run: async (raw, call) => {
+      if (raw.role !== undefined && raw.role !== "main" && raw.role !== "worker")
+        return { deny: "Choose main or worker." };
+      return { result: await sizeReport(await call.project(), { role: raw.role, details: raw.details === true }) };
+    }
+  },
   {
     name: SETUP_TOOL,
     writes: true,
@@ -11293,7 +11488,7 @@ function decisionScope2(line) {
 
 // workspace/decisions.ts
 var belongs = (rule, page) => !!rule.until === (page === "temporary");
-function grouped() {
+function grouped2() {
   const groups = [];
   function add(heading) {
     const group = { heading, rules: [] };
@@ -11303,7 +11498,7 @@ function grouped() {
   return { groups, add };
 }
 function parse5(source) {
-  const { groups, add } = grouped();
+  const { groups, add } = grouped2();
   let group = add("");
   const lines = source.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
   const title = lines[0]?.startsWith("# ") ? lines.shift() ?? "" : "";
@@ -11493,12 +11688,30 @@ async function currentView(project, section, key) {
   const available = records.filter((_, index) => texts[index] !== null);
   return section === "navigation" ? { map: texts[0] ? await presentedMap(project, texts[0]) : "", records: available, glossaryPath: project.settings.files.glossary } : available;
 }
+async function sessionPreview(project, section, role) {
+  const map = section === "map";
+  const path = map ? project.settings.files.shift : project.settings.files.owner;
+  const allowed = role === "worker" ? workerAccess(project) : undefined;
+  if (allowed && !await allowed(path, false))
+    throw Error("Record unavailable");
+  const text = map ? await currentText(project, path) : await project.store.read(join(project.root, path));
+  if (text === null)
+    throw Error("Record unavailable");
+  return map ? presentedMap(project, text, allowed) : ownerForSession(text, role);
+}
+function discardShift(project, id, revision) {
+  if (!isSaved(id) || !revision || typeof revision !== "string")
+    throw Error("Invalid shift ID");
+  return archiveCall(project, { action: "discard", id, revision });
+}
 async function projectView(project, section, key, heading) {
   const { root } = project;
+  if (section === "sizes")
+    return contextSizes(project, { role: key === "worker" ? "worker" : "main" });
   if (section === "settings")
     return workspaceSettings(root);
   if (section === "history")
-    return key ? readSaved(project, key) : (await savedEntries(project)).map(({ id, state, about }) => ({ id, state, about }));
+    return key ? readSaved(project, key, undefined, "cleanup") : (await savedEntries(project)).map(({ id, state, about }) => ({ id, state, about }));
   if (section === "document" && key)
     return readMapped(project, key, heading);
   if (section === "contexts")
@@ -11515,10 +11728,12 @@ export {
   addDecision,
   changeLink,
   decisionPage,
+  discardShift,
   editRecord2 as editRecord,
   linkView,
   parseIdeaChanges,
   projectView,
+  sessionPreview,
   statusValues,
   workspaceProject,
   workspaceSettings

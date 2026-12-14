@@ -22,7 +22,7 @@ import {
   TOOL,
 } from '../layout'
 import type { Placement, Settings } from '../settings'
-import type { HandedBack, PendingShift, Recent, SessionFile, ShiftAfter, Work } from '../types'
+import type { HandedBack, HistoryEntry, PendingShift, Recent, SessionFile, ShiftAfter, Work } from '../types'
 import { REVIEW_SCOPE } from './tools'
 
 // The `note=` of each kind of note the mod tells the agent, so it tells the note from what the note came with.
@@ -30,6 +30,7 @@ export const UPGRADE_NOTE =
   'Before other work, run shift_setup(section="migration") and shift_guide(section="migration"). Reconcile any waiting letter with the board. Complete the safe migration steps now. Once verified, write a fresh letter preserving the original request and shift with review, even before a hint.'
 
 export const NOTE_KINDS = {
+  recovery: 'optional recovery',
   migration: 'one-time project upgrade',
   hint: 'a hint from the mod, not part of what it came with',
   records: "the mod's check of the records just changed",
@@ -103,17 +104,19 @@ export function deliveredFiles(work: Work | null): string[] {
   return [NAMES.letter, NAMES.board]
 }
 
+export function renderHistoryEntry(entry: HistoryEntry) {
+  // No `after`: a row of past waits would pull the agent towards waiting when it could go on.
+  return entry.letter === undefined
+    ? `- ${entry.name} · ${readAbout(entry.about ?? '').description ?? 'no about.md'}`
+    : `<previous_letter shift="${entry.name}">\n${entry.letter.trim()}\n</previous_letter>`
+}
+
 // What the agent did before this stretch: a line per recent shift, oldest first, from its about.md.
 export function renderRecent(recent: Recent): string {
   if (recent.entries.length === 0) return 'No earlier shifts.'
   const earlier = recent.total - recent.entries.length
   const shifts = (n: number) => (n === 1 ? '1 shift' : `${n} shifts`)
-  // No `after`: a row of past waits would pull the agent towards waiting when it could go on.
-  const lines = recent.entries.map(entry =>
-    entry.letter === undefined
-      ? `- ${entry.name} · ${readAbout(entry.about ?? '').description ?? 'no about.md'}`
-      : `<previous_letter shift="${entry.name}">\n${entry.letter.trim()}\n</previous_letter>`,
-  )
+  const lines = recent.entries.map(renderHistoryEntry)
 
   return [
     `What you did before: the last ${shifts(recent.entries.length)}, oldest first.`,
@@ -270,3 +273,16 @@ export const HELD_NOTE = (texts: readonly string[]) =>
 
 // What the owner's row names when a failure's note went with their message.
 export const FAILURE_NOTE = 'the note that the shift failed'
+
+export function sinceLetter(text: string, newer?: boolean) {
+  return newer
+    ? `${text}\n\nOther shifts completed after this letter. Check Next against the current board and the owner’s message before acting.`
+    : text
+}
+
+export function retiredLetter(reason: 'expired' | 'discarded') {
+  return (
+    (reason === 'expired' ? 'The waiting letter aged out of project history.' : 'The owner removed the interrupted shift.') +
+    ' Check the current board and the owner’s message before continuing.'
+  )
+}

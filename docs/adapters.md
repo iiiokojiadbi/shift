@@ -32,6 +32,8 @@ The project archive stores letters and records for every adapter. The state in t
 
 Each worker compares only its visible shared inputs and mapped files at context assembly. The installed terminal hooks also check at prompt submission and before tools, with a separate checkpoint for each child ID. A host without a stable child identity can supply the current block without a durable comparison. The source launcher keeps worker observations in the running session. An unchanged rewrite can update a timestamp in memory without appending a worker checkpoint. Each adapter uses `Store.realPath` to compare mapped files with private records, including when the private path itself is a symbolic link. These filters govern what Shift delivers. They do not restrict the host's own filesystem tools. See [change notices](records.md#ownermd-glossarymd-shiftmd).
 
+For [missed restores](records.md#saved-shifts), keep the first owner input separate from a new stretch or a host reload. Check cached delivery IDs against the archive before using them. Preserve held owner messages and attachments when a letter expires or the owner removes it. A notice acknowledgment is separate from a letter receipt. A host cannot retract text already admitted to its history.
+
 ## Before a project starts
 <!-- shift:summary Check which tools a fresh chat sees and when Shift first writes to the project. -->
 

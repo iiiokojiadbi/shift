@@ -1,0 +1,134 @@
+.sizes {
+  container-type: inline-size;
+  font-variant-numeric: tabular-nums;
+  padding-bottom: 32px;
+  --indent: 18px;
+}
+.head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.head h2,
+.outside h3 {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 600;
+}
+.head strong {
+  display: inline-block;
+  margin-left: 8px;
+  font-size: 24px;
+}
+.sizes p {
+  color: var(--sub);
+  margin: 8px 0 18px;
+  line-height: 1.5;
+}
+.sizes ul {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+.sizes ul ul {
+  padding-inline-start: var(--indent);
+}
+.row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 22cqi minmax(10ch, auto);
+  align-items: center;
+  min-height: 34px;
+  gap: 10px;
+  padding-inline-end: 8px;
+}
+.sizes > ul > li > .row,
+.outside > ul > li > .row {
+  min-height: 44px;
+  font-weight: 600;
+  border-top: 1px solid var(--line);
+}
+.sizes > ul > li > ul {
+  margin-bottom: 10px;
+}
+.row:hover {
+  background: var(--pale);
+}
+.name {
+  display: flex;
+  align-items: center;
+  overflow-wrap: anywhere;
+}
+.leaf {
+  padding-inline-start: 24px;
+}
+.name .open,
+.name .toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: start;
+  min-width: 0;
+  border: none;
+  background: transparent;
+  box-shadow: none;
+  text-align: start;
+  color: inherit;
+  padding: 0;
+  font: inherit;
+  white-space: normal;
+  cursor: pointer;
+}
+.name .open {
+  justify-content: center;
+  flex: none;
+  width: 26px;
+  height: 26px;
+  color: var(--sub);
+  margin-inline-start: 3px;
+}
+.name .open:hover {
+  color: var(--ink);
+  background: var(--line);
+}
+.name .toggle {
+  gap: 8px;
+  min-height: 32px;
+  font-weight: 600;
+}
+.name svg {
+  width: 16px;
+  height: 16px;
+  flex: none;
+}
+.toggle[aria-expanded="true"] svg {
+  transform: rotate(90deg);
+}
+.track {
+  height: 5px;
+  background: var(--line);
+  border-radius: 3px;
+}
+.track span {
+  display: block;
+  height: 100%;
+  background: var(--sub);
+  border-radius: inherit;
+}
+.count {
+  text-align: end;
+}
+.outside {
+  margin-top: 28px;
+}
+@media (max-width: 760px) {
+  .sizes {
+    --indent: 10px;
+  }
+  .row {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .track {
+    display: none;
+  }
+}

@@ -1,5 +1,5 @@
 // Generated from core/src by scripts/sync-core.ts — edit the source, not this copy.
-import { BOARD_KEY, DIR, logicalRecords, NAMES, recordName, storageName } from './layout'
+import { BOARD, BOARD_KEY, DIR, logicalRecords, NAMES, recordName, storageName } from './layout'
 import type { Project } from './project'
 import { historyWindow } from './settings'
 import type { Work } from './types'
@@ -10,7 +10,15 @@ export const NEXT_SAVED = 's-0000000000000000'
 export const isSaved = (id: string) => /^s-[a-f0-9]{16}$/.test(id)
 export const hasArchive = (p: Project) => p.store.exists(`${p.root}/${ARCHIVE_DB}`)
 
-export type SavedEntry = { id: string; about: string; state: string; files: Record<string, string> }
+export type SavedEntry = {
+  completion?: number
+  newer?: boolean
+  cleanup?: string
+  id: string
+  about: string
+  state: string
+  files: Record<string, string>
+}
 export async function archiveCall<T>(p: Project, request: Record<string, unknown>): Promise<T> {
   if (!p.store.archive) throw new Error('This adapter has no bundled history runtime.')
   return JSON.parse(await p.store.archive(p.root, JSON.stringify(request)))
@@ -33,12 +41,12 @@ export async function savedEntries(
 }
 // Delivery may finish while an edited or newer settings file is unreadable.
 export function retention(project: Project) {
-  return project.problem ? { deferRotation: true } : { limit: historyWindow(project.settings) }
+  return project.problem ? { deferRotation: true } : { limit: historyWindow(project.settings), expireWait: true }
 }
 
-export function readSaved(p: Project, id: string, file?: string): Promise<SavedEntry> {
+export function readSaved(p: Project, id: string, file?: string, key?: 'delivery' | 'cleanup'): Promise<SavedEntry> {
   if (!isSaved(id)) throw new Error('Pass a saved shift ID from shift_history.')
-  return archiveCall<SavedEntry>(p, { action: 'read', id, file: file && storageName(file) }).then(entry => ({
+  return archiveCall<SavedEntry>(p, { action: 'read', id, key, file: file && storageName(file) }).then(entry => ({
     ...entry,
     files: logicalRecords(entry.files),
   }))
@@ -69,6 +77,22 @@ export async function historyAction(p: Project, raw: Record<string, unknown>): P
   }
   const id = String(raw.id ?? '')
   if (!isSaved(id)) throw new Error('Pass a saved shift ID from shift_history.')
+  if (raw.action === 'take') {
+    const session = p.deliveryKey ?? p.actor
+    if (!session) throw Error('A main chat is required to recover a letter.')
+    const board = await p.store.read(`${p.root}/${BOARD}`)
+    if (board === null) throw Error('Missing current board. Check the project before recovery.')
+    const letter = await archiveCall<string>(p, { action: 'take', session, id, compare: p.actor })
+    if (!letter) throw Error('This shift is no longer available for one-time recovery here. Check the current board and shift_history.')
+    return [
+      'Current board:',
+      board,
+      `<letter shift="${id}">`,
+      letter,
+      '</letter>',
+      "This letter is from another chat. Check Next against the current board and the owner's request before acting.",
+    ].join('\n')
+  }
   if (raw.action === 'delete') {
     await archiveCall(p, { action: 'delete', id })
     return `Deleted saved shift ${id}.`
@@ -103,5 +127,41 @@ export async function historyAction(p: Project, raw: Record<string, unknown>): P
     }
     return delta.join('\n') || 'Identical records.'
   }
-  throw new Error('Choose list, read, compare, export or delete.')
+  throw new Error('Choose list, read, take, search, compare, export or delete.')
+}
+
+export async function missedShift(project: Project) {
+  const session = project.deliveryKey ?? project.actor
+  if (!session || !project.store.archive || !(await hasArchive(project))) return ''
+  const id = await archiveCall<string>(project, { action: 'waiting', key: 'missed', session, compare: project.actor })
+  return isSaved(id) ? `A letter awaits in another chat. If continuing that work, call shift_history(action="take", id="${id}") once.` : ''
+}
+
+export const noticeId = (id: string) => `notice:${id}`
+export const isNotice = (key: string) => key.startsWith('notice:') && isSaved(key.slice(7))
+export type Delivery = {
+  id: string
+  resolved?: boolean
+  saved?: SavedEntry
+  removed?: boolean
+  notice?: { id: string; reason: 'expired' | 'discarded' }
+}
+
+export async function deliveryStatus(
+  project: Project | undefined,
+  cached?: string,
+  actor = project?.actor,
+  selection: 'cache' | 'resume' | '' = '',
+): Promise<Delivery> {
+  if (!project?.store.archive || !actor || !(await hasArchive(project))) return { id: '' }
+  const status = await archiveCall<Delivery | string>(project, {
+    action: 'waiting',
+    session: project.deliveryKey ?? actor,
+    key: 'delivery',
+    id: cached && isNotice(cached) ? cached.slice(7) : cached,
+    file: NAMES.letter,
+    compare: selection,
+  })
+  // Previously bundled archive runtimes return only the waiting ID.
+  return typeof status === 'string' ? { id: status } : status
 }

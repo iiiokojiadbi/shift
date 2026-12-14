@@ -7,6 +7,7 @@ import type { Project } from '../src/project'
 import { loadProject } from '../src/project'
 import { archiveCall } from '../src/saved'
 import { DEFAULT_SETTINGS } from '../src/settings'
+import { contextSizes } from '../src/sizes'
 import { mayUseShiftTool, sessionDoctrine, shownTools, startSession, TOOLS, type ToolCall } from '../src/tools'
 import { BOARD, LETTER, OWNER, R, ROOT, TRAPS } from './fixtures'
 import { memoryProject, memoryStore, started } from './memory'
@@ -321,7 +322,7 @@ test('size table shows only sizes and the three newest available letters', async
   const report = await tool('shift_sizes').run({}, callOn(project))
   expect(report).toHaveProperty('result')
   if (!('result' in report)) throw Error('missing report')
-  expect(report.result.match(/^\s*4 {2}s-[a-f0-9]{16}$/gm)).toHaveLength(3)
+  expect(report.result.match(/^\s*4 +s-[a-f0-9]{16}$/gm)).toHaveLength(3)
   expect(report.result).not.toContain('Private sample')
   expect(report.result).not.toContain('s-0000000000000001')
   expect(report.result).toContain('Session + continue')
@@ -698,4 +699,30 @@ test('the migration check flags unreadable directories and never quotes invalid 
   expect(result.result).toContain('cannot list .shift/drafts')
   expect(result.result).toContain('Review glossary format at terms.md')
   expect(result.result).not.toMatch(/SECRET_LINE|PRIVATE_HEADING|pass every check/)
+})
+
+test('size reports separate the private draft, mapped files and role-specific context', async () => {
+  const project = await memoryProject(
+    started({
+      [`${R}/SHIFT.md`]: '# Map\n<!-- shift:docs — generated -->\n- `docs/guide.md` — Guide\n<!-- /shift:docs -->',
+      [`${R}/letter.md`]: 'Private draft',
+      [`${ROOT}/docs/guide.md`]: 'Unrequested file body'.repeat(40),
+    }),
+  )
+  const web = await contextSizes(project)
+  expect(web.method).toBe('estimate')
+  expect(web.total).toBe(web.included.reduce((n, row) => n + row.tokens, 0))
+  expect(web.included[1]?.children?.some(row => row.kind === 'missing')).toBe(true)
+  expect(web.outside[0]?.tokens).toBe(210)
+  expect(JSON.stringify(web)).not.toMatch(/Private draft|Unrequested file body/)
+  const agent = { ...project, actor: 'chat' }
+  const result = await tool('shift_sizes').run({ details: true }, callOn(agent))
+  if (!('result' in result)) throw Error('missing sizes')
+  expect(result.result).toContain('Working letter')
+  expect(result.result).toContain('docs/guide.md')
+  expect(result.result).not.toMatch(/Private draft|Unrequested file body/)
+  const worker = await contextSizes(agent, { role: 'worker' })
+  expect(worker.included.map(row => row.kind)).toEqual(['session'])
+  expect(worker.outside.map(row => row.kind)).toEqual(['available'])
+  expect((await contextSizes(agent, { details: false })).total).toBe((await contextSizes(agent)).total)
 })

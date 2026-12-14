@@ -1,5 +1,14 @@
 import { readFileSync } from 'node:fs'
-import { changeLink, editRecord, linkView, projectView, workspaceProject, workspaceSettings } from '../project.mjs'
+import {
+  changeLink,
+  discardShift,
+  editRecord,
+  linkView,
+  projectView,
+  sessionPreview,
+  workspaceProject,
+  workspaceSettings,
+} from '../project.mjs'
 import { cases } from '../storage/cases.mjs'
 import { projectIdentity, projects, registeredProject } from '../storage/catalog.mjs'
 import { ideas } from '../storage/ideas.mjs'
@@ -38,9 +47,10 @@ export function routes({ catalog, port, origin }) {
       if (req.method === 'GET' && url.pathname === '/api/health') return send(200, { service: 'shift', catalog })
       if (req.method === 'GET' && url.pathname === '/api/projects') return send(200, await projects())
       if (req.method === 'GET' && url.pathname === '/api/settings') return send(200, workspaceSettings())
-      const match = /^\/api\/project\/([a-f0-9-]+)\/(settings|cases|ideas|links|decisions|map|records|document|history|contexts)$/.exec(
-        url.pathname,
-      )
+      const match =
+        /^\/api\/project\/([a-f0-9-]+)\/(settings|cases|ideas|links|decisions|map|records|document|history|contexts|sizes)$/.exec(
+          url.pathname,
+        )
       const project = match && (await registeredProject(match[1]))
       if (!project) return send(404, { error: 'Unknown project' })
       const current = await workspaceProject(project.root, { exact: true })
@@ -50,6 +60,9 @@ export function routes({ catalog, port, origin }) {
         id = url.searchParams.get('id')
       const editable = section === 'document' || section === 'decisions'
       if (req.method === 'GET') {
+        const view = url.searchParams.get('view')
+        if ((section === 'map' || section === 'decisions') && (view === 'main' || view === 'worker'))
+          return send(200, await sessionPreview(current, section, view))
         if (section === 'links') return send(200, await linkView(current, url.searchParams.get('view') === 'choices'))
         if (section === 'map' && url.searchParams.get('view') === 'index') return send(200, await projectView(current, 'navigation'))
         if (editable && url.searchParams.get('view') === 'edit') return send(200, await editRecord(current, section, id))
@@ -78,7 +91,7 @@ export function routes({ catalog, port, origin }) {
         }
         return send(200, data)
       }
-      if (req.method !== 'POST' || (!editable && !['cases', 'ideas', 'links'].includes(section)))
+      if (req.method !== 'POST' || (!editable && !['cases', 'ideas', 'links'].includes(section) && !(section === 'history' && id)))
         return send(405, { error: 'Unsupported method' })
       if (req.headers['content-type']?.split(';')[0].trim().toLowerCase() !== 'application/json')
         return send(415, { error: 'Expected application/json' })
@@ -90,6 +103,10 @@ export function routes({ catalog, port, origin }) {
         chunks.push(chunk)
       }
       const { action, input } = JSON.parse(Buffer.concat(chunks).toString())
+      if (section === 'history') {
+        if (action !== 'discard') return send(405, { error: 'Unsupported method' })
+        return send(200, await discardShift(current, id, input?.revision))
+      }
       if (section === 'links') return send(200, await changeLink(current, action, input))
       if (editable) {
         if (action !== 'replace' || !input || url.searchParams.has('heading')) return send(400, { error: 'Invalid document operation' })
@@ -103,6 +120,7 @@ export function routes({ catalog, port, origin }) {
         return send(400, { error: 'Unknown operation' })
       return send(200, await cases(project.root, action, input))
     } catch (error) {
+      if (/unknown shift|no saved shifts/i.test(error.message)) return send(400, { error: 'Unknown shift' })
       return send(error.message.startsWith('Revision conflict') ? 409 : 400, { error: error.message })
     }
   }

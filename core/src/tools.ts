@@ -175,6 +175,7 @@ const ROWS: readonly Row[] = [
     run: async (raw, call) => {
       if (raw.action && raw.action !== 'list') {
         try {
+          if (raw.action === 'take' && (await call.loop.read()).pending) return { deny: 'A shift is already pending here.' }
           return { result: await historyAction(await call.project(), raw) }
         } catch (error) {
           return { deny: String(error) }
@@ -223,7 +224,13 @@ const ROWS: readonly Row[] = [
     },
   },
   { name: STATUS_TOOL, run: async (_raw, call) => ({ result: await call.status() }) },
-  { name: SIZES_TOOL, run: async (_raw, call) => ({ result: await sizeReport(await call.project()) }) },
+  {
+    name: SIZES_TOOL,
+    run: async (raw, call) => {
+      if (raw.role !== undefined && raw.role !== 'main' && raw.role !== 'worker') return { deny: 'Choose main or worker.' }
+      return { result: await sizeReport(await call.project(), { role: raw.role, details: raw.details === true }) }
+    },
+  },
   {
     name: SETUP_TOOL,
     writes: true,

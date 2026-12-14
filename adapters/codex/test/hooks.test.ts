@@ -138,8 +138,7 @@ test('a project that has not started Shift gets no context, no observation and n
   ] as const)
     expect(await rawHook(event, extra)).toEqual({})
   const said = { continue: false, stopReason: 'Shift is not started in this project. Ask the agent to start it.' }
-  for (const prompt of ['/shift', '/unshift', '/shift-tasks', '$shift:sizes'])
-    expect(await rawHook('UserPromptSubmit', { prompt })).toEqual(said)
+  for (const prompt of ['/shift', '/unshift', '/shift-tasks']) expect(await rawHook('UserPromptSubmit', { prompt })).toEqual(said)
   // A continuation queued by a shift in another project never reaches the model here.
   expect(await rawHook('UserPromptSubmit', { prompt: wakeInput('s-0000000000000001', '/elsewhere') })).toEqual({
     continue: false,
@@ -187,15 +186,24 @@ test('display commands preserve pending notes and only match a complete leading 
   await hook('SessionStart')
   await appendFile(join(root, '.shift/OWNER.md'), '\nNew decision.')
   const submit = (prompt: string) => rawHook('UserPromptSubmit', { prompt })
-  expect(await submit('//shift_sizes extra')).toEqual({ continue: false, stopReason: 'Usage: //shift_sizes' })
+  expect(await submit('//shift-tasks extra')).toEqual({ continue: false, stopReason: 'Usage: //shift-tasks' })
   expect((await submit('/shift-tasks')).continue).toBe(false)
   const next = await hook('UserPromptSubmit', { prompt: 'Please explain //unshift.' })
   expect(next).toContain('OWNER.md` changed outside')
   expect(next).not.toContain('No shifts in this project')
   expect(await submit('//shift_sizes/file')).toEqual({})
   expect(await submit('///shift')).toEqual({})
-  expect(await submit('$shift:sizes extra')).toEqual({ continue: false, stopReason: 'Usage: $shift:sizes' })
-  for (const prompt of ['$sizes', '$other:sizes', '$shift:sizes/file', 'Explain $shift:shift']) expect(await submit(prompt)).toEqual({})
+  expect(await submit('$shift:tasks extra')).toEqual({ continue: false, stopReason: 'Usage: $shift:tasks' })
+  for (const prompt of [
+    '$shift:sizes',
+    '//shift_sizes',
+    '/shift_sizes',
+    '$sizes',
+    '$other:sizes',
+    '$shift:sizes/file',
+    'Explain $shift:shift',
+  ])
+    expect(await submit(prompt)).toEqual({})
   expect((await submit('$shift:unshift Review my work.')).hookSpecificOutput.additionalContext).toContain('No shifts in this project')
   expect((await submit('//unshift Review my work.')).hookSpecificOutput.additionalContext).toContain('No shifts in this project')
   await writeFile(join(root, '.shift/settings.toml'), 'enabled = false\n')
@@ -1185,3 +1193,46 @@ test('context progress in installed hooks is off until the project enables it', 
   expect(command).not.toContain('Context estimate:')
   expect(await report(170_000)).not.toContain('Context estimate:')
 })
+
+test('a new main gets one missed-letter hint, can take it once and leaves the original wait intact', async () => {
+  const { root, home, hook } = await fixture()
+  const about = '---\nafter: wait\nresult: shifted\n---'
+  const id = archive.query<string>(root, {
+    action: 'begin',
+    key: 'other',
+    about,
+    files: { 'letter.md': 'LETTER FOR RECOVERY', 'board.md': 'stale board' },
+  })
+  archive.query(root, { action: 'finish', id, session: 'other', about, wait: true, state: 'complete', limit: 10 })
+  expect(await hook('SessionStart')).not.toContain('LETTER FOR RECOVERY')
+  const hint = await hook('UserPromptSubmit', { prompt: 'Resume' })
+  expect(hint).toContain(`shift_history(action="take", id="${id}")`)
+  expect(hint).not.toContain('LETTER FOR RECOVERY')
+  await hook('SessionStart', { source: 'resume' })
+  expect(await hook('UserPromptSubmit', { prompt: 'Continue' })).not.toContain('action="take"')
+  const input = [1, 2]
+    .map(n =>
+      JSON.stringify({
+        id: n,
+        method: 'tools/call',
+        params: { name: 'shift_history', arguments: { action: 'take', id }, _meta: { threadId: 'scope' } },
+      }),
+    )
+    .join('\n')
+  const child = Bun.spawn(['bun', join(archive.plugin, 'runtime.js'), 'mcp'], {
+    env: { ...outsideTerminalEnv(), CODEX_HOME: home },
+    stdin: new Blob([`${input}\n`]),
+    stdout: 'pipe',
+    stderr: 'inherit',
+  })
+  const responses = (await new Response(child.stdout).text())
+    .trim()
+    .split('\n')
+    .map(line => JSON.parse(line).result.content[0].text)
+  expect(await child.exited).toBe(0)
+  expect(responses.filter(text => text.includes('LETTER FOR RECOVERY'))).toHaveLength(1)
+  expect(responses.join('')).toContain(BOARD.trim())
+  expect(responses.join('')).not.toContain('stale board')
+  expect(responses.join('')).toContain('no longer available')
+  expect(archive.query(root, { action: 'waiting', session: 'other' })).toBe(id)
+}, 20000)

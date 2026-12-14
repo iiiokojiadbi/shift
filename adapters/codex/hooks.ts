@@ -9,13 +9,16 @@ import {
   afterToolRecords,
   archivedWait,
   beforeTool,
+  deliveryStatus,
   docStamps,
   FRESH_LOOKS,
+  isNotice,
   isSaved,
   isShiftReview,
   type Looks,
   MAIN_SHIFT_TOOLS,
   mayUseShiftTool,
+  missedShift,
   OWNER_NOT_STARTED,
   observeContext,
   PROGRESS_PREFIX,
@@ -31,12 +34,10 @@ import {
   SHIFT_NOW,
   SHIFT_REVIEW_REQUIRED,
   type ShiftRole,
-  SIZES_TOOL,
   START_TOOL,
   type StartupRolePort,
   savedShiftRole,
   sessionFiles,
-  sizeReport,
   staleLayout,
   startSession,
   startupRole,
@@ -77,6 +78,7 @@ type HookState = {
   docsSettings?: string
   warnings?: string[]
   reportedProblem?: string | null
+  discardedId?: string
   lastRecovery?: string
   usage: Sample
 }
@@ -199,7 +201,12 @@ async function contextFor(input: Fields, project: Project, state: HookState, res
   const docsSettings = JSON.stringify([project.settings.docs, project.settings.files.shift, present])
   if (fresh) {
     if (!(await staleLayout(project))) await refreshDocs(project)
-    state.looks = { ...FRESH_LOOKS, upgradeDelivered: state.looks.upgradeDelivered, docs: await docStamps(project) }
+    state.looks = {
+      ...FRESH_LOOKS,
+      ownerStarted: state.looks.ownerStarted,
+      upgradeDelivered: state.looks.upgradeDelivered,
+      docs: await docStamps(project),
+    }
   } else if (state.docsSettings !== docsSettings) {
     if (!(await staleLayout(project))) await refreshDocs(project, { tocs: false })
   }
@@ -211,6 +218,7 @@ async function contextFor(input: Fields, project: Project, state: HookState, res
     event !== 'SessionStart' && !restoring,
     contextBody(String(input.prompt ?? '')),
     alreadyDelivered,
+    state.discardedId,
   )
   const recordNotes = records.notes.map(wrap)
   const alreadyReported = problem && (state.reportedProblem === problem || recordNotes.some(note => note.includes(problem)))
@@ -297,7 +305,6 @@ export async function sessionState(file: string) {
 const pickerCommands = new Map([
   ['$shift:shift', SHIFT_COMMAND],
   ['$shift:unshift', RESUME_COMMAND],
-  ['$shift:sizes', SIZES_TOOL],
   ['$shift:tasks', TASKS_COMMAND],
 ])
 
@@ -364,7 +371,7 @@ export async function runHook(input: Fields, dir: string, file: string, port?: S
                 : MAIN_SHIFT_TOOLS,
         },
       }
-    if (!child && ([SHIFT_COMMAND, RESUME_COMMAND, SIZES_TOOL, TASKS_COMMAND].some(name => name === command) || queuedShift(prompt)))
+    if (!child && ([SHIFT_COMMAND, RESUME_COMMAND, TASKS_COMMAND].some(name => name === command) || queuedShift(prompt)))
       return { continue: false, stopReason: MAIN_SHIFT_TOOLS }
     const start = event === 'SessionStart' || event === 'SubagentStart'
     if (role === 'worker' && (start || event === 'UserPromptSubmit' || event === 'PreToolUse')) {
@@ -421,21 +428,21 @@ export async function runHook(input: Fields, dir: string, file: string, port?: S
   )
   // A project that has not started Shift: no context, no observation, no write in it — only the root kept outside.
   if (!project.started) {
-    if ([SHIFT_COMMAND, RESUME_COMMAND, SIZES_TOOL, TASKS_COMMAND].some(name => name === command))
+    if ([SHIFT_COMMAND, RESUME_COMMAND, TASKS_COMMAND].some(name => name === command))
       return { continue: false, stopReason: OWNER_NOT_STARTED }
     // A continuation queued by a shift in another project is not the owner's word here: it never reaches the model.
     if (queuedShift(prompt)) return { continue: false, stopReason: 'The queued shift belongs to a different project or an earlier shift.' }
 
     return {}
   }
-  if (!project.settings.enabled && [SHIFT_COMMAND, RESUME_COMMAND, SIZES_TOOL, TASKS_COMMAND].some(name => name === command))
+  if (!project.settings.enabled && [SHIFT_COMMAND, RESUME_COMMAND, TASKS_COMMAND].some(name => name === command))
     return { continue: false, stopReason: 'Shift is disabled in this project.' }
-  if (command === SIZES_TOOL || command === TASKS_COMMAND) {
+  if (command === TASKS_COMMAND) {
     // Stop before observing a turn, so a display-only command cannot consume a pending note or hint.
     let report: string
     try {
       if (token !== prompt) report = `Usage: ${token}`
-      else report = command === SIZES_TOOL ? await sizeReport(project) : await tasksView(project)
+      else report = await tasksView(project)
     } catch (error) {
       report = `Could not display ${token}: ${String(error)}`
     }
@@ -479,8 +486,9 @@ export async function runHook(input: Fields, dir: string, file: string, port?: S
     const retry =
       (input.hook_event_name === 'SessionStart' && input.source === 'resume') ||
       (submit && (!input.turn_id || input.turn_id !== offer?.turn))
-    if (offer && isSaved(offer.dir) && transcript && (await retainedContext(transcript, offer, offer.marker))) {
+    if (offer && (isSaved(offer.dir) || isNotice(offer.dir)) && transcript && (await retainedContext(transcript, offer, offer.marker))) {
       await acknowledgeWait(project, offer.dir)
+      if (isNotice(offer.dir) && state.discardedId === offer.dir.slice(7)) delete state.discardedId
       if (row?.dir === offer.dir && row.phase === 'offered') {
         row.phase = 'delivered'
         db.query("UPDATE handover SET phase = 'delivered' WHERE root = ? AND dir = ?").run(row.root, row.dir)
@@ -501,7 +509,22 @@ export async function runHook(input: Fields, dir: string, file: string, port?: S
       db.exec('COMMIT')
       return { continue: false, stopReason: 'The shift already continued with the owner.' }
     }
-    const handover = submit && row?.phase === 'ready' ? row : null
+    let handover = submit && row?.phase === 'ready' ? row : null
+    let ready: Awaited<ReturnType<typeof deliveryStatus>>['saved']
+    if (handover && project.settings.enabled) {
+      const status = await deliveryStatus(project, handover.dir, project.actor, 'cache')
+      ready = status.saved
+      if (status.removed || (status.id && status.id !== handover.dir)) {
+        db.query('DELETE FROM handover WHERE root = ? AND dir = ?').run(project.root, handover.dir)
+        if (status.notice) state.discardedId = status.notice.id
+        handover = null
+        if (wake) {
+          db.query('INSERT OR REPLACE INTO checkpoint VALUES (1, ?)').run(JSON.stringify(state))
+          db.exec('COMMIT')
+          return { continue: false, stopReason: 'This shift is no longer awaiting delivery.' }
+        }
+      }
+    }
     const delivery = project.settings.enabled
       ? await contextFor(
           input,
@@ -516,12 +539,19 @@ export async function runHook(input: Fields, dir: string, file: string, port?: S
     let letter = delivery.letter
     if (handover) {
       waiting = handover.dir
-      letter = await archivedWait(project, waiting)
+      letter = await archivedWait(project, waiting, ready)
       db.query("UPDATE handover SET phase = 'offered' WHERE root = ? AND dir = ?").run(project.root, waiting)
     } else if (command === RESUME_COMMAND) {
-      const last = await resumeShift(project)
+      const last = await resumeShift(project, project.actor, state.discardedId)
       waiting = last.waiting ?? ''
       letter = last.prompt ?? `<shift note="from the owner's /unshift">${last.text}</shift>`
+    }
+    if (submit && !state.looks.ownerStarted && project.settings.enabled) {
+      state.looks.ownerStarted = true
+      if (!letter && !command && !row && !state.offered && !state.lastRecovery) {
+        const missed = await missedShift(project).catch(() => '')
+        if (missed) notes.push(wrap({ kind: 'recovery', body: missed }))
+      }
     }
     if (letter) notes.push(letter)
     else if (

@@ -2,6 +2,7 @@ import { closeSync, lstatSync, mkdirSync, openSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { archiveFormat } from './bbolt.mjs'
 import { contextCall } from './context.mjs'
+import dependency from './dependencies.cjs'
 import { documentCall } from './documents.mjs'
 import { prepareMechanism } from './mechanisms.mjs'
 import { publishArchive, useLegacy } from './migration.mjs'
@@ -14,6 +15,8 @@ const writeActions = new Set([
   'finish',
   'received',
   'delete',
+  'discard',
+  'take',
   'working-write',
   'working-delete',
   'mechanism-confirm',
@@ -46,7 +49,7 @@ function request(raw) {
     if (typeof r[key] !== 'string') throw new Error(`${key} must be a string`)
     r[key] = r[key].toWellFormed()
   }
-  for (const key of ['deferRotation', 'completedOnly', 'upcoming', 'wait']) {
+  for (const key of ['deferRotation', 'completedOnly', 'upcoming', 'wait', 'expireWait']) {
     r[key] = raw[key] ?? false
     if (typeof r[key] !== 'boolean') throw new Error(`${key} must be a boolean`)
   }
@@ -105,6 +108,12 @@ function detect(path) {
 }
 
 export async function archiveCall(path, raw) {
+  // Local calculation only. Never open a database for a token count.
+  if (raw?.action === 'count-tokens') {
+    const { countTokens } = dependency('gpt-tokenizer')
+    const options = { disallowedSpecial: new Set() }
+    return raw.texts.map(text => countTokens(text, options))
+  }
   if (raw?.action === 'document-read' || raw?.action === 'document-write') return documentCall(path, raw)
   if (['context-put', 'context-list', 'context-read'].includes(raw?.action)) return contextCall(path, raw)
   const r = request(raw)

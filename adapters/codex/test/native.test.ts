@@ -187,17 +187,16 @@ trust_level = "trusted"
         const skills = (fields((catalog.data as unknown[])[0]).skills as { name: string; path: string; enabled: boolean }[]).filter(
           skill => skill.enabled && skill.name.startsWith('shift:'),
         )
-        expect(skills.map(skill => skill.name).sort()).toEqual(['shift:shift', 'shift:sizes', 'shift:tasks', 'shift:unshift'])
+        expect(skills.map(skill => skill.name).sort()).toEqual(['shift:shift', 'shift:tasks', 'shift:unshift'])
         const pick = (action: string) => {
           const skill = skills.find(skill => skill.name === `shift:${action}`)
           if (!skill) throw new Error(`Missing skill: ${action}`)
           return [textInput(`$${skill.name}`), { type: 'skill', name: skill.name, path: skill.path }]
         }
-        const sizes = mode !== 'wait'
-        await rpc.call('turn/start', { threadId, input: pick(sizes ? 'sizes' : 'tasks') })
+        await rpc.call('turn/start', { threadId, input: pick('tasks') })
         await reportDone.promise
         expect(requests).toHaveLength(0)
-        expect(notices.join('\n')).toContain(sizes ? 'Session + continue' : 'to see your cases or sft web to open the Shift board')
+        expect(notices.join('\n')).toContain('to see your cases or sft web to open the Shift board')
         await rpc.call('turn/start', { threadId, input: pick('shift') })
         if (mode === 'wait') {
           const deadline = Date.now() + 6000

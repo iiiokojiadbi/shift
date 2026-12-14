@@ -25,7 +25,7 @@ Run `bun install` to install dependencies and Git hooks (lefthook). Bun runs the
 | Command | What it does |
 |---|---|
 | `bun run sync-core` | embeds the upgrade guide, copies `core/src/` into the Claude Code and npm packages, and copies `data.ts` and `archive-fixture.ts` into the Claude Code tests. `--check` reads the working tree. `--staged` checks the Git index |
-| `bun run shift:sizes [project]` | counts session and continuation text with o200k_base locally and lists the last three saved letters separately. Reports paths and token counts only |
+| `bun run shift:sizes [project]` | runs the detailed [context size report](workspace.md#read-the-context) for main. Prints counts and paths without file contents |
 | `bun run check` | checks generated core copies, the bundled Codex runtime, workspace assets and Biome |
 | `bun run build:codex` | builds `adapters/codex/plugin/runtime.js` from the Codex adapter, shared store and core |
 | `bun run fix` | biome with fixes |

@@ -509,3 +509,35 @@ test('an invalid pending receipt admits the owner to the current wait without st
   )
   expect(await waitingNote(loop, project)).toBeNull()
 })
+
+test('a discarded or unverifiable pending shift leaves history and held owner input intact', async () => {
+  for (const removed of [true, false]) {
+    const { loop, project } = await setUp()
+    await holdOwner(loop, { text: 'Held input', attachments: ['image'] })
+    project.store.archive = async () => {
+      if (!removed) throw Error('offline')
+      return 'true'
+    }
+    const prompts: string[] = []
+    let calls = 0
+    await afterTurn(
+      project,
+      loop,
+      {
+        ...harness(async () => {
+          calls++
+          return {}
+        }),
+        continueWith: async (text, files) => {
+          prompts.push(text)
+          expect(files).toEqual(['image'])
+        },
+      },
+      false,
+    )
+    expect(calls).toBe(0)
+    expect(prompts).toHaveLength(1)
+    expect(prompts[0]).toContain('Held input')
+    expect(prompts[0]).not.toContain(LETTER)
+  }
+})

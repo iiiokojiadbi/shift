@@ -23,6 +23,8 @@ export function el(tag, text, cls) {
   return node
 }
 const paths = {
+  sizes: 'M4 20V10h3v10z M11 20V4h3v16z M18 20v-7h3v7z',
+  openFile: 'M6 18L18 6 M7 6h11v11',
   lock: 'M6 10h12v10H6z M8 10V7a4 4 0 0 1 8 0v3 M12 14v2',
   ideas: 'M9 18h6 M10 21h4 M9 15C9 13 5.5 12 5.5 8.5a6.5 6.5 0 1 1 13 0C18.5 12 15 13 15 15z',
   layers: 'M12 3L2 8l10 5 10-5z M2 12l10 5 10-5 M2 16l10 5 10-5',

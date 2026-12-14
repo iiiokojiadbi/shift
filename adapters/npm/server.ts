@@ -31,7 +31,7 @@ import {
   contentChars,
   countGrowth,
   DELIVERED,
-  dropWaiting,
+  discarded,
   FRESH_GAUGE,
   FRESH_LOOKS,
   FRESH_LOOP,
@@ -39,6 +39,7 @@ import {
   HELD_NOTE,
   hintOptions,
   initialMap,
+  isNotice,
   isShiftReview,
   letGoGauge,
   MAIN_SHIFT_TOOLS,
@@ -48,13 +49,14 @@ import {
   NAMES,
   OWNER_NOT_STARTED,
   observeContext,
+  ownerStarted,
   RESUME_COMMAND,
   RESUME_DESCRIPTION,
   readWorkerContext,
   refreshDocs,
   renderSessionFiles,
   restoredLoop,
-  resumeShift,
+  resumeWithInput,
   runEnded,
   SESSION_FILES_VERSION,
   SETTINGS,
@@ -223,11 +225,19 @@ const plugin: Definition = {
       }
       const old = !!saved?.block && saved.version !== SESSION_FILES_VERSION
       const files = old ? renderSessionFiles(await sessionFiles(current, { refresh: false })) : saved?.block?.files
+      const removed = pending && begun.enabled && (await discarded(current, pending))
+      const restored = removed
+        ? { ...FRESH_LOOP, note: note ?? { dir: pending.dir, files: [], context: '' } }
+        : restoredLoop({ ...FRESH_LOOP, note, pending })
+      if (removed) {
+        if (!note) await keep(waitKey(sessionID), restored.note)
+        await keep(pendingKey(sessionID), null)
+      }
       const fresh: Session = {
         enabled: begun.enabled,
         started: begun.started,
         rows: begun.rows,
-        loop: restoredLoop({ ...FRESH_LOOP, note, pending }),
+        loop: restored,
         updating: Promise.resolve(),
         prompting: Promise.resolve(),
         waitOffers,
@@ -400,7 +410,7 @@ const plugin: Definition = {
         session,
         session.waitOffers.filter(candidate => candidate.waiting !== offer.waiting || candidate.noteDigest !== offer.noteDigest),
       )
-      if (offer.waiting) loop.tell(DELIVERED(deliveredFiles, offer.waiting), 'info')
+      if (offer.waiting && !isNotice(offer.waiting)) loop.tell(DELIVERED(deliveredFiles, offer.waiting), 'info')
     }
 
     // A project loaded once for the hook at hand, and only when something asks for it.
@@ -422,13 +432,17 @@ const plugin: Definition = {
           const session = await state(sessionID)
           const previous = session.looks
           session.looks = change(previous)
-          if (session.block && checkpointChanged(previous, session.looks)) await saveContext(sessionID, session)
+          if (checkpointChanged(previous, session.looks)) await saveContext(sessionID, session)
         },
       }
     }
 
     async function saveContext(sessionID: string, session: Session) {
-      const value = session.block && { version: SESSION_FILES_VERSION, block: session.block, checkpoint: mapCheckpoint(session.looks) }
+      const value = session.block
+        ? { version: SESSION_FILES_VERSION, block: session.block, checkpoint: mapCheckpoint(session.looks) }
+        : session.looks.ownerStarted
+          ? { checkpoint: { ownerStarted: true } }
+          : null
       const saving = session.updating.then(() => keep(`context:${sessionID}`, value ?? null))
       session.updating = saving.catch(() => undefined)
       await saving
@@ -554,7 +568,9 @@ const plugin: Definition = {
       if (!session.enabled) return
       // One opencode makes by itself while a shift is pending holds that shift's Hold too.
       const pending = session.loop.pending
-      const hold = session.hold ?? (pending === null ? undefined : compactInstructions(pending))
+      const hold =
+        session.hold ??
+        (pending === null || (await discarded(project, pending).catch(() => true)) ? undefined : compactInstructions(pending))
       const text = hold ?? unassistedInstructions(project.settings.files)
       event.system.push({ type: 'text', text })
     })
@@ -595,7 +611,7 @@ const plugin: Definition = {
           const courier = courierOf(sessionID, project)
           await countGrowth(courier.gauge, SOURCES.owner, event.prompt.text.length)
           const told = await atPrompt(courier, { runStarts: !session.busy, owner: true })
-          if (told.notes.length === 0) return
+          if (told.notes.length === 0) return told.delivered()
           const noteDigest = waitNoteDigest(session.loop.note)
           const text = told.notes.join('\n\n')
           // After a shift the owner's words follow its message, marked as held for it, as in the other harnesses.
@@ -752,12 +768,13 @@ const plugin: Definition = {
         description: RESUME_DESCRIPTION,
         execute: async ({ sessionID, prompt }) => {
           if (await refused(sessionID)) return
-          const resumed = await resumeShift(await projectAt(root, sessionID))
+          await ownerStarted(courierOf(sessionID))
+          const resumed = await resumeWithInput(loopOf(sessionID), await projectAt(root, sessionID))
           const words = prompt.text.trim()
           if (resumed.prompt === undefined) return tell(sessionID, resumed.text, 'info')
           await ctx.session.synthetic({ sessionID, text: resumed.prompt, description: resumed.text, resume: words === '' })
           // The newest letter went: one waiting for the owner's message is not told again.
-          await dropWaiting(loopOf(sessionID), await projectAt(root, sessionID), resumed.waiting)
+          await resumed.delivered()
           if (words !== '') await ctx.session.prompt({ sessionID, text: words })
         },
       })
@@ -816,7 +833,7 @@ const plugin: Definition = {
           return
         case 'session.revert.committed':
           session.block = undefined
-          session.looks = FRESH_LOOKS
+          session.looks = { ...FRESH_LOOKS, ownerStarted: session.looks.ownerStarted }
           await saveContext(data.sessionID, session)
           return
         case 'session.compaction.failed':

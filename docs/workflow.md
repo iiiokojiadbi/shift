@@ -22,11 +22,10 @@ Open a session in the project and give the agent work. Shift stays out of a proj
 | Ask for a shift now | `$shift:shift` | `/shift` |
 | Pick up a saved shift in a fresh session | `$shift:unshift` | `/unshift` |
 | Show Shift board commands | `$shift:tasks` | `/shift-tasks` |
-| Show Shift's estimated context size | `$shift:sizes` | Ask the agent to call `shift_sizes` |
 
-In the Codex message box, type `$shift` to open the skill picker. Choose an entry such as `tasks (shift)`, press Enter to insert `$shift:tasks`, then Enter to submit. The tasks and sizes reports run locally. “Hook stopped” above a report means the hook displayed it without starting a model request. The `/` menu is for built-in commands.
+In the Codex message box, type `$shift` to open the skill picker. Choose an entry such as `tasks (shift)`, press Enter to insert `$shift:tasks`, then Enter to submit. The tasks report runs locally. Open [Context size](workspace.md#read-the-context) in the workspace for an estimate, or ask the main agent to call `shift_sizes`. “Hook stopped” above a report means the hook displayed it without starting a model request. The `/` menu is for built-in commands.
 
-You can append a request to a shift or restore action. A letter from a shift that is waiting for you comes with your next message.
+You can append a request to a shift or restore action. In the original chat a waiting letter comes with your next message while the wait is active. If you already started a fresh chat without restoring, its agent may see a short hint with a shift ID. It can [recover that letter once](records.md#saved-shifts) without interrupting the original chat. You can still ask to read any retained letter by ID.
 
 ### Optional Herdr integration
 

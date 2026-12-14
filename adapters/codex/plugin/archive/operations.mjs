@@ -50,7 +50,16 @@ function initialID(r) {
 }
 
 function publicEntry(entry, files) {
-  const { key: _key, initial: _initial, receipt: _receipt, letterSource: _source, completion, ...rest } = entry
+  const {
+    key: _key,
+    initial: _initial,
+    receipt: _receipt,
+    letterSource: _source,
+    taken: _taken,
+    ordinal: _ordinal,
+    completion,
+    ...rest
+  } = entry
   return { ...rest, ...(completion ? { completion: Number(completion) } : {}), files }
 }
 
@@ -82,17 +91,57 @@ function save(store, entry, files) {
   store.shifts.set(entry.id, entry)
 }
 
-function expiredEntries(store, limit, releaseSession = '') {
+function explicitWait(entry) {
+  const lines = entry.about.split(/\r?\n/)
+  if (lines[0] !== '---') return false
+  const end = lines.indexOf('---', 1)
+  const modes = lines.slice(1, end).filter(line => /^(after|then):/.test(line))
+  return end > 0 && modes.length === 1 && modes[0] === 'after: wait'
+}
+
+const retiredKey = session => `meta:retired:${contentID(session)}`
+const graceKey = 'meta:wait-grace'
+const countKey = 'meta:completion-count'
+
+// Count completed shifts, not elapsed time, receipts, or the shared ID sequence.
+// Existing installations get one whole window before the first expiration.
+function advanceGrace(store, limit) {
+  const left = store.proof(graceKey) ?? limit
+  if (left > 0) store.setProof(graceKey, left - 1)
+  return left <= 1
+}
+
+function release(store, session, id, reason) {
+  if (store.waiting.get(session) !== id) return
+  store.waiting.delete(session)
+  store.setProof(retiredKey(session), { id, reason })
+}
+
+function expiredEntries(store, limit, releaseSession = '', expireWait = false) {
   const held = new Set([...store.waiting.entries()].filter(([session]) => session !== releaseSession).map(([, id]) => id))
   const completed = [...store.shifts.entries()]
     .map(([, entry]) => entry)
     .filter(entry => entry.state === 'complete')
     .sort((a, b) => Number(a.completion > b.completion) - Number(a.completion < b.completion))
-  return completed.slice(0, Math.max(0, completed.length - limit)).filter(entry => !held.has(entry.id))
+  // Manual deletion must not extend an undelivered letter's lifetime.
+  // The preview already subtracts the reserved completion from limit.
+  const count = store.proof?.(countKey) ?? 0
+  return completed.filter((entry, index) => {
+    const outside = index < completed.length - limit
+    if (!held.has(entry.id)) return outside
+    return expireWait && explicitWait(entry) && (outside || count - (entry.ordinal ?? 0) >= limit)
+  })
 }
 
-function rotate(store, limit) {
-  for (const entry of expiredEntries(store, limit)) store.shifts.delete(entry.id)
+function rotate(store, limit, expireWait = false) {
+  const expired = expiredEntries(store, limit, '', expireWait)
+  if (expireWait && expired.length) {
+    const ids = new Set(expired.map(entry => entry.id))
+    for (const [session, id] of [...store.waiting.entries()]) {
+      if (ids.has(id)) release(store, session, id, 'expired')
+    }
+  }
+  for (const entry of expired) store.shifts.delete(entry.id)
   const referenced = new Set()
   for (const [, entry] of store.shifts.entries()) {
     for (const digest of Object.values(entry.files)) referenced.add(digest)
@@ -130,16 +179,94 @@ function letterState(store, r) {
   return current.revision === prior.revision || current.digest === prior.digest ? 'same' : 'changed'
 }
 
+const latestKey = 'meta:last-completion'
+function author(session) {
+  // Branch-aware hosts use [chat, anchor] as their delivery key.
+  if (session.startsWith('[')) {
+    try {
+      const pair = JSON.parse(session)
+      if (Array.isArray(pair) && pair.length === 2 && typeof pair[0] === 'string') return pair[0]
+    } catch {}
+  }
+  return session
+}
+
+// Only the last completion can be offered. A later delivery never exposes
+// an older chat's unrelated waiting letter as a replacement.
+function missed(store, r) {
+  if (!r.session || store.legacy || store.waiting.get(r.session)) return ''
+  let latest
+  for (const [, entry] of store.shifts.entries()) {
+    if (entry.state === 'complete' && entry.completion && (!latest || entry.completion > latest.completion)) latest = entry
+  }
+  if (!latest || !explicitWait(latest) || latest.receipt) return ''
+  if ((store.proof(latestKey) ?? latest.completion) > latest.completion) return ''
+  if (![...store.waiting.entries()].some(([key, id]) => author(key) !== (r.compare || r.session) && id === latest.id)) return ''
+  // A branch may get a new delivery key while the receiving chat stays the same.
+  const reader = contentID(r.compare || r.session)
+  if (latest.taken?.includes(reader)) return ''
+  if (r.action !== 'take') return latest.id
+  if (r.id !== latest.id) return ''
+  const letter = readContent(store, 'letter.md', latest.files['letter.md'])
+  store.shifts.set(latest.id, { ...latest, taken: [...(latest.taken ?? []), reader] })
+  return letter
+}
+
+function deliveryEntry(store, id) {
+  const entry = getShift(store, id)
+  const newer =
+    !!entry.completion &&
+    explicitWait(entry) &&
+    ((store.proof?.(latestKey) ?? 0) > entry.completion ||
+      [...store.shifts.entries()].some(([, other]) => other.state === 'complete' && other.completion > entry.completion))
+  return {
+    id,
+    about: entry.about,
+    state: entry.state,
+    newer,
+    files: { 'letter.md': readContent(store, 'letter.md', entry.files['letter.md']) },
+  }
+}
+
 function receipt(store, r) {
   if (!r.session) throw new Error('session is required')
   const current = store.waiting.get(r.session)
+  const retired = store.proof?.(retiredKey(r.session))
+  const discardSeen = () => `meta:discard-seen:${contentID(JSON.stringify([r.session, r.id]))}`
+  if (r.action === 'waiting' && r.key === 'delivery') {
+    const cached = r.id && store.shifts.get(r.id)
+    const removed = /^s-[a-f0-9]{16}$/.test(r.id) && !cached
+    const discarded = removed && store.proof?.(`meta:discard:${r.id}`)
+    const notice =
+      !current && retired && !retired.seen
+        ? retired
+        : !current && discarded && !store.proof(discardSeen())
+          ? { id: r.id, reason: 'discarded' }
+          : undefined
+    const resume = r.compare === 'resume'
+    const selected =
+      r.file === 'letter.md' &&
+      (current || (cached && r.compare === 'cache' && r.id) || (resume && store.shifts.entries(true).next().value?.[0]))
+    return {
+      id: current ?? '',
+      removed,
+      ...(resume ? { resolved: true } : {}),
+      ...(notice ? { notice } : {}),
+      ...(selected ? { saved: deliveryEntry(store, selected) } : {}),
+    }
+  }
+  if (r.action === 'received' && r.key === 'notice') {
+    if (store.proof?.(`meta:discard:${r.id}`)) store.setProof(discardSeen(), true)
+    if (retired?.id === r.id) store.setProof(retiredKey(r.session), { id: r.id, reason: retired?.reason ?? 'discarded', seen: true })
+    return ''
+  }
   if (r.action === 'received' && current !== undefined && current === r.id) {
     if (!r.deferRotation && r.limit < 1) throw new Error('missing retention limit')
     const entry = getShift(store, current)
     markDelivered(store, entry)
     store.shifts.set(current, { ...entry, receipt: { session: r.session, at: new Date().toISOString() } })
     store.waiting.delete(r.session)
-    if (!r.deferRotation) rotate(store, r.limit)
+    if (!r.deferRotation) rotate(store, r.limit, r.expireWait && store.proof(graceKey) === 0)
   }
   return current ?? ''
 }
@@ -221,7 +348,13 @@ function finish(store, r) {
 
   entry.state = r.state
   entry.about = r.about
-  if (r.state === 'complete') entry.completion = store.next('shifts')
+  if (r.state === 'complete') {
+    entry.completion = store.next('shifts')
+    store.setProof(latestKey, entry.completion)
+    // Even a deferred rotation needs a starting point for this letter's lifetime.
+    entry.ordinal = (store.proof(countKey) ?? 0) + 1
+    store.setProof(countKey, entry.ordinal)
+  }
   store.shifts.set(entry.id, entry)
   if (r.state === 'complete') {
     if (r.session) {
@@ -231,7 +364,7 @@ function finish(store, r) {
         store.waiting.delete(r.session)
       }
     }
-    if (!r.deferRotation) rotate(store, r.limit)
+    if (!r.deferRotation) rotate(store, r.limit, r.expireWait && advanceGrace(store, r.limit))
   }
   return entry.id
 }
@@ -242,14 +375,28 @@ function list(store, r) {
     const current = store.shifts.get(r.id)
     const reserve = r.upcoming || current?.state === 'pending' || current?.state === 'unsettled'
     const held = current && store.waiting.get(r.session) === current.id
-    if (reserve || held) skip = new Set(expiredEntries(store, r.limit - Number(reserve), r.session).map(entry => entry.id))
+    if (reserve || held)
+      skip = new Set(
+        expiredEntries(
+          store,
+          r.limit - Number(reserve),
+          r.session,
+          r.expireWait && (store.proof?.(graceKey) ?? r.limit) <= Number(reserve),
+        ).map(entry => entry.id),
+      )
   }
   const entries = []
+  let latest
+  const letter = entry => ({ 'letter.md': readContent(store, 'letter.md', own(entry.files, 'letter.md')) })
   for (const [id, entry] of store.shifts.entries(true)) {
     if (skip.has(id) || (r.before && byteOrder(id, r.before) >= 0) || (r.completedOnly && entry.state !== 'complete')) continue
-    const files = entries.length < r.letters ? { 'letter.md': readContent(store, 'letter.md', own(entry.files, 'letter.md')) } : null
+    if (r.key === 'sizes' && entry.state === 'complete' && (!latest || entry.completion > latest.entry.completion)) {
+      latest = { entry, index: entries.length }
+    }
+    const files = entries.length < r.letters ? letter(entry) : null
     entries.push(publicEntry(entry, files))
   }
+  if (latest) entries[latest.index].files ??= letter(latest.entry)
   return entries.reverse()
 }
 
@@ -299,7 +446,39 @@ function updateLinks(store, r) {
   return row
 }
 
+// The owner can explicitly abandon an interrupted operation. Compare the exact
+// risk shown in the dialog again inside the same transaction as the deletion.
+function cleanupOffer(store, entry) {
+  if (store.legacy) return
+  const waiting = [...store.waiting.entries()].find(([, id]) => id === entry.id)
+  if (entry.state !== 'pending' && entry.state !== 'unsettled' && !(entry.state === 'complete' && waiting && !explicitWait(entry))) return
+  return contentID(JSON.stringify([entry.id, entry.initial, entry.state, entry.about, waiting]))
+}
+
+function removeSnapshot(store, entry) {
+  // Archives created before the completion watermark may lose their newest
+  // completion to explicit cleanup before the next shift is made.
+  if (entry.completion && entry.completion > (store.proof(latestKey) ?? 0)) store.setProof(latestKey, entry.completion)
+  store.shifts.delete(entry.id)
+  rotate(store, Infinity)
+  return entry.id
+}
+
+function discard(store, r) {
+  const entry = getShift(store, r.id)
+  if (!r.revision || cleanupOffer(store, entry) !== r.revision)
+    throw Error('Revision conflict. Reopen the shift and check its current state.')
+  for (const [session, id] of [...store.waiting.entries()]) {
+    if (id === entry.id) release(store, session, id, 'discarded')
+  }
+  store.setProof(`meta:discard:${r.id}`, true)
+  return removeSnapshot(store, entry)
+}
+
 export function transact(store, r) {
+  if (r.action === 'waiting' && r.key === 'discarded') return !!store.proof?.(`meta:discard:${r.id}`)
+  if (r.action === 'take' || (r.action === 'waiting' && r.key === 'missed')) return missed(store, r)
+  if (r.action === 'discard') return discard(store, r)
   if (r.action === 'letter-state') return letterState(store, r)
   if (r.action === 'mechanism-status' || r.action === 'mechanism-confirm') return mechanismOperation(store, r)
   if (r.action === 'links-list') return store.links?.() ?? []
@@ -343,13 +522,15 @@ export function transact(store, r) {
     case 'search':
       return search(store, r)
     case 'read': {
+      if (r.key === 'delivery' && r.file === 'letter.md') return deliveryEntry(store, r.id)
       const entry = getShift(store, r.id)
       const files = Object.fromEntries(
         Object.entries(entry.files)
           .filter(([name]) => !r.file || r.file === name)
           .map(([name, digest]) => [name, readContent(store, name, digest)]),
       )
-      const { letterSource: _source, ...publicData } = entry
+      const { letterSource: _source, taken: _taken, ordinal: _ordinal, ...publicData } = entry
+      if (r.key === 'cleanup') publicData.cleanup = cleanupOffer(store, entry)
       return { ...publicData, ...(entry.completion ? { completion: Number(entry.completion) } : {}), files }
     }
     case 'delete': {
@@ -358,9 +539,7 @@ export function transact(store, r) {
         if (id === entry.id) throw new Error('the waiting letter is protected')
       }
       if (entry.state === 'pending' || entry.state === 'unsettled') throw new Error('the pending letter is protected')
-      store.shifts.delete(r.id)
-      rotate(store, Infinity)
-      return r.id
+      return removeSnapshot(store, entry)
     }
     default:
       throw new Error('unknown archive operation')

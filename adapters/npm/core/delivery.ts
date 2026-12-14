@@ -17,8 +17,8 @@ import { type Loop, loopHint, loopOffer, waitingNote } from './loop'
 import { currentMap, type MapPrints, savedDocument } from './map'
 import { fromRoot } from './paths'
 import type { Project } from './project'
-import { archiveCall, hasArchive, readSaved } from './saved'
-import { continuePrompt, NOTE_KINDS, type NoteKind, UPGRADE_NOTE, waitContext } from './texts/prompts'
+import { archiveCall, deliveryStatus, missedShift, noticeId, readSaved } from './saved'
+import { continuePrompt, NOTE_KINDS, type NoteKind, retiredLetter, sinceLetter, UPGRADE_NOTE, waitContext } from './texts/prompts'
 import { TOLD } from './texts/rows'
 import { upgradeOffer } from './upgrade'
 
@@ -37,6 +37,7 @@ export type Looks = {
   mapNotes?: string[]
   written?: readonly string[]
   docs?: Record<string, string>
+  ownerStarted?: boolean
   upgradeDelivered?: boolean
   docsFormat?: string
 }
@@ -44,11 +45,11 @@ export type Looks = {
 export const FRESH_LOOKS: Looks = { seen: null, running: 0 }
 
 // Save only observations that need to survive reattachment. Running tools belong to the old process.
-export type MapCheckpoint = Pick<Looks, 'map' | 'mapNotes' | 'seen' | 'docs' | 'docsFormat' | 'upgradeDelivered'>
+export type MapCheckpoint = Pick<Looks, 'map' | 'mapNotes' | 'seen' | 'docs' | 'docsFormat' | 'upgradeDelivered' | 'ownerStarted'>
 
 export function mapCheckpoint(looks: Looks): MapCheckpoint {
-  const { map, mapNotes, seen, docs, docsFormat, upgradeDelivered } = looks
-  return { map, mapNotes, seen, docs, docsFormat, upgradeDelivered }
+  const { map, mapNotes, seen, docs, docsFormat, upgradeDelivered, ownerStarted } = looks
+  return { map, mapNotes, seen, docs, docsFormat, upgradeDelivered, ownerStarted }
 }
 
 export function checkpointChanged(before: Looks, after: Looks): boolean {
@@ -56,6 +57,7 @@ export function checkpointChanged(before: Looks, after: Looks): boolean {
     before.map !== after.map ||
     before.mapNotes !== after.mapNotes ||
     before.docsFormat !== after.docsFormat ||
+    before.ownerStarted !== after.ownerStarted ||
     before.upgradeDelivered !== after.upgradeDelivered ||
     !same(before.seen, after.seen)
   )
@@ -206,6 +208,10 @@ export async function afterWrite(courier: Courier, file: string): Promise<void> 
 // letter, last, when the owner speaks. With a tool running — a message queued mid-run — the docs wait: it may be an edit.
 // Nothing is marked told — the records seen, the docs settled, the hint, the letter — until `delivered` says the prompt
 // went with them: a prompt that failed or was dropped leaves every note for the next one.
+export async function ownerStarted(courier: RecordCourier) {
+  await courier.updateLooks(current => (current.ownerStarted ? current : { ...current, ownerStarted: true }))
+}
+
 export async function atPrompt(
   courier: Courier,
   { runStarts, owner }: { runStarts: boolean; owner: boolean },
@@ -219,6 +225,11 @@ export async function atPrompt(
   const notes = records.notes
   const hint = await loopOffer(courier.loop, courier.gauge).catch(() => null)
   const letter = owner ? await waitingNote(courier.loop, await courier.project()) : null
+  const first = owner && !(await courier.looks()).ownerStarted
+  if (first && !letter && !hint && !(await courier.loop.read()).pending) {
+    const missed = await missedShift(await courier.project()).catch(() => '')
+    if (missed) notes.push({ kind: 'recovery', body: missed })
+  }
   if (hint !== null && !(letter && hint.text === UNASSISTED_HINT))
     notes.push({ kind: 'hint', body: await withLetterHint(courier, hint.text) })
 
@@ -228,6 +239,7 @@ export async function atPrompt(
     notes: [...notes.map(wrap), ...(letter === null ? [] : [letter.context])],
     delivered: async (includeLetter = true) => {
       await records.delivered()
+      if (first) await ownerStarted(courier)
       await hint?.take()
       for (const note of notes) if (tellOwner(note)) courier.loop.tell(TOLD(note.body), 'info')
       if (includeLetter) await letter?.delivered()
@@ -241,6 +253,7 @@ export async function promptRecords(
   parkedWait = false,
   submitted = '',
   alreadyDelivered?: string,
+  cached?: string,
 ) {
   if (runStarts) await courier.updateLooks(current => ({ ...current, running: 0 }))
   const notes: Note[] = []
@@ -254,20 +267,19 @@ export async function promptRecords(
     if (saved) await courier.updateLooks(current => ({ ...current, upgradeDelivered: false }))
   } else if (acknowledge) notes.push({ kind: 'migration', body: UPGRADE_NOTE })
   const session = project.actor
-  const durableWait =
-    running === 0 && parkedWait && session && project.store.archive && (await hasArchive(project))
-      ? await archiveCall<string>(project, { action: 'waiting', session: project.deliveryKey ?? session })
-      : ''
+  const status = running === 0 && parkedWait ? await deliveryStatus(project, cached) : undefined
+  const durableWait = status?.id || (status?.notice ? noticeId(status.notice.id) : '')
   let waiting = parkedWait && durableWait !== alreadyDelivered ? durableWait : ''
   let recovery = ''
-  if (waiting) {
-    const saved = await readSaved(project, waiting, NAMES.letter)
+  if (waiting && status?.notice) recovery = retiredLetter(status.notice.reason)
+  else if (waiting) {
+    const saved = status?.saved ?? (await readSaved(project, waiting, NAMES.letter, 'delivery'))
     if (readAbout(saved.about).after === 'continue') {
       // A normal automatic continuation already carries the letter. Its caller acknowledges enqueue.
       const letter = saved.files[NAMES.letter] ?? ''
       if (submitted.startsWith(`<shift id="${waiting}">\nShift done.`) && submitted.includes(letter.trim())) waiting = ''
       else recovery = continuePrompt(letter, await handBack(project, waiting, session))
-    } else recovery = waitContext(saved.files[NAMES.letter] ?? '', await handBack(project, waiting, session))
+    } else recovery = sinceLetter(waitContext(saved.files[NAMES.letter] ?? '', await handBack(project, waiting, session)), saved.newer)
   }
   const outside = running === 0 ? await look(courier, 'other') : null
   if (outside?.body === null) await remember(courier, outside)
@@ -454,7 +466,12 @@ async function forget(courier: RecordCourier, paths: readonly string[]): Promise
 }
 
 function tellOwner(note: Note) {
-  return note.kind !== 'migration' && note.kind !== 'map' && (note.kind !== 'records' || note.body.includes('The shift refuses'))
+  return (
+    note.kind !== 'recovery' &&
+    note.kind !== 'migration' &&
+    note.kind !== 'map' &&
+    (note.kind !== 'records' || note.body.includes('The shift refuses'))
+  )
 }
 
 function deliver(loop: Loop, notes: readonly Note[]): string[] {

@@ -4,11 +4,13 @@ import { existsSync, statSync } from 'node:fs'
 import { open, realpath, stat } from 'node:fs/promises'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { promisify } from 'node:util'
-import { presentedMap } from '../adapters/npm/core/docs'
+import { presentedMap, workerAccess } from '../adapters/npm/core/docs'
 import { loadProject, type Project, readMapped, join as recordPath } from '../adapters/npm/core/index'
 import { BOARD, LETTER, NAMES, OWNER, recordName } from '../adapters/npm/core/layout'
 import { visibleMap } from '../adapters/npm/core/project'
-import { readSaved, savedEntries } from '../adapters/npm/core/saved'
+import { ownerForSession } from '../adapters/npm/core/records'
+import { archiveCall, isSaved, readSaved, savedEntries } from '../adapters/npm/core/saved'
+import { contextSizes } from '../adapters/npm/core/sizes'
 import { nodeStore } from '../adapters/npm/store'
 
 import { workspaceSettings } from './settings'
@@ -104,11 +106,31 @@ async function currentView(project: Project, section: string, key?: string) {
     : available
 }
 
+// Open the same filtered copy measured in the size tree. The regular owner
+// editor and navigation keep using the complete project records.
+export async function sessionPreview(project: Project, section: 'map' | 'decisions', role: 'main' | 'worker') {
+  const map = section === 'map'
+  const path = map ? project.settings.files.shift : project.settings.files.owner
+  const allowed = role === 'worker' ? workerAccess(project) : undefined
+  if (allowed && !(await allowed(path, false))) throw Error('Record unavailable')
+  const text = map ? await currentText(project, path) : await project.store.read(recordPath(project.root, path))
+  if (text === null) throw Error('Record unavailable')
+  return map ? presentedMap(project, text, allowed) : ownerForSession(text, role)
+}
+
+export function discardShift(project: Project, id: string, revision: string) {
+  if (!isSaved(id) || !revision || typeof revision !== 'string') throw Error('Invalid shift ID')
+  return archiveCall(project, { action: 'discard', id, revision })
+}
+
 export async function projectView(project: Project, section: string, key?: string, heading?: string) {
   const { root } = project
+  if (section === 'sizes') return contextSizes(project, { role: key === 'worker' ? 'worker' : 'main' })
   if (section === 'settings') return workspaceSettings(root)
   if (section === 'history')
-    return key ? readSaved(project, key) : (await savedEntries(project)).map(({ id, state, about }) => ({ id, state, about }))
+    return key
+      ? readSaved(project, key, undefined, 'cleanup')
+      : (await savedEntries(project)).map(({ id, state, about }) => ({ id, state, about }))
   if (section === 'document' && key) return readMapped(project, key, heading)
   if (section === 'contexts')
     return JSON.parse(

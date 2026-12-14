@@ -194,14 +194,23 @@ export function renderContext(content, snapshot, reader, glossaryPath) {
   }
   return views.dispose
 }
-export function renderShift(content, snap, open, reader) {
+export function renderShift(content, snap, open, reader, discard, shiftCleanup) {
   const views = snapshotReaders(content, reader)
   content.append(shiftSummary(snap, true))
   content.append(el('p', () => (snap.receipt ? `${t('delivered')} · ${snap.receipt.session} · ${date(snap.receipt.at)}` : t('unknown'))))
+  let dispose
+  if (snap.cleanup && discard) {
+    const root = el('div', '')
+    content.append(root)
+    dispose = shiftCleanup(root, snap.id, discard)
+  }
   for (const [name, text] of Object.entries(snap.files)) {
     content.append(el('h3', displayPath(recordName(name))))
     if (name.endsWith('.md')) views.append(name, text, name === NAMES.letter ? { openCase: open, caseIds: snap.caseIds } : {})
     else content.append(el('pre', text))
   }
-  return views.dispose
+  return () => {
+    dispose?.()
+    views.dispose()
+  }
 }

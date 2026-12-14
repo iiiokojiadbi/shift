@@ -56,7 +56,7 @@ function load(root: string, chars = 200_000, entries?: () => unknown[]) {
   const handlers = new Map<string, Handler>()
   const commands = new Map<string, Handler>()
   const notes: string[] = []
-  const sent: string[] = []
+  const sent: (string | unknown[])[] = []
   let active = ['read', 'bash']
   const pi = {
     registerTool: (tool: Registered) => {
@@ -69,7 +69,7 @@ function load(root: string, chars = 200_000, entries?: () => unknown[]) {
     setActiveTools: (names: string[]) => {
       active = names
     },
-    sendMessage: (message: { content: string }) => sent.push(message.content),
+    sendMessage: (message: { content: string | unknown[] }) => sent.push(message.content),
     sendUserMessage: (_content: string) => {},
     appendEntry: (customType: string, data: unknown) => saved.push({ type: 'custom', customType, data }),
   }
@@ -700,4 +700,131 @@ test('context progress reaches the next prompt once when enabled', async () => {
   pi.setTokens(100_000)
   expect(await prompt()).toContain('Context estimate:')
   expect(await prompt()).not.toContain('Context estimate:')
+})
+
+test('manual restore after expiry keeps queued text and images until their branch records the notice', async () => {
+  const root = await project({ '.shift/OWNER.md': 'none' })
+  const session = JSON.stringify(['s1', null])
+  const save = (key: string) => {
+    const about = '---\nafter: wait\nresult: shifted\n---'
+    const id = native.query<string>(root, { action: 'begin', key, about, files: { 'board.md': 'board', 'letter.md': key } })
+    native.query(root, {
+      action: 'finish',
+      id,
+      about,
+      state: 'complete',
+      wait: true,
+      session: key === 'OLD BODY' ? session : 'other',
+      limit: 1,
+      expireWait: true,
+    })
+    return id
+  }
+  const old = save('OLD BODY')
+  save('CURRENT BODY')
+  const status = () => native.query<{ notice?: { id: string } }>(root, { action: 'waiting', key: 'delivery', session, id: old })
+  const image = { type: 'image', data: 'AA==', mimeType: 'image/png' }
+  const entries: unknown[] = [
+    ...branch(200_000),
+    {
+      type: 'custom',
+      customType: 'shift:wait',
+      data: { note: { dir: old, context: 'OLD BODY', files: [], held: [{ text: 'Queued input', attachments: [image] }] } },
+    },
+  ]
+  for (const admitted of [false, true]) {
+    const pi = load(root, 200_000, () => [...entries, ...pi.saved])
+    await pi.on('session_start')
+    await pi.command('unshift')
+    const content = pi.sent.at(-1)
+    expect(content).toEqual([{ type: 'text', text: expect.stringContaining('Queued input') }, image])
+    expect(JSON.stringify(content)).toContain('aged out')
+    expect(JSON.stringify(content)).toContain('CURRENT BODY')
+    expect(JSON.stringify(content)).not.toContain('OLD BODY')
+    expect(status().notice?.id).toBe(old)
+    if (admitted) {
+      pi.saved.push({ type: 'custom_message', customType: 'shift', content })
+      await pi.on('agent_settled', { aborted: false })
+      expect(status().notice).toBeUndefined()
+    }
+    entries.push(...pi.saved)
+  }
+})
+
+test('a queued warning with held input never acknowledges a letter that was not in the message', async () => {
+  const root = await project({
+    '.shift/letter.md': '## Where I am\nRETRY LETTER\n## Next\ngo\n## Unverified\nnone\n## Hold\nhold',
+    '.shift/BOARD.md': '## Goal\ng\n## Current focus\nnow',
+    '.shift/OWNER.md': 'none',
+    '.shift/settings.toml': 'commit = true',
+  })
+  const pi = load(root)
+  await pi.on('session_start')
+  expect(await pi.call('shift', { letter: '.shift/letter.md', after: 'wait', review: 'updated' })).toContain('Shift accepted')
+  await pi.on('input', { text: 'Held words', source: 'interactive' })
+  const original = nodeStore.archive
+  let fail = true
+  nodeStore.archive = async (path, input) => {
+    if (fail && JSON.parse(input).key === 'delivery') {
+      fail = false
+      throw Error('transient')
+    }
+    return native.run(path, input)
+  }
+  try {
+    await pi.on('agent_settled', { aborted: false })
+  } finally {
+    nodeStore.archive = original
+  }
+  const content = pi.sent[0]
+  expect(content).toContain('Held words')
+  expect(content).not.toContain('RETRY LETTER')
+  pi.saved.push({ type: 'custom_message', customType: 'shift', content })
+  await pi.on('agent_settled', { aborted: false })
+  const id = native.latest(root)?.id
+  expect(native.query(root, { action: 'waiting', session: JSON.stringify(['s1', id]) })).toBe(id)
+  await pi.on('input', { text: 'Retry', source: 'interactive' })
+  const retry = await pi.on('before_agent_start', { messageType: 'user', systemPromptOptions: { sections: {}, contextFiles: [] } })
+  expect(JSON.stringify(retry)).toContain('RETRY LETTER')
+  expect(JSON.stringify(retry)).not.toContain('Held words')
+})
+
+test('a rewound branch with a removed snapshot keeps just the queued owner input until admission', async () => {
+  const root = await project({ '.shift/OWNER.md': 'none' })
+  const old = native.seed(root, 'EXPIRED TEXT', 'Board')
+  native.query(root, { action: 'delete', id: old })
+  const image = { type: 'image', mimeType: 'image/png', data: 'AA==' }
+  const entries: unknown[] = [
+    ...branch(200_000),
+    {
+      type: 'custom',
+      customType: 'shift:wait',
+      data: { note: { dir: old, files: [], context: 'EXPIRED TEXT', held: [{ text: 'Surviving input', attachments: [image] }] } },
+    },
+  ]
+  const about = '---\nafter: wait\n---'
+  const id = native.query<string>(root, { action: 'begin', key: 'next', about, files: { 'board.md': 'Board', 'letter.md': 'NEXT CHAT' } })
+  native.query(root, { action: 'finish', id, session: 'next', state: 'complete', about, limit: 2, wait: true })
+  for (const attempt of [1, 2, 3]) {
+    const pi = load(root, 200_000, () => [...entries, ...pi.saved])
+    await pi.on('session_start')
+    await pi.on('input', { text: 'hello', source: 'interactive' })
+    const result = (await pi.on('before_agent_start', { messageType: 'user', systemPromptOptions: { sections: {}, contextFiles: [] } })) as
+      | { message?: { content: unknown } }
+      | undefined
+    const content = result?.message?.content
+    const text = JSON.stringify(content ?? '')
+    expect(text).not.toContain('EXPIRED TEXT')
+    expect(text).not.toContain('action=')
+    if (attempt === 3) expect(text).not.toContain('Surviving input')
+    else {
+      expect(text).toContain('Surviving input')
+      expect(text).toContain('AA==')
+    }
+    if (attempt === 2) {
+      pi.saved.push({ type: 'custom_message', customType: 'shift', content })
+      await pi.on('agent_settled', { aborted: false })
+    }
+    entries.push(...pi.saved)
+  }
 })

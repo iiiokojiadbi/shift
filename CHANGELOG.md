@@ -2,6 +2,13 @@
 
 The adapters share the project's version number. Newest first.
 
+## Unreleased
+
+- Open Context size in the workspace to inspect Shift’s token contribution by role, group and file. This replaces the sizes picker command. The agent retains the `shift_sizes` tool.
+- A new main chat can recover the latest waiting letter once with `shift_history(action="take", id="…")` after a short hint. The original chat keeps its wait.
+- Explicit waits expire after a history window of later completions. Existing waits get a full window after upgrade. If you return late, check the board before continuing.
+- The workspace can remove an interrupted snapshot after confirmation. Stop the originating session first. Current records stay intact.
+
 ## 0.56.0
 
 **Upgrade note** — If your project uses a bbolt archive or older settings, [back up the entire project before reopening it](docs/install.md#upgrade-an-existing-project). Refreshing the map at startup can trigger archive conversion. Use one main session per working directory. Workers can share that directory.

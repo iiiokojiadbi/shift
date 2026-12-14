@@ -45,6 +45,7 @@ import {
   hintOptions,
   holdOwner,
   initialMap,
+  isNotice,
   isSaved,
   isShiftReview,
   letGoGauge,
@@ -54,11 +55,12 @@ import {
   mayUseShiftTool,
   OWNER_NOT_STARTED,
   observeContext,
+  ownerStarted,
   RESUME_COMMAND,
   RESUME_DESCRIPTION,
   readWorkerContext,
   renderSessionFiles,
-  resumeShift,
+  resumeWithInput,
   SETTINGS,
   SHIFT_COMMAND,
   SHIFT_NOW_DESCRIPTION,
@@ -88,7 +90,7 @@ const READING: ReadonlySet<string> = new Set(['read', 'grep', 'find', 'ls'])
 const DELIVERY_ENTRY = `${MOD}:delivery`
 const LETTER_BRANCH = `${MOD}:letter-branch`
 const OFFER_ENTRY = `${MOD}:offered`
-type LetterOffer = { id: string; hash: string }
+type LetterOffer = { id: string; hash: string; cached?: string; localOnly?: boolean }
 const hashText = (text: string) => createHash('sha256').update(text).digest('hex')
 const WAIT_ENTRY = `${MOD}:wait`
 
@@ -140,9 +142,13 @@ export default function shift(pi: ExtensionAPI): void {
   const fileEntry = `${MOD}:map-file`
 
   let offer: LetterOffer | null = null
-  function offerLetter(id: string | undefined, text: string) {
-    if (!id || !isSaved(id)) return false
-    offer = { id, hash: hashText(text) }
+  function offerLetter(id: string | undefined, text: string, cached?: string, localOnly = false) {
+    if (id === '' && loop.note?.held?.length) {
+      id = loop.note.dir
+      localOnly = true
+    }
+    if (id === undefined || (!localOnly && !isSaved(id) && !isNotice(id))) return false
+    offer = { id, hash: hashText(text), cached, localOnly }
     pi.appendEntry(OFFER_ENTRY, offer)
     return true
   }
@@ -171,7 +177,7 @@ export default function shift(pi: ExtensionAPI): void {
               .map(part => part.text)
               .join('')
       if (hashText(text) !== pending.hash) continue
-      await dropWaiting(loopOf(ctx), await branchProject(ctx), pending.id)
+      await dropWaiting(loopOf(ctx), pending.localOnly ? undefined : await branchProject(ctx), pending.id, pending.cached)
       if (pending === offer) {
         pi.appendEntry(OFFER_ENTRY, null)
         offer = null
@@ -198,6 +204,17 @@ export default function shift(pi: ExtensionAPI): void {
       }
     }
     if (!looks.map) mapFile = undefined
+    if (
+      !looks.ownerStarted &&
+      ctx.sessionManager
+        .getEntries()
+        .some(
+          entry =>
+            (entry.type === 'message' && entry.message.role === 'user') ||
+            (entry.type === 'custom' && entry.customType === mapEntry && (entry.data as Looks)?.ownerStarted),
+        )
+    )
+      looks = { ...looks, ownerStarted: true }
   }
   // The records as last seen and the agent's tools running now; what changed before each tool began, by its call.
   let looks: Looks = FRESH_LOOKS
@@ -320,15 +337,19 @@ export default function shift(pi: ExtensionAPI): void {
       const project = await follow(ctx)
       if (!enabled) return withoutShift(ctx, project)
       await confirmLetter(ctx)
-      const resumed = await resumeShift(project)
+      await ownerStarted(courierOf(ctx))
+      const resumed = await resumeWithInput(loopOf(ctx), project)
       ctx.ui.notify(resumed.text, 'info')
       if (resumed.prompt === undefined) return
       const words = args.trim()
       // Typed mid-run, both wait for the run to end.
       const busy = ctx.isIdle() ? {} : { deliverAs: 'followUp' as const }
-      const queued = offerLetter(resumed.waiting, resumed.prompt)
-      pi.sendMessage({ customType: MOD, content: resumed.prompt, display: true }, { triggerTurn: words === '', ...busy })
-      if (!queued) await dropWaiting(loopOf(ctx), await branchProject(ctx), resumed.waiting)
+      const queued = offerLetter(resumed.waiting ?? resumed.cached, resumed.prompt, resumed.cached, !resumed.waiting)
+      pi.sendMessage(
+        { customType: MOD, content: withImages(resumed.prompt, resumed.attachments), display: true },
+        { triggerTurn: words === '', ...busy },
+      )
+      if (!queued) await resumed.delivered()
       if (words !== '') pi.sendUserMessage(words, ctx.isIdle() ? undefined : { deliverAs: 'followUp' })
     },
   })
@@ -427,7 +448,7 @@ export default function shift(pi: ExtensionAPI): void {
       ...others.map(file => ({ path: file.path, content: file.text })),
     ]
     await observeContext(loadedProject, 'pi', ctx.sessionManager.getSessionId(), 'prompt', { role: 'main', doctrine, files: loadedBlock })
-    if (told.notes.length === 0) return
+    if (told.notes.length === 0) return told.delivered()
 
     const content = withImages(told.notes.join('\n\n'), told.attachments)
     await told.delivered(!offerLetter(told.waiting, told.notes.join('\n\n')))
@@ -525,7 +546,8 @@ export default function shift(pi: ExtensionAPI): void {
       updateLooks: async change => {
         const previous = looks
         looks = change(previous)
-        if (looks.map && checkpointChanged(previous, looks)) pi.appendEntry(mapEntry, mapCheckpoint(looks))
+        if (checkpointChanged(previous, looks) && (looks.map || previous.ownerStarted !== looks.ownerStarted))
+          pi.appendEntry(mapEntry, mapCheckpoint(looks))
       },
     }
   }
@@ -566,7 +588,7 @@ export default function shift(pi: ExtensionAPI): void {
         const content = withImages(prompt, attachments)
         if (receipt) {
           await loopOf(ctx).update(state => ({ ...state, note: receipt }))
-          offerLetter(receipt.dir, prompt)
+          offerLetter(receipt.dir, prompt, undefined, receipt.localOnly)
         }
         pi.sendMessage({ customType: MOD, content, display: true }, { triggerTurn: true })
       },

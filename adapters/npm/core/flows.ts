@@ -9,9 +9,19 @@ import { basename, dirname, join, resolvePath } from './paths'
 import { keepRecordsOut } from './privacy'
 import type { Project } from './project'
 import { checkLetter, checkWork, checkWritten, ownerForSession, ownerRevisionProblem } from './records'
-import { archiveCall, hasArchive, readSaved, retention, type SavedEntry, savedEntries, savedFiles } from './saved'
+import { archiveCall, deliveryStatus, hasArchive, noticeId, readSaved, retention, type SavedEntry, savedEntries, savedFiles } from './saved'
 import { readRecords, recentShifts } from './store'
-import { ACCEPTED, continuePrompt, deliveredFiles, EXCLUDED, renderWorkerContext, resumePrompt, waitContext } from './texts/prompts'
+import {
+  ACCEPTED,
+  continuePrompt,
+  deliveredFiles,
+  EXCLUDED,
+  renderWorkerContext,
+  resumePrompt,
+  retiredLetter,
+  sinceLetter,
+  waitContext,
+} from './texts/prompts'
 import { CONTINUING, NOT_MADE, UNSETTLED, WAITING } from './texts/rows'
 import type { HandedBack, PendingShift, SessionFile, Settled, ShiftInput, WaitNote, Work } from './types'
 
@@ -234,21 +244,34 @@ export async function shiftHistory(project: Project, count: number, before?: str
 }
 
 // Prefer the letter waiting for this chat. Otherwise restore the newest saved letter.
-export async function resumeShift(project: Project, actor = project.actor): Promise<{ text: string; prompt?: string; waiting?: string }> {
-  const entries = await savedEntries(project)
-  const newest = entries.at(-1)
-  if (newest) {
-    const waiting = actor ? await archiveCall<string>(project, { action: 'waiting', session: project.deliveryKey ?? actor }) : ''
-    const saved = await readSaved(project, waiting || newest.id, NAMES.letter)
+export async function resumeShift(
+  project: Project,
+  actor = project.actor,
+  cached?: string,
+): Promise<{ text: string; prompt?: string; waiting?: string }> {
+  const status = await deliveryStatus(project, cached, actor, 'resume')
+  const newest = status.resolved ? status.saved : (await savedEntries(project)).at(-1)
+  const notice = status.notice
+  const warning = notice ? retiredLetter(notice.reason) : ''
+  const receipt = notice ? { waiting: noticeId(notice.id) } : {}
+  if (newest || status.id) {
+    const waiting = status.id
+    const saved = status.saved ?? (await readSaved(project, waiting || newest?.id || '', NAMES.letter, 'delivery'))
     const letter = saved.files[NAMES.letter]
     if (letter === undefined) throw new Error(`Missing letter in saved shift ${saved.id}.`)
     const about = readAbout(saved.about)
     return {
       text: `Picking up shift ${saved.id}.`,
-      ...(waiting ? { waiting } : {}),
-      prompt: resumePrompt(letter, await handBack(project, saved.id, actor, !!waiting), about.shifted ? null : about.result),
+      ...(waiting ? { waiting } : receipt),
+      prompt:
+        (warning ? `${warning}\n\n` : '') +
+        sinceLetter(
+          resumePrompt(letter, await handBack(project, saved.id, actor, !!waiting), about.shifted ? null : about.result),
+          saved.newer,
+        ),
     }
   }
+  if (notice) return { text: warning, prompt: warning, ...receipt }
   return { text: 'No shifts in this project yet.' }
 }
 
@@ -358,8 +381,12 @@ export const SESSION_FILES_VERSION = 8
 
 // What comes into every session: SHIFT.md with a fresh map of the docs, OWNER.md, GLOSSARY.md, with
 // paths from the project's root; none when the mod is off here. `refresh: false` reads them as they are, writing nothing.
-export async function sessionFiles(project: Project, { refresh = true }: { refresh?: boolean } = {}): Promise<SessionFile[]> {
+export async function sessionFiles(
+  project: Project,
+  { refresh = true, role = 'main' }: { refresh?: boolean; role?: 'main' | 'worker' } = {},
+): Promise<SessionFile[]> {
   if (!project.settings.enabled || (await staleLayout(project)) !== null) return []
+  if (role === 'worker') return sharedRecords(project, role, workerAccess(project))
   if (refresh) await refreshDocs(project)
   return sharedRecords(project, 'main')
 }

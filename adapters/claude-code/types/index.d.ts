@@ -92,7 +92,7 @@ declare module 'claude-code' {
         | 'records'
         | 'migration'
     }
-    mcp__shift__shift_sizes: Record<never, never>
+    mcp__shift__shift_sizes: { role?: 'main' | 'worker'; details?: boolean }
     mcp__shift__shift_record: {
       action: string
       name?: string
@@ -108,7 +108,7 @@ declare module 'claude-code' {
       section?: string
     }
     mcp__shift__shift_history: {
-      action?: 'list' | 'read' | 'compare' | 'export' | 'delete' | 'search'
+      action?: 'list' | 'read' | 'compare' | 'export' | 'delete' | 'search' | 'take'
       count?: number
       id?: string
       other?: string

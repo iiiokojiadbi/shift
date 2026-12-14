@@ -13,6 +13,8 @@ import { mountEditor } from './editor'
 import { renderIdeas } from './ideas'
 import { projectSettings } from './project-settings'
 import { mapLinks, renderContext, renderRecords, renderShift } from './records'
+import { shiftCleanup } from './shift-cleanup'
+import { renderSizes } from './sizes'
 import { $, api, button, el, icon, localize, request, run, tool, translateLabels } from './ui'
 
 const content = $('content'),
@@ -251,7 +253,12 @@ function sidebar() {
     const ideas = el('div', '', 'tree')
     ideas.append(tab('ideas', 'ideas', 'ideas'))
     const history = el('div', '', 'tree')
-    history.append(tab('history', 'history', 'history'), tab('contexts', 'contexts', 'chat'), tab('journal', 'journal', 'journal'))
+    history.append(
+      tab('history', 'history', 'history'),
+      tab('contexts', 'contexts', 'chat'),
+      tab('sizes', 'sizes', 'sizes'),
+      tab('journal', 'journal', 'journal'),
+    )
     topics = el('div')
     topics.id = 'project-topics'
     nav.replaceChildren(cases, ideas, history, topics)
@@ -411,7 +418,10 @@ async function overview(projects = api('projects')) {
   }
   if (!known.length) content.append(el('p', () => t('noProjects'), 'empty'))
 }
+let sizeRole = 'main'
+const sizeBranches = new Map()
 function sectionPath(key) {
+  if (key === 'sizes') return `sizes?id=${sizeRole}`
   if (key === 'map') return mapPath
   if (recordTabs.has(key)) return `records?id=${encodeURIComponent(storageName(key))}`
   if (key === 'temporary') return 'decisions'
@@ -491,7 +501,7 @@ async function viewRequest(path, key) {
   try {
     return await request(path)
   } catch (error) {
-    if ((key === 'ideas' || recordTabs.has(key)) && error.status === 404) return { data: null }
+    if ((key === 'ideas' || key === 'sizes' || recordTabs.has(key)) && error.status === 404) return { data: null }
     throw error
   }
 }
@@ -544,6 +554,49 @@ function render(key, section, data, etag) {
     })
     live = { section, etag, board }
     dispose = board.dispose
+  } else if (key === 'sizes') {
+    if (!data) {
+      content.append(el('p', () => t('oldServer')))
+      return
+    }
+    dispose = renderSizes(content, data, {
+      branches: sizeBranches,
+      role: async role => {
+        sizeRole = role
+        await show('sizes')
+      },
+      open: row => {
+        const { path, target } = row
+        if (target === 'letter')
+          return detail(
+            'sizes',
+            `history?id=${encodeURIComponent(path)}`,
+            data => reader(content, { text: data.files[NAMES.letter], caseIds: data.caseIds, openCase: edit, follow: followReference }),
+            `${path} · ${NAMES.letter}`,
+          )
+        if (target === 'history')
+          return detail('sizes', `history?id=${encodeURIComponent(path)}`, data => renderShift(content, data, edit, reader), path)
+        if (target === 'decisions')
+          return detail(
+            'sizes',
+            `decisions?view=${data.role}`,
+            text => reader(content, { text, follow: followReference }),
+            `${path} · ${data.role}`,
+          )
+        if (target === 'document') return sizeDocument(path)
+        const file = records.find(record => record.path === path)
+        if (!file) throw Error(t('recordUnavailable'))
+        const key = file.name === NAMES.shift ? 'map' : file.name
+        const map = key === 'map'
+        return detail(
+          'sizes',
+          map ? `map?view=${data.role}` : sectionPath(key),
+          text => renderRecords(content, key, text, { ...open, document: sizeDocument }, reader),
+          map ? `${file.name} · ${data.role}` : file.name,
+        )
+      },
+      canOpen: row => (row.target === 'record' ? records.some(record => record.path === row.path) : !!row.target),
+    })
   } else if (key === 'ideas') {
     if (!data) {
       content.append(el('p', () => t('oldServer')))
@@ -574,10 +627,13 @@ async function detail(key, path, render, label) {
   const token = ++generation
   let data
   try {
-    data = key === 'map' ? (await recordRequest(endpoint(path))).data : await api(endpoint(path))
+    data =
+      key === 'map' || (key === 'sizes' && path.startsWith('document?'))
+        ? (await recordRequest(endpoint(path))).data
+        : await api(endpoint(path))
   } catch (error) {
     if (token !== generation) return
-    if (key === 'history' && error.status === 400) throw Error(t('missedShift'))
+    if (path.startsWith('history?') && error.status === 400) throw Error(t('missedShift'))
     throw error
   }
   if (token !== generation || (canLeave && !canLeave())) return
@@ -617,26 +673,52 @@ function workingCopy(data, path, key) {
     },
   }
 }
+function sizeDocument(path, section, anchor) {
+  return open.document(path, section, anchor, 'sizes')
+}
 function readDocument(data, path, section, anchor) {
+  const navigate = page === 'sizes' ? sizeDocument : open.document
   return reader(content, {
     ...workingCopy(data, path),
     path,
     section,
     anchor,
     follow: followReference,
-    openDocument: (file, hash) => open.document(file, undefined, hash),
+    openDocument: (file, hash) => navigate(file, undefined, hash),
     mechanism: data.mechanism,
-    related: isMechanism(path) ? undefined : { path, section, endpoint: endpoint('links'), open: open.document },
+    related: isMechanism(path) ? undefined : { path, section, endpoint: endpoint('links'), open: navigate },
   })
 }
 const open = {
   reference: followReference,
-  document(path, section, anchor) {
+  document(path, section, anchor, back = 'map') {
     const query = new URLSearchParams({ id: path })
     if (section) query.set('heading', section)
-    return detail('map', `document?${query}`, data => readDocument(data, path, section, anchor), section || path)
+    return detail(back, `document?${query}`, data => readDocument(data, path, section, anchor), section || path)
   },
-  shift: id => detail('history', `history?id=${encodeURIComponent(id)}`, data => renderShift(content, data, edit, reader), id),
+  shift: id => {
+    const path = `history?id=${encodeURIComponent(id)}`
+    const target = endpoint(path)
+    return detail(
+      'history',
+      path,
+      data => {
+        const token = generation
+        return renderShift(
+          content,
+          data,
+          edit,
+          reader,
+          async () => {
+            await api(target, { action: 'discard', input: { revision: data.cleanup } })
+            if (token === generation) await show('history')
+          },
+          shiftCleanup,
+        )
+      },
+      id,
+    )
+  },
   context: (id, key) => detail(key, `contexts?id=${encodeURIComponent(id)}`, data => renderContext(content, data, reader, glossaryPath)),
 }
 async function edit(id) {
