@@ -5,7 +5,7 @@ import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promis
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import test from 'node:test'
+import { test as nodeTest } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { chromium } from 'playwright-core'
@@ -13,6 +13,7 @@ import { archiveCall } from '../../runtime/archive/archive.mjs'
 import { workspaceEndpoint } from '../server/lifecycle.mjs'
 
 const executablePath = process.env.SHIFT_TEST_BROWSER
+const test = (name, run) => nodeTest(name, { skip: !executablePath }, run)
 const cli = fileURLToPath(new URL('../cli.mjs', import.meta.url))
 async function dragWithGuide(page, grip, target, edge, boundary = target) {
   await grip.hover()
@@ -68,9 +69,7 @@ async function workspace(t) {
   return { cwd, page, run, url: run('web', '--no-open').url }
 }
 
-test('moving a case and refreshing external edits keep the board, filters and unchanged cards mounted', {
-  skip: !executablePath,
-}, async t => {
+test('moving a case and refreshing external edits keep the board, filters and unchanged cards mounted', async t => {
   const { page, run, url } = await workspace(t)
   const first = run('case', 'create', 'Move me')
   const other = run('case', 'create', 'Keep me', '--status', 'Done')
@@ -98,7 +97,7 @@ test('moving a case and refreshing external edits keep the board, filters and un
   await checkMounted()
 })
 
-test('the sidebar opens projects and leaves browser shortcuts alone', { skip: !executablePath }, async t => {
+test('the sidebar opens projects and leaves browser shortcuts alone', async t => {
   const { page, url } = await workspace(t)
   await page.goto(url)
   const header = page.locator('header')
@@ -141,7 +140,7 @@ test('the sidebar opens projects and leaves browser shortcuts alone', { skip: !e
   assert.ok(await language.evaluate(node => node === document.activeElement))
 })
 
-test('collapsed navigation previews the nearest group over the board without moving it', { skip: !executablePath }, async t => {
+test('collapsed navigation previews the nearest group over the board without moving it', async t => {
   const { page, url, cwd } = await workspace(t)
   await writeFile(join(cwd, '.shift/SHIFT.md'), '# Map\n<!-- shift:docs — generated -->\n- `docs/guide.md` — Guide\n<!-- /shift:docs -->\n')
   await page.goto(url)
@@ -217,7 +216,7 @@ test('collapsed navigation previews the nearest group over the board without mov
   assert.deepEqual(await rail.boundingBox(), full)
 })
 
-test('a folded section can preview a folder and open a file without changing the layout', { skip: !executablePath }, async t => {
+test('a folded section can preview a folder and open a file without changing the layout', async t => {
   const { page, url, cwd } = await workspace(t)
   await mkdir(join(cwd, 'docs'))
   await writeFile(join(cwd, 'docs/guide.md'), '## Example\n\nOpened from the folder')
@@ -263,7 +262,7 @@ test('a folded section can preview a folder and open a file without changing the
   assert.ok(await file.isHidden())
 })
 
-test('the catalog replaces project navigation and preserves the compact menu on return', { skip: !executablePath }, async t => {
+test('the catalog replaces project navigation and preserves the compact menu on return', async t => {
   const { page, url } = await workspace(t)
   await page.goto(url)
   const toggle = page.locator('#collapse button')
@@ -279,7 +278,7 @@ test('the catalog replaces project navigation and preserves the compact menu on 
   assert.equal(await toggle.getAttribute('aria-expanded'), 'false')
 })
 
-test('ideas, shifts, context, journal and documents share a viewport-centered reading column', { skip: !executablePath }, async t => {
+test('ideas, shifts, context, journal and documents share a viewport-centered reading column', async t => {
   const { page, url, cwd } = await workspace(t)
   await mkdir(join(cwd, 'docs'))
   await writeFile(join(cwd, 'docs/guide.md'), `## Guide\n\n${'long'.repeat(80)}`)
@@ -341,9 +340,7 @@ test('ideas, shifts, context, journal and documents share a viewport-centered re
   assert.ok((await page.locator('.board').boundingBox()).width > map.width)
 })
 
-test('reload shows the saved project language on the first visible frame and keeps the catalog independent', {
-  skip: !executablePath,
-}, async t => {
+test('reload shows the saved project language on the first visible frame and keeps the catalog independent', async t => {
   const { page, cwd, url } = await workspace(t)
   await writeFile(join(cwd, '.shift/workspace.toml'), 'schema_version=1\n[ui]\nlanguage="en"')
   await page.addInitScript(() => {
@@ -387,7 +384,7 @@ test('reload shows the saved project language on the first visible frame and kee
   assert.equal(await language.textContent(), 'RU')
 })
 
-test('translations and case views keep shared controls mounted and never clear the pending view', { skip: !executablePath }, async t => {
+test('translations and case views keep shared controls mounted and never clear the pending view', async t => {
   const { page, run, url } = await workspace(t)
   const first = run('case', 'create', 'Active')
   await page.goto(url)
@@ -447,7 +444,7 @@ test('translations and case views keep shared controls mounted and never clear t
   assert.equal(await page.locator('#content > .heading').count(), 0)
 })
 
-test('a superseded section cannot replace the current view or report a stale error', { skip: !executablePath }, async t => {
+test('a superseded section cannot replace the current view or report a stale error', async t => {
   const { page, url } = await workspace(t)
   await page.goto(url)
   await page.locator('.board').waitFor()
@@ -482,7 +479,7 @@ test('a superseded section cannot replace the current view or report a stale err
   }
 })
 
-test('language keeps the current document mounted without fetching it again', { skip: !executablePath }, async t => {
+test('language keeps the current document mounted without fetching it again', async t => {
   const { page, url, cwd } = await workspace(t)
   await writeFile(join(cwd, '.shift/OWNER.md'), '## Rules\n\nA decision')
   await page.goto(url)
@@ -497,7 +494,7 @@ test('language keeps the current document mounted without fetching it again', { 
   assert.equal(await page.locator('#content > .heading').count(), 0)
 })
 
-test('the current project stays visible until the next project is ready', { skip: !executablePath }, async t => {
+test('the current project stays visible until the next project is ready', async t => {
   const { page, url, run, cwd } = await workspace(t)
   run('case', 'create', 'First project case')
   const other = join(cwd, 'other')
@@ -546,7 +543,7 @@ test('the current project stays visible until the next project is ready', { skip
   assert.equal(await page.getByText('Second project case', { exact: true }).count(), 0)
 })
 
-test('board columns fill the available height and scroll cards independently', { skip: !executablePath }, async t => {
+test('board columns fill the available height and scroll cards independently', async t => {
   const { page, url } = await workspace(t)
   await page.route('**/cases?view=board', route =>
     route.fulfill({
@@ -587,7 +584,7 @@ test('board columns fill the available height and scroll cards independently', {
   }
 })
 
-test('a section link can open a sibling heading in the full document', { skip: !executablePath }, async t => {
+test('a section link can open a sibling heading in the full document', async t => {
   const { page, cwd, url } = await workspace(t)
   await mkdir(join(cwd, 'docs'))
   await writeFile(
@@ -610,7 +607,7 @@ test('a section link can open a sibling heading in the full document', { skip: !
   await page.locator('article h2[data-focus] + p').filter({ hasText: 'Details' }).waitFor()
 })
 
-test('case validation focuses the title and saving prevents lost edits', { skip: !executablePath }, async t => {
+test('case validation focuses the title and saving prevents lost edits', async t => {
   const { page, run, url } = await workspace(t)
   const row = run('case', 'create', 'Edit me', '--criteria', '[ ] Test')
   await page.goto(url)
@@ -645,7 +642,7 @@ test('case validation focuses the title and saving prevents lost edits', { skip:
   assert.equal(run('case', 'show', row.id).title, 'Saved title')
 })
 
-test('only a server without settings routes falls back to defaults after an upgrade', { skip: !executablePath }, async t => {
+test('only a server without settings routes falls back to defaults after an upgrade', async t => {
   const { page, url, run } = await workspace(t)
   const row = run('case', 'create', 'Existing board')
   const missing = route => route.fulfill({ status: 404, json: { error: 'Unknown project' } })
@@ -663,7 +660,7 @@ test('only a server without settings routes falls back to defaults after an upgr
   assert.equal(await page.locator('.board').count(), 0)
 })
 
-test('a missing shift linked in Markdown leaves the case board and a visible error', { skip: !executablePath }, async t => {
+test('a missing shift linked in Markdown leaves the case board and a visible error', async t => {
   const { page, run, url } = await workspace(t)
   const row = run('case', 'create', 'Linked', '--description', '[Old snapshot](#shift/s-0000000000000001)')
   await page.goto(url)
@@ -675,7 +672,7 @@ test('a missing shift linked in Markdown leaves the case board and a visible err
   assert.ok(await page.locator('.board').isVisible())
 })
 
-test('all cases nests visible children with their epic across sorting, filters and archiving', { skip: !executablePath }, async t => {
+test('all cases nests visible children with their epic across sorting, filters and archiving', async t => {
   const { page, run, url } = await workspace(t)
   const epic = run('case', 'create', 'Plan', '--kind', 'epic', '--status', 'Done')
   run('case', 'create', 'Other')
@@ -712,7 +709,7 @@ test('all cases nests visible children with their epic across sorting, filters a
   assert.deepEqual(await titles(), ['Alpha', 'Beta', 'Other'])
 })
 
-test('SHIFT lists current records, keeps the map interactive and leaves OWNER in Decisions', { skip: !executablePath }, async t => {
+test('SHIFT lists current records, keeps the map interactive and leaves OWNER in Decisions', async t => {
   const { page, cwd, url, run } = await workspace(t)
   const put = (name, text) => writeFile(join(cwd, '.shift', name), text)
   await put('OWNER.md', '## Rules\n\n- Ours\n  Permanent')
@@ -764,7 +761,7 @@ test('SHIFT lists current records, keeps the map interactive and leaves OWNER in
   assert.equal(await readFile(join(cwd, '.shift/letter.md'), 'utf8'), '## Next\n\nResume here')
 })
 
-test('owner navigation hides groups and keeps both directions of a legacy footnote', { skip: !executablePath }, async t => {
+test('owner navigation hides groups and keeps both directions of a legacy footnote', async t => {
   const { page, cwd, url } = await workspace(t)
   const owner = join(cwd, '.shift/OWNER.md')
   await writeFile(owner, '## [Other](docs/guide.md)\n\nText[^1]\n\n[^1]: Source')
@@ -783,61 +780,65 @@ test('owner navigation hides groups and keeps both directions of a legacy footno
   assert.equal(await page.locator('#content pre').count(), 0)
 })
 
-test('a late move acknowledgement does not discard a concurrent create or roll back a move', {
-  skip: !executablePath,
-  timeout: 20000,
-}, async t => {
-  const { page, run, url } = await workspace(t)
-  const row = run('case', 'create', 'First')
-  await page.goto(url)
-  await page.getByText(row.title).waitFor()
-  const waiting = new Map()
-  await page.route('**/cases*', async route => {
-    const method = route.request().method()
-    const gate = waiting.get(method)
-    if (!gate) return route.continue()
-    waiting.delete(method)
-    const response = await route.fetch()
-    gate.loaded()
-    await gate.gated
-    await route.fulfill({ response })
-  })
-  function holdResponse(method) {
-    let release, loaded
-    const gated = new Promise(resolve => {
-      release = resolve
+nodeTest(
+  'a late move acknowledgement does not discard a concurrent create or roll back a move',
+  {
+    skip: !executablePath,
+    timeout: 20000,
+  },
+  async t => {
+    const { page, run, url } = await workspace(t)
+    const row = run('case', 'create', 'First')
+    await page.goto(url)
+    await page.getByText(row.title).waitFor()
+    const waiting = new Map()
+    await page.route('**/cases*', async route => {
+      const method = route.request().method()
+      const gate = waiting.get(method)
+      if (!gate) return route.continue()
+      waiting.delete(method)
+      const response = await route.fetch()
+      gate.loaded()
+      await gate.gated
+      await route.fulfill({ response })
     })
-    const ready = new Promise(resolve => {
-      loaded = resolve
-    })
-    waiting.set(method, { loaded, gated })
-    return { ready, release }
-  }
-  const move = holdResponse('POST')
-  await page.locator('.card').dragTo(page.locator('[data-status=Done]'))
-  await move.ready
-  await page.getByRole('button', { name: 'Новое дело' }).click()
-  await page.getByRole('textbox', { name: 'Название', exact: true }).fill('Second')
-  const afterCreate = holdResponse('GET')
-  await page.getByRole('button', { name: 'Создать', exact: true }).click()
-  await afterCreate.ready
-  move.release()
-  await page.locator('[data-status=Done] .card').waitFor()
-  afterCreate.release()
-  await page.getByText('Second', { exact: true }).waitFor()
-  run('case', 'edit', 'CASE-2', '--revision', '1', '--title', 'Renamed')
-  const poll = holdResponse('GET')
-  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
-  await poll.ready
-  const hold = page.locator('[data-status=Hold]')
-  await page.locator('[data-status=Done] .card').dragTo(hold)
-  await hold.getByText(row.title).waitFor()
-  poll.release()
-  await page.getByText('Renamed', { exact: true }).waitFor()
-  assert.ok(await hold.getByText(row.title).isVisible())
-})
+    function holdResponse(method) {
+      let release, loaded
+      const gated = new Promise(resolve => {
+        release = resolve
+      })
+      const ready = new Promise(resolve => {
+        loaded = resolve
+      })
+      waiting.set(method, { loaded, gated })
+      return { ready, release }
+    }
+    const move = holdResponse('POST')
+    await page.locator('.card').dragTo(page.locator('[data-status=Done]'))
+    await move.ready
+    await page.getByRole('button', { name: 'Новое дело' }).click()
+    await page.getByRole('textbox', { name: 'Название', exact: true }).fill('Second')
+    const afterCreate = holdResponse('GET')
+    await page.getByRole('button', { name: 'Создать', exact: true }).click()
+    await afterCreate.ready
+    move.release()
+    await page.locator('[data-status=Done] .card').waitFor()
+    afterCreate.release()
+    await page.getByText('Second', { exact: true }).waitFor()
+    run('case', 'edit', 'CASE-2', '--revision', '1', '--title', 'Renamed')
+    const poll = holdResponse('GET')
+    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
+    await poll.ready
+    const hold = page.locator('[data-status=Hold]')
+    await page.locator('[data-status=Done] .card').dragTo(hold)
+    await hold.getByText(row.title).waitFor()
+    poll.release()
+    await page.getByText('Renamed', { exact: true }).waitFor()
+    assert.ok(await hold.getByText(row.title).isVisible())
+  },
+)
 
-test('ideas form one editable outline with keyboard entry, search and reversible removal', { skip: !executablePath }, async t => {
+test('ideas form one editable outline with keyboard entry, search and reversible removal', async t => {
   const { page, run, url } = await workspace(t)
   await page.goto(url)
   const button = name => page.getByRole('button', { name, exact: true })
@@ -915,7 +916,7 @@ test('ideas form one editable outline with keyboard entry, search and reversible
   assert.deepEqual(run('case', 'list'), [])
 })
 
-test('ideas keep existing Markdown and stable links when adding points with the mouse', { skip: !executablePath }, async t => {
+test('ideas keep existing Markdown and stable links when adding points with the mouse', async t => {
   const { page, url, cwd } = await workspace(t)
   const { ideas } = await import('../storage/ideas.mjs')
   const text = '## Legacy\n\nA **formatted** second paragraph'
@@ -940,7 +941,7 @@ test('ideas keep existing Markdown and stable links when adding points with the 
   ])
 })
 
-test('a conflict on one idea preserves the whole draft for recovery', { skip: !executablePath }, async t => {
+test('a conflict on one idea preserves the whole draft for recovery', async t => {
   const { page, url, run } = await workspace(t)
   const idea = run('idea', 'create', 'Original', '--point', 'Keep me')
   await page.goto(url)
@@ -967,9 +968,7 @@ async function formatText(field, text, key) {
   await field.press(key)
 }
 
-test('a card renders Markdown comments, formats, quotes, edits and deletes without losing field edits', {
-  skip: !executablePath,
-}, async t => {
+test('a card renders Markdown comments, formats, quotes, edits and deletes without losing field edits', async t => {
   const { page, run, url } = await workspace(t)
   const row = run('case', 'create', 'Case', '--description', '**Strong**')
   await page.goto(url)
@@ -1014,7 +1013,7 @@ test('a card renders Markdown comments, formats, quotes, edits and deletes witho
   assert.ok(result.comments[0].editedAt)
 })
 
-test('the card links a case to an epic, with navigation in both directions', { skip: !executablePath }, async t => {
+test('the card links a case to an epic, with navigation in both directions', async t => {
   const { page, run, url } = await workspace(t)
   const epic = run('case', 'create', 'Plan', '--kind', 'epic')
   await page.goto(url)
@@ -1032,7 +1031,7 @@ test('the card links a case to an epic, with navigation in both directions', { s
   await dialog.locator('[data-slot=dialog-title]', { hasText: 'Part' }).waitFor()
 })
 
-test('card columns scroll independently only when needed and keep Markdown criteria interactive', { skip: !executablePath }, async t => {
+test('card columns scroll independently only when needed and keep Markdown criteria interactive', async t => {
   const { page, run, url } = await workspace(t)
   await page.setViewportSize({ width: 1366, height: 850 })
   const small = run('case', 'create', 'Short', '--criteria', '[ ] **Check**')
@@ -1069,7 +1068,7 @@ test('card columns scroll independently only when needed and keep Markdown crite
   assert.ok(await metadata.evaluate(el => el.getBoundingClientRect().bottom <= innerHeight))
 })
 
-test('posting a comment does not authorize replacing a concurrent title edit', { skip: !executablePath }, async t => {
+test('posting a comment does not authorize replacing a concurrent title edit', async t => {
   const { page, run, url } = await workspace(t)
   const item = run('case', 'create', 'Race')
   await page.goto(url)
@@ -1088,7 +1087,7 @@ test('posting a comment does not authorize replacing a concurrent title edit', {
   assert.equal(saved.comments[0].text, 'Still applies')
 })
 
-test('a legacy server keeps ordinary card editing and reports unavailable ideas', { skip: !executablePath }, async t => {
+test('a legacy server keeps ordinary card editing and reports unavailable ideas', async t => {
   const { page, run, url } = await workspace(t)
   const row = run('case', 'create', 'Legacy')
   delete row.kind
@@ -1111,7 +1110,7 @@ test('a legacy server keeps ordinary card editing and reports unavailable ideas'
   await page.getByText('Renamed', { exact: true }).waitFor()
 })
 
-test('case lists add, check, reorder and remove individual items without editing Markdown', { skip: !executablePath }, async t => {
+test('case lists add, check, reorder and remove individual items without editing Markdown', async t => {
   const { page, run, url } = await workspace(t)
   const errors = []
   page.on('pageerror', error => errors.push(error.message))
@@ -1181,9 +1180,7 @@ test('case lists add, check, reorder and remove individual items without editing
   assert.deepEqual(errors, [])
 })
 
-test('case lists preserve older text and cancel blank or discarded items without changing the revision', {
-  skip: !executablePath,
-}, async t => {
+test('case lists preserve older text and cancel blank or discarded items without changing the revision', async t => {
   const { page, run, url } = await workspace(t)
   const item = run('case', 'create', 'Legacy', '--criteria', '* [X] First\r\n\r\nSecond', '--decision', 'Intro\r\n\r\n- Nested')
   await page.goto(url)
@@ -1211,9 +1208,7 @@ test('case lists preserve older text and cancel blank or discarded items without
   assert.deepEqual(run('case', 'show', item.id), item)
 })
 
-test('long titles and criteria wrap in place, checks do not duplicate text, and a discarded row is recoverable', {
-  skip: !executablePath,
-}, async t => {
+test('long titles and criteria wrap in place, checks do not duplicate text, and a discarded row is recoverable', async t => {
   const { page, run, url } = await workspace(t)
   const title = 'Test '.repeat(62).trim()
   const text = 'Long criterion '.repeat(12).trim()
@@ -1274,7 +1269,7 @@ test('long titles and criteria wrap in place, checks do not duplicate text, and 
   assert.equal(saved.title, 'Revised')
 })
 
-test('project prefixes, multiple sources and epic membership work from either side of the board', { skip: !executablePath }, async t => {
+test('project prefixes, multiple sources and epic membership work from either side of the board', async t => {
   const { page, run, url } = await workspace(t)
   const first = run('case', 'create', 'First', '--source', 'One\nTwo')
   const button = name => page.getByRole('button', { name, exact: true })
@@ -1324,9 +1319,7 @@ test('project prefixes, multiple sources and epic membership work from either si
   assert.equal(run('case', 'show', first.id).source, 'One\nTwo')
 })
 
-test('visual Markdown preserves unsupported blocks and their original source when another paragraph changes', {
-  skip: !executablePath,
-}, async t => {
+test('visual Markdown preserves unsupported blocks and their original source when another paragraph changes', async t => {
   const { page, run, url } = await workspace(t)
   const source = [
     '---',
@@ -1369,9 +1362,7 @@ test('visual Markdown preserves unsupported blocks and their original source whe
   assert.equal(run('case', 'show', row.id).description, source.replace('Before', 'Before changed'))
 })
 
-test('visual Markdown adds blocks from the gutter and slash menu, reorders and undoes without editing source', {
-  skip: !executablePath,
-}, async t => {
+test('visual Markdown adds blocks from the gutter and slash menu, reorders and undoes without editing source', async t => {
   const { page, run, url } = await workspace(t)
   const row = run('case', 'create', 'Visual', '--description', 'First')
   await page.goto(url)
@@ -1403,7 +1394,7 @@ test('visual Markdown adds blocks from the gutter and slash menu, reorders and u
   assert.equal(run('case', 'show', row.id).description, '## Next\n\nFirst\n\n> Quote')
 })
 
-test('visual Markdown selection formats text and links to another case using its stable ID', { skip: !executablePath }, async t => {
+test('visual Markdown selection formats text and links to another case using its stable ID', async t => {
   const { page, run, url } = await workspace(t)
   run('case', 'create', 'Target')
   const item = run('case', 'create', 'Origin', '--description', 'Select')
@@ -1428,7 +1419,7 @@ test('visual Markdown selection formats text and links to another case using its
   await page.locator('[data-slot=dialog-title]', { hasText: 'Target' }).waitFor()
 })
 
-test('visual Markdown pastes a table, edits a cell and keeps raw HTML inert', { skip: !executablePath }, async t => {
+test('visual Markdown pastes a table, edits a cell and keeps raw HTML inert', async t => {
   const { page, run, url } = await workspace(t)
   const row = run('case', 'create', 'Grid')
   await page.goto(url)
@@ -1454,7 +1445,7 @@ test('visual Markdown pastes a table, edits a cell and keeps raw HTML inert', { 
   assert.equal(await text.locator('img').count(), 0)
 })
 
-test('visual Markdown formats short items and sends a formatted reply from the block editor', { skip: !executablePath }, async t => {
+test('visual Markdown formats short items and sends a formatted reply from the block editor', async t => {
   const { page, run, url } = await workspace(t)
   const item = run('case', 'create', 'Formatting')
   await page.goto(url)
@@ -1492,9 +1483,7 @@ test('visual Markdown formats short items and sends a formatted reply from the b
   await page.locator('[data-idea] em').waitFor()
 })
 
-test('visual Markdown uses English shortcuts in Russian, with a mapped section picker and literal code', {
-  skip: !executablePath,
-}, async t => {
+test('visual Markdown uses English shortcuts in Russian, with a mapped section picker and literal code', async t => {
   const { page, run, url, cwd } = await workspace(t)
   await mkdir(join(cwd, 'docs'))
   await writeFile(join(cwd, 'docs/guide.md'), '## Rules\n\nSection body')
@@ -1528,7 +1517,7 @@ test('visual Markdown uses English shortcuts in Russian, with a mapped section p
   await page.getByText('Section body').waitFor()
 })
 
-test('workspace Markdown saves mapped files conditionally and validates the archived owner record', { skip: !executablePath }, async t => {
+test('workspace Markdown saves mapped files conditionally and validates the archived owner record', async t => {
   const { cwd, url, run } = await workspace(t)
   const root = new URL(url)
   const api = section => `${root.origin}/api/project/${root.searchParams.get('project')}/${section}`
@@ -1579,9 +1568,7 @@ async function saveRecord(page) {
   await page.locator('article:not([inert]) [name=record]').waitFor()
 }
 
-test('workspace Markdown edits a section in place, keeps drafts on conflict and saves owner rules', {
-  skip: !executablePath,
-}, async t => {
+test('workspace Markdown edits a section in place, keeps drafts on conflict and saves owner rules', async t => {
   const { page, url, cwd, run } = await workspace(t)
   const file = join(cwd, 'docs/guide.md')
   await mkdir(join(cwd, 'docs'))
@@ -1639,9 +1626,7 @@ test('workspace Markdown edits a section in place, keeps drafts on conflict and 
   assert.equal(run('decisions'), '## Rules\n\n- Updated First rule\n  Permanent\n- Next rule\n  Until tested')
 })
 
-test('workspace Markdown offers blocks in ideas and points, with fixed rows and no command menu in case lists', {
-  skip: !executablePath,
-}, async t => {
+test('workspace Markdown offers blocks in ideas and points, with fixed rows and no command menu in case lists', async t => {
   const { page, run, url } = await workspace(t)
   const item = run('case', 'create', 'List')
   await page.goto(url)
@@ -1686,7 +1671,7 @@ test('workspace Markdown offers blocks in ideas and points, with fixed rows and 
   assert.equal(saved.criteria, '- [ ] /case\n- [ ] Next')
 })
 
-test('the journal separates reads from prepared context on open, back and refresh', { skip: !executablePath }, async t => {
+test('the journal separates reads from prepared context on open, back and refresh', async t => {
   const { page, url } = await workspace(t)
   const meta = { at: new Date().toISOString(), host: 'pi', role: 'main', session: 'example' }
   const rows = [
@@ -1724,7 +1709,7 @@ test('the journal separates reads from prepared context on open, back and refres
   await page.locator('article', { hasText: 'Legacy snapshot' }).waitFor()
 })
 
-test('glossary fields look the same in SHIFT, session files, reads and retained shifts', { skip: !executablePath }, async t => {
+test('glossary fields look the same in SHIFT, session files, reads and retained shifts', async t => {
   const { page, url, cwd, run } = await workspace(t)
   const labels = ['Variants:', 'Means:', 'Avoid:', 'Where:', 'Unconfirmed:']
   const glossary = [
@@ -1788,7 +1773,7 @@ test('glossary fields look the same in SHIFT, session files, reads and retained 
   assert.deepEqual(await fields.allTextContents(), labels)
 })
 
-test('workspace Markdown shows immutable context and saved files without source controls', { skip: !executablePath }, async t => {
+test('workspace Markdown shows immutable context and saved files without source controls', async t => {
   const { page, url } = await workspace(t)
   const context = '<file path=".shift/OWNER.md">\n## Inside\n\n**Text**\n</file>'
   const snap = {
@@ -1840,9 +1825,7 @@ test('workspace Markdown shows immutable context and saved files without source 
   await controls.locator('article h1', { hasText: 'Letter' }).waitFor()
 })
 
-test('empty editors keep block controls beside the first line and reachable before any pointer move', {
-  skip: !executablePath,
-}, async t => {
+test('empty editors keep block controls beside the first line and reachable before any pointer move', async t => {
   const { page, url } = await workspace(t)
   await page.goto(url)
   const check = async name => {
@@ -1868,7 +1851,7 @@ test('empty editors keep block controls beside the first line and reachable befo
   await check('summary')
 })
 
-test('editor hints leave the caret clear even when the task checkbox changes width', { skip: !executablePath }, async t => {
+test('editor hints leave the caret clear even when the task checkbox changes width', async t => {
   const { page, url } = await workspace(t)
   await page.goto(url)
   await page.locator('.new-case').click()
@@ -1889,7 +1872,7 @@ test('editor hints leave the caret clear even when the task checkbox changes wid
   }
 })
 
-test('continue after a code block without Enter and send a task list comment with the button', { skip: !executablePath }, async t => {
+test('continue after a code block without Enter and send a task list comment with the button', async t => {
   const { page, run, url } = await workspace(t)
   const description = 'Before\n\n```js\nexample()\n```'
   const row = run('case', 'create', 'Continue', '--description', description, '--summary', 'Ready')
@@ -1920,7 +1903,7 @@ test('continue after a code block without Enter and send a task list comment wit
   assert.equal(saved.comments[0].text, '- [x] Check')
 })
 
-test('a new OWNER bullet with a hard break keeps the duration of both decisions', { skip: !executablePath }, async t => {
+test('a new OWNER bullet with a hard break keeps the duration of both decisions', async t => {
   const { page, run, cwd, url } = await workspace(t)
   const initial = '# Owner\n\n## Policy\n\n- Existing rule\n  Until merged'
   await writeFile(join(cwd, '.shift/OWNER.md'), initial)
@@ -1938,9 +1921,7 @@ test('a new OWNER bullet with a hard break keeps the duration of both decisions'
   assert.equal(run('decisions'), `${initial}\n- Another rule\n  Until reviewed`)
 })
 
-test('block actions align with the first line of headings, nested content and the continuation hint', {
-  skip: !executablePath,
-}, async t => {
+test('block actions align with the first line of headings, nested content and the continuation hint', async t => {
   const { page, run, url } = await workspace(t)
   const description = [
     '# Title',
@@ -1985,7 +1966,7 @@ test('block actions align with the first line of headings, nested content and th
   await editor.locator('h2:last-child', { hasText: 'At the end' }).waitFor()
 })
 
-test('idea references align block actions with the underlined first line', { skip: !executablePath }, async t => {
+test('idea references align block actions with the underlined first line', async t => {
   const { page, run, url } = await workspace(t)
   run('case', 'create', 'Idea link')
   await page.route('**/ideas', route => route.fulfill({ json: [{ id: 1, text: 'тест' }] }))
@@ -2014,7 +1995,7 @@ test('idea references align block actions with the underlined first line', { ski
   }
 })
 
-test('command lists scroll inside the frame and stop at the last command', { skip: !executablePath }, async t => {
+test('command lists scroll inside the frame and stop at the last command', async t => {
   const { page, url } = await workspace(t)
   await page.goto(url)
   await page.locator('.new-case').click()
@@ -2054,7 +2035,7 @@ test('command lists scroll inside the frame and stop at the last command', { ski
   }
 })
 
-test('erasing decision text never demotes a group or merges its rules', { skip: !executablePath }, async t => {
+test('erasing decision text never demotes a group or merges its rules', async t => {
   const { page, run, cwd, url } = await workspace(t)
   const source = '# Owner\n\n## Language\n\n- One\n  Permanent main\n- Two\n  Permanent main\n\n## Deploy\n\n- Verify\n  Until done'
   await writeFile(join(cwd, '.shift/OWNER.md'), source)
@@ -2117,7 +2098,7 @@ test('erasing decision text never demotes a group or merges its rules', { skip: 
   assert.equal(run('decisions'), source.replace('Language', 'Language revised').replace('Deploy', 'Deploy revised').replace('One', 'First'))
 })
 
-test('empty case rows and idea headings keep their outer structure on repeated deletion', { skip: !executablePath }, async t => {
+test('empty case rows and idea headings keep their outer structure on repeated deletion', async t => {
   const { page, run, url } = await workspace(t)
   run('idea', 'create', 'Group', '--point', 'Point')
   run('case', 'create', 'Card', '--criteria', '- [x] Check', '--decision', 'Rule')
@@ -2147,7 +2128,7 @@ test('empty case rows and idea headings keep their outer structure on repeated d
   assert.ok(await page.locator('[name=criteria] li[data-item] input').isChecked())
 })
 
-test('owner navigation shows two pages and both block menus offer only group and rule', { skip: !executablePath }, async t => {
+test('owner navigation shows two pages and both block menus offer only group and rule', async t => {
   const { page, run, cwd, url } = await workspace(t)
   const initial = '# Решения\n\n## Работа с делами\n\n- Сохранить итог.\n  Permanent'
   await writeFile(join(cwd, '.shift/OWNER.md'), initial)
@@ -2181,7 +2162,7 @@ test('owner navigation shows two pages and both block menus offer only group and
   assert.doesNotMatch(await page.locator('article').textContent(), /Permanent/)
 })
 
-test('owner decisions infer the duration, edit a condition and preserve a concurrent CLI change', { skip: !executablePath }, async t => {
+test('owner decisions infer the duration, edit a condition and preserve a concurrent CLI change', async t => {
   const { page, run, cwd, url } = await workspace(t)
   await writeFile(join(cwd, '.shift/OWNER.md'), 'none')
   await page.goto(url)
@@ -2226,7 +2207,7 @@ test('owner decisions infer the duration, edit a condition and preserve a concur
   assert.doesNotMatch(run('decisions'), /правка/)
 })
 
-test('a grouped owner edit keeps linked tasks, formatted conditions and the other category', { skip: !executablePath }, async t => {
+test('a grouped owner edit keeps linked tasks, formatted conditions and the other category', async t => {
   const { page, cwd, url, run } = await workspace(t)
   const initial =
     '# Owner\r\n\r\n## [Deploy](docs/deploy.md)\r\n\r\n- First\r\n  [tasks CASE-5] · Permanent\r\n- **Second**\r\n  [tasks CASE-2, CASE-3] · Until `done`\r\n'
@@ -2250,7 +2231,7 @@ test('a grouped owner edit keeps linked tasks, formatted conditions and the othe
   assert.equal(run('decisions'), initial.replace('`done`', '`done` now').replace('First', 'First updated'))
 })
 
-test('owner headings and rules keep their positions when editing starts', { skip: !executablePath }, async t => {
+test('owner headings and rules keep their positions when editing starts', async t => {
   const { page, cwd, url } = await workspace(t)
   await writeFile(join(cwd, '.shift/OWNER.md'), '## First\n\n- First rule\n  Permanent\n\n## Second\n\n- Second rule\n  Permanent')
   await page.goto(url)
@@ -2280,7 +2261,7 @@ async function textOrigin(locator) {
   })
 }
 
-test('idea, point and comment stay under the pointer on entry', { skip: !executablePath }, async t => {
+test('idea, point and comment stay under the pointer on entry', async t => {
   const { page, url, run } = await workspace(t)
   const item = run('case', 'create', 'Case')
   run('case', 'comment', item.id, '**Remark**')
@@ -2306,7 +2287,7 @@ test('idea, point and comment stay under the pointer on entry', { skip: !executa
   assert.deepEqual(positions, before)
 })
 
-test('long titles and multiline source tags keep their bounds on click', { skip: !executablePath }, async t => {
+test('long titles and multiline source tags keep their bounds on click', async t => {
   const { page, url, run } = await workspace(t)
   run(
     'case',
@@ -2335,7 +2316,7 @@ test('long titles and multiline source tags keep their bounds on click', { skip:
   }
 })
 
-test('the visual document keeps text in place and follows protected footnotes both ways', { skip: !executablePath }, async t => {
+test('the visual document keeps text in place and follows protected footnotes both ways', async t => {
   const { page, cwd, url } = await workspace(t)
   await mkdir(join(cwd, 'docs'))
   const file = join(cwd, 'docs/guide.md')
@@ -2360,7 +2341,7 @@ test('the visual document keeps text in place and follows protected footnotes bo
   assert.equal(await readFile(file, 'utf8'), source.replace('Opening', 'Opening edit'))
 })
 
-test('dirty cards guard reload and older servers cannot corrupt multiple sources', { skip: !executablePath }, async t => {
+test('dirty cards guard reload and older servers cannot corrupt multiple sources', async t => {
   const { page, url, run } = await workspace(t)
   const row = run('case', 'create', 'Legacy tags', '--source', 'First', '--source', 'Second')
   await page.route('**/cases?view=editor*', route => route.fulfill({ json: row }))
@@ -2379,7 +2360,7 @@ test('dirty cards guard reload and older servers cannot corrupt multiple sources
   assert.deepEqual(run('case', 'show', row.id).sources, row.sources)
 })
 
-test('generated contents and annotations stay locked while heading edits rebuild the contents', { skip: !executablePath }, async t => {
+test('generated contents and annotations stay locked while heading edits rebuild the contents', async t => {
   const { page, url, cwd } = await workspace(t)
   await mkdir(join(cwd, 'docs'))
   await writeFile(join(cwd, '.shift/settings.toml'), 'schema_version = 3\n[docs]\ndirs = ["docs"]\ntoc = true\n')
@@ -2454,7 +2435,7 @@ test('generated contents and annotations stay locked while heading edits rebuild
   assert.equal(await readFile(file, 'utf8'), source.replace('Guide', 'Guide revised').replaceAll('Slots', 'Slots revised'))
 })
 
-test('a stale section opens the full document and Backspace preserves its protected hint', { skip: !executablePath }, async t => {
+test('a stale section opens the full document and Backspace preserves its protected hint', async t => {
   const { page, url, cwd } = await workspace(t)
   await mkdir(join(cwd, 'docs'))
   const file = join(cwd, 'docs/guide.md')
@@ -2480,7 +2461,7 @@ test('a stale section opens the full document and Backspace preserves its protec
   assert.equal(await readFile(file, 'utf8'), source.replace('Text', 'Text updated'))
 })
 
-test('a CLI issue number in an expiry condition keeps its whole group editable', { skip: !executablePath }, async t => {
+test('a CLI issue number in an expiry condition keeps its whole group editable', async t => {
   const { page, url, run } = await workspace(t)
   run('decisions', 'temporary', 'Confirm this', '--group', 'Rules', '--until', '#123 is closed')
   run('decisions', 'temporary', 'Deploy', '--group', 'Rules', '--until', 'ready')
@@ -2493,7 +2474,7 @@ test('a CLI issue number in an expiry condition keeps its whole group editable',
   assert.match(run('decisions'), /Until #123 is closed[\s\S]*Until ready now/)
 })
 
-test('an explicit Markdown case link in a retained letter opens the matching card', { skip: !executablePath }, async t => {
+test('an explicit Markdown case link in a retained letter opens the matching card', async t => {
   const { page, url, run } = await workspace(t)
   const { id } = run('case', 'create', 'From letter')
   const snap = { id: 's-1', about: 'Snapshot', caseIds: [id], files: { 'letter.md': `[Open card](#case/${id})` } }
@@ -2505,7 +2486,7 @@ test('an explicit Markdown case link in a retained letter opens the matching car
   await page.getByRole('dialog').getByText('From letter', { exact: true }).waitFor()
 })
 
-test('permanent group recipients expand around the current choice and cover new rules', { skip: !executablePath }, async t => {
+test('permanent group recipients expand around the current choice and cover new rules', async t => {
   const { page, url, run } = await workspace(t)
   run('decisions', 'permanent', 'First', '--group', 'Group')
   run('decisions', 'permanent', 'Second', '--group', 'Group')
@@ -2565,7 +2546,7 @@ test('permanent group recipients expand around the current choice and cover new 
   assert.equal(await pickers.count(), 0)
 })
 
-test('the owner gutter stays in place between a group heading and an empty view', { skip: !executablePath }, async t => {
+test('the owner gutter stays in place between a group heading and an empty view', async t => {
   const { page, url, run } = await workspace(t)
   run('decisions', 'permanent', 'First', '--group', 'Group')
   await page.goto(url)
@@ -2591,9 +2572,7 @@ test('the owner gutter stays in place between a group heading and an empty view'
   }
 })
 
-test('owner headings move whole groups with their recipient, conditions and ungrouped prefix intact', {
-  skip: !executablePath,
-}, async t => {
+test('owner headings move whole groups with their recipient, conditions and ungrouped prefix intact', async t => {
   const { page, cwd, url, run } = await workspace(t)
   const prefix = '- Ungrouped\n  Permanent'
   const a = '## Alpha\n\n- One\n  Permanent main\n- Two\n  Permanent main'
@@ -2628,9 +2607,7 @@ test('owner headings move whole groups with their recipient, conditions and ungr
   assert.equal(run('decisions'), [prefix, a, b, d, c].join('\n\n'))
 })
 
-test('literal tags and repeated owner headings keep the original recipients and matching temporary rules', {
-  skip: !executablePath,
-}, async t => {
+test('literal tags and repeated owner headings keep the original recipients and matching temporary rules', async t => {
   const { page, cwd, url, run } = await workspace(t)
   const a = '## Alpha\n\n- First <path>\n  Permanent worker\n- Wait A\n  Until ready'
   const b = '## Beta <kbd>Tab</kbd>\n\n- Private <src>\n  Permanent main\n- Next\n  Permanent main\n- Wait B\n  Until ready'
@@ -2668,7 +2645,7 @@ test('literal tags and repeated owner headings keep the original recipients and 
   assert.equal(run('decisions'), [reordered, a, c].join('\n\n'))
 })
 
-test('owner list controls follow a single rule for insert, drag, duplicate and delete', { skip: !executablePath }, async t => {
+test('owner list controls follow a single rule for insert, drag, duplicate and delete', async t => {
   const { page, cwd, url, run } = await workspace(t)
   const long = 'A long decision '.repeat(13).trim()
   const source = `## Group\n\n- ${long}\n  Permanent main\n- Second\n  Permanent main\n- Third\n  Permanent main`
@@ -2715,7 +2692,7 @@ test('owner list controls follow a single rule for insert, drag, duplicate and d
   )
 })
 
-test('temporary owner list controls move the condition with its rule', { skip: !executablePath }, async t => {
+test('temporary owner list controls move the condition with its rule', async t => {
   const { page, cwd, url, run } = await workspace(t)
   const first = '- First\n  Until reviewed'
   const second = '- Second\n  Until #123 closes'
@@ -2732,7 +2709,7 @@ test('temporary owner list controls move the condition with its rule', { skip: !
   assert.equal(run('decisions'), `## Group\n\n${first}\n${third}\n${second}`)
 })
 
-test('unnamed and migrated permanent groups start shared and a moved rule adopts its destination', { skip: !executablePath }, async t => {
+test('unnamed and migrated permanent groups start shared and a moved rule adopts its destination', async t => {
   const { page, cwd, run, url } = await workspace(t)
   await writeFile(
     join(cwd, '.shift/OWNER.md'),
@@ -2763,7 +2740,7 @@ test('unnamed and migrated permanent groups start shared and a moved rule adopts
   assert.match(run('decisions'), /Other\n {2}Permanent main\n- Old\n {2}Permanent main\n- Added\n {2}Permanent main/)
 })
 
-test('reset filters shares the second row with new case', { skip: !executablePath }, async t => {
+test('reset filters shares the second row with new case', async t => {
   const { page, url, run } = await workspace(t)
   run('case', 'create', 'Open')
   run('case', 'create', 'Finished', '--status', 'Done')
@@ -2791,7 +2768,7 @@ test('reset filters shares the second row with new case', { skip: !executablePat
   assert.equal(await page.locator('.case-row').count(), 2)
 })
 
-test('knowledge has its own navigation and links to a document section without editing Markdown', { skip: !executablePath }, async t => {
+test('knowledge has its own navigation and links to a document section without editing Markdown', async t => {
   const { cwd, page, run, url } = await workspace(t)
   const file = '.shift/knowledge/traps.md',
     document = 'docs/release.md'
@@ -2856,7 +2833,7 @@ test('knowledge has its own navigation and links to a document section without e
   run('unlink', next.id)
 })
 
-test('a runbook links to experience and to a mapped private document from the same panel', { skip: !executablePath }, async t => {
+test('a runbook links to experience and to a mapped private document from the same panel', async t => {
   const { cwd, page, run, url } = await workspace(t)
   const file = '.shift/knowledge/experience-build.md'
   const book = '.shift/knowledge/runbook-build.md'
@@ -2943,7 +2920,7 @@ test('a runbook links to experience and to a mapped private document from the sa
   assert.equal(run('links', file).find(row => row.document === doc && row.topic === 'Cache').section, 'Packaging')
 })
 
-test('a standalone mechanism is visible in Native without a links panel or managed docs', { skip: !executablePath }, async t => {
+test('a standalone mechanism is visible in Native without a links panel or managed docs', async t => {
   const { cwd, page, run, url } = await workspace(t)
   const path = '.shift/knowledge/mechanism-queue.md'
   const map = [
@@ -2991,7 +2968,7 @@ test('a standalone mechanism is visible in Native without a links panel or manag
   await page.getByText(/Изменились: queue.ts/).waitFor()
 })
 
-test('history cleanup requires confirmation and only removes an interrupted snapshot', { skip: !executablePath }, async t => {
+test('history cleanup requires confirmation and only removes an interrupted snapshot', async t => {
   const { page, cwd, url } = await workspace(t)
   const { archiveCall } = await import('../../runtime/archive/archive.mjs')
   const path = join(cwd, '.shift/history.db')
@@ -3020,7 +2997,7 @@ test('history cleanup requires confirmation and only removes an interrupted snap
   )
 })
 
-test('context size separates worker, previews and on-demand files and opens files beside the tree', { skip: !executablePath }, async t => {
+test('context size separates worker, previews and on-demand files and opens files beside the tree', async t => {
   const { page, url, cwd } = await workspace(t)
   await mkdir(join(cwd, 'docs'))
   await writeFile(join(cwd, 'docs/guide.md'), '## Example\n\nOnly visible on opening')
@@ -3078,9 +3055,7 @@ test('context size separates worker, previews and on-demand files and opens file
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
 })
 
-test('letter estimates open the last completion and handle archived letters expiring while the report is visible', {
-  skip: !executablePath,
-}, async t => {
+test('letter estimates open the last completion and handle archived letters expiring while the report is visible', async t => {
   const { page, url, cwd } = await workspace(t)
   const { archiveCall } = await import('../../runtime/archive/archive.mjs')
   const db = join(cwd, '.shift/history.db')
@@ -3106,7 +3081,7 @@ test('letter estimates open the last completion and handle archived letters expi
     .waitFor()
 })
 
-test('decision tabs guard drafts before fetching and restore editing on a failed switch', { skip: !executablePath }, async t => {
+test('decision tabs guard drafts before fetching and restore editing on a failed switch', async t => {
   const { cwd, page, url, run } = await workspace(t)
   const source = [
     '## Shared',
@@ -3159,7 +3134,7 @@ test('decision tabs guard drafts before fetching and restore editing on a failed
   assert.match(run('decisions'), /One draft/)
 })
 
-test('OWNER budgets measure both roles and editing a mixed group preserves each recipient', { skip: !executablePath }, async t => {
+test('OWNER budgets measure both roles and editing a mixed group preserves each recipient', async t => {
   const { cwd, page, url, run } = await workspace(t)
   const source = [
     '# Rules',
@@ -3223,7 +3198,7 @@ test('OWNER budgets measure both roles and editing a mixed group preserves each 
   await page.locator('[data-size=ownerGroup]').first().waitFor()
 })
 
-test('memory versions show local status and open an individual commit as plain text', { skip: !executablePath }, async t => {
+test('memory versions show local status and open an individual commit as plain text', async t => {
   const { page, run, cwd, url } = await workspace(t)
   await writeFile(join(cwd, '.shift/settings.toml'), 'schema_version = 3\n')
   await archiveCall(join(cwd, '.shift/history.db'), {

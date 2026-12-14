@@ -23,19 +23,27 @@ export async function openWorkspace(project, openBrowser = true) {
     try {
       const res = await fetch(`${origin}/api/health`, { redirect: 'error', signal: AbortSignal.timeout(400) })
       const status = res.ok && (await res.json().catch(() => null))
-      if (status?.service === 'shift' && status.catalog === catalog) return true
+      if (status?.service === 'shift' && status.catalog === catalog) {
+        if (status.storage !== 'sqlite-v1') throw Error('Stop the older Shift workspace server before reopening the workspace.')
+        return true
+      }
       throw Error('The workspace port is occupied by another service')
     } catch (error) {
-      if (error.cause?.code === 'ECONNREFUSED' || error.name === 'TimeoutError') return false
+      if ((error.code ?? error.cause?.code) === 'ECONNREFUSED' || error.name === 'TimeoutError') return false
       throw error
     }
   }
   if (!(await ready())) {
-    const child = spawn(process.execPath, [fileURLToPath(new URL('../cli.mjs', import.meta.url)), 'serve'], {
-      stdio: 'ignore',
-      detached: true,
-      windowsHide: true,
-    })
+    const child = spawn(
+      process.execPath,
+      ['--no-env-file', '--no-install', fileURLToPath(new URL('../cli.mjs', import.meta.url)), 'serve'],
+      {
+        cwd: import.meta.dirname,
+        stdio: 'ignore',
+        detached: true,
+        windowsHide: true,
+      },
+    )
     child.unref()
     let connected = false
     for (let i = 0; i < 80; i++) {

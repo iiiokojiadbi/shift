@@ -5,7 +5,7 @@ import { archiveCall, hasArchive } from './saved'
 import type { CurrentRecord } from './working'
 
 export type MigrationView = {
-  format: 'bbolt' | 'LMDB'
+  format: 'bbolt' | 'SQLite'
   converted: boolean
   records: Record<string, CurrentRecord>
   waiting: number

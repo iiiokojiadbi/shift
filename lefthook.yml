@@ -8,8 +8,12 @@ pre-commit:
   piped: true
   jobs:
     - name: biome
-      glob: "*.{ts,js,json,jsonc}"
+      glob: "*.{ts,tsx,js,mjs,cjs,json,jsonc}"
       run: bunx biome check --write --no-errors-on-unmatched --files-ignore-unknown=true {staged_files}
+      stage_fixed: true
+    - name: bun format
+      glob: "*.{ts,tsx,js,mjs,cjs}"
+      run: bun fmt {staged_files}
       stage_fixed: true
     - name: build plugin
       glob: "{core/**,adapters/**,scripts/**,runtime/**,workspace/**,docs/records.md,package.json,.agents/plugins/marketplace.json,.claude-plugin/marketplace.json}"

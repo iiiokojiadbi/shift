@@ -17,11 +17,11 @@ import {
 import { basename, dirname, join } from 'node:path'
 import { setTimeout } from 'node:timers/promises'
 import { archiveFormat, migrationMarker, readBbolt } from './bbolt.mjs'
-import dependency from './dependencies.cjs'
 import { contentID } from './records.mjs'
+import { requireCleanTarget } from './sqlite.mjs'
 import { openStore, populateStore, verifyStore } from './store.mjs'
 
-function syncDirectory(path) {
+export function syncDirectory(path) {
   // Node cannot fsync a directory on Windows. In-place legacy retirement requires it.
   if (process.platform === 'win32') return
   const fd = openSync(path, 'r')
@@ -37,9 +37,9 @@ function readRegular(path) {
   return readFileSync(path)
 }
 
-export async function publishArchive(path, snapshot, migration, beforePublish) {
+export async function publishArchive(path, snapshot, migration, beforePublish, workDir) {
   const dir = dirname(path)
-  const stage = mkdtempSync(join(dir, `.${basename(path)}-`))
+  const stage = mkdtempSync(join(workDir ?? dir, `${basename(path)}.stage-`))
   const directory = process.platform === 'win32'
   const staged = join(stage, directory ? 'archive' : 'archive.db')
   try {
@@ -52,17 +52,22 @@ export async function publishArchive(path, snapshot, migration, beforePublish) {
     }
     const reopened = openStore(staged, true)
     try {
+      reopened.verify()
       verifyStore(reopened, snapshot, migration)
     } finally {
       await reopened.close()
     }
+    if (beforePublish || !lstatSync(path, { throwIfNoEntry: false })) requireCleanTarget(path)
     if (beforePublish) {
-      beforePublish(stage)
+      beforePublish(stage, staged)
       renameSync(staged, path)
     } else {
       try {
         if (directory) renameSync(staged, path)
-        else linkSync(staged, path)
+        else {
+          linkSync(staged, path)
+          rmSync(staged, { force: true })
+        }
       } catch (error) {
         if (error.code !== 'EEXIST' && !(directory && lstatSync(path, { throwIfNoEntry: false }))) throw error
       }
@@ -73,30 +78,26 @@ export async function publishArchive(path, snapshot, migration, beforePublish) {
   }
 }
 
-async function lockLegacy(fd, write) {
-  let locking
+// bbolt participates in the kernel flock protocol on Unix. Only load this bridge for legacy files.
+export async function lockLegacy(fd, write) {
+  if (process.platform === 'win32') throw Error('Convert an offline copy of the legacy archive on Linux or macOS.')
+  const { dlopen } = await import('bun:ffi')
+  const libc =
+    process.platform === 'darwin'
+      ? '/usr/lib/libSystem.B.dylib'
+      : process.report.getReport().header.glibcVersionRuntime
+        ? 'libc.so.6'
+        : 'libc.so'
+  const library = dlopen(libc, { flock: { args: ['int', 'int'], returns: 'int' } })
   try {
-    locking = dependency('fs-ext-extra-prebuilt')
-  } catch (error) {
-    throw new Error('Cannot lock the legacy bbolt archive. Install the Shift archive locking dependency and retry.', { cause: error })
-  }
-  const deadline = Date.now() + 5000
-  for (;;) {
-    try {
-      if (process.platform === 'win32') {
-        // bbolt locks its own sentinel byte at uint64(-1), beyond the last data page.
-        locking.lockFileExSync(fd, write ? 3 : 1, 0xffffffff, 0xffffffff, 1, 0)
-      } else {
-        locking.flockSync(fd, write ? 'exnb' : 'shnb')
-      }
-      return
-    } catch (error) {
-      if (!['EAGAIN', 'EWOULDBLOCK', 'EINTR'].includes(error.code)) {
-        throw new Error(`Cannot lock the legacy bbolt archive: ${error.message}`, { cause: error })
-      }
-      if (Date.now() >= deadline) throw new Error('legacy bbolt archive is busy; retry after the other archive operation finishes')
+    const deadline = Date.now() + 5000
+    // LOCK_EX or LOCK_SH, always with LOCK_NB. The lock lives until close(fd).
+    while (library.symbols.flock(fd, (write ? 2 : 1) | 4) !== 0) {
+      if (Date.now() >= deadline) throw Error('Cannot lock the legacy bbolt archive. Stop old clients and retry.')
       await setTimeout(50)
     }
+  } finally {
+    library.close()
   }
 }
 
@@ -149,7 +150,7 @@ function retireLegacy(fd) {
   fsyncSync(fd)
 }
 
-export async function useLegacy(path, write, read) {
+export async function useLegacy(path, write, read, onVerified, workDir) {
   const fd = openSync(path, write ? 'r+' : 'r')
   try {
     const detected = archiveFormat(fd)
@@ -157,7 +158,7 @@ export async function useLegacy(path, write, read) {
     await lockLegacy(fd, write)
     const current = lstatSync(path, { bigint: true, throwIfNoEntry: false })
     const opened = fstatSync(fd, { bigint: true })
-    // A concurrent migrator may have published LMDB while we waited on the old inode.
+    // A concurrent migrator may have published SQLite while we waited on the old inode.
     if (!current?.isFile() || current.dev !== opened.dev || current.ino !== opened.ino) return { retry: true }
 
     const retired = archiveFormat(fd) === 'retired'
@@ -177,12 +178,17 @@ export async function useLegacy(path, write, read) {
       sha256: contentID(source),
       counts: Object.fromEntries(Object.entries(snapshot.buckets).map(([name, records]) => [name, records.size])),
     }
-    await publishArchive(path, snapshot, migration, stage => {
-      if (!retired) {
-        saveBackup(backup, stage, source)
-        retireLegacy(fd)
-      }
-    })
+    await publishArchive(
+      path,
+      snapshot,
+      migration,
+      (stage, staged) => {
+        if (!retired) saveBackup(backup, stage, source)
+        onVerified?.(migration, staged)
+        if (!retired) retireLegacy(fd)
+      },
+      workDir,
+    )
     return { retry: true }
   } finally {
     closeSync(fd)

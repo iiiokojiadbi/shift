@@ -18,7 +18,12 @@ export async function keepRecordsOut(
       if (documents !== 'upgrade' || result?.code !== 0) return result
       return store.git(root, ['check-ignore', '-q', `${DIR}/history.db.upgrade`])
     }
-    for (const name of [db, `${db}-lock`, ...(documents === 'upgrade' ? [`${db}.upgrade`] : [])]) {
+    for (const name of [
+      db,
+      `${db}-lock`,
+      ...['-journal', '-wal', '-shm', '.stage-test', '.lmdb', '.bbolt'].map(suffix => db + suffix),
+      ...(documents === 'upgrade' ? [`${db}.upgrade`] : []),
+    ]) {
       const result = await store.git(root, ['check-ignore', '-q', `${DIR}/${name}`])
       if (result?.code !== 0) return result
     }

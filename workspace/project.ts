@@ -1,4 +1,4 @@
-// Bundle the same read paths used by the harnesses for the standalone Node CLI.
+// Bundle the same read paths used by the harnesses for the standalone Bun CLI.
 import { execFile } from 'node:child_process'
 import { existsSync, statSync } from 'node:fs'
 import { open, realpath, stat } from 'node:fs/promises'
@@ -27,7 +27,8 @@ const disk = {
   archive: async (root: string, request: string) => {
     const parent = resolve(import.meta.dirname, '..')
     const bin = existsSync(join(parent, 'archive/cli.mjs')) ? join(parent, 'archive/cli.mjs') : join(parent, 'runtime/archive/cli.mjs')
-    const proc = promisify(execFile)(process.execPath, [bin, join(root, '.shift/history.db')], {
+    const proc = promisify(execFile)(process.execPath, ['--no-env-file', '--no-install', bin, join(root, '.shift/history.db')], {
+      cwd: dirname(bin),
       timeout: 150000,
       maxBuffer: 64 * 1024 * 1024,
     })

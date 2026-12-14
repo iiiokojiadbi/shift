@@ -1,13 +1,8 @@
-import { existsSync, lstatSync, realpathSync } from 'node:fs'
-import { createRequire } from 'node:module'
+import { lstatSync, mkdirSync, realpathSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { backup, runtime } from './backup.mjs'
 
-import { backup } from './backup.mjs'
-
-const require = createRequire(import.meta.url)
-const archive = new URL('../../archive/dependencies.cjs', import.meta.url)
-const dependency = require(existsSync(archive) ? fileURLToPath(archive) : '../../runtime/archive/dependencies.cjs')
+const { openStore } = await import(new URL('sqlite.mjs', runtime))
 const queues = new Map()
 export async function transact(directory, operation) {
   const physical = join(realpathSync(dirname(directory)), basename(directory))
@@ -20,7 +15,8 @@ export async function transact(directory, operation) {
   const pending = preceding
     .catch(() => {})
     .then(async () => {
-      const db = dependency('lmdb').open({ path: physical, compression: false, permissionsMode: 0o600, overlappingSync: false })
+      mkdirSync(physical, { recursive: true, mode: 0o700 })
+      const db = openStore(physical)
       try {
         const name = basename(directory)
         if ((name === 'cases' || name === 'ideas') && basename(dirname(directory)) === '.shift')

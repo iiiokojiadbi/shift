@@ -1,4 +1,4 @@
-// Install the actual tarball away from the checkout, including the npm bin and native dependency layout.
+// Install the actual tarball away from the checkout and exercise its executable and self-contained runtime.
 import assert from 'node:assert/strict'
 import { execFile, execFileSync } from 'node:child_process'
 import { cp, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
@@ -57,17 +57,22 @@ try {
   const project = join(dir, 'project')
   await mkdir(join(project, '.shift'), { recursive: true })
   const archive = (req: object) =>
-    JSON.parse(run('node', [join(root, 'archive/cli.mjs'), join(project, '.shift/history.db')], project, JSON.stringify(req)))
+    JSON.parse(run('bun', [join(root, 'archive/cli.mjs'), join(project, '.shift/history.db')], project, JSON.stringify(req)))
   archive({ action: 'working-write', changes: { 'board.md': { text: 'Shared goals' }, 'OWNER.md': { text: 'Verbatim rule' } } })
   assert.equal(archive({ action: 'working-list' })['OWNER.md'].text, 'Verbatim rule')
+  const bin = join(dir, 'node_modules/.bin/sft')
   const cli = (...args: string[]) =>
     JSON.parse(
-      execFileSync('node', [join(dir, 'node_modules/.bin/sft'), ...args, '--json'], {
-        cwd: project,
-        env: { ...env, HOME: dir, USERPROFILE: dir },
-        encoding: 'utf8',
-        timeout: 150000,
-      }),
+      execFileSync(
+        process.platform === 'win32' ? 'bun' : bin,
+        [...(process.platform === 'win32' ? [join(root, man.bin.sft)] : []), ...args, '--json'],
+        {
+          cwd: project,
+          env: { ...env, HOME: dir, USERPROFILE: dir },
+          encoding: 'utf8',
+          timeout: 150000,
+        },
+      ),
     )
   await writeFile(join(project, '.shift/workspace.toml'), 'schema_version = 1\n[cases]\ndefault_status = "hold"')
   assert.equal(cli('settings').cases.default_status, 'hold')
@@ -81,6 +86,12 @@ try {
   assert.equal(cli('idea', 'list', '--search', 'find')[0].id, idea.id)
   assert.equal(cli('decisions'), 'Verbatim rule')
   assert.deepEqual(cli('history'), [])
+  assert.deepEqual(cli('migrate').converted, [])
+  if (process.platform !== 'win32') {
+    await writeFile(join(project, 'bunfig.toml'), 'preload = ["./unavailable.mjs"]')
+    assert.equal(cli('case', 'show', card.id).title, card.title)
+    await rm(join(project, 'bunfig.toml'))
+  }
   assert.equal(
     run(
       'bun',
@@ -96,16 +107,22 @@ try {
   // A marketplace checkout has no node_modules. Two hosts can start together on its first run.
   const standalone = join(dir, 'marketplace', 'archive')
   await cp(join(root, 'archive'), standalone, { recursive: true })
-  const probe = (npmCache: string) =>
-    promisify(execFile)('node', ['-e', 'console.log(typeof require(process.argv[1])("lmdb").open)', join(standalone, 'dependencies.cjs')], {
-      cwd: project,
-      env: { ...env, npm_config_cache: npmCache, npm_config_offline: 'true' },
-      timeout: 150000,
-    })
-  const cold = await Promise.all([probe(env.npm_config_cache), probe(env.npm_config_cache)])
-  assert.ok(cold.every(result => result.stdout.trim() === 'function'))
-  assert.equal((await readdir(env.SHIFT_RUNTIME_CACHE)).length, 1)
-  assert.equal((await probe(join(dir, 'empty-npm-cache'))).stdout.trim(), 'function')
+  const probe = () =>
+    promisify(execFile)(
+      'bun',
+      [
+        '--no-install',
+        '--no-env-file',
+        '-e',
+        'console.log(JSON.stringify(await (await import(process.argv[1])).archiveCall(process.argv[2],{action:"count-tokens",texts:["hello"]})))',
+        join(standalone, 'archive.mjs'),
+        join(project, '.shift/history.db'),
+      ],
+      { cwd: project, env, timeout: 15000 },
+    )
+  const cold = await Promise.all([probe(), probe()])
+  assert.ok(cold.every(result => result.stdout.trim() === '[1]'))
+  await assert.rejects(stat(env.SHIFT_RUNTIME_CACHE), { code: 'ENOENT' })
   console.log('Installed archive, workspace command, host manifests, Bun storage and concurrent marketplace startup passed.')
 } finally {
   await rm(dir, { recursive: true, force: true })

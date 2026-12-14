@@ -3,12 +3,12 @@ import { dirname, join } from 'node:path'
 import { commitWrite, report, retryIfNeeded } from './backup.mjs'
 import { archiveFormat } from './bbolt.mjs'
 import { contextCall } from './context.mjs'
-import dependency from './dependencies.cjs'
 import { documentCall } from './documents.mjs'
 import { prepareMechanism } from './mechanisms.mjs'
 import { publishArchive, useLegacy } from './migration.mjs'
 import { mayCreate, missingArchive, readActions, transact } from './operations.mjs'
 import { draftOperation } from './records.mjs'
+import { requireReady } from './sqlite.mjs'
 import { archiveStore, legacyStore, migrationKey, openStore, readStore } from './store.mjs'
 
 const writeActions = new Set([
@@ -103,7 +103,7 @@ function detect(path) {
   const fd = openSync(data, 'r')
   try {
     const format = archiveFormat(fd)
-    return directory ? (format === 'lmdb' ? 'lmdb-directory' : 'unknown') : format
+    return directory && !['lmdb', 'sqlite'].includes(format) ? 'unknown' : format
   } finally {
     closeSync(fd)
   }
@@ -140,11 +140,12 @@ async function taskCounts(dir) {
 }
 
 export async function archiveCall(path, raw) {
+  if (raw?.action !== 'count-tokens') requireReady(dirname(path))
   if (raw?.action === 'backup-status') return raw.retry ? retryIfNeeded(dirname(path)) : report(dirname(path))
   if (raw?.action === 'task-counts') return taskCounts(dirname(path))
   // Local calculation only. Never open a database for a token count.
   if (raw?.action === 'count-tokens') {
-    const { countTokens } = dependency('gpt-tokenizer')
+    const { countTokens } = await import('./tokens.mjs')
     const options = { disallowedSpecial: new Set() }
     return raw.texts.map(text => countTokens(text, options))
   }
@@ -181,10 +182,8 @@ export async function archiveCall(path, raw) {
       if (legacy.retry) continue
       return legacy.result
     }
-    if (format !== 'lmdb' && format !== 'lmdb-directory') throw new Error('unrecognized shift archive')
-    if (format === 'lmdb' && process.platform === 'win32') {
-      throw new Error('Move the offline LMDB file into the history.db directory as data.mdb before opening it on Windows.')
-    }
+    if (format === 'lmdb') throw Error('Stop older clients and run sft migrate before opening this LMDB store.')
+    if (format !== 'sqlite') throw new Error('unrecognized shift archive')
 
     const db = openStore(path, readOnly || r.action === 'migrate')
     try {

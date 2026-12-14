@@ -13,7 +13,7 @@ Imagine an agent halfway through a migration. Three projects passed, one still n
 
 ## Install
 
-Choose your host. All four use `@iiiokojiadbi/shift` and require Node.js 22.12 or newer. Codex also needs Bun on PATH. **Already using Shift?** Check the [upgrade steps](docs/install.md#upgrade-an-existing-project) first, especially for older bbolt archives.
+Choose your host. All four use `@iiiokojiadbi/shift` and need Bun 1.4.5 or newer on PATH. The host and installer have their own requirements. **Already using Shift?** Check the [upgrade steps](docs/install.md#upgrade-an-existing-project) first, including `sft migrate` for LMDB and bbolt projects.
 
 ### Codex
 

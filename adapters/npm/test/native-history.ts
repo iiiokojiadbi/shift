@@ -27,7 +27,7 @@ export async function historyRuntime() {
   }
   await symlink(join(repo, 'node_modules'), join(plugin, 'node_modules'), 'dir')
   function run(root: string, input: string) {
-    return execFileSync('node', [join(plugin, 'archive/cli.mjs'), join(root, '.shift/history.db')], { input, encoding: 'utf8' })
+    return execFileSync('bun', [join(plugin, 'archive/cli.mjs'), join(root, '.shift/history.db')], { input, encoding: 'utf8' })
   }
   function query<T>(root: string, request: object): T {
     return JSON.parse(run(root, JSON.stringify(request))) as T

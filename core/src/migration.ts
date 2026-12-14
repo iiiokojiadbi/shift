@@ -21,7 +21,7 @@ export async function migrationInventory(project: Project) {
   const shared = logicalRecords(view?.records ?? {})
   const rows = [
     view
-      ? `Archive: ${view.format}${view.converted ? ' (converted from bbolt)' : ''}. Waiting letters: ${view.waiting}. Pending or unsettled shifts: ${view.pending}.`
+      ? `Archive: ${view.format}${view.converted ? ' (converted from a legacy archive)' : ''}. Waiting letters: ${view.waiting}. Pending or unsettled shifts: ${view.pending}.`
       : 'No history archive yet.',
     `Records: ${settings.commit ? 'files' : 'internal by default'}. Documentation: ${settings.docs.dirs.length ? 'Managed' : 'Native'}.`,
   ]

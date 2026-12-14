@@ -17,7 +17,7 @@ description: Set up a checkout, build the shared plugin, run checks, and prepare
 ## Tooling
 <!-- shift:summary Set up the package manager, formatter, type checker and Git hooks. -->
 
-Run `bun install` to install dependencies and Git hooks (lefthook). Bun runs the build scripts. The workspace build runs Vite under Node.js (20.19+ on the 20 line or 22.12+). Biome lints and formats source files. TypeScript checks the core, adapters and workspace separately.
+Use Bun 1.4.5 or newer. Run `bun install` to install dependencies and Git hooks (lefthook). Bun runs Vite, the scripts and the test suites. `bun fmt` formats JS and TS using `bunfig.toml`. Biome checks lint rules, import order and the remaining file formats. TypeScript checks each project. npm is needed for packing and publishing. The development LMDB dependency supplies test fixtures only.
 
 For a fresh clone, run `bun run setup:types` before the first type check or commit. This opens the installed client using the current profile with the built plugin in an empty temporary project. Select a development profile first if you have another copy enabled. Exit at the interactive prompt without submitting a message. The script saves only the host API declarations, built-in tool declarations and compiler settings under the adapter's ignored `.claude-plugin/types/`. Repeat after changing the host version. Building and packing work without this step.
 
@@ -30,9 +30,9 @@ For a fresh clone, run `bun run setup:types` before the first type check or comm
 | `bun run build:guide` | embeds the upgrade chapter in the core for direct source imports |
 | `bun run setup:types` | opens a local plugin session to generate type declarations for the adapter |
 | `bun run shift:sizes [project]` | runs the detailed [context size report](workspace.md#read-the-context) for main. Prints counts and paths without file contents |
-| `bun run check` | runs Biome and builds the local plugin from source |
-| `bun run build:workspace` | builds the browser assets and Node bundles for the checkout CLI |
-| `bun run fix` | biome with fixes |
+| `bun run check` | runs Biome and Bun formatting checks and builds the local plugin from source |
+| `bun run build:workspace` | builds the browser assets and Bun bundles for the checkout CLI |
+| `bun run fix` | applies lint, import and formatting fixes |
 | `bun run typecheck` | `tsc` over every package: `types:core`, `types:claude-code`, `types:npm`, `types:codex`, `types:workspace` |
 | `bun run test` | archive migration and workspace tests (`test:archive`, `test:workspace`), core tests (`test:core`), and the npm, Claude Code and Codex adapter suites (`test:npm`, `test:claude-code`, `test:codex`) |
 | `bun run pack:npm /tmp/shift/<new-directory>` | assembles the main npm tarball outside the checkout without registry access |
@@ -43,9 +43,11 @@ For a fresh clone, run `bun run setup:types` before the first type check or comm
 
 Edit `workspace/index.html` and the browser sources under `workspace/web/`. Start with the standard `@ui-sdk/core/web.css` theme, use CSS Modules for component layout and share values through `tokens.css`. Keep UI SDK imports inside `web/components/`. To add a language, add the ID to `workspace/options.ts`, copy the English catalog into `web/locales/`, translate its values and register the catalog and language name in `web/i18n.ts`. The workspace tests check matching keys and interpolation fields.
 
-For changes to the client or CLI, `bun run build:workspace` produces `workspace/app.js`, `workspace/style.css`, `workspace/project.mjs` and `workspace/cli/case-list.mjs`. Run `node workspace/cli.mjs` to try them. A full build also prepares the local catalogs and their shared plugin. Packaging builds from source in a fresh staging directory. Files left in `dist/` never enter npm.
+For changes to the client or CLI, `bun run build:workspace` produces `workspace/app.js`, `workspace/style.css`, `workspace/project.mjs` and `workspace/cli/case-list.mjs`. Run `./workspace/cli.mjs` to try them. A full build also prepares the local catalogs and their shared plugin. Packaging builds from source in a fresh staging directory. Files left in `dist/` never enter npm.
 
 The [upgrade chapter](records.md#upgrading-an-existing-project) supplies `shift_guide(section="migration")`. Edit the chapter and run `bun run build:guide` before using the changed guide directly from source. Installation, full builds and packaging generate it automatically.
+
+For a second type-checking opinion, use `bun check --no-script -p core` or another project directory. The flag bypasses the package script. Keep `tsc` as the release gate.
 
 The pre-commit hook formats staged files, builds once and runs the applicable checks in parallel. Standalone `test:*` commands prepare their own inputs. The internal `suite:*` commands reuse the current build.
 

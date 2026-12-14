@@ -307,7 +307,7 @@ test('a parked letter without a local handover samples counts on delivery and re
   const id = archive.query<string>(root, { action: 'begin', key: 'scope', about, files: { 'letter.md': LETTER, 'board.md': BOARD } })
   archive.query(root, { action: 'finish', id, session: 'scope', about, wait: true, state: 'complete', limit: 10 })
   expect(await hook('SessionStart')).toContain('Hold 0')
-  execFileSync('node', [join(archive.plugin, 'workspace/cli.mjs'), 'case', 'create', 'Private', '--status', 'Hold'], { cwd: root })
+  execFileSync('bun', [join(archive.plugin, 'workspace/cli.mjs'), 'case', 'create', 'Private', '--status', 'Hold'], { cwd: root })
   for (const turn_id of ['first', 'retry']) {
     const received = await hook('UserPromptSubmit', { prompt: 'Go', turn_id })
     expect(received).toContain(LETTER.trim())
@@ -323,7 +323,7 @@ test('an unrecorded letter survives resume and a display command; its recorded r
   prepareHandover(join(home, 'plugins/data/shift-sessions', `session-${hash}.json`), root, id, 0)
   await appendFile(transcript, `${JSON.stringify({ type: 'compacted' })}\n`)
   await hook('SessionStart', { source: 'resume' })
-  execFileSync('node', [join(archive.plugin, 'workspace/cli.mjs'), 'case', 'create', 'Hidden title', '--status', 'Hold'], { cwd: root })
+  execFileSync('bun', [join(archive.plugin, 'workspace/cli.mjs'), 'case', 'create', 'Hidden title', '--status', 'Hold'], { cwd: root })
   const first = await hook('UserPromptSubmit', { prompt: 'First turn', turn_id: 'first' })
   expect(first).toContain('Cases · To Do 0 · Hold 1 · In Progress 0 | Idea groups 0')
   expect(first).not.toContain('Hidden title')

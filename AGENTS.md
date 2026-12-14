@@ -10,7 +10,7 @@ description: Where to find Shift's design and release procedures, where code bel
 - Checks and releases
 <!-- /toc -->
 
-Shift lets the main project agent continue from its own records and letter after starting a fresh stretch. The optional case board has its own LMDB database. Start with the [work loop](docs/concept.md) for product behavior and the [README](README.md) for installation.
+Shift lets the main project agent continue from its own records and letter after starting a fresh stretch. The optional case board has its own SQLite database. Start with the [work loop](docs/concept.md) for product behavior and the [README](README.md) for installation.
 
 ## Documentation
 <!-- shift:summary Find the document to update when a project interface or workflow changes. -->
@@ -40,8 +40,8 @@ This project keeps internal Markdown and saved shifts in `.shift/history.db` and
 | `core/test/` | Shared tests and the fixtures used by adapter tests |
 | `adapters/codex/` | Marketplace plugin, hooks, MCP server and protocol tests |
 | `adapters/claude-code/` | Plugin wiring, state contract and adapter tests |
-| `adapters/npm/` | pi and opencode entry points, the Node file store, and the shared npm runtime loader |
-| `runtime/archive/` | LMDB record archive and bbolt migration |
+| `adapters/npm/` | pi and opencode entry points, the shared file store, and the shared npm runtime loader |
+| `runtime/archive/` | Bun SQLite record archive and offline bbolt and LMDB conversion |
 | `workspace/` | Case board, project catalog, local server and CLI |
 | `scripts/` | Plugin assembly, runtime builds, packaging and release checks |
 

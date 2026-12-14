@@ -1,9 +1,7 @@
 {
-  "name": "shift-archive-dependencies",
+  "name": "shift-legacy-reader",
   "private": true,
   "dependencies": {
-    "fs-ext-extra-prebuilt": "2.2.17",
-    "gpt-tokenizer": "4.1.2",
     "lmdb": "3.5.12"
   }
 }

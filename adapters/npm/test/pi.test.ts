@@ -449,7 +449,7 @@ test('pi refreshes only the system totals when an extension ran before the waiti
     return { result: JSON.stringify(result ?? ''), block: sections.shift_map }
   }
   expect((await start('extension')).block).toContain('Hold 0')
-  execFileSync('node', [join(native.plugin, 'workspace/cli.mjs'), 'case', 'create', 'Private', '--status', 'Hold'], { cwd: root })
+  execFileSync('bun', [join(native.plugin, 'workspace/cli.mjs'), 'case', 'create', 'Private', '--status', 'Hold'], { cwd: root })
   const delivered = await start('interactive')
   expect(delivered.result).toContain('Private letter')
   expect(delivered.result).not.toContain('Idea groups')

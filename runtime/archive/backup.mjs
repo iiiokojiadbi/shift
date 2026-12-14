@@ -1,11 +1,11 @@
 import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { closeSync, existsSync, lstatSync, mkdirSync, openSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, lstatSync, mkdirSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
 import { isAbsolute, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { baseFor, configuration, digest, journal, json, queueKey, regular, status, stores, view } from './backup-data.mjs'
 import { repository } from './backup-git.mjs'
-import dependency from './dependencies.cjs'
+import { exclusive } from './sqlite.mjs'
 import { openStore, readStore } from './store.mjs'
 
 export { status }
@@ -22,11 +22,16 @@ function later(config) {
     if (queued && Date.now() - queued.mtimeMs < 60000) return
     if (queued) unlinkSync(wake)
     writeFileSync(wake, '', { flag: 'wx', mode: 0o600 })
-    const child = spawn(process.execPath, [fileURLToPath(new URL('./publish-memory.mjs', import.meta.url)), config.dir], {
-      stdio: 'ignore',
-      detached: true,
-      windowsHide: true,
-    })
+    const child = spawn(
+      process.execPath,
+      ['--no-env-file', '--no-install', fileURLToPath(new URL('./publish-memory.mjs', import.meta.url)), config.dir],
+      {
+        cwd: import.meta.dirname,
+        stdio: 'ignore',
+        detached: true,
+        windowsHide: true,
+      },
+    )
     child.on('error', () => {})
     child.unref()
   } catch {
@@ -47,17 +52,7 @@ export function commitWrite(db, dir, name, subject, operation) {
 }
 
 function locked(base, fn) {
-  const fd = openSync(join(base, 'publish.lock'), 'a', 0o600)
-  return (async () => {
-    try {
-      const locking = dependency('fs-ext-extra-prebuilt')
-      if (process.platform === 'win32') locking.lockFileExSync(fd, 2, 0, 0, 1, 0)
-      else locking.flockSync(fd, 'ex')
-      return await fn()
-    } finally {
-      closeSync(fd)
-    }
-  })()
+  return exclusive(join(base, 'publish.sqlite'), fn)
 }
 const branch = cfg => `refs/heads/shift/${cfg.id}`
 function remotePath(value) {

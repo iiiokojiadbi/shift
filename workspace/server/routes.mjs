@@ -46,7 +46,7 @@ export function routes({ catalog, port, origin }) {
         })
         return res.end(readFileSync(new URL(`../${asset[0]}`, import.meta.url)))
       }
-      if (req.method === 'GET' && url.pathname === '/api/health') return send(200, { service: 'shift', catalog })
+      if (req.method === 'GET' && url.pathname === '/api/health') return send(200, { service: 'shift', catalog, storage: 'sqlite-v1' })
       if (req.method === 'GET' && url.pathname === '/api/projects') return send(200, await projects())
       if (req.method === 'GET' && url.pathname === '/api/settings') return send(200, workspaceSettings())
       const match =

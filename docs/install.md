@@ -19,11 +19,11 @@ description: Install or update the package in a host, migrate an older marketpla
 
 For existing projects, read the [upgrade checklist](#upgrade-an-existing-project) before updating.
 
-All four hosts use the same release of `@iiiokojiadbi/shift`. Install Node.js 22.12 or newer for archive operations and the workspace CLI. npm supplies the native LMDB dependency. Marketplace checkouts can fetch the dependencies pinned in the plugin lockfile on first use.
+All four hosts use the same release of `@iiiokojiadbi/shift`. Make Bun 1.4.5 or newer available on PATH to every host, including any background service. Check with `bun --version`. Shift uses Bun's built-in SQLite and bundles its tokenizer. npm remains an installation option. A host or package manager may itself need Node.js.
 
 ### Codex
 
-Install Bun and make it available on PATH. Add the lightweight catalog and install Shift.
+Add the lightweight catalog and install Shift.
 
 ```sh
 codex plugin marketplace add iiiokojiadbi/agent-plugins
@@ -75,8 +75,8 @@ Install or update separately with `npm install -g @iiiokojiadbi/shift@latest`. R
 ## Upgrade an existing project
 <!-- shift:summary Read before reopening a project created with an older version of Shift. -->
 
-1. Stop older clients and back up the entire project, including its private `.shift/` directory. For a bbolt archive, use an independent copy without hard links. On Windows and Linux with musl, [convert the archive offline](records.md#upgrade-the-archive) before resuming writes.
-2. Update the plugin in each host you use. Update the [workspace CLI](#workspace-cli) separately if installed. Reload the plugin or reopen the session.
+1. Stop all Shift clients, including background services, the old workspace server and any running Git backup publisher. Back up the project, its private `.shift/` directory and the workspace catalog. Keep independent copies without hard links.
+2. Update the workspace CLI and each plugin. Before reopening clients, run `sft migrate --project PATH` once per existing project, from a trusted directory. This also checks the shared workspace catalog for that profile. The first LMDB conversion needs the pinned reader from the package registry or Bun cache. See [archive conversion and recovery](records.md#upgrade-the-archive) for Windows, rollback and skipped versions. Only reopen clients once verification succeeds.
 3. When upgrading a bbolt project or a board with older settings, the main agent gets a short migration note. It checks the inventory, reconciles any waiting letter and verifies the records before making a shift to resume your request. The note stays out of worker instructions. Its private delivery marker in `.shift/history.db.upgrade` tracks the offer, not completion. A previous backup alone does not trigger it.
 4. To check or resume manually, ask the main agent to run `shift_setup(section="migration")` and follow `shift_guide(section="migration")`. The full `shift_setup` lists missing summaries. Keep shared documents in place and tell the agent whether to bring a configured external glossary inside Shift.
 

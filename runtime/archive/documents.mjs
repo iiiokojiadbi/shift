@@ -1,4 +1,4 @@
-// The working tree owns the file. The LMDB writer lock serializes participating
+// The working tree owns the file. The SQLite writer lock serializes participating
 // editors, and a fresh disk read reconciles external edits and interrupted commits.
 import { randomUUID } from 'node:crypto'
 import { chmodSync, lstatSync, readFileSync, realpathSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'

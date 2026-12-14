@@ -10,14 +10,15 @@ export const archiveFiles = [
   'context.mjs',
   'documents.mjs',
   'store.mjs',
+  'sqlite.mjs',
   'migration.mjs',
   'mechanisms.mjs',
   'cli.mjs',
-  'dependencies.cjs',
+  'convert.mjs',
   'operations.mjs',
   'records.mjs',
   'package.json',
-  'package-lock.json',
+  'bun.lock',
 ]
 export const workspaceFiles = [
   'cli.mjs',

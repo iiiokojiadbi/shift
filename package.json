@@ -6,8 +6,8 @@
     "build": "bun scripts/build.ts",
     "build:guide": "bun scripts/build-guide.ts",
     "build:workspace": "bun scripts/build-workspace.ts",
-    "check": "biome check . && bun run build",
-    "fix": "biome check --write .",
+    "check": "biome check . && bun fmt --check '**/*.{js,mjs,cjs,ts,tsx}' && bun run build",
+    "fix": "biome check --write . && bun fmt '**/*.{js,mjs,cjs,ts,tsx}'",
     "test": "bun run build && bun run test:archive && bun run suite:workspace && bun run suite:core && bun run suite:npm && bun run suite:claude-code && bun run suite:codex",
     "test:core": "bun run build:guide && bun run suite:core",
     "suite:core": "bun test core/test",
@@ -28,13 +28,13 @@
     "test:codex": "bun run build && bun run suite:codex",
     "types:codex": "tsc -p adapters/codex",
     "shift:sizes": "bun scripts/shift-sizes.ts",
-    "test:archive": "node --test runtime/archive/test/*.test.mjs",
+    "test:archive": "bun test --timeout 60000 runtime/archive/test/*.test.mjs",
     "test:workspace": "bun run build:workspace && bun run suite:workspace",
     "setup:types": "bun run build && bun scripts/host-types.ts",
     "suite:npm": "bun test adapters/npm/test",
     "suite:claude-code": "claude plugin test dist/plugin",
     "suite:codex": "bun test adapters/codex/test",
-    "suite:workspace": "node --test workspace/test/*.test.mjs && bun test workspace/test/web.test.ts",
+    "suite:workspace": "bun test --timeout 60000 workspace/test/*.test.mjs && bun test workspace/test/web.test.ts",
     "validate:plugin": "claude plugin validate dist/plugin"
   },
   "devDependencies": {
@@ -58,6 +58,7 @@
     "hast-util-to-dom": "4.1.0",
     "i18next": "27.2.12",
     "lefthook": "^2.2.2",
+    "lmdb": "3.5.12",
     "playwright-core": "1.66.0",
     "rehype-sanitize": "6.0.0",
     "remark-frontmatter": "5.0.0",
@@ -72,8 +73,7 @@
     "vite": "8.4.2",
     "zod": "4.6.7"
   },
-  "dependencies": {
-    "fs-ext-extra-prebuilt": "2.2.17",
-    "lmdb": "3.5.12"
+  "engines": {
+    "bun": ">=1.4.5"
   }
 }

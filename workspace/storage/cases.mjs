@@ -103,8 +103,8 @@ function changeComment(row, action, input) {
 
 function boardSnapshot(db, { archived, previous }) {
   // transactionSync serializes writers while we take the revision and the rows together.
-  const revision = db ? db.getStats().lastTxnId : 0
-  const tag = `"board-${archived ? 'archive' : 'active'}-${revision}"`
+  const revision = db ? db.revision() : 0
+  const tag = `"board-sqlite-${archived ? 'archive' : 'active'}-${revision}"`
   if (tag === previous) return { tag, rows: null }
   const rows = []
   if (!db) return { tag, rows }

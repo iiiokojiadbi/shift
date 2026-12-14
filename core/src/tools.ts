@@ -241,7 +241,7 @@ const ROWS: readonly Row[] = [
       if (raw.section === 'backup') return { result: await backupReport(project) }
       if (raw.section === 'migration') return { result: await migrationReport(project) }
       if (raw.section === 'tasks' || raw.section === 'sbd') return { result: await tasksView(project) }
-      if (raw.section === 'runtime') return { result: 'LMDB archive' }
+      if (raw.section === 'runtime') return { result: 'SQLite archive' }
       return { deny: 'Expected section backup, migration, runtime or tasks.' }
     },
   },

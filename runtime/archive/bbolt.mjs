@@ -21,6 +21,8 @@ function hasMagic(buffer, offset, magic) {
 export function archiveFormat(fd) {
   const header = Buffer.alloc(28)
   const bytes = readSync(fd, header, 0, header.length, 0)
+  if (!bytes) return 'empty'
+  if (header.subarray(0, 16).equals(Buffer.from('SQLite format 3\0'))) return 'sqlite'
   if (bytes === migrationMarker.length && header.subarray(0, bytes).equals(migrationMarker)) return 'retired'
   for (const offset of [0, ...pageSizes]) {
     const count = offset === 0 ? bytes : readSync(fd, header, 0, header.length, offset)

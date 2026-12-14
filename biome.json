@@ -15,10 +15,7 @@
   },
   "javascript": {
     "formatter": {
-      "quoteStyle": "single",
-      "semicolons": "asNeeded",
-      "arrowParentheses": "asNeeded",
-      "trailingCommas": "all"
+      "enabled": false
     }
   }
 }

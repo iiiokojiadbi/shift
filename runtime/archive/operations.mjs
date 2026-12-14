@@ -492,7 +492,7 @@ export function transact(store, r) {
     if (r.key === 'migration') {
       // Match the shared import view. Never expose a session's private working letter.
       return {
-        format: store.legacy ? 'bbolt' : 'LMDB',
+        format: store.legacy ? 'bbolt' : 'SQLite',
         converted,
         records: currentRecords(store, ''),
         waiting: [...store.waiting.entries()].length,

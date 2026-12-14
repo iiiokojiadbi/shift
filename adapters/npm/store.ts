@@ -37,12 +37,14 @@ export function startupPort(root: string): StartupRolePort {
 export const nodeStore: Store = {
   nativeRecords: true,
   openWorkspace: async root => {
-    await promisify(execFile)('node', [workspace, 'web', '--project', root, '--no-open'], {
+    await promisify(execFile)('bun', ['--no-env-file', '--no-install', workspace, 'web', '--project', root, '--no-open'], {
+      cwd: here,
       timeout: 150000,
     })
   },
   archive: async (root, request) => {
-    const child = promisify(execFile)('node', [archive, resolve(root, '.shift/history.db')], {
+    const child = promisify(execFile)('bun', ['--no-env-file', '--no-install', archive, resolve(root, '.shift/history.db')], {
+      cwd: here,
       timeout: 150_000,
       maxBuffer: 64 * 1024 * 1024,
     })

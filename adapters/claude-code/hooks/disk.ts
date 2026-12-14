@@ -14,7 +14,10 @@ export function claudeStore($: EngineInterface): Store {
   return {
     nativeRecords: true,
     openWorkspace: async root => {
-      const child = $.process.spawn({ argv: ['node', `${$.plugin.root}/workspace/cli.mjs`, 'web', '--project', root, '--no-open'] })
+      const child = $.process.spawn({
+        cwd: $.plugin.root,
+        argv: ['bun', '--no-env-file', '--no-install', `${$.plugin.root}/workspace/cli.mjs`, 'web', '--project', root, '--no-open'],
+      })
       for (;;) {
         const part = await child.next()
         if (part.done) {
@@ -24,7 +27,11 @@ export function claudeStore($: EngineInterface): Store {
       }
     },
     archive: async (root, request) => {
-      const child = $.process.spawn({ argv: ['node', `${$.plugin.root}/archive/cli.mjs`, `${root}/.shift/history.db`], input: request })
+      const child = $.process.spawn({
+        cwd: $.plugin.root,
+        argv: ['bun', '--no-env-file', '--no-install', `${$.plugin.root}/archive/cli.mjs`, `${root}/.shift/history.db`],
+        input: request,
+      })
       const stdout: string[] = [],
         stderr: string[] = []
       for (;;) {

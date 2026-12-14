@@ -1,41 +1,24 @@
 import { deepStrictEqual } from 'node:assert/strict'
-import { lstatSync } from 'node:fs'
-import { join } from 'node:path'
-import dependency from './dependencies.cjs'
+
+export { openStore } from './sqlite.mjs'
+
 import { contentID } from './records.mjs'
 
 const bucketNames = ['shifts', 'contents', 'working', 'waiting']
 const formatKey = 'meta:format'
 export const migrationKey = 'meta:migration'
 
-export function openStore(path, readOnly = false) {
-  const directory = lstatSync(path, { throwIfNoEntry: false })?.isDirectory()
-  const lock = lstatSync(directory ? join(path, 'lock.mdb') : `${path}-lock`, { throwIfNoEntry: false })
-  if (lock && !lock.isFile()) throw new Error('expected a regular archive lock file')
-  return dependency('lmdb').open(path, {
-    readOnly,
-    noSubdir: !directory,
-    overlappingSync: false,
-    permissionsMode: 0o600,
-  })
-}
-
 export function readStore(db, callback) {
-  const transaction = db.useReadTransaction()
-  try {
-    return callback(transaction)
-  } finally {
-    transaction.done()
-  }
+  return db.read(callback)
 }
 
 function table(db, name, transaction) {
-  // Keep arbitrary session IDs and record names within LMDB's key-size limit.
+  // Preserve hashed keys from previous archives.
   const hashed = name === 'waiting' || name === 'working'
   const prefix = `${name}:`
   const range = { start: prefix, end: `${name};`, transaction }
   const physicalKey = key => prefix + (hashed ? contentID(key) : key)
-  // The message pack decoder rewrites __proto__ object properties. File names are data.
+  // Keep the original entry array encoding for arbitrary file names.
   const decode = value => (name === 'shifts' && value !== undefined ? { ...value, files: Object.fromEntries(value.files) } : value)
   return {
     get(key) {
@@ -68,7 +51,7 @@ function table(db, name, transaction) {
 }
 
 export function archiveStore(db, transaction) {
-  if (db.get(formatKey, { transaction }) !== 'shift-lmdb-v1') throw new Error('unrecognized shift archive')
+  if (db.get(formatKey, { transaction }) !== 'shift-sqlite-v1') throw new Error('unrecognized shift archive')
   const buckets = Object.fromEntries(bucketNames.map(name => [name, table(db, name, transaction)]))
   return {
     ...buckets,
@@ -109,7 +92,7 @@ export function legacyStore(snapshot) {
 
 export function populateStore(db, snapshot, migration) {
   db.transactionSync(() => {
-    db.putSync(formatKey, 'shift-lmdb-v1')
+    db.putSync(formatKey, 'shift-sqlite-v1')
     if (!snapshot) return
     const store = archiveStore(db)
     if (snapshot.initialized) store.initialize()

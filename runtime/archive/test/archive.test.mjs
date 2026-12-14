@@ -21,7 +21,7 @@ import { promisify } from 'node:util'
 import { gunzipSync } from 'node:zlib'
 import { archiveCall } from '../archive.mjs'
 import { migrationMarker } from '../bbolt.mjs'
-import dependency from '../dependencies.cjs'
+import { lockLegacy } from '../migration.mjs'
 import { transact } from '../operations.mjs'
 import { contentID, recordKey } from '../records.mjs'
 import { legacyStore } from '../store.mjs'
@@ -271,7 +271,7 @@ test('legacy reads and verified migration preserve receipts, pending replay and 
   assert.deepEqual(readFileSync(`${path}.bbolt`), fixture)
   assert.equal(await call(waiting), held)
   assert.deepEqual(await call(current), working)
-  assert.deepEqual(await call(audit), { ...old, format: 'LMDB', converted: true })
+  assert.deepEqual(await call(audit), { ...old, format: 'SQLite', converted: true })
   assert.equal(await call({ ...current, key: 'upgrade' }), true)
   assert.deepEqual(await call({ action: 'list' }), entries)
   await assert.rejects(call({ action: 'delete', id: held }), /waiting letter/)
@@ -291,11 +291,10 @@ test('migration waits for the legacy writer lock and concurrent retries preserve
   const path = temporary(t)
   writeFileSync(path, fixture)
   const fd = openSync(path, 'r+')
-  const { flockSync } = dependency('fs-ext-extra-prebuilt')
   let completed = false
   let calls
   try {
-    flockSync(fd, 'exnb')
+    await lockLegacy(fd, true)
     calls = Promise.all([cliCall(path, migrate), cliCall(path, migrate), cliCall(path, waiting)]).finally(() => {
       completed = true
     })
@@ -311,7 +310,7 @@ test('migration waits for the legacy writer lock and concurrent retries preserve
   assert.equal(receipt, held)
 })
 
-test('migration recovers a process interrupted between retiring bbolt and publishing LMDB', { skip: windows }, async t => {
+test('migration recovers a process interrupted between retiring bbolt and publishing SQLite', { skip: windows }, async t => {
   const path = temporary(t)
   writeFileSync(path, fixture)
   const preloader = join(dirname(path), 'interrupt.cjs')
@@ -349,7 +348,7 @@ test('damaged legacy data refuses migration before making changes', { skip: wind
   assert.equal(existsSync(`${path}.bbolt`), false)
 })
 
-test('a converted data.mdb opens in the LMDB directory layout', { skip: windows }, async t => {
+test('a converted data.mdb opens in the SQLite directory layout', { skip: windows }, async t => {
   const source = temporary(t)
   const destination = temporary(t)
   writeFileSync(source, fixture)
@@ -361,7 +360,7 @@ test('a converted data.mdb opens in the LMDB directory layout', { skip: windows 
   assert.equal(await archiveCall(destination, begin('portable')), 's-0000000000000064')
 })
 
-test('Windows refuses in-place bbolt migration and creates fresh LMDB archives in a directory', { skip: !windows }, async t => {
+test('Windows refuses in-place bbolt migration and creates fresh SQLite archives in a directory', { skip: !windows }, async t => {
   const legacy = temporary(t)
   const fresh = temporary(t)
   writeFileSync(legacy, fixture)

@@ -76,7 +76,7 @@ Open **Ideas** in its own sidebar section below Archive. The page contains headi
 
 **Save** or Ctrl+Enter (Cmd+Enter on macOS) applies all edits together, including changes hidden by the search. You can restore a removed group or point until you save. If another window changed a group you edited, the whole save is rejected and the draft remains open. Copy the edits before reopening Ideas to see the new revision.
 
-Ideas live in a separate LMDB database under `.shift/ideas/`. They have no status, case ID or effect on the board. The CLI and browser use the same IDs, revisions and atomic save.
+Ideas live in a separate SQLite database under `.shift/ideas/`. They have no status, case ID or effect on the board. The CLI and browser use the same IDs, revisions and atomic save.
 
 ```sh
 sft idea create "Release" --point "Check notes" --point "Test install"
@@ -108,7 +108,7 @@ Open the board to drag a case between columns, or use its status selector on a s
 
 All cases groups each visible epic with its matching cases. The selected order applies at the top level and within each group. When the epic is archived or a filter hides it, its matching cases appear at the top level with the parent ID. The board and archive keep their flat layout.
 
-The board, list and archive request card summaries. Each refresh sends the last view’s ETag. If the LMDB transaction ID is unchanged, the server skips the case scan and replies with an empty HTTP 304 response.
+The board, list and archive request card summaries. Each refresh sends the last view’s ETag. If the SQLite board generation is unchanged, the server skips the case scan and replies with an empty HTTP 304 response.
 
 A case can stand alone or belong to one epic in the same project. Set Kind to Epic to group work. Choose unassigned cases directly on a new or existing epic, or select a saved epic on a case. Saving an epic applies its pending links and removals in the same transaction. A conflicting child edit cancels the entire save. Criteria and comment writing are for ordinary cases. Changing a case into an epic hides existing criteria and comments without deleting them. Open a linked case from its epic or follow the reverse link from a case. Archiving preserves existing links and does not archive the children. Archived epics cannot accept new children. Detach all children, including archived ones, before changing an epic into a case. Existing cards without a kind are ordinary cases.
 

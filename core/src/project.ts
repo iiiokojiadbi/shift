@@ -192,9 +192,10 @@ export async function loadProject(
   if (lifecycle === 'start' && !current.upgradeMark) {
     try {
       await queueUpgrade(current, document.version < SETTINGS_SCHEMA)
-    } catch {
-      current.problem =
-        'Unable to prepare the upgrade review. Check archive access, Git exclusions and write access to .shift/, then reopen the project.'
+    } catch (error) {
+      current.problem = String(error).includes('sft migrate')
+        ? 'Stop older clients and run sft migrate in this project before reopening it.'
+        : 'Unable to prepare the upgrade review. Check archive access, Git exclusions and write access to .shift/, then reopen the project.'
       return current
     }
     upgradeMark = Boolean(current.upgradeMark)

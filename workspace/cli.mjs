@@ -1,4 +1,4 @@
-#!/usr/bin/env node
+#!/usr/bin/env -S bun --no-env-file --no-install --config=/dev/null
 import { execute } from './cli/commands.mjs'
 
 try {
