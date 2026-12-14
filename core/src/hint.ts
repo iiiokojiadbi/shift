@@ -71,9 +71,11 @@ export function contextProgress(gauge: Gauge, reading: Reading) {
 // A reading that crosses both milestones gives only the final hint.
 export function shiftHint(current: Gauge, reading: Reading): { gauge: Gauge; text: string | null } {
   const { tokens, window, threshold, hintTargets: overrides, softHints } = reading
+  // A confirmed automatic replacement can precede the first usage reading of the new history.
+  if (current.unassisted) return { gauge: { ...current, base: current.base ?? tokens ?? null, unassisted: false }, text: UNASSISTED_HINT }
   if (tokens === undefined) return { gauge: current, text: null }
   const gauge = rebased(current, tokens)
-  if (gauge.base === null) return { gauge: { ...gauge, base: tokens, unassisted: false }, text: gauge.unassisted ? UNASSISTED_HINT : null }
+  if (gauge.base === null) return { gauge: { ...gauge, base: tokens }, text: null }
 
   const limit = threshold ?? window
   const targets = hintTargets(limit, overrides, softHints)
@@ -238,14 +240,20 @@ export async function offerHint(keeper: GaugeKeeper): Promise<{ text: string; ta
     delete offered.gauge
     delete offered.text
     delete offered.seen
-    // The next prompt retries an unconfirmed estimate. Tools respect the reservation meanwhile.
-    const { offeredProgress: _prior, ...now } = complete(current)
+    // The next prompt retries an unconfirmed offer. Tools can set the first baseline meanwhile.
+    const { offeredProgress: _prior, offeredRecovery, ...now } = complete(current)
+    if (offeredRecovery !== undefined) now.unassisted = true
     const hint = shiftHint(now, reading)
     if (hint.text === null) return hint.gauge
     offered.gauge = hint.gauge
     offered.text = hint.text
     offered.seen = now
 
+    if (hint.text === UNASSISTED_HINT) {
+      // A later automatic reset can have the same null base. Only this offer's receipt can clear it.
+      offered.gauge = { ...hint.gauge, offeredRecovery: Math.random() }
+      return offered.gauge
+    }
     return hint.text.startsWith(PROGRESS_PREFIX) ? { ...now, offeredProgress: hint.gauge.progressAt } : now
   })
   const { gauge: given, text, seen } = offered
@@ -256,6 +264,11 @@ export async function offerHint(keeper: GaugeKeeper): Promise<{ text: string; ta
     // Never over a newer count: a tool's hint given meanwhile, or a stretch begun since, stands.
     take: () =>
       keeper.update(current => {
+        if (given.offeredRecovery !== undefined) {
+          if (current.offeredRecovery !== given.offeredRecovery) return current
+          const { offeredRecovery: _receipt, ...rest } = current
+          return rest
+        }
         if (!sameStretch(seen, current)) return current
         const { offeredProgress: _offered, ...rest } = current
         return {

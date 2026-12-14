@@ -63,6 +63,34 @@ test('after a let-go the count is whole from its start; one the agent did not as
   expect(kept.restores).toBe(0)
 })
 
+test('a confirmed reset can warn before usage is known, retry a dropped prompt and start counting later', async () => {
+  const reading: Reading = { tokens: undefined, window: 500_000, threshold: undefined }
+  const { port, kept } = keeper(reading)
+  kept.gauge = letGoGauge(true)
+  expect((await offerHint(port))?.text).toContain('without your shift')
+  expect(await takeHint(port)).toBeNull()
+  reading.tokens = 45_000
+  expect(await takeHint(port)).toBeNull()
+  const retry = await offerHint(port)
+  expect(retry?.text).toContain('without your shift')
+  await retry?.take()
+  expect(kept.gauge).toMatchObject({ base: 45_000, unassisted: false })
+  expect(await offerHint(port)).toBeNull()
+  expect(await takeHint(port)).toBeNull()
+})
+
+test('an older receipt cannot acknowledge another automatic reset before its first reading', async () => {
+  const { port, kept } = keeper({ tokens: undefined, window: 500_000, threshold: undefined })
+  kept.gauge = letGoGauge(true)
+  const first = await offerHint(port)
+  kept.gauge = letGoGauge(true)
+  await first?.take()
+  expect(kept.gauge.unassisted).toBe(true)
+  const second = await offerHint(port)
+  await first?.take()
+  expect(await offerHint(port)).toMatchObject({ text: second?.text })
+})
+
 test('a fresh process restores only once a reading is there; the hint given before is not repeated then', async () => {
   const blind = keeper({ tokens: undefined, window: 1_000_000, threshold: undefined }, {}, 20_000)
   blind.kept.gauge = FRESH_GAUGE

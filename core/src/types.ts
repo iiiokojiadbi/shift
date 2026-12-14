@@ -12,6 +12,7 @@ export type Gauge = {
   hinted: number | null
   progressAt?: number
   offeredProgress?: number
+  offeredRecovery?: number
   unassisted: boolean
   growth: Record<string, number>
   whole: boolean

@@ -76,11 +76,16 @@ function stubSession(
   })
   const archive = Object.assign(emptyArchive(), {
     contexts: [] as Record<string, unknown>[],
+    letterState: 'missing',
     counts: { todo: 3, hold: 1, inProgress: 2, ideas: 4 },
   })
   on('process.spawn', async function* (_$, request) {
     if (!request.argv.some(arg => arg.endsWith('/archive/cli.mjs'))) throw new Error('Unexpected native process.')
     const input = JSON.parse(request.input ?? '{}') as Record<string, unknown>
+    if (input.action === 'letter-state') {
+      yield { stream: 'stdout', text: JSON.stringify(archive.letterState) }
+      return { value: { code: 0, signal: null } }
+    }
     if (input.action === 'task-counts') {
       yield { stream: 'stdout', text: JSON.stringify(archive.counts) }
       return { value: { code: 0, signal: null } }
@@ -571,6 +576,89 @@ test('the guide directs agents to the project CLI without exposing task tools', 
   const letter = await $.tool.call({ tool: 'mcp__shift__shift_guide', section: 'letter' })
   expect(String(letter.result)).toContain('Where I am')
   expect(String(letter.result)).not.toContain('sft case show')
+})
+
+test('precompute guides only the main summary and leaves the stretch and session block alone', async ($, on) => {
+  const files = project()
+  let tokens = 20_000
+  stubSession(on, files, [], () => tokens, 0, [], undefined, 1_000_000)
+  const instructions: (string | undefined)[] = []
+  on('session.compact', (_$, e) => {
+    instructions.push(e.instructions)
+    if (e.trigger === 'auto') return { skip: 'cancelled' }
+    return { messages: [{ role: 'user', text: 'summary', toolUses: [] }] }
+  })
+  on('prompt.submit', (_$, e) => ({ text: e.text, context: e.context }))
+  on('prompt.compose', () => ({ sections: [] }))
+  const block = async () =>
+    (
+      await $.prompt.compose({ model: 'm', promptModel: 'm', surfaces: [], tools: [], outputStyle: null, traits: [] } as never)
+    ).sections.find(s => s.id === 'shift:files')?.text
+  const prompt = async () => JSON.stringify(await $.prompt.submit({ text: 'go', origin: { kind: 'composer' }, wait: false }))
+  const messages = [{ role: 'user' as const, text: 'old', toolUses: [] }]
+  on('tool.register', () => ({ value: undefined as never }))
+  on('command.register', () => ({ value: undefined as never }))
+  await prompt()
+  const original = await block()
+  expect(original).toContain('OWNER.md')
+  files.set('/proj/.shift/OWNER.md', '# Owner decisions\n\n## Scope\n\n- FRESH RULE')
+  tokens = 250_000
+  await $.session.compact({ trigger: 'precompute', messages, instructions: 'prior' })
+  await $.session.compact({ trigger: 'precompute', messages, instructions: 'child', agentId: 'child' })
+  await $.session.compact({ trigger: 'auto', messages, instructions: 'prior' })
+  expect(instructions[0]).toContain('prior\n\nThe agent did not shift')
+  expect(instructions[1]).toBe('child')
+  expect(instructions[2]).toBe(instructions[0])
+  expect(await block()).toBe(original)
+  expect(await prompt()).not.toContain('without your shift')
+  expect(String((await $.tool.call({ tool: 'mcp__shift__shift_status' })).result)).toContain('Since the last shift: +230K.')
+  await $.session.compact({ trigger: 'manual', messages, instructions: 'my focus' })
+  expect(instructions[3]).toBe('my focus')
+  expect(await block()).toContain('FRESH RULE')
+  expect(await prompt()).not.toContain('without your shift')
+})
+
+test('automatic installation without a new compact call needs both cause and a stored main boundary', async ($, on) => {
+  const files = project()
+  files.delete('/proj/.shift/letter.md')
+  let tokens = 20_000
+  const archive = stubSession(on, files, [], () => tokens, 0, [], undefined, 1_000_000)
+  archive.letterState = 'changed'
+  on('classic.PostCompact', () => ({}))
+  on('prompt.submit', (_$, e) => ({ text: e.text, context: e.context }))
+  const prompt = async () => JSON.stringify(await $.prompt.submit({ text: 'go', origin: { kind: 'composer' }, wait: false }))
+  const post = (trigger: 'auto' | 'manual', agent_id?: string, session_id = 'sess') =>
+    $.classic.PostCompact({ trigger, agent_id, session_id, compact_summary: 'private summary' })
+  const boundary = (uuid: string, agentId?: string) =>
+    $.session.append({
+      door: 'compaction',
+      message: { type: 'system', name: 'compact_boundary', content: [] },
+      origin: { kind: 'unclassified' },
+      agentId,
+      uuid,
+    })
+  await prompt()
+  tokens = 250_000
+  await post('auto', 'child')
+  await post('auto', undefined, 'other')
+  await boundary('a')
+  expect(await prompt()).not.toContain('without your shift')
+  await post('auto')
+  await post('manual')
+  await boundary('b')
+  expect(await prompt()).not.toContain('without your shift')
+  await post('auto')
+  await boundary('c', 'child')
+  tokens = 45_000
+  expect(await prompt()).not.toContain('without your shift')
+  await boundary('d')
+  const first = await prompt()
+  expect(first).toContain('without your shift')
+  expect(first).toContain('Your working letter differs')
+  expect(first).not.toContain('private summary')
+  await boundary('e')
+  expect(await prompt()).not.toContain('without your shift')
+  expect(String((await $.tool.call({ tool: 'mcp__shift__shift_status' })).result)).toContain('Since the last shift: +0.')
 })
 
 test('a hint goes with a tool result and with a prompt, and a let-go starts a new stretch', async ($, on) => {

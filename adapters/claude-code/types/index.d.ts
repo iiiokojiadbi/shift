@@ -6,6 +6,7 @@ export type Gauge = {
   hinted: number | null
   progressAt?: number
   offeredProgress?: number
+  offeredRecovery?: number
   unassisted: boolean
   growth: Record<string, number>
   whole: boolean
@@ -131,6 +132,8 @@ declare module 'claude-code' {
       // true from a bare /unshift until its own prompt goes, or the owner's message comes first and makes it needless.
       resumeKick: boolean
       gauge: Gauge
+      // Session awaiting an automatic compact_boundary after classic.PostCompact.
+      autoBoundary: string | null
       // The harness's own let-go threshold and the window it was read for; a null limit when it lets nothing go by itself.
       limit: { window: number; limit: number | null } | null
       // false when the project's settings turn the mod off.

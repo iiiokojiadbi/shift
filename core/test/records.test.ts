@@ -144,8 +144,9 @@ test('the effective limit sets the soft and final milestones, once each per stre
   expect(small(257_000)).toBeNull()
 
   gauge = { ...FRESH_GAUGE, unassisted: true }
+  expect(step(undefined)).toContain('without your shift')
   expect(step(undefined)).toBeNull()
-  expect(step(430_000)).toContain('without your shift')
+  expect(step(430_000)).toBeNull()
   expect(step(454_999)).toBeNull()
   expect(step(455_000)).toContain('455K of 500K')
   gauge = FRESH_GAUGE

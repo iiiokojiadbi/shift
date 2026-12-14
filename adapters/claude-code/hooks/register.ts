@@ -62,6 +62,7 @@ const started = atom({ plugin: 'shift', key: 'started' } as const, true)
 const files = atom({ plugin: 'shift', key: 'files' } as const, null)
 const filesSession = atom({ plugin: 'shift', key: 'filesSession' } as const, null)
 const gauge = atom({ plugin: 'shift', key: 'gauge' } as const, FRESH_GAUGE)
+const autoBoundary = atom({ plugin: 'shift', key: 'autoBoundary' } as const, null as string | null)
 const resumeKick = atom({ plugin: 'shift', key: 'resumeKick' } as const, false)
 const looks = atom({ plugin: 'shift', key: 'looks' } as const, FRESH_LOOKS)
 // The message a let-go puts into the compaction's replacement history, with the instructions its /compact was asked
@@ -375,9 +376,26 @@ export const register: Register = on => {
     return ended
   })
 
+  // A prepared summary may be installed without a fresh session.compact. PostCompact identifies the cause,
+  // and the stored boundary proves replacement. Neither the summary nor a token drop proves both.
+  on('classic.PostCompact', async ($, e, next) => {
+    if (e.agent_id === undefined && (await roleOf($)) === 'main' && (await read($, enabled))) {
+      const session = await $.session.id()
+      if (e.session_id === session) await update($, autoBoundary, () => (e.trigger === 'auto' ? session : null))
+    }
+    return next(e)
+  }).catch((_$, e, next) => next(e))
+
   // Every row of the main history is counted by source.
   on('session.append', async ($, e, next) => {
     if ((await roleOf($, e)) !== 'main' || !(await read($, enabled))) return next(e)
+    if (e.door === 'compaction' && e.message.name === 'compact_boundary') {
+      const stored = await next(e)
+      if (stored.message && (await read($, autoBoundary)) === (await $.session.id())) {
+        await resetHistory($, true)
+      }
+      return stored
+    }
     const source = growthSource(e.door, e.origin)
     if (source !== null) await countGrowth($, source, e.message.content)
 
@@ -439,13 +457,13 @@ export const register: Register = on => {
   // raised (handover.ts), so everything admitted after the compaction reads the letter first. Only the token readings
   // pass back to the shift loop.
   on('session.compact', async ($, e, next) => {
-    if ((await roleOf($, e)) !== 'main') return next(e)
-    const done = await next(e)
-    if (e.agentId === undefined && e.trigger !== 'precompute' && done.messages !== undefined && (await read($, enabled))) {
-      await update($, gauge, () => letGoGauge(e.trigger === 'auto'))
-      await loadFiles($, await projectOf($), false)
-    }
-    if ('skip' in done) return done
+    if ((await roleOf($, e)) !== 'main' || !(await read($, enabled))) return next(e)
+    const automatic = e.trigger === 'auto'
+    const preparing = e.trigger === 'precompute'
+    const instructions = automatic || preparing ? unassistedInstructions((await projectOf($)).settings.files) : undefined
+    const done = await next(instructions ? { ...e, instructions: [e.instructions, instructions].filter(Boolean).join('\n\n') } : e)
+    if (preparing || done.messages === undefined) return done
+    await resetHistory($, automatic)
     // Only the compaction this let-go asked for, of the main history: an auto, precompute or subagent one, or another
     // manual one, must neither take the message nor stand for the shift's result — the let-go falls back instead.
     const carried = await read($, carry)
@@ -455,13 +473,13 @@ export const register: Register = on => {
 
     return { ...done, messages: [...done.messages, { role: 'user' as const, text: carried.text, toolUses: [] }] }
   }).catch((_$, e, next) => next(e))
+}
 
-  on('session.compact', { trigger: 'auto' }, async ($, e, next) => {
-    if ((await roleOf($, e)) !== 'main' || !(await read($, enabled))) return next(e)
-    const unassisted = unassistedInstructions((await projectOf($)).settings.files)
-
-    return next({ ...e, instructions: [e.instructions, unassisted].filter(Boolean).join('\n\n') })
-  }).catch((_$, e, next) => next(e))
+// The usual session.compact returns between PostCompact and the boundary row. Consume the fallback here too.
+async function resetHistory($: EngineInterface, automatic: boolean) {
+  await update($, autoBoundary, () => null)
+  await update($, gauge, () => letGoGauge(automatic))
+  await loadFiles($, await projectOf($), false)
 }
 
 // Who a row came from, as the hint names it; rows outside the model's history are not counted.
