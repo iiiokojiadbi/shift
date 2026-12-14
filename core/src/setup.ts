@@ -3,6 +3,7 @@ import { currentWorkProblem, sessionFiles, staleLayout } from './flows'
 import { BOARD, GUIDE_TOOL, MOD, SETTINGS } from './layout'
 import { formatK } from './markdown'
 import { migrationChecks, migrationInventory } from './migration'
+import { OWNER_HIGH, OWNER_REVIEW, ownerBudget } from './owner-budget'
 import type { Project } from './project'
 import { DEFAULT_SETTINGS, SETTING_KEYS, settingValue } from './settings'
 import { readRecords } from './store'
@@ -45,11 +46,21 @@ export async function setupReport(project: Project, loaded: string | null): Prom
       ? 'None: the records are in an older layout; see the Records section.'
       : `None yet: none of ${[settings.files.shift, settings.files.owner, settings.files.glossary].map(path => `\`${path}\``).join(', ')} is here.`
   const shown = settings.enabled ? doctrineChars : 0
+  const owner = files.some(f => f.path === settings.files.owner)
+    ? await project.store.read(`${project.root}/${settings.files.owner}`)
+    : null
+  const budget = owner ? await ownerBudget(project, owner) : null
   const block = [
     ...(files.length === 0 ? [none] : files.map(file => `- \`${file.path}\` — ${weight(fileBlock(file.path, file.text).length)}`)),
     ...(settings.enabled ? [`- the doctrine, the system prompt's "Shift" section — ${weight(doctrineChars)}`] : []),
     `- in all — ${weight(shown + files.reduce((sum, file) => sum + fileBlock(file.path, file.text).length, 0))}; tokens are estimated at ${CHARS_PER_TOKEN} characters each, more for text that is not English`,
     '',
+    ...(budget
+      ? [
+          `OWNER by role (${budget.estimated ? 'estimate' : 'o200k_base'}) — main ${budget.main}, worker ${budget.worker} tokens. Review at ${OWNER_REVIEW} and ${OWNER_HIGH}. Delivery stays complete.`,
+          '',
+        ]
+      : []),
     stale.length === 0
       ? "This session's block matches them."
       : `Changed or removed since this session's block was read: ${stale.map(path => `\`${path}\``).join(', ')}. The block is read at a session's start and after each shift, so the changes reach it after the next shift or in a new session; read the files themselves meanwhile.`,

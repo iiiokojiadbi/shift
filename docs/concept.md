@@ -17,6 +17,8 @@ Long work outlives the context window, and a harness's own compaction keeps a ge
 
 **Keeping project memory up to date should cost the agent so little that recording something now is easier than reconstructing it later.**
 
+**The cost of storing memory should not dictate the cost of bringing it into context.** Deliver every active owner rule to its recipients. Show the cost of that delivery so people can review what belongs in the record. Keep the details of a procedure, investigation or case where an agent can open them when needed.
+
 The project is narrow: only this loop. Not a transport between sessions, not orchestration. It replaced the `shift`/`unshift` skills, which did the same by hand and left the agent hard to resume when the records were loose. The rest of the design is in `docs/records.md` (what the agent keeps), `docs/hints.md` (when it is told to shift), `docs/architecture.md` (the code) and `docs/adapters.md` (each harness).
 
 Shift is not in a project until the owner asks for it. Until then it writes nothing there, adds nothing to the prompt and shows the agent one tool, `shift_start`. The start writes the settings, an empty board and one shared decision about language, and from then on the loop above runs. See [Starting a project](records.md#starting-a-project).

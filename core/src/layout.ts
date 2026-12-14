@@ -33,9 +33,6 @@ export const SHIFT_COMMAND = 'shift'
 // The board is the state of the work; past this it has turned into a diary.
 export const BOARD_MAX_LINES = 150
 
-// Owner decisions in force for the whole project; past this the code of rules has turned into a log.
-export const OWNER_MAX_LINES = 150
-
 // GLOSSARY.md comes into every session whole.
 export const GLOSSARY_MAX_LINES = 400
 

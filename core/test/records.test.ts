@@ -65,8 +65,8 @@ test("the owner's decisions are a code of rules beside the board", () => {
   expect(check({ ...WORK, owner: null })).toContain('No .shift/OWNER.md')
   expect(check({ ...WORK, owner: ' ' })).toContain('"none"')
   expect(check({ ...WORK, owner: `${OWNER} (19.10.2026)` })).toContain('rewrites the older line')
-  const long = Array.from({ length: 160 }, (_, i) => `- rule ${i}`).join('\n')
-  expect(check({ ...WORK, owner: long })).toContain('a log')
+  const long = Array.from({ length: 160 }, (_, i) => `- rule ${i}\n  Permanent`).join('\n')
+  expect(check({ ...WORK, owner: long })).toBeNull()
   expect(check({ ...WORK, owner: 'none' })).toBeNull()
 })
 

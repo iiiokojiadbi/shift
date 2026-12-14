@@ -26,6 +26,7 @@ const labels = {
   framing: 'sizeFraming',
   map: 'sizeMap',
   rules: 'sizeRules',
+  ownerGroup: 'ownerUngrouped',
   saved: 'sizeSaved',
   available: 'sizeAvailable',
   documentation: 'documentation',
@@ -49,7 +50,10 @@ export function renderSizes(root: HTMLElement, report: SizeTree, navigation: Nav
       setExpanded(value)
     }
     const group = !!row.children?.length
-    const label = () => (row.kind === 'estimate' ? t('sizeEstimate') : (row.path?.replace(/^\.shift\//, '') ?? t(labels[row.kind])))
+    const label = () =>
+      row.kind === 'estimate'
+        ? t('sizeEstimate')
+        : ((row.kind === 'ownerGroup' ? row.path : row.path?.replace(/^\.shift\//, '')) ?? t(labels[row.kind]))
     const share = total ? Math.min(100, (row.tokens * 100) / total) : 0
     return (
       <li>

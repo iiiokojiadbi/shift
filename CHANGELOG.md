@@ -2,6 +2,24 @@
 
 The adapters share the project's version number. Newest first.
 
+## 0.58.0
+
+**Upgrade note** — [Update Shift in every client](docs/install.md#upgrade-an-existing-project) before growing `OWNER.md` beyond 150 lines. Older clients still enforce the line limit.
+
+### Added
+
+- At startup and after a shift, the main agent sees one line with the number of cases in To Do, Hold and In Progress and the number of idea groups.
+- [Decisions](docs/workspace.md#edit-documentation-and-owner-decisions) shows the saved token totals for main and worker. Each heading shows the cost of the entire group across both decision pages. Expand `OWNER.md` in Context size for a breakdown by role.
+
+### Changed
+
+- [Owner decisions](docs/records.md#ownermd-glossarymd-shiftmd) now have advisory budgets of 3,000 and 5,000 tokens per role. The main agent gets a short reminder when a total crosses a threshold upward. All active rules still reach their recipients, and size never blocks saving or shifting.
+
+### Fixed
+
+- Editing a group with mixed recipients preserves each rule’s audience until you explicitly choose a shared recipient.
+- Switching between permanent and temporary decisions protects unsaved edits and prevents a pending save from leaving the other page with a stale revision.
+
 ## 0.57.0
 
 **Upgrade note** — If you registered a local checkout as a marketplace, run `bun run build` and [register its `dist/` directory](docs/development.md#other-development-installs) to keep testing local code. The root catalogs now install the published npm package. Existing npm users can update as usual.

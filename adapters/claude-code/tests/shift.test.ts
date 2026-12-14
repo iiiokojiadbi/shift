@@ -74,10 +74,17 @@ function stubSession(
       }),
     }
   })
-  const archive = Object.assign(emptyArchive(), { contexts: [] as Record<string, unknown>[] })
+  const archive = Object.assign(emptyArchive(), {
+    contexts: [] as Record<string, unknown>[],
+    counts: { todo: 3, hold: 1, inProgress: 2, ideas: 4 },
+  })
   on('process.spawn', async function* (_$, request) {
     if (!request.argv.some(arg => arg.endsWith('/archive/cli.mjs'))) throw new Error('Unexpected native process.')
     const input = JSON.parse(request.input ?? '{}') as Record<string, unknown>
+    if (input.action === 'task-counts') {
+      yield { stream: 'stdout', text: JSON.stringify(archive.counts) }
+      return { value: { code: 0, signal: null } }
+    }
     if (input.action === 'context-put') {
       archive.contexts.push(input)
       throw new Error('Context observation failed.')
@@ -527,8 +534,25 @@ test('the first SDK owner prompt keeps the full waiting letter and its receipt',
   on('prompt.submit', (_$, e) => ({ text: e.text, context: e.context }))
   const prompt = (text: string) => $.prompt.submit({ text, origin: { kind: 'sdk' }, wait: false })
   on('session.start', (_$, e) => e)
+  on('prompt.compose', () => ({ sections: [] }))
   await $.session.start({ cwd: '/proj', surface: null } as never)
+  const block = async () => {
+    const prepared = await $.prompt.compose({
+      model: 'm',
+      promptModel: 'm',
+      surfaces: [],
+      tools: [],
+      outputStyle: null,
+      traits: [],
+    } as never)
+    return prepared.sections.find(section => section.id === 'shift:files')?.text
+  }
+  expect(await block()).toContain('Hold 1')
+  archive.counts.hold = 5
   const first = await prompt('Continue working')
+  const refreshed = await block()
+  expect(refreshed).toContain('Hold 5')
+  expect(refreshed).not.toContain('Hold 1')
   const entries = first.context ?? []
   expect(entries.every(entry => entry.length <= 90_000)).toBe(true)
   expect(entries.join('\n')).toContain(large)
@@ -975,6 +999,9 @@ test('a context observation failure leaves the prepared Claude sections in place
   on('prompt.compose', () => ({ sections: [{ id: 'other', text: 'Other plugin', scope: 'session' }] }))
   await $.session.start({ cwd: '/proj', surface: null } as never)
   const prepared = await $.prompt.compose({ model: 'm', promptModel: 'm', surfaces: [], tools: [], outputStyle: null, traits: [] } as never)
+  expect(prepared.sections.find(section => section.id === 'shift:files')?.text).toContain(
+    'Cases · To Do 3 · Hold 1 · In Progress 2 | Idea groups 4',
+  )
   expect(archive.contexts).toEqual([
     {
       action: 'context-put',

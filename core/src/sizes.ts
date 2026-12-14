@@ -1,6 +1,7 @@
 import { mapBounds, mapParts, readMapped } from './docs'
-import { handBack, sessionFiles } from './flows'
+import { handBack, sessionFiles, taskCounts } from './flows'
 import { BOARD, KNOWLEDGE, KNOWLEDGE_GROUPS, knowledgeGroup, LETTER, NAMES } from './layout'
+import { ownerGroups, textCounts } from './owner-budget'
 import type { Project } from './project'
 import { archiveCall, hasArchive, NEXT_SAVED, type SavedEntry } from './saved'
 import { continuePrompt, fileBlock, renderHistoryEntry, renderRecent, renderSessionFiles, renderWorkerContext } from './texts/prompts'
@@ -18,6 +19,7 @@ const labels = {
   framing: 'Message framing',
   map: 'Documentation and knowledge map',
   rules: 'Project rules and framing',
+  ownerGroup: 'Ungrouped rules',
   documentation: 'Documentation',
   runbook: 'Runbooks',
   experience: 'Experience',
@@ -60,29 +62,25 @@ async function measure(project: Project, role: Role, included: Source[], outside
   }
   included.forEach(collect)
   outside.forEach(collect)
-  let counts: number[] | undefined
-  if (project.store.archive) {
-    const result = await archiveCall<number[]>(project, { action: 'count-tokens', texts }).catch(() => null)
-    if (Array.isArray(result) && result.length === texts.length && result.every(n => Number.isSafeInteger(n) && n >= 0)) counts = result
-  }
+  const { counts, estimated } = await textCounts(project, texts)
   const totalOf = (rows: SizeRow[]) => rows.reduce((n, row) => n + row.tokens, 0)
   let next = 0
   function render({ kind, path, text, children, target, remainder }: Source): SizeRow {
-    const measured = text === undefined ? undefined : counts ? counts[next++] : Math.ceil(text.length / 4)
+    const measured = text === undefined ? undefined : counts[next++]
     const items = children?.map(render)
     const sum = items ? totalOf(items) : 0
     if (items && remainder && measured !== undefined && measured > sum) items.push({ kind: remainder, tokens: measured - sum })
     return { kind, path, target, tokens: measured ?? sum, children: items }
   }
   const rows = included.map(render)
-  return { role, method: counts ? 'o200k_base' : 'estimate', total: totalOf(rows), included: rows, outside: outside.map(render) }
+  return { role, method: estimated ? 'estimate' : 'o200k_base', total: totalOf(rows), included: rows, outside: outside.map(render) }
 }
 
 export async function contextSizes(project: Project, { role = 'main', details = true }: Options = {}): Promise<SizeTree> {
   const files = await sessionFiles(project, { refresh: false, role })
   const worker = role === 'worker' ? renderWorkerContext(files, project.settings.docs.dirs.length > 0) : null
   const doctrine = worker?.observation.doctrine ?? sessionDoctrine(project.settings).doctrine
-  const session = worker?.text ?? [doctrine, renderSessionFiles(files)].filter(Boolean).join('\n\n')
+  const session = worker?.text ?? [doctrine, renderSessionFiles(files, await taskCounts(project))].filter(Boolean).join('\n\n')
   const rows: Source[] = [
     { kind: 'doctrine', text: doctrine },
     ...files.map(({ path, text }): Source => ({ kind: 'file', path, text: fileBlock(path, text) })),
@@ -95,6 +93,13 @@ export async function contextSizes(project: Project, { role = 'main', details = 
     const file = rows.find(row => row.path === path)
     if (!file) continue
     if (target) file.target = target
+    if (path === paths.owner && details) {
+      const groups = ownerGroups(text).filter(group => group.text)
+      if (groups.length) {
+        file.children = groups.map(group => ({ kind: 'ownerGroup', path: group.heading, text: group.text }))
+        file.remainder = 'framing'
+      }
+    }
     if (path !== paths.shift) continue
     const lines = text.split('\n')
     const { start, end } = mapBounds(lines)

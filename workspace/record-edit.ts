@@ -6,6 +6,7 @@ import { readingPath, readMapped } from '../core/src/docs'
 import { documentVersion } from '../core/src/documents'
 import { KNOWLEDGE } from '../core/src/layout'
 import { mechanismStatus } from '../core/src/mechanisms'
+import { ownerBudget } from '../core/src/owner-budget'
 import { basename, dirname, isInside } from '../core/src/paths'
 import type { Project } from '../core/src/project'
 import { checkKnowledge, checkOwner, isMechanism } from '../core/src/records'
@@ -73,7 +74,13 @@ function destination(project: Project, section: string, id?: string) {
   return { path, owner, knowledge, file }
 }
 
-export async function editRecord(project: Project, section: string, id?: string, change?: { revision: string; text: string }) {
+export async function editRecord(
+  project: Project,
+  section: string,
+  id?: string,
+  change?: { revision: string; text: string },
+  report = false,
+) {
   const { path, file, owner, knowledge } = destination(project, section, id)
   if (!owner && !knowledge) return { ...(await documentVersion(project, path, change)), generatedToc: project.settings.docs.toc }
   const address = `${project.root}/${path}`
@@ -90,6 +97,7 @@ export async function editRecord(project: Project, section: string, id?: string,
   const result = async (text: string, revision: string) => ({
     text,
     revision,
+    ...(owner && report ? { budget: await ownerBudget(project, text, true) } : {}),
     ...(knowledge && isMechanism(path) ? { mechanism: await mechanismStatus(project, path, text) } : {}),
   })
   if (!change) return result(base ?? '', revision)

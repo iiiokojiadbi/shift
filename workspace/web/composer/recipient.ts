@@ -2,11 +2,13 @@ import { type Editor, Extension } from '@tiptap/core'
 import type { Node as Block } from '@tiptap/pm/model'
 import { Plugin } from '@tiptap/pm/state'
 import { Decoration, DecorationSet } from '@tiptap/pm/view'
-import type { Recipient } from '../../decisions'
+import type { OwnerTotals } from '../../../core/src/owner-budget'
+import { type Recipient, sharedRecipient } from '../../decisions'
 import { t } from '../i18n'
 import { localize } from '../ui'
 import styles from './visual.module.css'
 
+type Selection = Recipient | 'mixed'
 const choices: Recipient[] = ['main', 'all', 'worker']
 
 // The heading owns its group's recipient. The document owns any ungrouped rules.
@@ -16,29 +18,32 @@ export const recipients = Extension.create({
   addGlobalAttributes() {
     const internal = { default: null, rendered: false, keepOnSplit: false }
     return [
+      { types: ['listItem'], attributes: { originalRecipient: internal } },
       { types: ['heading', 'doc'], attributes: { recipient: internal } },
       { types: ['heading'], attributes: { originalGroup: internal } },
     ]
   },
 })
 
-export function recipientEditor(editor: Editor, initial: readonly Recipient[][]) {
+export function recipientEditor(editor: Editor, initial?: readonly Recipient[][], costs?: readonly (OwnerTotals | undefined)[]) {
   let group = 0
   function load(node: Block): Block {
     if (node.type.name !== 'heading' || node.attrs.level !== 2) return node
-    const recipient = initial[++group]?.[0] ?? 'all'
+    const recipient = sharedRecipient(initial?.[++group] ?? [])
     return node.type.create({ ...node.attrs, recipient }, node.content, node.marks)
   }
-  const ungrouped = (doc: Block): Recipient => doc.attrs.recipient ?? initial[0]?.[0] ?? 'all'
+  const ungrouped = (doc: Block): Selection => doc.attrs.recipient ?? sharedRecipient(initial?.[0] ?? [])
   function read(doc: Block) {
-    const result: Recipient[] = []
+    const result: (Recipient | null)[] = []
     let current = ungrouped(doc)
-    doc.descendants(node => {
+    doc.descendants((node, _pos, parent) => {
       if (node.type.name === 'heading' && node.attrs.level === 2) current = node.attrs.recipient ?? 'all'
       if (node.type.name === 'sourceBlock') {
-        for (const _ of String(node.attrs.source).matchAll(/^- /gm)) result.push(current)
+        for (const _ of String(node.attrs.source).matchAll(/^- /gm))
+          result.push(current === 'mixed' ? (parent?.attrs.originalRecipient ?? null) : current)
       }
-      if (node.type.name === 'paragraph' && node.textContent.trim()) result.push(current)
+      if (node.type.name === 'paragraph' && node.textContent.trim())
+        result.push(current === 'mixed' ? (parent?.attrs.originalRecipient ?? null) : current)
     })
     return result
   }
@@ -49,20 +54,52 @@ export function recipientEditor(editor: Editor, initial: readonly Recipient[][])
           const widgets: Decoration[] = []
           let named = false
           let first = true
-          doc.descendants((node, pos) => {
+          let current = ungrouped(doc)
+          doc.descendants((node, pos, parent) => {
+            if (current === 'mixed' && node.type.name === 'paragraph' && parent?.attrs.originalRecipient)
+              widgets.push(Decoration.node(pos, pos + node.nodeSize, { 'data-rule-role': parent.attrs.originalRecipient }))
             const heading = node.type.name === 'heading' && node.attrs.level === 2
             if (heading) {
               named = true
+              current = node.attrs.recipient ?? 'all'
               if (!node.textContent.trim()) return
             } else if (named || !first || node.type.name !== 'paragraph' || !node.textContent.trim()) return
             first = false
-            const current: Recipient = heading ? (node.attrs.recipient ?? 'all') : ungrouped(doc)
-            widgets.push(Decoration.node(pos, pos + node.nodeSize, { class: styles.groupLabel || '' }))
+            const slot = heading ? node.attrs.originalGroup : -1
+            const cost = slot == null ? undefined : costs?.[slot + 1]
+            const show = cost && (cost.main || cost.worker)
+            if (!initial && !show) return
+            widgets.push(
+              Decoration.node(pos, pos + node.nodeSize, { class: styles.groupLabel || '', ...(show ? { 'data-has-cost': '' } : {}) }),
+            )
+            if (cost && show) {
+              widgets.push(
+                Decoration.widget(
+                  pos + node.nodeSize - 1,
+                  () => {
+                    const label = document.createElement('span')
+                    label.className = styles.cost || ''
+                    label.dataset.groupCost =
+                      cost.main && cost.worker && cost.main !== cost.worker
+                        ? `${cost.main} / ${cost.worker}`
+                        : String(cost.main || cost.worker)
+                    localize(label, () => {
+                      label.title = t('ownerGroupCost', cost)
+                      label.setAttribute('aria-label', label.title)
+                    })
+                    return label
+                  },
+                  { key: `cost-${slot}`, side: 1, stopEvent: () => true, ignoreSelection: true },
+                ),
+              )
+            }
+            if (!initial) return
+            const selected = current
             widgets.push(
               Decoration.widget(
                 pos + node.nodeSize - 1,
                 () =>
-                  picker(current, recipient => {
+                  picker(selected, recipient => {
                     if (!editor.isEditable) return
                     const { tr } = editor.state
                     if (heading) tr.setNodeAttribute(pos, 'recipient', recipient)
@@ -82,7 +119,7 @@ export function recipientEditor(editor: Editor, initial: readonly Recipient[][])
   return { load, read }
 }
 
-function picker(current: Recipient, change: (value: Recipient) => void) {
+function picker(current: Selection, change: (value: Recipient) => void) {
   const root = document.createElement('span')
   root.className = styles.recipient || ''
   const trigger = document.createElement('button')
@@ -110,7 +147,7 @@ function picker(current: Recipient, change: (value: Recipient) => void) {
     panel.append(option)
     return option
   })
-  const index = choices.indexOf(current)
+  const index = current === 'mixed' ? 1 : choices.indexOf(current)
   function open() {
     const selected = buttons[index]
     if (!selected) return

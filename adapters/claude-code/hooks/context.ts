@@ -10,13 +10,16 @@ import {
   SESSION_FILES_VERSION,
   sessionFiles,
   staleLayout,
+  taskCounts,
+  withTaskCounts,
 } from '../../../core/src/index'
 
 const files = atom({ plugin: 'shift', key: 'files' } as const, null)
+const countsPending = atom({ plugin: 'shift', key: 'countsPending' } as const, false)
 const filesSession = atom({ plugin: 'shift', key: 'filesSession' } as const, null)
 const looks = atom({ plugin: 'shift', key: 'looks' } as const, FRESH_LOOKS)
 
-type Saved = { version?: number; files: string | null; checkpoint: ReturnType<typeof mapCheckpoint> }
+type Saved = { version?: number; countsPending?: boolean; files: string | null; checkpoint: ReturnType<typeof mapCheckpoint> }
 
 export async function sessionKey($: EngineInterface): Promise<string> {
   return `${await $.session.id()} ${await $.session.root()}`
@@ -41,6 +44,7 @@ export async function loadFiles($: EngineInterface, project: Project, resume = t
     const old = saved.version !== SESSION_FILES_VERSION
     const block = old ? renderSessionFiles(await sessionFiles(project, { refresh: false })) : saved.files
     await update($, files, () => block)
+    await update($, countsPending, () => old || !!saved.countsPending)
     await update($, looks, () => ({ ...FRESH_LOOKS, ...saved.checkpoint }))
     if (old) await persistMap($)
     return
@@ -49,8 +53,26 @@ export async function loadFiles($: EngineInterface, project: Project, resume = t
   const loaded = await sessionFiles(project, { refresh: refresh && resume })
   const map = await initialMap(project, loaded)
   await update($, files, () => renderSessionFiles(loaded))
+  await update($, countsPending, () => true)
   await update($, looks, current => ({ ...(resume ? FRESH_LOOKS : current), map, mapNotes: [] }))
   await persistMap($)
+}
+
+export async function refreshCounts($: EngineInterface) {
+  if (await read($, countsPending)) return
+  await update($, countsPending, () => true)
+  await persistMap($)
+}
+
+// A wait can leave a long gap between the reset and the first model request.
+export async function preparedFiles($: EngineInterface, project: Project): Promise<string | null> {
+  if (await read($, countsPending)) {
+    const counts = await taskCounts(project)
+    await update($, countsPending, () => false)
+    await update($, files, current => withTaskCounts(current, counts))
+    await persistMap($)
+  }
+  return read($, files)
 }
 
 // The session's block is to be read again at the next prompt: a registration that failed after a start leaves it so.
@@ -65,6 +87,6 @@ export async function persistMap($: EngineInterface): Promise<void> {
   const key = `context:${session}`
   // A full native store must not leave an older checkpoint eligible for the next resume.
   await $.store
-    .set(key, { version: SESSION_FILES_VERSION, files: await read($, files), checkpoint })
+    .set(key, { version: SESSION_FILES_VERSION, files: await read($, files), countsPending: await read($, countsPending), checkpoint })
     .catch(() => $.store.delete(key).catch(() => undefined))
 }

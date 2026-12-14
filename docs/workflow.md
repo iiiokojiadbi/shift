@@ -52,6 +52,7 @@ Codex gives a built-in subagent the same worker context when it starts. After it
 <!-- shift:summary Check what a new stretch receives and how many descriptions it can see. -->
 
 - The **board** gives the stage goals and current shared focus. The current **letter** gives the agent's next step, what remains to verify and what to hold.
+- At startup and after each shift, the main agent sees one line of **task counts** in its context. For example, `Cases · To Do 3 · Hold 2 · In Progress 1 | Idea groups 4`. Each active case or epic counts once. Done and archived cards are excluded. An idea group counts once regardless of its points. The totals are a snapshot. Use `sft case list` or `sft idea list` for current details.
 - The **documentation map** points to project docs and local lessons. Every new main chat receives the owner decisions it needs from **OWNER.md**, along with the **glossary**. In [Decisions](workspace.md#edit-documentation-and-owner-decisions), choose `main`, `all` or `worker` for each group of permanent decisions. New groups and groups without a recipient default to `all`.
 - By default, the agent receives the current letter and nine earlier descriptions. It can read the full records of any retained shift by ID. Change `[history] full` and `brief` for a different window.
 

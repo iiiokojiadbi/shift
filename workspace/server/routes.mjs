@@ -65,7 +65,7 @@ export function routes({ catalog, port, origin }) {
           return send(200, await sessionPreview(current, section, view))
         if (section === 'links') return send(200, await linkView(current, url.searchParams.get('view') === 'choices'))
         if (section === 'map' && url.searchParams.get('view') === 'index') return send(200, await projectView(current, 'navigation'))
-        if (editable && url.searchParams.get('view') === 'edit') return send(200, await editRecord(current, section, id))
+        if (editable && url.searchParams.get('view') === 'edit') return send(200, await editRecord(current, section, id, undefined, true))
         if (section === 'cases' && url.searchParams.get('view') === 'prefix') return send(200, await cases(project.root, 'prefix'))
         if (section === 'ideas') return send(200, await ideas(project.root, 'list'))
         if (section === 'cases' && url.searchParams.get('view') === 'editor') return send(200, await cases(project.root, 'editor', { id }))
@@ -110,7 +110,7 @@ export function routes({ catalog, port, origin }) {
       if (section === 'links') return send(200, await changeLink(current, action, input))
       if (editable) {
         if (action !== 'replace' || !input || url.searchParams.has('heading')) return send(400, { error: 'Invalid document operation' })
-        return send(200, await editRecord(current, section, id, input))
+        return send(200, await editRecord(current, section, id, input, true))
       }
       if (section === 'ideas') {
         if (!['create', 'update', 'delete', 'save'].includes(action)) return send(400, { error: 'Unknown operation' })

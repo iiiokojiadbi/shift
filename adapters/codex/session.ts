@@ -47,6 +47,7 @@ import {
   startSession,
   TASKS_DESCRIPTION,
   TOOL,
+  taskCounts,
   tasksView,
   type WorkerWatch,
   waitingNote,
@@ -175,7 +176,7 @@ export class Session {
     }
     const notes = await atPrompt(this.courier, { runStarts: true, owner })
     const files = initialFiles ?? (await sessionFiles(project, { refresh: false }))
-    const block = renderSessionFiles(files)
+    const block = first ? renderSessionFiles(files, await taskCounts(project)) : this.loaded
     const edits = await recentEdits(project, { session_id: this.id, transcript_path: this.path }, this.mapOffset)
     const changes = await observeMap(project, first ? undefined : this.prints, files, this.looks.docs ?? {}, edits.confirmed)
     const doctrine = first ? sessionDoctrine(project.settings).doctrine : ''
@@ -258,6 +259,7 @@ export class Session {
       if (name === 'unshift') {
         const last = await resumeShift(project)
         if (last.prompt) await dropWaiting(this.loop, this.hookFile ? undefined : project, last.waiting)
+        if (last.restored) return [await taskCounts(project), last.prompt].filter(Boolean).join('\n\n')
         return last.prompt ?? last.text
       }
       const tool = shownTools(project.settings, project.started, role).find(tool => tool.name === name)
@@ -290,9 +292,9 @@ export class Session {
         project: async () => project,
         sessionId: async () => this.id,
         host: 'codex',
-        receipt: async (project, path, before, after) => {
-          if (this.hookFile) return hookWrite(this.hookFile, project, path, before, after)
-          const { map, ...looks } = acknowledgeWrite({ ...this.looks, map: this.prints }, project, path, before, after, mapHash)
+        receipt: async (project, path, before, after, budget) => {
+          if (this.hookFile) return hookWrite(this.hookFile, project, path, before, after, budget)
+          const { map, ...looks } = acknowledgeWrite({ ...this.looks, map: this.prints }, project, path, before, after, mapHash, budget)
           this.prints = map
           this.looks = looks
         },
@@ -413,7 +415,7 @@ export class Session {
             const project = await projectAt(this.root, this.id)
             if (!project.settings.enabled) return
             const files = await sessionFiles(project)
-            const block = renderSessionFiles(files)
+            const block = renderSessionFiles(files, await taskCounts(project))
             this.prints = (await observeMap(project, undefined, files, await docStamps(project))).prints
             this.mapOffset = undefined
             const doctrine = sessionDoctrine(project.settings).doctrine

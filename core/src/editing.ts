@@ -1,9 +1,10 @@
 import type { Receipt } from './delivery'
 import { DOCUMENT_CONFLICT, documentVersion } from './documents'
-import { DIR, recordName, SHIFT_FILE, storageName } from './layout'
+import { DIR, NAMES, recordName, SHIFT_FILE, storageName } from './layout'
 import { pendingMap } from './map-import'
 import { headings, sectionRange } from './markdown'
 import { mechanismNotice, verifyMechanism } from './mechanisms'
+import { budgetNotice, ownerSnapshot } from './owner-budget'
 import { keepRecordsOut } from './privacy'
 import type { Project } from './project'
 import { isMechanism, recordProblem } from './records'
@@ -296,8 +297,11 @@ export async function editRecord(p: Project, raw: Record<string, unknown>, recei
   const written = await w.put({ [name]: { text: next, revision: expected } })
   const saved = written[name]
   if (!saved) throw new Error('Missing record after write.')
-  await receipt?.(p, `${DIR}/${name}`, r.revision ? r.text : null, saved.text).catch(() => {})
-  const result = `${name} ${saved.revision}`
+  const budget = name === NAMES.owner ? await ownerSnapshot(p, saved.text) : undefined
+  const warning =
+    budget && r.text !== saved.text && (budget.main || budget.worker) ? budgetNotice(await ownerSnapshot(p, r.text), budget) : ''
+  await receipt?.(p, `${DIR}/${name}`, r.revision ? r.text : null, saved.text, budget).catch(() => {})
+  const result = [`${name} ${saved.revision}`, warning].filter(Boolean).join('\n')
   if (action === 'apply') {
     try {
       await draft('remove', revision, next)

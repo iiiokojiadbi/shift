@@ -129,3 +129,31 @@
     width: 100%;
   }
 }
+.mode:has(.budget) {
+  flex-wrap: wrap;
+}
+.budget {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 3px 14px;
+  margin-right: auto;
+  font-size: 13px;
+  color: var(--sub);
+  font-variant-numeric: tabular-nums;
+}
+.budget strong {
+  font-weight: 600;
+  color: var(--ink);
+}
+.budget [data-level="1"] strong {
+  text-decoration: underline dotted;
+  text-underline-offset: 3px;
+}
+.budget [data-level="2"] strong {
+  color: var(--ui-destructive);
+}
+.budget small {
+  flex-basis: 100%;
+  font-size: 12px;
+}

@@ -16,7 +16,6 @@ import {
   MOD,
   OUTLINE_TOOL,
   OWNER,
-  OWNER_MAX_LINES,
   READ_TOOL,
   RECORD_TOOL,
   SETUP_TOOL,
@@ -56,19 +55,19 @@ We are checking what happens when a device retries a sync. Keep the original cou
 When revising an older board, read its Decisions and Dead ends. Keep an active constraint in Current focus. Preserve durable design in the appropriate document and reusable lessons according to the project's knowledge rules. Keep owner policy in the owner record. Earlier boards remain available in saved shifts.`
 
 const REVIEW_OWNER =
-  'Before shifting and when a decision changes, review only the owner rules affected by the work or decision. Remove a rule whose stated condition has clearly been met. When the owner revises a decision, edit the existing rule in place. Ask the owner about an uncertain rule when the answer would change what you do.'
+  'Before a shift or when a decision changes, review affected rules only. Revise in place. Remove rules once their conditions are clearly met. Ask about ambiguity only if it affects your next action.'
 const TASK_TRACKING =
   'Track cases and ideas in Shift with the sft CLI. Check cases.language with sft settings --json. Find work with sft case list, read sft case show ID --json, then update the card with its current revision and record the verified result. Use sft idea for thoughts before committing to work. For one list item use sft case item or sft idea item. Writes return a short receipt. Request --json only when you need the full result. Run sft for the command map and sft case edit --help for flags and examples.'
 const OWNER_PLACEMENT = `\`${OWNER}\` holds project-wide owner rules. Keep decisions and evidence specific to a case on its Shift card.`
 const OWNER_FORMAT =
-  'Write each rule as a bullet followed by Permanent or Until <observable outcome>. Permanent defaults to all. Keep one recipient per group of permanent rules. Repeat Permanent main or Permanent worker on each rule in a targeted group. Read the complete owner record before editing it, since the session copy omits rules for the other role. The optional prefix [tasks ID] · or [tasks ID, ID] · points to related cards.'
+  'Read the full record before editing. The session copy is filtered. Follow each bullet with Permanent (all) or Until <observable outcome>. For targeted groups repeat Permanent main or Permanent worker per rule. Keep older mixed recipients unless explicitly changed. Optionally prefix that line with [tasks ID, ID] · to link cards.'
 const CLOSE_CASE = `When closing a case, preserve any lasting project rule in \`${OWNER}\` and useful knowledge according to the project's documentation rules. Remove expired rules and empty groups without separate approval.`
 const SECTION_SUMMARIES = `When you create or edit a \`##\` section in an active mapped document or a local runbook or experience file, put a one-line summary on the next nonblank line after the heading. Use \`<!-- shift:summary Read before changing delivery during a shift. -->\` and say when to open the section. When revising a section, check the summary against the finished text and update it if the meaning changed. When a section matches your situation, open it with \`${READ_TOOL}\` before acting.`
 const NEXT_CONTENT = 'the known result so far, the next concrete action and how to tell when that action is complete'
 
 const OWNER_RULES = `${OWNER_PLACEMENT}
 
-Group rules under ## headings, up to ${OWNER_MAX_LINES} lines. Write "none" when empty. Quote wording that determines the rule. ${OWNER_FORMAT}
+Group rules under ## headings. Keep one independent requirement per bullet. Remove exact duplicates. Never combine unrelated rules to meet a token budget. Preserve all active rules for their recipients. Follow knowledge placement for procedures (Runbooks), pitfalls (Experience) and explanations (Mechanisms). Keep shared project contracts in project docs. Write "none" when empty. Quote wording that determines the rule. ${OWNER_FORMAT}
 
 \`\`\`md
 ## Project tools
@@ -141,7 +140,7 @@ Follow \`${SHIFT_FILE}\`. ${knowledgePlacement(knowledge)} Open relevant section
 
 Track cases and ideas with sft. Check cases.language with sft settings --json. Run sft case list, then sft case show ID --json. Save decisions and results at that revision. Run sft for commands or sft case edit --help for examples.
 
-\`${OWNER}\` holds project-wide owner rules. Read it in full before editing. This copy is filtered. Revise rules in place and remove expired rules when decisions change or cases close. Keep terms in \`${GLOSSARY}\`.
+\`${OWNER}\` holds project-wide owner rules. Read it in full before editing. This copy is filtered. Keep independent rules separate even when reviewing token cost. Revise rules in place and remove expired rules when decisions change or cases close. Keep terms in \`${GLOSSARY}\`.
 
 Use ${RECORD_TOOL} for internal records, configured paths for files. After any revision conflict reread the whole item and reassess the edit. Never just substitute a newer revision. For unfamiliar edits see ${GUIDE_TOOL}(section="board") or select owner, glossary, knowledge, docs or editing.
 

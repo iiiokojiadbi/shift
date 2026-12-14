@@ -1,10 +1,12 @@
 import type { Node as Block, Schema } from '@tiptap/pm/model'
+import type { Recipient } from '../../decisions'
 import { markdownBlocks } from '../markdown'
 import { decode, encode } from './document'
 
 // decisionPage separates headings and lists with blank lines. Parse this structure
 // before Markdown so an HTML-like placeholder cannot swallow a group or its rules.
-export function decisionDocument(schema: Schema, source: string) {
+export function decisionDocument(schema: Schema, source: string, recipients?: readonly Recipient[]) {
+  let index = 0
   const parts = Array.from(source.matchAll(/[^\n]+(?:\n[^\n]+)*/g), match => ({
     start: match.index,
     end: match.index + match[0].length,
@@ -33,7 +35,10 @@ export function decisionDocument(schema: Schema, source: string) {
       return node
     }
     const rules = raw.split(/\n(?=- )/).map(rule => {
-      const item = ruleNode(rule)
+      const parsed = ruleNode(rule)
+      const item = recipients
+        ? parsed.type.create({ ...parsed.attrs, originalRecipient: recipients[index++] }, parsed.content, parsed.marks)
+        : parsed
       items.set(item, rule)
       return item
     })

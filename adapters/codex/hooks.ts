@@ -20,6 +20,7 @@ import {
   mayUseShiftTool,
   missedShift,
   OWNER_NOT_STARTED,
+  type OwnerTotals,
   observeContext,
   PROGRESS_PREFIX,
   type Project,
@@ -44,6 +45,7 @@ import {
   TASKS_COMMAND,
   TOOL,
   TOOLS,
+  taskCounts,
   tasksView,
   type WorkerWatch,
   workingLetterHint,
@@ -231,7 +233,8 @@ async function contextFor(input: Fields, project: Project, state: HookState, res
   await records.delivered()
   state.map = changes.prints
   if (fresh) {
-    const loaded = renderSessionFiles(files)
+    // A parked letter may wait for days before the next model turn.
+    const loaded = renderSessionFiles(files, restoring || isSaved(records.waiting) ? '' : await taskCounts(project))
     const block = [start.doctrine, loaded].filter(Boolean).join('\n\n')
     const source = event === 'SessionStart' ? 'session-start' : 'prompt'
     await observeContext(project, 'codex', project.actor, source, { role: 'main', doctrine: start.doctrine, files: loaded })
@@ -261,14 +264,14 @@ async function contextFor(input: Fields, project: Project, state: HookState, res
 
 // MCP runs in another process. Merge its write into the same per-thread
 // checkpoint that the next hook will read, never into another session.
-export function hookWrite(file: string, project: Project, path: string, before: string | null, after: string | null) {
+export function hookWrite(file: string, project: Project, path: string, before: string | null, after: string | null, budget?: OwnerTotals) {
   const db = new Database(`${file}.sqlite`, { readwrite: true })
   try {
     db.exec('PRAGMA busy_timeout = 10000')
     db.exec('BEGIN IMMEDIATE')
     const state = checkpoint(db)
     if (state && state.root === project.root && checkpointRole(state) === 'main') {
-      const { map, ...looks } = acknowledgeWrite({ ...state.looks, map: state.map }, project, path, before, after, mapHash)
+      const { map, ...looks } = acknowledgeWrite({ ...state.looks, map: state.map }, project, path, before, after, mapHash, budget)
       db.query('UPDATE checkpoint SET state=? WHERE id=1').run(JSON.stringify({ ...state, map, looks }))
     }
     db.exec('COMMIT')
@@ -525,24 +528,27 @@ export async function runHook(input: Fields, dir: string, file: string, port?: S
         }
       }
     }
+    const firstSubmit = submit && !state.map
     const delivery = project.settings.enabled
       ? await contextFor(
           input,
           project,
           state,
-          !!handover || command === RESUME_COMMAND,
+          !!handover || (!submit && row?.phase === 'ready') || command === RESUME_COMMAND,
           state.offered?.dir ?? (row?.phase === 'delivered' ? row.dir : undefined),
         )
       : { notes: [], waiting: '' }
     const { notes } = delivery
     let waiting = delivery.waiting
     let letter = delivery.letter
+    let restored = false
     if (handover) {
       waiting = handover.dir
       letter = await archivedWait(project, waiting, ready)
       db.query("UPDATE handover SET phase = 'offered' WHERE root = ? AND dir = ?").run(project.root, waiting)
     } else if (command === RESUME_COMMAND) {
       const last = await resumeShift(project, project.actor, state.discardedId)
+      restored = !!last.restored
       waiting = last.waiting ?? ''
       letter = last.prompt ?? `<shift note="from the owner's /unshift">${last.text}</shift>`
     }
@@ -552,6 +558,10 @@ export async function runHook(input: Fields, dir: string, file: string, port?: S
         const missed = await missedShift(project).catch(() => '')
         if (missed) notes.push(wrap({ kind: 'recovery', body: missed }))
       }
+    }
+    if (letter && (isSaved(waiting) || restored || (firstSubmit && command === RESUME_COMMAND))) {
+      const counts = await taskCounts(project)
+      if (counts) notes.push(counts)
     }
     if (letter) notes.push(letter)
     else if (

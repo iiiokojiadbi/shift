@@ -77,6 +77,7 @@ import {
   TASKS_DESCRIPTION,
   TOOL,
   TOOLS,
+  taskCounts,
   tasksView,
   type WorkerWatch,
 } from '../../core/src/index'
@@ -137,6 +138,7 @@ export default function shift(pi: ExtensionAPI): void {
   let started = true
   // The documents' tocs and the map are refreshed at the first run of a session, before anything looks at them.
   let mapFile: SessionFile | null | undefined
+  let counts = ''
   let loadedBlock: string | null = null
   const mapEntry = `${MOD}:map`
   const fileEntry = `${MOD}:map-file`
@@ -191,6 +193,7 @@ export default function shift(pi: ExtensionAPI): void {
     offer = offered?.type === 'custom' ? (offered.data as LetterOffer | null) : null
     looks = FRESH_LOOKS
     mapFile = undefined
+    counts = ''
     loadedBlock = null
     outside.clear()
     for (const entry of ctx.sessionManager.getBranch().toReversed()) {
@@ -198,7 +201,8 @@ export default function shift(pi: ExtensionAPI): void {
       if (entry.type !== 'custom') continue
       if (entry.customType === mapEntry && !looks.map) looks = { ...looks, ...(entry.data as ReturnType<typeof mapCheckpoint>) }
       if (entry.customType === fileEntry) {
-        const saved = entry.data as SessionFile | { map: SessionFile | null } | null
+        const saved = entry.data as SessionFile | { map: SessionFile | null; counts?: string } | null
+        counts = saved && 'map' in saved ? (saved.counts ?? '') : ''
         mapFile = saved && 'map' in saved ? saved.map : saved
         break
       }
@@ -236,8 +240,8 @@ export default function shift(pi: ExtensionAPI): void {
           project: () => branchProject(ctx),
           sessionId: async () => ctx.sessionManager.getSessionId(),
           host: 'pi',
-          receipt: (project, path, before, after) =>
-            courierOf(ctx).updateLooks(looks => acknowledgeWrite(looks, project, path, before, after)),
+          receipt: (project, path, before, after, budget) =>
+            courierOf(ctx).updateLooks(looks => acknowledgeWrite(looks, project, path, before, after, undefined, budget)),
           now: async () => Date.now(),
           subagent: false,
           role,
@@ -323,11 +327,21 @@ export default function shift(pi: ExtensionAPI): void {
       // Typed mid-run, it waits for the run to end, as Claude Code holds a command until the turn is over.
       await confirmLetter(ctx)
       const now = await shiftNow(loopOf(ctx), args.trim(), project)
+      if (now.dir && isSaved(now.dir)) await refreshCounts(project)
       const queued = offerLetter(now.dir, now.text)
       pi.sendUserMessage(withImages(now.text, now.attachments), ctx.isIdle() ? undefined : { deliverAs: 'followUp' })
       if (!queued) await now.delivered()
     },
   })
+
+  async function refreshCounts(project: Project) {
+    if (mapFile === undefined) return
+    const next = await taskCounts(project)
+    if (next === counts) return
+    counts = next
+    pi.appendEntry(fileEntry, { map: mapFile, counts })
+    pi.appendEntry(mapEntry, mapCheckpoint(looks))
+  }
 
   pi.registerCommand(RESUME_COMMAND, {
     description: RESUME_DESCRIPTION,
@@ -339,6 +353,7 @@ export default function shift(pi: ExtensionAPI): void {
       await confirmLetter(ctx)
       await ownerStarted(courierOf(ctx))
       const resumed = await resumeWithInput(loopOf(ctx), project)
+      if (resumed.restored) await refreshCounts(project)
       ctx.ui.notify(resumed.text, 'info')
       if (resumed.prompt === undefined) return
       const words = args.trim()
@@ -426,22 +441,25 @@ export default function shift(pi: ExtensionAPI): void {
     const doctrine = sessionDoctrine(loadedProject.settings).doctrineBody
     event.systemPromptOptions.sections[MOD] = doctrine
     // A session's first run refreshes the tocs and the map before the documents' stamps are first looked at.
-    if (mapFile === undefined) {
+    const fresh = mapFile === undefined
+    if (fresh) {
       const files = await sessionFiles(loadedProject)
       mapFile = files.find(file => file.path === loadedProject.settings.files.shift) ?? null
       looks = { ...looks, map: await initialMap(loadedProject, files), mapNotes: [] }
-      pi.appendEntry(fileEntry, mapFile)
+      counts = await taskCounts(loadedProject)
+      pi.appendEntry(fileEntry, { map: mapFile, counts })
       pi.appendEntry(mapEntry, mapCheckpoint(looks))
     }
-    if (mapFile) event.systemPromptOptions.sections.shift_map = renderSessionFiles([mapFile]) ?? ''
     // Records changed between runs — by the owner's hand or another session — a hint, and after a wait the letter.
     const owner = event.messageType === 'user' && ownerTyped
     if (owner) ownerTyped = false
     const told = await atPrompt(courierOf(ctx, project), { runStarts: true, owner })
+    if (!fresh && told.waiting && isSaved(told.waiting)) await refreshCounts(loadedProject)
+    if (mapFile || counts) event.systemPromptOptions.sections.shift_map = renderSessionFiles(mapFile ? [mapFile] : [], counts) ?? ''
     // The other records go where pi puts AGENTS.md. Keep the map in its own stable section. Read after the notes: a toc a script left stale is written with its note, never silently before it.
     const loaded = await sessionFiles(loadedProject, { refresh: false })
     const others = loaded.filter(file => file.path !== loadedProject.settings.files.shift)
-    loadedBlock = renderSessionFiles(mapFile ? [mapFile, ...others] : others)
+    loadedBlock = renderSessionFiles(mapFile ? [mapFile, ...others] : others, counts)
     const ours = new Set(loaded.map(file => file.path))
     event.systemPromptOptions.contextFiles = [
       ...event.systemPromptOptions.contextFiles.filter(file => !ours.has(file.path)),

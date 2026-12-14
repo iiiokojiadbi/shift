@@ -20,6 +20,8 @@ The core holds everything that does not depend on a harness; an adapter is wirin
 
 All four hosts send JSON archive requests to the bundled Node entry in `archive/cli.mjs`. LMDB holds versioned records, saved shifts and pending letters. The optional case board and web server live in `workspace/`. Registered projects keep a separate bounded context database. When a host identifies the caller, the shared `shift_read` implementation records the successful tool result there. Browser document views call the mapped-file reader directly. [Workspace guide](workspace.md)
 
+The main session samples [task counts](workflow.md#what-carries-forward) through the bundled runtime when preparing a new context. A waiting letter refreshes the counts at delivery. The runtime reads the case and idea stores independently in read-only mode and returns four numbers. Missing stores count as empty. A failed read omits the line and leaves the shift available. Workers and native children skip the lookup.
+
 The workspace CLI and HTTP routes use `workspace/project.ts` to load one project per operation and pass it to the record readers. The CLI can discover a project above its working directory. The server checks the exact registered root and its UUID on every project request, including conditional reads.
 
 - `workspace/cli.mjs` is the executable. The modules in `cli/` handle commands, help and output. The same command table supplies the argument counts and help text. The browser and CLI use `case-list.ts` and `markdown-source.ts` to agree on item numbers. Only the CLI item command loads the separate Markdown bundle in `cli/case-list.mjs`. The browser and CLI share case filters in `visibility.mjs` and write through the same storage modules.

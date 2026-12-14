@@ -1,3 +1,4 @@
+import type { OwnerBudget } from '../core/src/owner-budget'
 import { decisionScope, type Recipient } from '../core/src/records'
 
 export type { Recipient } from '../core/src/records'
@@ -51,9 +52,16 @@ function format(group: Group, write: (rule: Rule) => string) {
   return [group.heading, group.rules.map(write).join('\n')].filter(Boolean).join('\n\n')
 }
 
-function sharedRecipient(rules: Recipient[]): Recipient {
+export function groupCosts(source: string, page: Duration, budget?: OwnerBudget) {
+  if (!budget) return []
+  return (
+    parse(source)?.groups.flatMap((group, i) => (i === 0 || group.rules.some(rule => belongs(rule, page)) ? [budget.groups[i]] : [])) ?? []
+  )
+}
+
+export function sharedRecipient(rules: readonly Recipient[]) {
   const first = rules[0]
-  return first && rules.every(value => value === first) ? first : 'all'
+  return !first ? 'all' : rules.every(value => value === first) ? first : 'mixed'
 }
 
 export function permanentRecipients(source: string) {
@@ -62,8 +70,7 @@ export function permanentRecipients(source: string) {
   return (
     parse(source)
       ?.groups.map(group => group.rules.filter(rule => !rule.until).map(rule => rule.recipient))
-      .filter((rules, i) => i === 0 || rules.length)
-      .map(rules => rules.fill(sharedRecipient(rules))) ?? []
+      .filter((rules, i) => i === 0 || rules.length) ?? []
   )
 }
 
@@ -87,21 +94,23 @@ export function decisionPage(source: string, page: Duration, cli = false) {
 
 export class DecisionError extends Error {
   constructor(
-    readonly problem: 'condition' | 'invalid' | 'legacy',
+    readonly problem: 'condition' | 'invalid' | 'legacy' | 'mixed',
     readonly rule = '',
   ) {
     super(
-      problem === 'legacy'
-        ? 'Convert the existing OWNER record before editing a category.'
-        : problem === 'condition'
-          ? `Supply an end condition for "${rule}".`
-          : `Invalid decision "${rule}".`,
+      problem === 'mixed'
+        ? 'Choose a group recipient before adding to a mixed group.'
+        : problem === 'legacy'
+          ? 'Convert the existing OWNER record before editing a category.'
+          : problem === 'condition'
+            ? `Supply an end condition for "${rule}".`
+            : `Invalid decision "${rule}".`,
     )
   }
 }
 
 // The visual editor serializes a hard break between the rule and its end condition.
-function editedGroups(value: string, page: Duration, recipients?: readonly Recipient[]) {
+function editedGroups(value: string, page: Duration, recipients?: readonly (Recipient | null)[]) {
   let index = 0
   const { groups, add } = grouped()
   let group = add('')
@@ -127,7 +136,9 @@ function editedGroups(value: string, page: Duration, recipients?: readonly Recip
       if (page === 'permanent' || /^[-*+] |^#{1,6}(?:\s|$)/.test(until)) throw new DecisionError('invalid', text)
     }
     if (page === 'temporary' && !until) throw new DecisionError('condition', text)
-    group.rules.push({ text, tasks, until, recipient: recipients?.[index++] ?? 'all' })
+    const recipient = recipients ? recipients[index++] : 'all'
+    if (!recipient) throw new DecisionError('mixed')
+    group.rules.push({ text, tasks, until, recipient })
   }
   if (recipients && index !== recipients.length) throw new DecisionError('invalid')
   return groups
@@ -152,13 +163,17 @@ export function saveDecisionPage(
   source: string,
   page: Duration,
   value: string,
-  recipients?: readonly Recipient[],
+  recipients?: readonly (Recipient | null)[],
   order?: readonly (number | null)[],
 ) {
   const record = parse(source)
   if (!record) throw new DecisionError('legacy')
   // Keep the other page's groups in place. Within mixed groups fill the existing
   // slots in order so a one-line edit leaves neighboring decisions untouched.
+  if (page === 'permanent' && !recipients && record.groups.some(g => g.rules.some(r => r.recipient !== 'all'))) {
+    if (value === decisionPage(source, page)) return source
+    throw new DecisionError('mixed')
+  }
   const edits = editedGroups(value, page, recipients)
   const ordered = [...edits]
   // Titles can repeat. Keep the hidden half of a mixed group with the exact
@@ -220,10 +235,12 @@ export function addDecision(
   }
   const permanent = group.rules.filter(rule => !rule.until)
   const current = permanent.length ? sharedRecipient(permanent.map(rule => rule.recipient)) : undefined
-  if (text !== undefined && recipient && current && current !== recipient)
+  if (page === 'permanent' && !setting && current === 'mixed')
+    throw Error('Mixed recipients. Choose a shared recipient explicitly with --group and --recipient before adding a permanent rule.')
+  if (page === 'permanent' && text !== undefined && recipient && current && current !== recipient)
     throw Error('Change the group recipient with --group and --recipient before adding a rule.')
-  const selected = recipient ?? current ?? 'all'
-  if (page === 'permanent') for (const rule of permanent) rule.recipient = selected
+  const selected = recipient ?? (current === 'mixed' ? 'all' : current) ?? 'all'
+  if (setting && recipient) for (const rule of permanent) rule.recipient = recipient
   if (text !== undefined)
     group.rules.push({ text: text.trim(), tasks: '', recipient: page === 'permanent' ? selected : 'all', until: until?.trim() || '' })
   return writeRecord(source, record.title, record.groups)

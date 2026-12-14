@@ -164,7 +164,7 @@ test('a native child loses owner tools at the first prompt and cannot claim the 
     expect(await host.prompt('child')).toBe('go')
     expect(host.tools.has('shift_read')).toBe(true)
     expect(storage.has('context:child')).toBe(false)
-    await host.context('main')
+    expect(await host.context('main')).toContain('Cases · To Do 0 · Hold 0 · In Progress 0 | Idea groups 0')
     const ownerState = structuredClone(storage)
     await writeFile(join(root, '.shift/SHIFT.md'), '# Current map')
     replaceInitialOwner(root, '# Owner rule\n- Lead rule\n  Permanent main\n- Helper rule\n  Permanent worker')
@@ -177,6 +177,7 @@ test('a native child loses owner tools at the first prompt and cannot claim the 
       { type: 'text', text: 'Other plugin' },
       { type: 'text', text: expect.stringContaining('# Current map') },
     ])
+    expect(system[1]?.text).not.toContain('Idea groups')
     expect(system[1]?.text).toContain('# Owner rule')
     expect(system[1]?.text).toContain('Helper rule')
     expect(system[1]?.text).not.toContain('Lead rule')

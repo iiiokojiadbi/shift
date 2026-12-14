@@ -14,6 +14,7 @@ import { type GaugeKeeper, PROGRESS_PREFIX, UNASSISTED_HINT } from './hint'
 import { KNOWLEDGE, LETTER, MOD, NAMES } from './layout'
 import { type Loop, loopHint, loopOffer, waitingNote } from './loop'
 import { currentMap, type MapPrints, savedDocument } from './map'
+import type { OwnerTotals } from './owner-budget'
 import { fromRoot } from './paths'
 import type { Project } from './project'
 import { archiveCall, deliveryStatus, missedShift, noticeId, readSaved } from './saved'
@@ -93,7 +94,7 @@ export type ToolEnd = {
 
 // Apply a successful write only to the session whose last observation matches
 // its exact base. A later, different disk version must still produce a notice.
-export type Receipt = (project: Project, path: string, before: string | null, after: string | null) => Promise<void>
+export type Receipt = (project: Project, path: string, before: string | null, after: string | null, budget?: OwnerTotals) => Promise<void>
 
 export function acknowledgeWrite(
   looks: Looks,
@@ -102,6 +103,7 @@ export function acknowledgeWrite(
   before: string | null,
   after: string | null,
   fingerprint?: (text: string) => string,
+  budget?: OwnerTotals,
 ): Looks {
   const previous = before === null ? undefined : recordFingerprint(project, path, before)
   const map = looks.map
@@ -120,7 +122,7 @@ export function acknowledgeWrite(
   if (!looks.seen || looks.seen[path]?.split('#').pop() !== previous) return looks
   const seen = { ...looks.seen }
   if (after === null) delete seen[path]
-  else seen[path] = recordPrint(project, path, after, '')
+  else seen[path] = recordPrint(project, path, after, '', budget)
   return { ...looks, seen }
 }
 

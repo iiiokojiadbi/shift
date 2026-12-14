@@ -5,7 +5,8 @@ import { Decoration, DecorationSet } from '@tiptap/pm/view'
 import { createSignal, onSettled, Show } from 'solid-js'
 import { sectionRange } from '../../../core/src/markdown'
 import type { MechanismStatus } from '../../../core/src/mechanisms'
-import { type Duration, decisionPage, permanentRecipients, saveDecisionPage } from '../../decisions'
+import { budgetLevel, type OwnerBudget } from '../../../core/src/owner-budget'
+import { type Duration, decisionPage, groupCosts, permanentRecipients, type Recipient, saveDecisionPage } from '../../decisions'
 import { checkDecisionBlocks, ownerError } from '../composer/owner'
 import { Visual } from '../composer/visual'
 import { date, t } from '../i18n'
@@ -25,6 +26,7 @@ interface Reader {
   edit?: {
     path: string
     owner?: Duration
+    budget?: OwnerBudget
     generatedToc?: boolean
     guard: (check: () => boolean) => void
     revision: string
@@ -196,7 +198,8 @@ function TextView(props: Reader) {
   const [discard, setDiscard] = createSignal(false)
   const readRecipients = () => (owner === 'permanent' ? permanentRecipients(original) : undefined)
   const [originalRecipients, setOriginalRecipients] = createSignal(readRecipients())
-  const [audience, setAudience] = createSignal(originalRecipients()?.flat())
+  const [budget, setBudget] = createSignal(edit.budget)
+  const [audience, setAudience] = createSignal<(Recipient | null)[] | undefined>(originalRecipients()?.flat())
   const dirty = () => base() !== value() || audience()?.join() !== originalRecipients()?.flat().join()
   function ready() {
     if (busy()) return false
@@ -240,6 +243,7 @@ function TextView(props: Reader) {
         revision = current.revision
       }
       const result = await api(edit.path, { action: 'replace', input: { text, revision } })
+      setBudget(result.budget)
       setCheck(result.mechanism)
       revision = result.revision
       original = result.text
@@ -278,8 +282,26 @@ function TextView(props: Reader) {
     }
   }
   return (
-    <div class={styles.reader}>
+    <div class={styles.reader} data-decision-editor={owner}>
       <div class={styles.mode}>
+        <Show keyed when={owner && budget()}>
+          {totals => (
+            <div class={styles.budget} data-owner-budget="">
+              <span>
+                {t(dirty() ? 'ownerSavedTokens' : 'ownerTokens')} {totals.estimated ? '≈' : ''}
+              </span>
+              <span data-level={budgetLevel(totals.main)}>
+                main <strong>{totals.main}</strong>
+              </span>
+              <span data-level={budgetLevel(totals.worker)}>
+                worker <strong>{totals.worker}</strong>
+              </span>
+              <Show when={budgetLevel(Math.max(totals.main, totals.worker))}>
+                {level => <small>{t(level() === 2 ? 'ownerHigh' : 'ownerReview')}</small>}
+              </Show>
+            </div>
+          )}
+        </Show>
         <Show keyed when={check()}>
           {status => <small class={styles.proof}>{dirty() ? t('mechanismUnverified') : checkLabel(status)}</small>}
         </Show>
@@ -296,6 +318,7 @@ function TextView(props: Reader) {
               name="record"
               owner={owner}
               generatedToc={!!edit.generatedToc}
+              groupCosts={owner ? groupCosts(original, owner, budget()) : undefined}
               initialRecipients={originalRecipients()}
               recipientsChanged={setAudience}
               ready={editor => {

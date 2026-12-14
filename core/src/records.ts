@@ -15,7 +15,6 @@ import {
   LETTER_SECTIONS,
   NAMES,
   OWNER,
-  OWNER_MAX_LINES,
   OWNER_SECTION,
   SETTINGS,
 } from './layout'
@@ -125,7 +124,7 @@ export function decisionScope(line: string) {
 }
 
 // Select only the delivered copy. Keep the original record intact for edits and snapshots.
-export function ownerForSession(text: string, role: 'main' | 'worker') {
+export function ownerForSession(text: string, role: 'main' | 'worker', compact = false) {
   const lines = text.split('\n')
   const selected: string[] = []
   let heading: string | undefined
@@ -151,20 +150,14 @@ export function ownerForSession(text: string, role: 'main' | 'worker') {
     }
     selected.push(raw)
   }
-  if (!omitted) return text
+  if (!omitted && !compact) return text
   return selected.some(line => line.trim().startsWith('- ')) ? selected.join('\n') : 'none'
 }
 
 export function checkOwner(owner: string | null, { allowLegacy = false } = {}): string | null {
   if (owner === null) return `No ${OWNER}: create it with the owner's decisions every new main chat needs to know, or "none".`
   if (owner.trim() === '') return `${OWNER} is empty. No decisions yet — write "none".`
-  const general =
-    overLimit(
-      OWNER,
-      owner,
-      OWNER_MAX_LINES,
-      'it has become a log. Merge duplicate rules and remove expired or revoked ones. Keep case-specific decisions on their Shift cards.',
-    ) ?? dated(OWNER, owner, "The owner's decisions have no dates: a newer word rewrites the older line.")
+  const general = dated(OWNER, owner, "The owner's decisions have no dates: a newer word rewrites the older line.")
   if (general) return general
 
   const lines = owner.split('\n').map(line => line.trim())

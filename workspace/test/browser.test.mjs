@@ -2069,7 +2069,7 @@ test('erasing decision text never demotes a group or merges its rules', { skip: 
     ['temporary', 'Deploy'],
   ]) {
     await page.locator(`[data-page=${section}]`).click()
-    const title = doc.locator('h2')
+    const title = page.locator(`[data-owner=${section === 'temporary' ? 'temporary' : 'permanent'}] h2`)
     await erase(title, name)
     assert.equal(await title.count(), 1)
     assert.equal(await title.textContent(), '')
@@ -3095,4 +3095,121 @@ test('letter estimates open the last completion and handle archived letters expi
     .locator('#error')
     .getByText(/Не удалось открыть сдвиг/)
     .waitFor()
+})
+
+test('decision tabs guard drafts before fetching and restore editing on a failed switch', { skip: !executablePath }, async t => {
+  const { cwd, page, url, run } = await workspace(t)
+  const source = [
+    '## Shared',
+    '- One',
+    '  Permanent',
+    '\n'.repeat(40),
+    '- Two',
+    '  Permanent',
+    '## Private',
+    '- Three',
+    '  Permanent worker',
+  ].join('\n')
+  await writeFile(join(cwd, '.shift/OWNER.md'), source)
+  await page.goto(url)
+  const loaded = page.waitForResponse('**/decisions?view=edit')
+  await page.locator('[data-page=decisions]').click()
+  const editor = page.locator('[data-owner=permanent]')
+  const cost = await editor.locator('[data-group-cost]').first().getAttribute('title')
+  const sizes = (await loaded).url().replace('decisions?view=edit', 'sizes?id=main')
+  const tree = await page.evaluate(async path => (await fetch(path)).json(), sizes)
+  const owner = tree.included[0].children.find(item => item.target === 'decisions')
+  assert.equal(Number(cost.match(/main (\d+)/)[1]), owner.children[0].tokens)
+  const rule = editor.locator('li p').first()
+  const panel = page.locator('[data-decision-editor=permanent]')
+  const { promise: pending, resolve } = Promise.withResolvers()
+  await page.route('**/decisions?view=edit', resolve, { times: 1 })
+  await page.locator('[data-page=temporary]').click()
+  const route = await pending
+  assert.ok(await panel.evaluate(node => node.inert))
+  await route.fulfill({ status: 500, json: { error: 'Offline' } })
+  await page.locator('#error', { hasText: 'Offline' }).waitFor()
+  assert.equal(await panel.evaluate(node => node.inert), false)
+  await rule.click()
+  await page.keyboard.press('End')
+  await page.keyboard.insertText(' draft')
+  let requests = 0
+  await page.route('**/decisions?view=edit', async route => {
+    requests++
+    await route.continue()
+  })
+  await page.locator('[data-page=temporary]').click()
+  await page.locator('#error', { hasText: 'Сохраните' }).waitFor()
+  assert.equal(requests, 0)
+  assert.equal(await rule.textContent(), 'One draft')
+  assert.equal(run('decisions'), source)
+  await saveRecord(page)
+  await page.locator('[data-page=temporary]').click()
+  await page.locator('[data-owner=temporary]').waitFor()
+  assert.equal(requests, 1)
+  assert.match(run('decisions'), /One draft/)
+})
+
+test('OWNER budgets measure both roles and editing a mixed group preserves each recipient', { skip: !executablePath }, async t => {
+  const { cwd, page, url, run } = await workspace(t)
+  const source = [
+    '# Rules',
+    '## Mixed',
+    '- Only for main',
+    '  Permanent main',
+    '- For helpers',
+    '  Permanent worker',
+    '- Temporary',
+    '  Until ready',
+    '## Others',
+    ...Array.from({ length: 80 }, (_, i) => `- Rule ${i} ${' keep'.repeat(36)}\n  Permanent main`),
+  ].join('\n')
+  await writeFile(join(cwd, '.shift/OWNER.md'), source)
+  await page.goto(url)
+  await page.locator('[data-page=decisions]').click()
+  const editor = page.locator('[name=record]')
+  const totals = page.locator('[data-owner-budget] strong')
+  await totals.first().waitFor()
+  const values = (await totals.allTextContents()).map(Number)
+  assert.ok(values[0] >= 3000 && values[1] < 100)
+  const first = editor.locator('[aria-haspopup=listbox]').first()
+  assert.equal(await first.textContent(), 'mixed')
+  assert.deepEqual(await editor.locator('[data-rule-role]').evaluateAll(items => items.map(el => el.dataset.ruleRole)), ['main', 'worker'])
+  const costs = editor.locator('[data-group-cost]')
+  assert.equal(await costs.count(), 2)
+  await editor.locator('li').first().click()
+  await page.keyboard.press('End')
+  await page.keyboard.insertText(' updated')
+  await saveRecord(page)
+  assert.match(
+    run('decisions'),
+    /Only for main updated\n {2}Permanent main\n- For helpers\n {2}Permanent worker\n- Temporary\n {2}Until ready/,
+  )
+  assert.equal(await first.textContent(), 'mixed')
+  await page.locator('[data-page=temporary]').click()
+  await editor.locator('li', { hasText: 'Temporary' }).waitFor()
+  await costs.first().waitFor()
+  assert.equal(await costs.count(), 1)
+  const cost = await costs.first().getAttribute('title')
+  assert.match(cost, /main \d+ · worker \d+/)
+  await page.locator('[data-page=decisions]').click()
+  await first.click()
+  await page.getByRole('option', { name: 'worker' }).click()
+  await saveRecord(page)
+  assert.match(run('decisions'), /Only for main updated\n {2}Permanent worker\n- For helpers\n {2}Permanent worker/)
+  const saved = (await totals.allTextContents()).map(Number)
+  await page.setViewportSize({ width: 320, height: 720 })
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+  await page.setViewportSize({ width: 1280, height: 850 })
+  const result = page.waitForResponse(r => r.url().endsWith('/sizes?id=main'))
+  await page.locator('[data-page=sizes]').click()
+  const tree = await (await result).json()
+  const owner = tree.included[0].children.find(item => item.target === 'decisions')
+  assert.equal(owner.tokens, saved[0])
+  assert.deepEqual(
+    owner.children.filter(item => item.kind === 'ownerGroup').map(item => item.path),
+    ['Mixed', 'Others'],
+  )
+  await page.getByRole('button', { name: 'OWNER.md', exact: true }).click()
+  await page.locator('[data-size=ownerGroup]').first().waitFor()
 })

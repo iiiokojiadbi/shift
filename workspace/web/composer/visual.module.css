@@ -213,3 +213,46 @@
 .recipient [aria-selected="true"] {
   font-weight: 650;
 }
+.canvas .groupLabel[data-has-cost] {
+  padding-inline-end: 10.75rem;
+}
+.canvas[data-owner="temporary"] .groupLabel[data-has-cost] {
+  padding-inline-end: 6rem;
+}
+.cost {
+  position: absolute;
+  right: 4.75rem;
+  top: 0;
+  color: var(--sub);
+  font-size: 12px;
+  line-height: 24px;
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  cursor: help;
+}
+.canvas[data-owner="temporary"] .cost {
+  right: 0;
+}
+.cost::before {
+  content: attr(data-group-cost);
+}
+.canvas [data-rule-role]::after {
+  content: attr(data-rule-role);
+  font-size: 12px;
+  color: var(--sub);
+  padding-left: 8px;
+}
+@media (max-width: 520px) {
+  .canvas[data-owner="permanent"] .groupLabel[data-has-cost] {
+    padding-inline-end: 4.75rem;
+    min-height: 42px;
+  }
+  .canvas[data-owner="permanent"] .cost {
+    right: 0;
+    top: 24px;
+    line-height: 18px;
+    min-width: 4rem;
+    text-align: center;
+  }
+}

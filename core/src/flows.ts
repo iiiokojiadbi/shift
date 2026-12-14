@@ -4,6 +4,7 @@ import { docsReport, isDoc, presentedMap, refreshDocs, withMap, withToc, workerA
 import { renderHistory } from './history'
 import { ABOUT_MAX, BOARD, BOARD_KEY, DIR, GUIDE_TOOL, HOLD, KNOWLEDGE, LETTER, LETTER_SECTIONS, NAMES, SETTINGS } from './layout'
 import { formatK, frontmatter, openingParagraph, sections, textFingerprint } from './markdown'
+import { budgetNotice, type OwnerTotals, ownerSnapshot } from './owner-budget'
 import { basename, dirname, join, resolvePath } from './paths'
 import { keepRecordsOut } from './privacy'
 import type { Project } from './project'
@@ -15,6 +16,7 @@ import {
   continuePrompt,
   deliveredFiles,
   EXCLUDED,
+  renderTaskCounts,
   renderWorkerContext,
   resumePrompt,
   retiredLetter,
@@ -53,13 +55,13 @@ export function recordFingerprint(project: Project, path: string, text: string):
   return String(textFingerprint(observed))
 }
 
-export function recordPrint(project: Project, path: string, text: string, stamp: string) {
+export function recordPrint(project: Project, path: string, text: string, stamp: string, budget?: OwnerTotals) {
   const files = project.settings.files
   const body = path === files.owner ? ownerForSession(text, 'main') : path === files.shift ? withMap(text, '').trim() : text
-  return `${stamp}#${JSON.stringify(outlinePrint(body))}#${recordFingerprint(project, path, text)}`
+  return `${stamp}#${JSON.stringify({ ...outlinePrint(body), budget })}#${recordFingerprint(project, path, text)}`
 }
 
-function priorOutline(entry: string): OutlinePrint | undefined {
+function priorOutline(entry: string): (OutlinePrint & { budget?: OwnerTotals }) | undefined {
   const start = entry.indexOf('#')
   const end = entry.lastIndexOf('#')
   if (start >= 0 && start < end) return JSON.parse(entry.slice(start + 1, end))
@@ -81,6 +83,7 @@ export async function changedRecords(
   const check = contentCheck(seen)
   const now: Seen = Object.create(null)
   const changed: string[] = []
+  let warning = ''
   const external = new Map<string, string>()
   const records = watchedFiles(project)
   for (const [path, stamp] of Object.entries(await recordStamps(project, records))) {
@@ -95,7 +98,14 @@ export async function changedRecords(
       if (was) now[path] = was
       continue
     }
-    const entry = recordPrint(project, path, text, stamp)
+    let budget: OwnerTotals | undefined
+    if (path === project.settings.files.owner) {
+      const previous = priorOutline(was)?.budget
+      const same = was.slice(at + 1) === recordFingerprint(project, path, text)
+      budget = same && previous ? previous : await ownerSnapshot(project, text)
+      if (seen && !same && budget) warning = budgetNotice(was ? previous : { main: 0, worker: 0 }, budget)
+    }
+    const entry = recordPrint(project, path, text, stamp, budget)
     now[path] = entry
     const hash = entry.slice(entry.lastIndexOf('#') + 1)
     const generated = !was && path === project.settings.files.shift && withMap(text, '').trim() === withMap(null, '').trim()
@@ -134,6 +144,7 @@ export async function changedRecords(
     if (external.has(path)) lines.push(`\`${path}\` ${external.get(path)}. Reread before editing.`)
     if (problem !== null) lines.push(`\`${path}\`: ${problem}`)
   }
+  if (warning) lines.push(warning)
   if (broken) lines.push('The shift refuses until they are fixed; if you are still writing them, go on.')
 
   return { seen: now, body: lines.length === 0 ? null : lines.join('\n') }
@@ -247,7 +258,7 @@ export async function resumeShift(
   project: Project,
   actor = project.actor,
   cached?: string,
-): Promise<{ text: string; prompt?: string; waiting?: string }> {
+): Promise<{ text: string; prompt?: string; waiting?: string; restored?: string }> {
   const status = await deliveryStatus(project, cached, actor, 'resume')
   const newest = status.resolved ? status.saved : (await savedEntries(project)).at(-1)
   const notice = status.notice
@@ -260,6 +271,7 @@ export async function resumeShift(
     if (letter === undefined) throw new Error(`Missing letter in saved shift ${saved.id}.`)
     const about = readAbout(saved.about)
     return {
+      restored: saved.id,
       text: `Picking up shift ${saved.id}.`,
       ...(waiting ? { waiting } : receipt),
       prompt:
@@ -427,6 +439,17 @@ export async function staleLayout({ store, root }: Project): Promise<string | nu
   }
 
   return null
+}
+
+// Sample only when preparing the main session block. The optional board must never block a shift.
+export async function taskCounts(project: Project): Promise<string> {
+  if (!project.started || !project.settings.enabled || !project.store.archive) return ''
+  try {
+    const counts = await archiveCall<Parameters<typeof renderTaskCounts>[0]>(project, { action: 'task-counts' })
+    return renderTaskCounts(counts)
+  } catch {
+    return ''
+  }
 }
 
 export async function tasksView(_project: Project): Promise<string> {

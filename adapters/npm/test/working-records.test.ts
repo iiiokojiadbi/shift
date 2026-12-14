@@ -528,3 +528,21 @@ test('a file-backed upgrade protects the marker even with exact archive exclusio
   expect(await readdir(join(root, '.shift'))).toContain('history.db.upgrade')
   execFileSync('git', ['-C', root, 'check-ignore', '-q', '.shift/history.db.upgrade'])
 })
+
+test('OWNER writes return a single role budget notice and preserve full delivery over 150 lines', async () => {
+  const root = await scratch('owner-budget')
+  await begin(root)
+  const save = async (n: number) => {
+    const name = 'OWNER.md'
+    const revision = (await (await project(root)).working?.all())?.[name]?.revision
+    const replacement = Array.from({ length: n }, (_, i) => `- Private ${i}${' word'.repeat(30)}\n  Permanent main`).join('\n')
+    return edit(root, { action: 'replace', name, revision, lines: 'all', replacement })
+  }
+  expect(await save(90)).toContain('OWNER · main')
+  expect(await save(91)).not.toContain('tokens')
+  expect(await save(150)).toContain('OWNER · main')
+  expect((await readWorkerContext(await project(root)))?.text).not.toContain('Private')
+  expect((await sessionFiles(await project(root))).find(f => f.path.endsWith('OWNER.md'))?.text).toContain('Private 149')
+  expect(await save(80)).not.toContain('tokens')
+  expect(await save(150)).toContain('OWNER · main')
+}, 15000)

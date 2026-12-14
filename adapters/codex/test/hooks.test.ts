@@ -67,6 +67,9 @@ test('the Codex hook records only its prepared Shift context', async () => {
   const context = archive.query<{ doctrine: string; files: string | null }>(root, { action: 'context-read', id: rows[0]?.id })
   expect(text).toContain([context.doctrine, context.files].filter(Boolean).join('\n\n'))
   expect(context.files).toContain('Unrelated decision marker')
+  expect(text).toContain('Cases · To Do 0 · Hold 0 · In Progress 0 | Idea groups 0')
+  expect(await hook('UserPromptSubmit')).not.toContain('Idea groups')
+  expect(await hook('UserPromptSubmit', { prompt: '/unshift' })).not.toContain('Idea groups')
   expect(JSON.stringify(context)).not.toContain('Owner input')
 })
 
@@ -298,6 +301,20 @@ test('resume retries only the latest knowledge instructions until they reach sur
   expect(await resume()).toBe('')
 })
 
+test('a parked letter without a local handover samples counts on delivery and retry', async () => {
+  const { root, hook } = await fixture()
+  const about = '---\nafter: wait\nresult: shifted\n---'
+  const id = archive.query<string>(root, { action: 'begin', key: 'scope', about, files: { 'letter.md': LETTER, 'board.md': BOARD } })
+  archive.query(root, { action: 'finish', id, session: 'scope', about, wait: true, state: 'complete', limit: 10 })
+  expect(await hook('SessionStart')).toContain('Hold 0')
+  execFileSync('node', [join(archive.plugin, 'workspace/cli.mjs'), 'case', 'create', 'Private', '--status', 'Hold'], { cwd: root })
+  for (const turn_id of ['first', 'retry']) {
+    const received = await hook('UserPromptSubmit', { prompt: 'Go', turn_id })
+    expect(received).toContain(LETTER.trim())
+    expect(received.match(/Cases · To Do 0 · Hold 1 · In Progress 0/g)).toHaveLength(1)
+  }
+})
+
 test('an unrecorded letter survives resume and a display command; its recorded retry is acknowledged once', async () => {
   const { root, home, transcript, hook, rawHook } = await fixture()
   const id = archive.seed(root, LETTER, BOARD)
@@ -306,7 +323,10 @@ test('an unrecorded letter survives resume and a display command; its recorded r
   prepareHandover(join(home, 'plugins/data/shift-sessions', `session-${hash}.json`), root, id, 0)
   await appendFile(transcript, `${JSON.stringify({ type: 'compacted' })}\n`)
   await hook('SessionStart', { source: 'resume' })
+  execFileSync('node', [join(archive.plugin, 'workspace/cli.mjs'), 'case', 'create', 'Hidden title', '--status', 'Hold'], { cwd: root })
   const first = await hook('UserPromptSubmit', { prompt: 'First turn', turn_id: 'first' })
+  expect(first).toContain('Cases · To Do 0 · Hold 1 · In Progress 0 | Idea groups 0')
+  expect(first).not.toContain('Hidden title')
   expect(first).toContain(LETTER.trim())
   // The host never persisted this first hook result.
   await hook('SessionStart', { source: 'resume' })

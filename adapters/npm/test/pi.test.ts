@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, expect, test } from 'bun:test'
+import { execFileSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { mkdir, readdir, rename, rm, utimes, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
@@ -161,6 +162,8 @@ test('pi saves its prepared sections when the owner registers the project', asyn
   const context = native.query<{ doctrine: string; files: string }>(root, { action: 'context-read', id: rows[0]?.id })
   expect(run.systemPromptOptions.sections.shift).toBe(context.doctrine)
   expect(context.files).toContain('Pi owner fixture')
+  expect(run.systemPromptOptions.sections.shift_map).toContain('Cases · To Do 0 · Hold 0 · In Progress 0 | Idea groups 0')
+  expect(pi.notes.join(' ')).not.toContain('Idea groups')
   expect(JSON.stringify(context)).not.toContain('Other extension')
   expect(JSON.stringify(context)).not.toContain('Owner input')
 
@@ -430,6 +433,28 @@ test.each(['wait', 'continue'])('a sibling cannot consume a %s letter; the origi
   const rewound = load(root, 200_000, () => [...history, ...beforeAdmission, ...rewound.saved])
   await rewound.on('session_start')
   expect(await ownerPrompt(rewound)).toContain('BRANCH A ONLY')
+})
+
+test('pi refreshes only the system totals when an extension ran before the waiting letter', async () => {
+  const root = await project({ '.shift/OWNER.md': 'none' })
+  const about = '---\nafter: wait\n---'
+  const id = native.query(root, { action: 'begin', key: 'test', about, files: { 'letter.md': 'Private letter', 'board.md': 'Board' } })
+  native.query(root, { action: 'finish', id, state: 'complete', about, limit: 30, session: JSON.stringify(['s1', null]), wait: true })
+  const pi = load(root)
+  await pi.on('session_start')
+  const start = async (source: string) => {
+    const sections: Record<string, string> = {}
+    await pi.on('input', { text: 'hello', source })
+    const result = await pi.on('before_agent_start', { messageType: 'user', systemPromptOptions: { sections, contextFiles: [] } })
+    return { result: JSON.stringify(result ?? ''), block: sections.shift_map }
+  }
+  expect((await start('extension')).block).toContain('Hold 0')
+  execFileSync('node', [join(native.plugin, 'workspace/cli.mjs'), 'case', 'create', 'Private', '--status', 'Hold'], { cwd: root })
+  const delivered = await start('interactive')
+  expect(delivered.result).toContain('Private letter')
+  expect(delivered.result).not.toContain('Idea groups')
+  expect(delivered.block).toContain('Hold 1')
+  expect(delivered.block).not.toContain('Hold 0')
 })
 
 test('a queued shift command keeps its waiting letter until pi records the matching owner message', async () => {

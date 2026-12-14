@@ -107,7 +107,38 @@ function detect(path) {
   }
 }
 
+// These optional stores never participate in a history transaction. Only counts cross the process boundary.
+async function taskCounts(dir) {
+  privateDirectory(dir, false)
+  const counts = { todo: 0, hold: 0, inProgress: 0, ideas: 0 }
+  for (const name of ['cases', 'ideas']) {
+    const path = join(dir, name)
+    const info = lstatSync(path, { throwIfNoEntry: false })
+    if (!info) continue
+    if (!info.isDirectory() || !lstatSync(join(path, 'data.mdb')).isFile()) throw Error('Invalid task store')
+    const db = openStore(path, true)
+    try {
+      readStore(db, transaction => {
+        if (name === 'ideas') {
+          counts.ideas = db.getKeysCount({ start: 'idea/', end: 'idea0', transaction })
+          return
+        }
+        for (const { value: row } of db.getRange({ start: 'case/', end: 'case0', transaction })) {
+          if (row.archived) continue
+          if (row.status === 'To Do') counts.todo++
+          if (row.status === 'Hold') counts.hold++
+          if (row.status === 'In Progress') counts.inProgress++
+        }
+      })
+    } finally {
+      await db.close()
+    }
+  }
+  return counts
+}
+
 export async function archiveCall(path, raw) {
+  if (raw?.action === 'task-counts') return taskCounts(dirname(path))
   // Local calculation only. Never open a database for a token count.
   if (raw?.action === 'count-tokens') {
     const { countTokens } = dependency('gpt-tokenizer')

@@ -40,6 +40,7 @@ import {
   hintOptions,
   initialMap,
   isNotice,
+  isSaved,
   isShiftReview,
   letGoGauge,
   MAIN_SHIFT_TOOLS,
@@ -77,9 +78,11 @@ import {
   TASKS_DESCRIPTION,
   TOOL,
   TOOLS,
+  taskCounts,
   tasksView,
   unassistedInstructions,
   type WorkerWatch,
+  withTaskCounts,
 } from '../../core/src/index'
 import { hasArchive } from '../../core/src/saved'
 import { projectAt, startupPort } from './store'
@@ -224,7 +227,9 @@ const plugin: Definition = {
         }
       }
       const old = !!saved?.block && saved.version !== SESSION_FILES_VERSION
-      const files = old ? renderSessionFiles(await sessionFiles(current, { refresh: false })) : saved?.block?.files
+      const files = old
+        ? renderSessionFiles(await sessionFiles(current, { refresh: false }), await taskCounts(current))
+        : saved?.block?.files
       const removed = pending && begun.enabled && (await discarded(current, pending))
       const restored = removed
         ? { ...FRESH_LOOP, note: note ?? { dir: pending.dir, files: [], context: '' } }
@@ -437,6 +442,14 @@ const plugin: Definition = {
       }
     }
 
+    async function refreshCounts(sessionID: string, session: Session, project: Project) {
+      if (!session.block) return
+      const next = withTaskCounts(session.block.files, await taskCounts(project))
+      if (!session.block || session.block.files === next) return
+      session.block = { ...session.block, files: next }
+      await saveContext(sessionID, session)
+    }
+
     async function saveContext(sessionID: string, session: Session) {
       const value = session.block
         ? { version: SESSION_FILES_VERSION, block: session.block, checkpoint: mapCheckpoint(session.looks) }
@@ -551,7 +564,10 @@ const plugin: Definition = {
       if (session.block === undefined) {
         if (!(await staleLayout(project))) await refreshDocs(project, { tocs: false })
         const files = await sessionFiles(project, { refresh: false })
-        session.block = { doctrine: sessionDoctrine(project.settings).doctrine, files: renderSessionFiles(files) }
+        session.block = {
+          doctrine: sessionDoctrine(project.settings).doctrine,
+          files: renderSessionFiles(files, await taskCounts(project)),
+        }
         session.looks = { ...session.looks, map: await initialMap(project, files), mapNotes: [] }
         await saveContext(event.sessionID, session)
       }
@@ -611,6 +627,7 @@ const plugin: Definition = {
           const courier = courierOf(sessionID, project)
           await countGrowth(courier.gauge, SOURCES.owner, event.prompt.text.length)
           const told = await atPrompt(courier, { runStarts: !session.busy, owner: true })
+          if (told.waiting && isSaved(told.waiting)) await refreshCounts(sessionID, session, await project())
           if (told.notes.length === 0) return told.delivered()
           const noteDigest = waitNoteDigest(session.loop.note)
           const text = told.notes.join('\n\n')
@@ -720,8 +737,8 @@ const plugin: Definition = {
               project: async () => project,
               sessionId: async () => call.sessionID,
               host: 'opencode',
-              receipt: (project, path, before, after) =>
-                courierOf(call.sessionID).updateLooks(looks => acknowledgeWrite(looks, project, path, before, after)),
+              receipt: (project, path, before, after, budget) =>
+                courierOf(call.sessionID).updateLooks(looks => acknowledgeWrite(looks, project, path, before, after, undefined, budget)),
               now: async () => Date.now(),
               role,
               subagent: false,
@@ -757,7 +774,9 @@ const plugin: Definition = {
         description: SHIFT_NOW_DESCRIPTION,
         execute: async ({ sessionID, prompt }) => {
           if (await refused(sessionID)) return
-          const now = await shiftNow(loopOf(sessionID), prompt.text.trim(), await projectAt(root, sessionID))
+          const project = await projectAt(root, sessionID)
+          const now = await shiftNow(loopOf(sessionID), prompt.text.trim(), project)
+          if (now.dir && isSaved(now.dir)) await refreshCounts(sessionID, await state(sessionID), project)
           await ctx.session.synthetic({ sessionID, text: now.text, description: `/${SHIFT_COMMAND}`, delivery: 'queue' })
           await now.delivered()
         },
@@ -769,7 +788,9 @@ const plugin: Definition = {
         execute: async ({ sessionID, prompt }) => {
           if (await refused(sessionID)) return
           await ownerStarted(courierOf(sessionID))
-          const resumed = await resumeWithInput(loopOf(sessionID), await projectAt(root, sessionID))
+          const project = await projectAt(root, sessionID)
+          const resumed = await resumeWithInput(loopOf(sessionID), project)
+          if (resumed.restored) await refreshCounts(sessionID, await state(sessionID), project)
           const words = prompt.text.trim()
           if (resumed.prompt === undefined) return tell(sessionID, resumed.text, 'info')
           await ctx.session.synthetic({ sessionID, text: resumed.prompt, description: resumed.text, resume: words === '' })

@@ -7,7 +7,7 @@ import { changedFields, startDraft } from '../web/draft'
 import en from '../web/locales/en'
 import ru from '../web/locales/ru'
 import { markdown, markdownBlocks } from '../web/markdown'
-import { contextFiles, mapLinks } from '../web/records.js'
+import { contextFiles, mapLinks, sessionParts } from '../web/records.js'
 
 test('the board and case editor use the same checkbox states and preserve line positions', () => {
   expect(criteria('First\r\n\r\n- [x] Second\r\n[ ] Third')).toEqual([
@@ -26,6 +26,10 @@ test('prepared context separates whole files and preserves examples inside them'
     { path: 'empty.md', text: '' },
   ]
   expect(contextFiles(files)).toEqual(expected)
+  const counts = 'Cases · To Do 3 · Hold 2 · In Progress 1 | Idea groups 4'
+  const parts = sessionParts(`<shift note="loaded">\n\n${files}\n\n</shift>\n\n<shift note="${counts}"/>`)
+  expect(contextFiles(parts.block)).toEqual(expected)
+  expect(parts.counts).toBe(counts)
   expect(contextFiles(`<shift note="loaded">\n\n${files}\n\n</shift>`.replaceAll('\n', '\r\n'))).toEqual(expected)
   expect(contextFiles(`Introduction\n${files}`)).toEqual([])
   expect(contextFiles(`${files}\nAfterword`)).toEqual([])
@@ -199,4 +203,12 @@ test('owner edits preserve the order of groups, skip legacy records and require 
   expect(() => addDecision('none', 'temporary', 'A', 'Missing')).toThrow('end condition')
   expect(() => addDecision('none', 'permanent', 'A', 'Keep', 'extra')).toThrow('Only temporary')
   expect(() => addDecision('none', 'permanent', 'A\n- Another', 'Keep')).toThrow('single-line')
+})
+
+test('mixed permanent recipients need explicit reassignment and temporary changes leave them intact', () => {
+  const s = '## Legacy\n\n- First\n  Permanent main\n- Second\n  Permanent worker'
+  expect(saveDecisionPage(s, 'permanent', decisionPage(s, 'permanent') ?? '')).toBe(s)
+  expect(() => addDecision(s, 'permanent', 'Legacy', 'New')).toThrow('Mixed recipients')
+  expect(addDecision(s, 'temporary', 'Legacy', 'Short', 'done')).toStartWith(s)
+  expect(addDecision(s, 'permanent', 'Legacy', undefined, undefined, 'worker')).toBe(s.replace('main', 'worker'))
 })

@@ -332,12 +332,23 @@ function clearContent() {
 async function loadView(...requests) {
   const token = ++generation
   dismissMenu()
+  // Prevent edits in the old decision editor while loading its replacement.
+  const editor = content.querySelector('[data-decision-editor]')
+  if (editor) {
+    editor.inert = true
+    editor.dataset.loading = String(token)
+  }
   $('error').textContent = ''
   try {
     const values = await Promise.all(requests)
     if (token === generation && (!canLeave || canLeave())) return values
   } catch (error) {
     if (token === generation) throw error
+  } finally {
+    if (editor?.dataset.loading === String(token)) {
+      editor.inert = false
+      delete editor.dataset.loading
+    }
   }
 }
 
@@ -507,6 +518,8 @@ async function viewRequest(path, key) {
 }
 async function show(key) {
   const section = sectionPath(key)
+  // Both decision tabs write one revision. A pending save would stale the GET.
+  if (section === 'decisions' && content.querySelector('[data-decision-editor]') && canLeave && !canLeave()) return
   const result = await loadView(viewRequest(endpoint(section), key))
   if (!result) return
   const [{ data, etag }] = result
@@ -664,6 +677,7 @@ function workingCopy(data, path, key) {
     text: data.text,
     edit: {
       revision: data.revision,
+      budget: data.budget,
       generatedToc: data.generatedToc,
       path: endpoint(path ? `document?id=${encodeURIComponent(path)}` : 'decisions'),
       owner: path ? undefined : key === 'temporary' ? 'temporary' : 'permanent',

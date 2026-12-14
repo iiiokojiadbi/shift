@@ -1,3 +1,4 @@
+import type { OwnerTotals } from '../../../core/src/owner-budget'
 import type { Duration, Recipient } from '../../decisions'
 import { t } from '../i18n'
 import { commands } from './commands'
@@ -17,7 +18,8 @@ export interface VisualProps {
   owner?: Duration
   generatedToc?: boolean
   initialRecipients?: readonly Recipient[][]
-  recipientsChanged?: (value: Recipient[]) => void
+  groupCosts?: readonly (OwnerTotals | undefined)[]
+  recipientsChanged?: (value: (Recipient | null)[]) => void
   ready?: (editor: Editor) => void
   focus?: EditFocus
   name: string
@@ -61,11 +63,11 @@ export function Visual(props: VisualProps) {
         },
       },
     })
-    const audience = props.owner === 'permanent' ? recipientEditor(editor, props.initialRecipients ?? []) : undefined
+    const audience = props.owner ? recipientEditor(editor, props.initialRecipients, props.groupCosts) : undefined
     const serialize = loadDocument(editor, props.value, {
       prepare: audience?.load,
       generatedToc: props.generatedToc,
-      decisions: props.owner ? decisionDocument(editor.schema, props.value) : undefined,
+      decisions: props.owner ? decisionDocument(editor.schema, props.value, props.initialRecipients?.flat()) : undefined,
     })
     if (props.owner === 'temporary') ownerRules(editor)
     props.ready?.(editor)
@@ -74,7 +76,7 @@ export function Visual(props: VisualProps) {
       const doc = editor.state.doc
       if (locked()) return
       const value = serialize(pending?.eq(doc) ? doc.copy(doc.content.cut(0, doc.content.size - 2)) : doc)
-      if (audience) props.recipientsChanged?.(audience.read(doc))
+      if (audience && props.owner === 'permanent') props.recipientsChanged?.(audience.read(doc))
       props.change(value)
     })
     const cleanup = commands(editor, root, props.owner ? 'owner' : 'document')

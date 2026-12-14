@@ -81,12 +81,11 @@ export function ownerRules(editor: Editor) {
 export function ownerError(error: Error, value: string) {
   const message = error.message
   if (error instanceof DecisionError) {
+    if (error.problem === 'mixed') return t('ownerMixed')
     if (error.problem === 'legacy') return t('ownerLegacy')
     return t(error.problem === 'condition' ? 'ownerMissingDuration' : 'ownerInvalidRule', { rule: error.rule.slice(0, 90) })
   }
   if (message.startsWith('A date in ')) return t('ownerDate')
-  const limit = /is \d+ lines, the limit is (\d+)/.exec(message)
-  if (limit) return t('ownerLimit', { count: Number(limit[1]) })
   const match = / line (\d+): (write a decision|follow the decision)/.exec(message)
   if (match) {
     const duration = match[2] === 'follow the decision'

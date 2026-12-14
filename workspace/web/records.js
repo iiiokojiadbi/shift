@@ -141,6 +141,12 @@ function unwrap(text) {
   return text.replace(/^<shift note="[^"\n]+">\r?\n([\s\S]*)\r?\n<\/shift>\s*$/, '$1')
 }
 
+// A main session can carry one line of task totals after the file envelope.
+export function sessionParts(text) {
+  const match = /^(<shift note="[^"\n]+">[\s\S]*<\/shift>)\r?\n\r?\n<shift note="(Cases · [^"\n]+)"\/>$/.exec(text)
+  return match ? { block: match[1], counts: match[2] } : { block: text }
+}
+
 // Main sessions wrap the file sequence in a shift note. Workers send it directly.
 // Only split complete envelopes. A document can itself quote a file block.
 export function contextFiles(text) {
@@ -180,8 +186,10 @@ export function renderContext(content, snapshot, reader, glossaryPath) {
     for (const name of ['doctrine', 'files', 'map']) {
       const text = snapshot[name]
       if (!text) continue
-      const files = name === 'files' ? contextFiles(text) : []
+      const { block, counts } = name === 'files' ? sessionParts(text) : { block: text }
+      const files = name === 'files' ? contextFiles(block) : []
       if (files.length) {
+        if (counts) content.append(el('p', counts))
         for (const file of files) {
           content.append(el('h3', displayPath(file.path)))
           views.append(file.path, file.text)

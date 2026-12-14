@@ -345,3 +345,36 @@ test('a loose board and its old checkpoint keep a single identity across the ren
   const both = await memoryProject({ [`${R}/board.md`]: 'old', [`${R}/BOARD.md`]: BOARD })
   expect(await both.store.read(`${R}/BOARD.md`)).toBe(BOARD)
 })
+
+test('large owner records stay valid and notify only when a role crosses a budget upwards', async () => {
+  const path = `${R}/OWNER.md`
+  const p = await project({ [path]: 'none' })
+  const archive = p.store.archive
+  if (!archive) throw Error('Missing test archive')
+  let measurements = 0
+  p.store.archive = async (root, stdin) => {
+    const input = JSON.parse(stdin)
+    if (input.action !== 'count-tokens') return archive(root, stdin)
+    measurements++
+    return JSON.stringify(input.texts.map((text: string) => Number(text.match(/cost (\d+)/)?.[1] ?? 12)))
+  }
+  let state = await changedRecords(p, null, 'other')
+  const write = async (n: number, role = 'main') => {
+    const extra = `- Additional rule\n  Permanent ${role}\n`.repeat(85)
+    const body = `## Budget\n- cost ${n}\n  Permanent ${role}\n${extra}`
+    await p.store.write(path, body)
+    state = await changedRecords(p, state.seen, 'other')
+    return state.body
+  }
+  expect(await write(2999)).not.toContain('tokens')
+  expect(await write(3000)).toContain('main 3000 · worker 12 tokens')
+  expect(await write(4999)).not.toContain('tokens')
+  expect(await write(5000)).toContain('main 5000 · worker 12 tokens')
+  expect(await write(5001, 'worker')).toContain('main 12 · worker 5001 tokens')
+  expect(await write(3001, 'worker')).toBeNull()
+  expect(await write(5000, 'worker')).toContain('worker 5000 tokens')
+  expect((await changedRecords(p, JSON.parse(JSON.stringify(state.seen)), 'other')).body).toBeNull()
+  expect(measurements).toBe(7)
+  expect(await setupReport(p, null)).toContain('main 12, worker 5000')
+  expect(await accepted(p)).toBeDefined()
+})

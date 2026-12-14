@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { execFile, spawn } from 'node:child_process'
 import { once } from 'node:events'
-import { link, mkdir, mkdtemp, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises'
+import { link, mkdir, mkdtemp, readdir, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -322,6 +322,35 @@ test('epic membership and comment edits are checked against the current transact
   const changed = await write('update', { id: child.id, revision: 3, parent: '' })
   assert.equal(changed.comments.length, 2)
   assert.equal((await write('update', { id: epic.id, revision: 2, kind: 'case' })).kind, 'case')
+})
+
+test('a session counts active cards and idea groups without creating stores or touching history', async t => {
+  const { archiveCall } = await import('../../runtime/archive/archive.mjs')
+  const { ideas } = await import('../storage/ideas.mjs')
+  const { cases } = await import('../storage/cases.mjs')
+  const root = await mkdtemp(join(tmpdir(), 'shift', 'task-counts-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const dir = join(root, '.shift')
+  await mkdir(dir)
+  const counts = () => archiveCall(join(dir, 'history.db'), { action: 'task-counts' })
+  assert.deepEqual(await counts(), { todo: 0, hold: 0, inProgress: 0, ideas: 0 })
+  assert.deepEqual(await readdir(dir), [])
+  const discarded = await ideas(root, 'create', { text: 'Removed' })
+  await ideas(root, 'delete', discarded)
+  await ideas(root, 'create', { text: 'Private', points: ['First', 'Second'] })
+  assert.deepEqual(await counts(), { todo: 0, hold: 0, inProgress: 0, ideas: 1 })
+  const epic = await cases(root, 'create', { title: 'Plan', kind: 'epic', status: 'Hold' })
+  await cases(root, 'create', { title: 'Private', parent: epic.id, status: 'In Progress' })
+  for (const status of ['To Do', 'Done', 'To Do']) await cases(root, 'create', { title: 'Task', status })
+  const archived = await cases(root, 'create', { title: 'Hidden', status: 'Hold' })
+  await cases(root, 'update', { id: archived.id, revision: 1, archived: true })
+  const before = await cases(root, 'board')
+  assert.deepEqual(await counts(), { todo: 2, hold: 1, inProgress: 1, ideas: 1 })
+  assert.deepEqual(await cases(root, 'board'), before)
+  assert.deepEqual((await readdir(dir)).sort(), ['cases', 'ideas'])
+  await rename(join(dir, 'ideas'), join(root, 'outside'))
+  await symlink(join(root, 'outside'), join(dir, 'ideas'), 'dir')
+  await assert.rejects(counts(), /Invalid task store/)
 })
 
 test('ideas are private to the project, detect stale writes and never advance the case sequence or ETag', async t => {

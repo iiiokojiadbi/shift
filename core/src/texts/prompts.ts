@@ -82,15 +82,29 @@ Follow the owner's decisions and use the project glossary. ${managed ? 'Follow t
   return { observation, text: files === null ? doctrine : `${doctrine}\n\n${files}` }
 }
 
-// The files loaded into a main session, each in its tag.
-export function renderSessionFiles(files: readonly SessionFile[]): string | null {
-  if (files.length === 0) return null
+export function renderTaskCounts({ todo, hold, inProgress, ideas }: { todo: number; hold: number; inProgress: number; ideas: number }) {
+  if (![todo, hold, inProgress, ideas].every(n => Number.isSafeInteger(n) && n >= 0)) return ''
+  return `<${MOD} note="Cases · To Do ${todo} · Hold ${hold} · In Progress ${inProgress} | Idea groups ${ideas}"/>`
+}
 
-  return [
-    `<${MOD} note="loaded at the session's start and after each shift; read current records if they have changed since">`,
-    ...files.map(each => fileBlock(each.path, each.text)),
-    `</${MOD}>`,
-  ].join('\n\n')
+export function withTaskCounts(block: string | null, counts: string): string | null {
+  // A background request may already have prepared the block before a waiting letter arrives.
+  const files = block?.replace(/(?:^|\n\n)<shift note="Cases · [^"\n]+"\/>$/, '')
+  return [files, counts].filter(Boolean).join('\n\n') || null
+}
+
+// The files loaded into a main session, each in its tag.
+export function renderSessionFiles(files: readonly SessionFile[], counts = ''): string | null {
+  if (files.length === 0) return counts || null
+
+  return withTaskCounts(
+    [
+      `<${MOD} note="loaded at the session's start and after each shift; read current records if they have changed since">`,
+      ...files.map(each => fileBlock(each.path, each.text)),
+      `</${MOD}>`,
+    ].join('\n\n'),
+    counts,
+  )
 }
 
 export function fileBlock(path: string, text: string): string {

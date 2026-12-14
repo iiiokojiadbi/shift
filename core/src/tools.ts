@@ -2,7 +2,7 @@ import type { Receipt } from './delivery'
 import { docOutline, docsMentioning, readingPath, readMapped } from './docs'
 import { documentVersion } from './documents'
 import { editRecord, numberedText, readBatch } from './editing'
-import { acceptShift, keepRecordsOut, sessionFiles, shiftHistory, staleLayout, tasksView } from './flows'
+import { acceptShift, keepRecordsOut, sessionFiles, shiftHistory, staleLayout, taskCounts, tasksView } from './flows'
 import { parseHistoryCount, parsePath, parseShiftInput } from './input'
 import {
   atPlaces,
@@ -323,7 +323,7 @@ export function shownTools(settings: Settings, started = true, role: ShiftRole =
 // What the agent is told when it starts Shift, or finds it running: the word, then the doctrine and the session's
 // files as the next session start will give them, so the rest of this turn follows the same rules.
 async function sessionBlock(project: Project, word: string, host?: ContextHost): Promise<string> {
-  const files = renderSessionFiles(await sessionFiles(project, { refresh: false }))
+  const files = renderSessionFiles(await sessionFiles(project, { refresh: false }), await taskCounts(project))
   const doctrine = sessionDoctrine(project.settings).doctrineBody
   if (host) await observeContext(project, host, project.actor, 'shift-start', { role: 'main', doctrine, files })
   return [word, doctrine, files].filter(Boolean).join('\n\n')

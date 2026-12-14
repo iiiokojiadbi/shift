@@ -12,6 +12,7 @@ import {
   FRESH_LOOKS,
   HELD,
   holdOwner,
+  isSaved,
   isShiftReview,
   letGoGauge,
   lookupPath,
@@ -47,7 +48,7 @@ import {
   type WorkerWatch,
 } from '../../../core/src/index'
 import type { LetGoDone } from '../types/index'
-import { forgetSession, loadFiles, persistMap, sessionKey } from './context'
+import { forgetSession, loadFiles, persistMap, preparedFiles, refreshCounts, sessionKey } from './context'
 import { projectOf } from './disk'
 import { handOver, loopOf } from './handover'
 import { countGrowth, keeperOf, statusText } from './hint'
@@ -209,7 +210,7 @@ export const register: Register = on => {
     )
       await begin($, await projectOf($, 'start'))
     if (!(await read($, enabled))) return composed
-    const loaded: string | null = await read($, files)
+    const loaded = await preparedFiles($, current)
     // A state kept by an older version of the mod has no doctrine yet.
     const text: string = (await read($, doctrineText)) ?? sessionDoctrine((await projectOf($)).settings).doctrine
     const own = [{ id: `${PLUGIN}:doctrine`, text, scope: 'session' as const }]
@@ -276,8 +277,8 @@ export const register: Register = on => {
           project: () => projectOf($),
           sessionId: () => $.session.id(),
           host: 'claude-code',
-          receipt: (project, path, before, after) =>
-            courierOf($).updateLooks(looks => acknowledgeWrite(looks, project, path, before, after)),
+          receipt: (project, path, before, after, budget) =>
+            courierOf($).updateLooks(looks => acknowledgeWrite(looks, project, path, before, after, undefined, budget)),
           now: () => $.clock.now(),
           subagent: e.agentId !== undefined,
           childSession: e.agentId,
@@ -315,6 +316,7 @@ export const register: Register = on => {
     if ('text' in run) return run
     await ownerStarted(courierOf($))
     const resumed = await resumeWithInput(loopOf($), run.project)
+    if (resumed.restored) await refreshCounts($)
     const { prompt } = resumed
     if (prompt === undefined) return { text: resumed.text }
     // The newest letter goes now: one waiting for the owner's message is not told again.
@@ -346,6 +348,7 @@ export const register: Register = on => {
     const run = await running($, e)
     if ('text' in run) return run
     const now = await shiftNow(loopOf($), e.args.trim(), run.project)
+    if (now.dir && isSaved(now.dir)) await refreshCounts($)
     $.clock.after(100, () => void submitShift($, now))
 
     return {}
@@ -403,6 +406,7 @@ export const register: Register = on => {
     }
     // A message queued while a tool runs does not start a run: what changed meanwhile may be that tool's.
     const told = await atPrompt(courierOf($), { runStarts: false, owner })
+    if (told.waiting && isSaved(told.waiting)) await refreshCounts($)
     if (told.notes.length === 0) {
       const entered = await next(e)
       if (!('drop' in entered)) await told.delivered()
