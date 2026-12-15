@@ -2,6 +2,7 @@ import { realpath, stat } from 'node:fs/promises'
 import { isAbsolute, relative, resolve, sep } from 'node:path'
 import {
   acknowledgeWait,
+  acknowledgeWorkerWrite,
   acknowledgeWrite,
   afterTool,
   afterTurn,
@@ -74,8 +75,8 @@ const extraTools = [
 
 // The namespace a thread is created with: the tools the project shows — the one that starts Shift where it has not
 // started — and the owner's own tools only where Shift runs.
-export function toolSpec(project: Project, role: ShiftRole = 'main') {
-  const tools = shownTools(project.settings, project.started, role).map(tool => ({
+export function toolSpec(project: Project, role: ShiftRole = 'main', editShared = false) {
+  const tools = shownTools(project.settings, project.started, role, undefined, editShared).map(tool => ({
     type: 'function',
     name: tool.name,
     description: tool.description,
@@ -228,11 +229,11 @@ export class Session {
     return this.request(method, params)
   }
 
-  workerContext(replaced = false): Promise<void> {
+  workerContext(replaced = false, editShared = false): Promise<void> {
     this.observe(async () => {
       if (replaced) this.workerContextDelivered = false
       const project = await projectAt(this.root)
-      const block = await registerSub(project).context(this.workerWatch)
+      const block = await registerSub(project, editShared).context(this.workerWatch)
       if (block === null) return
       await observeContext(project, 'codex', this.id, 'worker-context', block.memory.observation)
       const text = [this.workerContextDelivered ? '' : block.text, block.notice].filter(Boolean).join('\n\n')
@@ -255,8 +256,8 @@ export class Session {
     return result
   }
 
-  tool(name: string, raw: Fields, turn: string, role: ShiftRole = 'main', level: 1 | 3 = 3) {
-    if (!mayUseShiftTool(name, role)) return Promise.reject(new Error(MAIN_SHIFT_TOOLS))
+  tool(name: string, raw: Fields, turn: string, role: ShiftRole = 'main', level: 1 | 3 = 3, editShared = false) {
+    if (!mayUseShiftTool(name, role, editShared)) return Promise.reject(new Error(MAIN_SHIFT_TOOLS))
     if (name === TOOL && !isShiftReview(raw.review)) return Promise.reject(new Error(SHIFT_REVIEW_REQUIRED))
     const checkRole = () => this.requireRole(role)
     const run = this.toolsDone.then(async () => {
@@ -273,7 +274,7 @@ export class Session {
         if (last.restored) return [await taskCounts(project), last.prompt].filter(Boolean).join('\n\n')
         return last.prompt ?? last.text
       }
-      const tool = shownTools(project.settings, project.started, role, level).find(tool => tool.name === name)
+      const tool = shownTools(project.settings, project.started, role, level, editShared).find(tool => tool.name === name)
       if (!tool) throw new Error(`Unknown tool: ${name}`)
       const file =
         name === 'shift_read' && typeof raw.path === 'string'
@@ -301,7 +302,17 @@ export class Session {
       checkRole()
       if (name === 'shift' && !this.barrier) this.barrier = deferred<void>()
       const done = await registerShift({
-        knowledge: { host: 'codex', tools: true, role, project: async () => project },
+        knowledge: {
+          host: 'codex',
+          tools: true,
+          role,
+          editShared,
+          project: async () => project,
+          workerReceipt: async (...args) => {
+            if (this.hookFile) return hookWrite(this.hookFile, ...args)
+            this.workerWatch = acknowledgeWorkerWrite(this.workerWatch, ...args)
+          },
+        },
         memory: () => ({
           receipt: async (project, path, before, after, budget) => {
             if (this.hookFile) return hookWrite(this.hookFile, project, path, before, after, budget)

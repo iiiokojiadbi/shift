@@ -1,4 +1,5 @@
 import type { Receipt } from './delivery'
+import { workerAccess } from './docs'
 import { DOCUMENT_CONFLICT, documentVersion } from './documents'
 import { DIR, NAMES, recordName, SHIFT_FILE, storageName } from './layout'
 import { pendingMap } from './map-import'
@@ -76,7 +77,7 @@ export function readBatch(raw: Record<string, unknown>, key: 'path' | 'name'): R
     !Array.isArray(raw.reads) ||
     !raw.reads.length
   )
-    throw Error('Supply reads alone as a nonempty array.')
+    throw Error('Supply reads alone as a nonempty array. Put each file, section and numbered flag inside reads.')
   return raw.reads.map(row => {
     if (
       !row ||
@@ -208,13 +209,26 @@ async function editDocument(p: Project, raw: Record<string, unknown>, receipt?: 
   return `${path} ${saved.revision}`
 }
 
-export async function editRecord(p: Project, raw: Record<string, unknown>, receipt?: Receipt): Promise<string> {
+export async function editRecord(p: Project, raw: Record<string, unknown>, receipt?: Receipt, worker = false): Promise<string> {
   if (raw.reads !== undefined) {
     if (raw.action !== 'read') throw Error('Use reads only with read.')
     const results = []
     for (const request of readBatch(raw, 'name') ?? [])
-      results.push(`${request.name}\n${await editRecord(p, { ...request, action: 'read' })}`)
+      results.push(`${request.name}\n${await editRecord(p, { ...request, action: 'read' }, receipt, worker)}`)
     return results.join('\n\n')
+  }
+  if (worker) {
+    const denied = 'Workers can read, list or replace named knowledge records and GLOSSARY.md, or replace a mapped document.'
+    if (p.problem || !['read', 'list', 'replace'].includes(field(raw, 'action'))) throw Error(denied)
+    const allowed = workerAccess(p)
+    if (raw.path !== undefined) {
+      if (raw.action !== 'replace' || !(await allowed(field(raw, 'path')))) throw Error(denied)
+    } else {
+      const name = field(raw, 'name')
+      const glossary = name === NAMES.glossary
+      const path = `${DIR}/${name}`
+      if ((!glossary && !/^knowledge\/[^/]+\.md$/.test(name)) || !(await allowed(path, !glossary))) throw Error(denied)
+    }
   }
   if (raw.sections !== undefined && raw.action !== 'read') throw Error('Use sections with read.')
   if (raw.edits !== undefined && raw.action !== 'replace') throw Error('Use edits with replace.')
@@ -294,7 +308,7 @@ export async function editRecord(p: Project, raw: Record<string, unknown>, recei
   // A crash after committing an apply can leave its draft. Identical text is
   // already saved, so the same request can finish cleaning up without a write.
   const expected = action === 'apply' && r.text === next && r.revision ? r.revision : revision
-  const written = await w.put({ [name]: { text: next, revision: expected } }, undefined, 'Main')
+  const written = await w.put({ [name]: { text: next, revision: expected } }, undefined, worker ? 'Worker' : 'Main')
   const saved = written[name]
   if (!saved) throw new Error('Missing record after write.')
   const budget = name === NAMES.owner ? await ownerSnapshot(p, saved.text) : undefined

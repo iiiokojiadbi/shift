@@ -2,6 +2,7 @@
 // so the shared package needs neither pi runtime to load the other one's entry.
 import { resolve } from 'node:path'
 import {
+  acknowledgeWorkerWrite,
   acknowledgeWrite,
   afterTool,
   atPrompt,
@@ -24,9 +25,11 @@ import {
   mayUseShiftTool,
   MEMORY_ONLY,
   type MemoryPorts,
+  normalizeReadInput,
   type Note,
   observeContext,
   type Project,
+  type Receipt,
   registerShift,
   renderSessionFiles,
   RESUME_COMMAND,
@@ -49,6 +52,7 @@ import {
   TOOL,
   TOOLS,
   WAIT_ONLY,
+  workerEditing,
   type WorkerMemory,
 } from '../../core/src/index'
 import { type CompactEvent, type CompactOptions, type Entry, OmpTurn, type Stop } from './omp-turn'
@@ -106,6 +110,7 @@ export interface OmpPort {
   setActiveTools(names: string[]): Promise<void>
   appendEntry(name: string, data: unknown): void
 }
+
 const ours = new Set(TOOLS.map(tool => tool.name))
 const marker = 'shift:worker'
 const identity = (ctx: Context) => 'omp:' + ctx.sessionManager.getSessionId()
@@ -124,6 +129,7 @@ export default function shift(omp: OmpPort) {
   let turn: OmpTurn | undefined
   let generation = 0
   let restricted = false
+  let editShared = false
   let level: SupportLevel = 1
   let resume: { text: string; saved: Awaited<ReturnType<typeof resumeWithInput>> } | undefined
   let delivered: (() => Promise<void>) | undefined
@@ -139,9 +145,17 @@ export default function shift(omp: OmpPort) {
     root === (ctx.sessionManager.getCwd?.() ?? ctx.cwd)
   const roleFor = (ctx: Context) => (role === 'main' && child(ctx) ? 'worker' : role)
   function modules(ctx: Context, project: Project) {
+    const token = generation
+    const workerReceipt: Receipt = async (...args) => {
+      if (!current(ctx, token) || !memory) return
+      memory = { ...memory, watch: acknowledgeWorkerWrite(memory.watch, ...args) }
+      omp.appendEntry(workerEntry, memory)
+    }
     const knowledge = {
+      workerReceipt,
       host: 'omp' as const,
       role: roleFor(ctx),
+      editShared,
       project: async () => project,
       subagent: child(ctx),
       tools: true,
@@ -149,7 +163,7 @@ export default function shift(omp: OmpPort) {
     }
     const branch = turn
     if (knowledge.role !== 'main' || !branch) return registerShift({ knowledge })
-    const memory = (): MemoryPorts => {
+    const mainMemory = (): MemoryPorts => {
       const port = courier(ctx, project)
       return {
         receipt: async (p, path, before, after, budget) =>
@@ -159,10 +173,10 @@ export default function shift(omp: OmpPort) {
           (level === 1 ? MEMORY_ONLY : level === 2 ? WAIT_ONLY : 'Shift level 3.') + '\n' + (await gaugeStatus(port.gauge)),
       }
     }
-    if (!ctx.compact) return registerShift({ knowledge, memory })
+    if (!ctx.compact) return registerShift({ knowledge, memory: mainMemory })
     return registerShift({
       knowledge,
-      memory,
+      memory: mainMemory,
       shift: () => ({ sessionId: async () => identity(ctx), now: async () => Date.now(), loop: branch }),
       continue: omp.sendUserMessage ? branch.resume : undefined,
     })
@@ -207,9 +221,12 @@ export default function shift(omp: OmpPort) {
     const saved = ctx.sessionManager.getEntries().some(row => row.customType === marker && row.data === true)
     restricted = saved || inherited || child(ctx)
     const port = startupPort(ctx.cwd)
-    const verified = await startupRole(child(ctx), restricted ? 'worker' : undefined, port, { profile: await launchProfile('omp', port) })
+    const profile = await launchProfile('omp', port)
+    const verified = await startupRole(child(ctx), restricted ? 'worker' : undefined, port, { profile })
+    const editor = verified === 'worker' && !child(ctx) && (await workerEditing(port, profile))
     if (!current(ctx, token)) return
     role = verified
+    editShared = editor
     // The restriction belongs to the chat even if this launch cannot use Shift.
     restricted ||= role === 'worker'
     if (restricted && !saved && !child(ctx)) omp.appendEntry(marker, true)
@@ -331,7 +348,7 @@ export default function shift(omp: OmpPort) {
       defaultInactive: true,
       loadMode: 'essential',
       async execute(_id, args, signal, _update, ctx) {
-        if (!current(ctx) || !mayUseShiftTool(tool.name, roleFor(ctx))) throw Error(MAIN_SHIFT_TOOLS)
+        if (!current(ctx) || !mayUseShiftTool(tool.name, roleFor(ctx), editShared && !child(ctx))) throw Error(MAIN_SHIFT_TOOLS)
         const token = generation
         const branch = turn
         const execute = async () => {
@@ -344,7 +361,7 @@ export default function shift(omp: OmpPort) {
           if (tool.name === TOOL) await branch?.beforeShift(project)
           if (!current(ctx, token)) throw Error(MAIN_SHIFT_TOOLS)
           signal?.throwIfAborted()
-          const done = await adapter.run(tool, args)
+          const done = await adapter.run(tool, normalizeReadInput(tool.name, args))
           if ('deny' in done) throw Error(done.deny)
           if (done.started && branch?.current) {
             const started = await load(ctx)
@@ -494,7 +511,7 @@ export default function shift(omp: OmpPort) {
     }
   })
   omp.on('tool_call', async (event, ctx) => {
-    if (ours.has(event.toolName) && (!current(ctx) || !mayUseShiftTool(event.toolName, roleFor(ctx))))
+    if (ours.has(event.toolName) && (!current(ctx) || !mayUseShiftTool(event.toolName, roleFor(ctx), editShared && !child(ctx))))
       return { block: true, reason: MAIN_SHIFT_TOOLS }
     if (!enabled || !current(ctx) || roleFor(ctx) !== 'main' || event.parentToolCallId) return
     const token = generation

@@ -502,3 +502,54 @@ test('a local profile limits native children too and a branch inherits Sub befor
     else process.env[key] = previous
   }
 })
+
+test('OMP accepts empty placeholders or a repeated first read but rejects conflicting requests', async () => {
+  const h = host(await project('Example'), 'print', 'sub')
+  await h.emit('session_start')
+  const first = { path: 'docs/example.md', section: 'Example', numbered: false }
+  const reads = [first, { ...first, section: '' }]
+  for (const single of [first, { path: '', section: '', numbered: false }]) {
+    const result = await h.execute('shift_read', { i: 'read docs', ...single, reads })
+    expect(JSON.stringify(result)).toContain('Learn more')
+  }
+  for (const conflict of [{ path: 'docs/other.md' }, { section: 'Other' }, { numbered: true }])
+    await expect(h.execute('shift_read', { ...conflict, reads })).rejects.toThrow('Supply reads alone')
+})
+
+test.skipIf(process.platform === 'win32')('OMP grants record edits only to the verified standalone worker in auto', async () => {
+  const root = await project('Shared')
+  const bin = await scratch('worker-bin')
+  await writeFile(
+    join(bin, 'hc'),
+    `#!/bin/sh
+echo '{"address":"t2","parent":"t1","state":"live"}'
+`,
+    { mode: 0o755 },
+  )
+  const path = process.env.PATH
+  try {
+    process.env.PATH = bin + ':' + path
+    process.env.HC_TERMINAL_ID = 't2'
+    process.env.HC_PARENT = 't1'
+    const h = host(root)
+    await h.emit('session_start')
+    expect(h.active()).toContain('shift_record')
+    expect(h.active()).not.toContain('shift')
+    expect(await h.prompt()).toContain('shift_record')
+    const write = { action: 'replace', name: 'GLOSSARY.md', revision: 'new', lines: 'all', replacement: '## Test\nMeans: Working' }
+    expect(JSON.stringify(await h.execute('shift_record', write))).toContain('GLOSSARY.md r-')
+    await expect(h.execute('shift_record', { action: 'read', name: 'BOARD.md' })).rejects.toThrow()
+    for (const restricted of [host(root, 'print', 'sub'), h]) {
+      if (restricted === h) process.env.SHIFT_PROFILE = 'sub'
+      await restricted.emit('session_start')
+      expect(restricted.active()).not.toContain('shift_record')
+      expect(restricted.active()).toContain('shift_read')
+      await expect(restricted.execute('shift_record', write)).rejects.toThrow('main session')
+    }
+  } finally {
+    process.env.PATH = path
+    delete process.env.HC_TERMINAL_ID
+    delete process.env.HC_PARENT
+    delete process.env.SHIFT_PROFILE
+  }
+})

@@ -1,4 +1,4 @@
-import { type WorkerWatch } from './changes'
+import type { WorkerWatch } from './changes'
 import { type KnowledgeOptions, type WorkerMemory, workerMemory } from './flows'
 import type { LetGoHarness } from './loop'
 import type { Project } from './project'
@@ -19,12 +19,37 @@ export function handoverModules(level: SupportLevel, shift: () => ShiftPorts, re
   return level === 1 ? {} : { shift, continue: level === 3 ? resume : undefined }
 }
 
+// Some tool callers fill every optional field, including an empty or repeated
+// single read alongside the batch. Accept only an unambiguous request.
+export function normalizeReadInput(name: string, args: Record<string, unknown>) {
+  if (name !== 'shift_read' && !(name === 'shift_record' && args.action === 'read')) return args
+  const { i: _intent, reads, ...single } = args
+  if (single.section === '') delete single.section
+  if (!Array.isArray(reads)) return reads === undefined ? single : args
+  const key = name === 'shift_read' ? 'path' : 'name'
+  if (!reads.length && single[key]) return single
+  const batch = reads.map(row => (row?.section === '' ? { ...row, section: undefined } : row))
+  const first = batch[0]
+  if (
+    first &&
+    (single[key] === undefined || single[key] === '' || single[key] === first[key]) &&
+    (single.section === undefined || single.section === first.section) &&
+    (single.numbered === undefined || single.numbered === false || (single.numbered === true && first.numbered === true))
+  ) {
+    delete single[key]
+    delete single.section
+    delete single.numbered
+  }
+  return { ...single, reads: batch }
+}
+
 export function registerShift(modules: ShiftModules) {
   const { knowledge, memory, shift } = modules
   if ((modules.continue !== undefined && (!shift || typeof modules.continue !== 'function')) || (shift && !memory))
     throw Error('Shift modules must be registered in order.')
   const { tools = false, notifyChanges = false, ...call } = knowledge
   const role = call.role === 'main' && (call.subagent || !memory) ? 'worker' : call.role
+  const editShared = tools && role === 'worker' && call.role === 'worker' && !call.subagent && call.editShared === true
   const level: SupportLevel | undefined = role !== 'main' ? undefined : !shift ? 1 : modules.continue ? 3 : 2
   return {
     role,
@@ -32,16 +57,16 @@ export function registerShift(modules: ShiftModules) {
     continueWith: level === 3 ? modules.continue : undefined,
     async context(saved?: WorkerMemory | WorkerWatch) {
       if (role !== 'worker') return null
-      return workerMemory(await call.project(), saved, { tools, notifyChanges })
+      return workerMemory(await call.project(), saved, { tools, notifyChanges, editShared })
     },
     async tools() {
       if (role !== 'main' && (role !== 'worker' || !tools)) return []
       const project = await call.project()
-      return shownTools(project.settings, project.started, role, level)
+      return shownTools(project.settings, project.started, role, level, editShared)
     },
     async run(tool: Tool, raw: Record<string, unknown>): Promise<ToolDone> {
-      if (!mayUseShiftTool(tool.name, role)) return { deny: MAIN_SHIFT_TOOLS }
-      if (!level || !memory) return tools ? tool.run(raw, { ...call, role }) : { deny: MAIN_SHIFT_TOOLS }
+      if (!mayUseShiftTool(tool.name, role, editShared)) return { deny: MAIN_SHIFT_TOOLS }
+      if (!level || !memory) return tools ? tool.run(raw, { ...call, role, editShared }) : { deny: MAIN_SHIFT_TOOLS }
       if (mayUseShiftTool(tool.name, 'worker')) return tool.run(raw, call)
       // Structural port implementations may also carry a different caller or level.
       const { receipt, loaded, status } = memory()
@@ -53,7 +78,7 @@ export function registerShift(modules: ShiftModules) {
   }
 }
 
-// For hosts that have already verified a worker and offer all three reads.
-export function registerSub(project: Project) {
-  return registerShift({ knowledge: { role: 'worker', project: async () => project, tools: true, notifyChanges: true } })
+// The adapter verifies the worker and any additional editing capability.
+export function registerSub(project: Project, editShared = false) {
+  return registerShift({ knowledge: { role: 'worker', editShared, project: async () => project, tools: true, notifyChanges: true } })
 }

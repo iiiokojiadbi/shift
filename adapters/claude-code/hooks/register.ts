@@ -1,6 +1,7 @@
 import type { EngineInterface, Register } from 'claude-code'
 import { atom, read, update } from 'claude-code'
 import {
+  acknowledgeWorkerWrite,
   acknowledgeWrite,
   afterTool,
   afterWrite,
@@ -49,6 +50,7 @@ import {
   TOOL,
   TOOLS,
   unassistedInstructions,
+  workerEditing,
   type WorkerMemory,
   type WorkerWatch,
 } from '../../../core/src/index'
@@ -81,6 +83,8 @@ function childEvent(event: object): boolean {
 
 // A prompt's origin can be SDK even in an interactive terminal. Use the launch event.
 const nonTerminal = atom({ plugin: 'shift', key: 'nonTerminal' } as const, false)
+const restoring = atom({ plugin: 'shift', key: 'restoringChildren' } as const, [] as string[])
+const editor = atom({ plugin: 'shift', key: 'workerEditing' } as const, false)
 const launchRole = atom({ plugin: 'shift', key: 'launchRole' } as const, null as ShiftRole | 'off' | null)
 
 async function lookupTerminal($: EngineInterface, argv: readonly string[]) {
@@ -113,18 +117,11 @@ async function roleOf($: EngineInterface, event?: object, teammate = false): Pro
       HC_TERMINAL_ID: await $.env.get('HC_TERMINAL_ID'),
       HC_PARENT: await $.env.get('HC_PARENT'),
     }
-    launch =
-      profile === 'off'
-        ? 'off'
-        : await startupRole(
-            false,
-            undefined,
-            {
-              env: name => evidence[name],
-              run: argv => lookupTerminal($, argv),
-            },
-            { profile },
-          )
+    let snapshot: Promise<string> | undefined
+    const port = { env: (name: string) => evidence[name], run: (argv: readonly string[]) => (snapshot ??= lookupTerminal($, argv)) }
+    launch = profile === 'off' ? 'off' : await startupRole(false, undefined, port, { profile })
+    const edit = launch === 'worker' && (await workerEditing(port, profile))
+    await update($, editor, () => edit)
     const verified = launch
     await update($, launchRole, () => verified)
   }
@@ -149,11 +146,33 @@ async function storedWorker($: EngineInterface, key: string, id: string) {
   return (await $.store.get(`worker-watch:${await $.session.id()}:${id}`).catch(() => undefined)) as WorkerWatch | undefined
 }
 
+async function resetWorker($: EngineInterface, agent?: string) {
+  const key = await workerKey($, agent)
+  await $.store.set(key, null).catch(() => undefined)
+  if (agent) await update($, restoring, keys => [...keys.filter(k => k !== key), key])
+}
+
+// A child may resume directly at parallel tool results without composing a prompt.
+async function claimRestore($: EngineInterface, key: string) {
+  let claimed = false
+  await update($, restoring, keys => {
+    claimed = keys.includes(key)
+    return keys.filter(k => k !== key)
+  })
+  return claimed
+}
+
 async function workerUpdate($: EngineInterface, event: object) {
   const key = await workerKey($, 'agentId' in event && typeof event.agentId === 'string' ? event.agentId : undefined)
   const saved = await storedWorker($, key, 'agentId' in event && typeof event.agentId === 'string' ? event.agentId : await $.session.id())
-  if (!saved) return
-  const block = await registerSub(await projectOf($)).context(saved)
+  const restore = childEvent(event) && (await read($, restoring)).includes(key)
+  if (!saved && !restore) return
+  const block = await registerSub(await projectOf($), !childEvent(event) && (await read($, editor))).context(restore ? undefined : saved)
+  if (block && restore) {
+    if (!(await claimRestore($, key))) return
+    return { key, restore: true, memory: { ...block.memory, classic: true }, entries: pieces(block.text) }
+  }
+  if (block && saved && 'classic' in saved) Object.assign(block.memory, { classic: true })
   if (!block?.changed) return
   if (!block.notice) {
     await $.store.set(key, block.memory)
@@ -163,7 +182,7 @@ async function workerUpdate($: EngineInterface, event: object) {
 }
 
 async function registerTools($: EngineInterface, project: Project, role: ShiftRole) {
-  for (const tool of shownTools(project.settings, project.started, role)) {
+  for (const tool of shownTools(project.settings, project.started, role, undefined, await read($, editor))) {
     await $.tool.register({ name: tool.name, description: tool.description, inputSchema: tool.schema, isDeferred: false })
   }
 }
@@ -219,7 +238,8 @@ export const register: Register = on => {
     ) => {
       const prefix = `mcp__${PLUGIN}__`
       if (!e.tool.startsWith(prefix)) return next(e)
-      if (!mayUseShiftTool(e.tool.slice(prefix.length), await roleOf($, e))) return { isOffered: false, breakPromptCache: true }
+      if (!mayUseShiftTool(e.tool.slice(prefix.length), await roleOf($, e), !childEvent(e) && (await read($, editor))))
+        return { isOffered: false, breakPromptCache: true }
       const offered = await next(e)
       return { ...offered, breakPromptCache: true }
     }) as never,
@@ -237,6 +257,24 @@ export const register: Register = on => {
     return next(e)
   })
 
+  // Some native children skip composition entirely. Keep one snapshot per child
+  // whether it first arrives through composition or the classic startup hook.
+  on('classic.SubagentStart', async ($, e, next) => {
+    const done = await next(e)
+    if (!e.agent_id || (await roleOf($, undefined, true)) !== 'worker') return done
+    const key = await workerKey($, e.agent_id)
+    const prior = await storedWorker($, key, e.agent_id)
+    const restore = (await read($, restoring)).includes(key)
+    if (!restore && prior && 'observation' in prior) return done
+    const project = await projectOf($)
+    const block = await registerSub(project).context(restore ? undefined : prior)
+    if (!block) return done
+    if (restore && !(await claimRestore($, key))) return done
+    await $.store.set(key, { ...block.memory, classic: true }).catch(() => undefined)
+    await observeContext(project, 'claude-code', e.agent_id, 'subagent-start', block.memory.observation)
+    return { ...done, additionalContext: [...(done.additionalContext ?? []), block.text] }
+  })
+
   on('prompt.compose', async ($, e, next) => {
     const composed = await next(e)
     const child = childEvent(e) || e.traits?.includes('teammate')
@@ -248,9 +286,12 @@ export const register: Register = on => {
       if (!child) await registerTools($, project, role)
       const session = child ? ('agentId' in e && typeof e.agentId === 'string' ? e.agentId : undefined) : project.actor
       const key = await workerKey($, child ? session : undefined)
-      const last = session ? await storedWorker($, key, session) : undefined
-      const block = await registerSub(project).context(last)
+      const restore = child && session && (await read($, restoring)).includes(key)
+      const last = session && !restore ? await storedWorker($, key, session) : undefined
+      if (child && last && 'classic' in last) return composed
+      const block = await registerSub(project, !child && (await read($, editor))).context(last)
       if (!block) return composed
+      if (restore && !(await claimRestore($, key))) return composed
       if (session && block.changed && !block.notice) await $.store.set(key, block.memory).catch(() => undefined)
       await observeContext(project, 'claude-code', session, 'prompt', block.memory.observation)
       return { ...composed, sections: [...composed.sections, { id: `${PLUGIN}:map`, text: block.text, scope: 'session' }] }
@@ -285,7 +326,8 @@ export const register: Register = on => {
     const launch = await roleOf($)
     const role = childEvent(e) ? await roleOf($, e) : launch
     const prefix = `mcp__${PLUGIN}__`
-    if (e.tool.startsWith(prefix) && !mayUseShiftTool(e.tool.slice(prefix.length), role)) return { deny: MAIN_SHIFT_TOOLS }
+    if (e.tool.startsWith(prefix) && !mayUseShiftTool(e.tool.slice(prefix.length), role, !childEvent(e) && (await read($, editor))))
+      return { deny: MAIN_SHIFT_TOOLS }
     if (role === 'worker') {
       const done = await next(e)
       const path = 'file_path' in e && typeof e.file_path === 'string' ? e.file_path : undefined
@@ -301,7 +343,7 @@ export const register: Register = on => {
       if (done.deny !== undefined || heldForReview(done)) return done
       const change = await workerUpdate($, e)
       if (!change) return done
-      await $.store.set(change.key, change.memory)
+      await $.store.set(change.key, change.memory).catch(() => undefined)
       return { ...done, context: [...(done.context ?? []), ...change.entries] }
     }
     if (role !== 'main' || !(await read($, enabled))) return next(e)
@@ -348,6 +390,13 @@ export const register: Register = on => {
           tools: true,
           role,
           project: () => projectOf($),
+          editShared: !childEvent(e) && (await read($, editor)),
+          workerReceipt: async (...args) => {
+            if (args[0].actor !== (await $.session.id())) return
+            const key = await workerKey($)
+            const saved = await storedWorker($, key, args[0].actor)
+            if (saved && 'observation' in saved) await $.store.set(key, { ...saved, watch: acknowledgeWorkerWrite(saved.watch, ...args) })
+          },
           subagent: e.agentId !== undefined,
           childSession: e.agentId,
         },
@@ -454,8 +503,7 @@ export const register: Register = on => {
   // A prepared summary may be installed without a fresh session.compact. PostCompact identifies the cause,
   // and the stored boundary proves replacement. Neither the summary nor a token drop proves both.
   on('classic.PostCompact', async ($, e, next) => {
-    if (e.session_id === (await $.session.id()) && (await roleOf($, undefined, !!e.agent_id)) === 'worker')
-      await $.store.set(await workerKey($, e.agent_id), null)
+    if (e.session_id === (await $.session.id()) && (await roleOf($, undefined, !!e.agent_id)) === 'worker') await resetWorker($, e.agent_id)
     if (e.agent_id === undefined && (await roleOf($)) === 'main' && (await read($, enabled))) {
       const session = await $.session.id()
       if (e.session_id === session) await update($, autoBoundary, () => (e.trigger === 'auto' ? session : null))
@@ -487,10 +535,15 @@ export const register: Register = on => {
     if (role === 'worker') {
       const change = await workerUpdate($, e)
       if (!change) return next(e)
-      const entered = await next({ ...e, context: [...(e.context ?? []), ...change.entries] })
-      if (!('drop' in entered) && (!entered.context || change.entries.every(item => entered.context?.includes(item))))
-        await $.store.set(change.key, change.memory)
-      return entered
+      let accepted = false
+      try {
+        const entered = await next({ ...e, context: [...(e.context ?? []), ...change.entries] })
+        accepted = !('drop' in entered) && (!entered.context || change.entries.every(item => entered.context?.includes(item)))
+        if (accepted) await $.store.set(change.key, change.memory).catch(() => undefined)
+        return entered
+      } finally {
+        if (change.restore && !accepted) await update($, restoring, keys => [...keys.filter(k => k !== change.key), change.key])
+      }
     }
     if (role !== 'main' || !(await read($, enabled))) return next(e)
     if (owner) await update($, resumeKick, () => false)
@@ -548,7 +601,7 @@ export const register: Register = on => {
     const role = await roleOf($, e)
     if (role === 'worker') {
       const done = await next(e)
-      if (done.messages !== undefined && e.trigger !== 'precompute') await $.store.set(await workerKey($, e.agentId), null)
+      if (done.messages !== undefined && e.trigger !== 'precompute') await resetWorker($, e.agentId)
       return done
     }
     if (role !== 'main' || !(await read($, enabled))) return next(e)

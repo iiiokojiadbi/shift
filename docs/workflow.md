@@ -32,7 +32,7 @@ You can append a request to a shift or restore action. In the original chat a wa
 
 ### Client profiles
 
-Use the same package for the main chat and its helpers. A **Sub** session gets the shared map, glossary and decisions addressed to workers or everyone. It can receive change notices and use `shift_read`, plus `doc_outline` and `docs_mentioning` for managed documentation when the host offers tools. It has no Shift board, letters, write tools, shift reminders or control of compaction. The main chat owns the board, letters, records and shifts, including at level 1.
+Use the same package for the main chat and its helpers. A **Sub** session gets the shared map, glossary and decisions addressed to workers or everyone. It can receive change notices and use `shift_read`, plus `doc_outline` and `docs_mentioning` for managed documentation when the host offers tools. A native child and a session explicitly limited to `sub` have read access only. The main chat owns the board, owner decisions, letters and shifts. Only main receives shift reminders and controls compaction.
 
 For a dedicated process, run `SHIFT_PROFILE=sub pi` or `SHIFT_PROFILE=sub omp`. To limit a host across projects, create `~/.shift/clients.toml` in your home directory. The keys are the [host identifiers](../core/src/observed-context.ts) in `CONTEXT_HOSTS`. Use one line per host. This example keeps pi in its usual role, limits OMP to shared knowledge and disables Shift for the shared service.
 
@@ -63,11 +63,13 @@ Install Shift in each host you use and make `hc` available on PATH. From the mai
 
 For example, run `hc run --bg --name reviewer codex --no-daemon` from your main Herdr terminal to start a Codex worker. Keep the usual shared server for your main chat. The Codex and opencode flags give a new worker its own host process so Shift can identify its terminal. If you omit the flag and connect a fresh chat to a shared server, Shift has no client terminal to check and the chat defaults to main.
 
-To check the relationship, run `hc get <terminal-id> --json` and inspect `parent`. A terminal ID in that field identifies the parent. A top-level terminal has `parent: null`. If the terminal lookup fails, Shift withholds its tools for that launch. Check that the host can run `hc get` for the terminal, then reopen the chat.
+To check the relationship, run `hc get <terminal-id> --json` and inspect `parent`. A terminal ID in that field identifies the parent. A top-level terminal has `parent: null`. If the launcher already identified a worker, a failed lookup leaves it with read access only. If the lookup was needed to identify the caller, Shift withholds its tools for that launch. Check that the host can run `hc get` for the terminal, then reopen the chat.
 
 In a project with Shift enabled, a Herdr worker receives short instructions, the saved documentation map (`SHIFT.md`), applicable [owner decisions](records.md#ownermd-glossarymd-shiftmd) and project terms (`GLOSSARY.md`) with its first task and again after compaction. It can open a mapped document with `shift_read`, inspect its headings with `doc_outline`, or find references with `docs_mentioning` where configured. The main chat owns the board, letters and shifts. Workers keep their role through compaction and resume.
 
-Codex gives a built-in subagent the same worker context when it starts. After its own compaction, Codex skips this delivery. The subagent can reopen the map with `shift_read(path=".shift/SHIFT.md")`. A host that forks the parent's history can copy previously delivered text into a child. A shared tool picker can list main-only tools. Shift checks access when each tool runs.
+In `auto`, a live worker terminal with a parent ID verified by `hc get` can also use `shift_record` to read, list by name and replace internal knowledge and glossary records. For an editable mapped document, obtain the revision with `shift_read(numbered=true)` and replace by path. Reread the whole item after a conflict. This grant excludes the generated map, imports, drafts, deletion, history and main-only files. A saved worker marker alone grants no writes. Use `SHIFT_PROFILE=sub` for a read-only launch. These limits apply to Shift tools. The host controls shell and filesystem access.
+
+Codex gives a built-in subagent the same worker context when it starts. After its own compaction the next prompt or tool hook restores the block once the replacement appears in its rollout. A host that forks the parent's history can copy previously delivered text into a child. A shared tool picker can list main-only tools. Shift checks access when each tool runs.
 
 ## What carries forward
 <!-- shift:summary Check what a new stretch receives and how many descriptions it can see. -->

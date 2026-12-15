@@ -75,6 +75,24 @@ export function describeChange(old: OutlinePrint, now: OutlinePrint) {
 
 export type WorkerWatch = { root: string; files: Record<string, { stamp: string; print: OutlinePrint }> }
 
+// A successful write advances only the matching file in the writer's watch.
+// Leave a pending external edit visible if the writer had not seen its base.
+export function acknowledgeWorkerWrite(
+  watch: WorkerWatch | undefined,
+  project: Project,
+  path: string,
+  before: string | null,
+  after: string | null,
+  _budget?: unknown,
+) {
+  if (!watch || watch.root !== project.root || after === null) return watch
+  const old = watch.files[path]
+  if (before === null ? !!old : old?.print.hash !== outlinePrint(before).hash) return watch
+  const key = project.working?.key(path)
+  const stamp = key ? (project.working?.saved.get(key) ?? '') : ''
+  return { root: watch.root, files: { ...watch.files, [path]: { stamp, print: outlinePrint(after) } } }
+}
+
 // Each worker has an independent cursor. Its shared inputs have already been
 // filtered for this role. Never consult the parent's working letter or board.
 export async function workerChanges(project: Project, shared: SessionFile[], previous?: WorkerWatch, allowed = workerAccess(project)) {

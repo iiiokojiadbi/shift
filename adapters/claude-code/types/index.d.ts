@@ -139,6 +139,8 @@ declare module 'claude-code' {
       // false when the project's settings turn the mod off.
       enabled: boolean
       nonTerminal: boolean
+      workerEditing: boolean
+      restoringChildren: string[]
       launchRole: 'main' | 'worker' | 'unverified' | 'off' | null
       // false in a project that has not started Shift: only the tool that starts it is shown.
       started: boolean

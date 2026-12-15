@@ -17,6 +17,7 @@ import type {
   WaitNote,
 } from '../../core/src/index'
 import {
+  acknowledgeWorkerWrite,
   acknowledgeWrite,
   addGrowth,
   afterTool,
@@ -84,6 +85,7 @@ import {
   TOOL,
   TOOLS,
   unassistedInstructions,
+  workerEditing,
   type WorkerMemory,
   type WorkerWatch,
 } from '../../core/src/index'
@@ -156,9 +158,11 @@ const plugin: Definition = {
     const profile = await launchProfile('opencode', privateServer ? port : { ...port, env: () => undefined })
     if (profile === 'off') return
     const launch = await startupRole(false, undefined, privateServer ? port : undefined, { profile })
+    const editor = launch === 'worker' && privateServer && (await workerEditing(port, profile))
+    const canEdit = async (id: string) => editor && (await parentOf(id)) === null
     // Registries are project-wide. Each main chat applies settings before it consumes them.
     const first = await projectAt(root)
-    let catalog = shownTools(first.settings, first.started, launch)
+    let catalog = shownTools(first.settings, first.started, launch, undefined, editor)
     // The owner's commands exist only where Shift runs: a project that has not started it, or turned it off, has none.
     let commandsShown = launch === 'main' && first.started && first.settings.enabled
 
@@ -310,7 +314,7 @@ const plugin: Definition = {
     // and another chat may have started it. The registries and the chat's cached state follow; a failed reload of the
     // registries is the next request's to retry.
     async function refreshCatalog(project: Project): Promise<void> {
-      const tools = shownTools(project.settings, project.started, launch)
+      const tools = shownTools(project.settings, project.started, launch, undefined, editor)
       const withCommands = launch === 'main' && project.started && project.settings.enabled
       // A publication another chat has under way is waited for: until it lands, the registries are not what the
       // variables say, and this request would go out with the tools of the project before it.
@@ -483,7 +487,7 @@ const plugin: Definition = {
       if (!state) {
         const old = (await ctx.storage.get(`worker-watch:${sessionID}`)) as WorkerWatch | undefined
         if (old?.root === root) {
-          const first = await registerSub(await projectAt(root, sessionID)).context(old)
+          const first = await registerSub(await projectAt(root, sessionID), await canEdit(sessionID)).context(old)
           if (first) {
             const saved = { ...first.memory, watch: old }
             await keep(workerKey(sessionID), saved)
@@ -599,11 +603,12 @@ const plugin: Definition = {
     // The doctrine and the session's files, read at the session's first request and again after each let-go.
     await ctx.session.hook('context', async event => {
       const restrictedContext = async (role: ShiftRole) => {
-        for (const name of OURS) if (!mayUseShiftTool(name, role)) delete event.tools?.[name]
+        const editShared = role === 'worker' && (await canEdit(event.sessionID))
+        for (const name of OURS) if (!mayUseShiftTool(name, role, editShared)) delete event.tools?.[name]
         if (role === 'worker') {
           const project = await projectAt(root, event.sessionID)
           const last = await workerState(event.sessionID)
-          const block = await registerSub(project).context(last)
+          const block = await registerSub(project, editShared).context(last)
           if (block) {
             event.system.push({ type: 'text', text: block.text })
             if (!last || last.root !== project.root) await keep(workerKey(event.sessionID), block.memory)
@@ -666,7 +671,7 @@ const plugin: Definition = {
         if (role !== 'worker') return
         const saved = await workerState(sessionID)
         if (!saved) return
-        const block = await registerSub(project).context(saved)
+        const block = await registerSub(project, await canEdit(sessionID)).context(saved)
         if (!block) return
         if (block.notice) {
           event.prompt.text += '\n\n' + block.notice
@@ -764,7 +769,7 @@ const plugin: Definition = {
         if (role === 'worker' && event.status === 'completed') {
           const saved = await workerState(sessionID)
           if (saved && !saved.offer) {
-            const block = await registerSub(await projectAt(root, sessionID)).context(saved)
+            const block = await registerSub(await projectAt(root, sessionID), await canEdit(sessionID)).context(saved)
             if (block?.notice) {
               appendNotes([block.notice])
               await keep(workerKey(sessionID), block.memory)
@@ -818,7 +823,8 @@ const plugin: Definition = {
           options: { codemode: false },
           execute: async (input, call) => {
             const role = await sessionRole(call.sessionID)
-            if (!mayUseShiftTool(tool.name, role)) throw new Error(MAIN_SHIFT_TOOLS)
+            const editShared = role === 'worker' && (await canEdit(call.sessionID))
+            if (!mayUseShiftTool(tool.name, role, editShared)) throw new Error(MAIN_SHIFT_TOOLS)
             const raw = input as Record<string, unknown>
             if (tool.name === TOOL && !isShiftReview(raw.review)) throw new Error(SHIFT_REVIEW_REQUIRED)
             const session = role === 'main' ? await state(call.sessionID) : undefined
@@ -831,7 +837,18 @@ const plugin: Definition = {
             if (session) session.busy = true
             const run = session?.runs
             const done = await registerShift({
-              knowledge: { host: 'opencode', tools: true, role, project: async () => project },
+              knowledge: {
+                host: 'opencode',
+                tools: true,
+                role,
+                editShared,
+                project: async () => project,
+                workerReceipt: async (...args) => {
+                  const saved = await workerState(call.sessionID)
+                  if (saved && !saved.offer)
+                    await keep(workerKey(call.sessionID), { ...saved, watch: acknowledgeWorkerWrite(saved.watch, ...args) })
+                },
+              },
               memory: () => ({
                 receipt: (project, path, before, after, budget) =>
                   courierOf(call.sessionID).updateLooks(looks => acknowledgeWrite(looks, project, path, before, after, undefined, budget)),

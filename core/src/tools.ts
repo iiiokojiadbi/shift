@@ -1,6 +1,6 @@
 import { backupReport } from './backup'
 import type { Receipt } from './delivery'
-import { docOutline, docsMentioning, readingPath, readMapped } from './docs'
+import { docOutline, docsMentioning, readingPath, readMapped, workerAccess } from './docs'
 import { documentVersion } from './documents'
 import { editRecord, numberedText, readBatch } from './editing'
 import { acceptShift, keepRecordsOut, sessionFiles, shiftHistory, staleLayout, taskCounts, tasksView } from './flows'
@@ -51,8 +51,8 @@ import {
 import { GUIDE_SECTIONS, TOOL_SCHEMA, TOOL_TEXTS, type ToolText } from './texts/tools'
 import type { SupportLevel } from './types'
 
-export function mayUseShiftTool(name: string, role: ShiftRole): boolean {
-  return role === 'main' || (role === 'worker' && WORKER_TOOLS.has(name))
+export function mayUseShiftTool(name: string, role: ShiftRole, editShared = false): boolean {
+  return role === 'main' || (role === 'worker' && (WORKER_TOOLS.has(name) || (editShared && name === RECORD_TOOL)))
 }
 
 // The mod's tools as one table: an adapter registers every row the project shows and hands each call to its `run`.
@@ -64,6 +64,8 @@ export type KnowledgeCall = {
   project: () => Promise<Project>
   role: ShiftRole
   host?: ContextHost
+  editShared?: boolean
+  workerReceipt?: Receipt
   subagent?: boolean
   childSession?: string
 }
@@ -115,7 +117,10 @@ async function readOne(project: Project, call: KnowledgeCall, raw: Record<string
         (section ? text.split('\n').slice(section.first, section.after).join('\n').trimEnd() : text)
     }
   } else if (raw.numbered === true) {
-    if (call.subagent || call.role !== 'main') {
+    const editable =
+      !call.subagent &&
+      (call.role === 'main' || (call.editShared && (await workerAccess(project)(path)) && !path.startsWith('.shift/knowledge/')))
+    if (!editable) {
       const source = await readMapped(project, path, undefined, 'worker')
       result = numberedText(source, raw.section)
     } else {
@@ -313,7 +318,8 @@ export const TOOLS: readonly Tool[] = ROWS.map(row => {
   // tool itself works on.
   const guarded = async (raw: Record<string, unknown>, call: ToolCall | KnowledgeCall): Promise<ToolDone> => {
     const role = call.subagent && call.role === 'main' ? 'worker' : call.role
-    if (!mayUseShiftTool(row.name, role)) {
+    const editor = role === 'worker' && !call.subagent && call.editShared === true
+    if (!mayUseShiftTool(row.name, role, editor)) {
       if (call.subagent && row.name === START_TOOL) return { deny: 'Only the main agent starts Shift, not a subagent.' }
       if (call.subagent && row.name === TOOL) return { deny: 'Only the main agent shifts, not a subagent.' }
       return { deny: MAIN_SHIFT_TOOLS }
@@ -325,6 +331,14 @@ export const TOOLS: readonly Tool[] = ROWS.map(row => {
     if (row.docs && project.settings.docs.dirs.length === 0) return { deny: 'No documentation is configured for Shift.' }
 
     const scoped = { ...call, role, project: async () => project }
+    if (row.name === RECORD_TOOL && editor) {
+      try {
+        const stale = await staleLayout(project)
+        return stale ? { deny: stale } : { result: await editRecord(project, raw, scoped.workerReceipt, true) }
+      } catch (error) {
+        return { deny: String(error) }
+      }
+    }
     if (row.knowledge) return row.run(raw, scoped)
     if (!('status' in scoped)) return { deny: MAIN_SHIFT_TOOLS }
     return row.run(raw, scoped)
@@ -335,12 +349,19 @@ export const TOOLS: readonly Tool[] = ROWS.map(row => {
 
 // The tools a project shows: the one that starts Shift where it has not started, none where the mod is off, no docs
 // tools where it keeps no docs.
-export function shownTools(settings: Settings, started = true, role: ShiftRole = 'main', level: SupportLevel = 3): Tool[] {
+export function shownTools(
+  settings: Settings,
+  started = true,
+  role: ShiftRole = 'main',
+  level: SupportLevel = 3,
+  editShared = false,
+): Tool[] {
   if (!started) return role === 'main' ? TOOLS.filter(tool => tool.name === START_TOOL) : []
   if (!settings.enabled) return []
 
   const available = TOOLS.filter(
-    tool => mayUseShiftTool(tool.name, role) && (!tool.docs || settings.docs.dirs.length > 0) && (level !== 1 || tool.name !== TOOL),
+    tool =>
+      mayUseShiftTool(tool.name, role, editShared) && (!tool.docs || settings.docs.dirs.length > 0) && (level !== 1 || tool.name !== TOOL),
   )
   if (level !== 2) return available
   const properties = TOOL_SCHEMA.properties

@@ -172,6 +172,11 @@ test('pi saves its prepared sections when the owner registers the project', asyn
   await pi.on('before_agent_start', event())
   const args = { path: 'knowledge/fixture.md', section: 'Wanted' }
   expect(await pi.call('shift_read', args)).toBe('## Wanted\nExact response.')
+  const batch = { ...args, numbered: false, reads: [args, { ...args, section: 'Omitted' }], i: 'read fixture' }
+  const selections = await pi.call('shift_read', batch)
+  expect(selections).toContain('Exact response.')
+  expect(selections).toContain('Do not include.')
+  await expect(pi.call('shift_read', { ...batch, section: 'Omitted' })).rejects.toThrow('Supply reads alone')
   expect(native.query(root, { action: 'context-list' })).toEqual([])
   await writeFile(join(root, '.shift/workspace-id'), '3ae6434e-2939-48f5-bc7d-f64660177371')
   const run = event()

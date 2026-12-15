@@ -78,9 +78,15 @@ export function knowledgePlacement(knowledge: Placement | null, owner = OWNER): 
   return 'Knowledge placement: local. Keep knowledge in Shift.'
 }
 
-export function renderWorkerContext(records: readonly SessionFile[], managed = true, tools = true) {
+export function renderWorkerContext(records: readonly SessionFile[], managed = true, tools = true, editShared = false) {
+  const changes =
+    tools && editShared
+      ? 'Use shift_record (read or list by name, then replace at the current revision) for GLOSSARY.md and knowledge/*.md.' +
+        (managed ? ' For mapped documents use shift_read(numbered=true), then shift_record with path and the returned revision.' : '') +
+        ' Reread after conflicts. Report changes and any remaining work to the main session.'
+      : 'Report results, conflicts, verified procedures and pitfalls, and needed record changes to the main session. Flag mechanisms worth explaining or clarifying so the next stretch can skip retracing code. Only the main session manages Shift records and makes shifts.'
   const doctrine = `<${MOD} note="worker instructions">
-Follow the owner's decisions and use the project glossary. ${managed ? 'Follow the project style and use the map for managed docs.' : 'Native docs: use project tools and conventions without adding Shift markup.'}${tools ? ' Open relevant knowledge and linked ↳ topics with shift_read when available.' : ''} Report results, conflicts, verified procedures and pitfalls, and needed record changes to the main session. Flag mechanisms worth explaining or clarifying so the next stretch can skip retracing code. Only the main session manages Shift records and makes shifts.
+Follow the owner's decisions and use the project glossary. ${managed ? 'Follow the project style and use the map for managed docs.' : 'Native docs: use project tools and conventions without adding Shift markup.'}${tools ? ' Open relevant knowledge and linked ↳ topics with shift_read when available.' : ''} ${changes}
 </${MOD}>`
   const files = records.length ? records.map(each => fileBlock(each.path, each.text)).join('\n\n') : null
   const observation = { role: 'worker' as const, doctrine, files }

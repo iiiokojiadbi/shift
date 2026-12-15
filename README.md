@@ -19,7 +19,7 @@ Imagine an agent halfway through a migration. Three projects passed, one still n
 | **2 · Shift and wait** | Everything in level 1, plus start a shift. The letter arrives with your next message (`wait`). |
 | **3 · Full support** | Everything in level 2, plus resume work automatically after a shift (`continue`). |
 
-**Sub** is a separate read-only profile for a helper session. It receives shared knowledge and decisions addressed to workers. Launch a dedicated terminal with `SHIFT_PROFILE=sub pi` or [choose a profile per host](docs/workflow.md#client-profiles).
+**Sub** is a separate helper profile. Native helpers and explicit Sub launches have read access only. [Verified standalone workers](docs/workflow.md#optional-herdr-integration) can also edit knowledge, the glossary and mapped documents in `auto`. Each helper receives shared knowledge and decisions addressed to workers. Launch a dedicated terminal with `SHIFT_PROFILE=sub pi` or [choose a profile per host](docs/workflow.md#client-profiles).
 
 The level depends on the host and how you start it. Ask the agent to check `shift_status` in the current session.
 

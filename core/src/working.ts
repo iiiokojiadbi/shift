@@ -19,6 +19,8 @@ export async function sourceOf(project: Project, path: string, previous: string,
       return ' via Web'
     case 'CLI':
       return ' via CLI'
+    case 'Worker':
+      return ' by Worker'
     case 'Main':
       return ' by Main'
     default:
@@ -85,7 +87,7 @@ export class WorkingRecords {
   }
 
   saved = new Map<string, string>()
-  async put(changes: Current, session = this.session, origin?: 'Main' | 'Web' | 'CLI') {
+  async put(changes: Current, session = this.session, origin?: 'Main' | 'Worker' | 'Web' | 'CLI') {
     const before = await this.all()
     const stored = Object.fromEntries(Object.entries(changes).map(([name, value]) => [storageName(name), value]))
     const updated = logicalRecords(await archiveCall<Current>(this.project, { action: 'working-write', session, changes: stored, origin }))

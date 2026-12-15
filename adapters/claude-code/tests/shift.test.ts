@@ -1189,6 +1189,35 @@ test('an interactive native child retains worker access when terminal lookup is 
   expect((await $.tool.call({ ...read, agentId: 'child' } as never)).result).toBe('# Child map')
 })
 
+test('native startup adds a filtered snapshot without requiring composition', async ($, on) => {
+  const files = project()
+  files.set('/proj/.shift/SHIFT.md', '# Child map')
+  files.set('/proj/.shift/OWNER.md', '- Main secret\n  Permanent main\n- Child rule\n  Permanent worker')
+  stubSession(on, files, [], undefined, undefined, undefined, undefined, undefined, 'manual')
+  stubRoleStore(on)
+  on('classic.SubagentStart', () => ({ additionalContext: ['Other plugin'] }))
+  on('prompt.compose', () => ({ sections: [] }))
+  const start = await $.classic.SubagentStart({ agent_id: 'child', agent_type: 'Explore' })
+  expect(start.additionalContext?.[0]).toBe('Other plugin')
+  expect(start.additionalContext?.[1]).toContain('# Child map')
+  expect(start.additionalContext?.[1]).toContain('Child rule')
+  expect(start.additionalContext?.[1]).not.toContain('Main secret')
+  const composed = await $.prompt.compose({
+    model: 'm',
+    promptModel: 'm',
+    surfaces: [],
+    tools: [],
+    outputStyle: null,
+    traits: [],
+    agentId: 'child',
+  } as never)
+  expect(composed.sections).toEqual([])
+  files.set('/proj/.shift/OWNER.md', 'New worker rule')
+  const read = { tool: 'mcp__shift__shift_read', path: '.shift/SHIFT.md', agentId: 'child' }
+  expect(JSON.stringify((await $.tool.call(read as never)).context)).toContain('Project knowledge updated')
+  expect((await $.tool.call(read as never)).context).toBeUndefined()
+})
+
 test('a native child in a main session gets its own current map', async ($, on) => {
   const files = project()
   files.set('/proj/.shift/settings.toml', 'commit = true\n')
@@ -1599,3 +1628,21 @@ for (const profile of ['sub', 'off'])
       expect((await $.tool.call({ tool: 'mcp__shift__shift_start', ...child } as never)).deny).toBeTruthy()
     }
   })
+
+test('a dropped child prompt leaves one restore for the next parallel tool results', async ($, on) => {
+  const files = project()
+  files.set('/proj/.shift/SHIFT.md', '# Restored map')
+  stubSession(on, files, [], undefined, undefined, undefined, undefined, undefined, 'manual')
+  stubRoleStore(on)
+  on('classic.PostCompact', () => ({}))
+  on('prompt.submit', () => ({ drop: 'Cancelled' }))
+  await $.classic.PostCompact({ trigger: 'auto', agent_id: 'child', session_id: 'sess', compact_summary: 'summary' })
+  const dropped = await $.prompt.submit({ text: 'check', origin: { kind: 'composer' }, agentId: 'child', wait: false } as never)
+  expect(dropped.drop).toBe('Cancelled')
+  const read = async () =>
+    (await $.tool.call({ tool: 'mcp__shift__shift_read', path: '.shift/SHIFT.md', agentId: 'child' } as never)).context
+  const results = await Promise.all([read(), read()])
+  expect(results.filter(Boolean)).toHaveLength(1)
+  expect(JSON.stringify(results)).toContain('# Restored map')
+  expect(await read()).toBeUndefined()
+})

@@ -4,19 +4,22 @@ import { chmod, mkdir, readdir, readFile, rm, symlink, writeFile } from 'node:fs
 import { join } from 'node:path'
 import {
   acceptShift,
+  acknowledgeWorkerWrite,
   changedRecords,
   currentMap,
   initialMap,
   loadProject,
   type Project,
   readWorkerContext,
+  registerShift,
+  registerSub,
   resumeShift,
   sessionFiles,
   settingsDocument,
   settleShift,
   TOOLS,
 } from '../../../core/src'
-import { BOARD, LETTER } from '../../../core/test/data'
+import { BOARD, LETTER, TRAPS } from '../../../core/test/data'
 import { nodeStore } from '../store'
 import { historyRuntime } from './native-history'
 import { cleanup, scratch } from './scratch'
@@ -605,4 +608,73 @@ test('notices identify only a single observed internal change after filtering ea
   expect((await changedRecords(await read(), main, 'other')).body).not.toContain('via CLI')
   expect((await readWorkerContext(await read(), worker))?.notice).not.toContain('via CLI')
   expect((await readWorkerContext(await read(), invisible?.watch))?.notice).toContain('via CLI')
+}, 15000)
+
+test('standalone workers edit only shared records and mapped documents at their observed revisions', async () => {
+  const root = await scratch('shared-writes')
+  await begin(root)
+  await mkdir(join(root, 'docs'))
+  const path = 'docs/example.md'
+  await writeFile(join(root, path), '# Example\nBefore\n')
+  await writeFile(join(root, 'docs/private.md'), 'Private contents')
+  await writeFile(join(root, '.shift/settings.toml'), '[docs]\ndirs=["docs"]\n[files]\nalways=["docs/private.md"]\n')
+  const worker = () => project(root, 'helper')
+  const sub = registerSub(await worker(), true)
+  const record = TOOLS.find(t => t.name === 'shift_record')!
+  const read = TOOLS.find(t => t.name === 'shift_read')!
+  const name = 'GLOSSARY.md'
+  const create = { action: 'replace', name, lines: 'all', revision: 'new', replacement: '## Test\nMeans: Working' }
+  expect((await sub.tools()).map(t => t.name)).toContain(record.name)
+  const child = registerShift({ knowledge: { role: 'worker', project: worker, tools: true, editShared: true, subagent: true } })
+  for (const restricted of [child, registerSub(await worker())]) {
+    expect((await restricted.tools()).map(t => t.name)).not.toContain(record.name)
+    expect(await restricted.run(record, create)).toHaveProperty('deny')
+  }
+  let watch = (await sub.context())?.memory.watch
+  const editor = registerShift({
+    knowledge: {
+      role: 'worker',
+      project: worker,
+      tools: true,
+      editShared: true,
+      workerReceipt: async (...args) => {
+        watch = acknowledgeWorkerWrite(watch, ...args)
+      },
+    },
+  })
+  async function run(raw: Record<string, unknown>, tool = record) {
+    const done = await editor.run(tool, raw)
+    if ('deny' in done) throw Error(done.deny)
+    return done.result
+  }
+  const revision = (await run(create)).split(' ')[1]
+  expect(revision).toMatch(/^r-/)
+  expect((await readWorkerContext(await worker(), watch))?.notice).toBe('')
+  const seen = (await changedRecords(await project(root), null, 'other')).seen
+  const update = { ...create, revision, lines: '2', replacement: 'Means: Updated' }
+  await run(update)
+  expect((await changedRecords(await project(root), seen, 'other')).body).toContain('by Worker')
+  await expect(edit(root, update)).rejects.toThrow('changed')
+  await expect(run(update)).rejects.toThrow('changed')
+  const knowledge = 'knowledge/traps-demo.md'
+  await run({ ...create, name: knowledge, replacement: TRAPS })
+  expect(await run({ action: 'read', reads: [{ name }, { name: knowledge }] })).toContain(TRAPS.trim())
+  const doc = (await run({ path, numbered: true }, read)).split('\n')[0]
+  expect(doc).toMatch(/^d-/)
+  const change = { action: 'replace', path, revision: doc, lines: '2', replacement: 'After' }
+  await run(change)
+  await expect(run(change)).rejects.toThrow('Revision conflict')
+  expect(await readFile(join(root, path), 'utf8')).toContain('After')
+  for (const action of ['import', 'checkout', 'discard', 'drafts', 'apply', 'delete', 'inspect', 'confirm'])
+    await expect(run({ action, name })).rejects.toThrow()
+  await expect(run({ action: 'list' })).rejects.toThrow()
+  for (const target of ['OWNER.md', 'BOARD.md', 'board.md', 'letter.md', 'SHIFT.md', 'knowledge/../OWNER.md']) {
+    await expect(run({ ...create, name: target })).rejects.toThrow('Workers can')
+    await expect(run({ action: 'read', reads: [{ name }, { name: target }] })).rejects.toThrow('Workers can')
+  }
+  for (const target of ['docs/private.md', '.shift/BOARD.md', 'docs/../.shift/OWNER.md']) {
+    await expect(run({ ...change, path: target })).rejects.toThrow('Workers can')
+    await expect(run({ reads: [{ path }, { path: target }] }, read)).rejects.toThrow()
+  }
+  expect(await readFile(join(root, 'docs/private.md'), 'utf8')).toBe('Private contents')
 }, 15000)

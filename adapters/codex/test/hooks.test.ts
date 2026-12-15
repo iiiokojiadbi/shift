@@ -1301,6 +1301,32 @@ test('a project started mid-turn discovers memory-only support before the first 
   }
 })
 
+test('child hooks restore shared records once per completed replacement without touching the parent', async () => {
+  const { root, hook, transcript } = await fixture(true)
+  await hook('SessionStart')
+  const child = { agent_id: 'child' }
+  expect(await hook('SubagentStart', child)).toContain('worker instructions')
+  expect(await hook('SubagentStart', child)).toBe('')
+  await appendFile(transcript, '{"kind":"compacted"}\n{"type":"compac')
+  expect(await hook('UserPromptSubmit', child)).toBe('')
+  await appendFile(transcript, 'ted"}\n')
+  await writeFile(join(root, '.shift/OWNER.md'), '- New worker rule\n  Permanent worker\n- Private rule\n  Permanent main')
+  expect(await hook('UserPromptSubmit', { ...child, session_id: 'other' })).toBe('')
+  const results = await Promise.all(['UserPromptSubmit', 'PreToolUse'].map(event => hook(event, child)))
+  expect(results.filter(Boolean)).toHaveLength(1)
+  expect(results.join('')).toContain('New worker rule')
+  expect(results.join('')).not.toContain('Private rule')
+  expect(await hook('UserPromptSubmit', child)).toBe('')
+  await appendFile(transcript, '{"type":"compacted"}\n')
+  expect(await hook('PreToolUse', child)).toContain('worker instructions')
+  expect(await hook('PreToolUse', child)).toBe('')
+  const other = join(root, 'new-rollout')
+  await writeFile(other, '{"type":"compacted"}\n' + ' '.repeat(200))
+  expect(await hook('UserPromptSubmit', { ...child, transcript_path: other })).toContain('worker instructions')
+  expect(await hook('UserPromptSubmit', { ...child, transcript_path: other })).toBe('')
+  expect(await hook('UserPromptSubmit')).not.toContain('worker instructions')
+})
+
 test('worker resume appends a notice only when the transcript retained the original block', async () => {
   const { home, root, hook, transcript } = await fixture(true)
   const dir = join(home, 'plugins/data/shift-sessions')

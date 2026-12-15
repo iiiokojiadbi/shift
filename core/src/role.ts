@@ -64,6 +64,28 @@ async function herdrStartup(port: StartupRolePort): Promise<ShiftRole | undefine
   return typeof snapshot.parent === 'string' && snapshot.parent.trim() ? 'worker' : 'unverified'
 }
 
+// An inherited environment can restrict a launch but cannot grant writes.
+// Only a dedicated terminal whose parent matches the launcher can edit.
+export async function workerEditing(port: StartupRolePort | undefined, profile: ClientProfile): Promise<boolean> {
+  if (!port || profile !== 'auto') return false
+  try {
+    const terminal = await port.env('HC_TERMINAL_ID')
+    if (!terminal || !/^[\w][\w./-]*$/.test(terminal)) return false
+    const parent = (await port.env('HC_PARENT'))?.trim()
+    const snapshot = JSON.parse(await port.run(['hc', 'get', terminal, '--json']))
+    return (
+      snapshot?.address === terminal &&
+      snapshot.state === 'live' &&
+      typeof snapshot.parent === 'string' &&
+      !!snapshot.parent.trim() &&
+      snapshot.parent !== terminal &&
+      (!parent || parent === snapshot.parent)
+    )
+  } catch {
+    return false
+  }
+}
+
 const startupSources: readonly StartupRoleSource[] = [herdrStartup]
 
 // A startup lookup runs outside the project with only absolute search paths outside the checkout.

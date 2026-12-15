@@ -28,6 +28,7 @@ import type {
   ShiftRole,
 } from '../../core/src/index'
 import {
+  acknowledgeWorkerWrite,
   acknowledgeWrite,
   addGrowth,
   afterTool,
@@ -58,6 +59,7 @@ import {
   mapCheckpoint,
   mayUseShiftTool,
   MOD,
+  normalizeReadInput,
   observeContext,
   OWNER_NOT_STARTED,
   ownerStarted,
@@ -85,6 +87,7 @@ import {
   tasksView,
   TOOL,
   TOOLS,
+  workerEditing,
   type WorkerMemory,
 } from '../../core/src/index'
 import { projectAt, startupPort } from './store'
@@ -112,10 +115,17 @@ export default function shift(pi: ExtensionAPI): void {
   const binding = (cwd: string) => `${process.pid}:${resolve(cwd)}`
   const child = inherited !== undefined && inherited !== '' && !inherited.startsWith(`${process.pid}:`)
   let role: ShiftRole = 'unverified'
+  let editShared = false
   const profile = launchProfile('pi', startupPort(process.cwd()))
   async function knowledge(project: Project, saved?: WorkerMemory) {
     return registerShift({
-      knowledge: { role: child ? 'worker' : role, project: async () => project, tools: !child, notifyChanges: true },
+      knowledge: {
+        role: child ? 'worker' : role,
+        editShared: !child && editShared,
+        project: async () => project,
+        tools: !child,
+        notifyChanges: true,
+      },
     }).context(saved)
   }
   const workerEntry = `${MOD}:worker-watch`
@@ -342,8 +352,18 @@ export default function shift(pi: ExtensionAPI): void {
       ...(tool.writes ? { executionMode: 'sequential' as const } : {}),
       async execute(_id, params, _signal, _onUpdate, ctx) {
         if (nonTerminal(ctx)) throw Error('Shift requires an interactive pi terminal.')
+        const actor = ctx.sessionManager.getSessionId()
         const done = await registerShift({
-          knowledge: { host: 'pi', tools: true, role, project: () => branchProject(ctx) },
+          knowledge: {
+            host: 'pi',
+            tools: true,
+            role,
+            editShared,
+            project: () => branchProject(ctx),
+            workerReceipt: async (...args) => {
+              if (memory && workerSession === actor) rememberWorker({ ...memory, watch: acknowledgeWorkerWrite(memory.watch, ...args) })
+            },
+          },
           memory: () => ({
             receipt: (project, path, before, after, budget) =>
               courierOf(ctx).updateLooks(looks => acknowledgeWrite(looks, project, path, before, after, undefined, budget)),
@@ -357,7 +377,7 @@ export default function shift(pi: ExtensionAPI): void {
             cannotLetGo: async () => cannotLetGo(ctx),
           }),
           continue: resumeOn(generation),
-        }).run(tool, params as Record<string, unknown>)
+        }).run(tool, normalizeReadInput(tool.name, params as Record<string, unknown>))
         if ('deny' in done) throw new Error(done.deny)
         // The project has Shift now — started here or found started: its tools are active from here on, and its
         // doctrine comes with the next run.
@@ -373,7 +393,7 @@ export default function shift(pi: ExtensionAPI): void {
   })
 
   function show(project: Project) {
-    const names = shownTools(project.settings, project.started, role).map(tool => tool.name)
+    const names = shownTools(project.settings, project.started, role, undefined, editShared).map(tool => tool.name)
     pi.setActiveTools([...pi.getActiveTools().filter(name => !OURS.has(name)), ...names])
   }
 
@@ -491,7 +511,9 @@ export default function shift(pi: ExtensionAPI): void {
     role = 'unverified'
     launched ??= startupRole(false, undefined, startupPort(ctx.cwd), { profile: await profile })
     const inherited = previous !== 'worker' && event.reason === 'fork' && (await workerSource(event.previousSessionFile))
-    role = sessionRoleFor(await launched, inherited ? 'worker' : previous)
+    const verified = sessionRoleFor(await launched, inherited ? 'worker' : previous)
+    editShared = verified === 'worker' && (await workerEditing(startupPort(ctx.cwd), await profile))
+    role = verified
     if ((role === 'worker' || inherited) && previous !== 'worker') pi.appendEntry(roleEntry, 'worker')
     enabled = false
     started = false
@@ -611,7 +633,7 @@ export default function shift(pi: ExtensionAPI): void {
   // Every note to the agent mid-run goes with a tool's result: what changed in the records around a tool of the agent,
   // the docs after a write, a hint. A nested tool's write gets only the docs.
   pi.on('tool_call', async (event, ctx) => {
-    if (OURS.has(event.toolName) && !mayUseShiftTool(event.toolName, role)) return { block: true, reason: MAIN_SHIFT_TOOLS }
+    if (OURS.has(event.toolName) && !mayUseShiftTool(event.toolName, role, editShared)) return { block: true, reason: MAIN_SHIFT_TOOLS }
     if (event.toolName === TOOL && !isShiftReview(event.input.review)) return { block: true, reason: SHIFT_REVIEW_REQUIRED }
     if (!enabled || event.parentToolCallId !== undefined) return
     outside.set(event.toolCallId, await beforeTool(courierOf(ctx, once(ctx))))

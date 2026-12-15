@@ -18,6 +18,7 @@ import {
   TASKS_DESCRIPTION,
   TOOL,
   TOOLS,
+  workerEditing,
 } from '../../core/src'
 import { projectAt } from '../npm/store'
 import { status } from './gauge'
@@ -242,7 +243,15 @@ async function serve() {
             throw new Error('Shift cannot verify a call whose thread and session identities differ.')
           const saved = child ? 'worker' : checkpointRole(state)
           const role: ShiftRole = profile === 'sub' && saved === 'main' ? 'worker' : saved
-          if (!mayUseShiftTool(name, role)) throw new Error(MAIN_SHIFT_TOOLS)
+          const editShared =
+            role === 'worker' &&
+            !child &&
+            !childReceipt &&
+            !state?.parentSession &&
+            !!state?.root &&
+            (name === 'shift_record' || name === READ_TOOL) &&
+            (await workerEditing(hookStartupPort(state.root), profile))
+          if (!mayUseShiftTool(name, role, editShared)) throw new Error(MAIN_SHIFT_TOOLS)
           const root = child ? thread?.cwd : state?.root
           if (typeof root !== 'string') throw new Error('Enable the shift session hooks in /hooks, then start a new session.')
           if (thread && thread.cwd !== root) throw new Error('The calling thread no longer matches the project from the session hook.')
@@ -310,7 +319,7 @@ async function serve() {
             )
             sessions.set(id, session)
           }
-          const text = await session.tool(name, args, turn, role, level)
+          const text = await session.tool(name, args, turn, role, level, editShared)
           return reply(packet.id, { content: [{ type: 'text', text }] })
         } catch (error) {
           return reply(packet.id, { isError: true, content: [{ type: 'text', text: String(error) }] })

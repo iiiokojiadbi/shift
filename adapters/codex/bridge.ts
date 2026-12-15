@@ -1,4 +1,4 @@
-import { launchProfile, sessionRoleFor, type ShiftRole, startupRole } from '../../core/src'
+import { launchProfile, sessionRoleFor, type ShiftRole, startupRole, workerEditing } from '../../core/src'
 import { projectAt, startupPort } from '../npm/store'
 import { bindRole, checkpointRole, currentCheckpoint, forkRole, sessionState } from './hooks'
 import { stateFile } from './profile'
@@ -18,6 +18,7 @@ const observed = new Set([
 // One connection to a stock app server. Client approvals and server requests always stay on that connection.
 export class Bridge {
   private readonly rpc: Requests
+  private editShared = false
   private readonly launch: Promise<ShiftRole>
   private readonly sessions = new Map<string, { session: Session; role: ShiftRole }>()
 
@@ -29,7 +30,11 @@ export class Bridge {
   ) {
     this.rpc = new Requests(toServer)
     const port = startupPort(cwd)
-    this.launch = launchProfile('codex', port).then(profile => startupRole(false, undefined, port, { profile }))
+    this.launch = launchProfile('codex', port).then(async profile => {
+      const role = await startupRole(false, undefined, port, { profile })
+      this.editShared = role === 'worker' && (await workerEditing(port, profile))
+      return role
+    })
   }
 
   private binding(id: string) {
@@ -59,7 +64,7 @@ export class Bridge {
         if (method === 'thread/start') {
           const project = await projectAt(typeof params.cwd === 'string' ? params.cwd : this.cwd)
           cold = !project.started
-          const spec = toolSpec(project, launch)
+          const spec = toolSpec(project, launch, this.editShared)
           if (spec.tools.length) {
             const existing = Array.isArray(params.dynamicTools) ? params.dynamicTools : []
             if (existing.some(tool => fields(tool).name === namespace)) throw new Error('The shift tool namespace is already registered.')
@@ -112,7 +117,7 @@ export class Bridge {
       const binding = this.binding(String(params.threadId))
       const session = binding?.session
       if (binding?.role === 'worker' && session && method && ['turn/start', 'thread/queue/start', 'thread/queue/add'].includes(method))
-        await session.workerContext()
+        await session.workerContext(false, this.editShared)
       if (binding?.role === 'main' && session && (method === 'turn/start' || method === 'turn/steer')) {
         this.toClient({ id, result: await session.ownerRequest(method, params) })
         return
@@ -145,7 +150,7 @@ export class Bridge {
       let success = true
       try {
         if (!session || !binding) throw new Error('Only a thread opened by this adapter can use its shift tools.')
-        text = await session.tool(String(params.tool), fields(params.arguments), String(params.turnId), binding.role)
+        text = await session.tool(String(params.tool), fields(params.arguments), String(params.turnId), binding.role, 3, this.editShared)
       } catch (error) {
         text = error instanceof Error ? error.message : String(error)
         success = false
@@ -155,7 +160,7 @@ export class Bridge {
     }
     if (method && session && binding.role === 'main') session.event(method, params)
     if (binding?.role === 'worker' && method === 'item/completed' && fields(params.item).type === 'contextCompaction')
-      void session?.workerContext(true)
+      void session?.workerContext(true, this.editShared)
     this.toClient(packet)
   }
 

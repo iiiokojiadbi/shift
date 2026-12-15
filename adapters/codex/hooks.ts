@@ -5,6 +5,7 @@ import { mkdir, readFile, stat } from 'node:fs/promises'
 import { createInterface } from 'node:readline'
 import {
   acknowledgeWait,
+  acknowledgeWorkerWrite,
   acknowledgeWrite,
   afterToolRecords,
   archivedWait,
@@ -51,6 +52,7 @@ import {
   tasksView,
   TOOL,
   TOOLS,
+  workerEditing,
   type WorkerWatch,
   workingLetterHint,
   wrap,
@@ -72,6 +74,9 @@ type HookState = {
   mainThread?: true
   role?: ShiftRole
   parentSession?: string
+  childDelivered?: boolean
+  childOffset?: number
+  childPath?: string
   originChecked?: boolean
   watch?: WorkerWatch
   looks: Looks
@@ -278,7 +283,10 @@ export function hookWrite(file: string, project: Project, path: string, before: 
     db.exec('PRAGMA busy_timeout = 10000')
     db.exec('BEGIN IMMEDIATE')
     const state = checkpoint(db)
-    if (state && state.root === project.root && checkpointRole(state) === 'main') {
+    if (state && state.root === project.root && checkpointRole(state) === 'worker') {
+      state.watch = acknowledgeWorkerWrite(state.watch, project, path, before, after)
+      db.query('UPDATE checkpoint SET state=? WHERE id=1').run(JSON.stringify(state))
+    } else if (state && state.root === project.root && checkpointRole(state) === 'main') {
       const { map, ...looks } = acknowledgeWrite({ ...state.looks, map: state.map }, project, path, before, after, mapHash, budget)
       db.query('UPDATE checkpoint SET state=? WHERE id=1').run(JSON.stringify({ ...state, map, looks }))
     }
@@ -383,6 +391,39 @@ export async function forkRole(transcript: string, dir: string) {
   }
 }
 
+// Native children can replace their history without a second startup hook.
+// Advance only over complete rollout rows, including when an append spans two hooks.
+async function childHistory(path: string, offset: number) {
+  const size = (await stat(path).catch(() => undefined))?.size
+  if (size === undefined || size === offset) return { offset, replaced: false }
+  const start = size < offset ? 0 : offset
+  if (!size) return { offset: 0, replaced: false }
+  const stream = createReadStream(path, { start, end: size - 1, encoding: 'utf8' })
+  let cursor = start
+  let replaced = false
+  try {
+    let tail = ''
+    for await (const chunk of stream) {
+      const lines = (tail + chunk).split('\n')
+      tail = lines.pop()!
+      for (const line of lines) {
+        cursor += Buffer.byteLength(line) + 1
+        if (!line.includes('"compacted"')) continue
+        try {
+          if (JSON.parse(line).type === 'compacted') replaced = true
+        } catch {
+          // A malformed row is not evidence of a history change.
+        }
+      }
+    }
+    return { offset: cursor, replaced }
+  } catch {
+    return { offset, replaced: false }
+  } finally {
+    stream.destroy()
+  }
+}
+
 // A startup hook binds the role before opening the project's main lifecycle. Other hooks use that receipt.
 export async function runHook(
   input: Fields,
@@ -415,7 +456,13 @@ export async function runHook(
   if (role !== 'main') {
     const prefix = 'mcp__shift__'
     const tool = String(input.tool_name ?? '')
-    if (input.hook_event_name === 'PreToolUse' && tool.startsWith(prefix) && !mayUseShiftTool(tool.slice(prefix.length), role))
+    const editor =
+      role === 'worker' &&
+      !child &&
+      !known?.parentSession &&
+      (opening || tool === prefix + 'shift_record') &&
+      (await workerEditing(port, profile))
+    if (input.hook_event_name === 'PreToolUse' && tool.startsWith(prefix) && !mayUseShiftTool(tool.slice(prefix.length), role, editor))
       return {
         hookSpecificOutput: {
           hookEventName: 'PreToolUse',
@@ -433,14 +480,16 @@ export async function runHook(
     const start = event === 'SessionStart' || event === 'SubagentStart' || (!child && role === 'worker' && known?.role !== 'worker')
     if (role === 'worker' && (start || event === 'UserPromptSubmit' || event === 'PreToolUse')) {
       const identifier = child ? input.agent_id : input.session_id
-      if (typeof identifier !== 'string' || !identifier) return {}
+      if (typeof identifier !== 'string' || !identifier || (child && identifier === input.session_id)) return {}
       const target = child ? stateFile(identifier, dir).file : file
       const project = await projectAt(root)
       if (!project.started || !project.settings.enabled) return {}
       if (event === 'SubagentStart' && typeof input.session_id === 'string') await bindRole(dir, target, root, 'worker', input.session_id)
       const prior = await sessionState(target)
       if (prior?.root !== root || prior.role !== 'worker' || (child && prior.parentSession !== input.session_id)) return {}
-      const block = await registerSub(project).context(prior.watch)
+      const childPath = child && typeof input.transcript_path === 'string' ? input.transcript_path : undefined
+      const history = childPath ? await childHistory(childPath, prior.childPath === childPath ? (prior.childOffset ?? 0) : 0) : undefined
+      const block = await registerSub(project, editor).context(history?.replaced ? undefined : prior.watch)
       if (block === null) return {}
       const transcript = !child && typeof input.transcript_path === 'string' ? input.transcript_path : undefined
       const kept =
@@ -449,7 +498,7 @@ export async function runHook(
         transcript &&
         prior.context &&
         (await retainedContext(transcript, prior.context, block.memory.observation.doctrine.split('\n')[0]!))
-      const fresh = start && !kept
+      const fresh = child ? !(prior.childDelivered || prior.watch) || !!history?.replaced : start && !kept
       const offset =
         fresh && transcript
           ? await stat(transcript).then(
@@ -457,15 +506,26 @@ export async function runHook(
               () => undefined,
             )
           : undefined
-      if (block.memory.watch && (block.persistWatch || fresh)) {
+      if (block.persistWatch || fresh || (history && (history.offset !== prior.childOffset || childPath !== prior.childPath))) {
         const db = new Database(`${target}.sqlite`)
         try {
           db.exec('PRAGMA busy_timeout = 10000')
           db.exec('BEGIN IMMEDIATE')
           const live = checkpoint(db)
-          if (live?.root !== root || live.role !== 'worker' || JSON.stringify(live.watch) !== JSON.stringify(prior.watch)) {
-            if (!start) return {}
+          if (live?.root !== root || live.role !== 'worker' || live.parentSession !== prior.parentSession) return {}
+          if (
+            live.childDelivered !== prior.childDelivered ||
+            live.childPath !== prior.childPath ||
+            live.childOffset !== prior.childOffset ||
+            JSON.stringify(live.watch) !== JSON.stringify(prior.watch)
+          ) {
+            if (child || !start) return {}
           } else {
+            if (child && fresh) live.childDelivered = true
+            if (history) {
+              live.childPath = childPath
+              live.childOffset = history.offset
+            }
             live.watch = block.memory.watch
             if (fresh)
               live.context = offset === undefined ? undefined : { offset, length: block.text.length, hash: fingerprint(block.text) }
@@ -481,7 +541,7 @@ export async function runHook(
           project,
           'codex',
           identifier,
-          event === 'SubagentStart' ? 'subagent-start' : 'session-start',
+          event === 'SubagentStart' ? 'subagent-start' : child ? 'compaction' : 'session-start',
           block.memory.observation,
         )
       const additionalContext = [fresh ? block.text : '', block.notice].filter(Boolean).join('\n\n')

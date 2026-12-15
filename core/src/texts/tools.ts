@@ -132,7 +132,7 @@ function readsSchema(key: 'name' | 'path') {
   return {
     type: 'array',
     minItems: 1,
-    description: 'Batch reads instead of single-file arguments.',
+    description: 'For a batch pass only reads, without top-level path, name, section or numbered. Keep action=read for records.',
     items: {
       type: 'object',
       required: [key],
@@ -160,7 +160,7 @@ export const TOOL_TEXTS: Record<string, ToolText> = {
   [READ_TOOL]: {
     label: 'Read knowledge or documentation',
     description:
-      'Read the project map at .shift/SHIFT.md or a project document or local knowledge file it lists. Pass an exact heading to read its text and nested entries. Omit section for the whole file. Use numbered=true for absolute line numbers. For the main session this opens an editable project document and returns its revision.',
+      'Read the project map at .shift/SHIFT.md or a project document or local knowledge file it lists. Pass an exact heading to read its text and nested entries. Omit section for the whole file. Use numbered=true for absolute line numbers. With editing access this opens an editable project document and returns its revision.',
     schema: {
       type: 'object',
       properties: { path: { type: 'string' }, section: { type: 'string' }, numbered: { type: 'boolean' }, reads: readsSchema('path') },
