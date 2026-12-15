@@ -15,7 +15,7 @@ import { fields } from './protocol'
 
 const SAMPLE_BYTES = 256 * 1024
 
-type Offer = { transcript: string; offset: number; turn?: string; text: string }
+type Offer = { level?: 1 | 3; transcript: string; offset: number; turn?: string; text: string }
 export type Sample = { gauge: Gauge; reading: Reading; offset: number; transcript?: string; offer?: Offer }
 
 // A resumed thread may already be writing a different rollout. Look just past the
@@ -84,13 +84,20 @@ export function freshSample(): Sample {
   return { gauge: FRESH_GAUGE, reading: { tokens: undefined, window: 0, threshold: undefined }, offset: 0 }
 }
 
-export function status({ gauge, reading }: Sample, softHints = true) {
-  return renderStatus(gauge, { ...reading, hintTargets: windowTargets(reading.window), softHints })
+export function status({ gauge, reading }: Sample, softHints = true, level: 1 | 3 = 3) {
+  return renderStatus(gauge, { ...reading, level, hintTargets: windowTargets(reading.window), softHints })
 }
 
 // The checkpoint ties the reading and the outstanding hint to their own rollout offsets.
 // Skip long tool results by seeking to the tail and retry an incomplete last record on the next call.
-export async function sample(state: Sample, transcript: string, reset: boolean, hints = DEFAULT_SETTINGS.hints, turn?: string) {
+export async function sample(
+  state: Sample,
+  transcript: string,
+  reset: boolean,
+  hints = DEFAULT_SETTINGS.hints,
+  turn?: string,
+  level: 1 | 3 = 3,
+) {
   const handle = await open(transcript, 'r').catch(() => null)
   if (!handle) return null
   let hint: string | null = null
@@ -99,6 +106,7 @@ export async function sample(state: Sample, transcript: string, reset: boolean, 
     const { size } = await handle.stat()
     if (state.transcript && state.transcript !== transcript) state.offset = 0
     state.transcript = transcript
+    state.reading.level = level
     if (reset) {
       delete state.offer
       state.gauge = letGoGauge(false)
@@ -107,7 +115,12 @@ export async function sample(state: Sample, transcript: string, reset: boolean, 
     }
     if (state.offer) {
       const result = await offeredHint(state.offer)
-      if (result === 'retry') hint = state.offer.text
+      if (result === 'retry') {
+        hint =
+          (state.offer.level ?? 3) === level
+            ? state.offer.text
+            : shiftHint({ ...state.gauge, hinted: null }, { ...state.reading, level, softHints: hints.soft }).text
+      }
       if (result !== 'pending' || state.offer.transcript !== transcript) delete state.offer
     }
     const start = Math.max(size < state.offset ? 0 : state.offset, size - SAMPLE_BYTES)
@@ -129,8 +142,9 @@ export async function sample(state: Sample, transcript: string, reset: boolean, 
             delete state.offer
           }
           Object.assign(state, usageReading(state.reading, state.gauge, tokens, info.model_context_window))
+          state.reading.level = level
           measured = true
-          const next = shiftHint(state.gauge, { ...state.reading, softHints: hints.soft })
+          const next = shiftHint(state.gauge, { ...state.reading, level, softHints: hints.soft })
           state.gauge = next.gauge
           hint = next.text ?? hint
         } catch {
@@ -139,7 +153,7 @@ export async function sample(state: Sample, transcript: string, reset: boolean, 
       }
       state.offset = start + newline + 1
     }
-    if (hint) state.offer = { transcript, offset: size, text: hint, ...(turn ? { turn } : {}) }
+    if (hint) state.offer = { level, transcript, offset: size, text: hint, ...(turn ? { turn } : {}) }
     // Progress only describes the latest sample. Never retry an old estimate or displace a shift reminder.
     if (measured && hints.progress) {
       const progress = contextProgress(state.gauge, state.reading)

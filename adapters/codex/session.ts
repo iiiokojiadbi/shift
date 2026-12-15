@@ -249,7 +249,7 @@ export class Session {
     return result
   }
 
-  tool(name: string, raw: Fields, turn: string, role: ShiftRole = 'main') {
+  tool(name: string, raw: Fields, turn: string, role: ShiftRole = 'main', level: 1 | 3 = 3) {
     if (!mayUseShiftTool(name, role)) return Promise.reject(new Error(MAIN_SHIFT_TOOLS))
     if (name === TOOL && !isShiftReview(raw.review)) return Promise.reject(new Error(SHIFT_REVIEW_REQUIRED))
     const run = this.toolsDone.then(async () => {
@@ -264,7 +264,7 @@ export class Session {
         if (last.restored) return [await taskCounts(project), last.prompt].filter(Boolean).join('\n\n')
         return last.prompt ?? last.text
       }
-      const tool = shownTools(project.settings, project.started, role).find(tool => tool.name === name)
+      const tool = shownTools(project.settings, project.started, role, level).find(tool => tool.name === name)
       if (!tool) throw new Error(`Unknown tool: ${name}`)
       const file =
         name === 'shift_read' && typeof raw.path === 'string'
@@ -291,6 +291,7 @@ export class Session {
         }
       if (name === 'shift' && !this.barrier) this.barrier = deferred<void>()
       const done = await tool.run(raw, {
+        level,
         project: async () => project,
         sessionId: async () => this.id,
         host: 'codex',

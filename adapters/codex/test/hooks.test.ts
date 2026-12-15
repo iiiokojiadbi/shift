@@ -2,7 +2,7 @@ import { Database } from 'bun:sqlite'
 import { afterAll, beforeAll, expect, test } from 'bun:test'
 import { execFileSync, spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { appendFile, chmod, mkdir, readdir, readFile, rmdir, stat, unlink, utimes, writeFile } from 'node:fs/promises'
+import { appendFile, chmod, mkdir, readdir, readFile, rm, rmdir, stat, unlink, utimes, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { sectionRange } from '../../../core/src/markdown'
@@ -101,10 +101,7 @@ test('installed shift rejects a missing or invalid review before opening a shift
     .trim()
     .split('\n')
     .map(line => JSON.parse(line).result)
-  expect(catalog.tools.find((tool: { name: string }) => tool.name === 'shift').inputSchema).toMatchObject({
-    required: ['letter', 'after', 'review'],
-    properties: { review: { enum: ['updated', 'no_changes_needed'] } },
-  })
+  expect(catalog.tools.map((tool: { name: string }) => tool.name)).not.toContain('shift')
   expect(calls).toHaveLength(2)
   for (const call of calls) {
     expect(call).toMatchObject({ isError: true, content: [{ text: expect.stringContaining('Pass review') }] })
@@ -675,7 +672,8 @@ for (const prompt of ['Continue working', '$shift:unshift', '$shift:shift', '$sh
     const waiting = () => archive.query(root, { action: 'waiting', session: 'scope' })
     expect(await hook('SessionStart', { source: 'resume' })).not.toContain(LETTER.trim())
     const first = await rawHook('UserPromptSubmit', { prompt, turn_id: 'one' })
-    if (prompt === '$shift:tasks') expect(first).toMatchObject({ continue: false, stopReason: expect.any(String) })
+    if (prompt === '$shift:tasks' || prompt === '$shift:shift')
+      expect(first).toMatchObject({ continue: false, stopReason: expect.any(String) })
     else expect(first.hookSpecificOutput.additionalContext).toContain(LETTER.trim())
     expect(waiting()).toBe(id)
     save('other')
@@ -907,6 +905,12 @@ test('a worker launch survives hook restart and direct calls leave the neighbour
     if (code) throw new Error(errors)
     return JSON.parse(output).result
   }
+  for (const after of ['wait', 'continue']) {
+    const refused = await mcp(call('shift', { letter: '.shift/letter.md', after, review: 'updated' }))
+    expect(refused.isError).toBe(true)
+    expect(refused.content[0].text).toContain('level 1')
+  }
+  expect((await mcp(call('shift_status'))).content[0].text).toContain('App Server')
   const listing = await mcp({ id: 1, method: 'tools/list' })
   expect(listing.tools.map((tool: { name: string }) => tool.name)).toContain('shift_start')
   expect(await mcp(call('shift_setup', { section: 'tasks' }, 'worker'))).toMatchObject({ isError: true })
@@ -958,6 +962,11 @@ test('a worker launch survives hook restart and direct calls leave the neighbour
     },
   })
   try {
+    const shared = await mcp({ id: 1, method: 'tools/list' })
+    expect(shared.tools.find((tool: { name: string }) => tool.name === 'shift').inputSchema).toMatchObject({
+      required: ['letter', 'after', 'review'],
+      properties: { review: { enum: ['updated', 'no_changes_needed'] } },
+    })
     expect((await mcp(call('shift_status'))).isError).toBeUndefined()
     expect(await mcp(call('shift_record', { action: 'import' }, 'child', 'scope'))).toMatchObject({ isError: true })
     expect((await mcp(call('doc_outline', { path: 'docs/example.md' }, 'child', 'scope'))).content[0].text).toContain('A fixture')
@@ -1155,14 +1164,14 @@ for (const rotate of [false, true]) {
     await writeFile(transcript, usage(60000))
     await hook('SessionStart')
     await appendFile(transcript, usage(206137) + event({ type: 'task_started', turn_id: 'a' }))
-    expect(await hook('UserPromptSubmit', { turn_id: 'a', prompt: 'Work' })).toContain('Shift now')
+    expect(await hook('UserPromptSubmit', { turn_id: 'a', prompt: 'Work' })).toContain('History is nearly full')
     await appendFile(transcript, event({ type: 'turn_aborted', turn_id: 'a', reason: 'interrupted' }))
     const path = rotate ? join(root, 'resumed') : transcript
     await appendFile(path, event({ type: 'task_started', turn_id: 'b' }))
     const input = { transcript_path: path, turn_id: 'b' }
     const output = await hook(rotate ? 'SessionStart' : 'UserPromptSubmit', { ...input, source: 'resume' })
-    expect(output).toContain('Shift now')
-    expect(await hook('UserPromptSubmit', input)).not.toContain('Shift now')
+    expect(output).toContain('History is nearly full')
+    expect(await hook('UserPromptSubmit', input)).not.toContain('History is nearly full')
     await appendFile(
       path,
       JSON.stringify({ type: 'response_item', payload: { type: 'message', role: 'assistant' } }) +
@@ -1170,7 +1179,7 @@ for (const rotate of [false, true]) {
         event({ type: 'turn_aborted', turn_id: 'b' }) +
         usage(211530),
     )
-    expect(await hook('UserPromptSubmit', { transcript_path: path, turn_id: 'c' })).not.toContain('Shift now')
+    expect(await hook('UserPromptSubmit', { transcript_path: path, turn_id: 'c' })).not.toContain('History is nearly full')
   })
 }
 
@@ -1207,9 +1216,7 @@ test('context progress in installed hooks is off until the project enables it', 
   await writeFile(file, defaults.replace('progress = false', 'progress = true'))
   expect(await report(120_000)).toContain('~138K tokens left')
   expect(await report(120_000)).not.toContain('Context estimate:')
-  const command = await report(170_000, '$shift:shift')
-  expect(command).toContain('The owner asks you to shift now')
-  expect(command).not.toContain('Context estimate:')
+  expect(await report(170_000)).toContain('Context estimate:')
   expect(await report(170_000)).not.toContain('Context estimate:')
 })
 
@@ -1255,3 +1262,37 @@ test('a new main gets one missed-letter hint, can take it once and leaves the or
   expect(responses.join('')).toContain('no longer available')
   expect(archive.query(root, { action: 'waiting', session: 'other' })).toBe(id)
 }, 20000)
+
+test('without a shared server, memory persists through compact with no shift instructions', async () => {
+  const { rawHook, hook, root } = await fixture()
+  const start = await rawHook('SessionStart')
+  expect(start.systemMessage).toContain('codex app-server daemon start')
+  expect(start.hookSpecificOutput.additionalContext).toContain('Shift level 1')
+  expect(start.hookSpecificOutput.additionalContext).not.toContain('final hint shift now')
+  expect(await rawHook('UserPromptSubmit', { prompt: '$shift:shift' })).toMatchObject({
+    continue: false,
+    stopReason: expect.stringContaining('App Server'),
+  })
+  expect((await rawHook('UserPromptSubmit', { prompt: 'Read the board' })).systemMessage).toBeUndefined()
+  expect(await hook('SessionStart', { source: 'compact' })).toContain('Unrelated decision marker')
+  expect(await rawHook('PreToolUse', { tool_name: 'mcp__shift__shift', tool_input: { review: 'updated' } })).toMatchObject({
+    hookSpecificOutput: { permissionDecision: 'deny', permissionDecisionReason: expect.stringContaining('level 1') },
+  })
+  expect(archive.latest(root)).toBeUndefined()
+})
+
+test('a project started mid-turn discovers memory-only support before the first usage sample', async () => {
+  const { root, transcript, hook } = await fixture()
+  await rm(join(root, '.shift'), { recursive: true })
+  await hook('SessionStart')
+  await hook('UserPromptSubmit', { prompt: 'Start' })
+  await mkdir(join(root, '.shift'), { recursive: true })
+  await writeFile(join(root, '.shift/BOARD.md'), BOARD)
+  await writeFile(join(root, '.shift/OWNER.md'), 'none')
+  for (const total_tokens of [60000, 206137]) {
+    const info = { model_context_window: 258400, last_token_usage: { total_tokens } }
+    await appendFile(transcript, JSON.stringify({ payload: { type: 'token_count', info } }) + '\n')
+    const output = await hook('PostToolUse')
+    if (total_tokens > 200000) expect(output).toContain('Update the board and working letter')
+  }
+})

@@ -19,6 +19,7 @@ import {
   type Looks,
   MAIN_SHIFT_TOOLS,
   mayUseShiftTool,
+  MEMORY_ONLY,
   missedShift,
   observeContext,
   OWNER_NOT_STARTED,
@@ -33,6 +34,7 @@ import {
   RESUME_COMMAND,
   resumeShift,
   savedShiftRole,
+  SERVER_HINT,
   sessionFiles,
   SHIFT_COMMAND,
   SHIFT_NOW,
@@ -64,6 +66,7 @@ type ContextReceipt = { offset: number; length: number; hash: string }
 const fingerprint = (text: string) => createHash('sha256').update(text).digest('hex')
 
 type HookState = {
+  level?: 1 | 3
   root: string
   mainThread?: true
   role?: ShiftRole
@@ -136,6 +139,7 @@ async function contextFor(input: Fields, project: Project, state: HookState, res
     return found
   }
   const courier: RecordCourier = {
+    level: state.level ?? 3,
     confirmedEdit: edits.confirmed,
     project: async () => project,
     looks: async () => state.looks,
@@ -185,7 +189,7 @@ async function contextFor(input: Fields, project: Project, state: HookState, res
     return { notes: [mapNote, ...notes.map(wrap)], waiting: '' }
   }
   state.shells = []
-  const start = await startSession(project, true, event === 'SessionStart')
+  const start = await startSession(project, true, event === 'SessionStart', state.level)
   const transcript = typeof input.transcript_path === 'string' ? input.transcript_path : undefined
   const resume = event === 'SessionStart' && input.source === 'resume'
   const kept =
@@ -349,7 +353,13 @@ export async function bindRole(dir: string, file: string, root: string, proposal
 }
 
 // A startup hook binds the role before opening the project's main lifecycle. Other hooks use that receipt.
-export async function runHook(input: Fields, dir: string, file: string, port?: StartupRolePort) {
+export async function runHook(
+  input: Fields,
+  dir: string,
+  file: string,
+  port?: StartupRolePort,
+  support?: (explicit: boolean) => Promise<1 | 3 | undefined>,
+) {
   const event = input.hook_event_name
   const child = event === 'SubagentStart' || (typeof input.agent_id === 'string' && input.agent_id !== '')
   const root = String(input.cwd)
@@ -420,11 +430,6 @@ export async function runHook(input: Fields, dir: string, file: string, port?: S
     }
     return {}
   }
-  if (event === 'PreToolUse' && input.tool_name === `mcp__shift__${TOOL}` && !isShiftReview(fields(input.tool_input).review)) {
-    return {
-      hookSpecificOutput: { hookEventName: event, permissionDecision: 'deny', permissionDecisionReason: SHIFT_REVIEW_REQUIRED },
-    }
-  }
   const project = await projectAt(
     String(input.cwd),
     typeof input.session_id === 'string' ? input.session_id : undefined,
@@ -442,6 +447,23 @@ export async function runHook(input: Fields, dir: string, file: string, port?: S
   }
   if (!project.settings.enabled && [SHIFT_COMMAND, RESUME_COMMAND, TASKS_COMMAND].some(name => name === command))
     return { continue: false, stopReason: 'Shift is disabled in this project.' }
+  const shifting = event === 'PreToolUse' && input.tool_name === `mcp__shift__${TOOL}`
+  const probe = opening || event === 'UserPromptSubmit' || shifting || !known?.level || known.root !== root
+  const detected =
+    support && probe && project.settings.enabled
+      ? await support(command === SHIFT_COMMAND || !known?.level || known.root !== root)
+      : undefined
+  const level = detected ?? (known?.root === root ? known.level : undefined) ?? (support ? 1 : 3)
+  if (shifting && (detected === 1 || !isShiftReview(fields(input.tool_input).review))) {
+    return {
+      hookSpecificOutput: {
+        hookEventName: event,
+        permissionDecision: 'deny',
+        permissionDecisionReason: isShiftReview(fields(input.tool_input).review) ? MEMORY_ONLY + ' ' + SERVER_HINT : SHIFT_REVIEW_REQUIRED,
+      },
+    }
+  }
+  if (command === SHIFT_COMMAND && level === 1) return { continue: false, stopReason: MEMORY_ONLY + ' ' + SERVER_HINT }
   if (command === TASKS_COMMAND) {
     // Stop before observing a turn, so a display-only command cannot consume a pending note or hint.
     let report: string
@@ -465,6 +487,8 @@ export async function runHook(input: Fields, dir: string, file: string, port?: S
     if (!state || state.root !== project.root || !project.settings.enabled)
       state = { root: project.root, looks: { ...FRESH_LOOKS }, usage: freshSample() }
     state.role = 'main'
+    const notify = project.settings.enabled && level === 1 && state.level !== 1
+    if (probe || !state.level) state.level = level
     const row = project.settings.enabled ? readHandover(db, project.root) : null
     if (
       row?.phase === 'prepared' &&
@@ -611,6 +635,7 @@ export async function runHook(input: Fields, dir: string, file: string, port?: S
         input.source === 'compact',
         project.settings.hints,
         typeof input.turn_id === 'string' ? input.turn_id : undefined,
+        state.level,
       )
       if (hint && !(command === SHIFT_COMMAND && hint.startsWith(PROGRESS_PREFIX))) notes.push(wrap({ kind: 'hint', body: hint }))
     }
@@ -618,7 +643,10 @@ export async function runHook(input: Fields, dir: string, file: string, port?: S
     db.exec('COMMIT')
     if (!project.settings.enabled && project.problem && input.hook_event_name === 'SessionStart') return { systemMessage: project.problem }
     const context = notes.filter(Boolean).join('\n\n')
-    return context ? { hookSpecificOutput: { hookEventName: input.hook_event_name, additionalContext: context } } : {}
+    return {
+      ...(notify ? { systemMessage: 'Shift level 1 (memory only). ' + SERVER_HINT } : {}),
+      ...(context ? { hookSpecificOutput: { hookEventName: input.hook_event_name, additionalContext: context } } : {}),
+    }
   } finally {
     db.close()
   }

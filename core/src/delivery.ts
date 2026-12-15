@@ -21,6 +21,7 @@ import type { Project } from './project'
 import { archiveCall, deliveryStatus, missedShift, noticeId, readSaved } from './saved'
 import { continuePrompt, NOTE_KINDS, type NoteKind, retiredLetter, sinceLetter, UPGRADE_NOTE, waitContext } from './texts/prompts'
 import { TOLD } from './texts/rows'
+import type { SupportLevel } from './types'
 import { upgradeOffer } from './upgrade'
 
 // Everything the mod tells the agent goes through here: a hint, the check of the records changed, the docs settled
@@ -70,6 +71,7 @@ export function checkpointChanged(before: Looks, after: Looks): boolean {
 }
 
 export type RecordCourier = {
+  level?: SupportLevel
   confirmedEdit?: ConfirmedEdit
   project(): Promise<Project>
   looks(): Promise<Looks>
@@ -275,7 +277,14 @@ export async function promptRecords(
   if (acknowledge && upgradeDelivered) {
     const saved = await acknowledge().catch(() => false)
     if (saved) await courier.updateLooks(current => ({ ...current, upgradeDelivered: false }))
-  } else if (acknowledge) notes.push({ kind: 'migration', body: UPGRADE_NOTE })
+  } else if (acknowledge)
+    notes.push({
+      kind: 'migration',
+      body:
+        courier.level === 1
+          ? 'Before other work, run shift_setup(section="migration") and shift_guide(section="migration"). Verify the migration and update the board and working letter.'
+          : UPGRADE_NOTE,
+    })
   const session = project.actor
   const status = running === 0 && parkedWait ? await deliveryStatus(project, cached) : undefined
   const durableWait = status?.id || (status?.notice ? noticeId(status.notice.id) : '')

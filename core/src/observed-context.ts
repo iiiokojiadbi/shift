@@ -1,7 +1,7 @@
 import { DIR } from './layout'
 import type { Project } from './project'
 
-export type ContextHost = 'pi' | 'opencode' | 'codex' | 'claude-code'
+export type ContextHost = 'pi' | 'omp' | 'opencode' | 'codex' | 'claude-code'
 export type PreparedContext = { role: 'main' | 'worker'; doctrine: string; files: string | null }
 type ObservedRead = { kind: 'read'; role: 'main' | 'worker'; path: string; heading?: string; text: string }
 

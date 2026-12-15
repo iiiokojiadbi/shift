@@ -6,8 +6,10 @@ import {
   isShiftReview,
   MAIN_SHIFT_TOOLS,
   mayUseShiftTool,
+  MEMORY_ONLY,
   NOT_STARTED,
   READ_TOOL,
+  SERVER_HINT,
   SHIFT_FILE,
   SHIFT_REVIEW_REQUIRED,
   type ShiftRole,
@@ -130,6 +132,34 @@ class Daemon {
   }
 }
 
+// A socket can belong to another terminal. Only a loaded root thread on this
+// server can accept a shift. Keep a slow discovery out of the hook transaction.
+function available(thread: Fields | undefined, root: string) {
+  return thread && !childThread(thread) && thread.cwd === root && ['idle', 'active'].includes(String(fields(thread.status).type))
+}
+
+async function support(input: Fields, explicit: boolean): Promise<1 | 3 | undefined> {
+  let daemon: Daemon | undefined
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    if (!input.session_id || !(await daemonSocketAvailable())) return 1
+    daemon = new Daemon()
+    const thread = await Promise.race([
+      daemon.thread(String(input.session_id)),
+      new Promise<undefined>(resolve => {
+        timer = setTimeout(() => resolve(undefined), explicit ? 4000 : 800)
+      }),
+    ])
+    if (!thread) return undefined
+    return available(thread, String(input.cwd)) ? 3 : 1
+  } catch {
+    return 1
+  } finally {
+    clearTimeout(timer)
+    daemon?.close()
+  }
+}
+
 const extras = [
   { name: 'unshift', description: 'Resume from the latest letter.' },
   { name: 'shift_tasks', description: TASKS_DESCRIPTION },
@@ -161,8 +191,12 @@ async function serve() {
         })
       case 'ping':
         return reply(packet.id, {})
-      case 'tools/list':
-        return reply(packet.id, { tools: inactive ? [] : tools })
+      case 'tools/list': {
+        if (inactive) return reply(packet.id, { tools: [] })
+        // Discovery is shared across threads. Check the calling thread again on use.
+        const shared = await daemonSocketAvailable().catch(() => false)
+        return reply(packet.id, { tools: shared ? tools : tools.filter(tool => tool.name !== TOOL) })
+      }
       case 'tools/call': {
         try {
           if (inactive) throw new Error('Shift requires an interactive Codex terminal.')
@@ -204,11 +238,26 @@ async function serve() {
           if (thread && thread.cwd !== root) throw new Error('The calling thread no longer matches the project from the session hook.')
           // The catalog is the same in every project, so each call is checked against the project it comes from: in one
           // that has not started Shift only the tool that starts it answers.
+          const level = available(thread, root) ? 3 : 1
+          if (name === TOOL && level === 1) throw new Error(MEMORY_ONLY + ' ' + SERVER_HINT)
           const project = await projectAt(root)
           if (!project.started && name !== START_TOOL) throw new Error(NOT_STARTED)
           if (name === 'shift_status' && state) {
             if (!project.settings.enabled) throw new Error('Shift is disabled in this project.')
-            return reply(packet.id, { content: [{ type: 'text', text: status(state.usage, project.settings.hints.soft) }] })
+            return reply(packet.id, {
+              content: [
+                {
+                  type: 'text',
+                  text: [
+                    'Shift level ' + level + '.',
+                    status(state.usage, project.settings.hints.soft, level),
+                    level === 1 ? SERVER_HINT : '',
+                  ]
+                    .filter(Boolean)
+                    .join('\n'),
+                },
+              ],
+            })
           }
           if (name === 'shift' && !project.settings.enabled) throw new Error('Shift is disabled in this project.')
           const attached = daemon?.sessions.get(id)
@@ -250,7 +299,7 @@ async function serve() {
             )
             sessions.set(id, session)
           }
-          const text = await session.tool(name, args, turn, role)
+          const text = await session.tool(name, args, turn, role, level)
           return reply(packet.id, { content: [{ type: 'text', text }] })
         } catch (error) {
           return reply(packet.id, { isError: true, content: [{ type: 'text', text: String(error) }] })
@@ -281,7 +330,7 @@ if (process.argv[2] === 'hook') {
   }
   try {
     const { file, dir } = stateFile(String(input.session_id ?? ''))
-    console.log(JSON.stringify(await runHook(input, dir, file, hookStartupPort(String(input.cwd)))))
+    console.log(JSON.stringify(await runHook(input, dir, file, hookStartupPort(String(input.cwd)), explicit => support(input, explicit))))
   } catch (error) {
     const tool = String(input.tool_name ?? '')
     const observing = input.hook_event_name === 'PreToolUse' || input.hook_event_name === 'PostToolUse'

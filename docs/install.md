@@ -9,6 +9,7 @@ description: Install or update the package in a host, migrate an older marketpla
   - Codex
   - Claude Code
   - pi
+  - Oh My Pi (OMP)
   - opencode
   - Workspace CLI
 - Upgrade an existing project
@@ -21,7 +22,7 @@ Use an interactive terminal session. Check [which launch modes Shift recognizes]
 
 For existing projects, read the [upgrade checklist](#upgrade-an-existing-project) before updating.
 
-All four hosts use the same release of `@iiiokojiadbi/shift`. Make Bun 1.4.5 or newer available on PATH to every host, including any background service. Check with `bun --version`. Shift uses Bun's built-in SQLite and bundles its tokenizer. npm remains an installation option. A host or package manager may itself need Node.js.
+All hosts use the same release of `@iiiokojiadbi/shift`. Make Bun 1.4.5 or newer available on PATH to every host, including any background service. Check with `bun --version`. Shift uses Bun's built-in SQLite and bundles its tokenizer. npm remains an installation option. A host or package manager may itself need Node.js.
 
 ### Codex
 
@@ -43,7 +44,7 @@ codex plugin add shift@shift
 
 Check the installed version with `codex plugin list -m shift --json`, then reopen Codex and review changed hooks in `/hooks`. Updating the global `sft` CLI is separate.
 
-Agent-initiated shifts use the local app server. If its daemon is stopped, run `codex app-server daemon start` and reopen the client.
+The installed plugin keeps level 1 memory with trusted hooks even when no shared App Server owns the current thread. For level 3, run `codex app-server daemon start` and reopen `codex`. Options such as `--no-daemon`, `--profile` and `--strict-config` can force embedded mode. Check the terminal startup warning and ask the agent to confirm the level with `shift_status`. A running daemon alone cannot control an embedded thread.
 
 ### Claude Code
 
@@ -61,6 +62,14 @@ pi install npm:@iiiokojiadbi/shift
 ```
 
 Update with `pi update npm:@iiiokojiadbi/shift`.
+
+### Oh My Pi (OMP)
+
+```sh
+omp install @iiiokojiadbi/shift
+```
+
+Reopen the terminal and ask the agent for `shift_status` in a started project. The experimental [OMP extension](adapters.md#oh-my-pi-omp) provides memory at level 1. Use a build containing `omp.ts`. Older packages only declare the pi extension.
 
 ### opencode
 

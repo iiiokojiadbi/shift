@@ -15,7 +15,9 @@ description: Start a project, restore a letter, delegate to workers and track wo
 ## Start in a project
 <!-- shift:summary Find the command for a manual shift, a restore or a context size estimate. -->
 
-Open a session in the project and give the agent work. Shift stays out of a project until you ask for it: it writes nothing there, adds nothing to the agent's prompt and sends no reminders. Say "start Shift" and the agent starts it — commented settings in `.shift/settings.toml`, an empty board and a shared [decision language rule](records.md#starting-a-project) — then sees the documentation map and record instructions. The agent maintains its board and chooses when to shift. A final reminder tells it when the current stretch should end.
+Open a session in the project and give the agent work. Shift stays out of a project until you ask for it: it writes nothing there, adds nothing to the agent's prompt and sends no reminders. Say "start Shift" and the agent starts it — commented settings in `.shift/settings.toml`, an empty board and a shared [decision language rule](records.md#starting-a-project) — then sees the documentation map and record instructions. The agent maintains its board at every [support level](../README.md#support-levels). At level 1 the host controls compaction. The final reminder asks the agent to update its working letter. At levels 2 and 3 the agent chooses when to shift.
+
+The table covers full support. At level 1 the installed Codex plugin still supports restores and task reports. OMP provides `/shift-tasks` and access to saved letters through `shift_history`. Neither level 1 session can start a shift.
 
 | Action | Codex | Other hosts |
 |---|---|---|
@@ -29,7 +31,7 @@ You can append a request to a shift or restore action. In the original chat a wa
 
 ### Optional Herdr integration
 
-Herdr is optional. A chat started outside Herdr or in a top-level Herdr terminal is a main session and can make shifts. A chat launched in a child terminal is a worker from startup. Send the task as usual. Shift also recognizes the host’s built-in subagents. [Herdr Core](https://github.com/herdrdev/herdr-core)
+Herdr is optional. A chat started outside Herdr or in a top-level Herdr terminal is a main session with the capabilities of its host. A chat launched in a child terminal is a worker from startup. Send the task as usual. Shift also recognizes the host’s built-in subagents. [Herdr Core](https://github.com/herdrdev/herdr-core)
 
 Install Shift in each host you use and make `hc` available on PATH. From the main Herdr terminal, launch a worker with its usual role template. If you write your own template or launch the program directly, use the following commands.
 
@@ -39,6 +41,7 @@ Install Shift in each host you use and make `hc` available on PATH. From the mai
 | opencode | `opencode --standalone` |
 | Claude Code | `claude` |
 | pi | `pi` |
+| OMP | `omp` |
 
 For example, run `hc run --bg --name reviewer codex --no-daemon` from your main Herdr terminal to start a Codex worker. Keep the usual shared server for your main chat. The Codex and opencode flags give a new worker its own host process so Shift can identify its terminal. If you omit the flag and connect a fresh chat to a shared server, Shift has no client terminal to check and the chat defaults to main.
 

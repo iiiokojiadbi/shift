@@ -25,6 +25,7 @@
   ],
   "files": [
     "index.ts",
+    "omp.ts",
     "server.ts",
     "store.ts",
     "core",
@@ -34,6 +35,11 @@
   "exports": {
     "./server": "./server.ts",
     "./package.json": "./package.json"
+  },
+  "omp": {
+    "extensions": [
+      "./omp.ts"
+    ]
   },
   "pi": {
     "extensions": [

@@ -36,6 +36,7 @@ try {
     assert.equal((await json(join(root, file))).version, man.version)
   for (const path of [
     man.pi.extensions[0],
+    man.omp.extensions[0],
     man.exports['./server'],
     'hooks/hooks.json',
     'codex/hooks/hooks.json',

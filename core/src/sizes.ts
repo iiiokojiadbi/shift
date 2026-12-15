@@ -4,8 +4,17 @@ import { BOARD, KNOWLEDGE, KNOWLEDGE_GROUPS, knowledgeGroup, LETTER, NAMES } fro
 import { ownerGroups, textCounts } from './owner-budget'
 import type { Project } from './project'
 import { archiveCall, hasArchive, NEXT_SAVED, type SavedEntry } from './saved'
-import { continuePrompt, fileBlock, renderHistoryEntry, renderRecent, renderSessionFiles, renderWorkerContext } from './texts/prompts'
+import {
+  continuePrompt,
+  fileBlock,
+  renderHistoryEntry,
+  renderRecent,
+  renderSessionFiles,
+  renderWorkerContext,
+  waitContext,
+} from './texts/prompts'
 import { sessionDoctrine } from './tools'
+import type { SupportLevel } from './types'
 
 const labels = {
   session: 'Session',
@@ -31,7 +40,7 @@ const labels = {
 }
 type Kind = keyof typeof labels
 type Role = 'main' | 'worker'
-type Options = { role?: Role; details?: boolean }
+type Options = { level?: SupportLevel; role?: Role; details?: boolean }
 type Source = {
   kind: Kind
   text?: string
@@ -76,10 +85,10 @@ async function measure(project: Project, role: Role, included: Source[], outside
   return { role, method: estimated ? 'estimate' : 'o200k_base', total: totalOf(rows), included: rows, outside: outside.map(render) }
 }
 
-export async function contextSizes(project: Project, { role = 'main', details = true }: Options = {}): Promise<SizeTree> {
+export async function contextSizes(project: Project, { level, role = 'main', details = true }: Options = {}): Promise<SizeTree> {
   const files = await sessionFiles(project, { refresh: false, role })
   const worker = role === 'worker' ? renderWorkerContext(files, project.settings.docs.dirs.length > 0) : null
-  const doctrine = worker?.observation.doctrine ?? sessionDoctrine(project.settings).doctrine
+  const doctrine = worker?.observation.doctrine ?? sessionDoctrine(project.settings, level).doctrine
   const session = worker?.text ?? [doctrine, renderSessionFiles(files, await taskCounts(project))].filter(Boolean).join('\n\n')
   const rows: Source[] = [
     { kind: 'doctrine', text: doctrine },
@@ -137,13 +146,14 @@ export async function contextSizes(project: Project, { role = 'main', details = 
       ? (await archiveCall<SavedEntry[]>(project, { action: 'list', key: 'sizes', letters: 3 })).reverse()
       : []
     const latest = retained.filter(e => e.state === 'complete').sort((a, b) => (b.completion ?? 0) - (a.completion ?? 0))[0]
-    const draft = project.actor ? await project.store.read(`${project.root}/${LETTER}`) : null
     const saved: Source[] = []
     for (const e of retained.slice(0, 3)) {
       const letter = e.files?.[NAMES.letter]
       if (letter !== undefined) saved.push({ kind: 'file', path: e.id, text: letter, target: 'letter' })
     }
     if (saved.length) outside.push({ kind: 'saved', children: saved })
+    if (level === 1) return measure(project, role, included, outside)
+    const draft = project.actor ? await project.store.read(`${project.root}/${LETTER}`) : null
     const back = await handBack(project, NEXT_SAVED, project.actor)
     const letter = draft ?? latest?.files?.[NAMES.letter] ?? ''
     const children: Source[] = []
@@ -162,7 +172,12 @@ export async function contextSizes(project: Project, { role = 'main', details = 
     if (back.remarks) children.push({ kind: 'remarks', text: back.remarks })
     if (draft === null && letter && latest) children.push({ kind: 'estimate', text: letter.trim(), path: latest.id, target: 'letter' })
     else children.push({ kind: draft !== null ? 'draft' : 'missing', text: letter.trim() })
-    included.push({ kind: 'continuation', text: continuePrompt(letter, back), children, remainder: 'framing' })
+    included.push({
+      kind: 'continuation',
+      text: level === 2 ? waitContext(letter, back) : continuePrompt(letter, back),
+      children,
+      remainder: 'framing',
+    })
   }
   return measure(project, role, included, outside)
 }
@@ -173,14 +188,27 @@ export async function sizeReport(project: Project, options: Options = {}): Promi
   const row = (label: string, n: number) => `${String(n).padStart(7)}  ${label.replace(/[\r\n]/g, ' ')}`
   const lines = [
     report.method === 'estimate' ? 'Estimated text tokens (4 characters per token).' : 'Text tokens (o200k_base).',
-    row(report.role === 'main' ? 'Session + continue' : 'Worker session', report.total),
+    row(
+      report.role === 'worker'
+        ? 'Worker session'
+        : options.level === 1
+          ? 'Session'
+          : options.level === 2
+            ? 'Session + resume'
+            : 'Session + continue',
+      report.total,
+    ),
   ]
   function list(rows: SizeRow[], indent = '') {
     for (const item of rows) {
       lines.push(
         row(
           indent +
-            (item.kind === 'estimate' ? labels.estimate : (item.path ?? labels[item.kind])) +
+            (item.kind === 'estimate'
+              ? labels.estimate
+              : item.kind === 'continuation' && options.level === 2
+                ? 'Wait message'
+                : (item.path ?? labels[item.kind])) +
             (item.kind === 'unavailable' ? ' (unavailable)' : ''),
           item.tokens,
         ),

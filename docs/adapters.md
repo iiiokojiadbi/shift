@@ -1,5 +1,5 @@
 ---
-description: Each harness's slots for the shift — Claude Code, pi, opencode and Codex — and the facts about them not obvious from the code: what loads, what survives a restart, how text reaches the model. Before touching an adapter or starting a new one.
+description: Check how each adapter detects its support level, loads tools and records, and handles restarts and changes to the active conversation.
 ---
 
 # shift: adapters
@@ -9,6 +9,7 @@ description: Each harness's slots for the shift — Claude Code, pi, opencode an
 - Before a project starts
 - Claude Code
 - pi
+- Oh My Pi (OMP)
 - opencode
 - Codex
 <!-- /toc -->
@@ -22,16 +23,18 @@ Shift supports interactive terminal sessions, including an agent working autonom
 
 If the host cannot identify the current launch reliably, keep the adapter available to the terminal. These checks do not prevent other clients or tools from accessing project files.
 
-| Slot | Claude Code | pi | opencode | Codex marketplace |
-|---|---|---|---|---|
-| Launch | Skip an explicitly noninteractive `session.start` (`-p` or SDK) or a nonterminal surface. | Disable print, JSON and RPC. A terminal’s child retains its restricted worker context. | Keep the shared server plugin active for all clients, including `opencode run --server`. | On Linux and WSL, skip hooks and hide MCP tools when the direct parent identifies `exec`, `e` or `review`. Shared servers, wrappers, unavailable arguments and other platforms may leave Shift active. |
-| Measurement | `$.session.usage()` and the harness's threshold | `ctx.getContextUsage()` and `reserveTokens` | step usage and the model window less the host buffer | transcript usage and the reported usable window |
-| Tools | `$.tool.register` and `tool.call` hooks | `pi.registerTool` and `setActiveTools` | tool transform with `codemode: false` | MCP server bound to the latest session hook |
-| Let-go | the built-in `compact` command or `$.session.compact` | `ctx.compact({ customInstructions })` after `agent_settled` | queued `ctx.session.compact` with Hold in the compaction hook | `thread/compact/start` after recording Hold |
-| `continue` | `$.prompt.submit`, using a wake line when the history already carries the letter | `pi.sendMessage` with `triggerTurn: true` | `ctx.session.synthetic` | `thread/queue/add` and a prompt hook on the next model-bound turn |
-| `wait` | context on the next owner prompt | `before_agent_start` on the matching branch | `session.hook('prompt')` | `UserPromptSubmit` on the next owner message |
-| Notes | tool result context or prompt context | tool result blocks or a message at prompt start | tool output or additions to the owner prompt | native tool and prompt hooks |
-| Session state | plugin atoms and a saved block and map checkpoint | process variables and session-tree entries | per-session state and checkpoints in `ctx.storage` | local per-session SQLite checkpoints and delivery receipts |
+The transition rows apply at level 3. The installed terminal plugin uses level 1 without a matching shared App Server. [OMP](#oh-my-pi-omp) currently supports level 1 only.
+
+| Slot | Claude Code | pi | opencode | Codex marketplace | OMP |
+|---|---|---|---|---| --- |
+| Launch | Skip an explicitly noninteractive `session.start` (`-p` or SDK) or a nonterminal surface. | Disable print, JSON and RPC. A terminal’s child retains its restricted worker context. | Keep the shared server plugin active for all clients, including `opencode run --server`. | On Linux and WSL, skip hooks and hide MCP tools when the direct parent identifies `exec`, `e` or `review`. Shared servers, wrappers, unavailable arguments and other platforms may leave Shift active. | TUI main and native task workers |
+| Measurement | `$.session.usage()` and the harness's threshold | `ctx.getContextUsage()` and `reserveTokens` | step usage and the model window less the host buffer | transcript usage and the reported usable window | `ctx.getContextUsage()` and the model window |
+| Tools | `$.tool.register` and `tool.call` hooks | `pi.registerTool` and `setActiveTools` | tool transform with `codemode: false` | MCP server bound to the latest session hook | `registerTool` and `setActiveTools` |
+| Let-go | the built-in `compact` command or `$.session.compact` | `ctx.compact({ customInstructions })` after `agent_settled` | queued `ctx.session.compact` with Hold in the compaction hook | `thread/compact/start` after recording Hold | Host only at level 1 |
+| `continue` | `$.prompt.submit`, using a wake line when the history already carries the letter | `pi.sendMessage` with `triggerTurn: true` | `ctx.session.synthetic` | `thread/queue/add` and a prompt hook on the next model-bound turn | Unavailable |
+| `wait` | context on the next owner prompt | `before_agent_start` on the matching branch | `session.hook('prompt')` | `UserPromptSubmit` on the next owner message | Unavailable |
+| Notes | tool result context or prompt context | tool result blocks or a message at prompt start | tool output or additions to the owner prompt | native tool and prompt hooks | System sections, tool results and context on task revival |
+| Session state | plugin atoms and a saved block and map checkpoint | process variables and session-tree entries | per-session state and checkpoints in `ctx.storage` | local per-session SQLite checkpoints and delivery receipts | Extension state and a session-wide worker marker |
 
 The project archive stores letters and records for every adapter. The state in the table records how each harness observes and delivers them. In a started project, an independently launched worker receives [worker context](records.md#ownermd-glossarymd-shiftmd) on its first model request and again after compaction. This includes short instructions, the saved map, owner decisions addressed to `worker` or `all`, and the glossary. The adapter records a native child's context only when it has a child ID. The main session maintains the map and receives its own session block with decisions addressed to `main` or `all`. Only the project's main agent can make a shift. See [Optional Herdr integration](workflow.md#optional-herdr-integration) for the worker launch commands.
 
@@ -46,6 +49,7 @@ In a project that has not started Shift, a main chat can call `shift_start`, and
 
 - **Claude Code**: The adapter registers the start tool and checks the caller when offering or running it. The project contributes no prompt section or commands before startup. After a start the same hook registers the other tools and the commands and loads the block; a tool registered mid-session reaches the model from the next prompt **[types]**, so the start's result carries the doctrine for the rest of the turn. A command registered earlier, typed after the session moved to a project without Shift, says so and does nothing.
 - **pi**: the active set is the start tool alone. The three commands answer that Shift is not started and do nothing — `/shift-tasks` no longer installs the launcher or touches the Git exclude in a project that is off or not started. The main process marks its project whatever Shift's state, so a nested pi worker can contribute worker context when available. A start activates the whole table at once; the doctrine comes with the next run.
+- **OMP** offers only `shift_start` to a main session. Starting the project enables its memory tools and returns level 1 instructions for the current turn.
 - **opencode**: the tool transform adds the start tool, the command transform nothing. The registries are project-wide: the next request in any chat publishes the full table and the commands, and each open chat re-reads its own state there.
 - **Codex**: the hooks return nothing and write nothing in the project; a startup hook keeps the thread's project root and role in the host profile so the MCP server can check each call. The MCP catalog is the same in every project — the harness sends no thread identity with `tools/list` — so the tool names stay visible there; every call but `shift_start` is refused until the project starts. The picker skills are static too: typed in a project without Shift they answer that it is not started. The source launcher registers the namespace with the start tool alone for such a thread.
 
@@ -94,8 +98,17 @@ The adapter is `index.ts` of the npm package `adapters/npm/`, checked against pi
 - The notes: `tool_call` → `beforeTool`, kept by `toolCallId`; `tool_result` → `afterTool` (`read`, `grep`, `find`, `ls` are read-only); a nested call (`parentToolCallId`) only has its written file remembered for the docs. `before_agent_start` → `atPrompt` with `runStarts`, which resets the count of tools running. A call another extension blocks gets no `tool_result`, only `tool_execution_end`, which counts it down.
 - Use `ctx.mode` at session start. Both RPC and TUI can set `hasUI`. The extension removes only its own tools from the active set, rejects direct calls and ignores commands in recognized noninteractive modes. A host that omits the mode retains normal startup.
 - pi labels an extension in its `[Extensions]` list by its source: an npm package by its name, plus `:<dir>` when the entry is `<dir>/index.ts` and `:<file>` for any other name — so pi's entry is the package's root `index.ts` and the list shows `@iiiokojiadbi/shift`; a local path by the folder of its `index.ts` — `npm` in development.
-- All four hosts use one npm package. The adapters send JSON over stdin to the external Bun archive process. SQLite stays in that process even when the host runs the extension in another runtime. Host packages (`@earendil-works/pi-coding-agent`, `typebox`) are optional peers. pi loads the TypeScript and supplies its own host modules. See [marketplace catalogs](architecture.md#marketplace-catalogs).
+- All hosts use one npm package. The adapters send JSON over stdin to the external Bun archive process. SQLite stays in that process even when the host runs the extension in another runtime. Host packages (`@earendil-works/pi-coding-agent`, `typebox`) are optional peers. pi loads the TypeScript and supplies its own host modules. See [marketplace catalogs](architecture.md#marketplace-catalogs).
 - Try it: `pi -e ./adapters/npm` for one run, or `pi install ./adapters/npm` (loads in place). With the npm package also installed the tools conflict and the second fails to load: `pi -ne -e <dir>` loads only the one given.
+
+## Oh My Pi (OMP)
+<!-- shift:summary Check level 1 delivery, native task roles and the OMP terminal probe. -->
+
+The npm manifest selects `omp.ts` through `omp.extensions` before the pi fallback. The experimental adapter uses the host's extension API directly. In OMP 19.6.1, a terminal with local fixture responses read the board through `shift_record`. After the host's `/compact`, the next request included the memory instructions, owner rules and the recovery reminder once each. The adapter only offers level 1. It does not register a shift command or request compaction. Moving beyond memory requires verified turn settlement, replacement evidence and preservation of input during a transition.
+
+The extension keeps unrelated tools active. A fresh project offers only `shift_start` from Shift. A started one adds the applicable memory tools and `/shift-tasks`. Main sessions run in TUI mode. The host initializes native tasks as subagents even in print mode, with their own extension instance and worker permissions. The worker marker applies across the session tree. Reviving a parked task discards the prompt hook result, so the filtered block travels in the request's context transform. A project move resets the observation baseline even if the session ID stays the same.
+
+The prompt hook appends instructions and current records to the existing system sections. A policy change may discard a prepared prompt. The context event confirms the surviving prompt's one-time notices. Tool results can carry record changes and usage reminders. The host's `session_compact` event resets the gauge and prompts a check of the board and any private working letter. The session never creates a saved shift at this level.
 
 ## opencode
 <!-- shift:summary Trace server events, message delivery and acknowledgments for a waiting letter. -->
@@ -121,6 +134,8 @@ The adapter is `server.ts` of the npm package `adapters/npm/`, a server plugin o
 <!-- shift:summary Follow hook and MCP calls through thread identification, compaction and resume. -->
 
 Nested edits may have a completed `FileChange` transcript event without a matching pair of tool hooks. For a recent patch the adapter reverses the recorded diff against the current file and compares the result to the previous fingerprint. This can distinguish a nested edit from another writer touching the same file before the next observation. Shell writes without a file event use the tool-hook interval.
+
+The installed plugin checks whether the shared App Server has the same loaded main thread and working directory. With no matching thread, level 1 keeps project memory available. The first downgrade explains [how to enable level 3](install.md#codex). Without a control socket, the MCP catalog omits the shift tool. With a socket, the catalog can be shared across threads, so a listed shift tool can still be refused. Both the command and the tool check support before accepting a shift. A slow probe retains the last known level, and MCP verifies the active thread again. On a change of level an interrupted reminder is rendered for the new level.
 
 The installed plugin leaves the session block and reminders to the native hooks, including the turn started by a continue shift. Sending the block again in the turn's `additionalContext.shift` can put a second copy in model history as an `agent.shift` tool output when the harness renders untrusted context that way. Hooks sample the last usage record available in the transcript, so delivery can follow the threshold crossing on a later tool or prompt.
 

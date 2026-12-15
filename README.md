@@ -11,13 +11,25 @@ The implementation changes frequently, and the project has no fixed development 
 
 Imagine an agent halfway through a migration. Three projects passed, one still needs a rollback test, and you ruled out changing the file format. After a shift, the agent can go straight to that test. You can open the same letter in your browser and see why.
 
-**Supported sessions.** Shift supports interactive terminals (TUIs) in all four hosts. The agent can work unattended in an open terminal. OpenCode keeps the plugin active for all clients of the shared server, including `opencode run --server`. In the other hosts, Shift stays off only when it can [reliably identify a noninteractive launch](docs/adapters.md#slots).
+## Support levels
+
+| Level | What the agent can do |
+|---|---|
+| **1 · Memory** | Maintain the board, decisions, knowledge and working letter. Receive context reminders. The host controls compaction. |
+| **2 · Shift and wait** | Everything in level 1, plus start a shift. The letter arrives with your next message (`wait`). |
+| **3 · Full support** | Everything in level 2, plus resume work automatically after a shift (`continue`). |
+
+The level depends on the host and how you start it. No current client is limited to level 2.
+
+Shift supports interactive terminals (TUIs). The agent can work unattended in an open terminal. OpenCode keeps the plugin active for all clients of the shared server, including `opencode run --server`. In the other hosts, Shift stays off only when it can [reliably identify a noninteractive launch](docs/adapters.md#slots).
 
 ## Install
 
-Choose your host. All four use `@iiiokojiadbi/shift` and need Bun 1.4.5 or newer on PATH. The host and installer have their own requirements. **Already using Shift?** Check the [upgrade steps](docs/install.md#upgrade-an-existing-project) first, including `sft migrate` for LMDB and bbolt projects.
+Choose your host. All hosts use `@iiiokojiadbi/shift` and need Bun 1.4.5 or newer on PATH. The host and installer have their own requirements. **Already using Shift?** Check the [upgrade steps](docs/install.md#upgrade-an-existing-project) first, including `sft migrate` for LMDB and bbolt projects.
 
 ### Codex
+
+**Level 1** with the embedded server. **Level 3** when the terminal and plugin share the same App Server. Run `codex app-server daemon start`, then reopen `codex` without options that force embedded mode. Ask the agent to check `shift_status` to confirm the level.
 
 ```sh
 codex plugin marketplace add iiiokojiadbi/agent-plugins
@@ -28,6 +40,8 @@ Reopen Codex and review the hooks in `/hooks`. See [catalog migration and update
 
 ### Claude Code
 
+**Level 3 · Full support.**
+
 ```sh
 claude plugin marketplace add iiiokojiadbi/agent-plugins
 claude plugin install shift@iiiokojiadbi
@@ -35,11 +49,23 @@ claude plugin install shift@iiiokojiadbi
 
 ### pi
 
+**Level 3 · Full support.**
+
 ```sh
 pi install npm:@iiiokojiadbi/shift
 ```
 
+### Oh My Pi (OMP)
+
+**Level 1 · Memory.** Experimental OMP extension. After compaction the agent gets the instructions again and checks the working letter against the board.
+
+```sh
+omp install @iiiokojiadbi/shift
+```
+
 ### opencode
+
+**Level 3 · Full support.**
 
 ```sh
 opencode plugin add @iiiokojiadbi/shift
@@ -49,9 +75,9 @@ opencode plugin add @iiiokojiadbi/shift
 
 **One working directory, one main session.** We recommend against running two main Shift sessions in the same directory because both update the shared board and project records. For independent sessions, use separate Git worktrees, each with its own `.shift/`. Workers can share their main session’s directory.
 
-Reopen your host in the project and ask the agent to **start Shift**. Until you ask, Shift leaves the project untouched. Give the agent a task as usual. It chooses when to shift and can continue on its own or wait for you.
+Reopen your host in the project and ask the agent to **start Shift**. Until you ask, Shift leaves the project untouched. Give the agent a task as usual. At level 1 the agent keeps records current. At level 3 it also chooses when to shift and can continue on its own or wait for you.
 
-To try it yourself, use `$shift:shift` in Codex or `/shift` elsewhere. See [what the agent gets back](docs/workflow.md#what-carries-forward) and [how to resume](docs/workflow.md#start-in-a-project).
+To try a shift at level 3, use `$shift:shift` in Codex or `/shift` elsewhere. See [what the agent gets back](docs/workflow.md#what-carries-forward) and [how to resume](docs/workflow.md#start-in-a-project).
 
 ### Optional Herdr integration
 

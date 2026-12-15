@@ -21,10 +21,15 @@ import {
   TOOL,
 } from '../layout'
 import type { Placement, Settings } from '../settings'
-import type { HandedBack, HistoryEntry, PendingShift, Recent, SessionFile, ShiftAfter, Work } from '../types'
+import type { HandedBack, HistoryEntry, PendingShift, Recent, SessionFile, ShiftAfter, SupportLevel, Work } from '../types'
 import { REVIEW_SCOPE } from './tools'
 
 // The `note=` of each kind of note the mod tells the agent, so it tells the note from what the note came with.
+export const MEMORY_ONLY =
+  'Shift level 1: project memory only. Keep the board and working letter current as you work. The host controls history replacement. Do not call shift.'
+export const SERVER_HINT =
+  'For level 3, start the shared App Server with `codex app-server daemon start`, then reopen the terminal without options that force embedded mode (e.g. --no-daemon, --profile or --strict-config).'
+export const WAIT_ONLY = 'Shift level 2: use after="wait" only. The next owner message resumes the work.'
 export const UPGRADE_NOTE =
   'Before other work, run shift_setup(section="migration") and shift_guide(section="migration"). Reconcile any waiting letter with the board. Complete the safe migration steps now. Once verified, write a fresh letter preserving the original request and shift with review, even before a hint.'
 
@@ -207,11 +212,17 @@ export function resumePrompt(letter: string, back: HandedBack, outcome: string |
 // What starts the turn after /unshift when the owner wrote nothing with it: the letter is already in the history.
 export const RESUME_GO = `<${MOD} note="from the mod after /${RESUME_COMMAND}">Pick up from the shift above: continue from "${NEXT}".</${MOD}>`
 
-export const SHIFT_CHECKLIST = `Check the board and ${REVIEW_SCOPE}. Update records. Write ${LETTER} with ## headings (${LETTER_SECTIONS.join(', ')}). Open with 2–3 sentences on results (up to ${ABOUT_MAX} characters). In Next include the case ID if applicable, next action and completion check. Use "none" for empty sections. Call \`${TOOL}\` with \`review\` (updated or no_changes_needed) and \`after\` (continue independently or wait for the owner).`
+const CHECK_RECORDS = `Check the board and ${REVIEW_SCOPE}. Update records. Write ${LETTER} with ## headings (${LETTER_SECTIONS.join(', ')}). Open with 2–3 sentences on results (up to ${ABOUT_MAX} characters). In Next include the case ID if applicable, next action and completion check. Use "none" for empty sections.`
+export const SHIFT_CHECKLIST = `${CHECK_RECORDS} Call \`${TOOL}\` with \`review\` (updated or no_changes_needed) and \`after\` (continue independently or wait for the owner).`
+
+export function checklist(level: SupportLevel = 3) {
+  if (level === 1) return MEMORY_ONLY
+  return level === 2 ? `${CHECK_RECORDS} Call shift with review and after="wait".` : SHIFT_CHECKLIST
+}
 
 // The owner's /shift: their word to shift now, the first hint or not, with what they typed after the command.
-export const SHIFT_NOW = (words: string) =>
-  `<${MOD} note="from the owner's /${SHIFT_COMMAND}">The owner asks you to shift now, whether a hint has come or not. ${SHIFT_CHECKLIST}${words === '' ? '' : ` The owner's words: ${words}`}</${MOD}>`
+export const SHIFT_NOW = (words: string, level: 2 | 3 = 3) =>
+  `<${MOD} note="from the owner's /${SHIFT_COMMAND}">The owner asks you to shift now, whether a hint has come or not. ${checklist(level)}${words === '' ? '' : ` The owner's words: ${words}`}</${MOD}>`
 
 // How the turn ends once a shift is accepted. The owner reads the turn's last message, not the letter or the records:
 // with `wait` it is the answer they come back to.

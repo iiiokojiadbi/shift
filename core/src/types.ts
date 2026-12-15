@@ -61,7 +61,10 @@ export type AboutMeta = {
 }
 
 export type HintTargets = { soft: number | null; final: number }
+// A capability of the current main session, independent of role and project settings.
+export type SupportLevel = 1 | 2 | 3
 export type Reading = {
+  level?: SupportLevel
   tokens: number | undefined
   window: number
   threshold: number | undefined

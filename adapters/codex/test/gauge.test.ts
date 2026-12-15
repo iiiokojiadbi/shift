@@ -113,3 +113,19 @@ test('resizing the window does not replay a progress step absorbed by either rem
     expect(await report(next, crossing + 50_000)).toContain('Context estimate:')
   }
 })
+
+test('an interrupted final hint retries with the current support level', async () => {
+  for (const level of [1, 3] as const) {
+    const transcript = join(await scratch('level-retry'), 'rollout')
+    const usage = freshSample()
+    for (const total_tokens of [60_000, 206_137]) {
+      const info = { model_context_window: 258400, last_token_usage: { total_tokens } }
+      await appendFile(transcript, JSON.stringify({ payload: { type: 'token_count', info } }) + '\n')
+    }
+    await sample(usage, transcript, false, undefined, 'a', level)
+    await appendFile(transcript, '{"type":"event_msg","payload":{"type":"turn_aborted","turn_id":"a"}}\n')
+    const next = level === 1 ? 3 : 1
+    expect(await sample(usage, transcript, false, undefined, 'b', next)).toContain(next === 3 ? 'Shift now' : 'Update the board')
+    expect(await sample(usage, transcript, false, undefined, 'b', next)).toBeNull()
+  }
+})

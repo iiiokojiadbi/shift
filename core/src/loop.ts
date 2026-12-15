@@ -581,9 +581,10 @@ export async function shiftNow(
   loop: Loop,
   words: string,
   project?: Project,
+  level: 2 | 3 = 3,
 ): Promise<{ dir?: string; text: string; attachments?: readonly unknown[] | undefined; delivered: () => Promise<void> }> {
   const letter = await waitingNote(loop, project)
-  const ask = SHIFT_NOW(words)
+  const ask = SHIFT_NOW(words, level)
 
   return letter === null
     ? { text: ask, delivered: async () => {} }

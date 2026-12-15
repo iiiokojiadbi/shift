@@ -726,3 +726,33 @@ test('size reports separate the private draft, mapped files and role-specific co
   expect(worker.outside.map(row => row.kind)).toEqual(['available'])
   expect((await contextSizes(agent, { details: false })).total).toBe((await contextSizes(agent)).total)
 })
+
+test('support levels restrict shifts at registration and execution while retaining project memory', async () => {
+  const project = await memoryProject(started())
+  for (const level of [1, 2, 3] as const) {
+    const call = callOn(project, { level })
+    const start = await startSession(project, false, false, level)
+    const shift = start.tools.find(t => t.name === 'shift')
+    expect(start.tools.some(t => t.name === 'shift_record')).toBe(true)
+    expect(!!shift).toBe(level !== 1)
+    const guide = await tool('shift_guide').run({ section: 'letter' }, call)
+    if (!('result' in guide)) throw Error(guide.deny)
+    if (level === 3) {
+      expect(guide.result).toContain('Choose continue')
+      continue
+    }
+    expect(guide.result).toContain('Shift level ' + level)
+    expect(guide.result).not.toContain('Choose continue')
+    expect(start.doctrine).toContain('Shift level ' + level)
+    const input = { letter: '.shift/letter.md', review: 'updated', after: 'continue' }
+    expect(await tool('shift').run(input, call)).toHaveProperty('deny', expect.stringContaining('Shift level ' + level))
+    if (level === 1) {
+      expect(start.doctrine).not.toContain('final hint shift now')
+      expect(await tool('shift').run({ ...input, after: 'wait' }, call)).toHaveProperty('deny', expect.stringContaining('level 1'))
+    } else {
+      expect(shift?.schema).toMatchObject({ properties: { after: { enum: ['wait'] } } })
+      expect(await shift?.run(input, callOn(project))).toHaveProperty('deny', expect.stringContaining('level 2'))
+    }
+    expect((await call.loop.read()).pending).toBeNull()
+  }
+})

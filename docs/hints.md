@@ -45,6 +45,8 @@ A pending context estimate is reserved for that prompt so a parallel tool result
 ## Delivery
 <!-- shift:summary Trace when a reminder or recovery hint reaches the next prompt or tool result. -->
 
+At level 1 the soft reminder asks for a review of the board and working letter at a stage boundary. The final reminder asks the agent to update them now and keep working. At level 2 the checklist only permits waiting. At level 3 the agent can also choose automatic continuation.
+
 Once the host confirms an automatic replacement, the agent can receive the recovery hint even before the new history has a token count. The first available count sets the new baseline. A prompt carrying the hint reserves it while tools finish. If the prompt is dropped, the next prompt retries it. A waiting letter takes precedence. Otherwise the hint directs the agent to the board, the current case and, when needed, its working letter.
 
 A hint is one of the notes `delivery.ts` hands out (`docs/architecture.md`): it goes with a tool's result — in Claude Code as the result's `context`, in pi as a text block — and between turns with the next message, in a `<shift note="a hint from the mod, …">` tag. It stays in the history: no harness offers a channel that does not, so each milestone is delivered once per stretch. Every hint is also a dim row for the owner, so the owner sees what the agent is told. No hint while a shift is pending.

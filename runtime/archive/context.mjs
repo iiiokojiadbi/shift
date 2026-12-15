@@ -3,7 +3,7 @@ import { dirname, join } from 'node:path'
 import { contentID } from './records.mjs'
 import { openStore, readStore } from './store.mjs'
 
-const hosts = ['pi', 'opencode', 'codex', 'claude-code']
+const hosts = ['pi', 'omp', 'opencode', 'codex', 'claude-code']
 const roles = ['main', 'worker']
 const kinds = ['prepared', 'read']
 const historyLimit = 100

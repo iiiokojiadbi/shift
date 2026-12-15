@@ -39,13 +39,17 @@ import {
   DISABLED,
   EXCLUDED,
   knowledgePlacement,
+  MEMORY_ONLY,
   NO_BOARD,
   NOT_STARTED,
   renderSessionFiles,
+  SERVER_HINT,
   SHIFT_TOO_EARLY,
   STARTED,
+  WAIT_ONLY,
 } from './texts/prompts'
-import { GUIDE_SECTIONS, TOOL_TEXTS, type ToolText } from './texts/tools'
+import { GUIDE_SECTIONS, TOOL_SCHEMA, TOOL_TEXTS, type ToolText } from './texts/tools'
+import type { SupportLevel } from './types'
 
 const WORKER_TOOLS: ReadonlySet<string> = new Set([READ_TOOL, OUTLINE_TOOL, MENTIONS_TOOL])
 
@@ -62,6 +66,7 @@ export type ToolCall = {
   project: () => Promise<Project>
   sessionId: () => Promise<string>
   receipt?: Receipt
+  level?: SupportLevel
   host?: ContextHost
   now: () => Promise<number>
   // Host child identity takes precedence over the role of the chat.
@@ -136,7 +141,7 @@ const ROWS: readonly Row[] = [
       const word = 'noBoard' in started ? NO_BOARD : started.created ? STARTED : ALREADY_STARTED
 
       return {
-        result: await sessionBlock(started.project, word, call.host),
+        result: await sessionBlock(started.project, word, call.host, call.level),
         started: true,
         created: 'noBoard' in started ? false : started.created,
       }
@@ -148,7 +153,7 @@ const ROWS: readonly Row[] = [
       const section = GUIDE_SECTIONS.find(candidate => candidate === raw.section)
       if (raw.section !== undefined && !section) return { deny: `section must be one of ${GUIDE_SECTIONS.join(', ')}.` }
       const project = await call.project()
-      const guide = guideFor(section, project.settings.docs.dirs.length > 0, project.settings.files)
+      const guide = guideFor(section, project.settings.docs.dirs.length > 0, project.settings.files, call.level)
       const showPlacement = !section || section === 'knowledge' || section === 'records'
       const prefix = showPlacement ? `${knowledgePlacement(project.settings.knowledge, project.settings.files.owner)}\n\n` : ''
       return { result: prefix + guide.trimEnd() }
@@ -158,6 +163,8 @@ const ROWS: readonly Row[] = [
     name: TOOL,
     writes: true,
     run: async (raw, call) => {
+      if (call.level === 1) return { deny: MEMORY_ONLY }
+      if (call.level === 2 && raw.after !== 'wait') return { deny: WAIT_ONLY }
       const input = parseShiftInput(raw)
       if (typeof input === 'string') return { deny: input }
       const { pending, letting } = await call.loop.read()
@@ -230,7 +237,7 @@ const ROWS: readonly Row[] = [
     name: SIZES_TOOL,
     run: async (raw, call) => {
       if (raw.role !== undefined && raw.role !== 'main' && raw.role !== 'worker') return { deny: 'Choose main or worker.' }
-      return { result: await sizeReport(await call.project(), { role: raw.role, details: raw.details === true }) }
+      return { result: await sizeReport(await call.project(), { level: call.level, role: raw.role, details: raw.details === true }) }
     },
   },
   {
@@ -238,7 +245,7 @@ const ROWS: readonly Row[] = [
     writes: true,
     run: async (raw, call) => {
       const project = await call.project()
-      if (raw.section === undefined) return { result: await setupReport(project, await call.loaded()) }
+      if (raw.section === undefined) return { result: await setupReport(project, await call.loaded(), call.level) }
       if (raw.section === 'backup') return { result: await backupReport(project) }
       if (raw.section === 'migration') return { result: await migrationReport(project) }
       if (raw.section === 'tasks' || raw.section === 'sbd') return { result: await tasksView(project) }
@@ -316,20 +323,34 @@ export const TOOLS: readonly Tool[] = ROWS.map(row => {
 
 // The tools a project shows: the one that starts Shift where it has not started, none where the mod is off, no docs
 // tools where it keeps no docs.
-export function shownTools(settings: Settings, started = true, role: ShiftRole = 'main'): Tool[] {
+export function shownTools(settings: Settings, started = true, role: ShiftRole = 'main', level: SupportLevel = 3): Tool[] {
   if (!started) return role === 'main' ? TOOLS.filter(tool => tool.name === START_TOOL) : []
   if (!settings.enabled) return []
 
-  return TOOLS.filter(tool => mayUseShiftTool(tool.name, role) && (!tool.docs || settings.docs.dirs.length > 0))
+  const available = TOOLS.filter(
+    tool => mayUseShiftTool(tool.name, role) && (!tool.docs || settings.docs.dirs.length > 0) && (level !== 1 || tool.name !== TOOL),
+  )
+  if (level !== 2) return available
+  const properties = TOOL_SCHEMA.properties
+  return available.map(tool =>
+    tool.name === TOOL
+      ? {
+          ...tool,
+          description: WAIT_ONLY,
+          schema: { ...TOOL_SCHEMA, properties: { ...properties, after: { ...properties.after, enum: ['wait'], description: WAIT_ONLY } } },
+          run: (raw, call) => tool.run(raw, { ...call, level: call.level === 1 ? 1 : 2 }),
+        }
+      : tool,
+  )
 }
 
 // What the agent is told when it starts Shift, or finds it running: the word, then the doctrine and the session's
 // files as the next session start will give them, so the rest of this turn follows the same rules.
-async function sessionBlock(project: Project, word: string, host?: ContextHost): Promise<string> {
+async function sessionBlock(project: Project, word: string, host?: ContextHost, level: SupportLevel = 3): Promise<string> {
   const files = renderSessionFiles(await sessionFiles(project, { refresh: false }), await taskCounts(project))
-  const doctrine = sessionDoctrine(project.settings).doctrineBody
+  const doctrine = sessionDoctrine(project.settings, level).doctrineBody
   if (host) await observeContext(project, host, project.actor, 'shift-start', { role: 'main', doctrine, files })
-  return [word, doctrine, files].filter(Boolean).join('\n\n')
+  return [word, doctrine, files, level === 1 && host === 'codex' ? SERVER_HINT : ''].filter(Boolean).join('\n\n')
 }
 
 // What a session starts with: whether the mod is on, the rows for the owner, the tools to register and the doctrine.
@@ -349,16 +370,16 @@ export type SessionStart = {
 // project that runs — the tools, the commands, the doctrine — without what a session's start does to the project.
 // The doctrine with the tools the project shows, at the places its settings give: in its tag, and the body alone for a
 // harness that puts it under a heading of its own. An adapter that has none kept yet builds it here, not from the table.
-export function sessionDoctrine(settings: Settings): { doctrine: string; doctrineBody: string } {
-  const names = shownTools(settings).map(tool => tool.name)
+export function sessionDoctrine(settings: Settings, level: SupportLevel = 3): { doctrine: string; doctrineBody: string } {
+  const names = shownTools(settings, true, 'main', level).map(tool => tool.name)
 
   return {
-    doctrine: atPlaces(doctrine(names, settings.knowledge), settings.files),
-    doctrineBody: atPlaces(doctrineBody(names, settings.knowledge), settings.files),
+    doctrine: atPlaces(doctrine(names, settings.knowledge, level), settings.files),
+    doctrineBody: atPlaces(doctrineBody(names, settings.knowledge, level), settings.files),
   }
 }
 
-export async function startSession(project: Project, settle = true, openWorkspace = true): Promise<SessionStart> {
+export async function startSession(project: Project, settle = true, openWorkspace = true, level: SupportLevel = 3): Promise<SessionStart> {
   const { settings, problem } = project
   const rows: SessionStart['rows'] = []
   if (problem !== null) rows.push({ text: `${MOD}: ${problem} The mod stays ${settings.enabled ? 'on' : 'off'}.`, level: 'warning' })
@@ -366,8 +387,8 @@ export async function startSession(project: Project, settle = true, openWorkspac
     enabled: settings.enabled,
     started: project.started,
     rows,
-    tools: shownTools(settings, project.started),
-    ...sessionDoctrine(settings),
+    tools: shownTools(settings, project.started, 'main', level),
+    ...sessionDoctrine(settings, level),
   })
   // Nothing is checked, written or told in a project that has not started Shift.
   if (!project.started) return { ...result(), doctrine: '', doctrineBody: '' }

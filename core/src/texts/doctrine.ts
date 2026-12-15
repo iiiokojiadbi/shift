@@ -23,7 +23,8 @@ import {
   TOOL,
 } from '../layout'
 import type { Placement, Settings } from '../settings'
-import { knowledgePlacement } from './prompts'
+import type { SupportLevel } from '../types'
+import { knowledgePlacement, MEMORY_ONLY, WAIT_ONLY } from './prompts'
 import { type GUIDE_SECTIONS, REVIEW_DESCRIPTION, REVIEW_SCOPE } from './tools'
 import { UPGRADE_GUIDE } from './upgrade-guide'
 
@@ -126,10 +127,14 @@ A \`> [!IMPORTANT]\` block in one of those documents is pinned: the map shows it
 
 Those documents the mod keeps as you write them. After an Edit or a Write the map follows at once; with \`[docs] toc = true\` each document carries a toc between \`${TOC_START}\` and \`${TOC_END}\` under its \`# \` title, written by the mod from its \`##\` and \`###\` and the \`> \` line under a heading — never edit it by hand. The rest waits until the run is over, so a set of documents can be written in any order: with the next message the mod writes the tocs of the files you wrote — by any tool, a script's change is found by its file's stamp — and checks them, in one note — the tocs it wrote, so read such a file again before editing it, and the remarks: no description, a description or a file over the limits the settings set, a link to a document that is not there. The documents with remarks also come after a shift. Use \`${SETUP_TOOL}\` to list missing map summaries.`
 
-export function doctrineBody(tools: readonly string[], knowledge: Placement = 'local'): string {
+export function doctrineBody(tools: readonly string[], knowledge: Placement = 'local', level: SupportLevel = 3): string {
   const docs = tools.includes(MENTIONS_TOOL)
     ? `Managed docs: update mapped documents with the code. Pass all changed paths to ${MENTIONS_TOOL} in one files array. Maintain shift:summary under each new or revised ## in mapped docs.`
     : NATIVE_DOCS
+  const action =
+    level === 1
+      ? MEMORY_ONLY
+      : `Keep working until a hint unless the owner requests a shift. A soft hint allows a shift at a stage boundary. At the final hint shift now. Review ${REVIEW_SCOPE}. Update records, finish the letter and call ${TOOL} with review. For the format use ${GUIDE_TOOL}(section="letter").${level === 2 ? ' ' + WAIT_ONLY : ''}`
   return `# Shift
 
 Your records are your project memory. After a shift, use your letter to pick up where you left off.
@@ -144,13 +149,13 @@ Track cases and ideas with sft. Check cases.language with sft settings --json. R
 
 Use ${RECORD_TOOL} for internal records, configured paths for files. After any revision conflict reread the whole item and reassess the edit. Never just substitute a newer revision. For unfamiliar edits see ${GUIDE_TOOL}(section="board") or select owner, glossary, knowledge, docs or editing.
 
-Keep working until a hint unless the owner requests a shift. A soft hint allows a shift at a stage boundary. At the final hint shift now. Review ${REVIEW_SCOPE}. Update records, finish the letter and call ${TOOL} with review. For the format use ${GUIDE_TOOL}(section="letter").`
+${action}`
 }
 
 // In a tag that names the mod: the agent tells this section from the owner's own instructions.
-export function doctrine(tools: readonly string[], knowledge: Placement = 'local'): string {
+export function doctrine(tools: readonly string[], knowledge: Placement = 'local', level: SupportLevel = 3): string {
   return `<${MOD} note="how the ${MOD} mod works: records and when to shift">
-${doctrineBody(tools, knowledge)}
+${doctrineBody(tools, knowledge, level)}
 </${MOD}>`
 }
 
@@ -190,7 +195,7 @@ function recordGuide(managed: boolean) {
   ].join('\n\n')
 }
 export const GUIDE_RECORDS = recordGuide(true)
-const LETTER_RULES = `Check the board and update affected records. Write ${LETTER} with four nonempty sections under ## headings. Write "none" where empty.
+const LETTER_FORMAT = `Check the board and update affected records. Write ${LETTER} with four nonempty sections under ## headings. Write "none" where empty.
 ${described(LETTER_SECTIONS, {
   'Where I am': `open with 2–3 short sentences in one paragraph (up to ${ABOUT_MAX} characters) describing the work, evidence and current state. It becomes the history description`,
   Next: `include the case ID if applicable, ${NEXT_CONTENT}`,
@@ -198,18 +203,37 @@ ${described(LETTER_SECTIONS, {
   Hold: 'details and constraints to keep through the shift',
 })}
 
-Start fresh this stretch. Use shift_record(action="list", name="letter.md") for the revision, then replace with lines="all". Reuse the receipt revision and update changed sections with edits. Check all four before shifting. On conflict reread and reconcile. Edit file-backed letters directly.
+Start fresh this stretch. Use shift_record(action="list", name="letter.md") for the revision, then replace with lines="all". Reuse the receipt revision and update changed sections with edits. Check all four before shifting. On conflict reread and reconcile. Edit file-backed letters directly.`
+function letterRules(level: SupportLevel) {
+  if (level === 1)
+    return `${LETTER_FORMAT}
+
+${MEMORY_ONLY}`
+  if (level === 2)
+    return `${LETTER_FORMAT}
+
+Call shift with the letter path, after and review. ${REVIEW_DESCRIPTION} ${WAIT_ONLY}`
+  return `${LETTER_FORMAT}
 
 Call shift with the letter path, after and review. ${REVIEW_DESCRIPTION} Choose continue for autonomous work and wait for the owner's input.`
+}
+const LETTER_RULES = letterRules(3)
+function flow(level: SupportLevel) {
+  if (level === 1)
+    return `## Working memory
 
-export const GUIDE_FLOW = `## How to shift
+${letterRules(level)}
+
+Check Next against the current board and the owner's request after a reset. Use shift_history to inspect existing saved shifts.`
+  return `## How to shift
 
 ${REVIEW_OWNER}
 
-${LETTER_RULES} After acceptance end the turn with one line for continue, or your complete answer to the owner for wait. If refused, correct the named record and call again. Shift checks the board, owner rules, glossary, knowledge, settings, letter and recorded progress. Read the restored letter with the board and current project records. When the letter names a case, read its current card with sft case show ID --json.
+${letterRules(level)} After acceptance end the turn with ${level === 2 ? 'your complete answer to the owner' : 'one line for continue, or your complete answer to the owner for wait'}. If refused, correct the named record and call again. Shift checks the board, owner rules, glossary, knowledge, settings, letter and recorded progress. Read the restored letter with the board and current project records. When the letter names a case, read its current card with sft case show ID --json.
 
 List saved shifts with shift_history. For an older page, pass the oldest listed ID as before. Use its stable IDs to read a record, compare any pair, export or delete a completed entry. Search saved records locally with action="search" and query. The history window retains [history] full + brief shifts. Completed shifts supply the earlier descriptions and full letters, in that order. Continue from the current letter, delivered last. Read any retained letter by ID. An explicit wait expires after a full window of later completions. Pending shifts remain protected. For a missed restore use action="take" once with the offered ID. Check Next against the current board and the owner's request. The original chat keeps its wait.`
-
+}
+export const GUIDE_FLOW = flow(3)
 export const GUIDE = `${GUIDE_FLOW.trimEnd()}\n\n${GUIDE_RECORDS}\n\n${UPGRADE_GUIDE}`
 
 export const GUIDES: Record<(typeof GUIDE_SECTIONS)[number], string> = {
@@ -227,10 +251,18 @@ export const GUIDES: Record<(typeof GUIDE_SECTIONS)[number], string> = {
 }
 
 // Upgrade steps refer to literal destinations even when a configured source lives elsewhere.
-export function guideFor(section: (typeof GUIDE_SECTIONS)[number] | undefined, managed: boolean, files?: Settings['files']): string {
-  if (section === 'migration') return UPGRADE_GUIDE
+export function guideFor(
+  section: (typeof GUIDE_SECTIONS)[number] | undefined,
+  managed: boolean,
+  files?: Settings['files'],
+  level: SupportLevel = 3,
+): string {
+  const migration = UPGRADE_GUIDE
+  if (section === 'migration') return migration
   const place = (text: string) => (files ? atPlaces(text, files) : text)
-  if (!section) return [place(GUIDE_FLOW.trimEnd()), place(managed ? GUIDE_RECORDS : recordGuide(false)), UPGRADE_GUIDE].join('\n\n')
+  if (section === 'letter') return place(letterRules(level))
+  if (section === 'flow') return place(flow(level))
+  if (!section) return [place(flow(level).trimEnd()), place(managed ? GUIDE_RECORDS : recordGuide(false)), migration].join('\n\n')
   if (!managed) {
     if (section === 'docs') return place(NATIVE_DOCS)
     if (section === 'editing') return place(editingRules(false))
