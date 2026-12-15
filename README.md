@@ -1,6 +1,6 @@
-The implementation changes frequently, and the project has no fixed development roadmap.
-
 # Shift
+
+The implementation changes frequently, and the project has no fixed development roadmap.
 
 [Русский](README.ru.md) · [Install and update](docs/install.md) · [Workflow](docs/workflow.md) · [Changelog](CHANGELOG.md)
 
