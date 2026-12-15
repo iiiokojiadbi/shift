@@ -400,7 +400,22 @@ export async function runHook(
       if (prior?.root !== root || prior.role !== 'worker' || (child && prior.parentSession !== input.session_id)) return {}
       const block = await readWorkerContext(project, prior.watch)
       if (block === null) return {}
-      if (block.watch && block.persistWatch) {
+      const transcript = !child && typeof input.transcript_path === 'string' ? input.transcript_path : undefined
+      const kept =
+        start &&
+        input.source === 'resume' &&
+        transcript &&
+        prior.context &&
+        (await retainedContext(transcript, prior.context, block.observation.doctrine.split('\n')[0]!))
+      const fresh = start && !kept
+      const offset =
+        fresh && transcript
+          ? await stat(transcript).then(
+              s => s.size,
+              () => undefined,
+            )
+          : undefined
+      if (block.watch && (block.persistWatch || fresh)) {
         const db = new Database(`${target}.sqlite`)
         try {
           db.exec('PRAGMA busy_timeout = 10000')
@@ -410,6 +425,8 @@ export async function runHook(
             if (!start) return {}
           } else {
             live.watch = block.watch
+            if (fresh)
+              live.context = offset === undefined ? undefined : { offset, length: block.text.length, hash: fingerprint(block.text) }
             db.query('UPDATE checkpoint SET state=? WHERE id=1').run(JSON.stringify(live))
           }
           db.exec('COMMIT')
@@ -417,7 +434,7 @@ export async function runHook(
           db.close()
         }
       }
-      if (start)
+      if (fresh)
         await observeContext(
           project,
           'codex',
@@ -425,7 +442,7 @@ export async function runHook(
           event === 'SubagentStart' ? 'subagent-start' : 'session-start',
           block.observation,
         )
-      const additionalContext = start ? block.text : block.notice
+      const additionalContext = [fresh ? block.text : '', block.notice].filter(Boolean).join('\n\n')
       if (additionalContext) return { hookSpecificOutput: { hookEventName: event, additionalContext } }
     }
     return {}

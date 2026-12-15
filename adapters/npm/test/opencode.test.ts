@@ -29,6 +29,10 @@ afterAll(async () => {
 // waits for before it applies.
 type OwnerMessage = { type: 'user'; id: string; text: string }
 
+function ownerMessage(id: string, text: string): OwnerMessage {
+  return { type: 'user', id, text }
+}
+
 async function setup(
   root: string,
   storage: Map<string, unknown>,
@@ -211,12 +215,16 @@ test('a native child loses owner tools at the first prompt and cannot claim the 
     }
     await host.commands.get('shift')?.execute({ sessionID: 'child', prompt: { text: '' } })
     await writeFile(join(root, '.shift/SHIFT.md'), '# Map after let-go')
+    const change = await host.prompt('child')
+    expect(change).toContain('~ .shift/SHIFT.md')
+    expect(change).not.toContain('Map after let-go')
+    expect(await host.context('child')).toContain('Current map')
     await host.notify('session.compaction.ended', 'child', { reason: 'auto' })
     const restored = await host.context('child')
     expect(restored).toContain('# Map after let-go')
-    expect(restored).toContain('~ .shift/SHIFT.md')
+    expect(restored).not.toContain('Project knowledge updated')
     expect(await host.context('child')).not.toContain('Project knowledge updated')
-    expect(storage.delete('worker-watch:child')).toBe(true)
+    expect(storage.delete('worker-block:child')).toBe(true)
     expect((await readdir(join(root, '.shift'))).sort()).toContain('SHIFT.md')
     expect(storage).toEqual(ownerState)
     expect(await host.prompt('main')).toContain('Main-only letter.')
@@ -486,7 +494,7 @@ test.each(['event', 'history', 'restart', 'receipt retry'])(
         await server.enqueue(sessionID, 'accepted', enriched)
         expect(waiting()).toBe('')
       } else {
-        history.set(sessionID, [{ type: 'user', id: 'accepted', text: enriched }])
+        history.set(sessionID, [ownerMessage('accepted', enriched)])
         if (confirmation === 'restart') await reopen()
         expect(waiting()).toBe(id)
       }
@@ -762,3 +770,37 @@ test('only the first owner input can offer another chat’s letter, even across 
     await host.close()
   }
 }, 20000)
+
+test('a cancelled worker prompt leaves the notice for a retry or the active tool', async () => {
+  const root = await scratch('worker-admit')
+  const storage = new Map<string, unknown>()
+  const history = new Map<string, OwnerMessage[]>()
+  const host = await setup(root, storage, 0, { parentOf: id => (id === 'child' ? 'main' : null), history })
+  try {
+    await host.tools.get('shift_start')!.execute({}, { sessionID: 'main' })
+    replaceInitialOwner(root, 'First')
+    const before = await host.context('child')
+    const run = async (messageID: string) => {
+      const prompt = { text: 'go' }
+      await host.send('prompt', { sessionID: 'child', messageID, prompt })
+      return prompt.text
+    }
+    replaceInitialOwner(root, 'Second')
+    const change = await run('one')
+    expect(change).toContain('OWNER.md')
+    expect(change).not.toContain('Second')
+    await host.enqueue('child', 'one', change)
+    await host.notify('session.inbox.cancelled', 'child', { inboxID: 'one' })
+    const call = { sessionID: 'child', tool: 'read', input: {}, status: 'completed', result: { content: 'ok' } }
+    await host.send('execute.after', call)
+    expect(JSON.stringify(call.result)).toContain('OWNER.md')
+    expect(await run('two')).toBe('go')
+    replaceInitialOwner(root, 'Third')
+    expect(await run('three')).toContain('OWNER.md')
+    history.set('child', [ownerMessage('four', await run('four'))])
+    expect(await run('five')).toBe('go')
+    expect(await host.context('child')).toBe(before)
+  } finally {
+    await host.close()
+  }
+})

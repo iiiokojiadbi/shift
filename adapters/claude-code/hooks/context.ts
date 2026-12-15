@@ -58,10 +58,9 @@ export async function loadFiles($: EngineInterface, project: Project, resume = t
   await persistMap($)
 }
 
-export async function refreshCounts($: EngineInterface) {
-  if (await read($, countsPending)) return
-  await update($, countsPending, () => true)
-  await persistMap($)
+export async function countsNote($: EngineInterface, project: Project) {
+  if (await read($, countsPending)) return ''
+  return taskCounts(project)
 }
 
 // A wait can leave a long gap between the reset and the first model request.

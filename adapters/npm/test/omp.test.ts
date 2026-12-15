@@ -24,7 +24,7 @@ function host(cwd: string, mode = 'tui', kind: 'main' | 'sub' = 'main') {
     mode,
     cwd,
     agent: { kind },
-    sessionManager: { getSessionId: () => 'one', getEntries: () => entries },
+    sessionManager: { getSessionId: () => 'one', getBranch: () => entries, getEntries: () => entries },
     ui: { notify() {} },
     getContextUsage: () => ({ tokens: 5000, contextWindow: 100000 }),
   }
@@ -48,12 +48,14 @@ function host(cwd: string, mode = 'tui', kind: 'main' | 'sub' = 'main') {
     },
   })
   const emit = (name: string, event: unknown = {}) => handlers.get(name)!(event, ctx)
-  const prompt = async () =>
-    ((await emit('before_agent_start', { systemPrompt: ['original'] })) as { systemPrompt: string[] } | undefined)?.systemPrompt.join(
-      '\n',
-    ) ?? ''
+  const prepare = async () =>
+    (await emit('before_agent_start', { systemPrompt: ['original'] })) as
+      | { systemPrompt: string[]; message?: { content: string } }
+      | undefined
+  const prompt = async () => (await prepare())?.systemPrompt.join('\n') ?? ''
+  const note = async () => (await prepare())?.message?.content ?? ''
   const execute = (name: string, args = {}) => tools.get(name)!.execute('id', args, undefined, undefined, ctx)
-  return { ctx, entries, active: () => active, tools, emit, prompt, execute }
+  return { ctx, entries, active: () => active, tools, emit, prompt, note, execute }
 }
 
 test('OMP exposes memory only, follows the active project and restores the block after host compaction', async () => {
@@ -70,12 +72,14 @@ test('OMP exposes memory only, follows the active project and restores the block
   expect(first).toContain('FirstMarker')
   expect(JSON.stringify(await h.execute('shift_status'))).toContain('Shift level 1')
   await writeFile(join(h.ctx.cwd, 'docs/example.md'), '---\ndescription: Learn more\n---\n## ChangedMarker\n')
-  expect(await h.prompt()).toContain('ChangedMarker')
+  expect(await h.prompt()).toBe(first)
+  expect(await h.note()).toContain('ChangedMarker')
   await h.emit('session_compact')
-  expect(await h.prompt()).toContain('without your shift')
-  expect(await h.prompt()).toContain('without your shift')
+  expect(await h.note()).toContain('without your shift')
+  expect(await h.note()).toContain('without your shift')
   await h.emit('context', { messages: [] })
-  expect(await h.prompt()).not.toContain('without your shift')
+  expect(await h.note()).not.toContain('without your shift')
+  expect(await h.prompt()).toContain('ChangedMarker')
   h.ctx.cwd = await project('OtherProject')
   const moved = await h.prompt()
   expect(moved).toContain('OtherProject')
@@ -136,4 +140,44 @@ test('OMP restores filtered context on each revived task request without alterin
     expect(messages).toHaveLength(1)
     if (attempt === 1) await h.emit('session_compact')
   }
+})
+
+test('both roles keep the session block across retries and resume, then refresh on clear', async () => {
+  for (const worker of [false, true]) {
+    const root = await project('Marker')
+    const h = host(root)
+    if (worker) h.entries.push({ customType: 'shift:worker', data: true })
+    const accept = () => h.emit('context', { messages: [] })
+    await h.emit('session_start')
+    const initial = await h.prompt()
+    await accept()
+    await writeFile(join(root, '.shift/OWNER.md'), '## Group\n- Changed rule\n  Permanent')
+    await h.emit('session_start')
+    expect(await h.prompt()).toBe(initial)
+    expect(await h.note()).toContain('OWNER.md')
+    expect(await h.note()).toContain('OWNER.md')
+    await accept()
+    await h.emit('session_tree')
+    expect(await h.prompt()).toBe(initial)
+    expect(await h.note()).not.toContain('OWNER.md')
+    await h.emit('session_clear')
+    expect(await h.prompt()).toContain('Changed rule')
+  }
+})
+
+test('revived tasks keep earlier inputs and append worker changes at the original turn', async () => {
+  const h = host(await project('Doc'), 'print', 'sub')
+  await h.emit('session_start')
+  await h.prompt()
+  await h.emit('context', { messages: [] })
+  await writeFile(join(h.ctx.cwd, '.shift/OWNER.md'), 'New body')
+  await h.emit('session_start')
+  await h.emit('before_agent_start', { systemPrompt: [], reason: 'revive' })
+  const messages = [{ role: 'user', content: 'go' }]
+  const run = async () => (await h.emit('context', { messages })) as { messages: unknown[] }
+  const seen = await run()
+  expect(JSON.stringify(seen.messages.at(-1))).toContain('OWNER.md')
+  expect(JSON.stringify(seen)).not.toContain('New body')
+  messages.push({ role: 'assistant', content: 'done' })
+  expect((await run()).messages.slice(0, seen.messages.length)).toEqual(seen.messages)
 })

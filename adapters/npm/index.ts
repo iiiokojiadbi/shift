@@ -7,6 +7,7 @@ import type {
   ExtensionContext,
   InputEvent,
   SessionEntry,
+  ToolResultEvent,
 } from '@earendil-works/pi-coding-agent'
 import { estimateTokens, findCutPoint, SettingsManager } from '@earendil-works/pi-coding-agent'
 import type { TSchema } from 'typebox'
@@ -56,7 +57,6 @@ import {
   observeContext,
   OWNER_NOT_STARTED,
   ownerStarted,
-  readWorkerContext,
   renderSessionFiles,
   RESUME_COMMAND,
   RESUME_DESCRIPTION,
@@ -79,7 +79,8 @@ import {
   tasksView,
   TOOL,
   TOOLS,
-  type WorkerWatch,
+  type WorkerMemory,
+  workerMemory,
 } from '../../core/src/index'
 import { projectAt, startupPort } from './store'
 
@@ -107,30 +108,76 @@ export default function shift(pi: ExtensionAPI): void {
   const child = inherited !== undefined && inherited !== '' && !inherited.startsWith(`${process.pid}:`)
   let role: ShiftRole = child ? 'worker' : 'unverified'
   const workerEntry = `${MOD}:worker-watch`
-  let workerWatch: WorkerWatch | undefined
-  let workerSession: string | undefined
+  let memory: WorkerMemory | undefined
+  let workerSession = ''
+  let pendingWorker: WorkerMemory | undefined
+  let acceptPrompt: (() => Promise<void>) | undefined
+  function restoreWorker(ctx: ExtensionContext) {
+    const id = ctx.sessionManager.getSessionId()
+    if (workerSession !== id) {
+      workerSession = id
+      pendingWorker = memory = undefined
+      for (const entry of ctx.sessionManager.getBranch().toReversed()) {
+        if (entry.type === 'compaction') break
+        if (entry.type === 'custom' && entry.customType === workerEntry) {
+          memory = entry.data as WorkerMemory
+          break
+        }
+      }
+    }
+  }
+  function rememberWorker(value: WorkerMemory) {
+    memory = value
+    if (!child) pi.appendEntry(workerEntry, value)
+  }
+  async function workerPrompt(ctx: ExtensionContext) {
+    restoreWorker(ctx)
+    const block = await workerMemory(await branchProject(ctx), memory)
+    pendingWorker = block?.changed ? block.memory : undefined
+    if (block?.notice) return { message: { customType: MOD, content: block.notice, display: false } }
+  }
   pi.on('context_with_system', async (event, ctx) => {
+    if (role === 'main' && acceptPrompt) {
+      const confirm = acceptPrompt
+      acceptPrompt = undefined
+      await confirm()
+    }
     if (role !== 'worker') return
     const first = event.messages[0]
     if (first?.role !== 'system') return
-    const session = ctx.sessionManager.getSessionId()
-    if (workerSession !== session) {
-      workerSession = session
-      const entry = ctx.sessionManager.getBranch().findLast(row => row.type === 'custom' && row.customType === workerEntry)
-      workerWatch = entry?.type === 'custom' ? (entry.data as WorkerWatch) : undefined
-    }
+    restoreWorker(ctx)
     const project = await branchProject(ctx)
-    const block = await readWorkerContext(project, workerWatch)
-    if (block !== null) {
-      await observeContext(project, 'pi', session, 'prompt', block.observation)
-      if (block.watch) {
-        workerWatch = block.watch
-        if (!child && block.persistWatch) pi.appendEntry(workerEntry, workerWatch)
-      }
-      return { messages: [{ ...first, sections: { ...first.sections, shift_map: block.text } }, ...event.messages.slice(1)] }
-    }
+    const block = await workerMemory(project, pendingWorker ?? memory)
+    if (!block) return
+    if (pendingWorker) rememberWorker(pendingWorker)
+    else if (!block.notice && block.changed) rememberWorker(block.memory)
+    pendingWorker = undefined
+    await observeContext(project, 'pi', workerSession, 'prompt', block.memory.observation)
+    return { messages: [{ ...first, sections: { ...first.sections, shift_map: block.text } }, ...event.messages.slice(1)] }
   })
-  if (child) return
+  function clearWorker() {
+    pendingWorker = memory = undefined
+  }
+  function withNotes(event: ToolResultEvent, added: string[]) {
+    return {
+      content: [...event.content, ...added.map(each => ({ type: 'text' as const, text: each }))],
+      structuredContent: event.structuredContent,
+    }
+  }
+  async function workerTool(event: ToolResultEvent, ctx: ExtensionContext) {
+    restoreWorker(ctx)
+    const block = await workerMemory(await branchProject(ctx), memory)
+    if (!block?.changed) return
+    rememberWorker(block.memory)
+    if (block.notice) return withNotes(event, [block.notice])
+  }
+  if (child) {
+    pi.on('tool_result', workerTool)
+    pi.on('session_compact', clearWorker)
+    pi.on('session_tree', clearWorker)
+    pi.on('before_agent_start', (_, ctx) => workerPrompt(ctx))
+    return
+  }
   let launched: Promise<ShiftRole> | undefined
   const roleEntry = `${MOD}:role`
   let loop: LoopState = FRESH_LOOP
@@ -147,6 +194,8 @@ export default function shift(pi: ExtensionAPI): void {
   // The documents' tocs and the map are refreshed at the first run of a session, before anything looks at them.
   let mapFile: SessionFile | null | undefined
   let counts = ''
+  let others: SessionFile[] = []
+  let doctrine = ''
   let loadedBlock: string | null = null
   const mapEntry = `${MOD}:map`
   const fileEntry = `${MOD}:map-file`
@@ -198,6 +247,8 @@ export default function shift(pi: ExtensionAPI): void {
   }
 
   function restoreBranch(ctx: ExtensionContext) {
+    workerSession = ''
+    acceptPrompt = undefined
     generation++
     const offered = ctx.sessionManager.getBranch().findLast(entry => entry.type === 'custom' && entry.customType === OFFER_ENTRY)
     offer = offered?.type === 'custom' ? (offered.data as LetterOffer | null) : null
@@ -211,9 +262,21 @@ export default function shift(pi: ExtensionAPI): void {
       if (entry.type !== 'custom') continue
       if (entry.customType === mapEntry && !looks.map) looks = { ...looks, ...(entry.data as ReturnType<typeof mapCheckpoint>) }
       if (entry.customType === fileEntry) {
-        const saved = entry.data as SessionFile | { map: SessionFile | null; counts?: string } | null
-        counts = saved && 'map' in saved ? (saved.counts ?? '') : ''
-        mapFile = saved && 'map' in saved ? saved.map : saved
+        const saved = entry.data as {
+          root?: string
+          map: SessionFile | null
+          counts?: string
+          others?: SessionFile[]
+          doctrine?: string
+        } | null
+        if (!saved?.others || !saved.doctrine || saved.root !== ctx.cwd) {
+          looks = FRESH_LOOKS
+          break
+        }
+        doctrine = saved.doctrine
+        others = saved.others
+        counts = saved.counts ?? ''
+        mapFile = saved.map
         break
       }
     }
@@ -339,20 +402,16 @@ export default function shift(pi: ExtensionAPI): void {
       // Typed mid-run, it waits for the run to end, as Claude Code holds a command until the turn is over.
       await confirmLetter(ctx)
       const now = await shiftNow(loopOf(ctx), args.trim(), project)
-      if (now.dir && isSaved(now.dir)) await refreshCounts(project)
+      if (now.dir && isSaved(now.dir)) now.text = await withCounts(project, now.text)
       const queued = offerLetter(now.dir, now.text)
       pi.sendUserMessage(withImages(now.text, now.attachments), ctx.isIdle() ? undefined : { deliverAs: 'followUp' })
       if (!queued) await now.delivered()
     },
   })
 
-  async function refreshCounts(project: Project) {
-    if (mapFile === undefined) return
-    const next = await taskCounts(project)
-    if (next === counts) return
-    counts = next
-    pi.appendEntry(fileEntry, { map: mapFile, counts })
-    pi.appendEntry(mapEntry, mapCheckpoint(looks))
+  async function withCounts(project: Project, text: string) {
+    const change = mapFile === undefined ? '' : await taskCounts(project)
+    return change ? change + '\n\n' + text : text
   }
 
   pi.registerCommand(RESUME_COMMAND, {
@@ -365,7 +424,7 @@ export default function shift(pi: ExtensionAPI): void {
       await confirmLetter(ctx)
       await ownerStarted(courierOf(ctx))
       const resumed = await resumeWithInput(loopOf(ctx), project)
-      if (resumed.restored) await refreshCounts(project)
+      if (resumed.restored && resumed.prompt) resumed.prompt = await withCounts(project, resumed.prompt)
       ctx.ui.notify(resumed.text, 'info')
       if (resumed.prompt === undefined) return
       const words = args.trim()
@@ -411,6 +470,7 @@ export default function shift(pi: ExtensionAPI): void {
   // Another branch has its own wait note, or none: a letter of the branch left behind never goes with this one.
   // Its history too: the gauge is counted anew from the branch.
   pi.on('session_tree', async (event, ctx) => {
+    if (role === 'worker') workerSession = ''
     if (!enabled) return
     // Returning to an existing tip keeps its working letter. Continuing from
     // inside the tree creates a sibling with its own durable letter identity.
@@ -448,38 +508,41 @@ export default function shift(pi: ExtensionAPI): void {
     if (role !== 'main') {
       const project = await branchProject(ctx)
       show(project)
+      if (role === 'worker') return workerPrompt(ctx)
       return
     }
+    acceptPrompt = undefined
     const project = once(ctx)
     const loadedProject = await follow(ctx, await project())
     if (!enabled) return
     // A task command from an earlier project, or one the owner removed or replaced: the instructions name the setup
     // tool instead. It is a file in its folder, not anything that sits at its path.
     await confirmLetter(ctx)
-    // The doctrine at the settings' places: a shift may have moved a record.
-    const doctrine = sessionDoctrine(loadedProject.settings).doctrineBody
-    event.systemPromptOptions.sections[MOD] = doctrine
     // A session's first run refreshes the tocs and the map before the documents' stamps are first looked at.
     const fresh = mapFile === undefined
     if (fresh) {
+      doctrine = sessionDoctrine(loadedProject.settings).doctrineBody
       const files = await sessionFiles(loadedProject)
       mapFile = files.find(file => file.path === loadedProject.settings.files.shift) ?? null
       looks = { ...looks, map: await initialMap(loadedProject, files), mapNotes: [] }
       counts = await taskCounts(loadedProject)
-      pi.appendEntry(fileEntry, { map: mapFile, counts })
+      others = files.filter(file => file.path !== loadedProject.settings.files.shift)
+      pi.appendEntry(fileEntry, { root: ctx.cwd, map: mapFile, counts, others, doctrine })
       pi.appendEntry(mapEntry, mapCheckpoint(looks))
     }
     // Records changed between runs — by the owner's hand or another session — a hint, and after a wait the letter.
     const owner = event.messageType === 'user' && ownerTyped
     if (owner) ownerTyped = false
     const told = await atPrompt(courierOf(ctx, project), { runStarts: true, owner })
-    if (!fresh && told.waiting && isSaved(told.waiting)) await refreshCounts(loadedProject)
+    if (!fresh && told.waiting && isSaved(told.waiting)) {
+      const change = await taskCounts(loadedProject)
+      if (change) told.notes.unshift(change)
+    }
+    event.systemPromptOptions.sections[MOD] = doctrine
     if (mapFile || counts) event.systemPromptOptions.sections.shift_map = renderSessionFiles(mapFile ? [mapFile] : [], counts) ?? ''
-    // The other records go where pi puts AGENTS.md. Keep the map in its own stable section. Read after the notes: a toc a script left stale is written with its note, never silently before it.
-    const loaded = await sessionFiles(loadedProject, { refresh: false })
-    const others = loaded.filter(file => file.path !== loadedProject.settings.files.shift)
+    // Keep both host sections on the same branch snapshot.
     loadedBlock = renderSessionFiles(mapFile ? [mapFile, ...others] : others, counts)
-    const ours = new Set(loaded.map(file => file.path))
+    const ours = new Set([mapFile?.path, ...others.map(file => file.path)])
     event.systemPromptOptions.contextFiles = [
       ...event.systemPromptOptions.contextFiles.filter(file => !ours.has(file.path)),
       ...others.map(file => ({ path: file.path, content: file.text })),
@@ -488,7 +551,8 @@ export default function shift(pi: ExtensionAPI): void {
     if (told.notes.length === 0) return told.delivered()
 
     const content = withImages(told.notes.join('\n\n'), told.attachments)
-    await told.delivered(!offerLetter(told.waiting, told.notes.join('\n\n')))
+    const queued = offerLetter(told.waiting, told.notes.join('\n\n'))
+    acceptPrompt = () => told.delivered(!queued)
     return { message: { customType: MOD, content, display: true } }
   })
 
@@ -514,6 +578,7 @@ export default function shift(pi: ExtensionAPI): void {
   })
 
   pi.on('tool_result', async (event, ctx) => {
+    if (role === 'worker') return workerTool(event, ctx)
     if (!enabled) return
     if (event.toolName === TOOL && !isShiftReview(event.input.review)) return
     const path = (event.toolName === 'edit' || event.toolName === 'write') && !event.isError ? event.input.path : undefined
@@ -535,10 +600,7 @@ export default function shift(pi: ExtensionAPI): void {
     })
     if (added.length === 0) return
 
-    return {
-      content: [...event.content, ...added.map(each => ({ type: 'text' as const, text: each }))],
-      structuredContent: event.structuredContent,
-    }
+    return withNotes(event, added)
   })
 
   // A call blocked before it ran has no result: it ends here, so the tools after it still know what runs.
@@ -569,6 +631,8 @@ export default function shift(pi: ExtensionAPI): void {
 
   // Any compaction starts a new stretch; one the agent did not ask for is told to it at its next look.
   pi.on('session_compact', event => {
+    acceptPrompt = undefined
+    if (role === 'worker') clearWorker()
     if (!enabled) return
     gauge = letGoGauge(event.reason !== 'manual')
     mapFile = undefined

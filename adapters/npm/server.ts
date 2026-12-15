@@ -50,7 +50,6 @@ import {
   observeContext,
   OWNER_NOT_STARTED,
   ownerStarted,
-  readWorkerContext,
   refreshDocs,
   renderSessionFiles,
   type Replacement,
@@ -82,7 +81,8 @@ import {
   TOOL,
   TOOLS,
   unassistedInstructions,
-  withTaskCounts,
+  type WorkerMemory,
+  workerMemory,
   type WorkerWatch,
 } from '../../core/src/index'
 import { hasArchive } from '../../core/src/saved'
@@ -103,6 +103,8 @@ const CONTINUED = `${MOD}: the letter and the records`
 // How long the owner's message waits for a shift's let-go before it goes as it is.
 const HOLD_LIMIT = 10 * 60_000
 
+type WorkerState = WorkerMemory & { offer?: { messageID: string; notice: string; watch?: WorkerWatch } }
+const workerKey = (id: string) => `worker-block:${id}`
 type WaitOffer = { messageID: string; waiting: string; prefix: string; length: number; digest: string; noteDigest: string | null }
 
 // What the plugin keeps of one session; the plugin is one per project, shared by its sessions.
@@ -119,6 +121,7 @@ type Session = {
   // message once and keep their order.
   prompting: Promise<void>
   waitOffers: WaitOffer[]
+  pendingNotes?: { id: string; text: string; confirm: () => Promise<void> }
   receiving: Promise<void>
   gauge: Gauge
   looks: Looks
@@ -443,12 +446,45 @@ const plugin: Definition = {
       }
     }
 
-    async function refreshCounts(sessionID: string, session: Session, project: Project) {
-      if (!session.block) return
-      const next = withTaskCounts(session.block.files, await taskCounts(project))
-      if (!session.block || session.block.files === next) return
-      session.block = { ...session.block, files: next }
-      await saveContext(sessionID, session)
+    async function confirmNotes(sessionID: string, session: Session) {
+      const pending = session.pendingNotes
+      if (!pending) return
+      const messages = await ctx.session.context({ sessionID }).catch(() => [])
+      if (
+        pending !== session.pendingNotes ||
+        !messages.some(m => m.type === 'user' && m.id === pending.id && m.text.includes(pending.text))
+      )
+        return
+      session.pendingNotes = undefined
+      await pending.confirm()
+    }
+
+    async function countsNote(session: Session, project: Project) {
+      return session.block ? taskCounts(project) : ''
+    }
+
+    // Enqueued inputs are still cancellable. Only advance the watch when the notice appears in history.
+    async function workerState(sessionID: string): Promise<WorkerState | undefined> {
+      const state = (await ctx.storage.get(workerKey(sessionID))) as WorkerState | undefined
+      if (!state) {
+        const old = (await ctx.storage.get(`worker-watch:${sessionID}`)) as WorkerWatch | undefined
+        if (old?.root === root) {
+          const first = await workerMemory(await projectAt(root, sessionID), old)
+          if (first) {
+            const saved = { ...first.memory, watch: old }
+            await keep(workerKey(sessionID), saved)
+            return saved
+          }
+        }
+        return
+      }
+      if (!state.offer) return state
+      const { offer, ...prior } = state
+      const messages = await ctx.session.context({ sessionID }).catch(() => [])
+      if (!messages.some(m => m.type === 'user' && m.id === offer.messageID && m.text.includes(offer.notice))) return state
+      const accepted = { ...prior, watch: offer.watch }
+      await keep(workerKey(sessionID), accepted)
+      return accepted
     }
 
     async function saveContext(sessionID: string, session: Session) {
@@ -547,18 +583,12 @@ const plugin: Definition = {
         for (const name of OURS) if (!mayUseShiftTool(name, role)) delete event.tools?.[name]
         if (role === 'worker') {
           const project = await projectAt(root, event.sessionID)
-          const key = `worker-watch:${event.sessionID}`
-          const last = (await Promise.resolve()
-            .then(() => ctx.storage.get(key))
-            .catch(() => undefined)) as WorkerWatch | undefined
-          const block = await readWorkerContext(project, last)
-          if (block !== null) {
+          const last = await workerState(event.sessionID)
+          const block = await workerMemory(project, last)
+          if (block) {
             event.system.push({ type: 'text', text: block.text })
-            if (block.watch && block.persistWatch)
-              await Promise.resolve()
-                .then(() => ctx.storage.set(key, block.watch as never))
-                .catch(() => undefined)
-            await observeContext(project, 'opencode', event.sessionID, 'prompt', block.observation)
+            if (!last || last.root !== project.root) await keep(workerKey(event.sessionID), block.memory)
+            await observeContext(project, 'opencode', event.sessionID, 'prompt', block.memory.observation)
           }
         }
         return
@@ -566,6 +596,7 @@ const plugin: Definition = {
       const session = await state(event.sessionID)
       const project = await refresh(event.sessionID, session)
       if (!session.enabled) return
+      if (session.pendingNotes) await receive(session, () => confirmNotes(event.sessionID, session))
       for (const row of session.rows.splice(0)) await tell(event.sessionID, row.text, row.level)
       if (session.block === undefined) {
         if (!(await staleLayout(project))) await refreshDocs(project, { tocs: false })
@@ -604,8 +635,22 @@ const plugin: Definition = {
     // before the shift's message, which then takes it as a note and goes first.
     await ctx.session.hook('prompt', async event => {
       const { sessionID } = event
-      if ((await sessionRole(sessionID)) !== 'main') {
-        await refreshCatalog(await projectAt(root, sessionID))
+      const role = await sessionRole(sessionID)
+      if (role !== 'main') {
+        const project = await projectAt(root, sessionID)
+        await refreshCatalog(project)
+        if (role !== 'worker') return
+        const saved = await workerState(sessionID)
+        if (!saved) return
+        const block = await workerMemory(project, saved)
+        if (!block) return
+        if (block.notice) {
+          event.prompt.text += '\n\n' + block.notice
+          await keep(workerKey(sessionID), {
+            ...saved,
+            offer: { messageID: event.messageID, notice: block.notice, watch: block.memory.watch },
+          })
+        } else if (block.changed) await keep(workerKey(sessionID), block.memory)
         return
       }
       const session = await state(sessionID)
@@ -622,6 +667,7 @@ const plugin: Definition = {
           held = await awaitShift(loop, ms => new Promise(done => setTimeout(done, ms)), HOLD_LIMIT)
         }
         await receive(session, async () => {
+          await confirmNotes(sessionID, session)
           // The live enqueue event may have been missed on reload. The SDK exposes promoted messages through context.
           if (session.waitOffers.length) {
             const messages = await ctx.session.context({ sessionID }).catch(() => [])
@@ -633,7 +679,10 @@ const plugin: Definition = {
           const courier = courierOf(sessionID, project)
           await countGrowth(courier.gauge, SOURCES.owner, event.prompt.text.length)
           const told = await atPrompt(courier, { runStarts: !session.busy, owner: true })
-          if (told.waiting && isSaved(told.waiting)) await refreshCounts(sessionID, session, await project())
+          if (told.waiting && isSaved(told.waiting)) {
+            const counts = await countsNote(session, await project())
+            if (counts) told.notes.unshift(counts)
+          }
           if (told.notes.length === 0) return told.delivered()
           const noteDigest = waitNoteDigest(session.loop.note)
           const text = told.notes.join('\n\n')
@@ -656,7 +705,8 @@ const plugin: Definition = {
             })
             await saveWaitOffers(sessionID, session, offers)
           } else if (session.waitOffers.length) await saveWaitOffers(sessionID, session, [])
-          await told.delivered(false)
+          if (event.messageID) session.pendingNotes = { id: event.messageID, text, confirm: () => told.delivered(false) }
+          else await told.delivered(false)
         })
       })
       session.prompting = turn.catch(() => undefined)
@@ -675,9 +725,26 @@ const plugin: Definition = {
       if (event.tool === TOOL && !isShiftReview((event.input as Record<string, unknown>).review)) return
       const { sessionID } = event
       const done = event.status === 'completed' ? event.result : null
+      function appendNotes(added: string[]) {
+        if (done === null || added.length === 0) return
+        const blocks = added.map(text => ({ type: 'text' as const, text }))
+        const content = typeof done.content === 'string' ? [{ type: 'text' as const, text: done.content }] : (done.content ?? [])
+        if (event.status === 'completed') event.result = { ...done, content: [...content, ...blocks] }
+      }
       const path = done !== null && WRITING.has(event.tool) ? (event.input as { path?: unknown }).path : undefined
       const written = typeof path === 'string' ? resolve(root, path) : undefined
-      if ((await sessionRole(sessionID)) !== 'main') {
+      const role = await sessionRole(sessionID)
+      if (role !== 'main') {
+        if (role === 'worker' && event.status === 'completed') {
+          const saved = await workerState(sessionID)
+          if (saved && !saved.offer) {
+            const block = await workerMemory(await projectAt(root, sessionID), saved)
+            if (block?.notice) {
+              appendNotes([block.notice])
+              await keep(workerKey(sessionID), block.memory)
+            }
+          }
+        }
         if (written !== undefined && (await parentOf(sessionID))) {
           const owner = await mainOf(sessionID)
           if (owner && !(await apart(owner))) await afterWrite(courierOf(owner), written)
@@ -701,10 +768,7 @@ const plugin: Definition = {
               content: event.tool === 'write' ? (event.input as { content?: string }).content : undefined,
             }
       const added = await afterTool(courier, before, end)
-      if (done === null || added.length === 0) return
-      const blocks = added.map(text => ({ type: 'text' as const, text }))
-      const content = typeof done.content === 'string' ? [{ type: 'text' as const, text: done.content }] : (done.content ?? [])
-      if (event.status === 'completed') event.result = { ...done, content: [...content, ...blocks] }
+      appendNotes(added)
     })
 
     await ctx.agent.transform(agents => {
@@ -782,7 +846,10 @@ const plugin: Definition = {
           if (await refused(sessionID)) return
           const project = await projectAt(root, sessionID)
           const now = await shiftNow(loopOf(sessionID), prompt.text.trim(), project)
-          if (now.dir && isSaved(now.dir)) await refreshCounts(sessionID, await state(sessionID), project)
+          if (now.dir && isSaved(now.dir)) {
+            const counts = await countsNote(await state(sessionID), project)
+            if (counts) now.text = counts + '\n\n' + now.text
+          }
           await ctx.session.synthetic({ sessionID, text: now.text, description: `/${SHIFT_COMMAND}`, delivery: 'queue' })
           await now.delivered()
         },
@@ -796,7 +863,10 @@ const plugin: Definition = {
           await ownerStarted(courierOf(sessionID))
           const project = await projectAt(root, sessionID)
           const resumed = await resumeWithInput(loopOf(sessionID), project)
-          if (resumed.restored) await refreshCounts(sessionID, await state(sessionID), project)
+          if (resumed.restored && resumed.prompt) {
+            const counts = await countsNote(await state(sessionID), project)
+            if (counts) resumed.prompt = counts + '\n\n' + resumed.prompt
+          }
           const words = prompt.text.trim()
           if (resumed.prompt === undefined) return tell(sessionID, resumed.text, 'info')
           await ctx.session.synthetic({ sessionID, text: resumed.prompt, description: resumed.text, resume: words === '' })
@@ -831,7 +901,22 @@ const plugin: Definition = {
         inputID?: string
         item?: { type: string; payload?: { text?: string } }
       }
-      if (typeof data.sessionID !== 'string' || (await apart(data.sessionID))) return
+      if (typeof data.sessionID !== 'string') return
+      if ((await sessionRole(data.sessionID)) === 'worker') {
+        if (event.type === 'session.compaction.ended' || event.type === 'session.revert.committed') {
+          await keep(workerKey(data.sessionID), null)
+          await keep(`worker-watch:${data.sessionID}`, null)
+        }
+        if (event.type === 'session.inbox.cancelled' && data.inboxID) {
+          const state = (await ctx.storage.get(workerKey(data.sessionID))) as WorkerState | undefined
+          if (state?.offer?.messageID === data.inboxID) {
+            const { root, observation, watch } = state
+            await keep(workerKey(data.sessionID), { root, observation, watch })
+          }
+        }
+        return
+      }
+      if (await apart(data.sessionID)) return
       const session = await state(data.sessionID)
       // A replayed end has no input ID and would otherwise look like a fresh manual end.
       if (event.type.startsWith('session.compaction.') && event.durable) {
@@ -872,6 +957,7 @@ const plugin: Definition = {
           session.lastEnd = event.id
           session.gauge = letGoGauge(data.reason === 'auto')
           session.fill = undefined
+          session.pendingNotes = undefined
           session.block = undefined
           session.looks = { ...session.looks, map: undefined, mapNotes: [] }
           if (data.reason === 'manual') {
@@ -884,6 +970,7 @@ const plugin: Definition = {
           await saveContext(data.sessionID, session)
           return
         case 'session.revert.committed':
+          session.pendingNotes = undefined
           session.block = undefined
           session.looks = { ...FRESH_LOOKS, ownerStarted: session.looks.ownerStarted }
           await saveContext(data.sessionID, session)

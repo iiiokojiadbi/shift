@@ -621,8 +621,8 @@ test('an SDK-origin prompt in a terminal keeps the full waiting letter and its r
   archive.counts.hold = 5
   const first = await prompt('Continue working')
   const refreshed = await block()
-  expect(refreshed).toContain('Hold 5')
-  expect(refreshed).not.toContain('Hold 1')
+  expect(refreshed).toContain('Hold 1')
+  expect(first.context?.join(' ')).toContain('Hold 5')
   const entries = first.context ?? []
   expect(entries.every(entry => entry.length <= 90_000)).toBe(true)
   expect(entries.join('\n')).toContain(large)
@@ -1096,14 +1096,19 @@ test('a terminal worker receives the shared records, including after compaction'
   files.set('/proj/.shift/BOARD.md', BOARD)
   files.set('/proj/.shift/settings.toml', '[tasks]\nprepare = "on_start"\n')
   files.set('/proj/.shift/OWNER.md', '- Shared decisions.\n  Permanent\n- Lead rule\n  Permanent main\n- Helper rule\n  Permanent worker')
-  expect((await compose()).sections[1]?.text).toContain('Shared decisions.')
+  const initial = (await compose()).sections
+  expect(initial[1]?.text).toContain('Shared decisions.')
   files.set('/proj/.shift/GLOSSARY.md', 'Shared term.')
   files.set('/proj/.shift/SHIFT.md', '# Current map')
   const before = [...files]
-  expect((await compose()).sections).toEqual([
-    { id: 'other', text: 'Other plugin', scope: 'session' },
-    { id: 'shift:map', text: expect.stringContaining('# Current map'), scope: 'session' },
-  ])
+  expect((await compose()).sections).toEqual(initial)
+  const ask = async () => (await $.prompt.submit({ text: 'go', origin: { kind: 'composer' }, wait: false })).context?.join(' ') ?? ''
+  const update = await ask()
+  expect(update).toContain('GLOSSARY.md')
+  expect(update).toContain('SHIFT.md')
+  expect(update).not.toContain('Shared term.')
+  expect(await ask()).not.toContain('Project knowledge updated')
+  expect((await compose()).sections).toEqual(initial)
   expect([...new Set(registered)]).toEqual(['shift_read', 'doc_outline', 'docs_mentioning'])
   expect((await $.tool.call({ tool: 'mcp__shift__doc_outline', path: 'docs/a.md' })).result).toContain('Worker reference')
   expect((await $.tool.call({ tool: 'mcp__shift__shift_setup', section: 'tasks' })).deny).toContain('Only the main session')
@@ -1129,7 +1134,7 @@ test('a terminal worker receives the shared records, including after compaction'
   files.set('/proj/.shift/SHIFT.md', '# Map after compaction')
   const compacted = (await compose()).sections.map(section => section.text).join('\n')
   expect(compacted).toContain('# Map after compaction')
-  expect(compacted).toContain('~ .shift/SHIFT.md')
+  expect(compacted).not.toContain('Project knowledge updated')
   expect((await compose()).sections[1]?.text).not.toContain('Project knowledge updated')
   expect(compacted).not.toContain('# Current map')
   expect(compacted).toContain('Shared decisions.')

@@ -6,6 +6,7 @@ import {
   afterTool,
   atPrompt,
   beforeTool,
+  checkpointChanged,
   type Courier,
   FRESH_GAUGE,
   FRESH_LOOKS,
@@ -19,12 +20,12 @@ import {
   type Looks,
   type LoopState,
   MAIN_SHIFT_TOOLS,
+  mapCheckpoint,
   mayUseShiftTool,
   MEMORY_ONLY,
   type Note,
   observeContext,
   type Project,
-  readWorkerContext,
   renderSessionFiles,
   sessionDoctrine,
   sessionFiles,
@@ -38,20 +39,29 @@ import {
   tasksView,
   TOOL,
   TOOLS,
-  type WorkerWatch,
+  type WorkerMemory,
+  workerMemory,
 } from '../../core/src/index'
 import { projectAt, startupPort } from './store'
+
+type Entry = { customType?: string; data?: unknown }
+type Block = { root: string; doctrine: string; files: string | null }
+const blockEntry = 'shift:main-block'
+const checkpointEntry = 'shift:checkpoint'
+const workerEntry = 'shift:worker-memory'
+const note = (content: string) => (content ? { message: { customType: 'shift', content, display: false } } : {})
 
 type Context = {
   cwd: string
   mode: string
   agent: { kind: 'main' | 'sub' }
-  sessionManager: { getSessionId(): string; getEntries(): readonly { customType?: string; data?: unknown }[] }
+  sessionManager: { getSessionId(): string; getEntries(): readonly Entry[]; getBranch(): readonly Entry[] }
   getContextUsage(): { tokens: number; contextWindow: number } | undefined
   ui: { notify(text: string, level: Level): void }
 }
 type Call = { toolName: string; toolCallId: string; input: Record<string, unknown>; parentToolCallId?: string }
 type Events = {
+  session_clear: unknown
   session_start: unknown
   session_switch: unknown
   session_tree: unknown
@@ -91,27 +101,27 @@ export default function shift(omp: OmpPort) {
   let session = ''
   let root = ''
   let enabled = false
-  let loaded: string | null = null
+  let block: Block | undefined
   let looks: Looks = FRESH_LOOKS
   let gauge: Gauge = FRESH_GAUGE
   let loop: LoopState = FRESH_LOOP
   let delivered: (() => Promise<void>) | undefined
   let revived = false
-  let wakeContext: string | undefined
-  let watch: WorkerWatch | undefined
+  let wakeNotes: { at: number; text: string }[] = []
+  let memory: WorkerMemory | undefined
   const calls = new Map<string, Note[]>()
   const current = (ctx: Context) => supported(ctx) && session === identity(ctx) && root === ctx.cwd
   const roleFor = (ctx: Context) => (child(ctx) ? 'worker' : role)
   const load = (ctx: Context) => projectAt(ctx.cwd, identity(ctx))
   function reset(replaced = false) {
-    loaded = null
+    block = undefined
     delivered = undefined
     looks = { ...FRESH_LOOKS, ownerStarted: replaced && looks.ownerStarted }
     gauge = replaced ? letGoGauge(true) : FRESH_GAUGE
     loop = FRESH_LOOP
-    watch = undefined
+    memory = undefined
     revived = false
-    wakeContext = undefined
+    wakeNotes = []
     calls.clear()
   }
   async function show(ctx: Context, project?: Project) {
@@ -119,7 +129,9 @@ export default function shift(omp: OmpPort) {
     const names = project ? shownTools(project.settings, project.started, roleFor(ctx), 1).map(t => t.name) : []
     const next = [...active.filter(name => !ours.has(name)), ...names]
     if (next.length !== active.length || next.some(name => !active.includes(name))) await omp.setActiveTools(next)
-    enabled = !!project?.started && project.settings.enabled
+    const activeProject = !!project?.started && project.settings.enabled
+    if (enabled && !activeProject) reset()
+    enabled = activeProject
   }
   async function start(_: unknown, ctx: Context) {
     session = ''
@@ -132,6 +144,25 @@ export default function shift(omp: OmpPort) {
     role = await startupRole(child(ctx), saved ? 'worker' : undefined, startupPort(ctx.cwd))
     if (role === 'worker' && !saved && !child(ctx)) omp.appendEntry(marker, true)
     const project = await projectAt(ctx.cwd, session, undefined, role === 'main' ? 'start' : undefined)
+    for (const entry of ctx.sessionManager.getBranch().toReversed()) {
+      if ('type' in entry && (entry.type === 'compaction' || entry.type === 'reset_boundary')) break
+      if (role === 'worker' && entry.customType === workerEntry) {
+        memory = entry.data as WorkerMemory
+        break
+      }
+      if (role !== 'main') continue
+      if (entry.customType === checkpointEntry && !looks.map) {
+        const saved = entry.data as { root: string; checkpoint: ReturnType<typeof mapCheckpoint> }
+        if (saved.root !== root) break
+        looks = { ...FRESH_LOOKS, ...saved.checkpoint }
+      }
+      if (entry.customType === blockEntry) {
+        const saved = entry.data as Block
+        if (saved.root === root) block = saved
+        else looks = FRESH_LOOKS
+        break
+      }
+    }
     if (role === 'main') {
       const state = await startSession(project, true, true, 1)
       for (const row of state.rows) ctx.ui.notify(row.text, row.level)
@@ -139,6 +170,9 @@ export default function shift(omp: OmpPort) {
     await show(ctx, project)
   }
   for (const event of ['session_start', 'session_switch', 'session_branch', 'session_tree'] as const) omp.on(event, start)
+  omp.on('session_clear', async (_, ctx) => {
+    if (current(ctx)) reset()
+  })
   omp.on('session_compact', async (_, ctx) => {
     if (current(ctx)) {
       const wake = revived
@@ -153,7 +187,9 @@ export default function shift(omp: OmpPort) {
       project: async () => project,
       looks: async () => looks,
       updateLooks: async change => {
+        const prior = looks
         looks = change(looks)
+        if (block && checkpointChanged(prior, looks)) omp.appendEntry(checkpointEntry, { root, checkpoint: mapCheckpoint(looks) })
       },
       loop: {
         read: async () => loop,
@@ -206,7 +242,7 @@ export default function shift(omp: OmpPort) {
           receipt: async (p, path, before, after, budget) =>
             port.updateLooks(old => acknowledgeWrite(old, p, path, before, after, undefined, budget)),
           now: async () => Date.now(),
-          loaded: async () => loaded,
+          loaded: async () => block?.files ?? null,
           loop: port.loop,
           status: async () => MEMORY_ONLY + '\n' + (await gaugeStatus(port.gauge)),
           cannotLetGo: async () => MEMORY_ONLY,
@@ -231,20 +267,23 @@ export default function shift(omp: OmpPort) {
     if (!current(ctx) || !enabled) return
     // A policy change can discard a prepared prompt and immediately run the
     // hook again. Consume its one-time notes only on the accepted request.
-    if (!child(ctx) && delivered) {
+    if (delivered) {
       const confirm = delivered
       delivered = undefined
       await confirm()
     }
     if (!revived || !child(ctx)) return
-    if (wakeContext === undefined) {
-      const project = await load(ctx)
-      const worker = await readWorkerContext(project)
-      if (!worker) return
-      await observeContext(project, 'omp', session, 'prompt', worker.observation)
-      wakeContext = worker.text
-    }
-    return { messages: [{ role: 'custom', customType: 'shift', content: wakeContext, display: false, timestamp: 0 }, ...event.messages] }
+    const project = await load(ctx)
+    const worker = await workerMemory(project, memory)
+    if (!worker) return
+    await observeContext(project, 'omp', session, 'prompt', worker.memory.observation)
+    memory = worker.memory
+    // Revived tasks bypass normal prompt delivery. Replay additions at their original positions on each request.
+    if (worker.notice) wakeNotes.push({ at: event.messages.length, text: worker.notice })
+    const hidden = (content: string) => ({ role: 'custom', customType: 'shift', content, display: false, timestamp: 0 })
+    const messages = [...event.messages]
+    for (const entry of wakeNotes.toReversed()) messages.splice(entry.at, 0, hidden(entry.text))
+    return { messages: [hidden(worker.text), ...messages] }
   })
   omp.on('before_agent_start', async (event, ctx) => {
     delivered = undefined
@@ -254,26 +293,31 @@ export default function shift(omp: OmpPort) {
     await show(ctx, project)
     if (!enabled || roleFor(ctx) === 'unverified') return
     revived = event.reason === 'revive' && child(ctx)
-    wakeContext = undefined
+    wakeNotes = []
     if (revived) return
     if (roleFor(ctx) === 'worker') {
-      const worker = await readWorkerContext(project, watch)
+      const worker = await workerMemory(project, memory)
       if (!worker) return
-      watch = worker.watch
-      await observeContext(project, 'omp', session, 'prompt', worker.observation)
-      return { systemPrompt: [...event.systemPrompt, worker.text] }
+      await observeContext(project, 'omp', session, 'prompt', worker.memory.observation)
+      if (worker.changed)
+        delivered = async () => {
+          memory = worker.memory
+          omp.appendEntry(workerEntry, memory)
+        }
+      return { systemPrompt: [...event.systemPrompt, worker.text], ...note(worker.notice) }
     }
-    const doctrine = sessionDoctrine(project.settings, 1).doctrine
-    if (!looks.map) {
-      const initial = await sessionFiles(project)
-      looks = { ...looks, map: await initialMap(project, initial), mapNotes: [] }
+    if (!block) {
+      const files = await sessionFiles(project)
+      block = { root, doctrine: sessionDoctrine(project.settings, 1).doctrine, files: renderSessionFiles(files, await taskCounts(project)) }
+      looks = { ...looks, map: await initialMap(project, files), mapNotes: [] }
+      omp.appendEntry(blockEntry, block)
+      omp.appendEntry(checkpointEntry, { root, checkpoint: mapCheckpoint(looks) })
     }
     const told = await atPrompt(courier(ctx, project), { runStarts: true, owner: true })
-    const files = await sessionFiles(project, { refresh: false })
-    loaded = renderSessionFiles(files, await taskCounts(project))
-    await observeContext(project, 'omp', session, 'prompt', { role: 'main', doctrine, files: loaded })
+    const { doctrine, files } = block
+    await observeContext(project, 'omp', session, 'prompt', { role: 'main', doctrine, files })
     delivered = told.delivered
-    return { systemPrompt: [...event.systemPrompt, doctrine, ...(loaded ? [loaded] : []), ...told.notes] }
+    return { systemPrompt: [...event.systemPrompt, doctrine, ...(files ? [files] : [])], ...note(told.notes.join('\n\n')) }
   })
   omp.on('tool_call', async (event, ctx) => {
     if (ours.has(event.toolName) && (!current(ctx) || !mayUseShiftTool(event.toolName, roleFor(ctx))))
@@ -285,7 +329,16 @@ export default function shift(omp: OmpPort) {
     if (current(ctx) && roleFor(ctx) === 'main' && calls.delete(event.toolCallId)) await afterTool(courier(ctx, await load(ctx)), [], null)
   })
   omp.on('tool_result', async (event, ctx) => {
-    if (!enabled || !current(ctx) || roleFor(ctx) !== 'main') return
+    if (!enabled || !current(ctx)) return
+    if (roleFor(ctx) === 'worker' && !revived) {
+      const worker = await workerMemory(await load(ctx), memory)
+      if (!worker?.changed) return
+      memory = worker.memory
+      omp.appendEntry(workerEntry, memory)
+      if (worker.notice) return { additionalContext: worker.notice }
+      return
+    }
+    if (roleFor(ctx) !== 'main') return
     const notes = calls.get(event.toolCallId)
     if (!notes) return
     calls.delete(event.toolCallId)

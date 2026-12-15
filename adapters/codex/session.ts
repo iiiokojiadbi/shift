@@ -232,7 +232,7 @@ export class Session {
       const block = await readWorkerContext(project, this.workerWatch)
       if (block === null) return
       await observeContext(project, 'codex', this.id, 'worker-context', block.observation)
-      const text = this.workerContextDelivered ? block.notice : block.text
+      const text = [this.workerContextDelivered ? '' : block.text, block.notice].filter(Boolean).join('\n\n')
       if (text) await this.inject(text)
       if (block.watch) this.workerWatch = block.watch
       this.workerContextDelivered = true

@@ -342,6 +342,7 @@ test("a waiting letter: pi's own let-go waits for the shift, an extension's mess
   const first = (await told.on('before_agent_start', run())) as { message: { content: string } }
   expect(first.message.content).toContain('one-time project upgrade')
   expect(first.message.content).not.toContain(note.context)
+  await told.on('context_with_system', { messages: [] })
   await told.on('input', { text: 'again', source: 'interactive' })
   expect(await told.on('before_agent_start', run())).toBeUndefined()
 })
@@ -453,7 +454,7 @@ test.each(['wait', 'continue'])('a sibling cannot consume a %s letter; the origi
   expect(await ownerPrompt(rewound)).toContain('BRANCH A ONLY')
 })
 
-test('pi refreshes only the system totals when an extension ran before the waiting letter', async () => {
+test('pi sends fresh totals outside the system block when an extension ran before the waiting letter', async () => {
   const root = await project({ '.shift/OWNER.md': 'none' })
   const about = '---\nafter: wait\n---'
   const id = native.query(root, { action: 'begin', key: 'test', about, files: { 'letter.md': 'Private letter', 'board.md': 'Board' } })
@@ -470,9 +471,8 @@ test('pi refreshes only the system totals when an extension ran before the waiti
   execFileSync('bun', [join(native.plugin, 'workspace/cli.mjs'), 'case', 'create', 'Private', '--status', 'Hold'], { cwd: root })
   const delivered = await start('interactive')
   expect(delivered.result).toContain('Private letter')
-  expect(delivered.result).not.toContain('Idea groups')
-  expect(delivered.block).toContain('Hold 1')
-  expect(delivered.block).not.toContain('Hold 0')
+  expect(delivered.result).toContain('Hold 1')
+  expect(delivered.block).toContain('Hold 0')
 })
 
 test('a queued shift command keeps its waiting letter until pi records the matching owner message', async () => {
@@ -522,6 +522,7 @@ test('branch checkpoints keep a stable map for two observers, a resumed observer
   const run = async (session: ReturnType<typeof load>) => {
     const event = { systemPromptOptions: { sections: {} as Record<string, string>, contextFiles: [] }, messageType: 'user' }
     const message = await session.on('before_agent_start', event)
+    await session.on('context_with_system', { messages: [] })
     expect(JSON.stringify(event.systemPromptOptions.contextFiles)).not.toContain('API guide')
     return { block: event.systemPromptOptions.sections.shift_map, message: JSON.stringify(message ?? '') }
   }
@@ -639,6 +640,8 @@ test('a pi child process receives the map while keeping its own tools and system
       messages: [{ ...messages[0], sections: { external: 'Other plugin', shift_map: expect.stringContaining('# Original map') } }],
     })
     await writeFile(join(root, '.shift/SHIFT.md'), '# Updated map')
+    expect(JSON.stringify(await child.on('tool_result', { content: [] }))).toContain('~ .shift/SHIFT.md')
+    expect(JSON.stringify(await child.on('context_with_system', { messages }))).toContain('Original map')
     await child.on('session_compact', { reason: 'threshold' })
     const context = JSON.stringify(await child.on('context_with_system', { messages }))
     expect(context).toContain('# Updated map')
@@ -698,8 +701,11 @@ test('a terminal worker starts scoped, survives reopening, and leaves the main b
     await reopened.on('session_start')
     await writeFile(join(root, 'docs/a.md'), '---\ndescription: Worker reference\n---\n# A\n## Updated\nNew content.')
     const observe = async () => JSON.stringify(await reopened.on('context_with_system', { messages }))
-    expect(await observe()).toContain('~ docs/a.md — Updated')
+    const prepare = async () => JSON.stringify((await reopened.on('before_agent_start', run)) ?? '')
+    expect(await prepare()).toContain('~ docs/a.md — Updated')
+    expect(await prepare()).toContain('~ docs/a.md — Updated')
     expect(await observe()).not.toContain('Project knowledge updated')
+    expect(await prepare()).not.toContain('Project knowledge updated')
     await expect(reopened.call('shift_status')).rejects.toThrow('Only the main')
     expect(await reopened.call('doc_outline', { path: 'docs/a.md' })).toContain('Worker reference')
     await writeFile(join(root, '.shift/settings.toml'), 'enabled = false\n')
@@ -743,6 +749,7 @@ test('context progress reaches the next prompt once when enabled', async () => {
   await prompt()
   pi.setTokens(100_000)
   expect(await prompt()).toContain('Context estimate:')
+  await pi.on('context_with_system', { messages: [] })
   expect(await prompt()).not.toContain('Context estimate:')
 })
 
@@ -954,4 +961,41 @@ test.each(['wait', 'continue'])('a late %s result cannot change the new pi branc
   const delivered = await pi.on('before_agent_start', { messageType: 'user', systemPromptOptions: { sections: {}, contextFiles: [] } })
   expect(JSON.stringify(delivered)).not.toContain('BRANCH LETTER')
   expect(JSON.stringify(delivered)).toContain('Branch B input')
+})
+
+test('the whole main block survives edits, a dropped prompt and branch reload', async () => {
+  const root = await project({
+    '.shift/OWNER.md': 'Original rule',
+    '.shift/GLOSSARY.md': 'First term',
+    'details.md': 'Initial file',
+    '.shift/settings.toml': '[files]\nalways=["details.md"]\n',
+  })
+  const pi = load(root)
+  const prepare = async (h: ReturnType<typeof load>) => {
+    const systemPromptOptions = { sections: {}, contextFiles: [] }
+    const note = JSON.stringify((await h.on('before_agent_start', { messageType: 'user', systemPromptOptions })) ?? '')
+    return { systemPromptOptions, note }
+  }
+  await pi.on('session_start')
+  const first = await prepare(pi)
+  await pi.on('context_with_system', { messages: [] })
+  expect(JSON.stringify(first.systemPromptOptions)).toContain('Original rule')
+  for (const path of ['.shift/OWNER.md', '.shift/GLOSSARY.md', 'details.md']) await writeFile(join(root, path), 'Updated text')
+  const resumed = load(root, 0, () => pi.saved)
+  await resumed.on('session_start')
+  for (const attempt of [1, 2]) {
+    const next = await prepare(resumed)
+    expect(next.systemPromptOptions).toEqual(first.systemPromptOptions)
+    expect(next.note).toContain('OWNER.md')
+    expect(next.note).toContain('GLOSSARY.md')
+    expect(next.note).toContain('details.md')
+    expect(next.note).not.toContain('Updated text')
+    if (attempt === 2) await resumed.on('context_with_system', { messages: [] })
+  }
+  expect((await prepare(resumed)).note).not.toContain('OWNER.md')
+  await writeFile(join(root, 'rules.md'), 'Another rule')
+  await writeFile(join(root, '.shift/settings.toml'), '[files]\nowner="rules.md"\n')
+  expect((await prepare(resumed)).systemPromptOptions).toEqual(first.systemPromptOptions)
+  await resumed.on('session_compact', { reason: 'manual' })
+  expect(JSON.stringify((await prepare(resumed)).systemPromptOptions)).toContain('Another rule')
 })

@@ -1296,3 +1296,25 @@ test('a project started mid-turn discovers memory-only support before the first 
     if (total_tokens > 200000) expect(output).toContain('Update the board and working letter')
   }
 })
+
+test('worker resume appends a notice only when the transcript retained the original block', async () => {
+  const { home, root, hook, transcript } = await fixture(true)
+  const dir = join(home, 'plugins/data/shift-sessions')
+  const session = 'helper'
+  const target = join(dir, `session-${createHash('sha256').update(session).digest('hex')}.json`)
+  await bindRole(dir, target, root, 'worker')
+  const start = (source: string) => hook('SessionStart', { session_id: session, source })
+  const first = await start('startup')
+  expect(first).toContain('Unrelated decision marker.')
+  const row = JSON.parse('{"type":"response_item","payload":{"type":"message","role":"developer","content":[]}}')
+  row.payload.content.push({ text: first })
+  await appendFile(transcript, JSON.stringify(row) + '\n')
+  await writeFile(join(root, '.shift/OWNER.md'), 'Updated decision marker.')
+  const change = await start('resume')
+  expect(change).toContain('~ .shift/OWNER.md')
+  expect(change).not.toContain('Updated decision marker.')
+  expect(change).not.toContain('worker instructions')
+  expect(await hook('UserPromptSubmit', { session_id: session, prompt: 'next' })).toBe('')
+  await appendFile(transcript, '{"type":"compacted"}\n')
+  expect(await start('resume')).toContain('Updated decision marker.')
+})

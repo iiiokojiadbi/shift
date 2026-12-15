@@ -22,7 +22,6 @@ import {
   OWNER_NOT_STARTED,
   ownerStarted,
   type Project,
-  readWorkerContext,
   RESUME_COMMAND,
   RESUME_DESCRIPTION,
   RESUME_GO,
@@ -45,10 +44,12 @@ import {
   TOOL,
   TOOLS,
   unassistedInstructions,
+  type WorkerMemory,
+  workerMemory,
   type WorkerWatch,
 } from '../../../core/src/index'
 import type { LetGoDone } from '../types/index'
-import { forgetSession, loadFiles, persistMap, preparedFiles, refreshCounts, sessionKey } from './context'
+import { countsNote, forgetSession, loadFiles, persistMap, preparedFiles, sessionKey } from './context'
 import { projectOf } from './disk'
 import { handOver, loopOf } from './handover'
 import { countGrowth, keeperOf, statusText } from './hint'
@@ -111,6 +112,29 @@ async function roleOf($: EngineInterface, event?: object): Promise<ShiftRole> {
     $.ui.invalidate('tool.offer' as never)
   }
   return role
+}
+
+async function workerKey($: EngineInterface, agent?: string) {
+  return `worker-block:${await sessionKey($)}:${agent ?? ''}`
+}
+
+async function storedWorker($: EngineInterface, key: string, id: string) {
+  const saved = await $.store.get(key).catch(() => undefined)
+  if (saved !== undefined) return (saved as WorkerMemory | null) ?? undefined
+  return (await $.store.get(`worker-watch:${await $.session.id()}:${id}`).catch(() => undefined)) as WorkerWatch | undefined
+}
+
+async function workerUpdate($: EngineInterface, event: object) {
+  const key = await workerKey($, 'agentId' in event && typeof event.agentId === 'string' ? event.agentId : undefined)
+  const saved = await storedWorker($, key, 'agentId' in event && typeof event.agentId === 'string' ? event.agentId : await $.session.id())
+  if (!saved) return
+  const block = await workerMemory(await projectOf($), saved)
+  if (!block?.changed) return
+  if (!block.notice) {
+    await $.store.set(key, block.memory)
+    return
+  }
+  return { key, memory: block.memory, entries: pieces(block.notice) }
 }
 
 async function registerTools($: EngineInterface, project: Project, role: ShiftRole) {
@@ -198,12 +222,12 @@ export const register: Register = on => {
       const project = await projectOf($)
       if (!child) await registerTools($, project, role)
       const session = child ? ('agentId' in e && typeof e.agentId === 'string' ? e.agentId : undefined) : project.actor
-      const key = `worker-watch:${await $.session.id()}:${session ?? ''}`
-      const last = session ? ((await $.store.get(key).catch(() => undefined)) as WorkerWatch | undefined) : undefined
-      const block = await readWorkerContext(project, last)
-      if (block === null) return composed
-      if (session && block.watch && block.persistWatch) await $.store.set(key, block.watch).catch(() => undefined)
-      await observeContext(project, 'claude-code', session, 'prompt', block.observation)
+      const key = await workerKey($, child ? session : undefined)
+      const last = session ? await storedWorker($, key, session) : undefined
+      const block = await workerMemory(project, last)
+      if (!block) return composed
+      if (session && block.changed && !block.notice) await $.store.set(key, block.memory).catch(() => undefined)
+      await observeContext(project, 'claude-code', session, 'prompt', block.memory.observation)
       return { ...composed, sections: [...composed.sections, { id: `${PLUGIN}:map`, text: block.text, scope: 'session' }] }
     }
     // A resume, a /clear or a branch resets the state without a session start, and a new root is another project:
@@ -237,16 +261,33 @@ export const register: Register = on => {
     const role = childEvent(e) ? await roleOf($, e) : launch
     const prefix = `mcp__${PLUGIN}__`
     if (e.tool.startsWith(prefix) && !mayUseShiftTool(e.tool.slice(prefix.length), role)) return { deny: MAIN_SHIFT_TOOLS }
-    if (launch !== 'main' || !(await read($, enabled))) return next(e)
+    if (role === 'worker') {
+      const done = await next(e)
+      const path = 'file_path' in e && typeof e.file_path === 'string' ? e.file_path : undefined
+      if (
+        launch === 'main' &&
+        path &&
+        (e.tool === 'Edit' || e.tool === 'Write') &&
+        done.deny === undefined &&
+        done.isError !== true &&
+        !heldForReview(done)
+      )
+        await afterWrite(courierOf($), path)
+      if (done.deny !== undefined || heldForReview(done)) return done
+      const change = await workerUpdate($, e)
+      if (!change) return done
+      await $.store.set(change.key, change.memory)
+      return { ...done, context: [...(done.context ?? []), ...change.entries] }
+    }
+    if (role !== 'main' || !(await read($, enabled))) return next(e)
     if (e.tool === `${prefix}${TOOL}` && !isShiftReview('review' in e ? e.review : undefined)) return { deny: SHIFT_REVIEW_REQUIRED }
     const courier = courierOf($)
-    const main = role === 'main'
-    const before = main ? await beforeTool(courier) : []
+    const before = await beforeTool(courier)
     let done: Awaited<ReturnType<typeof next>>
     try {
       done = await next(e)
     } catch (error) {
-      if (main) await afterTool(courier, before, null)
+      await afterTool(courier, before, null)
       throw error
     }
     const path = 'file_path' in e && typeof e.file_path === 'string' ? e.file_path : undefined
@@ -254,10 +295,6 @@ export const register: Register = on => {
       (e.tool === 'Edit' || e.tool === 'Write') && done.deny === undefined && done.isError !== true && !heldForReview(done)
         ? path
         : undefined
-    if (!main) {
-      if (written !== undefined) await afterWrite(courier, written)
-      return done
-    }
     const notes = await afterTool(courier, before, {
       own: e.tool.startsWith(prefix),
       // The main call that ran a subagent can include the subagent's writes.
@@ -324,9 +361,9 @@ export const register: Register = on => {
     if ('text' in run) return run
     await ownerStarted(courierOf($))
     const resumed = await resumeWithInput(loopOf($), run.project)
-    if (resumed.restored) await refreshCounts($)
-    const { prompt } = resumed
-    if (prompt === undefined) return { text: resumed.text }
+    if (resumed.prompt === undefined) return { text: resumed.text }
+    const counts = resumed.restored ? await countsNote($, run.project) : ''
+    const prompt = counts ? counts + '\n\n' + resumed.prompt : resumed.prompt
     // The newest letter goes now: one waiting for the owner's message is not told again.
     const words = e.args.trim()
     if (resumed.attachments?.length) {
@@ -356,7 +393,10 @@ export const register: Register = on => {
     const run = await running($, e)
     if ('text' in run) return run
     const now = await shiftNow(loopOf($), e.args.trim(), run.project)
-    if (now.dir && isSaved(now.dir)) await refreshCounts($)
+    if (now.dir && isSaved(now.dir)) {
+      const counts = await countsNote($, run.project)
+      if (counts) now.text = counts + '\n\n' + now.text
+    }
     $.clock.after(100, () => void submitShift($, now))
 
     return {}
@@ -386,6 +426,8 @@ export const register: Register = on => {
   // A prepared summary may be installed without a fresh session.compact. PostCompact identifies the cause,
   // and the stored boundary proves replacement. Neither the summary nor a token drop proves both.
   on('classic.PostCompact', async ($, e, next) => {
+    if (e.session_id === (await $.session.id()) && (e.agent_id || (await roleOf($)) === 'worker'))
+      await $.store.set(await workerKey($, e.agent_id), null)
     if (e.agent_id === undefined && (await roleOf($)) === 'main' && (await read($, enabled))) {
       const session = await $.session.id()
       if (e.session_id === session) await update($, autoBoundary, () => (e.trigger === 'auto' ? session : null))
@@ -414,6 +456,14 @@ export const register: Register = on => {
   on('prompt.submit', async ($, e, next) => {
     const owner = !e.isMeta && !childEvent(e) && OWNER_ORIGINS.has(e.origin?.kind ?? '')
     const role = await roleOf($, e)
+    if (role === 'worker') {
+      const change = await workerUpdate($, e)
+      if (!change) return next(e)
+      const entered = await next({ ...e, context: [...(e.context ?? []), ...change.entries] })
+      if (!('drop' in entered) && (!entered.context || change.entries.every(item => entered.context?.includes(item))))
+        await $.store.set(change.key, change.memory)
+      return entered
+    }
     if (role !== 'main' || !(await read($, enabled))) return next(e)
     if (owner) await update($, resumeKick, () => false)
     // While a shift waits for its turn to end or lets the history go, the owner's message is held and goes after the
@@ -431,7 +481,10 @@ export const register: Register = on => {
     }
     // A message queued while a tool runs does not start a run: what changed meanwhile may be that tool's.
     const told = await atPrompt(courierOf($), { runStarts: false, owner })
-    if (told.waiting && isSaved(told.waiting)) await refreshCounts($)
+    if (told.waiting && isSaved(told.waiting)) {
+      const counts = await countsNote($, await projectOf($))
+      if (counts) told.notes.unshift(counts)
+    }
     if (told.notes.length === 0) {
       const entered = await next(e)
       if (!('drop' in entered)) await told.delivered()
@@ -464,7 +517,13 @@ export const register: Register = on => {
   // raised (handover.ts), so everything admitted after the compaction reads the letter first. Only the token readings
   // pass back to the shift loop.
   on('session.compact', async ($, e, next) => {
-    if ((await roleOf($, e)) !== 'main' || !(await read($, enabled))) return next(e)
+    const role = await roleOf($, e)
+    if (role === 'worker') {
+      const done = await next(e)
+      if (done.messages !== undefined && e.trigger !== 'precompute') await $.store.set(await workerKey($, e.agentId), null)
+      return done
+    }
+    if (role !== 'main' || !(await read($, enabled))) return next(e)
     const automatic = e.trigger === 'auto'
     const preparing = e.trigger === 'precompute'
     const instructions = automatic || preparing ? unassistedInstructions((await projectOf($)).settings.files) : undefined

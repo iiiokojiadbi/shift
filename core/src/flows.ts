@@ -427,7 +427,29 @@ export async function readWorkerContext(project: Project, previous?: WorkerWatch
     notice: '',
     persistWatch: false,
   }))
-  return { ...block, ...changes, text: changes.notice ? `${block.text}\n\n${changes.notice}` : block.text }
+  return { ...block, ...changes }
+}
+
+export type WorkerMemory = {
+  root: string
+  observation: ReturnType<typeof renderWorkerContext>['observation']
+  watch?: WorkerWatch
+}
+
+// The rendered files belong to the history. Advance the watch separately, only when the host accepts a notice.
+export async function workerMemory(project: Project, saved?: WorkerMemory | WorkerWatch) {
+  const prior = saved?.root === project.root && 'observation' in saved && saved.observation.role === 'worker' ? saved : undefined
+  const watch = saved && 'files' in saved ? saved : prior?.watch
+  const current = await readWorkerContext(project, watch)
+  if (!current) return null
+  const observation = prior?.observation ?? current.observation
+  const memory = { root: project.root, observation, watch: current.watch }
+  return {
+    memory,
+    text: [observation.doctrine, observation.files].filter(Boolean).join('\n\n'),
+    notice: current.notice,
+    changed: !prior || current.persistWatch,
+  }
 }
 
 async function sharedRecords(project: Project, role: 'main' | 'worker', allowed?: ReturnType<typeof workerAccess>): Promise<SessionFile[]> {
