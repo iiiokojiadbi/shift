@@ -1,6 +1,6 @@
 import type { TestBody } from 'claude-code/testing'
 import { expect, mock, test } from 'claude-code/testing'
-import { doctrine, growthOf, SHIFT_NOW, shiftFill } from '../../../core/src/index'
+import { doctrine, growthOf, MOD_HOST, SHIFT_NOW, shiftFill } from '../../../core/src/index'
 import { archiveFixture, emptyArchive } from '../../../core/test/archive-fixture'
 import { BOARD, LETTER, OWNER, TRAPS } from '../../../core/test/data'
 import { claudeStore, projectOf } from '../hooks/disk'
@@ -1646,3 +1646,87 @@ test('a dropped child prompt leaves one restore for the next parallel tool resul
   expect(JSON.stringify(results)).toContain('# Restored map')
   expect(await read()).toBeUndefined()
 })
+
+for (const first of ['name', 'terminal'])
+  test('a named worker waits for both startup events, first ' + first, async ($, on) => {
+    const files = project()
+    files.set('/user/.shift/clients.toml', `[${MOD_HOST}.roles]\nwriter="worker"`)
+    files.set('/proj/.shift/SHIFT.md', '# Named map')
+    files.set('/proj/.shift/OWNER.md', '## Test\n- Hidden marker\n  Permanent main\n- Shared marker\n  Permanent worker')
+    files.set('/proj/.shift/workspace-id', '3ae6434e-2939-48f5-bc7d-f64660177371')
+    const archive = stubSession(on, files, [], undefined, undefined, undefined, undefined, undefined, 'manual', { env: { HOME: '/user' } })
+    const store = stubRoleStore(on)
+    const registered: string[] = []
+    on('tool.register', (_$, e) => {
+      registered.push(e.name)
+      return { value: undefined as never }
+    })
+    on('session.start', (_$, e) => e)
+    on('classic.SessionStart', () => ({}))
+    on('classic.PostCompact', () => ({}))
+    let drop = true
+    on('prompt.submit', (_$, e) => {
+      if (drop) return first === 'name' ? { drop: 'Cancelled' } : { text: e.text }
+      return { text: e.text, context: e.context }
+    })
+    const start = () => $.session.start({ cwd: '/proj', surface: 'terminal', isInteractive: true })
+    const name = () => $.classic.SessionStart({ source: 'startup', agent_type: 'WRITER', session_id: 'sess' })
+    if (first === 'name') await name()
+    else await start()
+    expect(registered).toEqual([])
+    if (first === 'name') await start()
+    else await name()
+    expect(store.get('role:sess')).toBe('worker')
+    expect(registered).toContain('shift_record')
+    expect(registered).not.toContain('shift')
+    const submit = async () => String((await $.prompt.submit({ text: 'read', origin: { kind: 'composer' }, wait: false })).context)
+    await submit()
+    expect(archive.contexts).toEqual([])
+    drop = false
+    const text = await submit()
+    expect(archive.contexts.map(row => row.session)).toEqual(['sess'])
+    expect(text).toContain('Use shift_record')
+    expect(text).toContain('# Named map')
+    expect(text).toContain('Shared marker')
+    expect(text).not.toContain('Hidden marker')
+    expect(await submit()).not.toContain('# Named map')
+    const edit = {
+      tool: 'mcp__shift__shift_record',
+      action: 'replace',
+      name: 'GLOSSARY.md',
+      revision: 'new',
+      lines: 'all',
+      replacement: '## Trial\nMeans: Test',
+    }
+    expect((await $.tool.call({ ...edit, agentId: 'child' } as never)).deny).toBeTruthy()
+    expect((await $.tool.call(edit as never)).deny).toBeUndefined()
+    await $.classic.PostCompact({ trigger: 'auto', session_id: 'sess', compact_summary: 'summary' })
+    await $.classic.SessionStart({ source: 'compact', session_id: 'sess' })
+    drop = true
+    await submit()
+    drop = false
+    const read = async () => (await $.tool.call({ tool: 'mcp__shift__shift_read', path: '.shift/SHIFT.md' } as never)).context
+    const results = await Promise.all([read(), read()])
+    expect(results.filter(Boolean)).toHaveLength(1)
+    expect(JSON.stringify(results)).toContain('# Named map')
+    expect(JSON.stringify(results)).toContain('Use shift_record')
+    expect(archive.contexts.filter(row => row.kind !== 'read')).toHaveLength(2)
+    const resume = async (access: string) => {
+      files.set('/user/.shift/clients.toml', `[${MOD_HOST}.roles]\nwriter="${access}"`)
+      await $.classic.SessionStart({ source: 'resume', session_id: 'sess', agent_type: 'writer' })
+    }
+    await resume('sub')
+    drop = true
+    await submit()
+    drop = false
+    const changed = await submit()
+    expect(changed).toContain('Only the main session')
+    expect(changed).not.toContain('# Named map')
+    expect((await $.tool.call(edit as never)).deny).toBeTruthy()
+    expect(await submit()).not.toContain('Only the main session')
+    await resume('worker')
+    const restored = await submit()
+    expect(restored).toContain('Use shift_record')
+    expect(restored).not.toContain('# Named map')
+    expect(archive.contexts.filter(row => row.kind !== 'read')).toHaveLength(4)
+  })

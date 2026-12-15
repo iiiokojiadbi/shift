@@ -8,6 +8,7 @@ description: Start a project, restore a letter, delegate to workers and track wo
 - Start in a project
   - Client profiles
   - Named OMP workers
+  - Named terminal workers
   - Optional Herdr integration
 - What carries forward
 - Cases and ideas
@@ -15,7 +16,7 @@ description: Start a project, restore a letter, delegate to workers and track wo
 <!-- /toc -->
 
 ## Start in a project
-<!-- shift:summary Find shift commands and configure client profiles, named OMP workers or Herdr launches. -->
+<!-- shift:summary Find shift commands and configure client profiles, named terminal workers or Herdr launches. -->
 
 Open a session in the project and give the agent work. Shift stays out of a project until you ask for it: it writes nothing there, adds nothing to the agent's prompt and sends no reminders. Say "start Shift" and the agent starts it — commented settings in `.shift/settings.toml`, an empty board and a shared [decision language rule](records.md#starting-a-project) — then sees the documentation map and record instructions. The agent maintains its board at every [support level](../README.md#support-levels). At level 1 the host controls compaction. The final reminder asks the agent to update its working letter. At levels 2 and 3 the agent chooses when to shift.
 
@@ -64,9 +65,17 @@ Start a new interactive chat with `omp --agent-name writer` to edit shared recor
 
 An exact match takes precedence over Herdr detection. Unlisted names keep normal role detection. Built-in tasks, `SHIFT_PROFILE=sub` and the host profile `sub` remain read-only even when the name maps to `worker`. The host profile `off` disables all roles. On resume, Shift checks edit access again. Anyone who can choose the launch name can select a configured role. These settings govern Shift tools only.
 
+### Named terminal workers
+
+The [terminal mod](adapters.md#claude-code) can use the name reported at session startup. Update every client sharing the file first. Shift 0.62.0 and earlier disable Shift when they encounter the new table.
+
+Use the same syntax as [named OMP workers](#named-omp-workers). Replace `omp` in the table header with the mod's [host identifier](../core/src/observed-context.ts). Keep a separate table per host. For a configured agent named `writer`, set `writer = "worker"` and launch a fresh terminal with `--agent writer`. Use `"sub"` for a reader. The name is a role selector. Anyone who can start that agent can select its role. Built-in children remain read-only, even with a matching name.
+
+The mod waits for the host to report the launch identity when names are configured. An unnamed or unlisted launch follows normal detection. A named terminal can replace the host system prompt, so the shared block comes with its first accepted input. For the other clients, use a [dedicated worker terminal](#optional-herdr-integration). A settings profile, a chat title or an agent that can change mid-chat cannot establish a worker launch.
+
 ### Optional Herdr integration
 
-Herdr is optional. With the default profile and no matching OMP role, a chat started outside Herdr or in a top-level Herdr terminal is a main session with the capabilities of its host. A chat launched in a child terminal is a worker from startup. Send the task as usual. Shift also recognizes the host’s built-in subagents. [Herdr Core](https://github.com/herdrdev/herdr-core)
+Herdr is optional. With the default profile and no matching named role, a chat started outside Herdr or in a top-level Herdr terminal is a main session with the capabilities of its host. A chat launched in a child terminal is a worker from startup. Send the task as usual. Shift also recognizes the host’s built-in subagents. [Herdr Core](https://github.com/herdrdev/herdr-core)
 
 Install Shift in each host you use and make `hc` available on PATH. From the main Herdr terminal, launch a worker with its usual role template. If you write your own template or launch the program directly, use the following commands.
 
@@ -84,7 +93,7 @@ To check the relationship, run `hc get <terminal-id> --json` and inspect `parent
 
 In a project with Shift enabled, a Herdr worker receives short instructions, the saved documentation map (`SHIFT.md`), applicable [owner decisions](records.md#ownermd-glossarymd-shiftmd) and project terms (`GLOSSARY.md`) with its first task and again after compaction. It can open a mapped document with `shift_read`, inspect its headings with `doc_outline`, or find references with `docs_mentioning` where configured. The main chat owns the board, letters and shifts. Workers keep their role through compaction and resume.
 
-In `auto`, a live worker terminal with a parent ID verified by `hc get` receives [shared edit access](#client-profiles) unless a [named OMP role](#named-omp-workers) limits it to reading. Use `SHIFT_PROFILE=sub` for a read-only launch. The host controls shell and filesystem access.
+In `auto`, a live worker terminal with a parent ID verified by `hc get` receives [shared edit access](#client-profiles) unless a [named role](#named-terminal-workers) limits it to reading. Use `SHIFT_PROFILE=sub` for a read-only launch. The host controls shell and filesystem access.
 
 Codex gives a built-in subagent the same worker context when it starts. After its own compaction the next prompt or tool hook restores the block once the replacement appears in its rollout. A host that forks the parent's history can copy previously delivered text into a child. A shared tool picker can list main-only tools. Shift checks access when each tool runs.
 

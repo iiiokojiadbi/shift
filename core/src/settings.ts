@@ -1,6 +1,6 @@
 import { DOCS_MAX_DEPTH, DOCS_PINNED_MAX_CHARS, GLOSSARY, OWNER, SETTINGS, SHIFT_FILE } from './layout'
 import { quote } from './markdown'
-import { CONTEXT_HOSTS, type ContextHost } from './observed-context'
+import { CONTEXT_HOSTS, type ContextHost, MOD_HOST } from './observed-context'
 import { isInside, normalize } from './paths'
 
 // The owner's settings for one project; the agent does not edit them.
@@ -344,30 +344,34 @@ function readSections(text: string): { sections: Sections; version: number } | s
 
 export const CLIENT_FILE = '.shift/clients.toml'
 export type ClientProfile = 'auto' | 'sub' | 'off'
-export type ClientPolicy = { profile: ClientProfile; ompRole?: 'worker' | 'sub' }
+export type ClientPolicy = { profile: ClientProfile; namedRole?: 'worker' | 'sub'; needsName?: boolean }
 
 export function clientProfile(host: ContextHost, text?: string, override?: string): ClientProfile {
   return clientPolicy(host, text, override).profile
 }
 
-// Validate the shared file even when this client does not use its OMP roles.
+// Validate the shared file even when this client does not use named roles.
 export function clientPolicy(host: ContextHost, text?: string, override?: string, agentName?: string): ClientPolicy {
   const disabled: ClientPolicy = { profile: 'off' }
   if (override && override !== 'sub' && override !== 'auto') return disabled
   const file = readSections(text ?? '')
   if (typeof file === 'string') return disabled
-  const roles = new Set<string>()
-  const agent = host === 'omp' ? agentName?.trim().toLowerCase() : undefined
+  const agent = agentName?.trim().toLowerCase()
   const policy: ClientPolicy = { profile: 'auto' }
   for (const [table, rows] of file.sections) {
-    if (table && table !== 'clients' && table !== 'omp.roles') return disabled
+    const named = table === 'omp.roles' || table === `${MOD_HOST}.roles`
+    if (table && table !== 'clients' && !named) return disabled
+    const roles = new Set<string>()
     for (const { name, value } of rows) {
       if (!name) continue
-      if (table === 'omp.roles') {
+      if (named) {
         const key = name.toLowerCase()
         if (roles.has(key) || (value !== 'worker' && value !== 'sub')) return disabled
         roles.add(key)
-        if (key === agent) policy.ompRole = value
+        if (table === `${host}.roles`) {
+          if (agent === undefined) policy.needsName = true
+          if (key === agent) policy.namedRole = value
+        }
         continue
       }
       if (!table || !CONTEXT_HOSTS.some(id => id === name) || (value !== 'auto' && value !== 'sub' && value !== 'off')) return disabled

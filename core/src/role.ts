@@ -31,10 +31,13 @@ export async function launchProfile(host: ContextHost, port?: StartupRolePort): 
 }
 
 export async function ompAccess(port: StartupRolePort, name: string | undefined, child: boolean, restricted: boolean) {
-  const { profile, ompRole } = await launchPolicy('omp', port, name)
-  const role = await startupRole(child, restricted || ompRole ? 'worker' : undefined, port, { profile })
+  return agentAccess(port, await launchPolicy('omp', port, name), child, restricted)
+}
+
+export async function agentAccess(port: StartupRolePort, { profile, namedRole }: ClientPolicy, child: boolean, restricted: boolean) {
+  const role = await startupRole(child, restricted || namedRole ? 'worker' : undefined, port, { profile })
   const editShared =
-    role === 'worker' && !child && profile === 'auto' && (ompRole ? ompRole === 'worker' : await workerEditing(port, profile))
+    role === 'worker' && !child && profile === 'auto' && (namedRole ? namedRole === 'worker' : await workerEditing(port, profile))
   return { role, editShared }
 }
 

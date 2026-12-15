@@ -5,11 +5,12 @@ import {
   acknowledgeWrite,
   afterTool,
   afterWrite,
+  agentAccess,
   atPrompt,
   beforeTool,
   checkpointChanged,
   CLIENT_FILE,
-  clientProfile,
+  clientPolicy,
   type Courier,
   FRESH_GAUGE,
   FRESH_LOOKS,
@@ -21,6 +22,7 @@ import {
   lookupPath,
   MAIN_SHIFT_TOOLS,
   mayUseShiftTool,
+  MOD_HOST,
   observeContext,
   OWNER_NOT_STARTED,
   ownerStarted,
@@ -43,14 +45,12 @@ import {
   SOURCES,
   startSession,
   STARTUP_LOOKUP_TIMEOUT,
-  startupRole,
   TASKS_COMMAND,
   TASKS_DESCRIPTION,
   tasksView,
   TOOL,
   TOOLS,
   unassistedInstructions,
-  workerEditing,
   type WorkerMemory,
   type WorkerWatch,
 } from '../../../core/src/index'
@@ -85,6 +85,8 @@ function childEvent(event: object): boolean {
 const nonTerminal = atom({ plugin: 'shift', key: 'nonTerminal' } as const, false)
 const restoring = atom({ plugin: 'shift', key: 'restoringChildren' } as const, [] as string[])
 const editor = atom({ plugin: 'shift', key: 'workerEditing' } as const, false)
+const sendingNamed = atom({ plugin: 'shift', key: 'sendingNamed' } as const, false)
+const launchAgent = atom({ plugin: 'shift', key: 'launchAgent' } as const, { name: null as string | null, pending: false })
 const launchRole = atom({ plugin: 'shift', key: 'launchRole' } as const, null as ShiftRole | 'off' | null)
 
 async function lookupTerminal($: EngineInterface, argv: readonly string[]) {
@@ -112,16 +114,18 @@ async function roleOf($: EngineInterface, event?: object, teammate = false): Pro
         return 'unverified'
       }
     }
-    const profile = clientProfile('claude-code', config, await $.env.get('SHIFT_PROFILE'))
+    const override = await $.env.get('SHIFT_PROFILE')
+    const policy = clientPolicy(MOD_HOST, config, override, (await read($, launchAgent)).name ?? undefined)
+    if (policy.needsName) return 'unverified'
     const evidence: Record<string, string | undefined> = {
       HC_TERMINAL_ID: await $.env.get('HC_TERMINAL_ID'),
       HC_PARENT: await $.env.get('HC_PARENT'),
     }
     let snapshot: Promise<string> | undefined
     const port = { env: (name: string) => evidence[name], run: (argv: readonly string[]) => (snapshot ??= lookupTerminal($, argv)) }
-    launch = profile === 'off' ? 'off' : await startupRole(false, undefined, port, { profile })
-    const edit = launch === 'worker' && (await workerEditing(port, profile))
-    await update($, editor, () => edit)
+    const access = await agentAccess(port, policy, false, false)
+    launch = policy.profile === 'off' ? 'off' : access.role
+    await update($, editor, () => access.editShared)
     const verified = launch
     await update($, launchRole, () => verified)
   }
@@ -163,22 +167,75 @@ async function claimRestore($: EngineInterface, key: string) {
 }
 
 async function workerUpdate($: EngineInterface, event: object) {
-  const key = await workerKey($, 'agentId' in event && typeof event.agentId === 'string' ? event.agentId : undefined)
-  const saved = await storedWorker($, key, 'agentId' in event && typeof event.agentId === 'string' ? event.agentId : await $.session.id())
-  const restore = childEvent(event) && (await read($, restoring)).includes(key)
-  if (!saved && !restore) return
-  const block = await registerSub(await projectOf($), !childEvent(event) && (await read($, editor))).context(restore ? undefined : saved)
-  if (block && restore) {
-    if (!(await claimRestore($, key))) return
-    return { key, restore: true, memory: { ...block.memory, classic: true }, entries: pieces(block.text) }
+  const child = childEvent(event)
+  const named = !child && !!(await read($, launchAgent)).name
+  if (named) {
+    // Parallel results can arrive before the first input or after replacement.
+    let claimed = false
+    await update($, sendingNamed, busy => {
+      claimed = !busy
+      return true
+    })
+    if (!claimed) return
   }
-  if (block && saved && 'classic' in saved) Object.assign(block.memory, { classic: true })
-  if (!block?.changed) return
-  if (!block.notice) {
-    await $.store.set(key, block.memory)
-    return
+  let offered = false
+  try {
+    const agent = 'agentId' in event && typeof event.agentId === 'string' ? event.agentId : undefined
+    const key = await workerKey($, agent)
+    const saved = await storedWorker($, key, agent ?? (await $.session.id()))
+    const restore = child && (await read($, restoring)).includes(key)
+    if (!saved && !restore && !named) return
+    const project = await projectOf($)
+    const block = await registerSub(project, !child && (await read($, editor))).context(restore ? undefined : saved)
+    if (!block) return
+    const prior = saved && 'observation' in saved ? saved : undefined
+    const full = restore || (named && (!prior || !('named' in prior)))
+    const permissions = named && !!prior && !!prior.editShared !== block.memory.editShared
+    const memory = named
+      ? { ...block.memory, named: true }
+      : restore || (prior && 'classic' in prior)
+        ? { ...block.memory, classic: true }
+        : block.memory
+    if (!full && !block.changed) return
+    const text = full ? block.text : [permissions && memory.observation.doctrine, block.notice].filter(Boolean).join('\n\n')
+    if (!text) {
+      await $.store.set(key, memory).catch(() => undefined)
+      return
+    }
+    if (restore && !(await claimRestore($, key))) return
+    offered = true
+    return { key, restore, named, memory, entries: pieces(text), project, session: agent ?? project.actor, observe: full || permissions }
+  } finally {
+    if (named && !offered) await update($, sendingNamed, () => false)
   }
-  return { key, memory: block.memory, entries: pieces(block.notice) }
+}
+
+async function finishWorkerUpdate($: EngineInterface, change: NonNullable<Awaited<ReturnType<typeof workerUpdate>>>, accepted: boolean) {
+  try {
+    if (accepted) {
+      await $.store.set(change.key, change.memory).catch(() => undefined)
+      if (change.observe) await observeContext(change.project, MOD_HOST, change.session, 'prompt', change.memory.observation)
+    } else if (change.restore) {
+      await update($, restoring, keys => [...keys.filter(k => k !== change.key), change.key])
+    }
+  } finally {
+    if (change.named) await update($, sendingNamed, () => false)
+  }
+}
+
+async function startTerminal($: EngineInterface) {
+  let role = await roleOf($)
+  if (role === 'unverified' && (await read($, launchRole)) === null) {
+    let pending = false
+    await update($, launchAgent, current => {
+      pending = current.name === null
+      return { ...current, pending }
+    })
+    if (pending) return
+    role = await roleOf($)
+  }
+  if (role === 'main') await begin($, await projectOf($, 'start'))
+  else if (role === 'worker') await registerTools($, await projectOf($), role)
 }
 
 async function registerTools($: EngineInterface, project: Project, role: ShiftRole) {
@@ -245,14 +302,32 @@ export const register: Register = on => {
     }) as never,
   )
 
+  // The two startup events run concurrently. A named terminal uses its own
+  // system prompt, so its first accepted input carries the shared block.
+  on('classic.SessionStart', async ($, e, next) => {
+    if (!e.agent_id && !(e.source === 'compact' && !e.agent_type)) {
+      const name = e.agent_type?.trim() ?? ''
+      let pending = false
+      let changed = false
+      await update($, launchAgent, current => {
+        pending = current.pending
+        changed = current.name !== null && (current.name !== name || e.source === 'resume')
+        return { name, pending: false }
+      })
+      if (changed) {
+        await update($, editor, () => false)
+        await update($, launchRole, () => null)
+      }
+      if (pending) await startTerminal($)
+    }
+    return next(e)
+  }).catch((_$, e, next) => next(e))
+
   on('session.start', async ($, e, next) => {
     if (!childEvent(e)) {
       const inactive = e.isInteractive === false || (e.surface != null && e.surface !== 'terminal')
       await update($, nonTerminal, () => inactive)
-      if (inactive) return next(e)
-      const role = await roleOf($)
-      if (role === 'main') await begin($, await projectOf($, 'start'))
-      else if (role === 'worker') await registerTools($, await projectOf($), role)
+      if (!inactive) await startTerminal($)
     }
     return next(e)
   })
@@ -283,7 +358,10 @@ export const register: Register = on => {
     if (role !== 'main') {
       if (role !== 'worker') return composed
       const project = await projectOf($)
-      if (!child) await registerTools($, project, role)
+      if (!child) {
+        await registerTools($, project, role)
+        if ((await read($, launchAgent)).name) return composed
+      }
       const session = child ? ('agentId' in e && typeof e.agentId === 'string' ? e.agentId : undefined) : project.actor
       const key = await workerKey($, child ? session : undefined)
       const restore = child && session && (await read($, restoring)).includes(key)
@@ -343,7 +421,7 @@ export const register: Register = on => {
       if (done.deny !== undefined || heldForReview(done)) return done
       const change = await workerUpdate($, e)
       if (!change) return done
-      await $.store.set(change.key, change.memory).catch(() => undefined)
+      await finishWorkerUpdate($, change, true)
       return { ...done, context: [...(done.context ?? []), ...change.entries] }
     }
     if (role !== 'main' || !(await read($, enabled))) return next(e)
@@ -538,11 +616,10 @@ export const register: Register = on => {
       let accepted = false
       try {
         const entered = await next({ ...e, context: [...(e.context ?? []), ...change.entries] })
-        accepted = !('drop' in entered) && (!entered.context || change.entries.every(item => entered.context?.includes(item)))
-        if (accepted) await $.store.set(change.key, change.memory).catch(() => undefined)
+        accepted = entered.drop === undefined && change.entries.every(item => entered.context?.includes(item))
         return entered
       } finally {
-        if (change.restore && !accepted) await update($, restoring, keys => [...keys.filter(k => k !== change.key), change.key])
+        await finishWorkerUpdate($, change, accepted)
       }
     }
     if (role !== 'main' || !(await read($, enabled))) return next(e)

@@ -49,6 +49,8 @@ claude plugin marketplace add iiiokojiadbi/agent-plugins
 claude plugin install shift@iiiokojiadbi
 ```
 
+A [named terminal worker](docs/workflow.md#named-terminal-workers) can use shared records with `--agent`. Built-in helpers keep read access only.
+
 ### pi
 
 **Level 3 · Full support.**

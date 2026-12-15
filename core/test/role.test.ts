@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test'
+import { MOD_HOST } from '../src/observed-context'
 import { lookupPath, ompAccess, startupRole, type StartupRolePort, workerEditing } from '../src/role'
-import { clientProfile } from '../src/settings'
+import { clientPolicy, clientProfile } from '../src/settings'
 
 function terminal(vars: Record<string, string> = {}, reply?: unknown) {
   const calls: (readonly string[])[] = []
@@ -118,4 +119,14 @@ test('editing requires a live worker terminal in auto and checks the supplied pa
     new Error('Lookup failed'),
   ])
     expect(await workerEditing(terminal(env, reply).port, 'auto')).toBe(false)
+})
+
+test('named roles apply only in their own terminal and distinguish an unknown name from a plain launch', () => {
+  const cfg = named + `\n[${MOD_HOST}.roles]\ndoc-writer = "sub"`
+  expect(clientPolicy(MOD_HOST, cfg).needsName).toBe(true)
+  expect(clientPolicy(MOD_HOST, cfg, undefined, '')).toEqual({ profile: 'auto' })
+  expect(clientPolicy(MOD_HOST, cfg, undefined, 'DOC-writer').namedRole).toBe('sub')
+  expect(clientPolicy('omp', cfg, undefined, 'doc-writer').namedRole).toBe('worker')
+  expect(clientPolicy('pi', cfg, undefined, 'doc-writer')).toEqual({ profile: 'auto' })
+  expect(clientProfile('pi', cfg + '\nDOC-writer = "worker"')).toBe('off')
 })

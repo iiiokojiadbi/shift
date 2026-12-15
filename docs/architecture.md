@@ -96,6 +96,8 @@ Each is one place for its concern; the interface is what a caller must know.
 
 Host adapters establish the role before delivering main context or dispatching tools. `startupRole` in `role.ts` combines native child identity, a saved worker role and evidence from launchers. The adapter supplies a `StartupRolePort` for the host's launch environment and time-limited process execution. Shared services read the local client file but omit launcher evidence and environment overrides because those identify the service process.
 
+For a host that identifies a standalone agent at startup, `clientPolicy` matches the host's own role table. `agentAccess` applies child restrictions, the client profile and any explicit role before checking the launcher for edit permission. Keep host-specific startup ordering and delivery in the adapter.
+
 To integrate another orchestrator, add a source to `startupSources` in the core. Return `undefined` when that orchestrator is absent, `worker` or `main` for a verified launch, and `unverified` when present evidence cannot be resolved. Any verified worker takes precedence. An unresolved launch cannot acquire main privileges. For hosts that require literal declarations of environment variables or executable names, add the new source’s capabilities to the adapter as well. The same tool checks and per-chat persistence apply across launchers. `mayUseShiftTool` checks the caller before the tool table loads the project, including calls through a shared catalog.
 
 ## How a shift runs

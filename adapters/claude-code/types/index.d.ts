@@ -139,6 +139,8 @@ declare module 'claude-code' {
       // false when the project's settings turn the mod off.
       enabled: boolean
       nonTerminal: boolean
+      sendingNamed: boolean
+      launchAgent: { name: string | null; pending: boolean }
       workerEditing: boolean
       restoringChildren: string[]
       launchRole: 'main' | 'worker' | 'unverified' | 'off' | null
