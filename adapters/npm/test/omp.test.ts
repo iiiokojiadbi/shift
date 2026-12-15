@@ -1,8 +1,10 @@
 import { afterAll, expect, test } from 'bun:test'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { BOARD } from '../../../core/test/data'
+import { BOARD, LETTER } from '../../../core/test/data'
 import shift, { type OmpPort } from '../omp'
+import type { CompactOptions, Entry } from '../omp-turn'
+import { nodeStore } from '../store'
 import { cleanup, scratch } from './scratch'
 
 afterAll(cleanup)
@@ -18,10 +20,13 @@ async function project(title: string) {
   return root
 }
 
-function host(cwd: string, mode = 'tui', kind: 'main' | 'sub' = 'main') {
-  const entries: { customType: string; data: unknown }[] = []
+function host(cwd: string, mode = 'tui', kind: 'main' | 'sub' = 'main', sendUserMessage?: OmpPort['sendUserMessage']) {
+  const entries: Entry[] = []
   const ctx = {
     mode,
+    compact: undefined as undefined | ((options: CompactOptions) => Promise<void>),
+    isIdle: () => true,
+    hasPendingMessages: () => false,
     cwd,
     agent: { kind },
     sessionManager: { getSessionId: () => 'one', getBranch: () => entries, getEntries: () => entries },
@@ -31,14 +36,18 @@ function host(cwd: string, mode = 'tui', kind: 'main' | 'sub' = 'main') {
   let active = ['another_plugin']
   const tools = new Map<string, Parameters<OmpPort['registerTool']>[0]>()
   const handlers = new Map<string, (event: unknown, context: typeof ctx) => Promise<unknown>>()
+  const commands = new Map<string, Parameters<OmpPort['registerCommand']>[1]>()
   shift({
+    sendUserMessage,
     on(name, fn) {
       handlers.set(name, fn as (event: unknown, context: typeof ctx) => Promise<unknown>)
     },
     registerTool(tool) {
       tools.set(tool.name, tool)
     },
-    registerCommand() {},
+    registerCommand(name, cmd) {
+      commands.set(name, cmd)
+    },
     getActiveTools: () => active,
     setActiveTools: async names => {
       active = names
@@ -48,14 +57,14 @@ function host(cwd: string, mode = 'tui', kind: 'main' | 'sub' = 'main') {
     },
   })
   const emit = (name: string, event: unknown = {}) => handlers.get(name)!(event, ctx)
-  const prepare = async () =>
-    (await emit('before_agent_start', { systemPrompt: ['original'] })) as
-      | { systemPrompt: string[]; message?: { content: string } }
+  const prepare = async (prompt = '') =>
+    (await emit('before_agent_start', { systemPrompt: ['original'], prompt })) as
+      | { systemPrompt: string[]; message?: { customType: string; content: string } }
       | undefined
   const prompt = async () => (await prepare())?.systemPrompt.join('\n') ?? ''
   const note = async () => (await prepare())?.message?.content ?? ''
   const execute = (name: string, args = {}) => tools.get(name)!.execute('id', args, undefined, undefined, ctx)
-  return { ctx, entries, active: () => active, tools, emit, prompt, note, execute }
+  return { ctx, entries, prepare, commands, active: () => active, tools, emit, prompt, note, execute }
 }
 
 test('OMP exposes memory only, follows the active project and restores the block after host compaction', async () => {
@@ -63,7 +72,7 @@ test('OMP exposes memory only, follows the active project and restores the block
   await h.emit('session_start')
   expect(h.active()).toContain('another_plugin')
   expect(h.active()).toContain('shift_record')
-  expect(h.tools.has('shift')).toBeFalse()
+  expect(h.active()).not.toContain('shift')
   const first = await h.prompt()
   expect(first).toContain('original')
   expect(first).toContain('Shift level 1')
@@ -180,4 +189,272 @@ test('revived tasks keep earlier inputs and append worker changes at the origina
   expect(JSON.stringify(seen)).not.toContain('New body')
   messages.push({ role: 'assistant', content: 'done' })
   expect((await run()).messages.slice(0, seen.messages.length)).toEqual(seen.messages)
+})
+
+async function until(ready: () => boolean) {
+  for (let i = 0; i < 300 && !ready(); i++) await Bun.sleep(10)
+  expect(ready()).toBe(true)
+}
+
+const compactEntry = { id: 'replacement', summary: 'new history', firstKeptEntryId: 'kept' }
+const stop = () => ({
+  signal: new AbortController().signal,
+  session_id: 'fresh-provider-session',
+  last_assistant_message: { stopReason: 'stop' },
+})
+
+async function terminal(level = 3) {
+  const root = await project('Topic')
+  await writeFile(join(root, '.shift/settings.toml'), 'commit = true\n[docs]\ndirs=[]\n')
+  await writeFile(join(root, '.shift/letter.md'), LETTER)
+  const sent: string[] = []
+  const h = host(
+    root,
+    'tui',
+    'main',
+    level === 3
+      ? async text => {
+          sent.push(text)
+        }
+      : undefined,
+  )
+  const calls: CompactOptions[] = []
+  const replace = async () => {
+    h.entries.push({ ...JSON.parse('{"type":"compaction"}'), ...compactEntry })
+    await h.emit('session_compact', { compactionEntry: compactEntry })
+  }
+  h.ctx.compact = async options => {
+    calls.push(options)
+    await replace()
+    options.onComplete(compactEntry)
+  }
+  await h.emit('session_start')
+  const request = (after = 'wait') => h.execute('shift', { review: 'no_changes_needed', after, letter: '.shift/letter.md' })
+  const end = async () => {
+    await h.emit('session_stop', stop())
+    await h.emit('agent_end')
+  }
+  const parked = () => until(() => h.entries.some(e => e.customType === 'shift:wait'))
+  const record = async () => JSON.parse(await nodeStore.archive!(root, JSON.stringify({ action: 'read', id: 's-0000000000000001' })))
+  const commit = (message: { customType: string; content: string }) =>
+    h.entries.push({ ...JSON.parse('{"type":"custom_message"}'), ...message })
+  return { ...h, sent, calls, request, end, parked, record, commit, replace }
+}
+
+test('level 2 waits after clear, retries an uncommitted offer and confirms only the exact branch message', async () => {
+  const h = await terminal(2)
+  h.entries.push(JSON.parse('{"type":"reset_boundary"}'))
+  await h.emit('session_clear')
+  expect(h.active()).toContain('shift')
+  await expect(h.request('continue')).rejects.toThrow('level 2')
+  await h.request()
+  await h.end()
+  await h.parked()
+  expect(h.calls).toHaveLength(1)
+  expect(h.calls[0]?.internalGuidance).toContain('HOLD-THIS')
+  expect(h.calls[0]?.suppressContinuation).toBe(true)
+  const first = (await h.prepare())!.message!
+  expect(first.content).toContain('You shifted and waited')
+  await h.emit('context', { messages: [] })
+  h.commit({ ...first, content: first.content + 'changed' })
+  await h.emit('session_start')
+  expect((await h.record()).receipt).toBeUndefined()
+  const retry = (await h.prepare())!.message!
+  expect(retry.content).toContain('HOLD-THIS')
+  h.commit(retry)
+  await h.emit('session_start')
+  expect((await h.record()).receipt).toBeDefined()
+  expect(await h.note()).not.toContain('HOLD-THIS')
+})
+
+test('continue wakes only after the terminal flush, with one accepted shift and a fresh block', async () => {
+  const h = await terminal()
+  await h.prompt()
+  const run = h.ctx.compact!
+  let release!: () => void
+  const gate = new Promise<void>(resolve => {
+    release = resolve
+  })
+  h.ctx.compact = async options => {
+    await run(options)
+    await gate
+  }
+  const results = await Promise.allSettled([h.request('continue'), h.request()])
+  expect(results.map(r => r.status)).toEqual(['fulfilled', 'rejected'])
+  expect(h.entries.filter(e => e.customType === 'shift:channel')).toHaveLength(1)
+  await h.emit('agent_end', { willContinue: true })
+  expect(h.calls).toHaveLength(0)
+  await h.end()
+  await h.parked()
+  expect(h.sent).toHaveLength(0)
+  await writeFile(join(h.ctx.cwd, '.shift/OWNER.md'), '- New owner rule\n  Permanent\n')
+  release()
+  await until(() => h.sent.length > 0)
+  expect(h.sent[0]).not.toContain('HOLD-THIS')
+  const seen = (await h.prepare(h.sent[0]))!
+  expect(seen.systemPrompt.join('')).toContain('New owner rule')
+  expect(seen.message?.content).toContain('Shift done')
+  h.commit(seen.message!)
+  await h.request()
+  expect((await h.record()).receipt).toBeDefined()
+  expect(h.sent).toHaveLength(1)
+})
+
+test('owner input during replacement gets the letter even when the terminal waits for prompt preparation', async () => {
+  const h = await terminal()
+  const run = h.ctx.compact!
+  let message = ''
+  h.ctx.compact = async options => {
+    await h.emit('input', { source: 'interactive' })
+    await run(options)
+    message = await h.note()
+  }
+  await h.request('continue')
+  await h.end()
+  await until(() => !!message)
+  expect(message).toContain('HOLD-THIS')
+  expect(h.sent).toHaveLength(0)
+})
+
+for (const scenario of ['aborted', 'input', 'cancelled', 'unmatched', 'foreign', 'late'] as const) {
+  test('no wake or successful shift on ' + scenario, async () => {
+    const h = await terminal()
+    if (scenario === 'cancelled') h.ctx.compact = async opts => opts.onError(new Error('cancelled'))
+    if (scenario === 'unmatched') h.ctx.compact = async opts => opts.onComplete(compactEntry)
+    if (scenario === 'foreign')
+      h.ctx.compact = async opts => {
+        await h.replace()
+        opts.onComplete({ ...compactEntry, summary: 'different' })
+      }
+    if (scenario === 'late')
+      h.ctx.compact = async opts => {
+        h.calls.push(opts)
+      }
+    await h.request('continue')
+    if (scenario === 'aborted') await h.emit('agent_end')
+    else {
+      await h.end()
+      if (scenario === 'input') await h.emit('input', { source: 'interactive' })
+    }
+    await h.parked()
+    if (scenario === 'late') h.calls[0]!.onComplete(compactEntry)
+    if (scenario === 'input' || scenario === 'aborted') expect(h.calls).toHaveLength(0)
+    expect((await h.record()).state).not.toBe('complete')
+    expect(h.sent).toHaveLength(0)
+    expect(await h.note()).toContain(['foreign', 'unmatched', 'late'].includes(scenario) ? 'unconfirmed shift' : 'was not made')
+  })
+}
+
+test('failed settlement survives restart as a warning, even with a confirmed replacement', async () => {
+  const h = await terminal()
+  const archive = nodeStore.archive!
+  try {
+    nodeStore.archive = async (root, raw) => {
+      const data = JSON.parse(raw)
+      if (data.action === 'finish' && data.state === 'complete') throw Error('No storage')
+      return archive(root, raw)
+    }
+    await h.request('continue')
+    await h.end()
+    await h.parked()
+  } finally {
+    nodeStore.archive = archive
+  }
+  await h.emit('session_start')
+  expect(await h.note()).toContain('could not hand your records back')
+  expect(h.sent).toHaveLength(0)
+})
+
+test('the next prompt waits for a receipt still being saved by agent_end', async () => {
+  const h = await terminal()
+  await h.request()
+  await h.end()
+  await h.parked()
+  h.commit((await h.prepare())!.message!)
+  const archive = nodeStore.archive!
+  let entered = false
+  let release!: () => void
+  const gate = new Promise<void>(resolve => {
+    release = resolve
+  })
+  try {
+    nodeStore.archive = async (root, raw) => {
+      if (JSON.parse(raw).action === 'received') {
+        entered = true
+        await gate
+      }
+      return archive(root, raw)
+    }
+    await h.emit('agent_end')
+    await until(() => entered)
+    const next = h.note()
+    await Bun.sleep(100)
+    release()
+    expect(await next).not.toContain('HOLD-THIS')
+  } finally {
+    release()
+    nodeStore.archive = archive
+  }
+})
+
+test('cancelled writes leave the branch and archive alone while queued', async () => {
+  const h = await terminal()
+  const controller = new AbortController()
+  const first = h.execute('shift_history', { action: 'list' })
+  const cancelled = h.tools
+    .get('shift')!
+    .execute('second', { review: 'no_changes_needed', after: 'wait', letter: '.shift/letter.md' }, controller.signal, undefined, h.ctx)
+  controller.abort()
+  await first
+  await expect(cancelled).rejects.toThrow()
+  expect(h.entries.some(entry => entry.customType === 'shift:channel')).toBe(false)
+})
+
+test('the old branch cannot wake or publish its checkpoint after navigation', async () => {
+  const h = await terminal()
+  const run = h.ctx.compact!
+  let release!: () => void
+  const gate = new Promise<void>(resolve => {
+    release = resolve
+  })
+  h.ctx.compact = async options => {
+    await run(options)
+    await gate
+  }
+  await h.request('continue')
+  await h.end()
+  await h.parked()
+  const prior = h.entries.splice(0)
+  await h.emit('session_tree', { oldLeafId: 'previous', newLeafId: 'earlier' })
+  release()
+  expect(await h.note()).not.toContain('HOLD-THIS')
+  expect(h.sent).toHaveLength(0)
+  h.entries.splice(0, h.entries.length, ...prior)
+  await h.emit('session_tree')
+  expect(await h.note()).toContain('HOLD-THIS')
+})
+
+test('manual restore clears a rewound copy only after the transcript records its exact message', async () => {
+  const h = await terminal()
+  await h.request()
+  await h.end()
+  await h.parked()
+  const cut = h.entries.length
+  h.commit((await h.prepare())!.message!)
+  await h.emit('session_start')
+  expect((await h.record()).receipt).toBeDefined()
+  h.entries.splice(cut)
+  await h.emit('session_tree')
+  let text = ''
+  const second = host(h.ctx.cwd, 'tui', 'main', async prompt => {
+    const message = (await second.prepare(prompt))!.message!
+    text = message.content
+    second.entries.push({ ...JSON.parse('{"type":"custom_message"}'), ...message })
+  })
+  second.ctx.compact = async () => {}
+  second.entries.push(...h.entries)
+  await second.emit('session_start')
+  await second.commands.get('unshift')!.handler('owner words', second.ctx)
+  expect(text).toContain('HOLD-THIS')
+  expect(await second.note()).not.toContain('HOLD-THIS')
 })

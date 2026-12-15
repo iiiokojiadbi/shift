@@ -26,6 +26,7 @@
   "files": [
     "index.ts",
     "omp.ts",
+    "omp-turn.ts",
     "server.ts",
     "store.ts",
     "core",

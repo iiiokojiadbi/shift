@@ -17,7 +17,7 @@ description: Start a project, restore a letter, delegate to workers and track wo
 
 Open a session in the project and give the agent work. Shift stays out of a project until you ask for it: it writes nothing there, adds nothing to the agent's prompt and sends no reminders. Say "start Shift" and the agent starts it — commented settings in `.shift/settings.toml`, an empty board and a shared [decision language rule](records.md#starting-a-project) — then sees the documentation map and record instructions. The agent maintains its board at every [support level](../README.md#support-levels). At level 1 the host controls compaction. The final reminder asks the agent to update its working letter. At levels 2 and 3 the agent chooses when to shift.
 
-The table covers full support. At level 1 the installed Codex plugin still supports restores and task reports. OMP provides `/shift-tasks` and access to saved letters through `shift_history`. Neither level 1 session can start a shift.
+The table covers full support. At level 1 the installed Codex plugin still supports restores and task reports. In OMP, use `/shift` and `/unshift` when the main terminal is idle. If a message arrives during compaction, OMP keeps its text and attachments in the native queue. Shift leaves unsent drafts alone. At reduced levels you can still use `/shift-tasks` and ask the agent to read a saved letter with `shift_history`.
 
 | Action | Codex | Other hosts |
 |---|---|---|

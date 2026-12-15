@@ -19,7 +19,7 @@ Imagine an agent halfway through a migration. Three projects passed, one still n
 | **2 · Shift and wait** | Everything in level 1, plus start a shift. The letter arrives with your next message (`wait`). |
 | **3 · Full support** | Everything in level 2, plus resume work automatically after a shift (`continue`). |
 
-The level depends on the host and how you start it. No current client is limited to level 2.
+The level depends on the host and how you start it. Ask the agent to check `shift_status` in the current session.
 
 Shift supports interactive terminals (TUIs). The agent can work unattended in an open terminal. OpenCode keeps the plugin active for all clients of the shared server, including `opencode run --server`. In the other hosts, Shift stays off only when it can [reliably identify a noninteractive launch](docs/adapters.md#slots).
 
@@ -57,7 +57,7 @@ pi install npm:@iiiokojiadbi/shift
 
 ### Oh My Pi (OMP)
 
-**Level 1 · Memory.** Experimental OMP extension. After compaction the agent gets the instructions again and checks the working letter against the board.
+**Level 3 · Full support** in the main terminal (tested with OMP 19.6.1). If you send a message during a shift, it takes priority over automatic continuation. Unsent drafts stay in the editor. See [OMP support levels](docs/adapters.md#oh-my-pi-omp).
 
 ```sh
 omp install @iiiokojiadbi/shift
