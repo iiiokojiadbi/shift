@@ -19,6 +19,7 @@ import {
   FRESH_LOOP,
   type Gauge,
   gaugeStatus,
+  handoverModules,
   hintOptions,
   isSaved,
   isShiftReview,
@@ -34,7 +35,8 @@ import {
   type Project,
   type Reading,
   readingPath,
-  readWorkerContext,
+  registerShift,
+  registerSub,
   renderSessionFiles,
   type ReportReplacement,
   resumeShift,
@@ -58,7 +60,7 @@ import { projectAt } from '../npm/store'
 import { readOnlyActions, recentEdits } from './edits'
 import { usageReading } from './gauge'
 import { prepareHandover, readHandover, readyHandover, wakeInput, withSessionDb } from './handover'
-import { hookWrite } from './hooks'
+import { hookWrite, requireMainBinding } from './hooks'
 import { mapAtTool, mapHash, type MapPrints, observeMap } from './map'
 import { deferred, type Fields, fields, type Request, shiftContext, textInput } from './protocol'
 
@@ -121,6 +123,7 @@ export class Session {
     private readonly hookFile?: string,
     // The thread was created in a project that had not started Shift, so its namespace holds the start tool alone.
     private readonly createdCold = false,
+    private readonly currentRole?: () => ShiftRole,
   ) {
     this.loop = {
       read: async () => this.loopState,
@@ -229,12 +232,12 @@ export class Session {
     this.observe(async () => {
       if (replaced) this.workerContextDelivered = false
       const project = await projectAt(this.root)
-      const block = await readWorkerContext(project, this.workerWatch)
+      const block = await registerSub(project).context(this.workerWatch)
       if (block === null) return
-      await observeContext(project, 'codex', this.id, 'worker-context', block.observation)
+      await observeContext(project, 'codex', this.id, 'worker-context', block.memory.observation)
       const text = [this.workerContextDelivered ? '' : block.text, block.notice].filter(Boolean).join('\n\n')
-      if (text) await this.inject(text)
-      if (block.watch) this.workerWatch = block.watch
+      if (text) await this.inject(text, 'worker')
+      if (block.memory.watch) this.workerWatch = block.memory.watch
       this.workerContextDelivered = true
     })
     return this.observation
@@ -242,18 +245,24 @@ export class Session {
 
   private async startOwner(params: Fields) {
     const prepared = await this.prompt(params, true)
-    const args = { ...prepared.params }
+    // The original owner input stays intact if another client restricted the thread during preparation.
+    const role = this.currentRole?.() ?? 'main'
+    if (role === 'worker') await this.workerContext()
+    const args = { ...(role === 'main' ? prepared.params : params) }
     delete args.expectedTurnId
     const result = await this.request('turn/start', args)
-    await prepared.delivered()
+    if (role === 'main') await prepared.delivered()
     return result
   }
 
   tool(name: string, raw: Fields, turn: string, role: ShiftRole = 'main', level: 1 | 3 = 3) {
     if (!mayUseShiftTool(name, role)) return Promise.reject(new Error(MAIN_SHIFT_TOOLS))
     if (name === TOOL && !isShiftReview(raw.review)) return Promise.reject(new Error(SHIFT_REVIEW_REQUIRED))
+    const checkRole = () => this.requireRole(role)
     const run = this.toolsDone.then(async () => {
+      checkRole()
       const project = await projectAt(this.root, this.id)
+      checkRole()
       if (!project.started) {
         if (name !== START_TOOL) throw new Error(NOT_STARTED)
       } else if (!project.settings.enabled) throw new Error('Shift is disabled in this project.')
@@ -289,26 +298,22 @@ export class Session {
           const local = relative(root, await realpath(path).catch(() => path))
           if (isAbsolute(local) || local === '..' || local.startsWith(`..${sep}`)) throw new Error('The file must be inside this project.')
         }
+      checkRole()
       if (name === 'shift' && !this.barrier) this.barrier = deferred<void>()
-      const done = await tool.run(raw, {
-        level,
-        project: async () => project,
-        sessionId: async () => this.id,
-        host: 'codex',
-        receipt: async (project, path, before, after, budget) => {
-          if (this.hookFile) return hookWrite(this.hookFile, project, path, before, after, budget)
-          const { map, ...looks } = acknowledgeWrite({ ...this.looks, map: this.prints }, project, path, before, after, mapHash, budget)
-          this.prints = map
-          this.looks = looks
-        },
-        now: async () => Date.now(),
-        subagent: false,
-        role,
-        loop: this.loop,
-        loaded: async () => this.loaded,
-        status: () => gaugeStatus(this.courier.gauge),
-        cannotLetGo: async () => null,
-      })
+      const done = await registerShift({
+        knowledge: { host: 'codex', tools: true, role, project: async () => project },
+        memory: () => ({
+          receipt: async (project, path, before, after, budget) => {
+            if (this.hookFile) return hookWrite(this.hookFile, project, path, before, after, budget)
+            const { map, ...looks } = acknowledgeWrite({ ...this.looks, map: this.prints }, project, path, before, after, mapHash, budget)
+            this.prints = map
+            this.looks = looks
+          },
+          loaded: async () => this.loaded,
+          status: () => gaugeStatus(this.courier.gauge),
+        }),
+        ...handoverModules(level, () => ({ sessionId: async () => this.id, now: async () => Date.now(), loop: this.loop }), this.resume),
+      }).run(tool, raw)
       if ('deny' in done) throw new Error(done.deny)
       if (name === 'shift') {
         if (this.activeTurn === turn) this.acceptingTurn = turn
@@ -323,7 +328,8 @@ export class Session {
         this.barrier = undefined
       }
     })
-    return run
+    // Another connection can restrict this thread while a read or an extra tool is running.
+    return run.finally(checkRole)
   }
 
   // Observations run in event order, without blocking the RPC reader on a request to that same server.
@@ -440,6 +446,15 @@ export class Session {
     }
   }
 
+  private readonly resume = async (text: string) => {
+    const prepared = await this.prompt({ threadId: this.id, input: [textInput(shiftContext(text))] }, false)
+    this.requireRole('main')
+    if (this.queued) {
+      await this.inject([fields(fields(prepared.params.additionalContext).shift).value, text].filter(Boolean).join('\n\n'))
+    } else await this.request('turn/start', prepared.params)
+    await prepared.delivered()
+  }
+
   private async settle(aborted: boolean) {
     const barrier = this.barrier
     const file = this.hookFile
@@ -499,6 +514,7 @@ export class Session {
             try {
               const result = await awaitReplacement(async report => {
                 this.transition = { report, completedItem: false }
+                this.requireRole('main')
                 await this.request('thread/compact/start', { threadId: this.id })
               })
               if (result.outcome === 'replaced' && file && receipt) withSessionDb(file, db => readyHandover(db, receipt))
@@ -520,13 +536,7 @@ export class Session {
             this.gauge = letGoGauge(false)
             this.prepared = false
           },
-          continueWith: async text => {
-            const prepared = await this.prompt({ threadId: this.id, input: [textInput(shiftContext(text))] }, false)
-            if (this.queued) {
-              await this.inject([fields(fields(prepared.params.additionalContext).shift).value, text].filter(Boolean).join('\n\n'))
-            } else await this.request('turn/start', prepared.params)
-            await prepared.delivered()
-          },
+          continueWith: this.resume,
         },
         aborted,
       )
@@ -549,7 +559,13 @@ export class Session {
     }
   }
 
-  private async inject(text: string) {
+  private requireRole(role: ShiftRole) {
+    if (this.hookFile && role === 'main') requireMainBinding(this.hookFile, this.root)
+    if (this.currentRole && this.currentRole() !== role) throw new Error(MAIN_SHIFT_TOOLS)
+  }
+
+  private async inject(text: string, role: ShiftRole = 'main') {
+    this.requireRole(role)
     await this.request('thread/inject_items', {
       threadId: this.id,
       items: [{ type: 'message', role: 'user', content: [{ type: 'input_text', text: shiftContext(text) }] }],

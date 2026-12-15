@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import {
   isShiftReview,
+  launchProfile,
   MAIN_SHIFT_TOOLS,
   mayUseShiftTool,
   MEMORY_ONLY,
@@ -20,7 +21,7 @@ import {
 } from '../../core/src'
 import { projectAt } from '../npm/store'
 import { status } from './gauge'
-import { checkpointRole, runHook, sessionState } from './hooks'
+import { checkpointRole, requireMainBinding, runHook, sessionState } from './hooks'
 import { hookStartupPort, nonInteractiveHost } from './host'
 import manifest from './plugin/.codex-plugin/plugin.json'
 import { stateFile } from './profile'
@@ -175,7 +176,8 @@ const tools = [
 ]
 
 async function serve() {
-  const inactive = await nonInteractiveHost()
+  const profile = await launchProfile('codex', hookStartupPort(process.cwd()))
+  const inactive = profile === 'off' || (await nonInteractiveHost())
   let daemon: Daemon | undefined
   const sessions = new Map<string, Session>()
   const reply = (id: Packet['id'], result: unknown) => console.log(JSON.stringify({ jsonrpc: '2.0', id, result }))
@@ -195,7 +197,14 @@ async function serve() {
         if (inactive) return reply(packet.id, { tools: [] })
         // Discovery is shared across threads. Check the calling thread again on use.
         const shared = await daemonSocketAvailable().catch(() => false)
-        return reply(packet.id, { tools: shared ? tools : tools.filter(tool => tool.name !== TOOL) })
+        return reply(packet.id, {
+          tools:
+            profile === 'sub'
+              ? tools.filter(tool => mayUseShiftTool(tool.name, 'worker'))
+              : shared
+                ? tools
+                : tools.filter(tool => tool.name !== TOOL),
+        })
       }
       case 'tools/call': {
         try {
@@ -231,7 +240,8 @@ async function serve() {
             throw new Error('This child session can only reread its Shift map outside the shared server.')
           if (!childReceipt && standalone && typeof meta.sessionId === 'string' && meta.sessionId !== id)
             throw new Error('Shift cannot verify a call whose thread and session identities differ.')
-          const role: ShiftRole = child ? 'worker' : checkpointRole(state)
+          const saved = child ? 'worker' : checkpointRole(state)
+          const role: ShiftRole = profile === 'sub' && saved === 'main' ? 'worker' : saved
           if (!mayUseShiftTool(name, role)) throw new Error(MAIN_SHIFT_TOOLS)
           const root = child ? thread?.cwd : state?.root
           if (typeof root !== 'string') throw new Error('Enable the shift session hooks in /hooks, then start a new session.')
@@ -243,6 +253,7 @@ async function serve() {
           const project = await projectAt(root)
           if (!project.started && name !== START_TOOL) throw new Error(NOT_STARTED)
           if (name === 'shift_status' && state) {
+            requireMainBinding(file, root)
             if (!project.settings.enabled) throw new Error('Shift is disabled in this project.')
             return reply(packet.id, {
               content: [

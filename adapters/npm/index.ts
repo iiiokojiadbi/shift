@@ -1,5 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto'
+import { createReadStream } from 'node:fs'
 import { resolve } from 'node:path'
+import { createInterface } from 'node:readline'
 import type {
   CompactionEntry,
   CompactionResult,
@@ -12,6 +14,7 @@ import type {
 import { estimateTokens, findCutPoint, SettingsManager } from '@earendil-works/pi-coding-agent'
 import type { TSchema } from 'typebox'
 import type {
+  ContinueWith,
   Courier,
   Gauge,
   GaugeKeeper,
@@ -49,6 +52,7 @@ import {
   isNotice,
   isSaved,
   isShiftReview,
+  launchProfile,
   letGoGauge,
   MAIN_SHIFT_TOOLS,
   mapCheckpoint,
@@ -57,12 +61,14 @@ import {
   observeContext,
   OWNER_NOT_STARTED,
   ownerStarted,
+  registerShift,
   renderSessionFiles,
   RESUME_COMMAND,
   RESUME_DESCRIPTION,
   resumeWithInput,
   sessionDoctrine,
   sessionFiles,
+  sessionRoleFor,
   SETTINGS,
   SHIFT_COMMAND,
   SHIFT_NOW_DESCRIPTION,
@@ -80,7 +86,6 @@ import {
   TOOL,
   TOOLS,
   type WorkerMemory,
-  workerMemory,
 } from '../../core/src/index'
 import { projectAt, startupPort } from './store'
 
@@ -106,7 +111,13 @@ export default function shift(pi: ExtensionAPI): void {
   const inherited = process.env.SHIFT_PI_MAIN
   const binding = (cwd: string) => `${process.pid}:${resolve(cwd)}`
   const child = inherited !== undefined && inherited !== '' && !inherited.startsWith(`${process.pid}:`)
-  let role: ShiftRole = child ? 'worker' : 'unverified'
+  let role: ShiftRole = 'unverified'
+  const profile = launchProfile('pi', startupPort(process.cwd()))
+  async function knowledge(project: Project, saved?: WorkerMemory) {
+    return registerShift({
+      knowledge: { role: child ? 'worker' : role, project: async () => project, tools: !child, notifyChanges: true },
+    }).context(saved)
+  }
   const workerEntry = `${MOD}:worker-watch`
   let memory: WorkerMemory | undefined
   let workerSession = ''
@@ -130,9 +141,9 @@ export default function shift(pi: ExtensionAPI): void {
     memory = value
     if (!child) pi.appendEntry(workerEntry, value)
   }
-  async function workerPrompt(ctx: ExtensionContext) {
+  async function workerPrompt(ctx: ExtensionContext, project?: Project) {
     restoreWorker(ctx)
-    const block = await workerMemory(await branchProject(ctx), memory)
+    const block = await knowledge(project ?? (await branchProject(ctx)), memory)
     pendingWorker = block?.changed ? block.memory : undefined
     if (block?.notice) return { message: { customType: MOD, content: block.notice, display: false } }
   }
@@ -142,12 +153,12 @@ export default function shift(pi: ExtensionAPI): void {
       acceptPrompt = undefined
       await confirm()
     }
-    if (role !== 'worker') return
+    if (child ? (await profile) === 'off' : role !== 'worker') return
     const first = event.messages[0]
     if (first?.role !== 'system') return
     restoreWorker(ctx)
     const project = await branchProject(ctx)
-    const block = await workerMemory(project, pendingWorker ?? memory)
+    const block = await knowledge(project, pendingWorker ?? memory)
     if (!block) return
     if (pendingWorker) rememberWorker(pendingWorker)
     else if (!block.notice && block.changed) rememberWorker(block.memory)
@@ -166,20 +177,41 @@ export default function shift(pi: ExtensionAPI): void {
   }
   async function workerTool(event: ToolResultEvent, ctx: ExtensionContext) {
     restoreWorker(ctx)
-    const block = await workerMemory(await branchProject(ctx), memory)
+    const block = await knowledge(await branchProject(ctx), memory)
     if (!block?.changed) return
     rememberWorker(block.memory)
     if (block.notice) return withNotes(event, [block.notice])
   }
   if (child) {
-    pi.on('tool_result', workerTool)
+    pi.on('tool_result', async (event, ctx) => {
+      if ((await profile) !== 'off') return workerTool(event, ctx)
+    })
     pi.on('session_compact', clearWorker)
     pi.on('session_tree', clearWorker)
-    pi.on('before_agent_start', (_, ctx) => workerPrompt(ctx))
+    pi.on('before_agent_start', async (_, ctx) => {
+      if ((await profile) !== 'off') return workerPrompt(ctx)
+    })
     return
   }
   let launched: Promise<ShiftRole> | undefined
   const roleEntry = `${MOD}:role`
+  // Forking before the marker can copy an empty path into a new runtime. The host supplies the old file.
+  async function workerSource(file: string | undefined) {
+    if (!file) return true
+    const stream = createReadStream(file, { encoding: 'utf8' })
+    try {
+      for await (const line of createInterface({ input: stream, crlfDelay: Infinity })) {
+        if (!line.includes(roleEntry)) continue
+        const row = JSON.parse(line)
+        if (row.type === 'custom' && row.customType === roleEntry && row.data === 'worker') return true
+      }
+      return false
+    } catch {
+      return true
+    } finally {
+      stream.destroy()
+    }
+  }
   let loop: LoopState = FRESH_LOOP
   // The host mutates the session manager in place when it changes branches.
   // Old callbacks can settle the archive but cannot write or wake the new tip.
@@ -310,20 +342,22 @@ export default function shift(pi: ExtensionAPI): void {
       ...(tool.writes ? { executionMode: 'sequential' as const } : {}),
       async execute(_id, params, _signal, _onUpdate, ctx) {
         if (nonTerminal(ctx)) throw Error('Shift requires an interactive pi terminal.')
-        const done = await tool.run(params as Record<string, unknown>, {
-          project: () => branchProject(ctx),
-          sessionId: async () => ctx.sessionManager.getSessionId(),
-          host: 'pi',
-          receipt: (project, path, before, after, budget) =>
-            courierOf(ctx).updateLooks(looks => acknowledgeWrite(looks, project, path, before, after, undefined, budget)),
-          now: async () => Date.now(),
-          subagent: false,
-          role,
-          loop: loopOf(ctx),
-          loaded: async () => loadedBlock,
-          status: () => gaugeStatus(keeperOf(ctx, () => branchProject(ctx))),
-          cannotLetGo: async () => cannotLetGo(ctx),
-        })
+        const done = await registerShift({
+          knowledge: { host: 'pi', tools: true, role, project: () => branchProject(ctx) },
+          memory: () => ({
+            receipt: (project, path, before, after, budget) =>
+              courierOf(ctx).updateLooks(looks => acknowledgeWrite(looks, project, path, before, after, undefined, budget)),
+            loaded: async () => loadedBlock,
+            status: () => gaugeStatus(keeperOf(ctx, () => branchProject(ctx))),
+          }),
+          shift: () => ({
+            sessionId: async () => ctx.sessionManager.getSessionId(),
+            now: async () => Date.now(),
+            loop: loopOf(ctx),
+            cannotLetGo: async () => cannotLetGo(ctx),
+          }),
+          continue: resumeOn(generation),
+        }).run(tool, params as Record<string, unknown>)
         if ('deny' in done) throw new Error(done.deny)
         // The project has Shift now — started here or found started: its tools are active from here on, and its
         // doctrine comes with the next run.
@@ -442,7 +476,7 @@ export default function shift(pi: ExtensionAPI): void {
 
   // Tools are registered before the project is known, so an off project only takes them out of the active set.
   // A wait note survives a reload: the last wait entry on the branch says whether one is still undelivered.
-  pi.on('session_start', async (_event, ctx) => {
+  pi.on('session_start', async (event, ctx) => {
     if (nonTerminal(ctx)) {
       enabled = false
       role = 'unverified'
@@ -454,17 +488,24 @@ export default function shift(pi: ExtensionAPI): void {
     const entries = ctx.sessionManager.getEntries()
     const saved = entries.findLast(entry => entry.type === 'custom' && entry.customType === roleEntry)
     const previous = saved?.type === 'custom' ? saved.data : undefined
-    if (previous === 'worker') role = 'worker'
-    else {
-      launched ??= startupRole(false, undefined, startupPort(ctx.cwd))
-      role = await launched
-    }
-    if (role === 'worker' && previous !== 'worker') pi.appendEntry(roleEntry, role)
+    role = 'unverified'
+    launched ??= startupRole(false, undefined, startupPort(ctx.cwd), { profile: await profile })
+    const inherited = previous !== 'worker' && event.reason === 'fork' && (await workerSource(event.previousSessionFile))
+    role = sessionRoleFor(await launched, inherited ? 'worker' : previous)
+    if ((role === 'worker' || inherited) && previous !== 'worker') pi.appendEntry(roleEntry, 'worker')
     enabled = false
     started = false
-    restoreBranch(ctx)
-    if (role === 'main') await enterMain(ctx)
-    else show(await branchProject(ctx))
+    if (role === 'main') {
+      restoreBranch(ctx)
+      await enterMain(ctx)
+    } else if (role === 'unverified') {
+      pi.setActiveTools(pi.getActiveTools().filter(name => !OURS.has(name)))
+    } else {
+      workerSession = ''
+      acceptPrompt = undefined
+      generation++
+      show(await branchProject(ctx))
+    }
   })
 
   // Another branch has its own wait note, or none: a letter of the branch left behind never goes with this one.
@@ -504,12 +545,11 @@ export default function shift(pi: ExtensionAPI): void {
 
   // The doctrine every run; between turns a hint, and after a wait the letter, follow the owner's message.
   pi.on('before_agent_start', async (event, ctx) => {
-    if (nonTerminal(ctx)) return
+    if (nonTerminal(ctx) || role === 'unverified') return
     if (role !== 'main') {
       const project = await branchProject(ctx)
       show(project)
-      if (role === 'worker') return workerPrompt(ctx)
-      return
+      return workerPrompt(ctx, project)
     }
     acceptPrompt = undefined
     const project = once(ctx)
@@ -678,6 +718,16 @@ export default function shift(pi: ExtensionAPI): void {
     }
   }
 
+  function resumeOn(branch: number): ContinueWith {
+    return async (prompt, attachments, receipt) => {
+      if (branch !== generation) throw new Error('The active branch changed.')
+      // The images of the owner's held messages go with it as pi gave them.
+      const content = withImages(prompt, attachments)
+      if (receipt) offerLetter(receipt.dir, prompt, undefined, receipt.localOnly)
+      pi.sendMessage({ customType: MOD, content, display: true }, { triggerTurn: true })
+    }
+  }
+
   // pi compacts with callbacks; the next turn starts from a custom message.
   function letGoOf(ctx: ExtensionContext, branch: number): LetGoHarness {
     return {
@@ -708,13 +758,7 @@ export default function shift(pi: ExtensionAPI): void {
           })
         }),
       admission: 'queued',
-      continueWith: async (prompt, attachments, receipt) => {
-        if (branch !== generation) throw new Error('The active branch changed.')
-        // The images of the owner's held messages go with it as pi gave them.
-        const content = withImages(prompt, attachments)
-        if (receipt) offerLetter(receipt.dir, prompt, undefined, receipt.localOnly)
-        pi.sendMessage({ customType: MOD, content, display: true }, { triggerTurn: true })
-      },
+      continueWith: resumeOn(branch),
     }
   }
 

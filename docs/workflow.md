@@ -6,6 +6,7 @@ description: Start a project, restore a letter, delegate to workers and track wo
 
 <!-- toc -->
 - Start in a project
+  - Client profiles
   - Optional Herdr integration
 - What carries forward
 - Cases and ideas
@@ -29,9 +30,26 @@ In the Codex message box, type `$shift` to open the skill picker. Choose an entr
 
 You can append a request to a shift or restore action. In the original chat a waiting letter comes with your next message while the wait is active. If you already started a fresh chat without restoring, its agent may see a short hint with a shift ID. It can [recover that letter once](records.md#saved-shifts) without interrupting the original chat. You can still ask to read any retained letter by ID.
 
+### Client profiles
+
+Use the same package for the main chat and its helpers. A **Sub** session gets the shared map, glossary and decisions addressed to workers or everyone. It can receive change notices and use `shift_read`, plus `doc_outline` and `docs_mentioning` for managed documentation when the host offers tools. It has no Shift board, letters, write tools, shift reminders or control of compaction. The main chat owns the board, letters, records and shifts, including at level 1.
+
+For a dedicated process, run `SHIFT_PROFILE=sub pi` or `SHIFT_PROFILE=sub omp`. To limit a host across projects, create `~/.shift/clients.toml` in your home directory. The keys are the [host identifiers](../core/src/observed-context.ts) in `CONTEXT_HOSTS`. Use one line per host. This example keeps pi in its usual role, limits OMP to shared knowledge and disables Shift for the shared service.
+
+```toml
+[clients]
+pi = "auto"
+omp = "sub"
+opencode = "off"
+```
+
+Omitted hosts default to `auto`, which respects native children, saved worker roles and launcher evidence. `sub` limits the host to worker access. `off` disables Shift, including for children. A malformed file disables Shift until corrected. Restart the affected host or service after editing the file. A shared service applies the file setting to every connected terminal and ignores the process override. Use a dedicated process to restrict just one launch. A launch override can only tighten the file setting.
+
+Start a fresh chat when switching profiles. A session marked as a worker stays restricted on resume. Where the host identifies a fork, the new chat inherits the worker restriction. A disabled client may still carry the role marker forward to preserve it. Changing the profile cannot withdraw information already in the conversation or limit access through shell commands.
+
 ### Optional Herdr integration
 
-Herdr is optional. A chat started outside Herdr or in a top-level Herdr terminal is a main session with the capabilities of its host. A chat launched in a child terminal is a worker from startup. Send the task as usual. Shift also recognizes the host’s built-in subagents. [Herdr Core](https://github.com/herdrdev/herdr-core)
+Herdr is optional. With the default profile, a chat started outside Herdr or in a top-level Herdr terminal is a main session with the capabilities of its host. A chat launched in a child terminal is a worker from startup. Send the task as usual. Shift also recognizes the host’s built-in subagents. [Herdr Core](https://github.com/herdrdev/herdr-core)
 
 Install Shift in each host you use and make `hc` available on PATH. From the main Herdr terminal, launch a worker with its usual role template. If you write your own template or launch the program directly, use the following commands.
 

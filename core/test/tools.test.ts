@@ -20,10 +20,11 @@ const loopAt = (state: LoopState): Loop => ({
   tell: () => {},
 })
 
-const callOn = (project: Project, extra: Partial<ToolCall> = {}): ToolCall => ({
+const callOn = (project: Project, extra: Partial<Extract<ToolCall, { loop: Loop }>> = {}): Extract<ToolCall, { loop: Loop }> => ({
   project: async () => project,
   sessionId: async () => 's1',
   now: async () => 0,
+  role: 'main',
   subagent: false,
   loop: loopAt(FRESH_LOOP),
   loaded: async () => null,

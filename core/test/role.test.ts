@@ -55,9 +55,9 @@ test('independent sources combine so an established root cannot conceal another 
   const failed = async () => {
     throw new Error('Lookup failed')
   }
-  expect(await startupRole(false, undefined, port, [main, worker])).toBe('worker')
-  expect(await startupRole(false, undefined, port, [failed, worker])).toBe('worker')
-  expect(await startupRole(false, undefined, port, [main, failed])).toBe('unverified')
+  expect(await startupRole(false, undefined, port, { sources: [main, worker] })).toBe('worker')
+  expect(await startupRole(false, undefined, port, { sources: [failed, worker] })).toBe('worker')
+  expect(await startupRole(false, undefined, port, { sources: [main, failed] })).toBe('unverified')
 })
 
 test('the lookup searches only absolute paths outside the project', () => {

@@ -1,6 +1,6 @@
 import type { EngineInterface, PromptSubmitArgs } from 'claude-code'
 import { atom, read, update } from 'claude-code'
-import { afterTurn, FRESH_LOOP, type Loop, type Project, startSession } from '../../../core/src/index'
+import { afterTurn, type ContinueWith, FRESH_LOOP, type Loop, type Project, startSession } from '../../../core/src/index'
 import type { LetGoDone } from '../types/index'
 import { loadFiles } from './context'
 import { projectOf } from './disk'
@@ -22,6 +22,15 @@ export function loopOf($: EngineInterface): Loop {
       await update($, loop, change)
     },
     tell: row => $.ui.log(row),
+  }
+}
+
+export function resumeWith($: EngineInterface): ContinueWith {
+  return async (prompt, attachments) => {
+    // What the owner's held messages carried goes as they gave it.
+    const carried = attachments as PromptSubmitArgs['attachments']
+    const submitted = await $.prompt.submit(carried === undefined ? { text: prompt } : { text: prompt, attachments: carried })
+    if ('drop' in submitted) throw new Error(`the message was dropped: ${submitted.drop}`)
   }
 }
 
@@ -72,12 +81,7 @@ export async function handOver($: EngineInterface, aborted: boolean): Promise<vo
 
         return { outcome: 'replaced', before: done.tokensBefore, after: after ?? done.tokensAfter }
       },
-      continueWith: async (prompt, attachments) => {
-        // What the owner's held messages carried goes as they gave it.
-        const carried = attachments as PromptSubmitArgs['attachments']
-        const submitted = await $.prompt.submit(carried === undefined ? { text: prompt } : { text: prompt, attachments: carried })
-        if ('drop' in submitted) throw new Error(`the message was dropped: ${submitted.drop}`)
-      },
+      continueWith: resumeWith($),
       // The session's files and the doctrine as the shift left them: the settings may have moved a record.
       afterLetGo: async () => refresh($, project),
     },

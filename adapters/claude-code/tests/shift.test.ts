@@ -1569,3 +1569,33 @@ test('context progress on a tool result leaves the final shift reminder intact',
   tokens = 420_000
   expect(await output()).toContain('Shift now')
 })
+
+for (const profile of ['sub', 'off'])
+  test('the local profile limits the parent and native child: ' + profile, async ($, on) => {
+    const files = project()
+    files.set('/user/.shift/clients.toml', '[clients]\nclaude-code = "' + profile + '"')
+    files.set('/proj/.shift/SHIFT.md', '# Shared marker')
+    stubSession(on, files, [], undefined, undefined, undefined, undefined, undefined, 'manual', {
+      env: { HOME: '/user', SHIFT_PROFILE: 'sub' },
+    })
+    stubRoleStore(on)
+    on('session.start', (_$, e) => e)
+    on('tool.register', () => ({ value: undefined as never }))
+    on('prompt.compose', () => ({ sections: [] }))
+    await $.session.start({ cwd: '/proj', surface: 'terminal', isInteractive: true })
+    for (const child of [{}, { agentId: 'child' }]) {
+      const prompt = await $.prompt.compose({
+        model: 'm',
+        promptModel: 'm',
+        surfaces: [],
+        tools: [],
+        outputStyle: null,
+        traits: [],
+        ...child,
+      })
+      expect(JSON.stringify(prompt).includes('Shared marker')).toBe(profile === 'sub')
+      const direct = await $.tool.call({ tool: 'mcp__shift__shift_read', path: '.shift/SHIFT.md', ...child } as never)
+      expect(Boolean(direct.deny)).toBe(profile === 'off')
+      expect((await $.tool.call({ tool: 'mcp__shift__shift_start', ...child } as never)).deny).toBeTruthy()
+    }
+  })

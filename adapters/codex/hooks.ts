@@ -16,6 +16,7 @@ import {
   isNotice,
   isSaved,
   isShiftReview,
+  launchProfile,
   type Looks,
   MAIN_SHIFT_TOOLS,
   mayUseShiftTool,
@@ -27,9 +28,9 @@ import {
   PROGRESS_PREFIX,
   type Project,
   promptRecords,
-  readWorkerContext,
   type RecordCourier,
   refreshDocs,
+  registerSub,
   renderSessionFiles,
   RESUME_COMMAND,
   resumeShift,
@@ -71,6 +72,7 @@ type HookState = {
   mainThread?: true
   role?: ShiftRole
   parentSession?: string
+  originChecked?: boolean
   watch?: WorkerWatch
   looks: Looks
   mapOffset?: number
@@ -301,11 +303,16 @@ async function legacyState(file: string): Promise<HookState | undefined> {
 
 export async function sessionState(file: string) {
   if (!(await Bun.file(`${file}.sqlite`).exists())) return legacyState(file)
+  return currentCheckpoint(file) ?? legacyState(file)
+}
+
+// Bound launcher threads already have a checkpoint. Read synchronously to preserve event order.
+export function currentCheckpoint(file: string) {
   const db = new Database(`${file}.sqlite`, { readonly: true })
   try {
     db.exec('PRAGMA busy_timeout = 10000')
     const ready = db.query("SELECT 1 FROM sqlite_master WHERE name = 'checkpoint'").get()
-    return ready ? checkpoint(db) : legacyState(file)
+    return ready ? checkpoint(db) : undefined
   } finally {
     db.close()
   }
@@ -319,6 +326,11 @@ const pickerCommands = new Map([
 
 export function checkpointRole(state: HookState | undefined): ShiftRole {
   return savedShiftRole(state?.role) ?? (state?.mainThread || state?.turn ? 'main' : 'unverified')
+}
+
+export function requireMainBinding(file: string, root: string) {
+  const state = currentCheckpoint(file)
+  if (state?.root !== root || checkpointRole(state) !== 'main') throw Error(MAIN_SHIFT_TOOLS)
 }
 
 // The hook and stdio MCP share the thread's root and role. A worker receipt survives later launches.
@@ -338,7 +350,7 @@ export async function bindRole(dir: string, file: string, root: string, proposal
     db.exec('PRAGMA busy_timeout = 10000')
     db.exec('BEGIN IMMEDIATE')
     db.exec('CREATE TABLE IF NOT EXISTS checkpoint (id INTEGER PRIMARY KEY, state TEXT NOT NULL)')
-    const state = checkpoint(db) ?? (await legacyState(file))
+    const state = checkpoint(db) ?? known
     const saved = checkpointRole(state)
     const role = saved === 'worker' ? saved : proposal
     const binding = state?.root === root ? state : { root, looks: { ...FRESH_LOOKS }, usage: freshSample() }
@@ -349,6 +361,25 @@ export async function bindRole(dir: string, file: string, root: string, proposal
     return role
   } finally {
     db.close()
+  }
+}
+
+// The host writes the source thread into the first rollout record on a fork.
+export async function forkRole(transcript: string, dir: string) {
+  const stream = createReadStream(transcript, { encoding: 'utf8' })
+  try {
+    for await (const line of createInterface({ input: stream, crlfDelay: Infinity })) {
+      if (!line) continue
+      const record = JSON.parse(line)
+      if (record.type !== 'session_meta') break
+      const parent = record.payload?.forked_from_id
+      if (typeof parent !== 'string' || !parent) return 'original' as const
+      return checkpointRole(await sessionState(stateFile(parent, dir).file).catch(() => undefined))
+    }
+  } catch {
+    // A new thread may not have written its rollout yet.
+  } finally {
+    stream.destroy()
   }
 }
 
@@ -365,8 +396,19 @@ export async function runHook(
   const root = String(input.cwd)
   const known = child ? undefined : await sessionState(file)
   const opening = event === 'SessionStart' || (event === 'UserPromptSubmit' && !known)
+  const profile = await launchProfile('codex', port)
+  if (profile === 'off') return {}
   let role: ShiftRole = child ? 'worker' : checkpointRole(known)
-  if (!child && opening) role = await bindRole(dir, file, root, await startupRole(false, known?.role, port))
+  const inherited =
+    !child && !known?.originChecked && role !== 'worker' && typeof input.transcript_path === 'string'
+      ? await forkRole(input.transcript_path, dir)
+      : undefined
+  // A fork can start before its rollout is flushed. Only a confirmed main source can grant main access.
+  const restricted = inherited === 'worker' || inherited === 'unverified' || (input.source === 'fork' && inherited !== 'main')
+  if (!child && (opening || (profile === 'sub' && role === 'main') || restricted)) {
+    const proposal = await startupRole(false, restricted ? 'worker' : known?.role, port, { profile })
+    role = await bindRole(dir, file, root, proposal)
+  }
   const prompt = typeof input.prompt === 'string' ? input.prompt.trim() : ''
   const token = prompt.split(/\s/, 1)[0] ?? ''
   const command = pickerCommands.get(token) ?? /^\/\/?([^/\s]+)$/.exec(token)?.[1]
@@ -388,7 +430,7 @@ export async function runHook(
       }
     if (!child && ([SHIFT_COMMAND, RESUME_COMMAND, TASKS_COMMAND].some(name => name === command) || queuedShift(prompt)))
       return { continue: false, stopReason: MAIN_SHIFT_TOOLS }
-    const start = event === 'SessionStart' || event === 'SubagentStart'
+    const start = event === 'SessionStart' || event === 'SubagentStart' || (!child && role === 'worker' && known?.role !== 'worker')
     if (role === 'worker' && (start || event === 'UserPromptSubmit' || event === 'PreToolUse')) {
       const identifier = child ? input.agent_id : input.session_id
       if (typeof identifier !== 'string' || !identifier) return {}
@@ -398,7 +440,7 @@ export async function runHook(
       if (event === 'SubagentStart' && typeof input.session_id === 'string') await bindRole(dir, target, root, 'worker', input.session_id)
       const prior = await sessionState(target)
       if (prior?.root !== root || prior.role !== 'worker' || (child && prior.parentSession !== input.session_id)) return {}
-      const block = await readWorkerContext(project, prior.watch)
+      const block = await registerSub(project).context(prior.watch)
       if (block === null) return {}
       const transcript = !child && typeof input.transcript_path === 'string' ? input.transcript_path : undefined
       const kept =
@@ -406,7 +448,7 @@ export async function runHook(
         input.source === 'resume' &&
         transcript &&
         prior.context &&
-        (await retainedContext(transcript, prior.context, block.observation.doctrine.split('\n')[0]!))
+        (await retainedContext(transcript, prior.context, block.memory.observation.doctrine.split('\n')[0]!))
       const fresh = start && !kept
       const offset =
         fresh && transcript
@@ -415,7 +457,7 @@ export async function runHook(
               () => undefined,
             )
           : undefined
-      if (block.watch && (block.persistWatch || fresh)) {
+      if (block.memory.watch && (block.persistWatch || fresh)) {
         const db = new Database(`${target}.sqlite`)
         try {
           db.exec('PRAGMA busy_timeout = 10000')
@@ -424,7 +466,7 @@ export async function runHook(
           if (live?.root !== root || live.role !== 'worker' || JSON.stringify(live.watch) !== JSON.stringify(prior.watch)) {
             if (!start) return {}
           } else {
-            live.watch = block.watch
+            live.watch = block.memory.watch
             if (fresh)
               live.context = offset === undefined ? undefined : { offset, length: block.text.length, hash: fingerprint(block.text) }
             db.query('UPDATE checkpoint SET state=? WHERE id=1').run(JSON.stringify(live))
@@ -440,7 +482,7 @@ export async function runHook(
           'codex',
           identifier,
           event === 'SubagentStart' ? 'subagent-start' : 'session-start',
-          block.observation,
+          block.memory.observation,
         )
       const additionalContext = [fresh ? block.text : '', block.notice].filter(Boolean).join('\n\n')
       if (additionalContext) return { hookSpecificOutput: { hookEventName: event, additionalContext } }
@@ -501,9 +543,11 @@ export async function runHook(
     db.exec('BEGIN IMMEDIATE')
     db.exec('CREATE TABLE IF NOT EXISTS checkpoint (id INTEGER PRIMARY KEY, state TEXT NOT NULL)')
     let state = checkpoint(db) ?? (await legacyState(file))
+    if (state && checkpointRole(state) !== 'main') return {}
     if (!state || state.root !== project.root || !project.settings.enabled)
       state = { root: project.root, looks: { ...FRESH_LOOKS }, usage: freshSample() }
     state.role = 'main'
+    if (inherited === 'main' || inherited === 'original') state.originChecked = true
     const notify = project.settings.enabled && level === 1 && state.level !== 1
     if (probe || !state.level) state.level = level
     const row = project.settings.enabled ? readHandover(db, project.root) : null

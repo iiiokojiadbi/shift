@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { BOARD, LETTER, OWNER } from '../../../core/test/data'
 import { nodeStore } from '../../npm/store'
 import { cleanup, scratch } from '../../npm/test/scratch'
+import { bindRole } from '../hooks'
 import { type Fields, fields } from '../protocol'
 import { Session } from '../session'
 
@@ -66,6 +67,7 @@ test('a late RPC error cannot turn a completed replacement into a refusal', asyn
   await writeFile(join(records, 'letter.md'), LETTER)
   await writeFile(join(records, 'OWNER.md'), OWNER)
   const calls: string[] = []
+  await bindRole(root, join(root, 'session'), root, 'main')
   const session = new Session(
     'cid',
     root,
@@ -93,3 +95,68 @@ test('a late RPC error cannot turn a completed replacement into a refusal', asyn
   const list = await nodeStore.archive?.(root, JSON.stringify({ action: 'list' }))
   expect(JSON.parse(list ?? '[]')[0]?.state).toBe('unsettled')
 })
+
+test('a queued tool must still have the same caller role when it starts', async () => {
+  let restricted = false
+  const session = new Session(
+    'queued',
+    await scratch('queued-role'),
+    undefined,
+    async () => ({}),
+    () => {},
+    undefined,
+    false,
+    () => (restricted ? 'worker' : 'main'),
+  )
+  try {
+    const queued = session.tool('shift_guide', {}, 'turn', 'main', 3)
+    restricted = true
+    await expect(queued).rejects.toThrow('Only the main')
+  } finally {
+    session.close()
+  }
+})
+
+for (const source of ['launcher', 'hook'])
+  test(`a ${source} read cannot return private data after the thread becomes a worker`, async () => {
+    const root = await scratch('read-role')
+    const home = await scratch('read-home')
+    const file = join(home, 'session')
+    await bindRole(home, file, root, 'main')
+    const records = join(root, '.shift')
+    await mkdir(records)
+    await writeFile(join(records, 'BOARD.md'), BOARD)
+    await writeFile(join(records, 'settings.toml'), '[files]\nalways = ["docs/private.md"]')
+    await mkdir(join(root, 'docs'))
+    const path = join(root, 'docs/private.md')
+    await writeFile(path, 'Main only')
+    let restricted = false
+    const session = new Session(
+      'read',
+      root,
+      undefined,
+      async () => ({}),
+      () => {},
+      source === 'hook' ? file : undefined,
+      false,
+      source === 'launcher' ? () => (restricted ? 'worker' : 'main') : undefined,
+    )
+    const read = nodeStore.read
+    try {
+      const call = () => session.tool('shift_read', { path: 'docs/private.md' }, 'turn')
+      expect(await call()).toContain('Main only')
+      nodeStore.read = async name => {
+        const text = await read(name)
+        if (name === path) {
+          await bindRole(home, file, root, 'worker')
+          restricted = true
+        }
+        return text
+      }
+      await expect(call()).rejects.toThrow('Only the main')
+      expect(restricted).toBe(true)
+    } finally {
+      nodeStore.read = read
+      session.close()
+    }
+  })

@@ -68,7 +68,7 @@ export type LetGoHarness = {
   // the message is never told again as the turn's prompt.
   letGo(instructions: string, carry?: string): Promise<Replacement>
   // Starts the agent's next turn with the prompt, and what the owner's held messages carried besides their text.
-  continueWith(prompt: string, attachments?: readonly unknown[], receipt?: WaitNote & { localOnly?: boolean }): Promise<void>
+  continueWith?(prompt: string, attachments?: readonly unknown[], receipt?: WaitNote & { localOnly?: boolean }): Promise<void>
   // Return from continueWith proves admission by default. A queue needs a later receipt.
   admission?: 'queued' | PromptDelivery
   // What the harness refreshes once the history is let go, before the message after it.
@@ -316,7 +316,7 @@ async function finish(loop: Loop, harness: LetGoHarness, prompt: string, keep: W
     const attempt = isNotice(keep.dir) ? keep.dir.slice(7) : keep.dir
     if (current.letting?.dir !== attempt) return current
     taken.held = current.letting.held ?? []
-    taken.waits = (current.letting.waiting ?? 0) > 0
+    taken.waits = !harness.continueWith || (current.letting.waiting ?? 0) > 0
     const text = withHeld(prompt, taken.held)
     // Release the held input and park it for a queue in one state transition.
     const park = taken.waits || (harness.admission === 'queued' && (delivered || taken.held.length))
@@ -328,7 +328,7 @@ async function finish(loop: Loop, harness: LetGoHarness, prompt: string, keep: W
     }
   })
   const text = withHeld(prompt, taken.held)
-  if (taken.waits || text === '') return
+  if (taken.waits || text === '' || !harness.continueWith) return
   try {
     const admission = harness.admission
     const note =

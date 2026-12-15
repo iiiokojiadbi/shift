@@ -1,11 +1,13 @@
-import { afterAll, expect, test } from 'bun:test'
+import { afterAll, beforeAll, expect, test } from 'bun:test'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { BOARD, LETTER } from '../../../core/test/data'
 import shift, { type OmpPort } from '../omp'
 import type { CompactOptions, Entry } from '../omp-turn'
 import { nodeStore } from '../store'
-import { cleanup, scratch } from './scratch'
+import { cleanup, isolateClients, scratch } from './scratch'
+
+beforeAll(isolateClients)
 
 afterAll(cleanup)
 
@@ -457,4 +459,46 @@ test('manual restore clears a rewound copy only after the transcript records its
   await second.commands.get('unshift')!.handler('owner words', second.ctx)
   expect(text).toContain('HOLD-THIS')
   expect(await second.note()).not.toContain('HOLD-THIS')
+})
+
+test('a local profile limits native children too and a branch inherits Sub before its marker', async () => {
+  const home = await scratch('client-home')
+  const root = await project('Worker')
+  const config = join(home, '.shift/clients.toml')
+  const key = process.platform === 'win32' ? 'USERPROFILE' : 'HOME'
+  const previous = process.env[key]
+  try {
+    process.env[key] = home
+    await mkdir(join(home, '.shift'))
+    await writeFile(config, '[clients]\nomp = "sub"')
+    const h = host(root)
+    await h.emit('session_start')
+    expect(await h.prompt()).toContain('Worker rule')
+    expect(await h.prompt()).not.toContain('Main secret')
+    await writeFile(config, '[clients]\nomp = "auto"')
+    h.entries.length = 0
+    await h.emit('session_branch')
+    expect(h.active()).toContain('shift_read')
+    await expect(h.execute('shift_record')).rejects.toThrow()
+    expect(h.entries).toContainEqual({ customType: 'shift:worker', data: true })
+    await writeFile(config, '[clients]\nomp = "off"')
+    for (const blocked of [h, host(root, 'print', 'sub')]) {
+      await blocked.emit('session_start')
+      expect(blocked.active()).toEqual(['another_plugin'])
+      expect(await blocked.prompt()).toBe('')
+      await expect(blocked.execute('shift_read')).rejects.toThrow()
+    }
+    h.entries.length = 0
+    await h.emit('session_branch')
+    expect(h.active()).toEqual(['another_plugin'])
+    await writeFile(config, '[clients]\nomp = "auto"')
+    const resumed = host(root)
+    resumed.entries.push(...h.entries)
+    await resumed.emit('session_start')
+    expect(await resumed.prompt()).toContain('Worker rule')
+    await expect(resumed.execute('shift_record')).rejects.toThrow()
+  } finally {
+    if (previous === undefined) delete process.env[key]
+    else process.env[key] = previous
+  }
 })

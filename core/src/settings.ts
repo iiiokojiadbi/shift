@@ -1,5 +1,6 @@
 import { DOCS_MAX_DEPTH, DOCS_PINNED_MAX_CHARS, GLOSSARY, OWNER, SETTINGS, SHIFT_FILE } from './layout'
 import { quote } from './markdown'
+import { CONTEXT_HOSTS, type ContextHost } from './observed-context'
 import { isInside, normalize } from './paths'
 
 // The owner's settings for one project; the agent does not edit them.
@@ -339,6 +340,26 @@ function readSections(text: string): { sections: Sections; version: number } | s
     }
   }
   return { sections, version }
+}
+
+export const CLIENT_FILE = '.shift/clients.toml'
+export type ClientProfile = 'auto' | 'sub' | 'off'
+
+// A broken restriction must never silently select the unrestricted default.
+export function clientProfile(host: ContextHost, text?: string, override?: string): ClientProfile {
+  if (override && override !== 'sub' && override !== 'auto') return 'off'
+  const file = readSections(text ?? '')
+  if (typeof file === 'string') return 'off'
+  let profile: ClientProfile = 'auto'
+  for (const [table, rows] of file.sections) {
+    if (table && table !== 'clients') return 'off'
+    for (const { name, value } of rows) {
+      if (!name) continue
+      if (!table || !CONTEXT_HOSTS.some(id => id === name) || (value !== 'auto' && value !== 'sub' && value !== 'off')) return 'off'
+      if (name === host) profile = value
+    }
+  }
+  return profile === 'auto' && override === 'sub' ? 'sub' : profile
 }
 
 // Normal reads diagnose unknown names; a session start removes them. Both use the same checks.

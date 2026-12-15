@@ -5,7 +5,9 @@ import { BOARD, LETTER, OWNER } from '../../../core/test/data'
 import plugin from '../server'
 import { nodeStore } from '../store'
 import { historyRuntime } from './native-history'
-import { cleanup, scratch } from './scratch'
+import { cleanup, isolateClients, scratch } from './scratch'
+
+beforeAll(isolateClients)
 
 function replaceInitialOwner(root: string, text: string) {
   const records = native.query<Record<string, { revision: string }>>(root, { action: 'working-list', session: '' })
@@ -44,6 +46,7 @@ async function setup(
     gate?: () => Promise<void>
     history?: Map<string, OwnerMessage[]>
     parentOf?: (id: string) => string | null
+    sourceOf?: (id: string) => string | undefined
   } = {},
 ) {
   const hooks = new Map<string, (event: unknown) => Promise<void>>()
@@ -99,7 +102,10 @@ async function setup(
     },
     session: {
       hook,
-      get: async ({ sessionID }: { sessionID: string }) => ({ parentID: control.parentOf?.(sessionID) ?? null }),
+      get: async ({ sessionID }: { sessionID: string }) => ({
+        parentID: control.parentOf?.(sessionID) ?? null,
+        fork: { sessionID: control.sourceOf?.(sessionID) },
+      }),
       synthetic: async (message: (typeof synthetic)[number]) => {
         synthetic.push(message)
       },
@@ -800,6 +806,64 @@ test('a cancelled worker prompt leaves the notice for a retry or the active tool
     history.set('child', [ownerMessage('four', await run('four'))])
     expect(await run('five')).toBe('go')
     expect(await host.context('child')).toBe(before)
+  } finally {
+    await host.close()
+  }
+})
+
+test('a shared service ignores launch overrides and checks role changes and fork origins before each direct call', async () => {
+  const root = await scratch('profile-service')
+  const storage = new Map<string, unknown>()
+  const previous = process.env.SHIFT_PROFILE
+  process.env.SHIFT_PROFILE = 'sub'
+  try {
+    const host = await setup(root, storage, 0, {
+      serverArgv: ['opencode', 'serve', '--service'],
+      sourceOf: id => (id === 'fork' ? 'original' : undefined),
+    })
+    try {
+      expect(host.tools.has('shift_start')).toBe(true)
+      await host.prompt('original')
+      storage.set('role:original', 'worker')
+      for (const sessionID of ['original', 'fork']) {
+        await expect(host.tools.get('shift_start')!.execute({}, { sessionID })).rejects.toThrow('Only the main')
+      }
+      expect(storage.get('role:fork')).toBe('worker')
+      expect(await readdir(root)).not.toContain('.shift')
+    } finally {
+      await host.close()
+    }
+  } finally {
+    if (previous === undefined) delete process.env.SHIFT_PROFILE
+    else process.env.SHIFT_PROFILE = previous
+  }
+})
+
+test('a session restricted while opening cannot return a main block or run a main tool', async () => {
+  const root = await scratch('role-change')
+  const storage = new Map<string, unknown>()
+  const host = await setup(root, storage)
+  try {
+    await host.tools.get('shift_start')!.execute({}, { sessionID: 'initial' })
+    await host.context('initial')
+    replaceInitialOwner(root, '- Private marker\n  Permanent main\n- Shared marker\n  Permanent worker')
+    const get = storage.get.bind(storage)
+    storage.get = key => {
+      if (key.startsWith('context:')) storage.set('role:' + key.slice('context:'.length), 'worker')
+      return get(key)
+    }
+    const system: { text: string }[] = []
+    const tools = Object.fromEntries([...host.tools.keys()].map(name => [name, {}]))
+    await host.send('context', { sessionID: 'opening', system, tools })
+    expect(tools).not.toHaveProperty('shift_record')
+    expect(JSON.stringify(system)).toContain('Shared marker')
+    expect(JSON.stringify(system)).not.toContain('Private marker')
+    await expect(host.tools.get('shift_guide')!.execute({}, { sessionID: 'calling' })).rejects.toThrow('Only the main')
+    await host.commands.get('shift')!.execute({ sessionID: 'command', prompt: { text: 'now' } })
+    expect(host.synthetic).toEqual([])
+    const summary: unknown[] = []
+    await host.send('compaction', { sessionID: 'compacting', system: summary })
+    expect(summary).toEqual([])
   } finally {
     await host.close()
   }

@@ -1,13 +1,15 @@
-import { afterAll, expect, test } from 'bun:test'
+import { afterAll, beforeAll, expect, test } from 'bun:test'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { cleanup, scratch } from '../../npm/test/scratch'
+import { cleanup, isolateClients, scratch } from '../../npm/test/scratch'
 import { Bridge } from '../bridge'
-import { checkpointRole, sessionState } from '../hooks'
+import { bindRole, checkpointRole, sessionState } from '../hooks'
 import { embeddedCommand, nonInteractiveCommand } from '../host'
 import { stateFile } from '../profile'
 import { fields, type Packet, textInput } from '../protocol'
 import { namespace as shiftNamespace } from '../session'
+
+beforeAll(isolateClients)
 
 afterAll(cleanup)
 
@@ -101,6 +103,72 @@ test('the source launcher binds a worker before sending a turn and carries its r
     for (const [name, value] of Object.entries(before)) {
       if (value === undefined) delete process.env[name]
       else process.env[name] = value
+    }
+  }
+})
+
+test('a live connection respects a second binding and off never serves a saved worker', async () => {
+  const root = await scratch('bridge-session')
+  const home = await scratch('bridge-home')
+  const before = {
+    CODEX_HOME: process.env.CODEX_HOME,
+    HOME: process.env.HOME,
+    USERPROFILE: process.env.USERPROFILE,
+    SHIFT_PROFILE: process.env.SHIFT_PROFILE,
+    HC_TERMINAL_ID: process.env.HC_TERMINAL_ID,
+  }
+  const connections: Bridge[] = []
+  const requests: Packet[] = []
+  function connect(profile: string, thread: object = { id: 'same' }) {
+    process.env.SHIFT_PROFILE = profile
+    const bridge = new Bridge(
+      packet => {
+        requests.push(packet)
+        if (packet.method === 'thread/resume' || packet.method === 'thread/fork')
+          queueMicrotask(() => void bridge.server({ id: packet.id, result: { thread: { ...thread, cwd: root } } }))
+      },
+      () => {},
+      root,
+      () => {},
+    )
+    connections.push(bridge)
+    return bridge
+  }
+  const resume = (bridge: Bridge) => bridge.client({ id: 1, method: 'thread/resume', params: { threadId: 'same' } })
+  const direct = async (bridge: Bridge, tool: string) => {
+    await bridge.server({ id: 2, method: 'item/tool/call', params: { threadId: 'same', namespace: shiftNamespace, tool } })
+    return JSON.stringify(requests.at(-1)?.result)
+  }
+  try {
+    Object.assign(process.env, { CODEX_HOME: home, HOME: home, USERPROFILE: home })
+    delete process.env.HC_TERMINAL_ID
+    const main = connect('auto')
+    await resume(main)
+    const role = async () => checkpointRole(await sessionState(stateFile('same').file))
+    expect(await role()).toBe('main')
+    const other = await scratch('moved-thread')
+    const { dir, file } = stateFile('same')
+    await bindRole(dir, file, other, 'main')
+    expect(await direct(main, 'shift_guide')).toContain('Only the main')
+    await bindRole(dir, file, root, 'main')
+    await resume(connect('sub'))
+    expect(await role()).toBe('worker')
+    expect(await direct(main, 'shift_guide')).toContain('Only the main')
+    const off = connect('off')
+    await resume(off)
+    expect(await direct(off, 'shift_read')).toContain('Only a thread opened')
+    const path = join(root, 'rollout')
+    await writeFile(path, '{"type":"session_meta","payload":{"forked_from_id":"same"}}\n')
+    for (const thread of [{ id: 'copy', path }, { id: 'child', forkedFromId: 'same' }, { id: 'unknown' }]) {
+      const bridge = connect('auto', thread)
+      await bridge.client({ id: 3, method: thread.id === 'unknown' ? 'thread/fork' : 'thread/resume', params: { threadId: thread.id } })
+      expect(checkpointRole(await sessionState(stateFile(thread.id).file))).toBe('worker')
+    }
+  } finally {
+    for (const bridge of connections) bridge.close()
+    for (const [key, value] of Object.entries(before)) {
+      if (value === undefined) delete process.env[key]
+      else process.env[key] = value
     }
   }
 })

@@ -9,10 +9,12 @@ import { sectionRange } from '../../../core/src/markdown'
 import { settingsDocument } from '../../../core/src/settings'
 import { BOARD, LETTER } from '../../../core/test/data'
 import { historyRuntime } from '../../npm/test/native-history'
-import { cleanup, outsideTerminalEnv, scratch } from '../../npm/test/scratch'
+import { cleanup, isolateClients, outsideTerminalEnv, scratch } from '../../npm/test/scratch'
 import { prepareHandover, wakeInput, withSessionDb } from '../handover'
 import { bindRole, checkpointRole, runHook, sessionState } from '../hooks'
 import { Session } from '../session'
+
+beforeAll(isolateClients)
 
 let archive: Awaited<ReturnType<typeof historyRuntime>>
 beforeAll(async () => {
@@ -165,7 +167,9 @@ test('a project that has not started Shift gets no context, no observation and n
 })
 
 test('a session served by the hooks keeps its reading for the shift it settles', async () => {
-  const { root } = await fixture()
+  const { root, home } = await fixture()
+  const file = join(home, 'session')
+  await bindRole(home, file, root, 'main')
   const session = new Session(
     'scope',
     root,
@@ -174,7 +178,7 @@ test('a session served by the hooks keeps its reading for the shift it settles',
       throw new Error('No app server attached.')
     },
     () => {},
-    '/tmp/shift/hook.json',
+    file,
   )
   session.event('thread/tokenUsage/updated', { tokenUsage: { last: { totalTokens: 53_000 }, modelContextWindow: 258_400 } })
   expect(await session.tool('shift_status', {}, '')).toContain('Used: 53K of 258K window')
@@ -1317,4 +1321,34 @@ test('worker resume appends a notice only when the transcript retained the origi
   expect(await hook('UserPromptSubmit', { session_id: session, prompt: 'next' })).toBe('')
   await appendFile(transcript, '{"type":"compacted"}\n')
   expect(await start('resume')).toContain('Updated decision marker.')
+})
+
+test('client ceilings and fork evidence apply before giving a thread its first block', async () => {
+  const { root, home, transcript } = await fixture(true)
+  const dir = join(home, 'roles')
+  const fileFor = (id: string) => join(dir, 'session-' + createHash('sha256').update(id).digest('hex') + '.json')
+  await writeFile(join(root, '.shift/OWNER.md'), '- Private marker\n  Permanent main\n- Shared marker\n  Permanent worker')
+  const start = (id: string, profile = 'auto', source = 'startup', event = 'SessionStart') =>
+    runHook({ hook_event_name: event, session_id: id, cwd: root, transcript_path: transcript, source }, dir, fileFor(id), {
+      clients: async () => '[clients]\ncodex = "' + profile + '"',
+      env: () => undefined,
+      run: async () => '',
+    })
+  expect(await start('off', 'off')).toEqual({})
+  expect(await sessionState(fileFor('off'))).toBeUndefined()
+  const worker = async (result: Promise<unknown>) => {
+    const block = JSON.stringify(await result)
+    expect(block).toContain('Shared marker')
+    expect(block).not.toContain('Private marker')
+  }
+  await worker(start('parent', 'sub'))
+  await worker(start('parent', 'auto', 'resume'))
+  await worker(start('early', 'auto', 'fork'))
+  await start('late')
+  await writeFile(transcript, '{"type":"session_meta","payload":{"header":"' + 'x'.repeat(1048576) + '","forked_from_id":"parent"}}\n')
+  await worker(start('late', 'auto', 'startup', 'UserPromptSubmit'))
+  await worker(start('known', 'auto', 'fork'))
+  const same = fileFor('parallel')
+  await Promise.all([bindRole(dir, same, root, 'worker'), bindRole(dir, same, root, 'main')])
+  expect(checkpointRole(await sessionState(same))).toBe('worker')
 })

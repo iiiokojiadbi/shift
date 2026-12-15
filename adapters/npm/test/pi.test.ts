@@ -6,7 +6,9 @@ import { dirname, join } from 'node:path'
 import shift from '../index'
 import { nodeStore } from '../store'
 import { historyRuntime } from './native-history'
-import { cleanup, scratch } from './scratch'
+import { cleanup, isolateClients, scratch } from './scratch'
+
+beforeAll(isolateClients)
 
 let native: Awaited<ReturnType<typeof historyRuntime>>
 const bundled = nodeStore.archive
@@ -998,4 +1000,32 @@ test('the whole main block survives edits, a dropped prompt and branch reload', 
   expect((await prepare(resumed)).systemPromptOptions).toEqual(first.systemPromptOptions)
   await resumed.on('session_compact', { reason: 'manual' })
   expect(JSON.stringify((await prepare(resumed)).systemPromptOptions)).toContain('Another rule')
+})
+
+test('a fork from before the Sub marker keeps the source restriction in a new runtime', async () => {
+  const root = await scratch('fork-source')
+  const before = { SHIFT_PI_MAIN: process.env.SHIFT_PI_MAIN, SHIFT_PROFILE: process.env.SHIFT_PROFILE }
+  try {
+    delete process.env.SHIFT_PI_MAIN
+    process.env.SHIFT_PROFILE = 'sub'
+    const sub = load(root)
+    await sub.on('session_start')
+    const previousSessionFile = join(root, 'previous.jsonl')
+    await writeFile(previousSessionFile, sub.saved.map(entry => JSON.stringify(entry)).join('\n'))
+    delete process.env.SHIFT_PROFILE
+    process.env.SHIFT_PROFILE = 'off'
+    const fork = load(root, 0, () => [])
+    await fork.on('session_start', { reason: 'fork', previousSessionFile })
+    delete process.env.SHIFT_PROFILE
+    const resumed = load(root, 0, () => fork.saved)
+    await resumed.on('session_start')
+    await expect(resumed.call('shift_start')).rejects.toThrow('Only the main')
+    expect(fork.active()).toEqual(['read', 'bash'])
+    await expect(fork.call('shift_start')).rejects.toThrow('Only the main')
+    expect(fork.saved).toContainEqual(expect.objectContaining({ customType: 'shift:role', data: 'worker' }))
+  } finally {
+    for (const [key, value] of Object.entries(before))
+      if (value === undefined) delete process.env[key]
+      else process.env[key] = value
+  }
 })

@@ -42,6 +42,7 @@ import {
   initialMap,
   isSaved,
   isShiftReview,
+  launchProfile,
   letGoGauge,
   MAIN_SHIFT_TOOLS,
   mapCheckpoint,
@@ -51,6 +52,8 @@ import {
   OWNER_NOT_STARTED,
   ownerStarted,
   refreshDocs,
+  registerShift,
+  registerSub,
   renderSessionFiles,
   type Replacement,
   type ReportReplacement,
@@ -82,7 +85,6 @@ import {
   TOOLS,
   unassistedInstructions,
   type WorkerMemory,
-  workerMemory,
   type WorkerWatch,
 } from '../../core/src/index'
 import { hasArchive } from '../../core/src/saved'
@@ -150,7 +152,10 @@ const plugin: Definition = {
     const root = ctx.location.directory
     // Only the stdio-leased local server belongs to the launching terminal.
     const privateServer = process.argv.includes('serve') && process.argv.includes('--stdio') && !process.argv.includes('--service')
-    const launch = await startupRole(false, undefined, privateServer ? startupPort(root) : undefined)
+    const port = startupPort(root)
+    const profile = await launchProfile('opencode', privateServer ? port : { ...port, env: () => undefined })
+    if (profile === 'off') return
+    const launch = await startupRole(false, undefined, privateServer ? port : undefined, { profile })
     // Registries are project-wide. Each main chat applies settings before it consumes them.
     const first = await projectAt(root)
     let catalog = shownTools(first.settings, first.started, launch)
@@ -197,6 +202,7 @@ const plugin: Definition = {
     }
     const sessions = new Map<string, Promise<Session>>()
     const parents = new Map<string, string | null>()
+    const forks = new Map<string, string>()
     const windows = new Map<string, { window: number; threshold: number | undefined }>()
     const outside = new Map<string, Note[]>()
     let stopped = false
@@ -269,24 +275,30 @@ const plugin: Definition = {
 
     // A subagent runs in a child session: only the main agent shifts and is told.
     const roleKey = (id: string) => `role:${id}`
-    const roles = new Map<string, Promise<ShiftRole>>()
-
     async function sessionRole(sessionID: string): Promise<ShiftRole> {
       const parent = await parentOf(sessionID)
-      if (parent === undefined) return 'unverified'
-      if (parent) return 'worker'
-      const known = roles.get(sessionID)
-      if (known) return known
-      const resolved = (async () => {
-        if ((await ctx.storage.get(roleKey(sessionID))) === 'worker') return 'worker'
-        if (launch === 'worker') await ctx.storage.set(roleKey(sessionID), launch)
-        return launch
-      })().catch(error => {
-        roles.delete(sessionID)
-        throw error
-      })
-      roles.set(sessionID, resolved)
-      return resolved
+      if (parent === undefined || (!parent && launch === 'unverified')) return 'unverified'
+      // Other clients can restrict a session after this server has seen it.
+      const key = roleKey(sessionID)
+      if ((await ctx.storage.get(key)) === 'worker') return 'worker'
+      let restricted = launch === 'worker' || !!parent
+      const seen = new Set([sessionID])
+      for (let source = forks.get(sessionID); !restricted && source; source = forks.get(source)) {
+        if (seen.has(source)) return 'unverified'
+        seen.add(source)
+        if ((await ctx.storage.get(roleKey(source))) === 'worker') {
+          restricted = true
+          break
+        }
+        const owner = await parentOf(source)
+        if (owner === undefined) return 'unverified'
+        restricted = !!owner
+      }
+      if (restricted) {
+        await ctx.storage.set(key, 'worker')
+        return 'worker'
+      }
+      return launch
     }
 
     // A session the mod does not serve: a subagent's, or one the settings turned the mod off for.
@@ -332,6 +344,7 @@ const plugin: Definition = {
       if ((await sessionRole(sessionID)) !== 'main') return true
       const session = await state(sessionID)
       const project = await refresh(sessionID, session)
+      if ((await sessionRole(sessionID)) !== 'main') return true
       if (session.enabled) return false
       await tell(sessionID, project.started ? `${MOD} is off in this project: ${SETTINGS} has enabled = false.` : OWNER_NOT_STARTED, 'info')
 
@@ -343,6 +356,7 @@ const plugin: Definition = {
       if (known !== undefined) return known
       const info = await ctx.session.get({ sessionID }).catch(() => undefined)
       if (!info) return undefined
+      if (info.fork) forks.set(sessionID, info.fork.sessionID)
       const parent = info.parentID ?? null
       parents.set(sessionID, parent)
 
@@ -469,7 +483,7 @@ const plugin: Definition = {
       if (!state) {
         const old = (await ctx.storage.get(`worker-watch:${sessionID}`)) as WorkerWatch | undefined
         if (old?.root === root) {
-          const first = await workerMemory(await projectAt(root, sessionID), old)
+          const first = await registerSub(await projectAt(root, sessionID)).context(old)
           if (first) {
             const saved = { ...first.memory, watch: old }
             await keep(workerKey(sessionID), saved)
@@ -545,6 +559,13 @@ const plugin: Definition = {
       void afterTurn(project, loop, letGoOf(sessionID), aborted).catch(error => loop.tell(String(error), 'error'))
     }
 
+    function resumeIn(sessionID: string) {
+      return async (prompt: string) => {
+        if ((await sessionRole(sessionID)) !== 'main') throw Error(MAIN_SHIFT_TOOLS)
+        await ctx.session.synthetic({ sessionID, text: prompt, description: CONTINUED })
+      }
+    }
+
     function letGoOf(sessionID: string): LetGoHarness {
       return {
         fill: async () => (await state(sessionID)).fill,
@@ -557,6 +578,7 @@ const plugin: Definition = {
               const attempt: NonNullable<Session['letGo']> = { report, before: session.fill, early: new Map() }
               session.letGo = attempt
               // A terminal event can beat the reply that identifies the queued item.
+              if ((await sessionRole(sessionID)) !== 'main') return report({ outcome: 'refused', reason: MAIN_SHIFT_TOOLS })
               const { id } = await ctx.session.compact({ sessionID, delivery: 'queue' })
               attempt.id = id
               const result = attempt.early.get(id)
@@ -570,29 +592,27 @@ const plugin: Definition = {
         afterLetGo: async () => {
           await ctx.session.wait({ sessionID })
         },
-        continueWith: async prompt => {
-          await ctx.session.synthetic({ sessionID, text: prompt, description: CONTINUED })
-        },
+        continueWith: resumeIn(sessionID),
       }
     }
 
     // The doctrine and the session's files, read at the session's first request and again after each let-go.
     await ctx.session.hook('context', async event => {
-      const role = await sessionRole(event.sessionID)
-      if (role !== 'main') {
+      const restrictedContext = async (role: ShiftRole) => {
         for (const name of OURS) if (!mayUseShiftTool(name, role)) delete event.tools?.[name]
         if (role === 'worker') {
           const project = await projectAt(root, event.sessionID)
           const last = await workerState(event.sessionID)
-          const block = await workerMemory(project, last)
+          const block = await registerSub(project).context(last)
           if (block) {
             event.system.push({ type: 'text', text: block.text })
             if (!last || last.root !== project.root) await keep(workerKey(event.sessionID), block.memory)
             await observeContext(project, 'opencode', event.sessionID, 'prompt', block.memory.observation)
           }
         }
-        return
       }
+      const role = await sessionRole(event.sessionID)
+      if (role !== 'main') return restrictedContext(role)
       const session = await state(event.sessionID)
       const project = await refresh(event.sessionID, session)
       if (!session.enabled) return
@@ -608,6 +628,9 @@ const plugin: Definition = {
         session.looks = { ...session.looks, map: await initialMap(project, files), mapNotes: [] }
         await saveContext(event.sessionID, session)
       }
+      // Loading the session can overlap a restriction saved by another connection.
+      const latest = await sessionRole(event.sessionID)
+      if (latest !== 'main') return restrictedContext(latest)
       event.system.push({ type: 'text', text: session.block.doctrine })
       if (session.block.files !== null) event.system.push({ type: 'text', text: session.block.files })
       await observeContext(project, 'opencode', event.sessionID, 'prompt', { role: 'main', ...session.block })
@@ -624,6 +647,7 @@ const plugin: Definition = {
       const hold =
         session.hold ??
         (pending === null || (await discarded(project, pending).catch(() => true)) ? undefined : compactInstructions(pending))
+      if ((await sessionRole(event.sessionID)) !== 'main') return
       const text = hold ?? unassistedInstructions(project.settings.files)
       event.system.push({ type: 'text', text })
     })
@@ -642,7 +666,7 @@ const plugin: Definition = {
         if (role !== 'worker') return
         const saved = await workerState(sessionID)
         if (!saved) return
-        const block = await workerMemory(project, saved)
+        const block = await registerSub(project).context(saved)
         if (!block) return
         if (block.notice) {
           event.prompt.text += '\n\n' + block.notice
@@ -658,6 +682,7 @@ const plugin: Definition = {
       if (!session.enabled) return
       const project = once(sessionID)
       const turn = session.prompting.then(async () => {
+        if ((await sessionRole(sessionID)) !== 'main') return
         const loop = loopOf(sessionID)
         const { pending, letting } = await loop.read()
         let held = false
@@ -683,6 +708,7 @@ const plugin: Definition = {
             const counts = await countsNote(session, await project())
             if (counts) told.notes.unshift(counts)
           }
+          if ((await sessionRole(sessionID)) !== 'main') return
           if (told.notes.length === 0) return told.delivered()
           const noteDigest = waitNoteDigest(session.loop.note)
           const text = told.notes.join('\n\n')
@@ -738,7 +764,7 @@ const plugin: Definition = {
         if (role === 'worker' && event.status === 'completed') {
           const saved = await workerState(sessionID)
           if (saved && !saved.offer) {
-            const block = await workerMemory(await projectAt(root, sessionID), saved)
+            const block = await registerSub(await projectAt(root, sessionID)).context(saved)
             if (block?.notice) {
               appendNotes([block.notice])
               await keep(workerKey(sessionID), block.memory)
@@ -768,7 +794,7 @@ const plugin: Definition = {
               content: event.tool === 'write' ? (event.input as { content?: string }).content : undefined,
             }
       const added = await afterTool(courier, before, end)
-      appendNotes(added)
+      if (added.length && (await sessionRole(sessionID)) === 'main') appendNotes(added)
     })
 
     await ctx.agent.transform(agents => {
@@ -798,26 +824,23 @@ const plugin: Definition = {
             const session = role === 'main' ? await state(call.sessionID) : undefined
             // What the project is now, not what this chat cached when it opened: a project started since then runs.
             const project = await projectAt(root, call.sessionID)
+            if (role === 'main' && (await sessionRole(call.sessionID)) !== 'main') throw new Error(MAIN_SHIFT_TOOLS)
             if (tool.name !== START_TOOL && !(project.started && project.settings.enabled))
               throw new Error(project.started ? `${MOD} is off in this project: its settings say enabled = false.` : OWNER_NOT_STARTED)
             // A tool runs only in a run: one begun before the plugin reloaded has no start the plugin heard.
             if (session) session.busy = true
             const run = session?.runs
-            const done = await tool.run(raw, {
-              project: async () => project,
-              sessionId: async () => call.sessionID,
-              host: 'opencode',
-              receipt: (project, path, before, after, budget) =>
-                courierOf(call.sessionID).updateLooks(looks => acknowledgeWrite(looks, project, path, before, after, undefined, budget)),
-              now: async () => Date.now(),
-              role,
-              subagent: false,
-              loop: loopOf(call.sessionID),
-              // The session's files as this session read them: shift_setup tells which changed since.
-              loaded: async () => (await state(call.sessionID)).block?.files ?? null,
-              status: () => gaugeStatus(keeperOf(call.sessionID)),
-              cannotLetGo: async () => null,
-            })
+            const done = await registerShift({
+              knowledge: { host: 'opencode', tools: true, role, project: async () => project },
+              memory: () => ({
+                receipt: (project, path, before, after, budget) =>
+                  courierOf(call.sessionID).updateLooks(looks => acknowledgeWrite(looks, project, path, before, after, undefined, budget)),
+                loaded: async () => (await state(call.sessionID)).block?.files ?? null,
+                status: () => gaugeStatus(keeperOf(call.sessionID)),
+              }),
+              shift: () => ({ sessionId: async () => call.sessionID, now: async () => Date.now(), loop: loopOf(call.sessionID) }),
+              continue: resumeIn(call.sessionID),
+            }).run(tool, raw)
             if ('deny' in done) throw new Error(done.deny)
             // This chat has Shift from here on; the registries follow at the next request, before the model sees them.
             if (done.started === true && session) {
@@ -830,6 +853,7 @@ const plugin: Definition = {
             if (tool.name === TOOL && session && (!session.busy || session.runs !== run))
               settle(await projectAt(root, call.sessionID), call.sessionID, true)
 
+            if (role === 'main' && (await sessionRole(call.sessionID)) !== 'main') throw Error(MAIN_SHIFT_TOOLS)
             return { content: done.result }
           },
         })
@@ -850,6 +874,7 @@ const plugin: Definition = {
             const counts = await countsNote(await state(sessionID), project)
             if (counts) now.text = counts + '\n\n' + now.text
           }
+          if ((await sessionRole(sessionID)) !== 'main') return
           await ctx.session.synthetic({ sessionID, text: now.text, description: `/${SHIFT_COMMAND}`, delivery: 'queue' })
           await now.delivered()
         },
@@ -868,6 +893,7 @@ const plugin: Definition = {
             if (counts) resumed.prompt = counts + '\n\n' + resumed.prompt
           }
           const words = prompt.text.trim()
+          if ((await sessionRole(sessionID)) !== 'main') return
           if (resumed.prompt === undefined) return tell(sessionID, resumed.text, 'info')
           await ctx.session.synthetic({ sessionID, text: resumed.prompt, description: resumed.text, resume: words === '' })
           // The newest letter went: one waiting for the owner's message is not told again.

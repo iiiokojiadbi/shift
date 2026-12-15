@@ -1,0 +1,129 @@
+import { expect, test } from 'bun:test'
+import { registerShift } from '../src/adapter'
+import { FRESH_LOOP, type LoopState } from '../src/loop'
+import { launchProfile, startupRole } from '../src/role'
+import { clientProfile } from '../src/settings'
+import { TOOLS } from '../src/tools'
+import { BOARD, LETTER, R } from './fixtures'
+import { memoryProject, started } from './memory'
+
+const tool = (name: string) => TOOLS.find(t => t.name === name)!
+const fixture = async () =>
+  memoryProject(
+    started({
+      [R + '/OWNER.md']: '- Hidden\n  Permanent main\n- Shared\n  Permanent worker',
+      [R + '/BOARD.md']: BOARD,
+      [R + '/letter.md']: LETTER,
+      [R + '/GLOSSARY.md']: 'Glossary marker',
+      [R + '/SHIFT.md']: '# Shared map',
+    }),
+  )
+
+test('knowledge alone needs only a role and project, including for a host without tools or notices', async () => {
+  const project = await fixture()
+  const knowledge = { project: async () => project, role: 'main' as const }
+  const minimal = registerShift({ knowledge })
+  expect(minimal.role).toBe('worker')
+  expect(minimal.level).toBeUndefined()
+  expect(await minimal.tools()).toEqual([])
+  const block = await minimal.context()
+  expect(block?.text).toContain('Glossary marker')
+  expect(block?.text).toContain('Shared map')
+  expect(block?.text).not.toContain('Hidden')
+  expect(block?.text).not.toContain('shift_read')
+  expect(block?.memory.watch).toBeUndefined()
+  expect(await minimal.run(tool('shift_read'), { path: '.shift/SHIFT.md' })).toHaveProperty('deny')
+  const unknown = registerShift({ knowledge: { ...knowledge, role: 'unverified', tools: true, subagent: true } })
+  expect(await unknown.context()).toBeNull()
+  expect(await unknown.tools()).toEqual([])
+  expect(await unknown.run(tool('shift_read'), {})).toHaveProperty('deny')
+})
+
+test('a restricted caller reads only shared material, with stable context until the host resets it', async () => {
+  const project = await fixture()
+  const unavailable = (): never => {
+    throw Error('Main module accessed')
+  }
+  const sub = registerShift({
+    knowledge: { project: async () => project, role: 'worker', tools: true, notifyChanges: true },
+    memory: unavailable,
+    shift: unavailable,
+    continue: async () => {},
+  })
+  const names = (await sub.tools()).map(t => t.name)
+  expect(names).toEqual(['shift_read', 'doc_outline', 'docs_mentioning'])
+  for (const t of TOOLS) if (!names.includes(t.name)) expect(await sub.run(t, {})).toHaveProperty('deny')
+  expect(await sub.run(tool('shift_read'), { path: '.shift/BOARD.md' })).toHaveProperty('deny')
+  expect(await sub.run(tool('shift_read'), { path: '.shift/SHIFT.md' })).toHaveProperty('result', '# Shared map')
+  const first = await sub.context()
+  await project.store.write(R + '/GLOSSARY.md', 'Updated term')
+  const second = await sub.context(first?.memory)
+  expect(second?.text).toBe(first?.text)
+  expect(second?.notice).toContain('GLOSSARY.md')
+  expect((await sub.context(first?.memory))?.notice).toBe(second?.notice)
+  expect((await sub.context(second?.memory))?.notice).toBe('')
+  expect((await sub.context())?.text).toContain('Updated term')
+  const noTools = await registerShift({ knowledge: { role: 'worker', project: async () => project } }).context(second?.memory)
+  expect(noTools?.changed).toBe(true)
+  expect(noTools?.text).not.toContain('shift_read')
+  expect(noTools?.text).not.toContain('Updated term')
+  expect(noTools?.memory.watch).toBeUndefined()
+  const main = registerShift({ knowledge: { role: 'main', project: async () => project }, memory: unavailable, shift: unavailable })
+  expect(await main.run(tool('shift_read'), { path: '.shift/SHIFT.md' })).toHaveProperty('result', '# Shared map')
+  project.settings.docs.dirs = []
+  expect(await main.run(tool('doc_outline'), { path: '.shift/SHIFT.md' })).toHaveProperty('deny')
+  expect((await main.tools()).map(t => t.name)).not.toContain('doc_outline')
+})
+
+test('module prefixes gate the same tool independently of shared discovery', async () => {
+  const p = await fixture()
+  const knowledge = { role: 'main' as const, project: async () => p }
+  const memory = () => ({ loaded: async () => null, status: async () => 'measured' })
+  let state: LoopState = FRESH_LOOP
+  const shift = () => ({
+    now: async () => 0,
+    sessionId: async () => 'one',
+    loop: {
+      read: async () => state,
+      update: async (f: (s: LoopState) => LoopState) => {
+        state = f(state)
+      },
+      tell: () => {},
+    },
+  })
+  const one = registerShift({ knowledge, memory })
+  const two = registerShift({ knowledge, memory, shift })
+  const three = registerShift({ knowledge, memory, shift, continue: async () => {} })
+  expect([one.level, two.level, three.level]).toEqual([1, 2, 3])
+  expect(() => registerShift({ knowledge, shift } as never)).toThrow()
+  expect(() => registerShift({ knowledge, memory, continue: async () => {} } as never)).toThrow()
+  expect((await one.tools()).some(t => t.name === 'shift')).toBe(false)
+  expect(await one.run(tool('shift_status'), {})).toEqual({ result: 'measured' })
+  const input = { after: 'continue', letter: '.shift/letter.md', review: 'no_changes_needed', about: 'a' }
+  expect(await one.run(tool('shift'), input)).toHaveProperty('deny', expect.stringContaining('level 1'))
+  expect(await two.run(tool('shift'), input)).toHaveProperty('deny', expect.stringContaining('level 2'))
+  const extended = registerShift({ knowledge, memory, shift: () => ({ ...shift(), level: 3 as const }) })
+  expect(await extended.run(tool('shift'), input)).toHaveProperty('deny', expect.stringContaining('level 2'))
+  expect(state.pending).toBeNull()
+  expect(await three.run(tool('shift'), input)).toHaveProperty('result')
+})
+
+test('client ceilings default to auto and never promote a worker or hide a lookup failure', async () => {
+  const settings = '[clients]\npi = "off"\nomp = "sub" # separate terminal'
+  expect(clientProfile('pi', settings, 'sub')).toBe('off')
+  expect(clientProfile('omp', settings, 'auto')).toBe('sub')
+  expect(clientProfile('opencode', settings)).toBe('auto')
+  expect(clientProfile('pi', undefined, 'sub')).toBe('sub')
+  expect(clientProfile('pi', undefined, 'main')).toBe('off')
+  expect(clientProfile('pi', settings + '\npi = "auto"')).toBe('off')
+  expect(clientProfile('pi', '[clients]\npi="oops"')).toBe('off')
+  const port = {
+    env: () => undefined,
+    clients: async () => {
+      throw Error('denied')
+    },
+    run: async () => '',
+  }
+  expect(await launchProfile('pi', port)).toBe('off')
+  expect(await startupRole(true, 'worker', port, { profile: 'off' })).toBe('unverified')
+})

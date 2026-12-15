@@ -810,3 +810,12 @@ test('a failed checkpoint for an unknown outcome never starts a turn with held i
   expect(prompts).toEqual([])
   expect((await waitingNote(loop))?.attachments).toEqual(['file'])
 })
+
+test('a wait-only host parks competing input without a continuation port', async () => {
+  const { project, loop, kept } = await setUp('wait')
+  await holdOwner(loop, { text: 'keep input', attachments: ['photo'] })
+  await afterTurn(project, loop, { fill: async () => 100000, letGo: completed }, false)
+  expect(kept.state.note?.held).toEqual([{ text: 'keep input', attachments: ['photo'] }])
+  expect(kept.state.note?.context).toContain('keep input')
+  expect(kept.state.sending).toBeUndefined()
+})

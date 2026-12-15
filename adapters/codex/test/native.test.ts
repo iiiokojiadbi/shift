@@ -5,8 +5,10 @@ import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { BOARD, LETTER } from '../../../core/test/data'
 import { historyRuntime } from '../../npm/test/native-history'
-import { cleanup, scratch } from '../../npm/test/scratch'
+import { cleanup, isolateClients, scratch } from '../../npm/test/scratch'
 import { deferred, fields, type Packet, Requests, textInput } from '../protocol'
+
+beforeAll(isolateClients)
 
 let archive: Awaited<ReturnType<typeof historyRuntime>>
 beforeAll(async () => {

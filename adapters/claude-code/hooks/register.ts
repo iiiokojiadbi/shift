@@ -7,6 +7,8 @@ import {
   atPrompt,
   beforeTool,
   checkpointChanged,
+  CLIENT_FILE,
+  clientProfile,
   type Courier,
   FRESH_GAUGE,
   FRESH_LOOKS,
@@ -22,12 +24,15 @@ import {
   OWNER_NOT_STARTED,
   ownerStarted,
   type Project,
+  registerShift,
+  registerSub,
   RESUME_COMMAND,
   RESUME_DESCRIPTION,
   RESUME_GO,
   resumeWithInput,
   runEnded,
   sessionDoctrine,
+  sessionRoleFor,
   SHIFT_COMMAND,
   SHIFT_NOW_DESCRIPTION,
   SHIFT_REVIEW_REQUIRED,
@@ -45,13 +50,12 @@ import {
   TOOLS,
   unassistedInstructions,
   type WorkerMemory,
-  workerMemory,
   type WorkerWatch,
 } from '../../../core/src/index'
 import type { LetGoDone } from '../types/index'
 import { countsNote, forgetSession, loadFiles, persistMap, preparedFiles, sessionKey } from './context'
 import { projectOf } from './disk'
-import { handOver, loopOf } from './handover'
+import { handOver, loopOf, resumeWith } from './handover'
 import { countGrowth, keeperOf, statusText } from './hint'
 import { OWNER_ORIGINS, PLUGIN } from './state'
 
@@ -77,7 +81,7 @@ function childEvent(event: object): boolean {
 
 // A prompt's origin can be SDK even in an interactive terminal. Use the launch event.
 const nonTerminal = atom({ plugin: 'shift', key: 'nonTerminal' } as const, false)
-const launchRole = atom({ plugin: 'shift', key: 'launchRole' } as const, null as ShiftRole | null)
+const launchRole = atom({ plugin: 'shift', key: 'launchRole' } as const, null as ShiftRole | 'off' | null)
 
 async function lookupTerminal($: EngineInterface, argv: readonly string[]) {
   const windows = (await $.env.get('OS')) === 'Windows_NT'
@@ -90,25 +94,46 @@ async function lookupTerminal($: EngineInterface, argv: readonly string[]) {
   return run.stdout
 }
 
-async function roleOf($: EngineInterface, event?: object): Promise<ShiftRole> {
+async function roleOf($: EngineInterface, event?: object, teammate = false): Promise<ShiftRole> {
   if (await read($, nonTerminal)) return 'unverified'
-  if (event !== undefined && childEvent(event)) return 'worker'
+  let launch = await read($, launchRole)
+  if (launch === null) {
+    const home = (await $.env.get('OS')) === 'Windows_NT' ? await $.env.get('USERPROFILE') : await $.env.get('HOME')
+    let config: string | undefined
+    if (home) {
+      const path = `${home}/${CLIENT_FILE}`
+      try {
+        if (await $.fs.exists(path)) config = await $.fs.read(path)
+      } catch {
+        return 'unverified'
+      }
+    }
+    const profile = clientProfile('claude-code', config, await $.env.get('SHIFT_PROFILE'))
+    const evidence: Record<string, string | undefined> = {
+      HC_TERMINAL_ID: await $.env.get('HC_TERMINAL_ID'),
+      HC_PARENT: await $.env.get('HC_PARENT'),
+    }
+    launch =
+      profile === 'off'
+        ? 'off'
+        : await startupRole(
+            false,
+            undefined,
+            {
+              env: name => evidence[name],
+              run: argv => lookupTerminal($, argv),
+            },
+            { profile },
+          )
+    const verified = launch
+    await update($, launchRole, () => verified)
+  }
+  if (launch === 'off') return 'unverified'
   const key = `role:${await $.session.id()}`
-  if ((await $.store.get(key)) === 'worker') return 'worker'
-  const launch = await read($, launchRole)
-  if (launch !== null && launch !== 'worker') return launch
-  // The host's hook loader requires literal environment capabilities.
-  const evidence: Record<string, string | undefined> =
-    launch === null ? { HC_TERMINAL_ID: await $.env.get('HC_TERMINAL_ID'), HC_PARENT: await $.env.get('HC_PARENT') } : {}
-  const role =
-    launch ??
-    (await startupRole(false, undefined, {
-      env: name => evidence[name],
-      run: argv => lookupTerminal($, argv),
-    }))
-  if (launch === null) await update($, launchRole, () => role)
-  if (role === 'worker') {
-    await $.store.set(key, role)
+  const saved = await $.store.get(key)
+  const role = sessionRoleFor(launch, saved, teammate || (event !== undefined && childEvent(event)))
+  if (launch === 'worker' && saved !== 'worker') {
+    await $.store.set(key, launch)
     $.ui.invalidate('tool.offer' as never)
   }
   return role
@@ -128,7 +153,7 @@ async function workerUpdate($: EngineInterface, event: object) {
   const key = await workerKey($, 'agentId' in event && typeof event.agentId === 'string' ? event.agentId : undefined)
   const saved = await storedWorker($, key, 'agentId' in event && typeof event.agentId === 'string' ? event.agentId : await $.session.id())
   if (!saved) return
-  const block = await workerMemory(await projectOf($), saved)
+  const block = await registerSub(await projectOf($)).context(saved)
   if (!block?.changed) return
   if (!block.notice) {
     await $.store.set(key, block.memory)
@@ -207,7 +232,7 @@ export const register: Register = on => {
       if (inactive) return next(e)
       const role = await roleOf($)
       if (role === 'main') await begin($, await projectOf($, 'start'))
-      else await registerTools($, await projectOf($), role)
+      else if (role === 'worker') await registerTools($, await projectOf($), role)
     }
     return next(e)
   })
@@ -216,7 +241,7 @@ export const register: Register = on => {
     const composed = await next(e)
     const child = childEvent(e) || e.traits?.includes('teammate')
     if (child && (await read($, nonTerminal))) return composed
-    const role = child ? 'worker' : await roleOf($, e)
+    const role = await roleOf($, e, !!child)
     if (role !== 'main') {
       if (role !== 'worker') return composed
       const project = await projectOf($)
@@ -224,7 +249,7 @@ export const register: Register = on => {
       const session = child ? ('agentId' in e && typeof e.agentId === 'string' ? e.agentId : undefined) : project.actor
       const key = await workerKey($, child ? session : undefined)
       const last = session ? await storedWorker($, key, session) : undefined
-      const block = await workerMemory(project, last)
+      const block = await registerSub(project).context(last)
       if (!block) return composed
       if (session && block.changed && !block.notice) await $.store.set(key, block.memory).catch(() => undefined)
       await observeContext(project, 'claude-code', session, 'prompt', block.memory.observation)
@@ -317,22 +342,25 @@ export const register: Register = on => {
       const fields = tool.schema.properties ?? {}
       const args = Object.fromEntries(Object.entries(e).filter(([name]) => Object.hasOwn(fields, name)))
       // A tool that throws is refused here: the mod's catch of this event answers for every hook of it, and passes on.
-      const done = await tool
-        .run(args, {
-          project: () => projectOf($),
-          sessionId: () => $.session.id(),
+      const done = await registerShift({
+        knowledge: {
           host: 'claude-code',
-          receipt: (project, path, before, after, budget) =>
-            courierOf($).updateLooks(looks => acknowledgeWrite(looks, project, path, before, after, undefined, budget)),
-          now: () => $.clock.now(),
+          tools: true,
+          role,
+          project: () => projectOf($),
           subagent: e.agentId !== undefined,
           childSession: e.agentId,
-          role,
-          loop: loopOf($),
+        },
+        memory: () => ({
+          receipt: (project, path, before, after, budget) =>
+            courierOf($).updateLooks(looks => acknowledgeWrite(looks, project, path, before, after, undefined, budget)),
           loaded: () => read($, files),
           status: () => statusText($),
-          cannotLetGo: async () => null,
-        })
+        }),
+        shift: () => ({ sessionId: () => $.session.id(), now: () => $.clock.now(), loop: loopOf($) }),
+        continue: resumeWith($),
+      })
+        .run(tool, args)
         .catch((error: unknown) => ({ deny: `${PLUGIN}: ${tool.name} broke (${String(error)}); nothing was let go.` }))
       // A shift interrupted while it was accepted: its turn may have ended already, so it is not made, never one of a
       // later turn.
@@ -426,7 +454,7 @@ export const register: Register = on => {
   // A prepared summary may be installed without a fresh session.compact. PostCompact identifies the cause,
   // and the stored boundary proves replacement. Neither the summary nor a token drop proves both.
   on('classic.PostCompact', async ($, e, next) => {
-    if (e.session_id === (await $.session.id()) && (e.agent_id || (await roleOf($)) === 'worker'))
+    if (e.session_id === (await $.session.id()) && (await roleOf($, undefined, !!e.agent_id)) === 'worker')
       await $.store.set(await workerKey($, e.agent_id), null)
     if (e.agent_id === undefined && (await roleOf($)) === 'main' && (await read($, enabled))) {
       const session = await $.session.id()

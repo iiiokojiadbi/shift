@@ -51,8 +51,6 @@ import {
 import { GUIDE_SECTIONS, TOOL_SCHEMA, TOOL_TEXTS, type ToolText } from './texts/tools'
 import type { SupportLevel } from './types'
 
-const WORKER_TOOLS: ReadonlySet<string> = new Set([READ_TOOL, OUTLINE_TOOL, MENTIONS_TOOL])
-
 export function mayUseShiftTool(name: string, role: ShiftRole): boolean {
   return role === 'main' || (role === 'worker' && WORKER_TOOLS.has(name))
 }
@@ -62,27 +60,28 @@ export function mayUseShiftTool(name: string, role: ShiftRole): boolean {
 
 // What a call knows beyond its arguments; the adapter fills it from the harness. What costs a read is asked for
 // only by the tool that needs it: the guide uses configured paths, the status reads no files.
-export type ToolCall = {
+export type KnowledgeCall = {
   project: () => Promise<Project>
-  sessionId: () => Promise<string>
-  receipt?: Receipt
-  level?: SupportLevel
+  role: ShiftRole
   host?: ContextHost
-  now: () => Promise<number>
-  // Host child identity takes precedence over the role of the chat.
-  subagent: boolean
-  // A native child whose tools execute in its parent's session has its own host identifier.
-  childSession?: string | undefined
-  role?: ShiftRole
-  // The shift loop: a shift accepted is held in it until the turn ends, and only one a turn.
-  loop: Loop
-  // The session's block as this session holds it; null when the harness reads it anew before every run.
-  loaded: () => Promise<string | null>
-  // How full the history is: the harness measures it.
-  status: () => Promise<string>
-  // Why the harness cannot let this history go now — too small to let go of; null when it can.
-  cannotLetGo: () => Promise<string | null>
+  subagent?: boolean
+  childSession?: string
 }
+
+export type MemoryPorts = {
+  receipt?: Receipt
+  loaded: () => Promise<string | null>
+  status: () => Promise<string>
+}
+
+export type ShiftPorts = {
+  loop: Loop
+  sessionId: () => Promise<string>
+  now: () => Promise<number>
+  cannotLetGo?: () => Promise<string | null>
+}
+
+export type ToolCall = KnowledgeCall & MemoryPorts & ((ShiftPorts & { level?: SupportLevel }) | { level: SupportLevel; loop?: never })
 
 // A refusal, or the result. `started`: the call found or started Shift where the adapter may still hold the project
 // as not started, so it shows the mod's other tools and the session's block from here on. `created`: this call
@@ -95,10 +94,11 @@ export type Tool = ToolText & {
   writes: boolean
   // Shown only where the mod keeps the project's docs.
   docs: boolean
-  run: (raw: Record<string, unknown>, call: ToolCall) => Promise<ToolDone>
+  needsShift?: (raw: Record<string, unknown>) => boolean
+  run: (raw: Record<string, unknown>, call: ToolCall | KnowledgeCall) => Promise<ToolDone>
 }
 
-async function readOne(project: Project, call: ToolCall, raw: Record<string, unknown>) {
+async function readOne(project: Project, call: KnowledgeCall, raw: Record<string, unknown>) {
   const path = parsePath(raw, 'path')
   if (!path) throw Error('Provide a knowledge or document path from the map.')
   if (raw.section !== undefined && (typeof raw.section !== 'string' || !raw.section.trim())) throw Error('Name a section heading.')
@@ -115,7 +115,7 @@ async function readOne(project: Project, call: ToolCall, raw: Record<string, unk
         (section ? text.split('\n').slice(section.first, section.after).join('\n').trimEnd() : text)
     }
   } else if (raw.numbered === true) {
-    if (call.subagent || (call.role !== undefined && call.role !== 'main')) {
+    if (call.subagent || call.role !== 'main') {
       const source = await readMapped(project, path, undefined, 'worker')
       result = numberedText(source, raw.section)
     } else {
@@ -126,7 +126,10 @@ async function readOne(project: Project, call: ToolCall, raw: Record<string, unk
   return { path: resolved, text: result, ...(raw.section === undefined ? {} : { heading: raw.section }) }
 }
 
-type Row = Omit<Tool, keyof ToolText | 'writes' | 'docs'> & { writes?: boolean; docs?: boolean }
+type Row = { name: string; writes?: boolean; docs?: boolean; needsShift?: Tool['needsShift'] } & (
+  | { knowledge: true; run: Tool['run'] }
+  | { knowledge?: false; run: (raw: Record<string, unknown>, call: ToolCall) => Promise<ToolDone> }
+)
 
 const ROWS: readonly Row[] = [
   {
@@ -162,15 +165,16 @@ const ROWS: readonly Row[] = [
   {
     name: TOOL,
     writes: true,
+    needsShift: () => true,
     run: async (raw, call) => {
-      if (call.level === 1) return { deny: MEMORY_ONLY }
+      if (call.level === 1 || !call.loop) return { deny: MEMORY_ONLY }
       if (call.level === 2 && raw.after !== 'wait') return { deny: WAIT_ONLY }
       const input = parseShiftInput(raw)
       if (typeof input === 'string') return { deny: input }
       const { pending, letting } = await call.loop.read()
       if (pending !== null || letting != null) return { deny: 'The shift is already accepted: end the turn as its result said.' }
-      const cannot = await call.cannotLetGo()
-      if (cannot !== null) return { deny: SHIFT_TOO_EARLY(cannot) }
+      const cannot = await call.cannotLetGo?.()
+      if (cannot != null) return { deny: SHIFT_TOO_EARLY(cannot) }
       const accepted = await acceptShift(await call.project(), { input, at: await call.now(), sessionId: await call.sessionId() })
       if ('deny' in accepted) return accepted
       await holdShift(call.loop, accepted.shift)
@@ -181,10 +185,11 @@ const ROWS: readonly Row[] = [
   {
     name: HISTORY_TOOL,
     writes: true,
+    needsShift: raw => raw.action === 'take',
     run: async (raw, call) => {
       if (raw.action && raw.action !== 'list') {
         try {
-          if (raw.action === 'take' && (await call.loop.read()).pending) return { deny: 'A shift is already pending here.' }
+          if (raw.action === 'take' && (await call.loop?.read())?.pending) return { deny: 'A shift is already pending here.' }
           return { result: await historyAction(await call.project(), raw) }
         } catch (error) {
           return { deny: String(error) }
@@ -212,6 +217,7 @@ const ROWS: readonly Row[] = [
   },
   {
     name: READ_TOOL,
+    knowledge: true,
     run: async (raw, call) => {
       try {
         const project = await call.project()
@@ -255,6 +261,7 @@ const ROWS: readonly Row[] = [
   },
   {
     name: OUTLINE_TOOL,
+    knowledge: true,
     docs: true,
     run: async (raw, call) => {
       const path = parsePath(raw, 'path')
@@ -269,6 +276,7 @@ const ROWS: readonly Row[] = [
   },
   {
     name: MENTIONS_TOOL,
+    knowledge: true,
     docs: true,
     run: async (raw, call) => {
       const files = raw.files
@@ -295,27 +303,31 @@ const ROWS: readonly Row[] = [
   },
 ]
 
+const WORKER_TOOLS = new Set(ROWS.filter(row => row.knowledge).map(row => row.name))
+
 export const TOOLS: readonly Tool[] = ROWS.map(row => {
   const text = TOOL_TEXTS[row.name]
   if (text === undefined) throw new Error(`No texts for the tool ${row.name}.`)
-  const run = row.run
   // Every other tool is refused where Shift does not run — a project that has not started it, or one the owner
   // turned off — whatever the harness registered earlier. The project is loaded once for the call and is the one the
   // tool itself works on.
-  const guarded = async (raw: Record<string, unknown>, call: ToolCall): Promise<ToolDone> => {
-    const role = call.subagent ? 'worker' : (call.role ?? 'main')
+  const guarded = async (raw: Record<string, unknown>, call: ToolCall | KnowledgeCall): Promise<ToolDone> => {
+    const role = call.subagent && call.role === 'main' ? 'worker' : call.role
     if (!mayUseShiftTool(row.name, role)) {
       if (call.subagent && row.name === START_TOOL) return { deny: 'Only the main agent starts Shift, not a subagent.' }
       if (call.subagent && row.name === TOOL) return { deny: 'Only the main agent shifts, not a subagent.' }
       return { deny: MAIN_SHIFT_TOOLS }
     }
-    if (row.name === START_TOOL) return run(raw, call)
+    if (row.name === START_TOOL) return 'status' in call ? row.run(raw, call) : { deny: MAIN_SHIFT_TOOLS }
     const project = await call.project()
     if (!project.started) return { deny: NOT_STARTED }
     if (!project.settings.enabled) return { deny: DISABLED }
-    if (role !== 'main' && row.docs && project.settings.docs.dirs.length === 0) return { deny: 'No documentation is configured for Shift.' }
+    if (row.docs && project.settings.docs.dirs.length === 0) return { deny: 'No documentation is configured for Shift.' }
 
-    return run(raw, { ...call, role, project: async () => project })
+    const scoped = { ...call, role, project: async () => project }
+    if (row.knowledge) return row.run(raw, scoped)
+    if (!('status' in scoped)) return { deny: MAIN_SHIFT_TOOLS }
+    return row.run(raw, scoped)
   }
 
   return { ...text, writes: false, docs: false, ...row, run: guarded }
@@ -338,7 +350,7 @@ export function shownTools(settings: Settings, started = true, role: ShiftRole =
           ...tool,
           description: WAIT_ONLY,
           schema: { ...TOOL_SCHEMA, properties: { ...properties, after: { ...properties.after, enum: ['wait'], description: WAIT_ONLY } } },
-          run: (raw, call) => tool.run(raw, { ...call, level: call.level === 1 ? 1 : 2 }),
+          run: (raw, call) => tool.run(raw, 'loop' in call && call.loop && call.level !== 1 ? { ...call, level: 2 } : call),
         }
       : tool,
   )

@@ -1,3 +1,4 @@
+export * from './adapter'
 export * from './about'
 export * from './changes'
 export * from './delivery'

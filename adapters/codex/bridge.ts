@@ -1,9 +1,19 @@
-import { type ShiftRole, startupRole } from '../../core/src'
+import { launchProfile, sessionRoleFor, type ShiftRole, startupRole } from '../../core/src'
 import { projectAt, startupPort } from '../npm/store'
-import { bindRole, checkpointRole, sessionState } from './hooks'
+import { bindRole, checkpointRole, currentCheckpoint, forkRole, sessionState } from './hooks'
 import { stateFile } from './profile'
 import { fields, type Packet, Requests } from './protocol'
 import { namespace, Session, toolSpec } from './session'
+
+const observed = new Set([
+  'item/tool/call',
+  'item/started',
+  'item/completed',
+  'turn/started',
+  'turn/completed',
+  'hook/completed',
+  'thread/tokenUsage/updated',
+])
 
 // One connection to a stock app server. Client approvals and server requests always stay on that connection.
 export class Bridge {
@@ -18,7 +28,23 @@ export class Bridge {
     private readonly tell: (text: string) => void,
   ) {
     this.rpc = new Requests(toServer)
-    this.launch = startupRole(false, undefined, startupPort(cwd))
+    const port = startupPort(cwd)
+    this.launch = launchProfile('codex', port).then(profile => startupRole(false, undefined, port, { profile }))
+  }
+
+  private binding(id: string) {
+    const bound = this.sessions.get(id)
+    if (!bound) return bound
+    // Another connection may have restricted this thread after we opened it.
+    try {
+      const state = currentCheckpoint(stateFile(id).file)
+      if (state?.root !== bound.session.root) return { ...bound, role: 'unverified' as const }
+      const saved = checkpointRole(state)
+      if (saved !== 'main') bound.role = saved
+    } catch {
+      return { ...bound, role: 'unverified' as const }
+    }
+    return bound
   }
 
   async client(packet: Packet) {
@@ -26,12 +52,14 @@ export class Bridge {
     const params = packet.params ?? {}
     try {
       if (method === 'thread/start' || method === 'thread/resume' || method === 'thread/fork') {
+        const launch = await this.launch
+        if (launch === 'unverified') return this.toServer(packet)
         let args = params
         let cold = false
         if (method === 'thread/start') {
           const project = await projectAt(typeof params.cwd === 'string' ? params.cwd : this.cwd)
           cold = !project.started
-          const spec = toolSpec(project, await this.launch)
+          const spec = toolSpec(project, launch)
           if (spec.tools.length) {
             const existing = Array.isArray(params.dynamicTools) ? params.dynamicTools : []
             if (existing.some(tool => fields(tool).name === namespace)) throw new Error('The shift tool namespace is already registered.')
@@ -43,13 +71,24 @@ export class Bridge {
         if (
           typeof thread.id === 'string' &&
           typeof thread.cwd === 'string' &&
-          !this.sessions.has(thread.id) &&
+          this.sessions.get(thread.id)?.session.root !== thread.cwd &&
           !fields(thread.source).subAgent &&
           !thread.parentThreadId
         ) {
-          const { dir, file } = stateFile(thread.id)
-          const from = method === 'thread/fork' && typeof params.threadId === 'string' ? await roleOf(params.threadId) : 'unverified'
-          const role = await bindRole(dir, file, thread.cwd, from === 'worker' ? 'worker' : await this.launch)
+          const threadId = thread.id
+          const root = thread.cwd
+          const { dir, file } = stateFile(threadId)
+          // Resume also sees branches created while this adapter was disabled.
+          const parent = thread.forkedFromId ?? (method === 'thread/fork' ? params.threadId : undefined)
+          const from =
+            typeof parent === 'string' && parent
+              ? await roleOf(parent)
+              : typeof thread.path === 'string'
+                ? await forkRole(thread.path, dir)
+                : undefined
+          const restricted = from === 'worker' || from === 'unverified' || (method === 'thread/fork' && from !== 'main')
+          const role = await bindRole(dir, file, thread.cwd, sessionRoleFor(launch, restricted ? 'worker' : undefined))
+          this.sessions.get(threadId)?.session.close()
           this.sessions.set(thread.id, {
             role,
             session: new Session(
@@ -60,13 +99,17 @@ export class Bridge {
               this.tell,
               undefined,
               cold,
+              () => {
+                const active = this.binding(threadId)
+                return active?.session.root === root ? active.role : 'unverified'
+              },
             ),
           })
         }
         this.toClient({ id, result })
         return
       }
-      const binding = this.sessions.get(String(params.threadId))
+      const binding = this.binding(String(params.threadId))
       const session = binding?.session
       if (binding?.role === 'worker' && session && method && ['turn/start', 'thread/queue/start', 'thread/queue/add'].includes(method))
         await session.workerContext()
@@ -92,8 +135,10 @@ export class Bridge {
   async server(packet: Packet) {
     if (this.rpc.take(packet)) return
     const { id, method } = packet
+    // Token deltas and unrelated notifications pass straight through.
+    if (!method || !observed.has(method)) return this.toClient(packet)
     const params = packet.params ?? {}
-    const binding = this.sessions.get(String(params.threadId))
+    const binding = this.binding(String(params.threadId))
     const session = binding?.session
     if (method === 'item/tool/call' && params.namespace === namespace) {
       let text: string

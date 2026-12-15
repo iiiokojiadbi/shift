@@ -19,6 +19,8 @@ Imagine an agent halfway through a migration. Three projects passed, one still n
 | **2 · Shift and wait** | Everything in level 1, plus start a shift. The letter arrives with your next message (`wait`). |
 | **3 · Full support** | Everything in level 2, plus resume work automatically after a shift (`continue`). |
 
+**Sub** is a separate read-only profile for a helper session. It receives shared knowledge and decisions addressed to workers. Launch a dedicated terminal with `SHIFT_PROFILE=sub pi` or [choose a profile per host](docs/workflow.md#client-profiles).
+
 The level depends on the host and how you start it. Ask the agent to check `shift_status` in the current session.
 
 Shift supports interactive terminals (TUIs). The agent can work unattended in an open terminal. OpenCode keeps the plugin active for all clients of the shared server, including `opencode run --server`. In the other hosts, Shift stays off only when it can [reliably identify a noninteractive launch](docs/adapters.md#slots).

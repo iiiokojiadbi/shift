@@ -1,10 +1,13 @@
+import type { ContextHost } from './observed-context'
 import { normalize } from './paths'
+import { type ClientProfile, clientProfile } from './settings'
 
 export type ShiftRole = 'main' | 'worker' | 'unverified'
 
 export const MAIN_SHIFT_TOOLS = 'Only the main session can use this Shift tool.'
 
 export type StartupRolePort = {
+  clients?(): Promise<string | undefined>
   env(name: string): string | undefined | Promise<string | undefined>
   run(argv: readonly string[]): Promise<string>
 }
@@ -15,21 +18,36 @@ export function savedShiftRole(value: unknown): ShiftRole | undefined {
   return value === 'worker' || value === 'main' || value === 'unverified' ? value : undefined
 }
 
+export async function launchProfile(host: ContextHost, port?: StartupRolePort): Promise<ClientProfile> {
+  try {
+    return clientProfile(host, await port?.clients?.(), await port?.env('SHIFT_PROFILE'))
+  } catch {
+    return 'off'
+  }
+}
+
+export function sessionRoleFor(launch: ShiftRole, prior: unknown, child = false): ShiftRole {
+  if (child) return 'worker'
+  if (launch === 'unverified') return launch
+  return prior === 'worker' ? 'worker' : launch
+}
+
 export async function startupRole(
   child: boolean,
   saved: unknown,
   port?: StartupRolePort,
-  sources: readonly StartupRoleSource[] = startupSources,
+  { sources = startupSources, profile = 'auto' }: { sources?: readonly StartupRoleSource[]; profile?: ClientProfile } = {},
 ): Promise<ShiftRole> {
+  if (profile === 'off') return 'unverified'
   if (child || saved === 'worker') return 'worker'
-  if (!port) return 'main'
+  if (!port) return profile === 'sub' ? 'worker' : 'main'
   let uncertain = false
   for (const source of sources) {
     const role = await source(port).catch(() => 'unverified' as const)
     if (role === 'worker') return role
     if (role === 'unverified') uncertain = true
   }
-  return uncertain ? 'unverified' : 'main'
+  return uncertain ? 'unverified' : profile === 'sub' ? 'worker' : 'main'
 }
 
 export const STARTUP_LOOKUP_TIMEOUT = 1500

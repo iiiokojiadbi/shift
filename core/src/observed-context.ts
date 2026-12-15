@@ -1,7 +1,8 @@
 import { DIR } from './layout'
 import type { Project } from './project'
 
-export type ContextHost = 'pi' | 'omp' | 'opencode' | 'codex' | 'claude-code'
+export const CONTEXT_HOSTS = ['pi', 'omp', 'opencode', 'codex', 'claude-code'] as const
+export type ContextHost = (typeof CONTEXT_HOSTS)[number]
 export type PreparedContext = { role: 'main' | 'worker'; doctrine: string; files: string | null }
 type ObservedRead = { kind: 'read'; role: 'main' | 'worker'; path: string; heading?: string; text: string }
 

@@ -102,7 +102,11 @@ test('a moved OWNER.md is named where it is: in refusals, the doctrine, the guid
   const start = await startSession(project)
   expect(start.doctrine).toContain('`docs/OWNER.md` holds project-wide owner rules.')
   expect(start.doctrine).not.toContain('.shift/OWNER.md')
-  const guide = await TOOLS.find(tool => tool.name === 'shift_guide')?.run({}, { project: async () => project } as never)
+  const guide = await TOOLS.find(tool => tool.name === 'shift_guide')?.run({}, {
+    role: 'main',
+    project: async () => project,
+    status: async () => '',
+  } as never)
   expect(guide && 'result' in guide && guide.result).not.toContain('.shift/OWNER.md')
   expect(unassistedInstructions(project.settings.files)).toContain('decisions at docs/OWNER.md')
 })

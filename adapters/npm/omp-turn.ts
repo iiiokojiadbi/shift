@@ -4,6 +4,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import {
   afterTurn,
   archivedWait,
+  type ContinueWith,
   deliveryStatus,
   dropWaiting,
   FAILURE_NOTE,
@@ -54,6 +55,7 @@ export class OmpTurn implements Loop {
   private attempt?: Promise<void>
   private flushed?: Promise<void>
   private competing = false
+  private wake = false
   private changed = false
   private scope: Scope
   private active = true
@@ -309,6 +311,12 @@ export class OmpTurn implements Loop {
     })
   }
 
+  // Mark the queued delivery here. Only end() can dispatch it after the native queue drains.
+  readonly resume: ContinueWith = async (_prompt, _attachments, receipt) => {
+    if (!receipt || receipt.localOnly || receipt.dir !== this.replaced) throw new Error('The shift was interrupted.')
+    this.wake = true
+  }
+
   async end(willContinue: boolean) {
     const stop = this.stop
     this.stop = undefined
@@ -320,7 +328,7 @@ export class OmpTurn implements Loop {
     }
     if (this.attempt) return
     const clean = stop && stop.last_assistant_message?.stopReason === 'stop'
-    let wake = false
+    this.wake = false
     this.flushed = undefined
     const settle = async () => {
       const project = await this.project()
@@ -331,10 +339,7 @@ export class OmpTurn implements Loop {
           fill: async () => this.ctx.getContextUsage()?.tokens,
           letGo: instructions => this.compact(instructions, stop),
           admission: 'queued',
-          continueWith: async (_prompt, _attachments, receipt) => {
-            if (!receipt || receipt.localOnly || receipt.dir !== this.replaced) throw new Error('The shift was interrupted.')
-            wake = pending.after === 'continue'
-          },
+          continueWith: this.omp.sendUserMessage ? this.resume : undefined,
         },
         !clean || !this.current || this.changed || !project.settings.enabled || !project.started,
       )
@@ -348,7 +353,8 @@ export class OmpTurn implements Loop {
       this.attempt = undefined
     }
     if (
-      !wake ||
+      !this.wake ||
+      pending.after !== 'continue' ||
       !this.current ||
       this.changed ||
       this.competing ||

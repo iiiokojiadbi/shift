@@ -8,12 +8,12 @@ import {
   currentMap,
   initialMap,
   loadProject,
+  type Project,
   readWorkerContext,
   resumeShift,
   sessionFiles,
   settingsDocument,
   settleShift,
-  type ToolCall,
   TOOLS,
 } from '../../../core/src'
 import { BOARD, LETTER } from '../../../core/test/data'
@@ -30,10 +30,16 @@ afterAll(cleanup)
 function project(root: string, actor = 'first') {
   return loadProject({ ...nodeStore, archive: async (dir, input) => native.run(dir, input) }, root, actor)
 }
+function main(project: () => Promise<Project>) {
+  return { project, role: 'main' as const, level: 1 as const, loaded: async () => null, status: async () => '' }
+}
 async function edit(root: string, raw: Record<string, unknown>, actor = 'first') {
   const tool = TOOLS.find(t => t.name === 'shift_record')
   if (!tool) throw new Error('Missing working records tool')
-  const result = await tool.run(raw, { project: () => project(root, actor) } as ToolCall)
+  const result = await tool.run(
+    raw,
+    main(() => project(root, actor)),
+  )
   if ('deny' in result) throw new Error(result.deny)
   return result.result
 }
@@ -41,7 +47,10 @@ async function edit(root: string, raw: Record<string, unknown>, actor = 'first')
 async function begin(root: string) {
   const tool = TOOLS.find(t => t.name === 'shift_start')
   if (!tool) throw new Error('Missing start tool')
-  const result = await tool.run({}, { project: () => project(root), subagent: false } as ToolCall)
+  const result = await tool.run(
+    {},
+    main(() => project(root)),
+  )
   if ('deny' in result) throw new Error(result.deny)
   return result.result
 }
@@ -132,7 +141,10 @@ test('a start decides on the project as it is, not on a view a caller still hold
   await rm(join(root, '.shift'), { recursive: true, force: true })
   const tool = TOOLS.find(t => t.name === 'shift_start')
   if (!tool) throw new Error('Missing start tool')
-  const result = await tool.run({}, { project: async () => stale, subagent: false } as ToolCall)
+  const result = await tool.run(
+    {},
+    main(async () => stale),
+  )
   if ('deny' in result) throw new Error(result.deny)
   expect(result.result).toContain('Shift is started')
   expect(await (await project(root)).store.read(join(root, '.shift/BOARD.md'))).toContain('none')
@@ -147,7 +159,10 @@ test('a board in a folder that cannot be listed is still a board', async () => {
   try {
     const tool = TOOLS.find(t => t.name === 'shift_start')
     if (!tool) throw new Error('Missing start tool')
-    const result = await tool.run({}, { project: () => project(root), subagent: false } as ToolCall)
+    const result = await tool.run(
+      {},
+      main(() => project(root)),
+    )
     if ('deny' in result) throw new Error(result.deny)
     expect(result.result).toContain('already running')
     expect(await readFile(join(root, '.shift/BOARD.md'), 'utf8')).toBe(BOARD)
@@ -203,9 +218,10 @@ test('apply reports the saved revision and preserves an edit made during cleanup
       return native.run(dir, input)
     },
   }
-  const result = await tool.run({ action: 'apply', name, revision: draft.revision }, {
-    project: () => loadProject(store, root, 'first'),
-  } as ToolCall)
+  const result = await tool.run(
+    { action: 'apply', name, revision: draft.revision },
+    main(() => loadProject(store, root, 'first')),
+  )
   if ('deny' in result) throw new Error(result.deny)
   const read = await edit(root, { action: 'read', name })
   expect(result.result).toContain(`BOARD.md ${read.split('\n')[0]}`)
@@ -222,8 +238,8 @@ test('numbered document edits share a revision with the workspace, keep CRLF and
   await writeFile(join(root, path), source)
   const tool = TOOLS.find(t => t.name === 'shift_read')
   if (!tool) throw Error('missing read tool')
-  const open = async (role = 'main') => {
-    const response = await tool.run({ path, numbered: true, section: 'Rules' }, { project: () => project(root), role } as ToolCall)
+  const open = async (role: 'main' | 'worker' = 'main') => {
+    const response = await tool.run({ path, numbered: true, section: 'Rules' }, { project: () => project(root), role })
     if ('deny' in response) throw Error(response.deny)
     return response.result
   }
@@ -259,7 +275,7 @@ test('reconciling a document conflict leaves the main and each worker their own 
   const workers = await Promise.all(['left', 'right'].map(async id => (await readWorkerContext(await project(root, id)))?.watch))
   const read = TOOLS.find(t => t.name === 'shift_read')
   if (!read) throw Error('missing read tool')
-  const opened = await read.run({ path, numbered: true }, { project: () => project(root), role: 'main' } as ToolCall)
+  const opened = await read.run({ path, numbered: true }, { project: () => project(root), role: 'main' })
   if ('deny' in opened) throw Error(opened.deny)
   const revision = opened.result.split('\n')[0]
   await writeFile(join(root, path), '# Guide\n\n## Rules\nIndependent change.\n')
@@ -300,7 +316,7 @@ test.skipIf(process.platform === 'win32')(
     const run = async (name: string, path: string) => {
       const tool = TOOLS.find(entry => entry.name === name)
       if (!tool) throw Error(name)
-      return tool.run({ path, file: path }, { project: async () => p, role: 'worker' } as ToolCall)
+      return tool.run({ path, file: path }, { project: async () => p, role: 'worker' })
     }
     expect(await run('shift_read', 'docs/confidential.md')).toHaveProperty('deny')
     expect(await run('shift_read', 'docs/alias.md')).toHaveProperty('deny')
@@ -322,7 +338,7 @@ test('explicitly mapped hidden folders support edits without reclassifying file-
   await writeFile(join(root, path), '# Guide\n')
   const tool = TOOLS.find(t => t.name === 'shift_read')
   if (!tool) throw Error('missing read tool')
-  const open = (file: string) => tool.run({ path: file, numbered: true }, { project: () => project(root), role: 'main' } as ToolCall)
+  const open = (file: string) => tool.run({ path: file, numbered: true }, { project: () => project(root), role: 'main' })
   expect(await open(knowledge)).toHaveProperty('deny')
   await expect(
     edit(root, { action: 'replace', path: knowledge, lines: 'all', revision: 'unused', replacement: 'invalid' }),
@@ -354,10 +370,14 @@ const mechanismName = 'knowledge/mechanism-delivery.md'
 async function readMechanism(root: string, extra: Record<string, unknown> = {}, worker = false) {
   const tool = TOOLS.find(t => t.name === 'shift_read')
   if (!tool) throw Error('missing shift_read')
-  const result = await tool.run({ path: `.shift/${mechanismName}`, ...extra }, {
-    project: () => project(root),
-    subagent: worker,
-  } as ToolCall)
+  const result = await tool.run(
+    { path: `.shift/${mechanismName}`, ...extra },
+    {
+      project: () => project(root),
+      subagent: worker,
+      role: 'main',
+    },
+  )
   if ('deny' in result) throw Error(result.deny)
   return result.result
 }
@@ -483,7 +503,7 @@ test('a document batch reads numbered topics and commits only a whole valid edit
     { path, section: 'One', numbered: true },
     { path, section: 'Two' },
   ]
-  const response = await tool.run({ reads }, { project: () => project(root), role: 'main' } as ToolCall)
+  const response = await tool.run({ reads }, { project: () => project(root), role: 'main' })
   if ('deny' in response) throw Error(response.deny)
   const revision = response.result.split('\n')[1]
   expect(revision).toMatch(/^d-/)

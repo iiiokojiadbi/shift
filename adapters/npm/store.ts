@@ -2,9 +2,17 @@ import { execFile } from 'node:child_process'
 import { existsSync, type Stats } from 'node:fs'
 import { access, chmod, link, mkdir, readdir, readFile, readlink, realpath, rename, stat, unlink, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { basename, delimiter, dirname, resolve } from 'node:path'
+import { basename, delimiter, dirname, isAbsolute, resolve } from 'node:path'
 import { promisify } from 'node:util'
-import { loadProject, lookupPath, type Project, STARTUP_LOOKUP_TIMEOUT, type StartupRolePort, type Store } from '../../core/src/index'
+import {
+  CLIENT_FILE,
+  loadProject,
+  lookupPath,
+  type Project,
+  STARTUP_LOOKUP_TIMEOUT,
+  type StartupRolePort,
+  type Store,
+} from '../../core/src/index'
 
 // Only the source adapter lives two directories below the workspace and runtime.
 const here = import.meta.dirname
@@ -17,6 +25,16 @@ let writes = 0
 
 export function startupPort(root: string): StartupRolePort {
   return {
+    clients: async () => {
+      try {
+        const home = (process.platform === 'win32' ? process.env.USERPROFILE : process.env.HOME) || homedir()
+        if (!isAbsolute(home)) throw Error('The client settings need an absolute home directory.')
+        return await readFile(resolve(home, CLIENT_FILE), 'utf8')
+      } catch (error) {
+        if ((error as { code?: string }).code === 'ENOENT') return undefined
+        throw error
+      }
+    },
     env: name => process.env[name],
     run: async ([command, ...args]) => {
       const path = lookupPath(process.env.PATH ?? '', root, delimiter)

@@ -15,6 +15,7 @@ import {
   hintOptions,
   initialMap,
   isSaved,
+  launchProfile,
   letGoGauge,
   type Level,
   type Looks,
@@ -22,9 +23,11 @@ import {
   mapCheckpoint,
   mayUseShiftTool,
   MEMORY_ONLY,
+  type MemoryPorts,
   type Note,
   observeContext,
   type Project,
+  registerShift,
   renderSessionFiles,
   RESUME_COMMAND,
   RESUME_DESCRIPTION,
@@ -36,7 +39,6 @@ import {
   SHIFT_NOW,
   SHIFT_NOW_DESCRIPTION,
   type ShiftRole,
-  shownTools,
   startSession,
   startupRole,
   type SupportLevel,
@@ -48,7 +50,6 @@ import {
   TOOLS,
   WAIT_ONLY,
   type WorkerMemory,
-  workerMemory,
 } from '../../core/src/index'
 import { type CompactEvent, type CompactOptions, type Entry, OmpTurn, type Stop } from './omp-turn'
 import { projectAt, startupPort } from './store'
@@ -74,7 +75,7 @@ type Call = { toolName: string; toolCallId: string; input: Record<string, unknow
 type Events = {
   session_clear: unknown
   session_start: unknown
-  session_switch: unknown
+  session_switch: { reason?: string }
   session_tree: { newLeafId?: string; oldLeafId?: string; summaryEntry?: unknown }
   session_branch: unknown
   session_compact: CompactEvent
@@ -120,7 +121,9 @@ export default function shift(omp: OmpPort) {
   let block: Block | undefined
   let looks: Looks = FRESH_LOOKS
   let gauge: Gauge = FRESH_GAUGE
-  let turn: OmpTurn
+  let turn: OmpTurn | undefined
+  let generation = 0
+  let restricted = false
   let level: SupportLevel = 1
   let resume: { text: string; saved: Awaited<ReturnType<typeof resumeWithInput>> } | undefined
   let delivered: (() => Promise<void>) | undefined
@@ -128,9 +131,43 @@ export default function shift(omp: OmpPort) {
   let wakeNotes: { at: number; text: string }[] = []
   let memory: WorkerMemory | undefined
   const calls = new Map<string, Note[]>()
-  const current = (ctx: Context) => supported(ctx) && session === identity(ctx) && root === ctx.cwd
-  const roleFor = (ctx: Context) => (child(ctx) ? 'worker' : role)
-  const load = (ctx: Context) => (roleFor(ctx) === 'main' ? turn.project() : projectAt(ctx.cwd, identity(ctx)))
+  const current = (ctx: Context, expected = generation) =>
+    expected === generation &&
+    supported(ctx) &&
+    session === identity(ctx) &&
+    root === ctx.cwd &&
+    root === (ctx.sessionManager.getCwd?.() ?? ctx.cwd)
+  const roleFor = (ctx: Context) => (role === 'main' && child(ctx) ? 'worker' : role)
+  function modules(ctx: Context, project: Project) {
+    const knowledge = {
+      host: 'omp' as const,
+      role: roleFor(ctx),
+      project: async () => project,
+      subagent: child(ctx),
+      tools: true,
+      notifyChanges: true,
+    }
+    const branch = turn
+    if (knowledge.role !== 'main' || !branch) return registerShift({ knowledge })
+    const memory = (): MemoryPorts => {
+      const port = courier(ctx, project)
+      return {
+        receipt: async (p, path, before, after, budget) =>
+          port.updateLooks(old => acknowledgeWrite(old, p, path, before, after, undefined, budget)),
+        loaded: async () => block?.files ?? null,
+        status: async () =>
+          (level === 1 ? MEMORY_ONLY : level === 2 ? WAIT_ONLY : 'Shift level 3.') + '\n' + (await gaugeStatus(port.gauge)),
+      }
+    }
+    if (!ctx.compact) return registerShift({ knowledge, memory })
+    return registerShift({
+      knowledge,
+      memory,
+      shift: () => ({ sessionId: async () => identity(ctx), now: async () => Date.now(), loop: branch }),
+      continue: omp.sendUserMessage ? branch.resume : undefined,
+    })
+  }
+  const load = (ctx: Context) => (roleFor(ctx) === 'main' && turn ? turn.project() : projectAt(ctx.cwd, identity(ctx)))
   function reset(replaced = false) {
     block = undefined
     delivered = undefined
@@ -143,34 +180,44 @@ export default function shift(omp: OmpPort) {
     calls.clear()
   }
   async function show(ctx: Context, project?: Project) {
-    const branch = turn
+    const token = generation
     const active = omp.getActiveTools()
-    const names = project ? shownTools(project.settings, project.started, roleFor(ctx), level).map(t => t.name) : []
+    const tools = project ? await modules(ctx, project).tools() : []
+    if (token !== generation) return
+    const names = tools.map(t => t.name)
     const next = [...active.filter(name => !ours.has(name)), ...names]
     if (next.length !== active.length || next.some(name => !active.includes(name))) await omp.setActiveTools(next)
-    if (branch !== turn) return
+    if (token !== generation) return
     const activeProject = !!project?.started && project.settings.enabled
     if (enabled && !activeProject) reset()
     enabled = activeProject
   }
-  async function start(_: unknown, ctx: Context, fork = false, cleared = false) {
+  async function start(_: unknown, ctx: Context, fork = false, cleared = false, inherit = false) {
+    const token = ++generation
+    const inherited = inherit && restricted
+    restricted = false
     turn?.close()
+    turn = undefined
     session = ''
     role = 'unverified'
     reset()
     if (!supported(ctx)) return show(ctx)
     root = ctx.cwd
     session = identity(ctx)
-    const branch = new OmpTurn(omp, ctx, session)
-    turn = branch
     const saved = ctx.sessionManager.getEntries().some(row => row.customType === marker && row.data === true)
-    const verified = await startupRole(child(ctx), saved ? 'worker' : undefined, startupPort(ctx.cwd))
-    if (!branch.current) return
+    restricted = saved || inherited || child(ctx)
+    const port = startupPort(ctx.cwd)
+    const verified = await startupRole(child(ctx), restricted ? 'worker' : undefined, port, { profile: await launchProfile('omp', port) })
+    if (!current(ctx, token)) return
     role = verified
-    if (role === 'worker' && !saved && !child(ctx)) omp.appendEntry(marker, true)
-    level = role !== 'main' || !ctx.compact ? 1 : omp.sendUserMessage ? 3 : 2
-    const project = role === 'main' ? await turn.restore(fork) : await projectAt(ctx.cwd, session)
-    if (!branch.current) return
+    // The restriction belongs to the chat even if this launch cannot use Shift.
+    restricted ||= role === 'worker'
+    if (restricted && !saved && !child(ctx)) omp.appendEntry(marker, true)
+    if (role === 'unverified') return show(ctx)
+    if (role === 'main') turn = new OmpTurn(omp, ctx, session)
+    const project = turn ? await turn.restore(fork) : await projectAt(ctx.cwd, session)
+    if (!current(ctx, token)) return
+    level = modules(ctx, project).level ?? 1
     for (const entry of cleared ? [] : ctx.sessionManager.getBranch().toReversed()) {
       if ('type' in entry && (entry.type === 'compaction' || entry.type === 'reset_boundary')) break
       if (role === 'worker' && entry.customType === workerEntry) {
@@ -192,12 +239,15 @@ export default function shift(omp: OmpPort) {
     }
     if (role === 'main') {
       const state = await startSession(project, true, true, level)
-      if (!branch.current) return
+      if (!current(ctx, token)) return
       for (const row of state.rows) ctx.ui.notify(row.text, row.level)
     }
     await show(ctx, project)
   }
-  for (const event of ['session_start', 'session_switch', 'session_branch'] as const) omp.on(event, start)
+  omp.on('session_start', start)
+  // Branching before the first worker entry can leave the new path with no marker at all.
+  omp.on('session_branch', (event, ctx) => start(event, ctx, false, false, true))
+  omp.on('session_switch', (event, ctx) => start(event, ctx, false, false, event.reason === 'fork'))
   omp.on('session_tree', async (event, ctx) =>
     start(
       event,
@@ -207,27 +257,30 @@ export default function shift(omp: OmpPort) {
     ),
   )
   omp.on('session_clear', async (_, ctx) => {
-    if (current(ctx)) await start(undefined, ctx, true, true)
+    if (current(ctx)) await start(undefined, ctx, true, true, true)
   })
   omp.on('session_shutdown', async () => {
+    generation++
     turn?.close()
+    turn = undefined
     session = ''
   })
   omp.on('input', async (event, ctx) => {
-    if (current(ctx) && event.source === 'interactive') turn.input()
+    if (current(ctx) && role === 'main' && event.source === 'interactive') turn?.input()
   })
   omp.on('session_stop', async (event, ctx) => {
-    if (current(ctx) && roleFor(ctx) === 'main') turn.stopped(event)
+    if (current(ctx) && roleFor(ctx) === 'main') turn?.stopped(event)
   })
   omp.on('agent_end', async (event, ctx) => {
     if (!current(ctx) || roleFor(ctx) !== 'main') return
     const branch = turn
+    if (!branch) return
     void branch.end(!!event.willContinue).catch((error: unknown) => branch.tell(String(error), 'error'))
   })
   omp.on('session_compact', async (event, ctx) => {
     if (current(ctx)) {
       const wake = revived
-      const own = turn.compacted(event)
+      const own = role === 'main' && turn?.compacted(event)
       reset(true)
       if (own) gauge = letGoGauge(false)
       revived = wake
@@ -236,6 +289,7 @@ export default function shift(omp: OmpPort) {
 
   function courier(ctx: Context, project: Project): Courier {
     const branch = turn
+    if (!branch) throw Error(MAIN_SHIFT_TOOLS)
     return {
       level,
       project: async () => project,
@@ -278,40 +332,27 @@ export default function shift(omp: OmpPort) {
       loadMode: 'essential',
       async execute(_id, args, signal, _update, ctx) {
         if (!current(ctx) || !mayUseShiftTool(tool.name, roleFor(ctx))) throw Error(MAIN_SHIFT_TOOLS)
+        const token = generation
         const branch = turn
         const execute = async () => {
           signal?.throwIfAborted()
-          if (!branch.current) throw Error(MAIN_SHIFT_TOOLS)
+          if (!current(ctx, token)) throw Error(MAIN_SHIFT_TOOLS)
           const project = await load(ctx)
-          if (tool.name === TOOL) await branch.beforeShift(project)
-          if (!branch.current || !shownTools(project.settings, project.started, roleFor(ctx), level).some(t => t.name === tool.name))
-            throw Error(MAIN_SHIFT_TOOLS)
+          if (!current(ctx, token)) throw Error(MAIN_SHIFT_TOOLS)
+          const adapter = modules(ctx, project)
+          if (!(await adapter.tools()).some(t => t.name === tool.name) || !current(ctx, token)) throw Error(MAIN_SHIFT_TOOLS)
+          if (tool.name === TOOL) await branch?.beforeShift(project)
+          if (!current(ctx, token)) throw Error(MAIN_SHIFT_TOOLS)
           signal?.throwIfAborted()
-          const port = courier(ctx, project)
-          const done = await tool.run(args, {
-            level,
-            host: 'omp',
-            project: async () => project,
-            sessionId: async () => identity(ctx),
-            role: roleFor(ctx),
-            subagent: child(ctx),
-            receipt: async (p, path, before, after, budget) =>
-              port.updateLooks(old => acknowledgeWrite(old, p, path, before, after, undefined, budget)),
-            now: async () => Date.now(),
-            loaded: async () => block?.files ?? null,
-            loop: port.loop,
-            status: async () =>
-              (level === 1 ? MEMORY_ONLY : level === 2 ? WAIT_ONLY : 'Shift level 3.') + '\n' + (await gaugeStatus(port.gauge)),
-            cannotLetGo: async () => (level === 1 ? MEMORY_ONLY : null),
-          })
+          const done = await adapter.run(tool, args)
           if ('deny' in done) throw Error(done.deny)
-          if (done.started && branch.current) {
+          if (done.started && branch?.current) {
             const started = await load(ctx)
             if (branch.current) await show(ctx, started)
           }
           return { content: [{ type: 'text', text: done.result }], details: undefined }
         }
-        return tool.writes ? branch.write(execute) : execute()
+        return tool.writes && branch ? branch.write(execute) : execute()
       },
     })
   }
@@ -321,9 +362,10 @@ export default function shift(omp: OmpPort) {
       handler: async (args, ctx) => {
         if (!current(ctx) || roleFor(ctx) !== 'main' || !omp.sendUserMessage) return
         const branch = turn
+        if (!branch) return
         const project = await load(ctx)
         if (!branch.current || !project.started || !project.settings.enabled || level === 1) return
-        if (!ctx.isIdle() || turn.busy) return ctx.ui.notify('Wait for the current turn to finish.', 'info')
+        if (!ctx.isIdle() || branch.busy) return ctx.ui.notify('Wait for the current turn to finish.', 'info')
         await branch.confirm(project)
         if (!branch.current) return
         let text: string
@@ -360,7 +402,7 @@ export default function shift(omp: OmpPort) {
   // transform works on a fresh copy for each request, outside the transcript.
   omp.on('context', async (event, ctx) => {
     if (!current(ctx) || !enabled) return
-    const branch = turn
+    const token = generation
     // A policy change can discard a prepared prompt and immediately run the
     // hook again. Consume its one-time notes only on the accepted request.
     if (delivered) {
@@ -368,12 +410,12 @@ export default function shift(omp: OmpPort) {
       delivered = undefined
       await confirm()
     }
-    if (!branch.current || !revived || !child(ctx)) return
+    if (!current(ctx, token) || !revived || !child(ctx)) return
     const project = await load(ctx)
-    const worker = await workerMemory(project, memory)
-    if (!worker || !branch.current) return
+    const worker = await modules(ctx, project).context(memory)
+    if (!worker || !current(ctx, token)) return
     await observeContext(project, 'omp', session, 'prompt', worker.memory.observation)
-    if (!branch.current) return
+    if (!current(ctx, token)) return
     memory = worker.memory
     // Revived tasks bypass normal prompt delivery. Replay additions at their original positions on each request.
     if (worker.notice) wakeNotes.push({ at: event.messages.length, text: worker.notice })
@@ -384,23 +426,23 @@ export default function shift(omp: OmpPort) {
   })
   omp.on('before_agent_start', async (event, ctx) => {
     if (session === identity(ctx) && root !== ctx.cwd) await start(undefined, ctx)
-    if (!current(ctx)) return
+    if (!current(ctx) || role === 'unverified') return
     delivered = undefined
-    const branch = turn
-    await branch.prompt()
-    if (!branch.current) return
+    const token = generation
+    if (roleFor(ctx) === 'main') await turn?.prompt()
+    if (!current(ctx, token)) return
     const project = await load(ctx)
-    if (!branch.current) return
+    if (!current(ctx, token)) return
     await show(ctx, project)
-    if (!branch.current || !enabled || roleFor(ctx) === 'unverified') return
+    if (!current(ctx, token) || !enabled || roleFor(ctx) === 'unverified') return
     revived = event.reason === 'revive' && child(ctx)
     wakeNotes = []
     if (revived) return
     if (roleFor(ctx) === 'worker') {
-      const worker = await workerMemory(project, memory)
-      if (!worker || !branch.current) return
+      const worker = await modules(ctx, project).context(memory)
+      if (!worker || !current(ctx, token)) return
       await observeContext(project, 'omp', session, 'prompt', worker.memory.observation)
-      if (!branch.current) return
+      if (!current(ctx, token)) return
       if (worker.changed)
         delivered = async () => {
           memory = worker.memory
@@ -408,6 +450,8 @@ export default function shift(omp: OmpPort) {
         }
       return { systemPrompt: [...event.systemPrompt, worker.text], ...note(worker.notice) }
     }
+    const branch = turn
+    if (!branch) return
     await branch.confirm(project)
     if (!branch.current) return
     const fresh = !block
@@ -453,24 +497,24 @@ export default function shift(omp: OmpPort) {
     if (ours.has(event.toolName) && (!current(ctx) || !mayUseShiftTool(event.toolName, roleFor(ctx))))
       return { block: true, reason: MAIN_SHIFT_TOOLS }
     if (!enabled || !current(ctx) || roleFor(ctx) !== 'main' || event.parentToolCallId) return
-    const branch = turn
+    const token = generation
     const project = await load(ctx)
-    if (!branch.current) return
+    if (!current(ctx, token)) return
     const notes = await beforeTool(courier(ctx, project))
-    if (branch.current) calls.set(event.toolCallId, notes)
+    if (current(ctx, token)) calls.set(event.toolCallId, notes)
   })
   omp.on('tool_execution_end', async (event, ctx) => {
     if (!current(ctx) || roleFor(ctx) !== 'main' || !calls.delete(event.toolCallId)) return
-    const branch = turn
+    const token = generation
     const project = await load(ctx)
-    if (branch.current) await afterTool(courier(ctx, project), [], null)
+    if (current(ctx, token)) await afterTool(courier(ctx, project), [], null)
   })
   omp.on('tool_result', async (event, ctx) => {
     if (!enabled || !current(ctx)) return
-    const branch = turn
+    const token = generation
     if (roleFor(ctx) === 'worker' && !revived) {
-      const worker = await workerMemory(await load(ctx), memory)
-      if (!branch.current || !worker?.changed) return
+      const worker = await modules(ctx, await load(ctx)).context(memory)
+      if (!current(ctx, token) || !worker?.changed) return
       memory = worker.memory
       omp.appendEntry(workerEntry, memory)
       if (worker.notice) return { additionalContext: worker.notice }
@@ -482,7 +526,7 @@ export default function shift(omp: OmpPort) {
     calls.delete(event.toolCallId)
     const path = !event.isError && ['edit', 'write'].includes(event.toolName) && event.input.path
     const project = await load(ctx)
-    if (!branch.current) return
+    if (!current(ctx, token)) return
     const added = await afterTool(courier(ctx, project), notes, {
       own: ours.has(event.toolName),
       readOnly: ['read', 'grep', 'find', 'ls'].includes(event.toolName),
@@ -490,6 +534,6 @@ export default function shift(omp: OmpPort) {
       written: typeof path === 'string' ? resolve(ctx.cwd, path) : undefined,
       shellWrite: event.toolName === 'bash' && !event.isError,
     })
-    if (branch.current && added.length) return { additionalContext: added.join('\n\n') }
+    if (current(ctx, token) && added.length) return { additionalContext: added.join('\n\n') }
   })
 }
