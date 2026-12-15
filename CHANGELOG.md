@@ -2,6 +2,25 @@
 
 The adapters share the project's version number. Newest first.
 
+## 0.60.0
+
+**Upgrade note** — With an embedded App Server, Shift provides memory at level 1. To use `wait` and `continue`, run `codex app-server daemon start`, [reopen the terminal on the shared server](docs/install.md#codex) and check `shift_status` for level 3.
+
+### Added
+
+- [Three support levels](README.md#support-levels) distinguish project memory, shifting with a wait, and automatic continuation. The agent now sees which actions are available in the current session.
+- [Oh My Pi](docs/install.md#oh-my-pi-omp) has experimental level 1 support. It loads project memory, scopes access for workers and refreshes records after the host compacts the conversation.
+
+### Changed
+
+- Shift targets interactive terminals and stays off in [recognized noninteractive launches](docs/adapters.md#slots). OpenCode keeps Shift available to every client of its shared server.
+- If the host cannot confirm that it replaced the history, Shift retains the snapshot for recovery and leaves continuation to the user.
+
+### Fixed
+
+- Editing a record now appends a notice without rewriting previously delivered memory in the request prefix. Main sessions and workers keep their own snapshot while the same history is retained. A new history or a confirmed compaction loads current records.
+- Workers receive visible changes during a task and after resuming it. A cancelled queued message no longer consumes the pending notice.
+
 ## 0.59.1
 
 ### Fixed
