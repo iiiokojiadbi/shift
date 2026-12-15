@@ -15,6 +15,8 @@ const valuedOptions = new Set([
   '--cd',
   '-m',
   '--model',
+  '--env',
+  '--local-provider',
   '-p',
   '--profile',
   '-s',
@@ -28,7 +30,20 @@ const valuedOptions = new Set([
   '--remote-auth-token-env',
 ])
 
-export function embeddedCommand(args: readonly string[]): boolean {
+// An unknown option may take the next word as a value. Never interpret that
+// value or a free-form prompt as evidence of a noninteractive launch.
+const switches = new Set([
+  '--strict-config',
+  '--cloud',
+  '--oss',
+  '--approve-for-me',
+  '--worktree',
+  '--search',
+  '--no-alt-screen',
+  '--no-daemon',
+])
+
+function subcommand(args: readonly string[], strict: boolean) {
   for (let index = 0; index < args.length; index++) {
     const arg = args[index] ?? ''
     if (arg === '--') break
@@ -36,9 +51,33 @@ export function embeddedCommand(args: readonly string[]): boolean {
       index++
       continue
     }
-    if (!arg.startsWith('-')) return arg !== 'app-server' && arg !== 'remote-control'
+    if (!arg.startsWith('-')) return arg
+    if (strict && !switches.has(arg) && !valuedOptions.has(arg.split('=')[0] ?? '')) break
   }
-  return true
+  return undefined
+}
+
+export function embeddedCommand(args: readonly string[]): boolean {
+  const command = subcommand(args, false)
+  return command !== 'app-server' && command !== 'remote-control'
+}
+
+export function nonInteractiveCommand(args: readonly string[]): boolean {
+  const command = subcommand(args, true)
+  return command === 'exec' || command === 'e' || command === 'review'
+}
+
+// Use exact argv boundaries from the process launching this hook or MCP server.
+// A shared app server, an unrelated ancestor or a saved thread's original source
+// cannot tell us which client is driving the current turn.
+export async function nonInteractiveHost() {
+  if (process.platform !== 'linux') return false
+  try {
+    const host = await linuxProcess(process.ppid)
+    return hostName(host.name) && nonInteractiveCommand(host.args)
+  } catch {
+    return false
+  }
 }
 
 const hostName = (name: string) => /^codex(?:-(?:aarch64|x86_64)-[^/]+)?(?:\.exe)?$/i.test(basename(name))
@@ -54,7 +93,7 @@ async function linuxProcess(pid: number): Promise<ProcessRow> {
       .split(/\s+/)[1],
   )
   const name = await readlink(`${dir}/exe`)
-  const args = hostName(name) ? (await readFile(`${dir}/cmdline`, 'utf8')).split('\0').slice(1).filter(Boolean) : []
+  const args = hostName(name) ? (await readFile(`${dir}/cmdline`, 'utf8')).split('\0').slice(1, -1) : []
   return { parent, name, args }
 }
 

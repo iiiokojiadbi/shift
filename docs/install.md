@@ -17,6 +17,8 @@ description: Install or update the package in a host, migrate an older marketpla
 ## Install
 <!-- shift:summary Choose the commands for your host and verify the installed version. -->
 
+Use an interactive terminal session. Check [which launch modes Shift recognizes](adapters.md#slots) before running an unattended command. The workspace CLI and browser work independently of the agent's launch mode.
+
 For existing projects, read the [upgrade checklist](#upgrade-an-existing-project) before updating.
 
 All four hosts use the same release of `@iiiokojiadbi/shift`. Make Bun 1.4.5 or newer available on PATH to every host, including any background service. Check with `bun --version`. Shift uses Bun's built-in SQLite and bundles its tokenizer. npm remains an installation option. A host or package manager may itself need Node.js.

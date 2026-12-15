@@ -74,6 +74,8 @@ function childEvent(event: object): boolean {
   return 'agentId' in event && typeof event.agentId === 'string'
 }
 
+// A prompt's origin can be SDK even in an interactive terminal. Use the launch event.
+const nonTerminal = atom({ plugin: 'shift', key: 'nonTerminal' } as const, false)
 const launchRole = atom({ plugin: 'shift', key: 'launchRole' } as const, null as ShiftRole | null)
 
 async function lookupTerminal($: EngineInterface, argv: readonly string[]) {
@@ -88,6 +90,7 @@ async function lookupTerminal($: EngineInterface, argv: readonly string[]) {
 }
 
 async function roleOf($: EngineInterface, event?: object): Promise<ShiftRole> {
+  if (await read($, nonTerminal)) return 'unverified'
   if (event !== undefined && childEvent(event)) return 'worker'
   const key = `role:${await $.session.id()}`
   if ((await $.store.get(key)) === 'worker') return 'worker'
@@ -175,6 +178,9 @@ export const register: Register = on => {
 
   on('session.start', async ($, e, next) => {
     if (!childEvent(e)) {
+      const inactive = e.isInteractive === false || (e.surface != null && e.surface !== 'terminal')
+      await update($, nonTerminal, () => inactive)
+      if (inactive) return next(e)
       const role = await roleOf($)
       if (role === 'main') await begin($, await projectOf($, 'start'))
       else await registerTools($, await projectOf($), role)
@@ -185,6 +191,7 @@ export const register: Register = on => {
   on('prompt.compose', async ($, e, next) => {
     const composed = await next(e)
     const child = childEvent(e) || e.traits?.includes('teammate')
+    if (child && (await read($, nonTerminal))) return composed
     const role = child ? 'worker' : await roleOf($, e)
     if (role !== 'main') {
       if (role !== 'worker') return composed
@@ -227,7 +234,7 @@ export const register: Register = on => {
   // agent, a hint. Native children of a main launch can report a written file to that main session's observer.
   on('tool.call', async ($, e, next) => {
     const launch = await roleOf($)
-    const role = childEvent(e) ? 'worker' : launch
+    const role = childEvent(e) ? await roleOf($, e) : launch
     const prefix = `mcp__${PLUGIN}__`
     if (e.tool.startsWith(prefix) && !mayUseShiftTool(e.tool.slice(prefix.length), role)) return { deny: MAIN_SHIFT_TOOLS }
     if (launch !== 'main' || !(await read($, enabled))) return next(e)

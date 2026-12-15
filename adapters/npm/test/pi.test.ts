@@ -78,7 +78,8 @@ function load(root: string, chars = 200_000, entries?: () => unknown[]) {
   const ctx = {
     cwd: root,
     isIdle: () => true,
-    hasUI: false,
+    mode: 'tui',
+    hasUI: true,
     ui: { notify: (text: string) => notes.push(text) },
     sessionManager: {
       getBranch: () => entries?.() ?? [...branch(chars), ...saved],
@@ -117,6 +118,22 @@ function load(root: string, chars = 200_000, entries?: () => unknown[]) {
     active: () => active,
   }
 }
+
+test.each(['rpc', 'print', 'json'])('pi %s leaves tools and context to the host', async mode => {
+  const root = await project({})
+  const pi = load(root)
+  pi.ctx.mode = mode
+  pi.ctx.hasUI = mode === 'rpc'
+  await pi.on('session_start')
+  expect(pi.active()).toEqual(['read', 'bash'])
+  const run = { systemPromptOptions: { sections: { other: 'keep' }, contextFiles: [] }, messageType: 'user' }
+  expect(await pi.on('before_agent_start', run)).toBeUndefined()
+  expect(run.systemPromptOptions.sections).toEqual({ other: 'keep' })
+  await pi.command('shift')
+  expect(pi.sent).toEqual([])
+  expect(pi.saved).toEqual([])
+  await expect(pi.call('shift_status')).rejects.toThrow('interactive pi terminal')
+})
 
 test('a project without docs shows no docs tools, neither as tools nor in the doctrine; the tools run over the records', async () => {
   const root = await project({
@@ -614,6 +631,7 @@ test('a pi child process receives the map while keeping its own tools and system
       '.shift/GLOSSARY.md': '# Shared term',
     })
     const child = load(root)
+    child.ctx.mode = 'json'
     expect(child.tools.size).toBe(0)
     expect(child.active()).toEqual(['read', 'bash'])
     const messages = [{ role: 'system', content: 'Original prompt', sections: { external: 'Other plugin' }, timestamp: 0 }]

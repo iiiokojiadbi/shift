@@ -442,6 +442,27 @@ test('only an explicit headless refusal before any command proves history intact
   expect(directRefusal(new Error('lost contact'), undefined)).toBe(false)
 })
 
+test('a noninteractive launch leaves project records and the prompt alone, including child prompts', async ($, on) => {
+  const files = project()
+  const before = [...files]
+  const registrations: string[] = []
+  stubSession(on, files)
+  on('session.start', (_$, e) => e)
+  on('tool.register', (_$, e) => {
+    registrations.push(e.name)
+    return { value: undefined as never }
+  })
+  on('prompt.compose', () => ({ sections: [{ id: 'other', text: 'Other plugin', scope: 'session' }] }))
+  await $.session.start({ cwd: '/proj', surface: null, isInteractive: false })
+  for (const traits of [[], ['teammate']]) {
+    const prompt = await $.prompt.compose({ model: 'm', promptModel: 'm', surfaces: [], tools: [], outputStyle: null, traits } as never)
+    expect(prompt.sections.map(s => s.id)).toEqual(['other'])
+  }
+  expect((await $.tool.call({ tool: 'mcp__shift__shift_status' })).deny).toBeTruthy()
+  expect(registrations).toEqual([])
+  expect([...files]).toEqual(before)
+})
+
 test('wait: a host skip leaves history intact', async ($, on) => {
   const archive = stubSession(on, project())
   const clock = mock.clock(on, { now: AT })
@@ -565,7 +586,7 @@ test("wait: the letter rides along with the owner's next prompt, once", async ($
   expect(archive.entries[0]?.about).toContain('waiting for the owner')
 })
 
-test('the first SDK owner prompt keeps the full waiting letter and its receipt', async ($, on) => {
+test('an SDK-origin prompt in a terminal keeps the full waiting letter and its receipt', async ($, on) => {
   const files = project()
   const large = 'Full line from the waiting letter.\n'.repeat(3500)
   const archive = stubSession(on, files, [], undefined, undefined, undefined, undefined, undefined, 'manual')
@@ -584,7 +605,7 @@ test('the first SDK owner prompt keeps the full waiting letter and its receipt',
   const prompt = (text: string) => $.prompt.submit({ text, origin: { kind: 'sdk' }, wait: false })
   on('session.start', (_$, e) => e)
   on('prompt.compose', () => ({ sections: [] }))
-  await $.session.start({ cwd: '/proj', surface: null } as never)
+  await $.session.start({ cwd: '/proj', surface: 'terminal', isInteractive: true })
   const block = async () => {
     const prepared = await $.prompt.compose({
       model: 'm',
@@ -1147,6 +1168,20 @@ test('a context observation failure leaves the prepared Claude sections in place
     },
   ])
   expect(JSON.stringify(archive.contexts)).not.toContain('Other plugin')
+})
+
+test('an interactive native child retains worker access when terminal lookup is inconclusive', async ($, on) => {
+  const files = project()
+  files.set('/proj/.shift/SHIFT.md', '# Child map')
+  stubSession(on, files, [], undefined, undefined, undefined, undefined, undefined, 'manual', {
+    env: { HC_TERMINAL_ID: 'invalid terminal' },
+  })
+  stubRoleStore(on)
+  on('session.start', (_$, e) => e)
+  await $.session.start({ cwd: '/proj', surface: 'terminal', isInteractive: true })
+  const read = { tool: 'mcp__shift__shift_read', path: '.shift/SHIFT.md' }
+  expect((await $.tool.call(read as never)).deny).toBeTruthy()
+  expect((await $.tool.call({ ...read, agentId: 'child' } as never)).result).toBe('# Child map')
 })
 
 test('a native child in a main session gets its own current map', async ($, on) => {

@@ -95,6 +95,11 @@ type LetterOffer = { id: string; hash: string; cached?: string; localOnly?: bool
 const hashText = (text: string) => createHash('sha256').update(text).digest('hex')
 const WAIT_ENTRY = `${MOD}:wait`
 
+// RPC has a UI API too. Older hosts without mode information keep their existing behavior.
+function nonTerminal(ctx: ExtensionContext) {
+  return ctx.mode === 'print' || ctx.mode === 'json' || ctx.mode === 'rpc'
+}
+
 export default function shift(pi: ExtensionAPI): void {
   // Pi workers run in child processes and inherit the main process environment.
   const inherited = process.env.SHIFT_PI_MAIN
@@ -241,6 +246,7 @@ export default function shift(pi: ExtensionAPI): void {
       parameters: schema(tool.schema),
       ...(tool.writes ? { executionMode: 'sequential' as const } : {}),
       async execute(_id, params, _signal, _onUpdate, ctx) {
+        if (nonTerminal(ctx)) throw Error('Shift requires an interactive pi terminal.')
         const done = await tool.run(params as Record<string, unknown>, {
           project: () => branchProject(ctx),
           sessionId: async () => ctx.sessionManager.getSessionId(),
@@ -308,6 +314,7 @@ export default function shift(pi: ExtensionAPI): void {
     ctx.ui.notify(project.started ? `${MOD} is off in this project: ${SETTINGS} has enabled = false.` : OWNER_NOT_STARTED, 'info')
 
   function ownerCommand(ctx: ExtensionContext) {
+    if (nonTerminal(ctx)) return false
     if (role === 'main') return true
     tell(ctx, MAIN_SHIFT_TOOLS, 'info')
     return false
@@ -377,6 +384,12 @@ export default function shift(pi: ExtensionAPI): void {
   // Tools are registered before the project is known, so an off project only takes them out of the active set.
   // A wait note survives a reload: the last wait entry on the branch says whether one is still undelivered.
   pi.on('session_start', async (_event, ctx) => {
+    if (nonTerminal(ctx)) {
+      enabled = false
+      role = 'unverified'
+      pi.setActiveTools(pi.getActiveTools().filter(name => !OURS.has(name)))
+      return
+    }
     // Native workers inherit this marker and skip registering Shift tools in their child processes.
     process.env.SHIFT_PI_MAIN = binding(ctx.cwd)
     const entries = ctx.sessionManager.getEntries()
@@ -431,6 +444,7 @@ export default function shift(pi: ExtensionAPI): void {
 
   // The doctrine every run; between turns a hint, and after a wait the letter, follow the owner's message.
   pi.on('before_agent_start', async (event, ctx) => {
+    if (nonTerminal(ctx)) return
     if (role !== 'main') {
       const project = await branchProject(ctx)
       show(project)

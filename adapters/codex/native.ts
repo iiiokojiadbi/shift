@@ -19,7 +19,7 @@ import {
 import { projectAt } from '../npm/store'
 import { status } from './gauge'
 import { checkpointRole, runHook, sessionState } from './hooks'
-import { hookStartupPort } from './host'
+import { hookStartupPort, nonInteractiveHost } from './host'
 import manifest from './plugin/.codex-plugin/plugin.json'
 import { stateFile } from './profile'
 import { deferred, type Fields, fields, type Packet, Requests } from './protocol'
@@ -145,6 +145,7 @@ const tools = [
 ]
 
 async function serve() {
+  const inactive = await nonInteractiveHost()
   let daemon: Daemon | undefined
   const sessions = new Map<string, Session>()
   const reply = (id: Packet['id'], result: unknown) => console.log(JSON.stringify({ jsonrpc: '2.0', id, result }))
@@ -161,9 +162,10 @@ async function serve() {
       case 'ping':
         return reply(packet.id, {})
       case 'tools/list':
-        return reply(packet.id, { tools })
+        return reply(packet.id, { tools: inactive ? [] : tools })
       case 'tools/call': {
         try {
+          if (inactive) throw new Error('Shift requires an interactive Codex terminal.')
           const meta = fields(params._meta)
           const id = typeof meta.threadId === 'string' ? meta.threadId : ''
           if (!id) throw new Error('Missing calling thread from the host.')
@@ -273,6 +275,10 @@ async function serve() {
 
 if (process.argv[2] === 'hook') {
   const input = await Bun.stdin.json()
+  if (await nonInteractiveHost()) {
+    console.log('{}')
+    process.exit(0)
+  }
   try {
     const { file, dir } = stateFile(String(input.session_id ?? ''))
     console.log(JSON.stringify(await runHook(input, dir, file, hookStartupPort(String(input.cwd)))))

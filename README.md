@@ -11,6 +11,8 @@ The implementation changes frequently, and the project has no fixed development 
 
 Imagine an agent halfway through a migration. Three projects passed, one still needs a rollback test, and you ruled out changing the file format. After a shift, the agent can go straight to that test. You can open the same letter in your browser and see why.
 
+**Supported sessions.** Shift supports interactive terminals (TUIs) in all four hosts. The agent can work unattended in an open terminal. OpenCode keeps the plugin active for all clients of the shared server, including `opencode run --server`. In the other hosts, Shift stays off only when it can [reliably identify a noninteractive launch](docs/adapters.md#slots).
+
 ## Install
 
 Choose your host. All four use `@iiiokojiadbi/shift` and need Bun 1.4.5 or newer on PATH. The host and installer have their own requirements. **Already using Shift?** Check the [upgrade steps](docs/install.md#upgrade-an-existing-project) first, including `sft migrate` for LMDB and bbolt projects.

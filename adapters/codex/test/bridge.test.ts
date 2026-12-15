@@ -4,12 +4,30 @@ import { join } from 'node:path'
 import { cleanup, scratch } from '../../npm/test/scratch'
 import { Bridge } from '../bridge'
 import { checkpointRole, sessionState } from '../hooks'
-import { embeddedCommand } from '../host'
+import { embeddedCommand, nonInteractiveCommand } from '../host'
 import { stateFile } from '../profile'
 import { fields, type Packet, textInput } from '../protocol'
 import { namespace as shiftNamespace } from '../session'
 
 afterAll(cleanup)
+
+test('only an explicit noninteractive Codex command disables the plugin', () => {
+  expect(nonInteractiveCommand(['exec', 'resume'])).toBe(true)
+  expect(nonInteractiveCommand(['-c', 'x=true', 'e', 'prompt'])).toBe(true)
+  expect(nonInteractiveCommand(['--profile=dev', 'review'])).toBe(true)
+  for (const args of [
+    ['app-server', 'exec'],
+    ['resume', 'review'],
+    ['--', 'exec'],
+    ['--env', 'review'],
+    ['--new-option', 'exec'],
+    ['-m', 'exec'],
+    ['review this'],
+    ['', 'exec'],
+  ]) {
+    expect(nonInteractiveCommand(args)).toBe(false)
+  }
+})
 
 test('app-server is recognized as a command, independent of the prompt or other option values', () => {
   expect(embeddedCommand(['-c', 'x=true', 'app-server', 'daemon', 'start'])).toBe(false)

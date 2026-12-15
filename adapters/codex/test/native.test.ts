@@ -2,6 +2,7 @@ import { afterAll, beforeAll, expect, test } from 'bun:test'
 import { execFileSync, spawn } from 'node:child_process'
 import { mkdir, readFile, unlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { createInterface } from 'node:readline'
 import { BOARD, LETTER } from '../../../core/test/data'
 import { historyRuntime } from '../../npm/test/native-history'
 import { cleanup, scratch } from '../../npm/test/scratch'
@@ -169,18 +170,7 @@ trust_level = "trusted"
         }
         await rpc.call('initialize', { clientInfo: { name: 'shift_test', version: '1' }, capabilities: { experimentalApi: true } })
         ws.send(JSON.stringify({ method: 'initialized' }))
-        const inventory = await rpc.call('hooks/list', { cwds: [root] })
-        const hooks = fields((inventory.data as unknown[])[0]).hooks as FieldsForHook[]
-        expect(hooks.map(hook => hook.eventName).sort()).toEqual([
-          'postToolUse',
-          'preToolUse',
-          'sessionStart',
-          'subagentStart',
-          'userPromptSubmit',
-        ])
-        // Review the fixture hooks in this disposable profile just as /hooks does.
-        const value = Object.fromEntries(hooks.map(h => [h.key, { trusted_hash: h.currentHash }]))
-        await rpc.call('config/batchWrite', { edits: [{ keyPath: 'hooks.state', value, mergeStrategy: 'upsert' }], reloadUserConfig: true })
+        await trustHooks(rpc, root)
         const started = await rpc.call('thread/start', { cwd: root, approvalPolicy: 'on-request' })
         threadId = fields(started.thread).id
         const catalog = await rpc.call('skills/list', { cwds: [root] })
@@ -264,6 +254,21 @@ trust_level = "trusted"
 
 type FieldsForHook = { key: string; currentHash: string; eventName: string }
 
+async function trustHooks(rpc: Requests, root: string) {
+  const inventory = await rpc.call('hooks/list', { cwds: [root] })
+  const hooks = fields((inventory.data as unknown[])[0]).hooks as FieldsForHook[]
+  expect(hooks.map(hook => hook.eventName).sort()).toEqual([
+    'postToolUse',
+    'preToolUse',
+    'sessionStart',
+    'subagentStart',
+    'userPromptSubmit',
+  ])
+  // Review the fixture hooks in this disposable profile just as /hooks does.
+  const value = Object.fromEntries(hooks.map(h => [h.key, { trusted_hash: h.currentHash }]))
+  await rpc.call('config/batchWrite', { edits: [{ keyPath: 'hooks.state', value, mergeStrategy: 'upsert' }], reloadUserConfig: true })
+}
+
 test.skipIf(!Bun.which('codex'))(
   'resuming a persisted thread preserves the model request prefix and delivers only changes',
   async () => {
@@ -333,20 +338,48 @@ trust_level = "trusted"
         ['plugin', 'add', 'shift@shift'],
       ])
         execFileSync('codex', args, { env, cwd: root, stdio: 'pipe' })
+      // Restart the shared server on every turn to exercise disk-backed resume.
+      let threadId: string
       const nextTurn = async (resume = true) => {
-        const child = Bun.spawn(
-          [
-            'codex',
-            'exec',
-            ...(resume ? ['resume', '--last'] : []),
-            '--dangerously-bypass-hook-trust',
-            '--skip-git-repo-check',
-            resume ? 'Read the fixture.' : '$shift:unshift Review this project.',
-          ],
-          { cwd: root, env, stdout: 'ignore', stderr: 'pipe' },
+        const child = spawn('codex', ['app-server', '--listen', 'stdio://'], { cwd: root, env, stdio: ['pipe', 'pipe', 'ignore'] })
+        const deadline = setTimeout(() => child.kill(), 10000)
+        const rpc = new Requests(packet => child.stdin.write(`${JSON.stringify(packet)}\n`))
+        const done = deferred<Packet>()
+        createInterface({ input: child.stdout }).on('line', line => {
+          const packet: Packet = JSON.parse(line)
+          if (!rpc.take(packet) && packet.method === 'turn/completed') done.resolve(packet)
+        })
+        const exited = new Promise<void>(resolve =>
+          child.once('exit', () => {
+            rpc.close()
+            resolve()
+          }),
         )
-        const [code, errors] = await Promise.all([child.exited, new Response(child.stderr).text()])
-        if (code) throw new Error(errors)
+        try {
+          await rpc.call('initialize', { clientInfo: { name: 'shift_test', version: '1' }, capabilities: { experimentalApi: true } })
+          child.stdin.write('{"method":"initialized"}\n')
+          if (!resume) await trustHooks(rpc, root)
+          const params = { cwd: root, approvalPolicy: 'never' }
+          const started = resume ? await rpc.call('thread/resume', { ...params, threadId }) : await rpc.call('thread/start', params)
+          const id = fields(started.thread).id
+          if (typeof id !== 'string') throw new Error('Missing thread ID')
+          if (resume) expect(id).toBe(threadId)
+          threadId = id
+          const input = [textInput(resume ? 'Read the fixture.' : '$shift:unshift Review this project.')]
+          const startedTurn = await rpc.call('turn/start', { threadId, input })
+          const completed = await Promise.race([
+            done.promise,
+            exited.then(() => {
+              throw new Error('Server exited before turn completion')
+            }),
+          ])
+          expect(completed.params?.threadId).toBe(threadId)
+          expect(completed.params?.turn).toMatchObject({ id: fields(startedTurn.turn).id, status: 'completed' })
+        } finally {
+          child.stdin.end()
+          await exited
+          clearTimeout(deadline)
+        }
       }
       await nextTurn(false)
       await nextTurn()
@@ -385,9 +418,25 @@ trust_level = "trusted"
       const next = JSON.stringify(requests.at(-1)?.input)
       expect(next.split('Own script heading (new)')).toHaveLength(2)
       expect(next).not.toContain('Own script heading (changed)')
+
+      if (process.platform === 'linux') {
+        const child = Bun.spawn(['codex', 'exec', '--skip-git-repo-check', '$shift:unshift Review this project.'], {
+          cwd: root,
+          env,
+          stdout: 'ignore',
+          stderr: 'pipe',
+        })
+        const [code, errors] = await Promise.all([child.exited, new Response(child.stderr).text()])
+        if (code) throw new Error(errors)
+        expect(requests).toHaveLength(7)
+        const direct = requests.at(-1)
+        expect(JSON.stringify(direct?.input)).not.toContain('Unique restored letter body')
+        expect(JSON.stringify(direct?.input)).not.toContain('how the shift mod works:')
+        expect(JSON.stringify(direct?.tools)).not.toContain('mcp__shift')
+      }
     } finally {
       mock.stop(true)
     }
   },
-  30000,
+  45000,
 )
