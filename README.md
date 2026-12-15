@@ -19,7 +19,7 @@ Imagine an agent halfway through a migration. Three projects passed, one still n
 | **2 · Shift and wait** | Everything in level 1, plus start a shift. The letter arrives with your next message (`wait`). |
 | **3 · Full support** | Everything in level 2, plus resume work automatically after a shift (`continue`). |
 
-**Sub** is a separate helper profile. Native helpers and explicit Sub launches have read access only. [Verified standalone workers](docs/workflow.md#optional-herdr-integration) can also edit knowledge, the glossary and mapped documents in `auto`. Each helper receives shared knowledge and decisions addressed to workers. Launch a dedicated terminal with `SHIFT_PROFILE=sub pi` or [choose a profile per host](docs/workflow.md#client-profiles).
+**Sub** is a separate helper profile. Native helpers and explicit Sub launches have read access only. [Standalone workers with edit access](docs/workflow.md#client-profiles) can also edit knowledge, the glossary and mapped documents in `auto`. Each helper receives shared knowledge and decisions addressed to workers. Launch a dedicated terminal with `SHIFT_PROFILE=sub pi` or [choose a profile per host](docs/workflow.md#client-profiles).
 
 The level depends on the host and how you start it. Ask the agent to check `shift_status` in the current session.
 
@@ -64,6 +64,16 @@ pi install npm:@iiiokojiadbi/shift
 ```sh
 omp install @iiiokojiadbi/shift
 ```
+
+To assign roles without Herdr, add this section to `~/.shift/clients.toml` after updating Shift in every host. Version 0.61.0 disables Shift on encountering this section.
+
+```toml
+[omp.roles]
+writer = "worker"
+reviewer = "sub"
+```
+
+With the default `auto` profile, `omp --agent-name writer` can edit shared knowledge, the glossary and mapped documents. `omp --agent-name reviewer` can only read. Plain `omp` keeps its usual role. [Role selection and limits](docs/workflow.md#named-omp-workers)
 
 ### opencode
 

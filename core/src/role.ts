@@ -1,6 +1,6 @@
 import type { ContextHost } from './observed-context'
 import { normalize } from './paths'
-import { type ClientProfile, clientProfile } from './settings'
+import { type ClientPolicy, clientPolicy, type ClientProfile } from './settings'
 
 export type ShiftRole = 'main' | 'worker' | 'unverified'
 
@@ -18,12 +18,24 @@ export function savedShiftRole(value: unknown): ShiftRole | undefined {
   return value === 'worker' || value === 'main' || value === 'unverified' ? value : undefined
 }
 
-export async function launchProfile(host: ContextHost, port?: StartupRolePort): Promise<ClientProfile> {
+async function launchPolicy(host: ContextHost, port?: StartupRolePort, name?: string): Promise<ClientPolicy> {
   try {
-    return clientProfile(host, await port?.clients?.(), await port?.env('SHIFT_PROFILE'))
+    return clientPolicy(host, await port?.clients?.(), await port?.env('SHIFT_PROFILE'), name)
   } catch {
-    return 'off'
+    return { profile: 'off' }
   }
+}
+
+export async function launchProfile(host: ContextHost, port?: StartupRolePort): Promise<ClientProfile> {
+  return (await launchPolicy(host, port)).profile
+}
+
+export async function ompAccess(port: StartupRolePort, name: string | undefined, child: boolean, restricted: boolean) {
+  const { profile, ompRole } = await launchPolicy('omp', port, name)
+  const role = await startupRole(child, restricted || ompRole ? 'worker' : undefined, port, { profile })
+  const editShared =
+    role === 'worker' && !child && profile === 'auto' && (ompRole ? ompRole === 'worker' : await workerEditing(port, profile))
+  return { role, editShared }
 }
 
 export function sessionRoleFor(launch: ShiftRole, prior: unknown, child = false): ShiftRole {
@@ -65,7 +77,7 @@ async function herdrStartup(port: StartupRolePort): Promise<ShiftRole | undefine
 }
 
 // An inherited environment can restrict a launch but cannot grant writes.
-// Only a dedicated terminal whose parent matches the launcher can edit.
+// For a launcher grant, verify the live terminal and its parent independently.
 export async function workerEditing(port: StartupRolePort | undefined, profile: ClientProfile): Promise<boolean> {
   if (!port || profile !== 'auto') return false
   try {

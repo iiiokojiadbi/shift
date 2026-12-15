@@ -16,7 +16,6 @@ import {
   hintOptions,
   initialMap,
   isSaved,
-  launchProfile,
   letGoGauge,
   type Level,
   type Looks,
@@ -28,6 +27,7 @@ import {
   normalizeReadInput,
   type Note,
   observeContext,
+  ompAccess,
   type Project,
   type Receipt,
   registerShift,
@@ -43,7 +43,6 @@ import {
   SHIFT_NOW_DESCRIPTION,
   type ShiftRole,
   startSession,
-  startupRole,
   type SupportLevel,
   taskCounts,
   TASKS_COMMAND,
@@ -52,7 +51,6 @@ import {
   TOOL,
   TOOLS,
   WAIT_ONLY,
-  workerEditing,
   type WorkerMemory,
 } from '../../core/src/index'
 import { type CompactEvent, type CompactOptions, type Entry, OmpTurn, type Stop } from './omp-turn'
@@ -70,7 +68,7 @@ export type Context = {
   hasPendingMessages(): boolean
   cwd: string
   mode: string
-  agent: { kind: 'main' | 'sub' }
+  agent: { kind: 'main' | 'sub'; name?: string }
   sessionManager: { getCwd?(): string; getSessionId(): string; getEntries(): readonly Entry[]; getBranch(): readonly Entry[] }
   getContextUsage(): { tokens: number; contextWindow: number } | undefined
   ui: { notify(text: string, level: Level): void }
@@ -220,13 +218,10 @@ export default function shift(omp: OmpPort) {
     session = identity(ctx)
     const saved = ctx.sessionManager.getEntries().some(row => row.customType === marker && row.data === true)
     restricted = saved || inherited || child(ctx)
-    const port = startupPort(ctx.cwd)
-    const profile = await launchProfile('omp', port)
-    const verified = await startupRole(child(ctx), restricted ? 'worker' : undefined, port, { profile })
-    const editor = verified === 'worker' && !child(ctx) && (await workerEditing(port, profile))
+    const access = await ompAccess(startupPort(ctx.cwd), ctx.agent.name, child(ctx), restricted)
     if (!current(ctx, token)) return
-    role = verified
-    editShared = editor
+    role = access.role
+    editShared = access.editShared
     // The restriction belongs to the chat even if this launch cannot use Shift.
     restricted ||= role === 'worker'
     if (restricted && !saved && !child(ctx)) omp.appendEntry(marker, true)

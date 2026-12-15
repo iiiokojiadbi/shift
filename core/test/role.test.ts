@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test'
-import { lookupPath, startupRole, type StartupRolePort, workerEditing } from '../src/role'
+import { lookupPath, ompAccess, startupRole, type StartupRolePort, workerEditing } from '../src/role'
+import { clientProfile } from '../src/settings'
 
 function terminal(vars: Record<string, string> = {}, reply?: unknown) {
   const calls: (readonly string[])[] = []
@@ -20,6 +21,37 @@ test('native and retained workers take precedence without a startup lookup', asy
   expect(await startupRole(false, 'worker', port)).toBe('worker')
   expect(await startupRole(false, 'main')).toBe('main')
   expect(calls).toEqual([])
+})
+
+const named = '[omp.roles]\nDoc-Writer = "worker"\nreviewer = "sub"'
+
+test('the shared client file validates OMP roles without changing other host profiles', () => {
+  expect(clientProfile('pi', named)).toBe('auto')
+  expect(clientProfile('pi', named + '\n[clients]\npi = "sub"')).toBe('sub')
+  for (const extra of ['doc-writer = "sub"', 'reviewer = "worker"', 'test = "main"', 'test = true', '[omp.workers]']) {
+    expect(clientProfile('omp', named + '\n' + extra)).toBe('off')
+  }
+  expect(clientProfile('omp', '[clients]\nomp = "worker"')).toBe('off')
+})
+
+test('a named OMP role takes precedence over launcher evidence within the client ceiling', async () => {
+  const { port, calls } = terminal({ HC_TERMINAL_ID: 't3', HC_PARENT: 't1' }, { address: 't3', parent: 't1', state: 'live' })
+  const editor = { role: 'worker', editShared: true } as const
+  const reader = { role: 'worker', editShared: false } as const
+  const disabled = { role: 'unverified', editShared: false } as const
+  port.clients = async () => named
+  expect(await ompAccess(port, 'REVIEWER', false, false)).toEqual(reader)
+  expect(await ompAccess(port, 'doc-writer', false, true)).toEqual(editor)
+  expect(await ompAccess(port, 'doc-writer', true, false)).toEqual(reader)
+  expect(calls).toEqual([])
+  expect(await ompAccess(port, 'other', false, false)).toEqual(editor)
+  expect(calls).toHaveLength(1)
+  port.clients = async () => '[clients]\nomp = "sub"\n' + named
+  expect(await ompAccess(port, 'doc-writer', false, false)).toEqual(reader)
+  port.clients = async () => named + '\n[clients]\nomp = "off"'
+  expect(await ompAccess(port, 'doc-writer', false, true)).toEqual(disabled)
+  port.clients = async () => named + '\nunknown = "invalid"'
+  expect(await ompAccess(port, 'doc-writer', false, false)).toEqual(disabled)
 })
 
 test('a launcher snapshot identifies its worker without a process call', async () => {

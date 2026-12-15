@@ -24,7 +24,7 @@ The host supplies capabilities. The caller's verified role and [client profile](
 
 | Last module supplied | Profile | Host responsibilities |
 |---|---|---|
-| `knowledge` | Sub | Supply a verified role and a project loader. Deliver shared context. Opt into read tools and change notices independently. Pass `editShared` only with verified standalone worker access. |
+| `knowledge` | Sub | Supply a verified role and a project loader. Deliver shared context. Opt into read tools and change notices independently. Pass `editShared` only for a standalone worker with a [named OMP grant](workflow.md#named-omp-workers) or verified worker terminal. |
 | `memory` | Main 1 | Supply the loaded session block, status and optional write receipts. Deliver main records and reminders. |
 | `shift` | Main 2 | Supply the loop, session ID and clock. Observe turn completion, confirm replacement and keep the letter for the next owner input. |
 | `continue` | Main 3 | Supply the host's continuation callback. Pass it to the turn handler with the host's admission policy. |

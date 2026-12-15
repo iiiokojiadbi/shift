@@ -30,7 +30,7 @@ function host(cwd: string, mode = 'tui', kind: 'main' | 'sub' = 'main', sendUser
     isIdle: () => true,
     hasPendingMessages: () => false,
     cwd,
-    agent: { kind },
+    agent: { kind, name: 'main' },
     sessionManager: { getSessionId: () => 'one', getBranch: () => entries, getEntries: () => entries },
     ui: { notify() {} },
     getContextUsage: () => ({ tokens: 5000, contextWindow: 100000 }),
@@ -500,6 +500,50 @@ test('a local profile limits native children too and a branch inherits Sub befor
   } finally {
     if (previous === undefined) delete process.env[key]
     else process.env[key] = previous
+  }
+})
+
+test('named OMP terminals can edit shared records without a launcher and retain only the restriction on resume', async () => {
+  const root = await project('Shared')
+  const home = await scratch('named-omp')
+  const key = process.platform === 'win32' ? 'USERPROFILE' : 'HOME'
+  const previous = process.env[key]
+  try {
+    process.env[key] = home
+    await mkdir(join(home, '.shift'))
+    await writeFile(join(home, '.shift/clients.toml'), '[omp.roles]\nwriter = "worker"\nreviewer = "sub"')
+    const main = host(root)
+    await main.emit('session_start')
+    expect(await main.prompt()).toContain('Main secret')
+    const h = host(root)
+    h.ctx.agent.name = 'writer'
+    await h.emit('session_start')
+    expect(h.active()).toContain('shift_record')
+    expect(h.active()).not.toContain('shift_status')
+    expect(await h.prompt()).toContain('Worker rule')
+    expect(await h.prompt()).not.toContain('Main secret')
+    const write = { action: 'replace', name: 'GLOSSARY.md', revision: 'new', lines: 'all', replacement: '## Term\nMeans: Test' }
+    expect(JSON.stringify(await h.execute('shift_record', write))).toContain('GLOSSARY.md r-')
+    await expect(h.execute('shift_record', { action: 'read', name: 'BOARD.md' })).rejects.toThrow()
+    await expect(h.execute('shift')).rejects.toThrow('main session')
+    const resumed = host(root)
+    resumed.entries.push(...h.entries)
+    const reader = host(root)
+    reader.ctx.agent.name = 'reviewer'
+    const task = host(root, 'print', 'sub')
+    task.ctx.agent.name = 'writer'
+    for (const restricted of [resumed, reader, task, h]) {
+      if (restricted === h) process.env.SHIFT_PROFILE = 'sub'
+      await restricted.emit('session_start')
+      expect(restricted.active()).toContain('shift_read')
+      expect(restricted.active()).not.toContain('shift_record')
+      expect(await restricted.prompt()).not.toContain('shift_record')
+      await expect(restricted.execute('shift_record', write)).rejects.toThrow('main session')
+    }
+  } finally {
+    if (previous === undefined) delete process.env[key]
+    else process.env[key] = previous
+    delete process.env.SHIFT_PROFILE
   }
 })
 

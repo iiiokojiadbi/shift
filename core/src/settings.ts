@@ -344,22 +344,38 @@ function readSections(text: string): { sections: Sections; version: number } | s
 
 export const CLIENT_FILE = '.shift/clients.toml'
 export type ClientProfile = 'auto' | 'sub' | 'off'
+export type ClientPolicy = { profile: ClientProfile; ompRole?: 'worker' | 'sub' }
 
-// A broken restriction must never silently select the unrestricted default.
 export function clientProfile(host: ContextHost, text?: string, override?: string): ClientProfile {
-  if (override && override !== 'sub' && override !== 'auto') return 'off'
+  return clientPolicy(host, text, override).profile
+}
+
+// Validate the shared file even when this client does not use its OMP roles.
+export function clientPolicy(host: ContextHost, text?: string, override?: string, agentName?: string): ClientPolicy {
+  const disabled: ClientPolicy = { profile: 'off' }
+  if (override && override !== 'sub' && override !== 'auto') return disabled
   const file = readSections(text ?? '')
-  if (typeof file === 'string') return 'off'
-  let profile: ClientProfile = 'auto'
+  if (typeof file === 'string') return disabled
+  const roles = new Set<string>()
+  const agent = host === 'omp' ? agentName?.trim().toLowerCase() : undefined
+  const policy: ClientPolicy = { profile: 'auto' }
   for (const [table, rows] of file.sections) {
-    if (table && table !== 'clients') return 'off'
+    if (table && table !== 'clients' && table !== 'omp.roles') return disabled
     for (const { name, value } of rows) {
       if (!name) continue
-      if (!table || !CONTEXT_HOSTS.some(id => id === name) || (value !== 'auto' && value !== 'sub' && value !== 'off')) return 'off'
-      if (name === host) profile = value
+      if (table === 'omp.roles') {
+        const key = name.toLowerCase()
+        if (roles.has(key) || (value !== 'worker' && value !== 'sub')) return disabled
+        roles.add(key)
+        if (key === agent) policy.ompRole = value
+        continue
+      }
+      if (!table || !CONTEXT_HOSTS.some(id => id === name) || (value !== 'auto' && value !== 'sub' && value !== 'off')) return disabled
+      if (name === host) policy.profile = value
     }
   }
-  return profile === 'auto' && override === 'sub' ? 'sub' : profile
+  if (policy.profile === 'auto' && override === 'sub') policy.profile = 'sub'
+  return policy
 }
 
 // Normal reads diagnose unknown names; a session start removes them. Both use the same checks.
