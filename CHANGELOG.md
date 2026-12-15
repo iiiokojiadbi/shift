@@ -2,6 +2,17 @@
 
 The adapters share the project's version number. Newest first.
 
+## 0.61.0
+
+### Added
+
+- [Oh My Pi](docs/install.md#oh-my-pi-omp) now supports level 3 in the main terminal when both host APIs are available. Use `wait` to pick up the letter with your next message or `continue` to resume automatically. Input arriving during the shift takes priority over an automatic wake.
+- [Client profiles](docs/workflow.md#client-profiles) let you keep one installation for main sessions and helpers. Choose `auto`, `sub` or `off` per host, or start a dedicated helper with `SHIFT_PROFILE=sub omp`. Sub receives shared knowledge and worker decisions without the board, letters or shift controls.
+
+### Changed
+
+- Adapters can enable knowledge, memory, shifting and continuation in stages. The available actions follow the current session's role and the host's capabilities. Worker restrictions persist on resume and follow forks when the host identifies their origin.
+
 ## 0.60.0
 
 **Upgrade note** — With an embedded App Server, Shift provides memory at level 1. To use `wait` and `continue`, run `codex app-server daemon start`, [reopen the terminal on the shared server](docs/install.md#codex) and check `shift_status` for level 3.
