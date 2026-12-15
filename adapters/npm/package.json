@@ -1,6 +1,6 @@
 {
   "name": "@iiiokojiadbi/shift",
-  "version": "0.61.0",
+  "version": "0.62.0",
   "description": "Persistent project memory for coding agents. Before context runs out, your agent writes a letter to its future self. It picks up with your decisions, what it verified and what comes next.",
   "license": "MIT",
   "type": "module",

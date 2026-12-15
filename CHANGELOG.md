@@ -2,6 +2,20 @@
 
 The adapters share the project's version number. Newest first.
 
+## 0.62.0
+
+**Upgrade note** — Update Shift in every client sharing your home directory before [adding the OMP roles table](docs/workflow.md#named-omp-workers) to `~/.shift/clients.toml`. Version 0.61.0 disables Shift when it encounters this table.
+
+### Added
+
+- [Named OMP workers](docs/workflow.md#named-omp-workers) can use `worker` for shared edits or `sub` for reading. The mapping works with `omp --agent-name` even without a launcher. Built-in tasks remain read-only regardless of their name.
+- [Standalone workers](docs/workflow.md#client-profiles) with a named grant or a verified Herdr terminal can edit knowledge, the glossary and mapped documents in `auto`. The main chat retains control of the board, owner decisions, letters and shifts.
+
+### Fixed
+
+- The [terminal mod](docs/adapters.md#claude-code) now supplies filtered context when a built-in helper starts. Both the mod and the [App Server adapter](docs/adapters.md#codex) restore that context after a helper’s history is replaced. Workers receive change notices without an extra notice for their own confirmed edits.
+- Batch reads in pi and OMP accept empty single-file fields and a repeated first selection. Conflicting selections still fail.
+
 ## 0.61.0
 
 ### Added
