@@ -1,6 +1,6 @@
 import { OUTCOME, readAbout, renderAbout, shiftFill } from './about'
 import { contentCheck, describeChange, type OutlinePrint, outlinePrint, workerChanges, type WorkerWatch } from './changes'
-import { docsReport, isDoc, presentedMap, refreshDocs, type ShadowIndex, shadowIndex, withMap, withToc, workerAccess } from './docs'
+import { docsReport, isDoc, presentedMap, refreshDocs, type ShadowIndex, shadowMapIndex, withMap, withToc, workerAccess } from './docs'
 import { renderHistory } from './history'
 import { ABOUT_MAX, BOARD, BOARD_KEY, DIR, GUIDE_TOOL, HOLD, KNOWLEDGE, LETTER, LETTER_SECTIONS, NAMES, SETTINGS } from './layout'
 import { formatK, frontmatter, openingParagraph, sections, textFingerprint } from './markdown'
@@ -423,7 +423,7 @@ export async function sessionFiles(
   if (!project.settings.enabled || (await staleLayout(project)) !== null) return []
   if (role === 'worker') return sharedRecords(project, role, workerAccess(project))
   if (refresh) await refreshDocs(project)
-  const snapshot = project.settings.docs.shadow.length ? await shadowIndex(project) : undefined
+  const snapshot = project.settings.docs.shadow.length ? await shadowMapIndex(project) : undefined
   const files = await sharedRecords(project, 'main', undefined, snapshot)
   if (snapshot) deliveredShadow.set(files, snapshot)
   return files
@@ -435,7 +435,7 @@ export type KnowledgeOptions = { tools?: boolean; notifyChanges?: boolean; editS
 export async function readWorkerContext(project: Project, previous?: WorkerWatch, options?: KnowledgeOptions) {
   if (!project.started || !project.settings.enabled || (await staleLayout(project)) !== null) return null
   const allowed = workerAccess(project)
-  const snapshot = project.settings.docs.shadow.length ? await shadowIndex(project) : undefined
+  const snapshot = project.settings.docs.shadow.length ? await shadowMapIndex(project) : undefined
   const shared = await sharedRecords(project, 'worker', allowed, snapshot)
   const block = renderWorkerContext(
     shared,

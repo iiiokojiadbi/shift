@@ -1,7 +1,7 @@
 import { backupReport } from './backup'
 import type { Receipt } from './delivery'
-import { docOutline, docsMentioning, readingPath, readMapped, workerAccess } from './docs'
-import { currentHints, documentVersion } from './documents'
+import { docOutline, docsMentioning, mappedSource, readingPath, readMapped, workerAccess } from './docs'
+import { documentVersion } from './documents'
 import { editRecord, numberedText, readBatch } from './editing'
 import { acceptShift, keepRecordsOut, sessionFiles, shiftHistory, staleLayout, taskCounts, tasksView } from './flows'
 import { parseHistoryCount, parsePath, parseShiftInput } from './input'
@@ -126,14 +126,11 @@ async function readOne(project: Project, call: KnowledgeCall, raw: Record<string
       !call.subagent &&
       (call.role === 'main' || (call.editShared && (await workerAccess(project)(path)) && !path.startsWith('.shift/knowledge/')))
     if (!editable) {
-      const source = await readMapped(project, path, undefined, 'worker')
-      const hints =
-        shadow && raw.section && (await workerAccess(project)(resolved)) ? await currentHints(project, resolved, source) : undefined
-      result = numberedText(source, raw.section, shadow, hints)
+      const source = await mappedSource(project, path, 'worker')
+      result = numberedText(source.text, raw.section, source.shadow, source.hints)
     } else {
-      const saved = await documentVersion(project, path)
-      const hints = shadow && raw.section ? await currentHints(project, path, saved.text) : undefined
-      result = `${saved.revision}\n${numberedText(saved.text, raw.section, shadow, hints)}`
+      const saved = await documentVersion(project, path, undefined, shadow && !!raw.section)
+      result = `${saved.revision}\n${numberedText(saved.text, raw.section, shadow, saved.hints)}`
     }
   } else result = await readMapped(project, path, raw.section, !call.subagent && call.role === 'main' ? 'main' : 'worker')
   return { path: resolved, text: result, ...(raw.section === undefined ? {} : { heading: raw.section }) }

@@ -1,9 +1,21 @@
 import { contentCheck, describeChange, outlinePrint } from './changes'
-import { docStamps, mapForObservation, mapParts, refreshDocs, savedHeader, shadowIndex, TOC_END, TOC_START, workerAccess } from './docs'
+import {
+  docStamps,
+  mapForObservation,
+  mapParts,
+  refreshDocs,
+  savedHeader,
+  shadowIndex,
+  shadowMapIndex,
+  TOC_END,
+  TOC_START,
+  workerAccess,
+} from './docs'
 import { type ConfirmedEdit, recordFingerprint, staleLayout, takeShadowSnapshot } from './flows'
 import { KNOWLEDGE } from './layout'
-import { frontmatter, lineOutside, mappedSections, mapSectionRows, shadowBoundaries, textFingerprint } from './markdown'
+import { frontmatter, lineOutside, mappedSections, mapSectionRows, textFingerprint } from './markdown'
 import type { Project } from './project'
+import { shadowPrint, type ShadowShape, shadowShape } from './shadow'
 import type { SessionFile } from './types'
 
 // Store fingerprints of private text; names identify the parts removed since the last delivery.
@@ -33,24 +45,35 @@ export function sameDocumentStamps(documents: Record<string, DocumentPrint>, sta
   )
 }
 
+function shadowParts(shape: ShadowShape, stamp: string, entry: string, fingerprint: Hash) {
+  const print: DocumentPrint = {
+    stamp,
+    navigation: textFingerprint(stamp.split('#')[1] ?? ''),
+    archived: false,
+    outline: shadowPrint(shape),
+    header: fingerprint(entry.split('\n', 1)[0] ?? ''),
+    content: String(shape.hash),
+    intro: String(shape.intro),
+    sections: shape.boundaries.map(([name, , body]) => ({ name, hash: String(body) })),
+  }
+  const topics = shape.boundaries.map(([title, line]) => ({ title, line, summary: '' }))
+  return { print, topics }
+}
+
 function documentParts(project: Project, path: string, text: string, stamp: string, entry: string, fingerprint: Hash) {
+  if (project.settings.docs.shadow.length) return shadowParts(shadowShape(text), stamp, entry, fingerprint)
   const lines = text.split('\n')
   const start = lineOutside(lines, line => line.trim() === TOC_START)
   const end = start < 0 ? -1 : lineOutside(lines, line => line.trim() === TOC_END, start + 1)
-  const shadow = !!project.settings.docs.shadow.length
-  if (!shadow && end >= 0) {
+  if (end >= 0) {
     // withToc inserts a blank line before a new block. Exclude that separator as well.
     const from = start > 0 && !lines[start - 1]?.trim() ? start - 1 : start
     lines.splice(from, end - from + 1)
   }
   const source = lines.join('\n')
-  const archived = !shadow && frontmatter(source).get('archived') === 'true'
-  const topics = shadow
-    ? shadowBoundaries(source).map(h => ({ line: h.line, title: h.address, summary: '' }))
-    : archived
-      ? []
-      : mappedSections(source)
-  const front = !shadow && lines[0]?.trimEnd() === '---' ? lines.findIndex((line, i) => i > 0 && line.trimEnd() === '---') : -1
+  const archived = frontmatter(source).get('archived') === 'true'
+  const topics = archived ? [] : mappedSections(source)
+  const front = lines[0]?.trimEnd() === '---' ? lines.findIndex((line, i) => i > 0 && line.trimEnd() === '---') : -1
   const intro = lines.slice(front + 1, (topics[0]?.line ?? lines.length + 1) - 1)
   const sections = topics.map((topic, i) => ({
     name: topic.title,
@@ -63,9 +86,8 @@ function documentParts(project: Project, path: string, text: string, stamp: stri
   }))
   const print: DocumentPrint = {
     stamp,
-    ...(shadow ? { navigation: textFingerprint(stamp.split('#')[1] ?? '') } : {}),
     archived,
-    outline: outlinePrint(text, shadow),
+    outline: outlinePrint(text),
     header: fingerprint(entry.split('\n', 1)[0] ?? ''),
     content: recordFingerprint(project, path, text),
     intro: fingerprint(intro.join('\n').trim()),
@@ -126,6 +148,15 @@ function documentDelta(label: string, old: DocumentPrint, current: ReturnType<ty
   const next = current.print
   const detail: string[] = []
   if (old.header !== next.header) detail.push('  description (changed)')
+  // Some older hosts used SHA-256 for section bodies. Their whole-file
+  // and outline fingerprints are still comparable across the upgrade.
+  if (old.navigation !== undefined && next.navigation !== undefined && old.intro.length === 64 && next.intro.length !== 64) {
+    if (old.content !== next.content) {
+      const span = old.outline && next.outline && describeChange(old.outline, next.outline)
+      detail.push(span ? `  Text (changed) — ${span}` : '  Text (changed)')
+    }
+    return detail.length ? `${label} (changed)\n${detail.join('\n')}` : ''
+  }
   if (old.archived === next.archived && old.intro !== next.intro) {
     const span = old.outline && next.outline && !next.archived && !next.sections.length ? describeChange(old.outline, next.outline) : ''
     detail.push(next.sections.length ? '  Introduction (changed)' : `  Text (changed)${span ? ` — ${span}` : ''}`)
@@ -152,22 +183,30 @@ export async function observeMap(
   fingerprint: Hash = text => String(textFingerprint(text)),
 ) {
   const path = project.settings.files.shift
-  const snapshot = project.settings.docs.shadow.length ? ((files && takeShadowSnapshot(files)) ?? (await shadowIndex(project))) : undefined
+  const snapshot = project.settings.docs.shadow.length
+    ? ((files && takeShadowSnapshot(files)) ?? (await shadowMapIndex(project)))
+    : undefined
   if (snapshot) stamps = await docStamps(project, snapshot)
   let source = (files ? files.find(file => file.path === path)?.text : await mapForObservation(project, snapshot)) ?? ''
   const check = contentCheck(previous)
-  const read = (key: string) =>
-    snapshot && !key.startsWith(`${KNOWLEDGE}/`) ? (snapshot[key]?.text ?? null) : project.store.read(`${project.root}/${key}`)
+  const shadow = (key: string) => snapshot && !key.startsWith(`${KNOWLEDGE}/`)
+  const read = (key: string) => project.store.read(`${project.root}/${key}`)
   // An editor can restore the timestamp and size. Detect these edits before
   // reusing an entry, including when only the title or description changed.
   const missed = new Set<string>()
-  if (previous?.documents && check.due) {
+  if (previous?.documents && (check.due || snapshot)) {
     for (const [key, old] of Object.entries(previous.documents)) {
       if (old.stamp !== stamps[key]) continue
+      if (shadow(key)) {
+        const shape = snapshot?.[key]?.shape
+        if (shape && old.outline?.hash !== shape.hash) missed.add(key)
+        continue
+      }
+      if (!check.due) continue
       const body = await read(key)
       if (body !== null && old.outline?.hash !== outlinePrint(body, !!project.settings.docs.shadow.length).hash) missed.add(key)
     }
-    if (missed.size && !(await staleLayout(project))) {
+    if (missed.size && !snapshot && !(await staleLayout(project))) {
       await refreshDocs(project, { tocs: false })
       source = (await mapForObservation(project, snapshot)) ?? source
     }
@@ -199,18 +238,40 @@ export async function observeMap(
       documents[key] = old
       continue
     }
-    const body = stamp === undefined ? null : await read(key)
-    if (stamp !== undefined && body === null) {
+    const shape = snapshot?.[key]?.shape
+    const body = stamp === undefined || shadow(key) ? null : await read(key)
+    if (stamp !== undefined && !shape && body === null) {
       if (old) documents[key] = old
       if (was !== undefined) prints.map[key] = was
       else delete prints.map[key]
       continue
     }
-    const current = body === null || stamp === undefined ? undefined : documentParts(project, key, body, stamp, entry, fingerprint)
+    const current =
+      stamp === undefined
+        ? undefined
+        : shape
+          ? shadowParts(shape, stamp, entry, fingerprint)
+          : body === null
+            ? undefined
+            : documentParts(project, key, body, stamp, entry, fingerprint)
     if (current) documents[key] = current.print
     if (!previous || recordPath(project, key)) continue
     const navigationChanged = current && old?.navigation !== undefined && old.navigation !== current.print.navigation
-    if (confirmed?.(key, body, old?.content) && !navigationChanged) continue
+    if (confirmed && !navigationChanged) {
+      if (!shape) {
+        if (confirmed(key, body, old?.content)) continue
+      } else if (old?.content !== current?.print.content) {
+        // Only an actual text change may need the source to verify edit evidence.
+        const source = (await shadowIndex(project, [key]))[key]
+        if (
+          source?.text !== undefined &&
+          source.stamp === stamp &&
+          textFingerprint(source.text) === shape.hash &&
+          confirmed(key, source.text, old?.content)
+        )
+          continue
+      }
+    }
     const label = `- \`${key}\``
     if (!current && old) {
       changes.push(`${label} (deleted)`)

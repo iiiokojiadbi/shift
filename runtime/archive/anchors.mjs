@@ -3,6 +3,8 @@
 import { createHash } from 'node:crypto'
 import { fenced, frontmatter, mappedSections, pinned, shadowBoundaries } from '../../core/src/markdown.ts'
 
+export { shadowShape } from '../../core/src/shadow.ts'
+
 const digest = value => createHash('sha256').update(value).digest('hex')
 const maxLines = 4096
 const maxMatches = 32

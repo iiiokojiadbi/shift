@@ -14,15 +14,15 @@ import {
   pinned,
   sectionRange,
   type ShadowHints,
-  shadowOutline,
   unfenced,
 } from './markdown'
 import { basename, dirname, fromRoot, isInside, normalize, resolvePath } from './paths'
-import { keepRecordsOut } from './privacy'
+import { canCacheDocuments, keepRecordsOut } from './privacy'
 import type { Project } from './project'
 import { isMechanism, knowledgeMap, ownerForSession } from './records'
 import { archiveCall } from './saved'
 import { docRoots, type DocsSettings, type Settings } from './settings'
+import { shadowSections, type ShadowShape, shadowShape, shadowTarget } from './shadow'
 import { readKnowledge, type Store } from './store'
 
 // The project's documents the mod keeps, the ones `[docs] dirs` names — folders, or a single document such as
@@ -319,13 +319,8 @@ export async function docsReport(project: Project, scope: 'shift' | 'setup' | 'm
   const links = scope === 'setup' ? await knowledgeLinks(project) : []
   const targets: LinkTarget[] = []
   if (shadow && links.length) {
-    for (const [path, { text, hints }] of Object.entries(await shadowIndex(project))) {
-      if (
-        text !== undefined &&
-        !(hints?.managed && frontmatter(text).get('archived') === 'true') &&
-        links.some(link => link.document === path)
-      )
-        targets.push(linkTarget(path, text, true))
+    for (const [path, { shape }] of Object.entries(await shadowMapIndex(project))) {
+      if (shape && !shape.archived && links.some(link => link.document === path)) targets.push(shadowTarget(path, shape))
     }
   }
   for (const path of paths) {
@@ -418,7 +413,7 @@ export async function docOutline(project: Project, file: string, worker = false)
     return [
       `${path} — ${lineCount(body)} lines`,
       hints?.description,
-      ...shadowOutline(body, hints).map(h => [`${h.line}  ${h.title}`, h.summary].filter(Boolean).join(' — ')),
+      ...shadowSections(shadowShape(body), hints).map(h => [`${h.line}  ${h.title}`, h.summary].filter(Boolean).join(' — ')),
     ]
       .filter(Boolean)
       .join('\n')
@@ -439,7 +434,7 @@ export function readingPath(input: string, dirs: readonly string[], maxDepth = D
   return input.replace(/^\.\//, '')
 }
 
-export async function readMapped(project: Project, input: string, section?: string, role?: 'main' | 'worker'): Promise<string> {
+export async function mappedSource(project: Project, input: string, role?: 'main' | 'worker') {
   const path = readingPath(input, docRoots(project.settings.docs), project.settings.docs.maxDepth)
   const map = path === project.settings.files.shift
   const allowed = role === 'worker' ? workerAccess(project) : undefined
@@ -468,8 +463,13 @@ export async function readMapped(project: Project, input: string, section?: stri
     : role && path === project.settings.files.owner
       ? ownerForSession(source, role)
       : source
+  return { text, shadow: !!shadow, hints: shadow?.[path]?.hints }
+}
+
+export async function readMapped(project: Project, input: string, section?: string, role?: 'main' | 'worker'): Promise<string> {
+  const { text, shadow, hints } = await mappedSource(project, input, role)
   if (section === undefined) return text
-  const { first, after } = sectionRange(text, section, !!shadow, shadow?.[path]?.hints)
+  const { first, after } = sectionRange(text, section, shadow, hints)
   return text.split('\n').slice(first, after).join('\n').trimEnd()
 }
 
@@ -583,7 +583,9 @@ async function docCandidates(
 
 // Apply the same visibility ceiling to every Shadow Docs consumer, including main.
 // Real stores verify independent regular files together, without a process per path.
-export async function shadowIndex(project: Project, selection?: string[], stampsOnly = false) {
+export async function shadowIndex(project: Project, selection?: string[], mode: 'source' | 'stamps' | 'map' = 'source') {
+  const stampsOnly = mode === 'stamps'
+  const metadata = mode === 'map'
   const {
     root,
     store,
@@ -600,12 +602,15 @@ export async function shadowIndex(project: Project, selection?: string[], stamps
   }
   const entries: Record<string, ShadowEntry> = Object.create(null)
   if (store.nativeRecords) {
+    const cache = metadata && paths.length > 0 && (await canCacheDocuments(project).catch(() => false))
     let start = 0
     while (start < paths.length) {
       const batch = await archiveCall<{ entries: Record<string, ShadowEntry>; next?: number }>(project, {
         action: 'shadow-list',
         paths: paths.slice(start),
         stampsOnly,
+        metadata,
+        cache,
       })
       Object.assign(entries, batch.entries)
       if (!batch.next) break
@@ -622,23 +627,46 @@ export async function shadowIndex(project: Project, selection?: string[], stamps
   }
   return entries
 }
-type ShadowEntry = { stamp: string; text?: string; hints?: ShadowHints }
+type ShadowEntry = { stamp: string; text?: string; hints?: ShadowHints; shape?: ShadowShape }
+
+export async function shadowMapIndex(project: Project) {
+  const snapshot = await shadowIndex(project, undefined, 'map')
+  for (const row of Object.values(snapshot)) {
+    if (!row.shape && row.text !== undefined) row.shape = shadowShape(row.text, row.hints?.managed)
+  }
+  return snapshot
+}
 
 export type ShadowIndex = Record<string, ShadowEntry>
 
-function shadowDocs(snapshot: ShadowIndex, targets: LinkTarget[]) {
+function shadowDocs(snapshot: ShadowIndex, targets: LinkTarget[], compact: boolean) {
   const docs: Doc[] = []
-  for (const [path, { hints, text }] of Object.entries(snapshot)) {
-    if (text === undefined) {
+  // The title alone is a lower bound. Once over the limit we never need
+  // to allocate the full section list just to throw it away on startup.
+  let titleSize = 0
+  let defer = false
+  if (compact) {
+    outer: for (const { shape } of Object.values(snapshot)) {
+      if (!shape || shape.archived) continue
+      for (const [title] of shape.boundaries) {
+        if (title) titleSize += title.length + 5
+        if (titleSize > SHADOW_OUTLINE_CHARS) {
+          defer = true
+          break outer
+        }
+      }
+    }
+  }
+  for (const [path, { hints, shape }] of Object.entries(snapshot)) {
+    if (!shape) {
       docs.push({ path, description: 'unavailable', sections: [], pins: [] })
       continue
     }
-    const managed = hints?.managed ? readDoc(path, text) : undefined
-    if (!managed?.archived) targets.push(linkTarget(path, text, true))
-    const sections = shadowOutline(text, hints)
-    docs.push({ path, description: hints?.description || null, sections, pins: managed?.pins ?? [], archived: !!managed?.archived })
+    if (!shape.archived) targets.push(shadowTarget(path, shape))
+    const sections = defer ? [] : shadowSections(shape, hints)
+    docs.push({ path, description: hints?.description || null, sections, pins: shape.pins ?? [], archived: !!shape.archived })
   }
-  return docs
+  return { docs, defer }
 }
 
 // Every document the settings name with its stamp, from one listing per folder and no reads: what the next prompt
@@ -648,7 +676,7 @@ export async function docStamps(project: Project, snapshot?: Record<string, Shad
   const found: Record<string, string> = {}
   if (!settings.enabled) return found
   if (settings.docs.shadow.length) {
-    for (const [path, { stamp }] of Object.entries(snapshot ?? (await shadowIndex(project, undefined, true)))) found[path] = stamp
+    for (const [path, { stamp }] of Object.entries(snapshot ?? (await shadowIndex(project, undefined, 'stamps')))) found[path] = stamp
   }
   const visit = async (dir: string): Promise<void> => {
     for (const [name, stamp] of Object.entries(await store.stamps(`${root}/${dir}`)))
@@ -803,16 +831,20 @@ export async function presentedMap(
   const targets: LinkTarget[] = []
   // A worker or the workspace may open the previous map before the next main refresh.
   if (project.settings.docs.shadow.length) {
-    const docs = shadowDocs(snapshot ?? (await shadowIndex(project)), targets)
+    const { docs, defer } = shadowDocs(snapshot ?? (await shadowMapIndex(project)), targets, session)
     const knowledge = knowledgeMap(await readKnowledge(project))
     let rendered = renderMap(docs, project.settings.docs, [], knowledge)
-    if (session && rendered.length - knowledge.length > SHADOW_OUTLINE_CHARS && docs.some(doc => doc.sections.length)) {
+    const over = session && rendered.length - knowledge.length > SHADOW_OUTLINE_CHARS && docs.some(doc => doc.sections.length)
+    if (over) {
       rendered = renderMap(
         docs.map(doc => ({ ...doc, sections: [] })),
         project.settings.docs,
         [],
         knowledge,
-      ).replace('## Documents', '## Documents\n\nOpen a document outline for headings and section hints.')
+      )
+    }
+    if (defer || over) {
+      rendered = rendered.replace('## Documents', '## Documents\n\nOpen a document outline for headings and section hints.')
     }
     raw = withMap(raw || null, rendered)
   } else if (!project.settings.docs.dirs.length) {

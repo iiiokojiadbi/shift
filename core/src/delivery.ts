@@ -349,7 +349,8 @@ async function checkMap(courier: RecordCourier, done?: ToolEnd): Promise<void> {
     if (path === file && done?.content !== undefined && done.content === text) confirmedFile = true
     return (path === file && confirmedFile) || !!courier.confirmedEdit?.(path, text, previous.documents?.[path]?.content)
   }
-  const changed = await currentMap(project, previous, confirmed, docs).catch(() => null)
+  const evidence = (file && done?.content !== undefined) || courier.confirmedEdit
+  const changed = await currentMap(project, previous, evidence ? confirmed : undefined, docs).catch(() => null)
   if (!changed || changed.prints === previous) return
   await courier.updateLooks(current => {
     // A parallel writer may have completed another file already. Only acknowledge this tool's path.

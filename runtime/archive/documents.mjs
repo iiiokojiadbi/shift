@@ -16,7 +16,7 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { anchorIndex, managedNavigation } from './anchors.mjs'
+import { anchorIndex, managedNavigation, shadowShape } from './anchors.mjs'
 import { contentID } from './records.mjs'
 import { openStore } from './store.mjs'
 
@@ -39,15 +39,24 @@ function physical(root, path, markdown = true) {
   return file
 }
 
-function contents(file, info = lstatSync(file, { throwIfNoEntry: false })) {
+function fileSignature(info) {
+  return [info.dev, info.ino, info.nlink, info.size, info.mtimeNs, info.ctimeNs].join(':')
+}
+
+function contents(file, info = lstatSync(file, { bigint: true, throwIfNoEntry: false })) {
   if (!info) return null
-  if (!info.isFile() || info.nlink !== 1) throw Error('Linked or invalid Markdown file')
+  if (!info.isFile() || info.nlink !== 1n) throw Error('Linked or invalid Markdown file')
   const fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
   try {
-    const actual = fstatSync(fd)
-    if (!actual.isFile() || actual.nlink !== 1 || actual.dev !== info.dev || actual.ino !== info.ino || realpathSync(file) !== file)
+    const actual = fstatSync(fd, { bigint: true })
+    if (!actual.isFile() || fileSignature(actual) !== fileSignature(info) || realpathSync(file) !== file)
       throw Error('Document changed during read')
     const text = readFileSync(fd, 'utf8')
+    if (
+      fileSignature(fstatSync(fd, { bigint: true })) !== fileSignature(actual) ||
+      fileSignature(lstatSync(file, { bigint: true })) !== fileSignature(actual)
+    )
+      throw Error('Document changed during read')
     if (/[\0\ufffd]/.test(text)) throw Error('Expected UTF-8 Markdown')
     return text
   } finally {
@@ -63,33 +72,40 @@ export function glossaryText(history, path) {
   return file ? contents(file) : null
 }
 
-function document(db, root, request) {
+function checkCache(db) {
   if (db.get('format') !== format) {
     if (db.getCount()) throw Error('Unrecognized document cache')
     db.putSync('format', format)
   }
+}
+
+function document(db, root, request) {
+  checkCache(db)
   const { file: path, revision, text } = request
   const file = physical(root, path)
   if (!file) throw Error('Linked or invalid Markdown path')
   const key = `doc/${contentID(path)}`
   let current = db.get(key)
   function observe(value) {
-    if (!current || current.text !== value) {
-      current = { path, revision: `d-${randomUUID()}`, text: value }
+    const digest = value === null ? null : contentID(value)
+    // Keep an outstanding editor's revision when upgrading a v1 text row.
+    if (!current || current.digest !== digest) {
+      const same = current && current.text === value
+      current = { path, revision: same ? current.revision : `d-${randomUUID()}`, digest }
       db.putSync(key, current)
     }
-    return current
+    return { path, revision: current.revision, text: value }
   }
 
   const base = contents(file)
-  observe(base)
-  if (request.action === 'document-read') return current
+  const observed = observe(base)
+  if (request.action === 'document-read') return observed
   // Return a conflict instead of throwing inside the transaction. The new
   // baseline must commit even when an editor submitted an obsolete revision.
   const create = base === null && request.create === true && revision === 'new'
   if (!create && (base === null || revision !== current.revision)) return null
   if (typeof text !== 'string' || !text.trim() || /[\0\ufffd]/.test(text)) throw Error('Expected nonempty UTF-8 Markdown')
-  if (base === text) return current
+  if (base === text) return observed
   const temporary = join(dirname(file), `.shift-${randomUUID()}.tmp`)
   writeFileSync(temporary, text, { flag: 'wx', mode: 0o600 })
   try {
@@ -110,7 +126,7 @@ function document(db, root, request) {
   return observe(text)
 }
 
-export async function documentCall(history, request) {
+export async function documentCall(history, request, record) {
   const dir = dirname(history)
   if (!lstatSync(dir).isDirectory()) throw Error('Expected a private directory')
   const root = realpathSync(dirname(dir))
@@ -120,7 +136,9 @@ export async function documentCall(history, request) {
   if (info && !info.isFile()) throw Error('Invalid document cache')
   const db = openStore(path)
   try {
-    return db.transactionSync(() => document(db, root, request))
+    const row = db.transactionSync(() => document(db, root, request))
+    if (record && row?.text != null) row.hints = navigation(root, record, sourceText(root, row.text, record)).hints
+    return row
   } finally {
     await db.close()
   }
@@ -132,9 +150,10 @@ function shadowFile(root, path) {
   if (path.split('/').some(part => /^\.(git|shift)$/i.test(part))) throw Error('Private document path')
   const file = physical(root, path)
   if (!file) return null
-  const stat = lstatSync(file, { throwIfNoEntry: false })
-  if (!stat?.isFile() || stat.nlink !== 1) return null
-  return { file, stat, stamp: `${stat.mtimeMs}:${stat.size}:${stat.ctimeMs}` }
+  const stat = lstatSync(file, { bigint: true, throwIfNoEntry: false })
+  if (!stat?.isFile() || stat.nlink !== 1n) return null
+  const millis = ns => Number(ns / 1000000n) + Number(ns % 1000000n) / 1e6
+  return { file, stat, stamp: `${millis(stat.mtimeNs)}:${stat.size}:${millis(stat.ctimeNs)}` }
 }
 const shadowKey = path => 'shadow:' + contentID(path)
 
@@ -147,6 +166,10 @@ function annotation(store, path) {
 function sourceAt(root, source, record) {
   const text = contents(source.file, source.stat)
   if (text === null) throw Error('Document removed')
+  return sourceText(root, text, record)
+}
+
+function sourceText(root, text, record) {
   const digest = contentID(root + '\0' + text)
   const revision = 'a-' + contentID(JSON.stringify([record.path, digest, record.revision]))
   const current = record.versions.find(row => row.digest === digest)
@@ -185,6 +208,138 @@ function previousHints({ hints }) {
   return { description: hints.description, sections: hints.sections.map(({ title, summary }) => ({ title, summary })) }
 }
 
+// Hold the history snapshot only while collecting authored annotations.
+// The disposable cache has its own writer, shared with the document editor.
+export function shadowRecords(store, paths) {
+  return paths.map(path => annotation(store, path))
+}
+
+function cacheForMap(history) {
+  const path = join(dirname(history), 'documents.db')
+  const info = lstatSync(path, { throwIfNoEntry: false })
+  if (info && !info.isFile()) return
+  return openStore(path, false, { busyTimeout: 40 })
+}
+
+// A second edit in the same filesystem tick can leave size and time unchanged.
+// Trust a signature only after a read made outside that window. Never refresh
+// an access time on hits or stamp a failed read as clean.
+const tick = 2000
+const indexVersion = 2
+
+// Keep large outlines off SQLite overflow pages as far as possible. A scan
+// looks up adjacent keys repeatedly, even when none of the Markdown changed.
+function packShape(data) {
+  const json = JSON.stringify(data)
+  return json.length < 1024 ? data : Buffer.from(Bun.zstdCompressSync(json)).toString('base64')
+}
+
+function unpackShape(saved) {
+  return typeof saved === 'string' ? JSON.parse(Buffer.from(Bun.zstdDecompressSync(Buffer.from(saved, 'base64'))).toString()) : saved
+}
+
+function projectedEntry(db, updates, root, source, record) {
+  const key = contentID(record.path)
+  const statKey = 'shadow-stat/' + key
+  const shapeKey = 'shadow-shape/' + key
+  const checked = Date.now()
+  const signature = fileSignature(source.stat)
+  const trusted = Math.max(Number(source.stat.mtimeMs), Number(source.stat.ctimeMs)) < checked - tick
+  const tree = contentID(root)
+  let previous, data
+  try {
+    // A concurrent publisher must not pair an old signature with a newer outline.
+    db?.read(() => {
+      const row = db.get(statKey)
+      if (row?.version !== indexVersion || row.tree !== tree || row.annotation !== record.revision) return
+      data = unpackShape(db.get(shapeKey))
+      if (data?.shape && Array.isArray(data.shape.boundaries)) previous = row
+    })
+  } catch {
+    previous = undefined
+  }
+  if (previous?.trusted && trusted && previous.signature === signature && checked >= previous.checked) return data
+  const snapshot = sourceAt(root, source, record)
+  const { digest } = snapshot
+  if (previous?.digest !== digest) {
+    const hints = record.versions.length || record.managed ? navigation(root, record, snapshot).hints : undefined
+    data = { shape: shadowShape(snapshot.text, hints?.managed), ...(hints ? { hints } : {}) }
+    if (db) {
+      try {
+        updates.set(shapeKey, packShape(data))
+      } catch {
+        // Never advance the signature without its matching outline.
+        return data
+      }
+    }
+  }
+  if (
+    !previous ||
+    previous.signature !== signature ||
+    previous.trusted !== trusted ||
+    previous.digest !== digest ||
+    checked < previous.checked
+  )
+    updates.set(statKey, { version: indexVersion, tree, annotation: record.revision, signature, trusted, checked, digest })
+  return data
+}
+
+export function shadowMap(history, records, cache, sameDirectory) {
+  const present = sameDirectory()
+  const root = realpathSync(dirname(dirname(history)))
+  const entries = {}
+  const updates = new Map()
+  let db
+  let generation
+  let bytes = 0
+  let next
+  try {
+    if (present && cache) {
+      try {
+        db = cacheForMap(history)
+        if (db) {
+          generation = db.revision()
+          if (db.get('format') !== format && db.getCount()) throw Error('Unknown cache')
+        }
+      } catch {
+        db?.close()
+        db = undefined
+      }
+    }
+    for (const [i, record] of records.entries()) {
+      if (bytes >= 4 * 1024 * 1024) {
+        next = i
+        break
+      }
+      const path = record.path
+      try {
+        const source = shadowFile(root, path)
+        if (!source) continue
+        const data = projectedEntry(db, updates, root, source, record)
+        const entry = { stamp: source.stamp + '#' + record.revision, ...data }
+        entries[path] = entry
+        bytes += Buffer.byteLength(JSON.stringify(entry))
+      } catch (error) {
+        if (error.code !== 'ENOENT' && error.code !== 'ENOTDIR') entries[path] = { stamp: 'unavailable' }
+      }
+    }
+    if (db && updates.size && sameDirectory()) {
+      try {
+        db.transactionSync(() => {
+          if (db.revision() !== generation) return
+          checkCache(db)
+          for (const [key, value] of updates) db.putSync(key, value)
+        })
+      } catch {
+        // A busy or unavailable cache must never prevent a live observation.
+      }
+    }
+    return { entries, next }
+  } finally {
+    db?.close()
+  }
+}
+
 export function shadowOperation(history, store, r) {
   const root = realpathSync(dirname(dirname(history)))
   if (r.action === 'shadow-preview' || r.action === 'shadow-import') return importManaged(root, store, r)
@@ -202,7 +357,7 @@ export function shadowOperation(history, store, r) {
         if (!r.stampsOnly) {
           const snapshot = sourceAt(root, source, record)
           entry.text = snapshot.text
-          bytes += source.stat.size
+          bytes += Number(source.stat.size)
           if (record.versions.length || record.managed) entry.hints = navigation(root, record, snapshot).hints
         }
         entries[path] = entry

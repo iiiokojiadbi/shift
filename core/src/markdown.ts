@@ -94,13 +94,6 @@ export type MappedSection = { title: string; summary: string }
 export type ShadowSection = MappedSection & { first?: number; after?: number }
 export type ShadowHints = { managed?: boolean; description: string; sections: ShadowSection[] }
 
-export function shadowOutline(text: string, hints?: ShadowHints) {
-  const virtual = hints?.sections.filter(row => row.first !== undefined) ?? []
-  const summaries = new Map(hints?.sections.map(row => [row.title, row.summary]))
-  const real = shadowHeadings(text).map(h => ({ title: h.address, summary: summaries.get(h.address) ?? '', line: h.line }))
-  return real.concat(virtual.map(row => ({ ...row, line: row.first! + 1 }))).sort((a, b) => a.line - b.line)
-}
-
 export function mappedSections(text: string): (MappedSection & Pick<Heading, 'line'>)[] {
   const lines = text.split('\n')
   return headings(text)

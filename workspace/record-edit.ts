@@ -84,9 +84,9 @@ export async function editRecord(
 ) {
   const { path, file, owner, knowledge } = destination(project, section, id)
   if (!owner && !knowledge) {
-    const saved = await documentVersion(project, path, change)
+    const saved = await documentVersion(project, path, change, report && !!project.settings.docs.shadow.length)
     if (project.settings.docs.shadow.length) {
-      const hints = report ? await currentHints(project, path, saved.text).catch(() => undefined) : undefined
+      const hints = report && change ? await currentHints(project, path, saved.text).catch(() => undefined) : saved.hints
       return { ...saved, generatedToc: false, shadow: true, hints }
     }
     return { ...saved, generatedToc: project.settings.docs.toc }

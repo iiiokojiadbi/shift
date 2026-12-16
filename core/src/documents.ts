@@ -7,7 +7,7 @@ import type { Project } from './project'
 import { archiveCall } from './saved'
 import { docRoots } from './settings'
 
-type DocumentVersion = { text: string; revision: string }
+type DocumentVersion = { text: string; revision: string; hints?: ShadowHints }
 export const DOCUMENT_CONFLICT = 'Revision conflict: reread the whole document, review the changes and reapply only the edits still needed.'
 
 // Only mapped project documents use this port. Never treat an internal record,
@@ -31,7 +31,12 @@ export function documentPath(project: Project, path: string) {
   return path
 }
 
-export async function documentVersion(project: Project, path: string, change?: DocumentVersion): Promise<DocumentVersion> {
+export async function documentVersion(
+  project: Project,
+  path: string,
+  change?: DocumentVersion,
+  navigation = false,
+): Promise<DocumentVersion> {
   const file = documentPath(project, path)
   if (project.settings.docs.shadow.length && !(await workerAccess(project)(path))) throw Error('Choose a visible document.')
   const kept = await keepRecordsOut(project, true)
@@ -45,11 +50,11 @@ export async function documentVersion(project: Project, path: string, change?: D
           revision: change.revision,
           text: !project.settings.docs.shadow.length && project.settings.docs.toc ? (withToc(change.text) ?? change.text) : change.text,
         }
-      : { action: 'document-read', file },
+      : { action: 'document-read', file, navigation },
   )
   if (!row) throw Error(DOCUMENT_CONFLICT)
   if (row.text === null) throw Error('Document removed. Read the current map before editing.')
-  return { text: row.text, revision: row.revision }
+  return { text: row.text, revision: row.revision, ...(row.hints ? { hints: row.hints } : {}) }
 }
 
 type Bounds = { first: number; after: number }

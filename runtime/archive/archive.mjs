@@ -1,9 +1,9 @@
-import { closeSync, lstatSync, mkdirSync, openSync } from 'node:fs'
+import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, realpathSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { commitWrite, report, retryIfNeeded } from './backup.mjs'
 import { archiveFormat } from './bbolt.mjs'
 import { contextCall } from './context.mjs'
-import { documentCall, glossaryText, shadowOperation } from './documents.mjs'
+import { documentCall, glossaryText, shadowMap, shadowOperation, shadowRecords } from './documents.mjs'
 import { prepareMechanism } from './mechanisms.mjs'
 import { publishArchive, useLegacy } from './migration.mjs'
 import { mayCreate, missingArchive, readActions, transact } from './operations.mjs'
@@ -96,6 +96,39 @@ function privateDirectory(path, create) {
   if (info && !info.isDirectory()) throw new Error(`expected a private directory at ${path}`)
 }
 
+// The history reader releases its transaction before the document cache
+// opens. Do not carry private annotations across a directory replacement.
+async function withAnnotations(history, paths, use) {
+  const dir = dirname(history)
+  const root = realpathSync(dirname(dir))
+  const saved = lstatSync(dir, { bigint: true, throwIfNoEntry: false })
+  if (saved && !saved.isDirectory()) throw Error('Expected a private directory')
+  // Pin the inode across the await. A newly created directory can otherwise
+  // reuse it immediately. Windows does not support opening directories here.
+  const fd =
+    saved && process.platform !== 'win32' ? openSync(dir, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW) : undefined
+  try {
+    const original = fd === undefined ? saved : fstatSync(fd, { bigint: true })
+    function sameDirectory() {
+      const current = lstatSync(dir, { bigint: true, throwIfNoEntry: false })
+      if (
+        realpathSync(dirname(dir)) !== root ||
+        (current && !current.isDirectory()) ||
+        current?.dev !== original?.dev ||
+        current?.ino !== original?.ino ||
+        (process.platform === 'win32' && current?.birthtimeNs !== original?.birthtimeNs)
+      )
+        throw Error('Private directory changed during document read')
+      return !!current
+    }
+    const records = await onArchive(history, { action: 'shadow-list' }, true, store => shadowRecords(store, paths))
+    sameDirectory()
+    return await use(records, sameDirectory)
+  } finally {
+    if (fd !== undefined) closeSync(fd)
+  }
+}
+
 function detect(path) {
   const info = lstatSync(path, { throwIfNoEntry: false })
   if (!info) return 'missing'
@@ -155,6 +188,8 @@ export async function archiveCall(path, raw) {
     const options = { disallowedSpecial: new Set() }
     return raw.texts.map(text => countTokens(text, options))
   }
+  if (raw?.action === 'document-read' && raw.navigation === true)
+    return withAnnotations(path, [raw.file], ([record]) => documentCall(path, raw, record))
   if (raw?.action === 'document-read' || raw?.action === 'document-write') return documentCall(path, raw)
   if (['context-put', 'context-list', 'context-read'].includes(raw?.action)) return contextCall(path, raw)
   const r = request(raw)
@@ -173,7 +208,12 @@ export async function archiveCall(path, raw) {
     r.paths = raw.paths
     r.stampsOnly = raw.stampsOnly === true
   }
-  const run = store => (shadow ? shadowOperation(path, store, r) : transact(store, r))
+  if (r.action === 'shadow-list' && raw.metadata === true)
+    return withAnnotations(path, r.paths, (records, sameDirectory) => shadowMap(path, records, raw.cache === true, sameDirectory))
+  return onArchive(path, r, shadow, store => (shadow ? shadowOperation(path, store, r) : transact(store, r)))
+}
+
+async function onArchive(path, r, shadow, run) {
   const readOnly = readActions.has(r.action)
   if (!readOnly && !writeActions.has(r.action)) throw new Error('unknown archive operation')
   privateDirectory(dirname(path), Boolean(mayCreate(r)))

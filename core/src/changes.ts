@@ -1,7 +1,8 @@
-import { docStamps, type ShadowIndex, shadowIndex, TOC_END, TOC_START, withMap, workerAccess } from './docs'
+import { docStamps, type ShadowIndex, shadowMapIndex, TOC_END, TOC_START, withMap, workerAccess } from './docs'
 import { KNOWLEDGE } from './layout'
-import { lineOutside, mappedSections, shadowBoundaries, textFingerprint } from './markdown'
+import { lineOutside, mappedSections, textFingerprint } from './markdown'
 import type { Project } from './project'
+import { shadowPrint, shadowShape } from './shadow'
 import type { SessionFile } from './types'
 import { sourceOf } from './working'
 
@@ -24,16 +25,17 @@ export function contentCheck(previous?: object | null) {
 // of a document. Small unsectioned files can also identify a changed span.
 export type OutlinePrint = { hash: number; sections?: [string, number][]; rows?: number[] }
 export function outlinePrint(text: string, shadow = false): OutlinePrint {
+  if (shadow) return shadowPrint(shadowShape(text))
   const lines = text.split('\n')
   const start = lineOutside(lines, line => line.trim() === TOC_START)
   const end = start < 0 ? -1 : lineOutside(lines, line => line.trim() === TOC_END, start + 1)
-  if (!shadow && end >= 0) {
+  if (end >= 0) {
     const first = start && !lines[start - 1]?.trim() ? start - 1 : start
     lines.splice(first, end - first + 1)
   }
   const body = lines.join('\n')
   const hash = textFingerprint(body)
-  const topics = shadow ? shadowBoundaries(body).map(h => ({ line: h.line, title: h.address })) : mappedSections(body)
+  const topics = mappedSections(body)
   if (!topics.length) return lines.length <= 512 && end < 0 ? { hash, rows: lines.map(textFingerprint) } : { hash }
   const sections: [string, number][] = topics.map((heading, i) => [
     heading.title,
@@ -107,7 +109,7 @@ export async function workerChanges(
   const old = previous?.root === project.root ? previous.files : undefined
   const files: WorkerWatch['files'] = Object.create(null)
   const check = contentCheck(old)
-  const snapshot = project.settings.docs.shadow.length ? (current ?? (await shadowIndex(project))) : undefined
+  const snapshot = project.settings.docs.shadow.length ? (current ?? (await shadowMapIndex(project))) : undefined
   const stamps = await docStamps(project, snapshot)
   const settings = project.settings.files
   for (const path of [settings.owner, settings.glossary, settings.shift]) delete stamps[path]
@@ -121,12 +123,14 @@ export async function workerChanges(
     const prior = old?.[path]
     const shadow = snapshot && !path.startsWith(`${KNOWLEDGE}/`)
     const navigation = shadow ? textFingerprint(stamp.split('#')[1] ?? '') : undefined
-    if (!check.due && prior?.stamp === stamp && prior.navigation === navigation) {
+    const shape = snapshot?.[path]?.shape
+    if ((!check.due || shape) && prior?.stamp === stamp && prior.navigation === navigation && (!shape || prior.print.hash === shape.hash)) {
       files[path] = prior
       continue
     }
-    const text = shadow ? (snapshot[path]?.text ?? null) : await project.store.read(`${project.root}/${path}`)
-    if (text !== null) files[path] = { stamp, print: outlinePrint(text, shadow), ...(navigation === undefined ? {} : { navigation }) }
+    const text = shadow ? null : await project.store.read(`${project.root}/${path}`)
+    const print = shape ? shadowPrint(shape) : text === null ? null : outlinePrint(text)
+    if (print) files[path] = { stamp, print, ...(navigation === undefined ? {} : { navigation }) }
     else if (prior) files[path] = prior
   }
   const rows: string[] = []

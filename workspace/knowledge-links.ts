@@ -1,4 +1,4 @@
-import { docPaths, excludedDoc, shadowIndex } from '../core/src/docs'
+import { docPaths, excludedDoc, shadowMapIndex } from '../core/src/docs'
 import { KNOWLEDGE } from '../core/src/layout'
 import { type KnowledgeLink, knowledgeLinks, linkablePath, linkProblem, linkTarget } from '../core/src/links'
 import { frontmatter } from '../core/src/markdown'
@@ -6,6 +6,7 @@ import { keepRecordsOut } from '../core/src/privacy'
 import type { Project } from '../core/src/project'
 import { isMechanism } from '../core/src/records'
 import { archiveCall } from '../core/src/saved'
+import { shadowTarget } from '../core/src/shadow'
 import { readKnowledge } from '../core/src/store'
 
 // Resolve names from the configured sources, never from unchecked client paths.
@@ -16,14 +17,18 @@ async function targets(project: Project, wanted?: Set<string>) {
   const rows = (await readKnowledge(project))
     .filter(({ name }) => !isMechanism(`${KNOWLEDGE}/${name}`) && linkablePath(`${KNOWLEDGE}/${name}`))
     .map(({ name, text }) => linkTarget(`${KNOWLEDGE}/${name}`, text))
-  const shadow = settings.docs.shadow.length ? await shadowIndex(project) : null
+  const shadow = settings.docs.shadow.length ? await shadowMapIndex(project) : null
   const candidates = shadow ? Object.keys(shadow) : await docPaths(store, root, dirs, maxDepth)
   for (const path of candidates) {
     if (wanted && !wanted.has(path)) continue
     if (!linkablePath(path) || path.startsWith(`${KNOWLEDGE}/`) || excludedDoc(settings, path)) continue
-    const text = shadow ? (shadow[path]?.text ?? null) : await store.read(`${root}/${path}`)
-    if (text !== null && ((shadow && !shadow[path]?.hints?.managed) || frontmatter(text).get('archived') !== 'true'))
-      rows.push(linkTarget(path, text, !!settings.docs.shadow.length))
+    if (shadow) {
+      const shape = shadow[path]?.shape
+      if (shape && !shape.archived) rows.push(shadowTarget(path, shape))
+    } else {
+      const text = await store.read(`${root}/${path}`)
+      if (text !== null && frontmatter(text).get('archived') !== 'true') rows.push(linkTarget(path, text))
+    }
   }
   return rows
 }

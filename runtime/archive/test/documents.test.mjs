@@ -1,0 +1,194 @@
+import assert from 'node:assert/strict'
+import { existsSync, linkSync, mkdirSync, mkdtempSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import test from 'node:test'
+import { archiveCall } from '../archive.mjs'
+import { contentID } from '../records.mjs'
+import { openStore } from '../sqlite.mjs'
+
+function fixture(t) {
+  const base = join(tmpdir(), 'shift')
+  mkdirSync(base, { recursive: true })
+  const root = mkdtempSync(join(base, 'documents-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const dir = join(root, '.shift')
+  mkdirSync(dir)
+  const file = 'guide.md'
+  const path = join(root, file)
+  const cache = join(dir, 'documents.db')
+  const call = request => archiveCall(join(dir, 'history.db'), { file, ...request })
+  function inspect(fn, write = false) {
+    const db = openStore(cache, !write)
+    try {
+      return write ? db.transactionSync(() => fn(db)) : db.read(() => fn(db))
+    } finally {
+      db.close()
+    }
+  }
+  return { root, path, cache, call, inspect }
+}
+
+test('Document revisions survive replacing legacy text with a digest and still detect observed reversions', async t => {
+  const { path, call, inspect } = fixture(t)
+  const key = 'doc/' + contentID('guide.md')
+  const text = '# Header\nBody '.repeat(8192)
+  writeFileSync(path, text)
+  const legacy = { path: 'guide.md', revision: 'd-first', text }
+  inspect(db => {
+    db.putSync('format', 'shift-documents-v1')
+    db.putSync(key, legacy)
+  }, true)
+  const read = () => call({ action: 'document-read' })
+  assert.deepEqual(await read(), legacy)
+  const version = inspect(db => {
+    assert.equal(db.get(key).text, undefined)
+    assert.equal(db.get(key).digest, contentID(text))
+    return db.revision()
+  })
+  assert.deepEqual(await read(), legacy)
+  assert.equal(
+    inspect(db => db.revision()),
+    version,
+  )
+  writeFileSync(path, 'other')
+  const replace = () => call({ action: 'document-write', revision: legacy.revision, text: 'obsolete' })
+  assert.equal(await replace(), null)
+  writeFileSync(path, text)
+  assert.equal(await replace(), null)
+  assert.notEqual((await read()).revision, legacy.revision)
+})
+
+test('Shadow metadata is shared across processes, with no body or heartbeat writes on a stable scan', async t => {
+  const { root, path, cache, call, inspect } = fixture(t)
+  const other = join(root, 'other.md')
+  const text = '# Guide\n## Topic\n' + 'Unlisted source body\n'.repeat(4096)
+  writeFileSync(path, text)
+  writeFileSync(other, '# Other\n' + Array.from({ length: 200 }, (_, i) => '## Topic ' + i + '\nDetail').join('\n'))
+  const paths = ['guide.md', 'other.md']
+  const query = { action: 'shadow-list', paths, metadata: true }
+  const live = await call(query)
+  assert.equal(existsSync(cache), false)
+  assert.equal(JSON.stringify(live).includes('Unlisted source body'), false)
+  assert.equal(live.entries['guide.md'].text, undefined)
+  const run = () => call({ ...query, cache: true })
+  const generation = () => inspect(db => db.revision())
+  const shape = name => inspect(db => db.get('shadow-shape/' + contentID(name)))
+  const stat = name => inspect(db => db.get('shadow-stat/' + contentID(name)))
+  assert.deepEqual(await run(), live)
+  const initial = generation()
+  assert.equal(stat(paths[0]).trusted, false)
+  assert.equal(JSON.stringify(shape(paths[0])).includes('Unlisted source body'), false)
+  assert.equal(typeof shape(paths[1]), 'string')
+  assert.deepEqual(await run(), live)
+  assert.equal(generation(), initial)
+  const time = statSync(path).mtime
+  writeFileSync(path, text.replace('Topic', 'Other'))
+  utimesSync(path, time, time)
+  const changed = await run()
+  assert.equal(changed.entries['guide.md'].shape.boundaries[1][0], 'Guide → Other')
+  assert.equal(generation(), initial + 1)
+  const original = Date.now
+  try {
+    Date.now = () => original() + 3000
+    assert.deepEqual(await run(), changed)
+    assert.equal(stat(paths[0]).trusted, true)
+    const settled = generation()
+    const one = stat(paths[0])
+    const two = stat(paths[1])
+    assert.deepEqual(await run(), changed)
+    assert.equal(generation(), settled)
+    const oldShape = shape(paths[0])
+    utimesSync(path, 1, 1)
+    assert.deepEqual((await run()).entries['guide.md'].shape, changed.entries['guide.md'].shape)
+    assert.deepEqual(shape(paths[0]), oldShape)
+    assert.notEqual(stat(paths[0]).signature, one.signature)
+    assert.deepEqual(stat(paths[1]), two)
+    assert.equal(generation(), settled + 1)
+    assert.deepEqual(Object.keys((await call({ ...query, cache: true, paths: [paths[1]] })).entries), [paths[1]])
+    rmSync(other)
+    assert.deepEqual(Object.keys((await run()).entries), [paths[0]])
+    linkSync(path, other)
+    assert.deepEqual((await run()).entries, {})
+  } finally {
+    Date.now = original
+  }
+})
+
+test('Shadow metadata falls back to disk when the cache is foreign, locked or missing', async t => {
+  const { path, cache, call, inspect } = fixture(t)
+  const query = { action: 'shadow-list', metadata: true, cache: true, paths: ['guide.md'] }
+  const title = async () => (await call(query)).entries['guide.md'].shape.boundaries[0][0]
+  writeFileSync(path, '# First')
+  inspect(db => db.putSync('format', 'foreign'), true)
+  assert.equal(await title(), 'First')
+  assert.equal(
+    inspect(db => db.getCount()),
+    1,
+  )
+  rmSync(cache)
+  assert.equal(await title(), 'First')
+  const before = inspect(db => db.revision())
+  writeFileSync(path, '# Changed')
+  const db = openStore(cache)
+  try {
+    db.transactionSync(() => {
+      const run = Bun.spawnSync([process.execPath, join(import.meta.dirname, '../cli.mjs'), join(cache, '../history.db')], {
+        stdin: Buffer.from(JSON.stringify(query)),
+        timeout: 3000,
+      })
+      assert.equal(run.exitCode, 0)
+      assert.equal(JSON.parse(run.stdout.toString()).entries['guide.md'].shape.boundaries[0][0], 'Changed')
+    })
+  } finally {
+    db.close()
+  }
+  assert.equal(
+    inspect(db => db.revision()),
+    before,
+  )
+  assert.equal(await title(), 'Changed')
+  writeFileSync(path, '\0')
+  assert.deepEqual((await call(query)).entries['guide.md'], { stamp: 'unavailable' })
+  writeFileSync(path, '# Restored')
+  assert.equal(await title(), 'Restored')
+  rmSync(cache)
+  writeFileSync(cache, 'Not a database')
+  assert.equal(await title(), 'Restored')
+})
+
+test('An annotation snapshot cannot cross a replacement of the private directory', async t => {
+  const { root, path, call, cache } = fixture(t)
+  const dir = join(root, '.shift')
+  writeFileSync(path, '# Guide')
+  const { revision } = await call({ action: 'shadow-inspect' })
+  await call({ action: 'shadow-write', revision, text: 'Private annotation' })
+  const query = { action: 'shadow-list', paths: ['guide.md'], metadata: true, cache: true }
+  for (const linked of [false, true]) {
+    const pending = call(query)
+    renameSync(dir, join(root, 'original'))
+    if (linked) {
+      mkdirSync(join(root, 'other'))
+      symlinkSync(join(root, 'other'), dir, 'junction')
+    } else mkdirSync(dir)
+    await assert.rejects(pending, /Private directory changed/)
+    assert.equal(existsSync(cache), false)
+    rmSync(dir, { recursive: true })
+    renameSync(join(root, 'original'), dir)
+  }
+  assert.equal((await call(query)).entries['guide.md'].hints.description, 'Private annotation')
+})
+
+test('Recreating the private directory invalidates both outline and numbered reads', async t => {
+  const { root, path, call, cache } = fixture(t)
+  const dir = join(root, '.shift')
+  writeFileSync(path, '# Guide\nBody')
+  const { revision } = await call({ action: 'shadow-inspect' })
+  await call({ action: 'shadow-write', revision, section: 'Old virtual', lines: '2', text: 'Private annotation' })
+  const map = call({ action: 'shadow-list', paths: ['guide.md'], metadata: true, cache: true })
+  const numbered = call({ action: 'document-read', navigation: true })
+  rmSync(dir, { recursive: true })
+  mkdirSync(dir)
+  await Promise.all([map, numbered].map(result => assert.rejects(result, /Private directory changed/)))
+  assert.equal(existsSync(cache), false)
+})

@@ -45,7 +45,7 @@ export async function shadowImport(project: Project, revision?: string) {
   const preview = docs.shadow.length
     ? project
     : { ...project, settings: { ...project.settings, docs: { ...docs, dirs: [], shadow: docs.dirs } } }
-  const paths = Object.keys(await shadowIndex(preview, undefined, true)).sort()
+  const paths = Object.keys(await shadowIndex(preview, undefined, 'stamps')).sort()
   if (!paths.length) throw Error('No eligible project documents. Check the roots and exclusions.')
   if (revision !== undefined) {
     if (!revision) throw Error('Supply the preview revision.')

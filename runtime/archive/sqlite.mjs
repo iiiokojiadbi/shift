@@ -95,7 +95,7 @@ export function requireCleanTarget(file) {
   }
 }
 
-export function openStore(path, readOnly = false, { inspecting = false, recover = true } = {}) {
+export function openStore(path, readOnly = false, { inspecting = false, recover = true, busyTimeout = 10000 } = {}) {
   if (!inspecting) requireReady(dirname(path))
   const file = dataPath(path)
   for (const suffix of ['-journal', '-wal', '-shm']) {
@@ -110,7 +110,7 @@ export function openStore(path, readOnly = false, { inspecting = false, recover 
   } else if (format !== 'sqlite') throw Error('Unknown database format')
   const db = new Database(file, { readonly: readOnly, readwrite: !readOnly, strict: true })
   try {
-    db.exec('PRAGMA busy_timeout=10000; PRAGMA trusted_schema=OFF')
+    db.exec(`PRAGMA busy_timeout=${busyTimeout}; PRAGMA trusted_schema=OFF`)
     if (db.query('PRAGMA application_id').get().application_id !== 1397118001) throw Error('Not a Shift SQLite store')
     const get = db.query('SELECT value FROM entries WHERE key=?')
     const scalar = sql => db.query(sql).get().n
