@@ -13,14 +13,14 @@ import {
 } from './docs'
 import { type ConfirmedEdit, recordFingerprint, staleLayout, takeShadowSnapshot } from './flows'
 import { KNOWLEDGE } from './layout'
-import { frontmatter, lineOutside, mappedSections, mapSectionRows, textFingerprint } from './markdown'
+import { frontmatter, lineOutside, mappedSections, mapSectionRows, shadowMode, textFingerprint } from './markdown'
 import type { Project } from './project'
-import { shadowPrint, type ShadowShape, shadowShape } from './shadow'
+import { reviewChanges, type ReviewWatch, reviewWatch, shadowPrint, type ShadowShape, shadowShape } from './shadow'
 import type { SessionFile } from './types'
 
 // Store fingerprints of private text; names identify the parts removed since the last delivery.
 type Part = { name: string; hash: string }
-type DocumentPrint = {
+type DocumentPrint = ReviewWatch & {
   stamp: string
   navigation?: number
   outline?: ReturnType<typeof outlinePrint>
@@ -61,7 +61,7 @@ function shadowParts(shape: ShadowShape, stamp: string, entry: string, fingerpri
 }
 
 function documentParts(project: Project, path: string, text: string, stamp: string, entry: string, fingerprint: Hash) {
-  if (project.settings.docs.shadow.length) return shadowParts(shadowShape(text), stamp, entry, fingerprint)
+  if (project.settings.docs.shadow.length) return shadowParts(shadowShape(text, false, shadowMode(path)), stamp, entry, fingerprint)
   const lines = text.split('\n')
   const start = lineOutside(lines, line => line.trim() === TOC_START)
   const end = start < 0 ? -1 : lineOutside(lines, line => line.trim() === TOC_END, start + 1)
@@ -144,10 +144,10 @@ function compareParts(before: Part[], after: Part[]) {
   return changes
 }
 
-function documentDelta(label: string, old: DocumentPrint, current: ReturnType<typeof documentParts>) {
+function documentDelta(label: string, old: DocumentPrint, current: ReturnType<typeof documentParts>, reviews: string[]) {
   const next = current.print
-  const detail: string[] = []
-  if (old.header !== next.header) detail.push('  description (changed)')
+  const detail = reviews.map(line => '  ' + line)
+  if (old.header !== next.header && !reviews.some(line => line.startsWith('File description —'))) detail.push('  description (changed)')
   // Some older hosts used SHA-256 for section bodies. Their whole-file
   // and outline fingerprints are still comparable across the upgrade.
   if (old.navigation !== undefined && next.navigation !== undefined && old.intro.length === 64 && next.intro.length !== 64) {
@@ -254,10 +254,12 @@ export async function observeMap(
           : body === null
             ? undefined
             : documentParts(project, key, body, stamp, entry, fingerprint)
-    if (current) documents[key] = current.print
+    const hints = snapshot?.[key]?.hints
+    if (current) documents[key] = Object.assign(current.print, reviewWatch(hints))
     if (!previous || recordPath(project, key)) continue
     const navigationChanged = current && old?.navigation !== undefined && old.navigation !== current.print.navigation
-    if (confirmed && !navigationChanged) {
+    const reviews = old && shape ? reviewChanges(old, hints) : []
+    if (confirmed && !navigationChanged && !reviews.length) {
       if (!shape) {
         if (confirmed(key, body, old?.content)) continue
       } else if (old?.content !== current?.print.content) {
@@ -292,7 +294,7 @@ export async function observeMap(
       else if (!previous.documents && legacyStamps?.[key] && legacyStamps[key] !== stamp) changes.push(`${label} (changed)`)
       continue
     }
-    const delta = documentDelta(label, old, current)
+    const delta = documentDelta(label, old, current, reviews)
     if (delta) changes.push(delta)
     else if (navigationChanged) changes.push(`${label} (navigation changed)`)
   }

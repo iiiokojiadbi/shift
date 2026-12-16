@@ -22,7 +22,7 @@ import {
   TOOL,
 } from './layout'
 import { holdShift, type Loop } from './loop'
-import { sectionRange } from './markdown'
+import { sectionRange, shadowMode } from './markdown'
 import { mechanismNotice } from './mechanisms'
 import { type ContextHost, observeContext } from './observed-context'
 import { type Project, startProject } from './project'
@@ -130,7 +130,7 @@ async function readOne(project: Project, call: KnowledgeCall, raw: Record<string
       result = numberedText(source.text, raw.section, source.shadow, source.hints)
     } else {
       const saved = await documentVersion(project, path, undefined, shadow && !!raw.section)
-      result = `${saved.revision}\n${numberedText(saved.text, raw.section, shadow, saved.hints)}`
+      result = `${saved.revision}\n${numberedText(saved.text, raw.section, shadow && shadowMode(path), saved.hints)}`
     }
   } else result = await readMapped(project, path, raw.section, !call.subagent && call.role === 'main' ? 'main' : 'worker')
   return { path: resolved, text: result, ...(raw.section === undefined ? {} : { heading: raw.section }) }

@@ -1,6 +1,6 @@
-import { excludedDoc, isDoc, withToc, workerAccess } from './docs'
+import { excludedDoc, isDoc, SHADOW_PATH_ERROR, withToc, workerAccess } from './docs'
 import { KNOWLEDGE } from './layout'
-import { shadowHeading, shadowHeadings, type ShadowHints } from './markdown'
+import { shadowHeading, shadowHeadings, type ShadowHints, shadowMode } from './markdown'
 import { dirname } from './paths'
 import { keepRecordsOut } from './privacy'
 import type { Project } from './project'
@@ -19,7 +19,7 @@ export function documentPath(project: Project, path: string) {
     problem ||
     !project.started ||
     !settings.enabled ||
-    !isDoc(path, docRoots(docs), docs.maxDepth) ||
+    !isDoc(path, docRoots(docs), docs.maxDepth, !!docs.shadow.length) ||
     excludedDoc(settings, path) ||
     [files.shift, files.owner, files.glossary].includes(path) ||
     /[\\:\0]/.test(path) ||
@@ -27,7 +27,7 @@ export function documentPath(project: Project, path: string) {
     dirname(path).toLowerCase() === KNOWLEDGE ||
     project.working?.key(path)
   )
-    throw Error('Use an existing editable Markdown document from the project map.')
+    throw Error(docs.shadow.length ? SHADOW_PATH_ERROR : 'Use an existing editable Markdown document from the project map.')
   return path
 }
 
@@ -38,7 +38,7 @@ export async function documentVersion(
   navigation = false,
 ): Promise<DocumentVersion> {
   const file = documentPath(project, path)
-  if (project.settings.docs.shadow.length && !(await workerAccess(project)(path))) throw Error('Choose a visible document.')
+  if (project.settings.docs.shadow.length && !(await workerAccess(project)(path))) throw Error(SHADOW_PATH_ERROR)
   const kept = await keepRecordsOut(project, true)
   if ('deny' in kept) throw Error(kept.deny)
   const row = await archiveCall<DocumentVersion | null>(
@@ -50,10 +50,11 @@ export async function documentVersion(
           revision: change.revision,
           text: !project.settings.docs.shadow.length && project.settings.docs.toc ? (withToc(change.text) ?? change.text) : change.text,
         }
-      : { action: 'document-read', file, navigation },
+      : { action: 'document-read', file, navigation, shadow: !!project.settings.docs.shadow.length },
   )
   if (!row) throw Error(DOCUMENT_CONFLICT)
-  if (row.text === null) throw Error('Document removed. Read the current map before editing.')
+  if (row.text === null)
+    throw Error(project.settings.docs.shadow.length ? SHADOW_PATH_ERROR : 'Document removed. Read the current map before editing.')
   return { text: row.text, revision: row.revision, ...(row.hints ? { hints: row.hints } : {}) }
 }
 
@@ -72,12 +73,13 @@ export async function shadowRecord(
   change?: { revision: string; section?: string | undefined; lines?: string | undefined; replacement: string },
 ) {
   const file = documentPath(project, path)
-  if (!project.settings.docs.shadow.length || !(await workerAccess(project)(file))) throw Error('Choose a visible Shadow Docs path.')
+  if (!project.settings.docs.shadow.length || !(await workerAccess(project)(file))) throw Error(SHADOW_PATH_ERROR)
   const { text, revision, hints, positions, previous } = await archiveCall<Inspection>(project, { action: 'shadow-inspect', file })
   if (change) {
     if (change.revision !== revision) throw Error(DOCUMENT_CONFLICT)
     if (change.section !== undefined && !change.section.trim()) throw Error('Name a section.')
-    const section = change.section === undefined ? '' : change.lines ? change.section : shadowHeading(text, change.section).address
+    const section =
+      change.section === undefined ? '' : change.lines ? change.section : shadowHeading(text, change.section, shadowMode(path)).address
     const kept = await keepRecordsOut(project, 'history')
     if ('deny' in kept) throw Error(kept.deny)
     const saved = await archiveCall<{ revision: string }>(project, {
@@ -104,7 +106,14 @@ export async function shadowRecord(
       ...(candidate ? { candidate: lines(candidate) } : {}),
     }
   }
-  const titles = new Set(shadowHeadings(text).map(({ address }) => address))
+  const titles = new Set(shadowHeadings(text, shadowMode(path)).map(({ address }) => address))
   const sections = [...titles].map(report).concat(positions.filter(p => !titles.has(p.title)).map(p => report(p.title)))
-  return JSON.stringify({ path, revision, description: hints.description, sections, ...(previous.length ? { unverified: previous } : {}) })
+  return JSON.stringify({
+    path,
+    revision,
+    description: hints.description,
+    ...(hints.reviews?.some(row => !row.title) ? { descriptionState: 'review' } : {}),
+    sections,
+    ...(previous.length ? { unverified: previous } : {}),
+  })
 }

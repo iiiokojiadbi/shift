@@ -1,6 +1,13 @@
 // Every record and document is read by these: a heading is a `#` line outside code fences, so a `## ` inside a
 // fenced command or example — in the letter's Hold, a runbook entry, a document — never cuts what it is in.
 
+import { mdxCode } from './mdx'
+
+export type HeadingMode = boolean | 'txt' | 'mdx'
+export function shadowMode(path: string): HeadingMode {
+  return path.endsWith('.txt') ? 'txt' : path.endsWith('.mdx') ? 'mdx' : true
+}
+
 export type Heading = { level: number; title: string; line: number; note: string }
 
 const HEADING = /^ {0,3}(#{1,6}) +(.+?)\s*$/
@@ -21,21 +28,31 @@ export function unfenced(text: string): string {
 // inline code, and an opener never closed is no fence, so a stray one never hides the rest of a record. A leading
 // frontmatter is fenced too: a `# ` comment in it is no title.
 export function fenced(lines: readonly string[], throughEnd = false): Set<number> {
+  return codeBlocks(lines, throughEnd).inside
+}
+
+// The outer construct wins. A fence in a JSX comment is source text, just
+// as a JSX comment in a Markdown example cannot hide the next heading.
+export function codeBlocks(lines: readonly string[], mode: HeadingMode) {
   const inside = new Set<number>()
-  const front = lines[0]?.trimEnd() === '---' ? lines.findIndex((line, index) => index > 0 && line.trimEnd() === '---') : -1
+  if (mode === 'txt') return { inside, code: undefined }
+  const front =
+    lines[0]?.replace(/^\uFEFF/, '').trimEnd() === '---' ? lines.findIndex((line, index) => index > 0 && line.trimEnd() === '---') : -1
   for (let index = 0; index <= front; index++) inside.add(index)
-  for (let at = front + 1; at < lines.length; at++) {
-    const [, mark = '', info = ''] = FENCE.exec(lines[at] ?? '') ?? []
-    if (mark === '' || (mark.startsWith('`') && info.includes('`'))) continue
+  function skip(at: number) {
+    if (inside.has(at)) return true
+    const [, mark = '', info = ''] = FENCE.exec(at === 0 ? lines[0]!.replace(/^\uFEFF/, '') : lines[at]!) ?? []
+    if (mark === '' || (mark.startsWith('`') && info.includes('`'))) return false
     const closer = new RegExp(`^ {0,3}${mark.startsWith('`') ? '`' : '~'}{${mark.length},}\\s*$`)
     let close = at + 1
     while (close < lines.length && !closer.test(lines[close] ?? '')) close++
-    if (close === lines.length && !throughEnd) continue
+    if (close === lines.length && !mode) return false
     for (let index = at; index <= close; index++) inside.add(index)
-    at = close
+    return true
   }
-
-  return inside
+  if (mode === 'mdx') return { inside, code: mdxCode(lines, skip) }
+  for (let at = front + 1; at < lines.length; at++) skip(at)
+  return { inside, code: undefined }
 }
 
 // The first line at or after `from` outside code fences that `matches`; -1 when there is none. A marker the mod
@@ -69,13 +86,15 @@ export function linkTargets(text: string): { link: string; file: string | null }
 }
 
 // Every heading outside code fences: its level, its title, its line from 1, and the `> ` line right under it.
-export function headings(text: string, shadow = false): Heading[] {
+export function headings(text: string, shadow: HeadingMode = false): Heading[] {
   const lines = text.split('\n')
-  const inside = fenced(lines, shadow)
+  if (shadow === 'txt') return []
+  if (shadow && lines[0]) lines[0] = lines[0].replace(/^\uFEFF/, '')
+  const { inside, code } = codeBlocks(lines, shadow)
   const pattern = shadow ? SHADOW_HEADING : HEADING
   const found: Heading[] = []
   for (const [index, line] of lines.entries()) {
-    const match = inside.has(index) ? null : pattern.exec(line)
+    const match = inside.has(index) || code?.has(index) ? null : pattern.exec(line)
     if (match === null) continue
     const under = lines[index + 1] ?? ''
     found.push({
@@ -92,7 +111,18 @@ export function headings(text: string, shadow = false): Heading[] {
 export type MappedSection = { title: string; summary: string }
 
 export type ShadowSection = MappedSection & { first?: number; after?: number }
-export type ShadowHints = { managed?: boolean; description: string; sections: ShadowSection[] }
+export type ShadowReview = { title: string; virtual?: boolean; reason: string; candidate?: { first: number; after: number } }
+export type ShadowHints = { managed?: boolean; description: string; sections: ShadowSection[]; reviews?: ShadowReview[] }
+
+export function reviewLabel(row: ShadowReview) {
+  const { candidate } = row
+  const where = candidate
+    ? candidate.first + 1 === candidate.after
+      ? `, candidate line ${candidate.after}`
+      : `, candidate lines ${candidate.first + 1}-${candidate.after}`
+    : ''
+  return `${row.title || 'File description'} — needs review (${row.reason}${where})`
+}
 
 export function mappedSections(text: string): (MappedSection & Pick<Heading, 'line'>)[] {
   const lines = text.split('\n')
@@ -114,9 +144,9 @@ export function mapSectionRows(sections: readonly MappedSection[]): string[] {
 
 // Preserve all heading levels. A suffix is convenient for reading, but annotations
 // always bind to the complete chain. Repeated siblings have no unique address.
-export function shadowBoundaries(text: string) {
+export function shadowBoundaries(text: string, mode: HeadingMode = true) {
   const parents: Heading[] = []
-  return headings(text, true).map(h => {
+  return headings(text, mode).map(h => {
     while (parents.length && parents[parents.length - 1]!.level >= h.level) parents.pop()
     if (!h.title) return { ...h, chain: [], address: '' }
     parents.push(h)
@@ -126,12 +156,12 @@ export function shadowBoundaries(text: string) {
 }
 
 // Unnamed headings bound edits and change reports but have no navigable address.
-export function shadowHeadings(text: string) {
-  return shadowBoundaries(text).filter(h => h.address)
+export function shadowHeadings(text: string, mode: HeadingMode = true) {
+  return shadowBoundaries(text, mode).filter(h => h.address)
 }
 
-export function shadowHeading(text: string, title: string) {
-  const outline = shadowHeadings(text)
+export function shadowHeading(text: string, title: string, mode: HeadingMode = true) {
+  const outline = shadowHeadings(text, mode)
   const matches = outline.filter(h => h.chain.some((_, i) => h.chain.slice(i).join(' → ') === title))
   if (matches.length !== 1 || outline.some(h => h !== matches[0] && h.address === matches[0]?.address))
     throw Error('Section missing or ambiguous. Use a unique heading path from doc_outline or read the whole file.')
@@ -139,11 +169,15 @@ export function shadowHeading(text: string, title: string) {
 }
 
 // Zero-based line bounds including the heading and all nested sections.
-export function sectionRange(text: string, title: string, shadow = false, hints?: ShadowHints) {
+export function sectionRange(text: string, title: string, shadow: HeadingMode = false, hints?: ShadowHints) {
   const virtual = shadow && hints?.sections.find(row => row.first !== undefined && row.title === title)
   if (virtual) return { first: virtual.first!, after: virtual.after }
+  const pending = shadow && hints?.reviews?.find(row => row.title === title)
   const outline = headings(text, shadow)
-  const matches = shadow ? [shadowHeading(text, title)] : outline.filter(h => h.title === title)
+  // A real heading can still be read from disk if only its summary is stale.
+  if (pending && (pending.virtual || !pending.candidate))
+    throw Error(`${reviewLabel(pending)}. Read the whole file with numbered=true to check the source.`)
+  const matches = shadow ? [shadowHeading(text, title, shadow)] : outline.filter(h => h.title === title)
   const heading = matches[0]
   if (!heading || matches.length !== 1)
     throw new Error('Section missing or ambiguous. Read the whole file or name a unique parent heading.')

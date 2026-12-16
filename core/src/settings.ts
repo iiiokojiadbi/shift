@@ -188,7 +188,7 @@ export const SETTING_KEYS: readonly Key[] = [
     since: '0.63.0',
     kind: 'docs',
     at: ['docs', 'shadow'],
-    about: 'Shadow Docs roots. Set dirs = [] before selecting Markdown files or directories here. No markup or automatic edits.',
+    about: 'Shadow Docs roots. Set dirs = [] before selecting .md, .mdx or .txt files or directories here. No markup or automatic edits.',
   },
   {
     key: 'docs.max_pinned',

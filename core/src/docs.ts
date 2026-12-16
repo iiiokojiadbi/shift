@@ -12,11 +12,13 @@ import {
   mapSectionRows,
   type Pin,
   pinned,
+  reviewLabel,
   sectionRange,
   type ShadowHints,
+  shadowMode,
   unfenced,
 } from './markdown'
-import { basename, dirname, fromRoot, isInside, normalize, resolvePath } from './paths'
+import { basename, dirname, documentFile, fromRoot, isInside, normalize, resolvePath } from './paths'
 import { canCacheDocuments, keepRecordsOut } from './privacy'
 import type { Project } from './project'
 import { isMechanism, knowledgeMap, ownerForSession } from './records'
@@ -30,6 +32,7 @@ import { readKnowledge, type Store } from './store'
 // document's sections with line numbers, and the documents that mention a file. With none named the mod touches no
 // document. Every document is read by one reader: its description and its headings outside code fences.
 
+export const SHADOW_PATH_ERROR = 'Choose a visible Shadow Docs path.'
 export const TOC_START = '<!-- toc -->'
 export const TOC_END = '<!-- /toc -->'
 
@@ -56,12 +59,12 @@ export function withToc(text: string): string | null {
   return [...lines.slice(0, title.line), eol, ...block, ...lines.slice(title.line)].join('\n')
 }
 
-export function isDoc(path: string, dirs: readonly string[], maxDepth = DOCS_MAX_DEPTH): boolean {
+export function isDoc(path: string, dirs: readonly string[], maxDepth = DOCS_MAX_DEPTH, shadow = false): boolean {
   return (
     dirname(path) !== KNOWLEDGE &&
-    path.endsWith('.md') &&
+    documentFile(path, shadow) &&
     dirs.map(trimDir).some(entry => {
-      if (isFile(entry)) return path === entry
+      if (documentFile(entry, shadow)) return path === entry
       if (!path.startsWith(`${entry}/`)) return false
       const parts = path.slice(entry.length + 1).split('/')
       return parts.length - 1 <= maxDepth && !parts.slice(0, -1).some(folder => folder.startsWith('.'))
@@ -112,7 +115,7 @@ export function workerAccess({ settings, store, root }: Project) {
   const visible = async (path: string, document: boolean) => {
     if (!isInside(path) || normalize(path) !== path || /[\\:\0]/.test(path)) return false
     const shadow = !!docs.shadow.length && !shared.includes(path) && dirname(path) !== KNOWLEDGE
-    if (shadow && (!linkablePath(path) || path.split('/').some(part => /^\.(git|shift)$/i.test(part)))) return false
+    if (shadow && (!linkablePath(path, true) || path.split('/').some(part => /^\.(git|shift)$/i.test(part)))) return false
     if (shared.includes(path)) {
       if (
         path === files.glossary &&
@@ -124,9 +127,9 @@ export function workerAccess({ settings, store, root }: Project) {
       if (/^\.shift\/(drafts|sessions)\//i.test(path)) return false
     } else {
       if (privateFile(path)) return false
-      if (dirname(path) !== KNOWLEDGE && (!isDoc(path, docRoots(docs), docs.maxDepth) || docs.exclude.includes(path))) return false
+      if (dirname(path) !== KNOWLEDGE && (!isDoc(path, docRoots(docs), docs.maxDepth, shadow) || docs.exclude.includes(path))) return false
     }
-    if (!path.endsWith('.md') && !shared.includes(path)) return false
+    if (!documentFile(path, shadow) && !shared.includes(path)) return false
     if (!resolved) return true
     const base = await physicalRoot
     const target = await resolved(`${root}/${path}`)
@@ -231,7 +234,8 @@ export async function followWrite(project: Project, file: string): Promise<strin
   if (!settings.enabled || !docRoots(settings.docs).length || !file.startsWith(`${root}/`)) return null
   const path = file.slice(root.length + 1)
   if (path.startsWith(`${DIR}/`) || excludedDoc(settings, path)) return null
-  if (isDoc(path, docRoots(settings.docs), settings.docs.maxDepth)) await refreshDocs(project, { tocs: false })
+  if (isDoc(path, docRoots(settings.docs), settings.docs.maxDepth, !!settings.docs.shadow.length))
+    await refreshDocs(project, { tocs: false })
 
   return path
 }
@@ -407,13 +411,16 @@ export async function docOutline(project: Project, file: string, worker = false)
   if (project.settings.docs.shadow.length) {
     const entries = await shadowIndex(project, [path])
     const entry = entries[path]
-    if (!Object.hasOwn(entries, path) || entry?.text === undefined) throw Error('Choose a visible Shadow Docs path.')
+    if (!Object.hasOwn(entries, path) || entry?.text === undefined) throw Error(SHADOW_PATH_ERROR)
     const body = entry.text
     const hints = entry.hints
     return [
       `${path} — ${lineCount(body)} lines`,
       hints?.description,
-      ...shadowSections(shadowShape(body), hints).map(h => [`${h.line}  ${h.title}`, h.summary].filter(Boolean).join(' — ')),
+      ...(hints?.reviews?.map(reviewLabel) ?? []),
+      ...shadowSections(shadowShape(body, false, shadowMode(path)), hints).map(h =>
+        [`${h.line}  ${h.title}`, h.summary].filter(Boolean).join(' — '),
+      ),
     ]
       .filter(Boolean)
       .join('\n')
@@ -430,7 +437,7 @@ export async function docOutline(project: Project, file: string, worker = false)
 
 // A logical knowledge name is shorthand for the path printed in the session map.
 export function readingPath(input: string, dirs: readonly string[], maxDepth = DOCS_MAX_DEPTH): string {
-  if (input.startsWith(`${NAMES.knowledge}/`) && !isDoc(input, dirs, maxDepth)) return `${DIR}/${input}`
+  if (input.startsWith(`${NAMES.knowledge}/`) && !isDoc(input, dirs, maxDepth, true)) return `${DIR}/${input}`
   return input.replace(/^\.\//, '')
 }
 
@@ -442,28 +449,30 @@ export async function mappedSource(project: Project, input: string, role?: 'main
     (role === 'worker' && path === project.settings.files.owner) ||
     (path === project.settings.files.glossary && !!role && (await workerAccess(project)(path, false)))
   const knowledge = dirname(path) === KNOWLEDGE
-  const doc = !excludedDoc(project.settings, path) && isDoc(path, docRoots(project.settings.docs), project.settings.docs.maxDepth)
+  const { docs } = project.settings
+  const doc = !excludedDoc(project.settings, path) && isDoc(path, docRoots(docs), docs.maxDepth, !!docs.shadow.length)
   if (
     !isInside(path) ||
     /[\\:]/.test(path) ||
     path.includes('\0') ||
-    !path.endsWith('.md') ||
+    !documentFile(path, doc && !!docs.shadow.length) ||
     (allowed && !(await allowed(path, false))) ||
     (!map && !knowledge && !doc && !shared)
   ) {
+    if (docs.shadow.length) throw Error(SHADOW_PATH_ERROR)
     throw new Error(`Use ${project.settings.files.shift}, a local knowledge file, or a document path from the project map.`)
   }
   const shadow = doc && project.settings.docs.shadow.length ? await shadowIndex(project, [path]) : undefined
   const source = shadow
     ? (shadow[path]?.text ?? null)
     : ((await project.store.read(`${project.root}/${path}`)) ?? (map && project.settings.docs.shadow.length ? '' : null))
-  if (source === null) throw new Error(`No file at ${path}.`)
+  if (source === null) throw new Error(shadow ? SHADOW_PATH_ERROR : `No file at ${path}.`)
   const text = map
     ? await presentedMap(project, source, allowed)
     : role && path === project.settings.files.owner
       ? ownerForSession(source, role)
       : source
-  return { text, shadow: !!shadow, hints: shadow?.[path]?.hints }
+  return { text, shadow: shadow ? shadowMode(path) : (false as const), hints: shadow?.[path]?.hints }
 }
 
 export async function readMapped(project: Project, input: string, section?: string, role?: 'main' | 'worker'): Promise<string> {
@@ -568,13 +577,14 @@ async function docCandidates(
   maxDepth: number,
   exists?: (entry: string) => Promise<boolean>,
   physicalRoot?: string,
+  shadow = false,
 ): Promise<string[]> {
   const paths = new Set<string>()
   const visit = async (dir: string): Promise<void> => {
-    for (const name of await store.list(`${root}/${dir}`, 'file')) if (name.endsWith('.md')) paths.add(`${dir}/${name}`)
+    for (const name of await store.list(`${root}/${dir}`, 'file')) if (documentFile(name, shadow)) paths.add(`${dir}/${name}`)
   }
   for (const entry of dirs.map(trimDir)) {
-    if (!isFile(entry)) await walkDocDirs(store, root, entry, maxDepth, visit, undefined, physicalRoot)
+    if (!documentFile(entry, shadow)) await walkDocDirs(store, root, entry, maxDepth, visit, undefined, physicalRoot)
     else if (!exists || (await exists(entry))) paths.add(entry)
   }
 
@@ -594,11 +604,11 @@ export async function shadowIndex(project: Project, selection?: string[], mode: 
   const base = await store.realPath?.(root)
   if (store.realPath && !base) throw Error('Cannot resolve the project root.')
   const dirs = docs.shadow.filter(dir => !dir.split('/').some(part => /^\.(git|shift)$/i.test(part)))
-  const candidates = selection ?? (await docCandidates(store, root, dirs, docs.maxDepth, undefined, base ?? undefined))
+  const candidates = selection ?? (await docCandidates(store, root, dirs, docs.maxDepth, undefined, base ?? undefined, true))
   const allowed = workerAccess(project)
   const paths: string[] = []
   for (const path of candidates) {
-    if (isDoc(path, dirs, docs.maxDepth) && !excludedDoc(project.settings, path) && (await allowed(path))) paths.push(path)
+    if (isDoc(path, dirs, docs.maxDepth, true) && !excludedDoc(project.settings, path) && (await allowed(path))) paths.push(path)
   }
   const entries: Record<string, ShadowEntry> = Object.create(null)
   if (store.nativeRecords) {
@@ -619,7 +629,8 @@ export async function shadowIndex(project: Project, selection?: string[], mode: 
     return entries
   }
   for (const path of paths) {
-    const stamp = (await store.stamps(`${root}/${dirname(path)}`))[basename(path)]
+    const folder = dirname(path)
+    const stamp = (await store.stamps(folder === '.' ? root : `${root}/${folder}`))[basename(path)]
     if (stamp !== undefined) {
       const text = stampsOnly ? null : await store.read(`${root}/${path}`)
       entries[path] = text === null ? { stamp } : { stamp, text }
@@ -631,8 +642,8 @@ type ShadowEntry = { stamp: string; text?: string; hints?: ShadowHints; shape?: 
 
 export async function shadowMapIndex(project: Project) {
   const snapshot = await shadowIndex(project, undefined, 'map')
-  for (const row of Object.values(snapshot)) {
-    if (!row.shape && row.text !== undefined) row.shape = shadowShape(row.text, row.hints?.managed)
+  for (const [path, row] of Object.entries(snapshot)) {
+    if (!row.shape && row.text !== undefined) row.shape = shadowShape(row.text, row.hints?.managed, shadowMode(path))
   }
   return snapshot
 }

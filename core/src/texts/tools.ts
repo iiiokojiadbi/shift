@@ -180,7 +180,7 @@ export const TOOL_TEXTS: Record<string, ToolText> = {
         path: {
           type: 'string',
           description:
-            'Editable mapped document, instead of name. Use replace for Markdown. In Shadow Docs inspect the path, then annotate with its revision and replacement. Omit section for the description, or name a heading for a summary. To create or rebind a virtual section, supply a unique section title and lines.',
+            'Editable mapped document, instead of name. Use replace for source edits. In Shadow Docs inspect the path, then annotate with its revision and replacement. Omit section for the description, or name a heading for a summary. To create or rebind a virtual section, supply a unique section title and lines.',
         },
         name: { type: 'string', description: 'BOARD.md, letter.md, OWNER.md, GLOSSARY.md, SHIFT.md or knowledge/<name>.md' },
         revision: {

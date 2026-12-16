@@ -149,3 +149,89 @@ test('restored Shadow observations use the legacy body fingerprints for both rec
     expect(note?.match(/Guide/g)).toHaveLength(1)
   }
 })
+
+test('only Shadow roots discover MDX and TXT and use the same syntax for reads and outlines', async () => {
+  const mdx = [
+    '---',
+    '# Metadata',
+    '---',
+    "import Card from './card.jsx'",
+    'export const example = `',
+    '## Inside a template',
+    '`',
+    '<Card label={`',
+    '## Inside an attribute',
+    '`}>',
+    '{/*',
+    '## Inside a comment',
+    '*/}',
+    '## Real',
+    'Hello',
+    '~~~',
+    '## Code',
+    '~~~',
+    '</Card>',
+  ].join('\n')
+  const files = {
+    '/p/docs/one.mdx': mdx,
+    '/p/docs/notes.txt': '# Not a title\nSee one.mdx',
+    '/p/docs/old.md': '## Classic',
+    '/p/docs/other.rst': 'Secret',
+    '/p/docs/excluded.txt': 'Secret',
+    '/p/docs/private.mdx': 'Secret',
+    '/p/only.mdx': '## Individual',
+    '/p/only.txt': 'Plain',
+  }
+  const p = await memoryProject(
+    started({
+      ...files,
+      '/p/.shift/settings.toml':
+        '[files]\nalways = ["docs/private.mdx"]\n[docs]\ndirs = []\nshadow = ["docs", "only.mdx", "only.txt"]\nexclude = ["docs/excluded.txt"]',
+    }),
+  )
+  expect(Object.keys(await docStamps(p)).sort()).toEqual(['docs/notes.txt', 'docs/old.md', 'docs/one.mdx', 'only.mdx', 'only.txt'])
+  expect(await docsMentioning(p, ['one.mdx'])).toBe('docs/notes.txt')
+  for (const role of ['main', 'worker'] as const) {
+    const map = await readMapped(p, '.shift/SHIFT.md', undefined, role)
+    expect(map).toContain('Individual')
+    expect(map).not.toMatch(/Metadata|Inside|Code|Not a title|excluded|private.mdx|other.rst/)
+    expect(await docOutline(p, 'docs/one.mdx')).toContain('14  Real')
+    expect(await readMapped(p, 'docs/one.mdx', 'Real', role)).toBe(mdx.slice(mdx.indexOf('## Real')))
+    await expect(readMapped(p, 'docs/notes.txt', 'Not a title', role)).rejects.toThrow('missing')
+    for (const name of ['docs/excluded.txt', 'docs/private.mdx', 'docs/other.rst', 'outside.txt']) {
+      await expect(readMapped(p, name, undefined, role)).rejects.toThrow('Choose a visible Shadow Docs path.')
+      await expect(docOutline(p, name, role === 'worker')).rejects.toThrow('Choose a visible Shadow Docs path.')
+    }
+  }
+  const managed = await memoryProject(started(files))
+  expect(Object.keys(await docStamps(managed))).toEqual(['docs/old.md'])
+  await expect(readMapped(managed, 'docs/one.mdx')).rejects.toThrow()
+})
+
+test('MDX ignores code after a BOM and handles multiline exports and regexp literals', async () => {
+  const { headings } = await import('../src/markdown')
+  const source = [
+    '\uFEFF```js',
+    '# Fenced',
+    '```',
+    'export const label =',
+    '`',
+    '## In a template',
+    '`',
+    'export const matcher = /[{]/',
+    'export const test = s => /[{]/.test(s)',
+    'export function check(s) { return /[{]/.test(s) }',
+    '{/*',
+    '```js',
+    '*/}',
+    'export const example = `',
+    '~~~',
+    '`',
+    '```mdx',
+    '{/*',
+    '```',
+    '## Visible',
+  ].join('\r\n')
+  expect(headings(source, 'mdx').map(h => h.title)).toEqual(['Visible'])
+  expect(headings(source, true).map(h => h.title)).not.toContain('Fenced')
+})

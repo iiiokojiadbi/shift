@@ -1,5 +1,6 @@
 // The working tree owns the file. The SQLite writer lock serializes participating
 // editors, and a fresh disk read reconciles external edits and interrupted commits.
+import { isUtf8 } from 'node:buffer'
 import { randomUUID } from 'node:crypto'
 import {
   chmodSync,
@@ -16,16 +17,16 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { anchorIndex, managedNavigation, shadowShape } from './anchors.mjs'
+import { anchorIndex, documentFile, managedNavigation, shadowMode, shadowShape } from './anchors.mjs'
 import { contentID } from './records.mjs'
 import { openStore } from './store.mjs'
 
 const format = 'shift-documents-v1'
 
-function physical(root, path, markdown = true) {
+function physical(root, path, document = true) {
   if (
     typeof path !== 'string' ||
-    (markdown && !path.endsWith('.md')) ||
+    (document && !documentFile(path, true)) ||
     /[\\:\0]/.test(path) ||
     path.split('/').some(part => !part || part === '.' || part === '..' || part.toLowerCase() === '.git')
   )
@@ -51,14 +52,14 @@ function contents(file, info = lstatSync(file, { bigint: true, throwIfNoEntry: f
     const actual = fstatSync(fd, { bigint: true })
     if (!actual.isFile() || fileSignature(actual) !== fileSignature(info) || realpathSync(file) !== file)
       throw Error('Document changed during read')
-    const text = readFileSync(fd, 'utf8')
+    const bytes = readFileSync(fd)
     if (
       fileSignature(fstatSync(fd, { bigint: true })) !== fileSignature(actual) ||
       fileSignature(lstatSync(file, { bigint: true })) !== fileSignature(actual)
     )
       throw Error('Document changed during read')
-    if (/[\0\ufffd]/.test(text)) throw Error('Expected UTF-8 Markdown')
-    return text
+    if (!isUtf8(bytes) || bytes.includes(0)) throw Error('Expected UTF-8 text')
+    return bytes.toString('utf8')
   } finally {
     closeSync(fd)
   }
@@ -82,8 +83,6 @@ function checkCache(db) {
 function document(db, root, request) {
   checkCache(db)
   const { file: path, revision, text } = request
-  const file = physical(root, path)
-  if (!file) throw Error('Linked or invalid Markdown path')
   const key = `doc/${contentID(path)}`
   let current = db.get(key)
   function observe(value) {
@@ -97,6 +96,13 @@ function document(db, root, request) {
     return { path, revision: current.revision, text: value }
   }
 
+  // Even an unavailable file invalidates an outstanding editor revision.
+  if (request.action === 'document-read' && request.shadow) {
+    const source = shadowFile(root, path)
+    return observe(source ? contents(source.file, source.stat) : null)
+  }
+  const file = physical(root, path)
+  if (!file) throw Error('Linked or invalid Markdown path')
   const base = contents(file)
   const observed = observe(base)
   if (request.action === 'document-read') return observed
@@ -104,7 +110,7 @@ function document(db, root, request) {
   // baseline must commit even when an editor submitted an obsolete revision.
   const create = base === null && request.create === true && revision === 'new'
   if (!create && (base === null || revision !== current.revision)) return null
-  if (typeof text !== 'string' || !text.trim() || /[\0\ufffd]/.test(text)) throw Error('Expected nonempty UTF-8 Markdown')
+  if (typeof text !== 'string' || !text.trim() || text.includes('\0') || !text.isWellFormed()) throw Error('Expected nonempty UTF-8 text')
   if (base === text) return observed
   const temporary = join(dirname(file), `.shift-${randomUUID()}.tmp`)
   writeFileSync(temporary, text, { flag: 'wx', mode: 0o600 })
@@ -130,7 +136,7 @@ export async function documentCall(history, request, record) {
   const dir = dirname(history)
   if (!lstatSync(dir).isDirectory()) throw Error('Expected a private directory')
   const root = realpathSync(dirname(dir))
-  if (!physical(root, request.file)) throw Error('Linked or invalid Markdown path')
+  if (!request.shadow && !physical(root, request.file)) throw Error('Linked or invalid Markdown path')
   const path = join(dir, 'documents.db')
   const info = lstatSync(path, { throwIfNoEntry: false })
   if (info && !info.isFile()) throw Error('Invalid document cache')
@@ -185,8 +191,12 @@ function navigation(root, record, source) {
   const hints = { description: source.current?.hints.description ?? '', sections: [] }
   if (record.managed?.includes(tree)) hints.managed = true
   const positions = []
+  // A review pointer carries no previous advice. An edit to another hint
+  // must not silently resolve a description awaiting a separate decision.
+  const reviews = []
+  if ((!source.current && saved.description) || saved.descriptionPending) reviews.push({ title: '', reason: 'file changed' })
   let index
-  const anchors = () => (index ??= anchorIndex(source.text))
+  const anchors = () => (index ??= anchorIndex(source.text, shadowMode(record.path)))
   for (const row of saved.sections) {
     const { title, summary, virtual } = row
     if (!row.anchor && source.current) {
@@ -199,8 +209,14 @@ function navigation(root, record, source) {
         : anchors().locate(row)
     const state = verified ? (summary ? 'verified' : 'empty') : 'review'
     positions.push({ title, virtual, state, ...match, ...(!verified && summary ? { unverified: summary } : {}) })
+    if (!verified) {
+      const candidate = match.candidate ?? (match.first === undefined ? undefined : { first: match.first, after: match.after })
+      const reason = match.location === 'exact' || match.location === 'moved' ? 'context or dependencies changed' : match.location
+      reviews.push({ title, virtual, reason, ...(candidate ? { candidate } : {}) })
+    }
     if (verified) hints.sections.push({ title, summary, ...(virtual ? { first: match.first, after: match.after } : {}) })
   }
+  if (reviews.length) hints.reviews = reviews
   return { tree, saved, hints, positions, anchors }
 }
 
@@ -225,7 +241,7 @@ function cacheForMap(history) {
 // Trust a signature only after a read made outside that window. Never refresh
 // an access time on hits or stamp a failed read as clean.
 const tick = 2000
-const indexVersion = 2
+const indexVersion = 3
 
 // Keep large outlines off SQLite overflow pages as far as possible. A scan
 // looks up adjacent keys repeatedly, even when none of the Markdown changed.
@@ -263,7 +279,7 @@ function projectedEntry(db, updates, root, source, record) {
   const { digest } = snapshot
   if (previous?.digest !== digest) {
     const hints = record.versions.length || record.managed ? navigation(root, record, snapshot).hints : undefined
-    data = { shape: shadowShape(snapshot.text, hints?.managed), ...(hints ? { hints } : {}) }
+    data = { shape: shadowShape(snapshot.text, hints?.managed, shadowMode(record.path)), ...(hints ? { hints } : {}) }
     if (db) {
       try {
         updates.set(shapeKey, packShape(data))
@@ -369,7 +385,7 @@ export function shadowOperation(history, store, r) {
   }
   const { file: path } = r
   const source = shadowFile(root, path)
-  if (!source) throw Error('Expected an independent Markdown file')
+  if (!source) throw Error('Choose a visible Shadow Docs path.')
   const record = annotation(store, path)
   const snapshot = sourceAt(root, source, record)
   const { text, digest, revision, current } = snapshot
@@ -387,6 +403,7 @@ export function shadowOperation(history, store, r) {
     next.description = value
   } else {
     if (!title.trim() || title.trim() !== title || (r.lines && /<!--|\\$/.test(title))) throw Error('Invalid section title.')
+    if (hints.reviews?.some(row => !row.title)) next.descriptionPending = true
     const old = next.sections.find(row => row.title === title)
     next.sections = next.sections.filter(row => row !== old)
     if (r.lines === 'remove') {
@@ -418,6 +435,7 @@ function importManaged(root, store, request) {
   const changes = []
   const revisions = []
   for (const path of request.paths) {
+    if (!path.endsWith('.md')) throw Error('Managed import only accepts Markdown files.')
     const record = annotation(store, path)
     const file = shadowFile(root, path)
     if (!file) throw Error('Document selection changed. Preview again.')

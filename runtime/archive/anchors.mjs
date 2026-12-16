@@ -1,8 +1,10 @@
 // Only hashes and positions cross the archive boundary. Never trust a fuzzy
 // match as the source of a section read or as evidence for a navigation hint.
 import { createHash } from 'node:crypto'
-import { fenced, frontmatter, mappedSections, pinned, shadowBoundaries } from '../../core/src/markdown.ts'
+import { codeBlocks, frontmatter, mappedSections, pinned, shadowBoundaries } from '../../core/src/markdown.ts'
 
+export { documentFile } from '../../core/src/paths.ts'
+export { shadowMode } from '../../core/src/markdown.ts'
 export { shadowShape } from '../../core/src/shadow.ts'
 
 const digest = value => createHash('sha256').update(value).digest('hex')
@@ -113,11 +115,11 @@ function tokenIndex(rows) {
   return { seeds, candidate }
 }
 
-export function anchorIndex(text) {
+export function anchorIndex(text, mode = true) {
   const rows = text.replace(/\r\n/g, '\n').replace(/\n$/, '').split('\n')
 
-  const inside = fenced(rows, true)
-  const outline = shadowBoundaries(text)
+  const { inside, code: mdx } = codeBlocks(rows, mode)
+  const outline = shadowBoundaries(text, mode)
   const names = new Map()
   const paths = []
   const levels = []
@@ -159,12 +161,14 @@ export function anchorIndex(text) {
     return rows.slice(first, after).join('\n')
   }
   function dependencies(first, after) {
+    if (mode === 'txt') return ''
     if (refs === undefined) refs = references(text.replace(/\r\n/g, '\n'))
     if (!refs) return digest(text)
     const used = []
     const code = []
     for (let i = first; i < after; i++) {
       if (inside.has(i)) code.push(i - first)
+      else if (mdx?.has(i)) code.push(['mdx', i - first])
       if (refs.has(i)) used.push(refs.get(i))
     }
     return digest(JSON.stringify([context(first), code, used]))

@@ -782,7 +782,16 @@ test('Shadow Docs keeps Git clean and fences private annotations by source, revi
     expect(await map()).not.toMatch(/alias.md|hard.md/)
     for (const name of ['alias', 'hard', 'private', 'hidden']) {
       const target = 'documentation/' + name + '.md'
-      expect(await worker('shift_read', { path: target })).toHaveProperty('deny')
+      const denied = { deny: 'Error: Choose a visible Shadow Docs path.' }
+      expect(await worker('shift_read', { path: target })).toEqual(denied)
+      const numbered = { path: target, numbered: true }
+      expect(await worker('shift_read', numbered)).toEqual(denied)
+      expect(
+        await TOOLS.find(row => row.name === 'shift_read')!.run(
+          numbered,
+          main(() => project(root)),
+        ),
+      ).toEqual(denied)
       expect(await worker('shift_record', { action: 'inspect', path: target })).toHaveProperty('deny')
     }
   }
@@ -837,8 +846,14 @@ test('Shadow Docs projects private hints without Git and notifies each reader on
   await writeFile(file, after)
   const updated = acknowledgeWrite({ seen: {}, running: 0, map: main.prints }, p, path, source, after)
   const written = acknowledgeWorkerWrite(changed?.watch, p, path, source, after)
-  expect((await currentMap(await project(root), updated.map!)).note).toBe('')
-  expect((await readWorkerContext(await project(root), written))?.notice).toBe('')
+  // The write receipt covers the source edit, but not a change in the validity of private advice.
+  for (const notice of [
+    (await currentMap(await project(root), updated.map!)).note,
+    (await readWorkerContext(await project(root), written))?.notice,
+  ]) {
+    expect(notice).toContain('Tokens — needs review')
+    expect(notice).not.toMatch(/Text \(changed|Tokens \(changed|Replacement hint/)
+  }
   await annotate((await inspect()).revision, 'New navigation')
   expect((await currentMap(await project(root), updated.map!)).note).toContain('navigation changed')
   expect((await readWorkerContext(await project(root), written))?.notice).toContain('navigation changed')
@@ -1008,3 +1023,109 @@ test.skipIf(process.platform === 'win32')('a dangling glossary link occupies the
   await begin(root)
   expect((await project(root)).settings.files.glossary).toBe('.shift/GLOSSARY.md')
 })
+
+test('Shadow Docs keeps review candidates separate from reads and notifies each observer once', async () => {
+  const root = await scratch('shadow-review')
+  await begin(root)
+  const path = 'manual.txt'
+  const file = join(root, path)
+  const passage =
+    'Read this long example before changing how the application handles the first page of the report, then compare the rows with those on the last page of the report.'
+  const source = '# Procedure\n' + passage + '\nEnd'
+  const section = 'Procedure'
+  await writeFile(file, source)
+  await writeFile(join(root, '.shift/settings.toml'), '[docs]\ndirs = []\nshadow = ["manual.txt"]\n')
+  const inspect = async () => JSON.parse(await edit(root, { action: 'inspect', path }))
+  const annotate = async (changes: Record<string, unknown>) =>
+    edit(root, { action: 'annotate', path, revision: (await inspect()).revision, ...changes })
+  await annotate({ replacement: 'Report help' })
+  await annotate({ section, lines: '2', replacement: 'Compare report pages' })
+  const p = await project(root)
+  let prints = await initialMap(p, await sessionFiles(p))
+  let worker = await readWorkerContext(p)
+  const observe = async () => {
+    const current = await currentMap(await project(root), prints)
+    prints = current.prints
+    worker = await readWorkerContext(await project(root), worker?.watch)
+    return [current.note, worker?.notice]
+  }
+  const sub = registerSub(p)
+  const run = (name: string, args: Record<string, unknown>) =>
+    sub.run(
+      TOOLS.find(row => row.name === name)!,
+      args,
+    )
+  await writeFile(file, 'Before\n' + source)
+  for (const notice of await observe()) {
+    expect(notice).toContain('File description — needs review')
+    expect(notice).not.toContain('Procedure — needs review')
+  }
+  expect(await readMapped(p, path, section)).toBe(passage)
+  const changed = 'Before\n' + source.replace('first page', 'third page')
+  await writeFile(file, changed)
+  for (const notice of await observe()) {
+    expect(notice).toContain('Procedure — needs review (changed, candidate line 3)')
+    expect(notice).not.toMatch(/Compare report|Report help|File description/)
+  }
+  expect(await observe()).toEqual(['', ''])
+  expect(await run('doc_outline', { path })).toMatchObject({ result: expect.stringContaining('candidate line 3') })
+  for (const numbered of [true, false]) {
+    const result = await run('shift_read', { path, section, numbered })
+    expect(result).toMatchObject({ deny: expect.stringContaining('candidate line 3') })
+    expect(JSON.stringify(result)).not.toMatch(/third page|Compare report|shift_record/)
+  }
+  expect(await readMapped(p, path, undefined, 'worker')).toBe(changed)
+  expect(worker?.text).not.toMatch(/Compare report|Report help|candidate line/)
+  await writeFile(file, source + '\n' + passage)
+  expect(await run('shift_read', { path, section })).toMatchObject({ deny: expect.stringContaining('needs review (ambiguous)') })
+  for (const notice of await observe()) expect(notice).not.toContain('needs review')
+  await writeFile(file, source)
+  for (const notice of await observe()) {
+    expect(notice).toContain('Procedure — verified')
+    expect(notice).toContain('File description — verified')
+  }
+  expect(await observe()).toEqual(['', ''])
+  await writeFile(file, changed)
+  await observe()
+  await annotate({ section, lines: '3', replacement: 'Read the third page' })
+  expect((await inspect()).descriptionState).toBe('review')
+  expect(await readMapped(p, path, section)).toContain('third page')
+  for (const notice of await observe()) expect(notice).toContain('Procedure — verified')
+  await annotate({ replacement: 'New description' })
+  for (const notice of await observe()) expect(notice).toContain('File description — verified')
+  expect(await observe()).toEqual(['', ''])
+}, 30000)
+
+test('Shadow Docs reads, annotates and edits MDX and literal replacement characters without changing source layout', async () => {
+  const root = await scratch('shadow-mdx')
+  await begin(root)
+  const path = 'page.mdx'
+  const source = '\uFEFF# Title\r\n<Card>\r\n## Intro\r\nOne \uFFFD\r\n</Card>\r\n'
+  await writeFile(join(root, path), source)
+  await writeFile(join(root, '.shift/settings.toml'), '[docs]\ndirs = []\nshadow = ["page.mdx"]')
+  const p = await project(root)
+  const inspect = async () => JSON.parse(await edit(root, { action: 'inspect', path }))
+  await edit(root, { action: 'annotate', path, revision: (await inspect()).revision, section: 'Intro', replacement: 'See example' })
+  expect((await readWorkerContext(p))?.text).toContain('Title → Intro')
+  const result = await TOOLS.find(row => row.name === 'shift_read')!.run(
+    { path, section: 'Intro', numbered: true },
+    main(() => project(root)),
+  )
+  if ('deny' in result) throw Error(result.deny)
+  expect(result.result).toContain('4 | One \uFFFD')
+  const revision = result.result.split('\n')[0]
+  await expect(edit(root, { action: 'replace', path, revision, edits: [{ section: 'Intro', replacement: 'Two' }] })).rejects.toThrow(
+    'Use line ranges',
+  )
+  await edit(root, { action: 'replace', path, revision, lines: '4', replacement: 'Two \uFFFD' })
+  expect(await readFile(join(root, path), 'utf8')).toBe(source.replace('One', 'Two'))
+  expect(await readMapped(p, path, 'Intro')).toContain('Two \uFFFD')
+  expect((await inspect()).sections[1].state).toBe('review')
+  const first = await TOOLS.find(row => row.name === 'shift_read')!.run(
+    { path, numbered: true },
+    main(() => project(root)),
+  )
+  if ('deny' in first) throw Error(first.deny)
+  await edit(root, { action: 'replace', path, revision: first.result.split('\n')[0], lines: '1', replacement: '# New title' })
+  expect(await readFile(join(root, path), 'utf8')).toBe(source.replace('Title', 'New title').replace('One', 'Two'))
+}, 15000)

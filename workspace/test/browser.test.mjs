@@ -3255,3 +3255,43 @@ test('Shadow Docs opens a unique heading path and keeps private hints outside th
   assert.doesNotMatch(await page.locator('article').innerText(), /Refresh|Device help/)
   assert.equal(await readFile(join(cwd, file), 'utf8'), source)
 })
+
+test('Shadow Docs edits MDX source and TXT ranges without interpreting syntax', async t => {
+  const { page, cwd, url } = await workspace(t)
+  const mdx = 'import Card from "./card.jsx"\r\n\r\n## Example\r\n<Card label={1 + 2} />\n<Card label={1 + 2} />\r\n## Next\r\nKeep\r\n'
+  const txt = '# Literal\r\n  Body  \r\nEnd\r\n'
+  await writeFile(join(cwd, 'page.mdx'), mdx)
+  await writeFile(join(cwd, 'manual.txt'), txt)
+  await writeFile(join(cwd, '.shift/settings.toml'), 'commit = true\n[docs]\ndirs = []\nshadow = ["page.mdx", "manual.txt"]')
+  const call = request => archiveCall(join(cwd, '.shift/history.db'), { file: 'manual.txt', ...request })
+  const { revision } = await call({ action: 'shadow-inspect' })
+  await call({ action: 'shadow-write', revision, section: 'Instructions', lines: '2', text: 'See body' })
+  for (const [file, title, expected, before, after] of [
+    ['page.mdx', 'Example', mdx, '1 + 2', '2 + 3'],
+    ['manual.txt', 'Instructions', txt, 'Body', 'Details'],
+  ]) {
+    await page.goto(url)
+    await page.locator('[data-page=map]').click()
+    await page.getByRole('button', { name: title, exact: true }).click()
+    const field = page.locator('article textarea')
+    const value = await field.inputValue()
+    assert.ok(value.includes(before))
+    assert.doesNotMatch(value, /Next|Literal|import Card/)
+    await field.fill(value.replace(before, after))
+    await field.fill(value)
+    const save = page.getByRole('button', { name: /^(Save|Сохранить)$/ })
+    assert.ok(await save.isDisabled())
+    await field.fill(value.replace(before, after))
+    const response = page.waitForResponse(r => r.url().includes('/document?') && r.request().method() !== 'GET')
+    await field.press('Control+Enter')
+    assert.ok((await response).ok())
+    assert.equal(await readFile(join(cwd, file), 'utf8'), expected.replace(before, after))
+    if (file.endsWith('.txt')) {
+      await page.locator('[data-shadow-hints] summary').click()
+      await page
+        .locator('[data-shadow-hints]')
+        .getByText(/Instructions.*(review|проверк)/)
+        .waitFor()
+    }
+  }
+})

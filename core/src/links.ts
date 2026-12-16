@@ -1,6 +1,6 @@
 import { KNOWLEDGE, knowledgeGroup } from './layout'
 import { headings } from './markdown'
-import { basename, isInside, normalize } from './paths'
+import { basename, documentFile, isInside, normalize } from './paths'
 import type { Project } from './project'
 import { archiveCall, hasArchive } from './saved'
 import { shadowShape, shadowTarget } from './shadow'
@@ -18,8 +18,8 @@ export async function knowledgeLinks(project: Project): Promise<KnowledgeLink[]>
 }
 
 // A link must be readable by shift_read and representable in a map file row.
-export function linkablePath(path: string) {
-  return isInside(path) && normalize(path) === path && path.endsWith('.md') && !/[\\:\0\r\n`]/.test(path)
+export function linkablePath(path: string, shadow = false) {
+  return isInside(path) && normalize(path) === path && documentFile(path, shadow) && !/[\\:\0\r\n`]/.test(path)
 }
 
 // Only headings that shift_read can address unambiguously are offered.

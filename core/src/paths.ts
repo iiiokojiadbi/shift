@@ -48,3 +48,7 @@ export function fromRoot(root: string, file: string): string {
 export function isInside(path: string): boolean {
   return path !== '' && !path.startsWith('/') && !path.split('/').includes('..')
 }
+
+export function documentFile(path: string, shadow = false) {
+  return path.endsWith('.md') || (shadow && (path.endsWith('.mdx') || path.endsWith('.txt')))
+}

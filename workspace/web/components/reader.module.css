@@ -102,6 +102,17 @@
   border-radius: var(--ui-radius);
   overflow-wrap: anywhere;
 }
+.source {
+  display: block;
+  width: 100%;
+  min-height: 50vh;
+  resize: vertical;
+  font: 14px/1.6 monospace;
+  tab-size: 2;
+  color: var(--ink);
+  background: var(--panel);
+  border: 0;
+}
 .draft :is(pre, table) {
   max-width: 100%;
 }

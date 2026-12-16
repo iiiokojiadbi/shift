@@ -126,7 +126,11 @@ export function acknowledgeWrite(
   ) {
     const saved = savedDocument(project, path, after, fingerprint)
     // A receipt covers only the text. A concurrent annotation still needs delivery.
-    if (doc.navigation !== undefined) saved.navigation = doc.navigation
+    if (doc.navigation !== undefined) {
+      saved.navigation = doc.navigation
+      saved.header = doc.header
+      if (doc.pending) saved.pending = doc.pending
+    }
     const documents = { ...map.documents, [path]: saved }
     return { ...looks, map: { ...map, documents } }
   }

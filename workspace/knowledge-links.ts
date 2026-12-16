@@ -21,7 +21,7 @@ async function targets(project: Project, wanted?: Set<string>) {
   const candidates = shadow ? Object.keys(shadow) : await docPaths(store, root, dirs, maxDepth)
   for (const path of candidates) {
     if (wanted && !wanted.has(path)) continue
-    if (!linkablePath(path) || path.startsWith(`${KNOWLEDGE}/`) || excludedDoc(settings, path)) continue
+    if (!linkablePath(path, !!shadow) || path.startsWith(`${KNOWLEDGE}/`) || excludedDoc(settings, path)) continue
     if (shadow) {
       const shape = shadow[path]?.shape
       if (shape && !shape.archived) rows.push(shadowTarget(path, shape))

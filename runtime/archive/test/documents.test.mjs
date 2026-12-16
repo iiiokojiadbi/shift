@@ -1,5 +1,17 @@
 import assert from 'node:assert/strict'
-import { existsSync, linkSync, mkdirSync, mkdtempSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  linkSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -191,4 +203,39 @@ test('Recreating the private directory invalidates both outline and numbered rea
   mkdirSync(dir)
   await Promise.all([map, numbered].map(result => assert.rejects(result, /Private directory changed/)))
   assert.equal(existsSync(cache), false)
+})
+
+test('UTF-8 keeps a literal replacement character and BOM, rejects malformed bytes and isolates the failure', async t => {
+  const { call, path, root } = fixture(t)
+  const text = '\uFEFF# Guide\r\nLiteral \uFFFD\r\n'
+  writeFileSync(path, Buffer.from(text))
+  writeFileSync(join(root, 'bad.txt'), Buffer.from([0xc3, 0x28]))
+  writeFileSync(join(root, 'nul.mdx'), 'a\0b')
+  const query = { action: 'shadow-list', paths: ['guide.md', 'bad.txt', 'nul.mdx'], metadata: true, cache: true }
+  for (let i = 0; i < 2; i++) {
+    const { entries } = await call(query)
+    assert.equal(entries['guide.md'].shape.boundaries[0][0], 'Guide')
+    for (const file of ['bad.txt', 'nul.mdx']) {
+      assert.equal(entries[file].stamp, 'unavailable')
+      await assert.rejects(call({ action: 'document-read', file }), /UTF-8/)
+    }
+  }
+  const row = await call({ action: 'document-read' })
+  assert.equal(row.text, text)
+  for (const bad of ['a\0b', 'bad\ud800'])
+    await assert.rejects(call({ action: 'document-write', revision: row.revision, text: bad }), /UTF-8/)
+  await call({ action: 'document-write', revision: row.revision, text: text.replace('Literal', 'Saved') })
+  assert.deepEqual(readFileSync(path), Buffer.from(text.replace('Literal', 'Saved')))
+})
+
+test('Shadow reads invalidate an editor revision after observing a removed file', async t => {
+  const { path, call } = fixture(t)
+  const read = () => call({ action: 'document-read', shadow: true })
+  writeFileSync(path, 'A')
+  const { revision } = await read()
+  rmSync(path)
+  assert.equal((await read()).text, null)
+  writeFileSync(path, 'A')
+  assert.equal(await call({ action: 'document-write', revision, text: 'Old draft' }), null)
+  assert.equal(readFileSync(path, 'utf8'), 'A')
 })

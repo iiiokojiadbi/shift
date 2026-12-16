@@ -7,7 +7,7 @@ import { currentHints, documentVersion } from '../core/src/documents'
 import { KNOWLEDGE } from '../core/src/layout'
 import { mechanismStatus } from '../core/src/mechanisms'
 import { ownerBudget } from '../core/src/owner-budget'
-import { basename, dirname, isInside } from '../core/src/paths'
+import { basename, dirname, documentFile, isInside } from '../core/src/paths'
 import type { Project } from '../core/src/project'
 import { checkKnowledge, checkOwner, isMechanism } from '../core/src/records'
 import { docRoots } from '../core/src/settings'
@@ -60,7 +60,12 @@ function claim(file: string) {
 function destination(project: Project, section: string, id?: string) {
   const { docs, files } = project.settings
   const path = section === 'decisions' ? files.owner : readingPath(id || '', docRoots(docs), docs.maxDepth)
-  if (!isInside(path) || /[\\:\0]/.test(path) || path.split('/').some(name => !name || name === '.') || !path.endsWith('.md'))
+  if (
+    !isInside(path) ||
+    /[\\:\0]/.test(path) ||
+    path.split('/').some(name => !name || name === '.') ||
+    !documentFile(path, !!docs.shadow.length && path !== files.owner && dirname(path) !== KNOWLEDGE)
+  )
     throw Error('Invalid Markdown path')
   const owner = path === files.owner
   const knowledge = dirname(path) === KNOWLEDGE

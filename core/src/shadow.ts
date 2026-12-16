@@ -1,12 +1,12 @@
 // The archive and the in-memory store produce the same compact projection.
 // Keep unnamed boundaries for change detection, but never offer them as links.
-import { frontmatter, pinned, shadowBoundaries, type ShadowHints, textFingerprint } from './markdown'
+import { frontmatter, type HeadingMode, pinned, reviewLabel, shadowBoundaries, type ShadowHints, textFingerprint } from './markdown'
 
 type Boundary = [address: string, line: number, body: number, alias?: string]
 
-export function shadowShape(text: string, managed = false) {
+export function shadowShape(text: string, managed = false, mode: HeadingMode = true) {
   const lines = text.split('\n')
-  const topics = shadowBoundaries(text)
+  const topics = shadowBoundaries(text, mode)
   const counts = new Map<string, number>()
   for (const { chain } of topics) {
     for (let i = 0; i < chain.length; i++) {
@@ -58,4 +58,25 @@ export function shadowSections(shape: ShadowShape, hints?: ShadowHints) {
   const real = shape.boundaries.filter(([name]) => name).map(([title, line]) => ({ title, line, summary: summaries.get(title) ?? '' }))
   const virtual = hints?.sections.filter(row => row.first !== undefined) ?? []
   return virtual.length ? real.concat(virtual.map(row => ({ ...row, line: row.first! + 1 }))).sort((a, b) => a.line - b.line) : real
+}
+
+export type ReviewWatch = { pending?: string[] }
+
+export function reviewWatch(hints?: ShadowHints): ReviewWatch {
+  return hints?.reviews?.length ? { pending: hints.reviews.map(row => row.title) } : {}
+}
+
+// Only transitions into or out of review matter. A moved candidate alone
+// must not repeat a notice, and a deleted annotation is not a confirmation.
+export function reviewChanges(prior: ReviewWatch, hints?: ShadowHints) {
+  const pending = new Set(prior.pending)
+  const changes: string[] = []
+  for (const review of hints?.reviews ?? []) {
+    if (!pending.delete(review.title)) changes.push(reviewLabel(review))
+  }
+  for (const title of pending) {
+    const active = title ? hints?.sections.some(row => row.title === title) : hints?.description
+    changes.push(`${title || 'File description'} — ${active ? 'verified' : 'annotation removed'}`)
+  }
+  return changes
 }

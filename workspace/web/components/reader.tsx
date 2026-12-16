@@ -2,9 +2,10 @@ import { render } from '@solidjs/web'
 import type { Editor } from '@tiptap/core'
 import { Plugin, PluginKey } from '@tiptap/pm/state'
 import { Decoration, DecorationSet } from '@tiptap/pm/view'
+import { diffArrays } from 'diff'
 import { createSignal, onSettled, Show } from 'solid-js'
 import type { ShadowHints } from '../../../core/src/markdown'
-import { sectionRange } from '../../../core/src/markdown'
+import { type HeadingMode, sectionRange, shadowMode } from '../../../core/src/markdown'
 import type { MechanismStatus } from '../../../core/src/mechanisms'
 import { budgetLevel, type OwnerBudget } from '../../../core/src/owner-budget'
 import { decisionPage, type Duration, groupCosts, permanentRecipients, type Recipient, saveDecisionPage } from '../../decisions'
@@ -115,7 +116,7 @@ function navigation(node: HTMLElement, props: Reader, editor?: Editor, initial =
     const href = (e.target as Element).closest('a')?.getAttribute('href')
     if (!href || /^https?:\/\//i.test(href)) return
     e.preventDefault()
-    if (!href.startsWith('#') && (!props.openDocument || !/^[^:?#\\]+\.md(?:#.*)?$/i.test(href) || href.startsWith('/'))) return
+    if (!href.startsWith('#') && (!props.openDocument || !/^[^:?#\\]+\.(?:mdx?|txt)(?:#.*)?$/i.test(href) || href.startsWith('/'))) return
     const url = new URL(href, new URL(props.path || '', 'https://workspace.invalid/'))
     const id = url.hash.slice(1)
     void run(async () => {
@@ -132,9 +133,32 @@ function navigation(node: HTMLElement, props: Reader, editor?: Editor, initial =
   })
 }
 
+// A textarea exposes LF even when the source mixes CRLF and LF.
+const fieldText = (text: string) => text.replace(/\r\n?/g, '\n')
+function sourceText(base: string, value: string, original: string) {
+  const endings = base.match(/\r\n?|\n/g) ?? []
+  const fallback = endings[0] ?? original.match(/\r\n?|\n/)?.[0] ?? '\n'
+  if (endings.every(end => end === fallback)) return value.replaceAll('\n', fallback)
+  const lines = value.split('\n')
+  if (lines.length === endings.length + 1) {
+    let index = 0
+    return value.replace(/\n/g, () => endings[index++]!)
+  }
+  const changes = diffArrays(fieldText(base).split('\n'), lines, { maxEditLength: 2048 })
+  if (!changes) throw Error(t('mixedEndings'))
+  let at = 0
+  const next: string[] = []
+  for (const change of changes) {
+    if (change.removed) at += change.count
+    else for (const _ of change.value) next.push(change.added ? fallback : (endings[at++] ?? fallback))
+  }
+  let i = 0
+  return value.replace(/\n/g, () => next[i++]!)
+}
+
 // A section is a view onto the full revision. Keep both sides, including the
 // original newlines, when the edited section is put back.
-function excerpt(source: string, heading: string, shadow = false, hints?: ShadowHints) {
+function excerpt(source: string, heading: string, shadow: HeadingMode = false, hints?: ShadowHints) {
   const { first, after } = sectionRange(source, heading, shadow, hints)
   const lines = source.split('\n')
   const start = lines.slice(0, first).join('\n').length + (first ? 1 : 0)
@@ -171,6 +195,8 @@ function TextView(props: Reader) {
       article(props)
     )
   const owner = edit.owner
+  const mode = !!edit.shadow && shadowMode(props.path ?? '')
+  const sourceEditor = mode === 'txt' || mode === 'mdx'
   let ownerEditor: Editor | undefined
   let original = props.text
   let revision: string | undefined = edit.revision
@@ -178,7 +204,7 @@ function TextView(props: Reader) {
   function currentSection() {
     if (!props.section) return
     try {
-      return excerpt(original, props.section, edit?.shadow, hints())
+      return excerpt(original, props.section, mode, hints())
     } catch {
       // The map can lag a renamed or duplicated heading. Keep the full file usable.
       return undefined
@@ -194,7 +220,8 @@ function TextView(props: Reader) {
       </>
     )
   const [base, setBase] = createSignal(initial)
-  const [value, setValue] = createSignal(initial)
+  const display = (text: string) => (sourceEditor ? fieldText(text) : text)
+  const [value, setValue] = createSignal(display(initial))
   const [generation, reset] = createSignal(1)
   const [check, setCheck] = createSignal(props.mechanism)
   const [busy, setBusy] = createSignal(false)
@@ -204,7 +231,7 @@ function TextView(props: Reader) {
   const [originalRecipients, setOriginalRecipients] = createSignal(readRecipients())
   const [budget, setBudget] = createSignal(edit.budget)
   const [audience, setAudience] = createSignal<(Recipient | null)[] | undefined>(originalRecipients()?.flat())
-  const dirty = () => base() !== value() || audience()?.join() !== originalRecipients()?.flat().join()
+  const dirty = () => display(base()) !== value() || audience()?.join() !== originalRecipients()?.flat().join()
   function ready() {
     if (busy()) return false
     if (dirty()) throw Error(t('saveBeforeLink'))
@@ -232,6 +259,7 @@ function TextView(props: Reader) {
     setBusy(true)
     let text = value()
     try {
+      if (sourceEditor) text = sourceText(base(), text, original)
       if (owner) {
         const order = ownerEditor?.state.doc.content.content
           .filter(node => node.type.name === 'heading' && node.attrs.level === 2)
@@ -239,6 +267,7 @@ function TextView(props: Reader) {
         text = saveDecisionPage(original, owner, text, audience(), order)
       }
       if (part) text = part.replace(text)
+      if (sourceEditor && original.startsWith('\uFEFF') && !text.startsWith('\uFEFF')) text = '\uFEFF' + text
       // Older workspace servers return only the saved text. Check it again
       // before using a fresh revision for the next write.
       if (!revision) {
@@ -276,7 +305,7 @@ function TextView(props: Reader) {
     setOriginalRecipients(current)
     setAudience(current?.flat())
     setDiscard(false)
-    setValue(text)
+    setValue(display(text))
     setProblem('')
     reset(n => n + 1)
   }
@@ -316,11 +345,17 @@ function TextView(props: Reader) {
         <Action label={t('cancel')} disabled={busy() || !dirty()} action={() => setDiscard(true)} />
         <Action label={t('save')} primary disabled={busy() || !dirty()} action={save} />
       </div>
-      <Show keyed when={!dirty() && (hints()?.description || hints()?.sections.length) ? hints() : undefined}>
+      <Show keyed when={!dirty() && (hints()?.description || hints()?.sections.length || hints()?.reviews?.length) ? hints() : undefined}>
         {current => (
           <details data-shadow-hints="" class={styles.proof}>
             <summary>{t('shadowHints')}</summary>
             {current.description && <p>{current.description}</p>}
+            {current.reviews?.map(item => (
+              <p>
+                {t('shadowReview', { name: item.title || t('shadowDescription') })}
+                {item.candidate && ` · ${item.candidate.first + 1}–${item.candidate.after}`}
+              </p>
+            ))}
             {current.sections.map(item => (
               <p>
                 <strong>{item.title}</strong>
@@ -333,27 +368,41 @@ function TextView(props: Reader) {
       </Show>
       <article class={styles.draft} inert={busy()}>
         <Show keyed when={generation()}>
-          {_key => (
-            <Visual
-              name="record"
-              owner={owner}
-              generatedToc={!!edit.generatedToc}
-              groupCosts={owner ? groupCosts(original, owner, budget()) : undefined}
-              initialRecipients={originalRecipients()}
-              recipientsChanged={setAudience}
-              ready={editor => {
-                if (owner) ownerEditor = editor
-                navigation(editor.view.dom, props, editor, generation() === 1)
-              }}
-              label={t('document')}
-              value={base()}
-              change={text => {
-                setProblem('')
-                setValue(text)
-              }}
-              onKeyDown={shortcut}
-            />
-          )}
+          {_key =>
+            sourceEditor ? (
+              <textarea
+                class={styles.source}
+                aria-label={t('document')}
+                spellcheck={false}
+                value={base()}
+                onInput={event => {
+                  setProblem('')
+                  setValue(event.currentTarget.value)
+                }}
+                onKeyDown={shortcut}
+              />
+            ) : (
+              <Visual
+                name="record"
+                owner={owner}
+                generatedToc={!!edit.generatedToc}
+                groupCosts={owner ? groupCosts(original, owner, budget()) : undefined}
+                initialRecipients={originalRecipients()}
+                recipientsChanged={setAudience}
+                ready={editor => {
+                  if (owner) ownerEditor = editor
+                  navigation(editor.view.dom, props, editor, generation() === 1)
+                }}
+                label={t('document')}
+                value={base()}
+                change={text => {
+                  setProblem('')
+                  setValue(display(text))
+                }}
+                onKeyDown={shortcut}
+              />
+            )
+          }
         </Show>
       </article>
       {related && (

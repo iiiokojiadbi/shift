@@ -77,3 +77,12 @@ test('Short answers require meaningful neighbors and footnotes cannot hide a ref
   const body = '# First\nSteps[^1].\n# Next\n[^1]: Use [guide].\n\n[guide]: prod.md'
   assert.equal(anchorIndex(body.replace('prod', 'test')).locate(section(body, '2')).verified, false)
 })
+
+test('MDX virtual anchors distinguish prose, fenced examples and component code', () => {
+  const source = (before = '', after = '') => ['## Title', before, note, after].join('\n')
+  for (const text of [source(), source('~~~', '~~~')]) {
+    const row = { title, virtual: true, anchor: anchorIndex(text, 'mdx').capture(title, '3') }
+    for (const changed of [source('{/*', '*/}'), source('<Card title="', '" />')])
+      assert.equal(anchorIndex(changed, 'mdx').locate(row).verified, false)
+  }
+})

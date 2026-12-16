@@ -3,7 +3,7 @@ import { workerAccess } from './docs'
 import { DOCUMENT_CONFLICT, documentVersion, shadowRecord } from './documents'
 import { DIR, GLOSSARY, NAMES, recordName, SHIFT_FILE, storageName } from './layout'
 import { pendingMap } from './map-import'
-import { headings, sectionRange, type ShadowHints } from './markdown'
+import { type HeadingMode, headings, sectionRange, type ShadowHints, shadowMode } from './markdown'
 import { mechanismNotice, verifyMechanism } from './mechanisms'
 import { budgetNotice, ownerSnapshot } from './owner-budget'
 import { keepRecordsOut } from './privacy'
@@ -62,7 +62,7 @@ export function replacePassage(text: string, find: string, replacement: string, 
   return text.slice(0, start + at) + replacement + text.slice(start + at + find.length)
 }
 
-export function numberedText(text: string, section?: string, shadow = false, hints?: ShadowHints) {
+export function numberedText(text: string, section?: string, shadow: HeadingMode = false, hints?: ShadowHints) {
   const range = section === undefined ? { first: 0, after: undefined } : sectionRange(text, section, shadow, hints)
   return recordLines(text)
     .slice(range.first, range.after)
@@ -118,7 +118,7 @@ function readSelection(text: string, raw: Record<string, unknown>) {
 }
 
 // Locate all bodies in the same source. Leave headings, summaries and boundary whitespace in place.
-export function editBatch(text: string, edits: unknown, shadow = false) {
+export function editBatch(text: string, edits: unknown, shadow: HeadingMode = false) {
   if (!Array.isArray(edits) || !edits.length) throw Error('Supply a nonempty edits array.')
   const rows = recordLines(text)
   if (edits.some(edit => edit?.lines !== undefined)) {
@@ -137,6 +137,7 @@ export function editBatch(text: string, edits: unknown, shadow = false) {
     }
     return rows.join('')
   }
+  if (shadow === 'txt' || shadow === 'mdx') throw Error('Use line ranges to edit plain text or MDX.')
   const outline = headings(text, shadow)
   const changes = edits
     .map(edit => {
@@ -182,7 +183,7 @@ export function editBatch(text: string, edits: unknown, shadow = false) {
   return next
 }
 
-function replacementText(text: string, raw: Record<string, unknown>, shadow = false) {
+function replacementText(text: string, raw: Record<string, unknown>, shadow: HeadingMode = false) {
   if (raw.edits !== undefined) {
     if (['replacement', 'lines', 'find', 'section'].some(k => raw[k] !== undefined))
       throw Error('Use edits without lines, find, section or replacement at the top level.')
@@ -203,7 +204,8 @@ async function editDocument(p: Project, raw: Record<string, unknown>, receipt?: 
   const revision = field(raw, 'revision')
   const current = await documentVersion(p, path)
   if (current.revision !== revision) throw Error(DOCUMENT_CONFLICT)
-  const text = replacementText(current.text, raw, !!p.settings.docs.shadow.length)
+  let text = replacementText(current.text, raw, p.settings.docs.shadow.length ? shadowMode(path) : false)
+  if (raw.lines !== 'all' && current.text.startsWith('\uFEFF') && !text.startsWith('\uFEFF')) text = '\uFEFF' + text
   const saved = await documentVersion(p, path, { revision, text })
   await receipt?.(p, path, current.text, saved.text).catch(() => {})
   return `${path} ${saved.revision}`

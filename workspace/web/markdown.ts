@@ -45,7 +45,7 @@ export function markdown(text: string, linkCases: boolean | string[] = false) {
       if (/^https?:\/\//i.test(href)) {
         node.properties.target = '_blank'
         node.properties.rel = ['noopener', 'noreferrer']
-      } else if (!/^(?:#|[^:?#\\]*\.md(?:#|$))/i.test(href) || href.startsWith('/')) delete node.properties.href
+      } else if (!/^(?:#|[^:?#\\]*\.(?:mdx?|txt)(?:#|$))/i.test(href) || href.startsWith('/')) delete node.properties.href
     }
   })
   return safe
