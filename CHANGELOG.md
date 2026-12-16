@@ -2,6 +2,21 @@
 
 The adapters share the project's version number. Newest first.
 
+## 0.63.0
+
+**Upgrade note** — [Update all clients and the workspace CLI](docs/install.md#upgrade-an-existing-project) together and restart the workspace server. Older clients can drop the Shadow Docs setting or disable Shift when they encounter the new [terminal roles table](docs/workflow.md#named-terminal-workers). Existing projects keep their documentation mode and glossary location.
+
+### Added
+
+- [Shadow Docs](docs/records.md#settings) maps existing Markdown, MDX and plain text without adding markup to the files. Save descriptions, section hints and named passages privately in each working tree. Use `sft shadow-import` to preview a move from Managed documentation.
+- Virtual sections follow a passage when it moves. If the text changes or the match becomes ambiguous, Shift asks each reader to review it. `doc_outline` shows the reason and any candidate lines.
+- New projects use [a project glossary](docs/records.md#choose-the-glossary-location) when the root path is free. The first term creates `GLOSSARY.md`. Use `sft glossary-export` to preview a private glossary before sharing it.
+- The [terminal mod](docs/workflow.md#named-terminal-workers) can assign shared editing or read-only access by launch name. Built-in helpers remain read-only.
+
+### Changed
+
+- Sessions in the same working tree reuse document outlines. The editor stores content digests in place of full document copies. The [workspace activity log](docs/workspace.md#read-the-context) stores identical results once while retaining separate read events.
+
 ## 0.62.0
 
 **Upgrade note** — Update Shift in every client sharing your home directory before [adding the OMP roles table](docs/workflow.md#named-omp-workers) to `~/.shift/clients.toml`. Version 0.61.0 disables Shift when it encounters this table.
