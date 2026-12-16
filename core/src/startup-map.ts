@@ -1,0 +1,158 @@
+import { dirname } from './paths'
+import type { DocumentSizes } from './shadow'
+
+export type MapItem = {
+  path: string
+  entry: string
+  headings: number
+  virtual: number
+  description: 'current' | 'review' | 'missing'
+  sizes?: DocumentSizes
+}
+export type MapBudget = { full: string; limit: number; items: MapItem[] }
+export type StartupMap = {
+  text: string
+  tokens: number
+  fullTokens: number
+  folded: string[]
+  overflow: string[]
+  reserveUsed: number
+  estimated?: boolean
+}
+
+type Count = (text: string) => number
+export const PATH_RESERVE = 1000
+const header = '## Documents'
+const directions =
+  'Use doc_outline(path) for a file or folder, shift_read for the full map. (N) counts headings without a description. File and outline sizes are chars/tokens.'
+
+function compact(item: MapItem) {
+  const { path, entry, virtual, headings, sizes, description } = item
+  const [first, ...lines] = entry.split('\n')
+  const status = description === 'current' ? '' : description === 'review' ? ' · description needs review' : ' · no description'
+  const file = sizes
+    ? ` · file ${sizes.file.characters}/${sizes.file.tokens} · outline ${sizes.outline.characters}/${sizes.outline.tokens}`
+    : ''
+  const counts = `  ${headings} headings${virtual ? ` + ${virtual} virtual` : ''}${file}${status} · doc_outline`
+  // Keep a linked heading with its target. Never output a summary on its own.
+  const groups: string[][] = []
+  for (const line of lines) {
+    if (!line) continue
+    if (!groups.length || /^  (?:- |pinned|↳)/.test(line)) groups.push([])
+    groups.at(-1)!.push(line)
+  }
+  const linked = (group: string[]) => group.some(line => line.trimStart().startsWith('↳ ')) || group[0]?.startsWith('  pinned')
+  const selected = groups.filter(group => linked(group) || (group[0]?.endsWith('\\') && group.length > 1))
+  const priority = groups.some(linked) ? 2 : description !== 'missing' || selected.length || virtual ? 1 : 0
+  const fold = (groups: string[][]) => [first, counts, ...groups.flat()].join('\n')
+  const brief = fold(selected)
+  // A tiny unannotated entry can cost less than its detailed counters.
+  const index = !priority && headings < 10 && (sizes?.file.tokens ?? 0) < 5000 ? `${first} (${headings})` : brief
+  const bare = '- `' + path + '`'
+  return {
+    path,
+    priority,
+    original: entry,
+    text: entry,
+    brief,
+    index,
+    linked: fold(selected.filter(linked)),
+    short: fold([]),
+    plain: priority ? entry : bare,
+    // Prefer keeping the cost of opening a book over a small heading count.
+    book: index === brief,
+    described: first!,
+    bare,
+  }
+}
+
+// Only paths that would otherwise disappear can draw on the fixed reserve.
+// Prefer naming each file, then group by folder, then fall back to the root.
+function overflowNotes(paths: string[]) {
+  const prompt = `### Outside the startup budget
+
+${paths.length} document paths did not fit. Use doc_outline(path, filter, page) on a folder or "./". Flag noisy roots and suggest concise descriptions for useful entry points.`
+  const folders = new Map<string, number>()
+  for (const path of paths) folders.set(dirname(path), (folders.get(dirname(path)) ?? 0) + 1)
+  const list = (lines: string[]) => prompt + '\n' + lines.join('\n')
+  return [list(paths.map(path => '- `' + path + '`')), list([...folders].map(([path, n]) => `- ${path}/ — ${n} documents`)), prompt]
+}
+
+// Select from the visible Documents section after adding links. Entry costs
+// rank candidates. Only a count of the joined text can admit a plan.
+export function fitDocuments({ full, limit, items }: MapBudget, count: Count): StartupMap {
+  const fullTokens = count(full)
+  const complete = { text: full, tokens: fullTokens, fullTokens, folded: [], overflow: [], reserveUsed: 0 }
+  if (fullTokens <= limit) return complete
+  const rows = items.map(compact)
+  const join = () => [header, directions, ...rows.map(r => r.text).filter(Boolean)].join('\n\n')
+  const folded = () => rows.filter(r => r.text !== r.original).map(r => r.path)
+  let cost = 0
+  function check() {
+    const text = join()
+    cost = count(text)
+    return cost <= limit ? { ...complete, text, tokens: cost, folded: folded() } : undefined
+  }
+  let ready = check()
+  if (ready) return ready
+  // Avoid encoding identical candidates at successive levels.
+  const costs = new Map<string, number>()
+  function weight(text: string) {
+    if (!costs.has(text)) costs.set(text, count(text))
+    return costs.get(text)!
+  }
+  for (const level of ['brief', 'index', 'plain', 'linked', 'short', 'described', 'bare'] as const) {
+    const savings = rows
+      .filter(row => row.text !== row[level])
+      .map(row => ({ row, gain: weight(row.text) - weight(row[level]) }))
+      .filter(x => x.gain > 0)
+      .sort((a, b) => {
+        if (level === 'plain' && a.row.book !== b.row.book) return a.row.book ? 1 : -1
+        if (level === 'bare' && a.row.priority !== b.row.priority) return a.row.priority - b.row.priority
+        return b.gain - a.gain
+      })
+    let i = 0
+    while (i < savings.length) {
+      do {
+        const { row, gain } = savings[i++]!
+        cost -= gain
+        row.text = row[level]
+      } while (cost > limit && i < savings.length)
+      ready = check()
+      if (ready) return ready
+    }
+  }
+  // Before using the reserve, try all paths with just a directory pointer.
+  // Removing one complete row at a time must never add counters or headings.
+  const directory = [header, 'Use doc_outline(path) for files and folders.'].join('\n\n')
+  const list = () => [directory, ...rows.map(row => row.text).filter(Boolean)].join('\n')
+  const byFolder = new Map<string, number>()
+  for (const row of rows) {
+    const folder = dirname(row.path)
+    byFolder.set(folder, (byFolder.get(folder) ?? 0) + weight(row.text))
+  }
+  const ranked = [...rows].sort((a, b) => a.priority - b.priority || byFolder.get(dirname(b.path))! - byFolder.get(dirname(a.path))!)
+  let base = list()
+  let costLeft = count(base)
+  let next = 0
+  while (costLeft > limit && next < ranked.length) {
+    do {
+      const row = ranked[next++]!
+      costLeft -= weight(row.text + '\n')
+      row.text = ''
+    } while (costLeft > limit && next < ranked.length)
+    base = list()
+    costLeft = count(base)
+  }
+  const paths = rows.filter(row => !row.text).map(row => row.path)
+  const baseTokens = count(base)
+  if (!paths.length) return { ...complete, text: base, tokens: baseTokens, folded: folded() }
+  for (const note of overflowNotes(paths)) {
+    const text = base + '\n\n' + note
+    if (count('\n\n' + note) > PATH_RESERVE) continue
+    const tokens = count(text)
+    const reserveUsed = tokens - baseTokens
+    if (reserveUsed <= PATH_RESERVE) return { text, tokens, fullTokens, folded: folded(), overflow: paths, reserveUsed }
+  }
+  throw Error('Invalid document budget')
+}

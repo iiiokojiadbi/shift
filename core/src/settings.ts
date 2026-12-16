@@ -27,6 +27,7 @@ export type DocsSettings = {
   shadow: string[]
   exclude: string[]
   maxDepth: number
+  startupTokens: number
   maxPinned: number
   toc: boolean
   maxDescription: number | null
@@ -57,6 +58,7 @@ export const DEFAULT_SETTINGS: Settings = {
     shadow: [],
     exclude: [],
     maxDepth: DOCS_MAX_DEPTH,
+    startupTokens: 12000,
     maxPinned: DOCS_PINNED_MAX_CHARS,
     toc: false,
     maxDescription: null,
@@ -73,6 +75,8 @@ const KINDS = {
   files: (value: Value) => (Array.isArray(value) && value.every(isInside) ? null : 'a list of files inside the project'),
   docs: (value: Value) => (Array.isArray(value) && value.every(isInside) ? null : 'a list of folders or documents inside the project'),
   limit: (value: Value) => (typeof value === 'number' && Number.isSafeInteger(value) && value > 0 ? null : 'a safe whole number above 0'),
+  budget: (value: Value) =>
+    typeof value === 'number' && Number.isSafeInteger(value) && value >= 64 ? null : 'a safe whole number of at least 64',
   count: (value: Value) =>
     typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? null : 'a safe whole number of 0 or more',
   placement: (value: Value) => ((PLACEMENTS as readonly unknown[]).includes(value) ? null : `one of ${quote(PLACEMENTS)}`),
@@ -189,6 +193,13 @@ export const SETTING_KEYS: readonly Key[] = [
     kind: 'docs',
     at: ['docs', 'shadow'],
     about: 'Shadow Docs roots. Set dirs = [] before selecting .md, .mdx or .txt files or directories here. No markup or automatic edits.',
+  },
+  {
+    key: 'docs.startup_tokens',
+    since: '0.64.0',
+    kind: 'budget',
+    at: ['docs', 'startupTokens'],
+    about: 'Token budget for the Shadow Docs startup map (minimum 64, default 12000). Knowledge and other records are separate.',
   },
   {
     key: 'docs.max_pinned',

@@ -283,7 +283,20 @@ const ROWS: readonly Row[] = [
 
       if (path === null) return { deny: "path is the document, from the project's root." }
       try {
-        return { result: await docOutline(await call.project(), path, call.role !== 'main') }
+        const { section, filter, page } = raw
+        if (
+          (section !== undefined && typeof section !== 'string') ||
+          (filter !== undefined && typeof filter !== 'string') ||
+          (page !== undefined && typeof page !== 'number')
+        )
+          return { deny: 'Use text for section and filter and a number for page.' }
+        return {
+          result: await docOutline(await call.project(), path, call.role !== 'main', {
+            section: section?.trim(),
+            filter: filter?.trim(),
+            page,
+          }),
+        }
       } catch (error) {
         return { deny: String(error) }
       }

@@ -267,7 +267,7 @@ The main session sees the active `knowledge` setting at startup, in `shift_guide
 The map stays inside `.shift` in every project. Its logical name is `.shift/SHIFT.md`, stored in the working database by default. The placement decision applies to the documents and knowledge it points to. During an [upgrade](#upgrading-an-existing-project), a temporary marker identifies map rules staged for migration until the settings write succeeds. A retry preserves independent edits to the internal map. While an import is pending, session context and snapshots omit uncommitted rules.
 
 ## Settings
-<!-- shift:summary Choose a documentation mode, import existing navigation, bind private sections and configure project settings. -->
+<!-- shift:summary Choose a documentation mode, set the startup map budget, import navigation and bind private sections. -->
 
 In `.shift/settings.toml`, the `dirs` and `shadow` lists under `[docs]` select how Shift handles project documentation. There is no separate mode key.
 
@@ -279,13 +279,22 @@ In `.shift/settings.toml`, the `dirs` and `shadow` lists under `[docs]` select h
 [docs]
 dirs = []
 shadow = ["documentation", "README.md"]
+startup_tokens = 12000
 ```
 
 Keep Managed roots empty when Shadow Docs is active. The same depth limit and file exclusions apply. Shift skips private records, main-only extras and linked files. It leaves tables of contents alone and requires no frontmatter or summary comments. Open a document with `shift_read`. Use `doc_outline` for heading paths and line numbers. For Markdown and MDX, Shift recognizes ATX headings (`#` through `######`) outside fenced code and leading frontmatter. An unnamed heading marks a boundary and has no address. A unique title or a path such as `Users → Refresh` selects a section. For indistinguishable siblings, open their parent or the file.
 
 Shift reads MDX as source. It skips multiline JSX attributes, expressions and module declarations when scanning for headings. It never loads components or runs JavaScript. This is a static scan, so check the source for complex syntax. Use line ranges for MDX and text edits. A section inside a component can include the closing JSX tag. Plain text has no automatic headings. Use a virtual section to name lines in a `.txt` file. A literal U+FFFD character is valid. Malformed UTF-8 and NUL make just that file unavailable.
 
-At startup and after a shift, a Shadow Docs map over 12,000 characters before local knowledge lists every path and available description. Use `doc_outline(path)` for headings, summaries and line numbers, then `shift_read(path, section)` for the text. Smaller maps include the headings and summaries immediately. An explicit map read and the workspace map always show the full outline. Runbooks, experience and mechanisms keep their existing navigation.
+**Startup map budget.** In Shadow Docs, `[docs] startup_tokens` defaults to 12,000 tokens. Use an integer of at least 64. Only the visible **Documents** section counts, including its title, links and navigation instructions. Knowledge, owner decisions, the glossary and other records are separate. Shift measures the joined section with the local o200k_base tokenizer. If unavailable, Shift uses the UTF-8 byte count as a conservative upper bound and labels the estimate in the size report. Changing the setting affects the next start or shift. It leaves the delivered context and change notices intact.
+
+If the map fits, every entry stays intact. Otherwise Shift folds expensive outlines first. A folded book keeps its path, verified description or description status, heading and virtual section counts, and file and outline sizes in characters and tokens when available. Short entries without descriptions may show just a path and heading count in parentheses. Links to knowledge and verified section hints take priority over plain headings. A long source with a short outline can stay open.
+
+Before spending the reserve, Shift can reduce entries to paths alone. It drops small heading counts before size details for large books. When paths still do not fit, **Outside the startup budget** names the remaining files or groups them by folder with counts. A fixed reserve of up to 1,000 tokens pays only for this notice. If even the folders exceed it, the notice gives the total and points to the root. Review noisy roots and suggest better starting points. Check [Context size](workspace.md#read-the-context) for the complete list.
+
+- Use `doc_outline(path="./")` to browse the visible tree. For example, `doc_outline(path="documentation/", filter="token", page=2)` returns the second page of matching paths or descriptions. Folder pages contain up to 50 rows.
+- Use `doc_outline(path)` for a full file outline with line numbers. Supply `page` for 50 rows at a time or `section` for a unique heading and its descendants. Read the text with `shift_read(path, section)`. An explicit read of `.shift/SHIFT.md` and the workspace map retain the full outline.
+- When you work on a large or folded document, explain what it contains and when to open it. Check hints marked for review against the source. Add summaries where they improve navigation. If unrelated topics are hard to find together, suggest separate pages and check links. Keep a single reference or generated file intact and use private navigation. Read-only helpers report gaps to the main session. Missing hints never block a shift.
 
 Main and editable workers can save optional private hints. Use `shift_record(action="inspect", path="documentation/backend/auth.md")` to see the current revision. Call `shift_record(action="annotate", path=…, revision=…, replacement=…)` to describe the file. Add `section="Users → Refresh"` to update just that summary. An empty replacement removes the selected hint. Reread the document and inspect again after a conflict.
 

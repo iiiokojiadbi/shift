@@ -7,6 +7,7 @@ import {
   savedHeader,
   shadowIndex,
   shadowMapIndex,
+  shadowPresentation,
   TOC_END,
   TOC_START,
   workerAccess,
@@ -187,7 +188,12 @@ export async function observeMap(
     ? ((files && takeShadowSnapshot(files)) ?? (await shadowMapIndex(project)))
     : undefined
   if (snapshot) stamps = await docStamps(project, snapshot)
-  let source = (files ? files.find(file => file.path === path)?.text : await mapForObservation(project, snapshot)) ?? ''
+  let source =
+    (snapshot
+      ? (shadowPresentation.get(snapshot)?.source ?? (await mapForObservation(project, snapshot)))
+      : files
+        ? files.find(file => file.path === path)?.text
+        : await mapForObservation(project)) ?? ''
   const check = contentCheck(previous)
   const shadow = (key: string) => snapshot && !key.startsWith(`${KNOWLEDGE}/`)
   const read = (key: string) => project.store.read(`${project.root}/${key}`)

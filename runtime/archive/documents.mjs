@@ -17,7 +17,7 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { anchorIndex, documentFile, managedNavigation, shadowMode, shadowShape } from './anchors.mjs'
+import { anchorIndex, characterCount, documentFile, managedNavigation, outlineText, shadowMode, shadowShape } from './anchors.mjs'
 import { contentID } from './records.mjs'
 import { openStore } from './store.mjs'
 
@@ -241,7 +241,8 @@ function cacheForMap(history) {
 // Trust a signature only after a read made outside that window. Never refresh
 // an access time on hits or stamp a failed read as clean.
 const tick = 2000
-const indexVersion = 3
+// Includes file and outline sizes measured with o200k_base. Bump when either representation changes.
+const indexVersion = 4
 
 // Keep large outlines off SQLite overflow pages as far as possible. A scan
 // looks up adjacent keys repeatedly, even when none of the Markdown changed.
@@ -279,7 +280,16 @@ function projectedEntry(db, updates, root, source, record) {
   const { digest } = snapshot
   if (previous?.digest !== digest) {
     const hints = record.versions.length || record.managed ? navigation(root, record, snapshot).hints : undefined
-    data = { shape: shadowShape(snapshot.text, hints?.managed, shadowMode(record.path)), ...(hints ? { hints } : {}) }
+    const shape = shadowShape(snapshot.text, hints?.managed, shadowMode(record.path))
+    data = { shape, ...(hints ? { hints } : {}) }
+    try {
+      const { tokens } = require('./tokens.mjs')
+      const size = text => ({ characters: characterCount(text), tokens: tokens(text) })
+      data.sizes = { file: size(snapshot.text), outline: size(outlineText(record.path, shape, hints)) }
+    } catch {
+      // Tokenizer availability must not decide whether a document exists.
+      return data
+    }
     if (db) {
       try {
         updates.set(shapeKey, packShape(data))

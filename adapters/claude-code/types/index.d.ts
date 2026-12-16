@@ -121,7 +121,7 @@ declare module 'claude-code' {
     mcp__shift__shift_read:
       | { path: string; section?: string; numbered?: boolean }
       | { reads: Array<{ path: string; section?: string; numbered?: boolean }> }
-    mcp__shift__doc_outline: { path: string }
+    mcp__shift__doc_outline: { path: string; section?: string; filter?: string; page?: number }
     mcp__shift__docs_mentioning: { file: string } | { files: string[] }
   }
 

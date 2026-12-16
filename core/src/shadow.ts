@@ -1,6 +1,15 @@
 // The archive and the in-memory store produce the same compact projection.
 // Keep unnamed boundaries for change detection, but never offer them as links.
-import { frontmatter, type HeadingMode, pinned, reviewLabel, shadowBoundaries, type ShadowHints, textFingerprint } from './markdown'
+import {
+  frontmatter,
+  type HeadingMode,
+  lineCount,
+  pinned,
+  reviewLabel,
+  shadowBoundaries,
+  type ShadowHints,
+  textFingerprint,
+} from './markdown'
 
 type Boundary = [address: string, line: number, body: number, alias?: string]
 
@@ -22,6 +31,7 @@ export function shadowShape(text: string, managed = false, mode: HeadingMode = t
     return row
   })
   return {
+    lines: lineCount(text),
     hash: textFingerprint(text),
     intro: textFingerprint(
       lines
@@ -79,4 +89,34 @@ export function reviewChanges(prior: ReviewWatch, hints?: ShadowHints) {
     changes.push(`${title || 'File description'} — ${active ? 'verified' : 'annotation removed'}`)
   }
   return changes
+}
+
+export type TextSize = { characters: number; tokens: number }
+export type DocumentSizes = { file: TextSize; outline: TextSize }
+export function characterCount(text: string) {
+  let count = 0
+  for (const _char of text) count++
+  return count
+}
+
+export function outlineText(path: string, shape: ShadowShape, hints?: ShadowHints, range?: { first: number; after?: number }) {
+  const rows = shadowSections(shape, hints).filter(
+    row => !range || (row.line > range.first && (range.after === undefined || row.line <= range.after)),
+  )
+  const titles = range ? new Set(rows.map(row => row.title)) : undefined
+  const reviews = hints?.reviews?.filter(
+    review =>
+      !range ||
+      !review.title ||
+      titles?.has(review.title) ||
+      (review.candidate && review.candidate.first >= range.first && (range.after === undefined || review.candidate.after <= range.after)),
+  )
+  return [
+    `${path} — ${shape.lines} lines`,
+    hints?.description || (!hints?.reviews?.some(h => !h.title) && (shape.lines >= 200 || rows.length >= 30) ? 'No file description.' : ''),
+    ...(reviews?.map(reviewLabel) ?? []),
+    ...rows.map(h => [`${h.line}  ${h.title}`, h.summary].filter(Boolean).join(' — ')),
+  ]
+    .filter(Boolean)
+    .join('\n')
 }

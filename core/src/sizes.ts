@@ -1,9 +1,11 @@
-import { mapBounds, mapParts, readMapped, shadowIndex } from './docs'
-import { handBack, sessionFiles, taskCounts } from './flows'
+import { mapBounds, mapParts, readMapped, type ShadowIndex, shadowPresentation } from './docs'
+import { handBack, sessionFiles, takeShadowSnapshot, taskCounts } from './flows'
 import { BOARD, KNOWLEDGE, KNOWLEDGE_GROUPS, knowledgeGroup, LETTER, NAMES } from './layout'
 import { ownerGroups, textCounts } from './owner-budget'
 import type { Project } from './project'
 import { archiveCall, hasArchive, NEXT_SAVED, type SavedEntry } from './saved'
+import { characterCount, type DocumentSizes, type TextSize } from './shadow'
+import { PATH_RESERVE } from './startup-map'
 import {
   continuePrompt,
   fileBlock,
@@ -47,10 +49,71 @@ type Source = {
   path?: string
   children?: Source[]
   target?: 'record' | 'document' | 'decisions' | 'history' | 'letter'
+  size?: TextSize
   remainder?: Kind
 }
-export type SizeRow = Pick<Source, 'kind' | 'path' | 'target'> & { tokens: number; children?: SizeRow[] }
-export type SizeTree = { role: Role; method: 'o200k_base' | 'estimate'; total: number; included: SizeRow[]; outside: SizeRow[] }
+export type SizeRow = Pick<Source, 'kind' | 'path' | 'target'> & TextSize & { children?: SizeRow[] }
+type DocumentRow = {
+  path: string
+  available: boolean
+  folded: boolean
+  overflow: boolean
+  description: boolean
+  summaries: number
+  reviews: number
+  headings: number
+  virtual: number
+  sizes?: DocumentSizes
+}
+type DocumentsReport = {
+  limit: number
+  reserve: number
+  reserveUsed: number
+  overflow: number
+  startup: TextSize
+  full: TextSize
+  estimated: boolean
+  rows: DocumentRow[]
+}
+
+function documentsReport(snapshot: ShadowIndex, limit: number): DocumentsReport | undefined {
+  const presentation = shadowPresentation.get(snapshot)
+  if (!presentation) return
+  const { plan } = presentation
+  const folded = new Set(plan.folded)
+  const overflow = new Set(plan.overflow)
+  const rows = Object.entries(snapshot).map(([path, { shape, hints, sizes }]) => ({
+    path,
+    available: !!shape,
+    folded: folded.has(path),
+    overflow: overflow.has(path),
+    description: !!hints?.description,
+    summaries: hints?.sections.filter(h => h.summary).length ?? 0,
+    reviews: hints?.reviews?.length ?? 0,
+    headings: shape?.boundaries.filter(([title]) => title).length ?? 0,
+    virtual: hints?.sections.filter(h => h.first !== undefined).length ?? 0,
+    sizes,
+  }))
+  return {
+    limit,
+    reserve: PATH_RESERVE,
+    reserveUsed: plan.reserveUsed,
+    overflow: overflow.size,
+    estimated: !!plan.estimated,
+    startup: { characters: characterCount(plan.text), tokens: plan.tokens },
+    full: { characters: characterCount(presentation.full), tokens: plan.fullTokens },
+    rows,
+  }
+}
+
+export type SizeTree = {
+  documents?: DocumentsReport
+  role: Role
+  method: 'o200k_base' | 'estimate'
+  total: number
+  included: SizeRow[]
+  outside: SizeRow[]
+}
 
 function grouped(rows: Source[]): Source[] {
   const groups = ['documentation', ...KNOWLEDGE_GROUPS] as const
@@ -63,7 +126,13 @@ function grouped(rows: Source[]): Source[] {
 }
 
 // Send text only to the bundled local process. Only counts and path metadata leave the report.
-async function measure(project: Project, role: Role, included: Source[], outside: Source[]): Promise<SizeTree> {
+async function measure(
+  project: Project,
+  role: Role,
+  included: Source[],
+  outside: Source[],
+  documents?: DocumentsReport,
+): Promise<SizeTree> {
   const texts: string[] = []
   function collect(row: Source) {
     if (row.text !== undefined) texts.push(row.text)
@@ -74,19 +143,31 @@ async function measure(project: Project, role: Role, included: Source[], outside
   const { counts, estimated } = await textCounts(project, texts)
   const totalOf = (rows: SizeRow[]) => rows.reduce((n, row) => n + row.tokens, 0)
   let next = 0
-  function render({ kind, path, text, children, target, remainder }: Source): SizeRow {
-    const measured = text === undefined ? undefined : counts[next++]
+  function render({ kind, path, text, children, target, remainder, size }: Source): SizeRow {
+    const measured = text === undefined ? size?.tokens : counts[next++]
     const items = children?.map(render)
     const sum = items ? totalOf(items) : 0
-    if (items && remainder && measured !== undefined && measured > sum) items.push({ kind: remainder, tokens: measured - sum })
-    return { kind, path, target, tokens: measured ?? sum, children: items }
+    const charSum = items?.reduce((n, item) => n + item.characters, 0) ?? 0
+    const characters = text === undefined ? (size?.characters ?? charSum) : characterCount(text)
+    if (items && remainder && measured !== undefined && (measured > sum || characters > charSum))
+      items.push({ kind: remainder, tokens: Math.max(0, measured - sum), characters: Math.max(0, characters - charSum) })
+    return { kind, path, target, tokens: measured ?? sum, characters, children: items }
   }
   const rows = included.map(render)
-  return { role, method: estimated ? 'estimate' : 'o200k_base', total: totalOf(rows), included: rows, outside: outside.map(render) }
+  return {
+    documents,
+    role,
+    method: estimated ? 'estimate' : 'o200k_base',
+    total: totalOf(rows),
+    included: rows,
+    outside: outside.map(render),
+  }
 }
 
 export async function contextSizes(project: Project, { level, role = 'main', details = true }: Options = {}): Promise<SizeTree> {
   const files = await sessionFiles(project, { refresh: false, role })
+  const shadow = takeShadowSnapshot(files)
+  const documents = shadow ? documentsReport(shadow, project.settings.docs.startupTokens) : undefined
   const worker =
     role === 'worker'
       ? renderWorkerContext(files, project.settings.docs.shadow.length ? 'shadow' : project.settings.docs.dirs.length > 0)
@@ -122,7 +203,13 @@ export async function contextSizes(project: Project, { level, role = 'main', det
     if (!details) continue
     const hints: Source[] = [],
       available: Source[] = []
-    const shadow = project.settings.docs.shadow.length ? await shadowIndex(project) : undefined
+    // Include grouped files on demand, but charge only delivered entries to the session.
+    if (shadow)
+      for (const [name, row] of Object.entries(shadow)) {
+        if (row.sizes || row.text !== undefined)
+          available.push({ kind: 'file', path: name, target: 'document', size: row.sizes?.file, text: row.sizes ? undefined : row.text })
+        else available.push({ kind: 'unavailable', path: name })
+      }
     for (const [name, entry] of mapParts(text).entries) {
       const hint: Source = { kind: 'file', path: name, text: entry }
       hints.push(hint)
@@ -131,10 +218,11 @@ export async function contextSizes(project: Project, { level, role = 'main', det
         hint.target = name === paths.owner ? 'decisions' : 'record'
         continue
       }
-      const body =
-        shadow && !name.startsWith(`${KNOWLEDGE}/`)
-          ? (shadow[name]?.text ?? null)
-          : await readMapped(project, name, undefined, role).catch(() => null)
+      if (shadow && !name.startsWith(`${KNOWLEDGE}/`)) {
+        if (shadow[name]?.shape) hint.target = 'document'
+        continue
+      }
+      const body = await readMapped(project, name, undefined, role).catch(() => null)
       if (body === null) available.push({ kind: 'unavailable', path: name })
       else {
         hint.target = 'document'
@@ -159,7 +247,7 @@ export async function contextSizes(project: Project, { level, role = 'main', det
       if (letter !== undefined) saved.push({ kind: 'file', path: e.id, text: letter, target: 'letter' })
     }
     if (saved.length) outside.push({ kind: 'saved', children: saved })
-    if (level === 1) return measure(project, role, included, outside)
+    if (level === 1) return measure(project, role, included, outside, documents)
     const draft = project.actor ? await project.store.read(`${project.root}/${LETTER}`) : null
     const back = await handBack(project, NEXT_SAVED, project.actor)
     const letter = draft ?? latest?.files?.[NAMES.letter] ?? ''
@@ -186,7 +274,7 @@ export async function contextSizes(project: Project, { level, role = 'main', det
       remainder: 'framing',
     })
   }
-  return measure(project, role, included, outside)
+  return measure(project, role, included, outside, documents)
 }
 
 export async function sizeReport(project: Project, options: Options = {}): Promise<string> {
@@ -222,6 +310,12 @@ export async function sizeReport(project: Project, options: Options = {}): Promi
       )
       if (item.children) list(item.children, `${indent}  `)
     }
+  }
+  if (report.documents) {
+    const { startup, full, limit, rows, estimated, reserveUsed, reserve, overflow } = report.documents
+    lines.push(
+      `Documents${estimated ? ' (byte estimate)' : ''} — startup ${startup.tokens - reserveUsed}/${limit} tokens, reserve ${reserveUsed}/${reserve} for ${overflow} overflow paths, full ${full.tokens} tokens outside total, ${rows.filter(row => row.folded).length} of ${rows.length} files folded.`,
+    )
   }
   list(report.included)
   if (report.outside.length) {

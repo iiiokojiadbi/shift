@@ -57,11 +57,16 @@ export const STATUS_DESCRIPTION =
 export const STATUS_SCHEMA = { type: 'object', properties: {} }
 
 export const OUTLINE_DESCRIPTION =
-  "A document's description and its mapped headings with line numbers, to read only the section you need. path — from the project's root."
+  "A document's description and its mapped headings with line numbers, to read only the section you need. In Shadow Docs use a folder or ./ to list visible documents, filter paths or descriptions, or select a unique section in a file. Page numbers start at 1."
 
 export const OUTLINE_SCHEMA = {
   type: 'object',
-  properties: { path: { type: 'string', description: "The document, from the project's root." } },
+  properties: {
+    path: { type: 'string', description: 'File or folder from the project root.' },
+    section: { type: 'string', description: 'Unique heading path in a Shadow document, including its descendants.' },
+    filter: { type: 'string', description: 'Substring in folder results.' },
+    page: { type: 'integer', minimum: 1, description: '50 rows per page. Omit for a complete file outline.' },
+  },
   required: ['path'],
 }
 

@@ -12,7 +12,6 @@ import {
   mapSectionRows,
   type Pin,
   pinned,
-  reviewLabel,
   sectionRange,
   type ShadowHints,
   shadowMode,
@@ -24,7 +23,8 @@ import type { Project } from './project'
 import { isMechanism, knowledgeMap, ownerForSession } from './records'
 import { archiveCall } from './saved'
 import { docRoots, type DocsSettings, type Settings } from './settings'
-import { shadowSections, type ShadowShape, shadowShape, shadowTarget } from './shadow'
+import { type DocumentSizes, outlineText, shadowSections, type ShadowShape, shadowShape, shadowTarget } from './shadow'
+import { fitDocuments, type MapItem, type StartupMap } from './startup-map'
 import { readKnowledge, type Store } from './store'
 
 // The project's documents the mod keeps, the ones `[docs] dirs` names — folders, or a single document such as
@@ -404,27 +404,56 @@ const NO_DESCRIPTION = 'no `description:` in its frontmatter'
 // How many documents the report after a shift names one by one.
 const REPORT_DOCS = 10
 
-// A document's description and its `##` and `###` with line numbers, so the agent reads only the section it needs.
-export async function docOutline(project: Project, file: string, worker = false): Promise<string> {
+const OUTLINE_PAGE = 50
+
+function pageRows(rows: string[], page: number) {
+  const total = Math.max(1, Math.ceil(rows.length / OUTLINE_PAGE))
+  if (page > total) throw Error('Choose a page from 1 to ' + total + '.')
+  const first = (page - 1) * OUTLINE_PAGE
+  return [`${rows.length} results · page ${page}/${total}`, ...rows.slice(first, first + OUTLINE_PAGE)].join('\n')
+}
+
+// A file keeps its full outline by default. Folders list only visible descendants.
+export async function docOutline(
+  project: Project,
+  file: string,
+  worker = false,
+  options: { section?: string; page?: number; filter?: string } = {},
+): Promise<string> {
   const { store, root } = project
   const path = fromRoot(root, file)
+  const { page, section, filter } = options
+  if (page !== undefined && (!Number.isSafeInteger(page) || page < 1)) throw Error('Use a positive page number.')
   if (project.settings.docs.shadow.length) {
+    if (!documentFile(path, true)) {
+      const folder = file === './' || file === '.' ? '' : path.replace(/\/+$/, '')
+      if ((folder === '' && file !== '.' && file !== './') || (folder && (!isInside(folder) || normalize(folder) !== folder)))
+        throw Error(SHADOW_PATH_ERROR)
+      const visible = Object.entries(await shadowMapIndex(project)).filter(([name]) => !folder || name.startsWith(folder + '/'))
+      if (!visible.length) throw Error(SHADOW_PATH_ERROR)
+      if (section) throw Error('Choose a document before selecting a section.')
+      const needle = filter?.toLowerCase()
+      const matches = visible
+        .filter(([name, row]) => !needle || name.toLowerCase().includes(needle) || row.hints?.description.toLowerCase().includes(needle))
+        .map(([name, row]) =>
+          [name, row.hints?.description, row.shape ? row.shape.boundaries.filter(([title]) => title).length + ' headings' : 'unavailable']
+            .filter(Boolean)
+            .join(' — '),
+        )
+      return pageRows(matches, page ?? 1)
+    }
     const entries = await shadowIndex(project, [path])
     const entry = entries[path]
     if (!Object.hasOwn(entries, path) || entry?.text === undefined) throw Error(SHADOW_PATH_ERROR)
-    const body = entry.text
-    const hints = entry.hints
-    return [
-      `${path} — ${lineCount(body)} lines`,
-      hints?.description,
-      ...(hints?.reviews?.map(reviewLabel) ?? []),
-      ...shadowSections(shadowShape(body, false, shadowMode(path)), hints).map(h =>
-        [`${h.line}  ${h.title}`, h.summary].filter(Boolean).join(' — '),
-      ),
-    ]
-      .filter(Boolean)
-      .join('\n')
+    if (filter) throw Error('Use filter with a folder.')
+    const mode = shadowMode(path)
+    const range = section ? sectionRange(entry.text, section, mode, entry.hints) : undefined
+    const text = outlineText(path, shadowShape(entry.text, false, mode), entry.hints, range)
+    if (page === undefined) return text
+    const [title, ...rows] = text.split('\n')
+    return title + '\n' + pageRows(rows, page)
   }
+  if (page !== undefined || section || filter) throw Error('Outline options require Shadow Docs.')
   const text = worker ? await readMapped(project, path, undefined, 'worker') : await store.read(resolvePath(root, path))
   if (text === null) return `No file at ${path}.`
   const rows = outline(text).map(
@@ -638,7 +667,7 @@ export async function shadowIndex(project: Project, selection?: string[], mode: 
   }
   return entries
 }
-type ShadowEntry = { stamp: string; text?: string; hints?: ShadowHints; shape?: ShadowShape }
+type ShadowEntry = { stamp: string; text?: string; hints?: ShadowHints; shape?: ShadowShape; sizes?: DocumentSizes }
 
 export async function shadowMapIndex(project: Project) {
   const snapshot = await shadowIndex(project, undefined, 'map')
@@ -650,34 +679,18 @@ export async function shadowMapIndex(project: Project) {
 
 export type ShadowIndex = Record<string, ShadowEntry>
 
-function shadowDocs(snapshot: ShadowIndex, targets: LinkTarget[], compact: boolean) {
+function shadowDocs(snapshot: ShadowIndex, targets: LinkTarget[]) {
   const docs: Doc[] = []
-  // The title alone is a lower bound. Once over the limit we never need
-  // to allocate the full section list just to throw it away on startup.
-  let titleSize = 0
-  let defer = false
-  if (compact) {
-    outer: for (const { shape } of Object.values(snapshot)) {
-      if (!shape || shape.archived) continue
-      for (const [title] of shape.boundaries) {
-        if (title) titleSize += title.length + 5
-        if (titleSize > SHADOW_OUTLINE_CHARS) {
-          defer = true
-          break outer
-        }
-      }
-    }
-  }
   for (const [path, { hints, shape }] of Object.entries(snapshot)) {
     if (!shape) {
       docs.push({ path, description: 'unavailable', sections: [], pins: [] })
       continue
     }
     if (!shape.archived) targets.push(shadowTarget(path, shape))
-    const sections = defer ? [] : shadowSections(shape, hints)
+    const sections = shadowSections(shape, hints)
     docs.push({ path, description: hints?.description || null, sections, pins: shape.pins ?? [], archived: !!shape.archived })
   }
-  return { docs, defer }
+  return docs
 }
 
 // Every document the settings name with its stamp, from one listing per folder and no reads: what the next prompt
@@ -823,13 +836,55 @@ export function mapBounds(lines: readonly string[]) {
   return { start, end }
 }
 
-// Keep a small outline in the startup block. Large trees keep every file discoverable.
-// An explicit map read always returns the full outline.
-const SHADOW_OUTLINE_CHARS = 12000
+// Keep the complete projection for the initial checkpoint and the size report.
+// Neither the full projection nor the index belongs in the persisted session.
+export const shadowPresentation = new WeakMap<ShadowIndex, { source: string; full: string; plan: StartupMap }>()
+
+async function startupDocuments(project: Project, source: string, snapshot: ShadowIndex) {
+  const lines = source.split('\n')
+  const { start, end } = mapBounds(lines)
+  if (end < 0) return source
+  const first = lines.indexOf('## Documents', start + 1)
+  const knowledge = lines.indexOf('## Knowledge', first + 1)
+  const after = knowledge >= 0 && knowledge < end ? knowledge : end
+  if (first < 0 || first >= after) return source
+  const full = lines.slice(first, after).join('\n').trimEnd()
+  const items: MapItem[] = []
+  for (const [path, entry] of mapParts(source).entries) {
+    const row = snapshot[path]
+    if (!row) continue
+    items.push({
+      path,
+      entry,
+      headings: row.shape?.boundaries.filter(([title]) => title).length ?? 0,
+      virtual: row.hints?.sections.filter(h => h.first !== undefined).length ?? 0,
+      description: row.hints?.description ? 'current' : row.hints?.reviews?.some(h => !h.title) ? 'review' : 'missing',
+      sizes: row.sizes,
+    })
+  }
+  const budget = { full, items, limit: project.settings.docs.startupTokens }
+  let plan = await archiveCall<StartupMap>(project, { action: 'startup-map', budget }).catch(() => null)
+  if (!plan || typeof plan.text !== 'string') {
+    // Byte fallback is an upper bound even for non-Latin text.
+    plan = {
+      ...fitDocuments(budget, text => {
+        let bytes = 0
+        for (const char of text) {
+          const code = char.codePointAt(0)!
+          bytes += code < 128 ? 1 : code < 2048 ? 2 : code < 65536 ? 3 : 4
+        }
+        return bytes
+      }),
+      estimated: true,
+    }
+  }
+  shadowPresentation.set(snapshot, { source, full, plan })
+  return [...lines.slice(0, first), plan.text, '', ...lines.slice(after)].join('\n')
+}
 
 export async function mapForObservation(project: Project, snapshot?: ShadowIndex) {
   const raw = await project.store.read(`${project.root}/${project.settings.files.shift}`)
-  return project.settings.docs.shadow.length ? presentedMap(project, raw ?? '', undefined, true, snapshot) : raw
+  return project.settings.docs.shadow.length ? presentedMap(project, raw ?? '', undefined, false, snapshot) : raw
 }
 
 export async function presentedMap(
@@ -842,22 +897,10 @@ export async function presentedMap(
   const targets: LinkTarget[] = []
   // A worker or the workspace may open the previous map before the next main refresh.
   if (project.settings.docs.shadow.length) {
-    const { docs, defer } = shadowDocs(snapshot ?? (await shadowMapIndex(project)), targets, session)
+    snapshot ??= await shadowMapIndex(project)
+    const docs = shadowDocs(snapshot, targets)
     const knowledge = knowledgeMap(await readKnowledge(project))
-    let rendered = renderMap(docs, project.settings.docs, [], knowledge)
-    const over = session && rendered.length - knowledge.length > SHADOW_OUTLINE_CHARS && docs.some(doc => doc.sections.length)
-    if (over) {
-      rendered = renderMap(
-        docs.map(doc => ({ ...doc, sections: [] })),
-        project.settings.docs,
-        [],
-        knowledge,
-      )
-    }
-    if (defer || over) {
-      rendered = rendered.replace('## Documents', '## Documents\n\nOpen a document outline for headings and section hints.')
-    }
-    raw = withMap(raw || null, rendered)
+    raw = withMap(raw || null, renderMap(docs, project.settings.docs, [], knowledge))
   } else if (!project.settings.docs.dirs.length) {
     const lines = raw.split('\n')
     const { start, end } = mapBounds(lines)
@@ -874,6 +917,11 @@ export async function presentedMap(
     }
   }
   const text = allowed ? await workerMap(raw, allowed) : raw
+  const source = await addMapLinks(project, text, targets, allowed)
+  return session && snapshot ? startupDocuments(project, source, snapshot) : source
+}
+
+async function addMapLinks(project: Project, text: string, targets: LinkTarget[], allowed?: ReturnType<typeof workerAccess>) {
   if (!text.includes('## Knowledge')) return text
   const links = await knowledgeLinks(project)
   if (!links.length) return text

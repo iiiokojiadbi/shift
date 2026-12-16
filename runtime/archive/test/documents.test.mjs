@@ -83,6 +83,12 @@ test('Shadow metadata is shared across processes, with no body or heartbeat writ
   assert.equal(existsSync(cache), false)
   assert.equal(JSON.stringify(live).includes('Unlisted source body'), false)
   assert.equal(live.entries['guide.md'].text, undefined)
+  const outline = 'guide.md — ' + live.entries['guide.md'].shape.lines + ' lines\nNo file description.\n1  Guide\n2  Guide → Topic'
+  const [fileTokens, outlineTokens] = await call({ action: 'count-tokens', texts: [text, outline] })
+  assert.deepEqual(live.entries['guide.md'].sizes, {
+    file: { characters: text.length, tokens: fileTokens },
+    outline: { characters: outline.length, tokens: outlineTokens },
+  })
   const run = () => call({ ...query, cache: true })
   const generation = () => inspect(db => db.revision())
   const shape = name => inspect(db => db.get('shadow-shape/' + contentID(name)))

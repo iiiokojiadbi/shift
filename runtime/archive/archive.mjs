@@ -177,17 +177,16 @@ async function taskCounts(dir) {
 }
 
 export async function archiveCall(path, raw) {
-  if (raw?.action !== 'count-tokens') requireReady(dirname(path))
+  // Count the assembled map and its candidates in one process, without opening a database.
+  if (raw?.action === 'startup-map' || raw?.action === 'count-tokens') {
+    const { tokens, startupMap } = await import('./tokens.mjs')
+    return raw.action === 'startup-map' ? startupMap(raw.budget) : raw.texts.map(tokens)
+  }
+  requireReady(dirname(path))
   if (raw?.action === 'backup-status') return raw.retry ? retryIfNeeded(dirname(path)) : report(dirname(path))
   if (raw?.action === 'task-counts') return taskCounts(dirname(path))
   if (raw?.action === 'glossary-free') return !lstatSync(join(dirname(dirname(path)), 'GLOSSARY.md'), { throwIfNoEntry: false })
   if (raw?.action === 'glossary-read') return glossaryText(path, raw.file)
-  // Local calculation only. Never open a database for a token count.
-  if (raw?.action === 'count-tokens') {
-    const { countTokens } = await import('./tokens.mjs')
-    const options = { disallowedSpecial: new Set() }
-    return raw.texts.map(text => countTokens(text, options))
-  }
   if (raw?.action === 'document-read' && raw.navigation === true)
     return withAnnotations(path, [raw.file], ([record]) => documentCall(path, raw, record))
   if (raw?.action === 'document-read' || raw?.action === 'document-write') return documentCall(path, raw)

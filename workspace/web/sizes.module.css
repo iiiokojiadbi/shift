@@ -132,3 +132,91 @@
     display: none;
   }
 }
+.budget {
+  margin: 20px 0;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.budget h3 {
+  font-size: 16px;
+  margin: 0 0 12px;
+}
+.stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
+  gap: 12px;
+}
+.stats div {
+  display: grid;
+  gap: 4px;
+  font-size: 13px;
+  color: var(--sub);
+}
+.stats strong {
+  font-size: 16px;
+  color: var(--ink);
+}
+.filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.filters button {
+  font: inherit;
+  font-size: 13px;
+  background: transparent;
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 5px 9px;
+  cursor: pointer;
+}
+.filters button[aria-pressed="true"],
+.filters button:hover {
+  background: var(--pale);
+  border-color: var(--sub);
+}
+.sizes .matches {
+  margin-top: 12px;
+  max-height: 320px;
+  overflow: auto;
+}
+.matches li {
+  border-top: 1px solid var(--line);
+  padding: 10px 0;
+  color: var(--sub);
+  font-size: 13px;
+  line-height: 1.6;
+}
+.matches .path {
+  background: none;
+  border: none;
+  padding: 0;
+  font: inherit;
+  color: var(--ink);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+  text-align: start;
+  white-space: normal;
+  cursor: pointer;
+}
+.matches .path:hover {
+  text-decoration: underline;
+}
+@container (max-width: 600px) {
+  .row {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+    padding-block: 6px;
+  }
+  .track {
+    display: none;
+  }
+  .count {
+    text-align: start;
+    padding-inline-start: 24px;
+    font-size: 13px;
+    color: var(--sub);
+  }
+}

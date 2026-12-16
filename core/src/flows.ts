@@ -421,10 +421,9 @@ export async function sessionFiles(
   { refresh = true, role = 'main' }: { refresh?: boolean; role?: 'main' | 'worker' } = {},
 ): Promise<SessionFile[]> {
   if (!project.settings.enabled || (await staleLayout(project)) !== null) return []
-  if (role === 'worker') return sharedRecords(project, role, workerAccess(project))
-  if (refresh) await refreshDocs(project)
+  if (role === 'main' && refresh) await refreshDocs(project)
   const snapshot = project.settings.docs.shadow.length ? await shadowMapIndex(project) : undefined
-  const files = await sharedRecords(project, 'main', undefined, snapshot)
+  const files = await sharedRecords(project, role, role === 'worker' ? workerAccess(project) : undefined, snapshot)
   if (snapshot) deliveredShadow.set(files, snapshot)
   return files
 }
@@ -432,11 +431,11 @@ export async function sessionFiles(
 // Workers read published records without refreshing the map or loading main-only extras.
 export type KnowledgeOptions = { tools?: boolean; notifyChanges?: boolean; editShared?: boolean }
 
-export async function readWorkerContext(project: Project, previous?: WorkerWatch, options?: KnowledgeOptions) {
+export async function readWorkerContext(project: Project, previous?: WorkerWatch, options?: KnowledgeOptions, reuseFiles = false) {
   if (!project.started || !project.settings.enabled || (await staleLayout(project)) !== null) return null
   const allowed = workerAccess(project)
   const snapshot = project.settings.docs.shadow.length ? await shadowMapIndex(project) : undefined
-  const shared = await sharedRecords(project, 'worker', allowed, snapshot)
+  const shared = await sharedRecords(project, 'worker', allowed, snapshot, reuseFiles)
   const block = renderWorkerContext(
     shared,
     project.settings.docs.shadow.length ? 'shadow' : project.settings.docs.dirs.length > 0,
@@ -464,7 +463,7 @@ export type WorkerMemory = {
 export async function workerMemory(project: Project, saved?: WorkerMemory | WorkerWatch, options?: KnowledgeOptions) {
   const prior = saved?.root === project.root && 'observation' in saved && saved.observation.role === 'worker' ? saved : undefined
   const watch = saved && 'files' in saved ? saved : prior?.watch
-  const current = await readWorkerContext(project, watch, options)
+  const current = await readWorkerContext(project, watch, options, !!prior)
   if (!current) return null
   const tools = options?.tools ?? true
   const editShared = tools && !!options?.editShared
@@ -487,6 +486,7 @@ async function sharedRecords(
   role: 'main' | 'worker',
   allowed?: ReturnType<typeof workerAccess>,
   snapshot?: ShadowIndex,
+  reuseFiles = false,
 ): Promise<SessionFile[]> {
   const { store, root, settings } = project
   const { shift, owner, glossary } = settings.files
@@ -496,6 +496,9 @@ async function sharedRecords(
     paths.map(async path => {
       if (allowed && !(await allowed(path, false))) return { path, text: null }
       const text = await store.read(`${root}/${path}`)
+      // A restored worker keeps its delivered files. Its watch compares only
+      // the rules outside the map and the individual document fingerprints.
+      if (path === shift && snapshot && reuseFiles) return { path, text: withMap(text || null, '') }
       if (path === shift && (text !== null || settings.docs.shadow.length))
         return { path, text: await presentedMap(project, text ?? '', allowed, true, snapshot) }
       return { path, text: path === owner && text !== null ? ownerForSession(text, role) : text }

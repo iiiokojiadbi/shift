@@ -5,7 +5,7 @@ import { codeBlocks, frontmatter, mappedSections, pinned, shadowBoundaries } fro
 
 export { documentFile } from '../../core/src/paths.ts'
 export { shadowMode } from '../../core/src/markdown.ts'
-export { shadowShape } from '../../core/src/shadow.ts'
+export { shadowShape, outlineText, characterCount } from '../../core/src/shadow.ts'
 
 const digest = value => createHash('sha256').update(value).digest('hex')
 const maxLines = 4096

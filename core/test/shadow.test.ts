@@ -84,15 +84,97 @@ test('Shadow Docs uses the same heading boundaries for edits and reads', async (
   expect(p.files.has('/p/.shift/SHIFT.md')).toBe(false)
 })
 
-test('large Shadow Docs maps defer the outline without dropping unannotated paths or local knowledge', async () => {
+test('Shadow startup keeps its complete observation when folders overflow', async () => {
+  const { currentMap, initialMap } = await import('../src/map')
+  const { workerMemory } = await import('../src/flows')
+  const { contextSizes } = await import('../src/sizes')
   const p = await fixture()
   for (let i = 0; i < 300; i++) p.files.set('/p/documentation/service-' + i + '.md', auth)
-  const startup = (await sessionFiles(p)).find(row => row.path === '.shift/SHIFT.md')?.text
-  expect(startup).toContain('service-299.md')
-  expect(startup).not.toMatch(/Users → Refresh|extra.md/)
+  p.settings.docs.startupTokens = 180
+  const files = await sessionFiles(p)
+  const startup = files.find(row => row.path === '.shift/SHIFT.md')!.text
+  expect(startup).toContain('Outside the startup budget')
+  expect(startup).toContain('documentation/ — ')
+  expect(startup).not.toMatch(/service-299.md|extra.md|excluded.md/)
+  const main = await initialMap(p, files)
+  const worker = await workerMemory(p)
+  expect(Object.keys(main.documents!)).toHaveLength(302)
+  const budget = (await contextSizes(p, { role: 'worker' })).documents!
+  expect(budget.rows).toHaveLength(302)
+  expect(budget.estimated).toBe(true)
+  expect(budget.startup.tokens - budget.reserveUsed).toBeLessThanOrEqual(180)
+  expect(budget.reserveUsed).toBeGreaterThan(0)
+  expect(budget.reserveUsed).toBeLessThanOrEqual(1000)
   expect(await docOutline(p, 'documentation/service-299.md')).toContain('Users → Refresh')
+  expect(await docOutline(p, './', true, { filter: 'service-299' })).toContain('service-299.md')
+  expect(await docOutline(p, 'documentation/', false, { page: 2 })).toContain('302 results · page 2/7')
+  expect(await docOutline(p, 'documentation/', true)).not.toMatch(/excluded|extra/)
+  await expect(docOutline(p, '../')).rejects.toThrow('visible')
+  await expect(docOutline(p, 'documentation/', false, { page: 8 })).rejects.toThrow('page')
   expect(await readMapped(p, '.shift/SHIFT.md')).toContain('Users → Refresh')
-  expect((await readWorkerContext(p))?.text).not.toContain('Users → Refresh')
+  p.settings.docs.startupTokens = 50000
+  const next = await workerMemory(p, worker!.memory)
+  expect(next!.text).toBe(worker!.text)
+  expect(next!.notice).toBe('')
+  expect((await currentMap(p, main)).note).toBe('')
+  await p.store.write('/p/documentation/service-299.md', auth.replace('Expired', 'Updated'))
+  const changed = await currentMap(p, main)
+  const other = await workerMemory(p, next!.memory)
+  for (const note of [changed.note, other!.notice]) {
+    expect(note).toContain('service-299.md')
+    expect(note).toContain('Devices → Refresh → Errors')
+    expect(note).not.toContain('service-298')
+  }
+  expect((await currentMap(p, changed.prints)).note).toBe('')
+  expect((await workerMemory(p, other!.memory))!.notice).toBe('')
+})
+
+test('the startup budget is a positive project setting with a fixed path reserve', async () => {
+  const { settingsDocument } = await import('../src/settings')
+  expect(parseSettings(settings)).toMatchObject({ settings: { docs: { startupTokens: 12000 } } })
+  for (const n of [0, 63, 1.5, -1]) expect(typeof parseSettings(settings + '\nstartup_tokens = ' + n)).toBe('string')
+  for (const n of [64, 400, 20000]) {
+    const config = settingsDocument(settings + '\nstartup_tokens = ' + n, true)
+    expect(config).toMatchObject({ settings: { docs: { startupTokens: n } } })
+  }
+  const p = await fixture()
+  const subtree = await docOutline(p, path, true, { section: 'Devices' })
+  expect(subtree).toContain('Devices → Refresh → Errors')
+  expect(subtree).not.toContain('Users')
+  await expect(docOutline(p, path, true, { section: 'Refresh' })).rejects.toThrow('ambiguous')
+  expect(await docOutline(p, path, false, { page: 1 })).toContain('page 1/1')
+})
+
+test('measure the exact joined Documents section and keep links, hints and smaller siblings', async () => {
+  const { countTokens } = await import('gpt-tokenizer/encoding/o200k_base')
+  const { fitDocuments } = await import('../src/startup-map')
+  const headings = Array.from({ length: 120 }, (_, i) => '  - Chapter ' + i).join('\n')
+  const book = '- `docs/book.md` — Read to install\n  - Setup\\\n    Check before deployment\n    ↳ runbook.md → Setup\n' + headings
+  const small = '- `docs/small.md`\n  - Useful topic'
+  const full = '## Documents\n\n' + book + '\n\n' + small
+  const items = [
+    { path: 'docs/book.md', entry: book, headings: 121, virtual: 0, description: 'current' as const },
+    { path: 'docs/small.md', entry: small, headings: 1, virtual: 0, description: 'missing' as const },
+  ]
+  const plan = fitDocuments({ full, items, limit: 160 }, countTokens)
+  expect(plan.text).toContain('Read to install')
+  expect(plan.text).toContain('121 headings')
+  expect(plan.text).toContain('Check before deployment')
+  expect(plan.text).toContain('↳ runbook.md → Setup')
+  expect(plan.text).toContain('Useful topic')
+  expect(plan.text).not.toContain('Chapter 11')
+  expect(plan.reserveUsed).toBe(0)
+  expect(plan.tokens).toBe(countTokens(plan.text))
+  expect(plan.tokens).toBeLessThanOrEqual(160)
+  const prefix = '## Documents\n\n- `docs/book.md`\n  - Chapter'
+  const exact = prefix + ' word'.repeat(12000 - countTokens(prefix))
+  for (const source of [exact, exact + ' word']) {
+    const budget = fitDocuments({ full: source, items: [{ ...items[0]!, entry: source.slice(14) }], limit: 12000 }, countTokens)
+    expect(budget.fullTokens).toBe(source === exact ? 12000 : 12001)
+    expect(budget.tokens).toBeLessThanOrEqual(12000)
+    expect(budget.text === source).toBe(source === exact)
+    expect(budget.reserveUsed).toBe(0)
+  }
 })
 
 test('Shadow Docs keeps canonical links when a duplicate disappears and resolves unambiguous legacy links', async () => {
@@ -234,4 +316,77 @@ test('MDX ignores code after a BOM and handles multiline exports and regexp lite
   ].join('\r\n')
   expect(headings(source, 'mdx').map(h => h.title)).toEqual(['Visible'])
   expect(headings(source, true).map(h => h.title)).not.toContain('Fenced')
+})
+
+test('a folder filter ignores counters and an outline subtree excludes unrelated reviews', async () => {
+  const { outlineText, shadowShape } = await import('../src/shadow')
+  const p = await fixture()
+  expect(await docOutline(p, './', true, { filter: 'headings' })).toContain('0 results')
+  const text = '# Overview\n## Sub\n# Other'
+  const reviews = Array.from({ length: 50 }, (_, i) => ({ title: 'Other ' + i, reason: 'changed', candidate: { first: 2, after: 3 } }))
+  const outline = outlineText(
+    path,
+    shadowShape(text),
+    { description: '', sections: [], reviews: [...reviews, { title: 'Overview → Sub', reason: 'changed' }] },
+    { first: 0, after: 2 },
+  )
+  expect(outline).not.toContain('Other')
+  expect(outline).toContain('Overview → Sub — needs review')
+})
+
+test('only use the reserve after trying a bare path index', async () => {
+  const { countTokens } = await import('gpt-tokenizer/encoding/o200k_base')
+  const { fitDocuments } = await import('../src/startup-map')
+  for (const n of [12, 1500, 2000]) {
+    const limit = n === 12 ? 150 : 12000
+    const items = Array.from({ length: n }, (_, i) => {
+      const path = 'docs/doc' + i + (n === 12 ? '.txt' : '.md')
+      return {
+        path,
+        entry: '- `' + path + '`' + (n === 12 ? ' — Start here' : Array.from({ length: 10 }, (_, k) => '\n  - Chapter ' + k).join('')),
+        headings: n === 12 ? 0 : 10,
+        virtual: 0,
+        description: n === 12 ? ('current' as const) : ('missing' as const),
+      }
+    })
+    const full =
+      '## Documents\n\nOpen a document for numbers, commands and names: the map only points.\n\n### docs/\n\n' +
+      items.map(row => row.entry).join('\n\n')
+    const plan = fitDocuments({ full, items, limit }, countTokens)
+    expect(plan.fullTokens).toBeGreaterThan(limit)
+    expect(plan.tokens).toBe(countTokens(plan.text))
+    expect(plan.tokens - plan.reserveUsed).toBeLessThanOrEqual(limit)
+    if (n === 2000) {
+      expect(plan.text).toContain('Outside the startup budget')
+      expect(plan.text).toContain('docs/ — ' + plan.overflow.length + ' documents')
+      expect(plan.reserveUsed).toBeLessThanOrEqual(1000)
+    } else {
+      expect(plan.reserveUsed).toBe(0)
+      expect(plan.text.match(/^- `/gm)?.length).toBe(n)
+      if (n === 12) expect(plan.text).not.toContain('0 headings')
+    }
+  }
+}, 15000)
+
+test('fold small counters before dropping the size of a large outline', async () => {
+  const { countTokens } = await import('gpt-tokenizer/encoding/o200k_base')
+  const { fitDocuments } = await import('../src/startup-map')
+  const items = Array.from({ length: 40 }, (_, i) => {
+    const path = 'docs/' + i + '.md'
+    const headings = i ? 4 : 120
+    return {
+      path,
+      headings,
+      entry: '- `' + path + '`' + Array.from({ length: headings }, (_, k) => '\n  - Chapter ' + k).join(''),
+      description: 'missing' as const,
+      virtual: 0,
+      sizes: i ? undefined : { file: { characters: 60000, tokens: 15000 }, outline: { characters: 4000, tokens: 1000 } },
+    }
+  })
+  const full = '## Documents\n\n' + items.map(row => row.entry).join('\n\n')
+  const plan = fitDocuments({ full, items, limit: 410 }, countTokens)
+  expect(plan.reserveUsed).toBe(0)
+  expect(plan.text).toContain('120 headings · file 60000/15000 · outline 4000/1000')
+  expect(plan.text.match(/^- `/gm)?.length).toBe(items.length)
+  expect(plan.text.match(/\(4\)/g)?.length).toBeLessThan(items.length - 1)
 })
