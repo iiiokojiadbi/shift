@@ -1,4 +1,5 @@
-import { contentCheck, describeChange, outlinePrint } from './changes'
+import { changedFormat, contentCheck, describeChange, type MapMode, mapMode, outlinePrint, sameDocumentBody } from './changes'
+import { omitted } from './doc-exclusions'
 import {
   docStamps,
   mapForObservation,
@@ -8,15 +9,14 @@ import {
   shadowIndex,
   shadowMapIndex,
   shadowPresentation,
-  TOC_END,
-  TOC_START,
   workerAccess,
 } from './docs'
 import { type ConfirmedEdit, recordFingerprint, staleLayout, takeShadowSnapshot } from './flows'
 import { KNOWLEDGE } from './layout'
-import { frontmatter, lineOutside, mappedSections, mapSectionRows, shadowMode, textFingerprint } from './markdown'
+import { frontmatter, mappedSections, mapSectionRows, shadowMode, textFingerprint, withoutToc } from './markdown'
 import type { Project } from './project'
 import { reviewChanges, type ReviewWatch, reviewWatch, shadowPrint, type ShadowShape, shadowShape } from './shadow'
+import { documentationSwitch } from './texts/prompts'
 import type { SessionFile } from './types'
 
 // Store fingerprints of private text; names identify the parts removed since the last delivery.
@@ -32,6 +32,7 @@ type DocumentPrint = ReviewWatch & {
   sections: Part[]
 }
 export type MapPrints = {
+  mode?: MapMode
   text: string
   map: Record<string, string>
   notices: string
@@ -39,7 +40,23 @@ export type MapPrints = {
 }
 type Hash = (text: string) => string
 
-export function sameDocumentStamps(documents: Record<string, DocumentPrint>, stamps: Record<string, string>) {
+// Shadow adds ctime and the annotation revision to the ordinary mtime:size pair.
+export function sameSourceStamp(before?: string, after?: string) {
+  if (!before || !after) return false
+  const source = (stamp: string) => stamp.split('#', 1)[0]?.split(':', 2).join(':')
+  return source(before) === source(after)
+}
+
+function switchedMode(previous: MapPrints, mode: MapMode) {
+  if (previous.mode) return previous.mode !== mode
+  return Object.entries(previous.documents ?? {}).some(
+    ([path, doc]) => !path.startsWith(`${KNOWLEDGE}/`) && (doc.navigation !== undefined) !== (mode === 'Shadow Docs'),
+  )
+}
+
+export function sameDocumentStamps(project: Project, previous: MapPrints, stamps: Record<string, string>) {
+  const documents = previous.documents
+  if (!documents || switchedMode(previous, mapMode(project))) return false
   return (
     Object.keys(stamps).length === Object.keys(documents).length &&
     Object.entries(stamps).every(([path, stamp]) => documents[path]?.stamp === stamp)
@@ -63,15 +80,8 @@ function shadowParts(shape: ShadowShape, stamp: string, entry: string, fingerpri
 
 function documentParts(project: Project, path: string, text: string, stamp: string, entry: string, fingerprint: Hash) {
   if (project.settings.docs.shadow.length) return shadowParts(shadowShape(text, false, shadowMode(path)), stamp, entry, fingerprint)
-  const lines = text.split('\n')
-  const start = lineOutside(lines, line => line.trim() === TOC_START)
-  const end = start < 0 ? -1 : lineOutside(lines, line => line.trim() === TOC_END, start + 1)
-  if (end >= 0) {
-    // withToc inserts a blank line before a new block. Exclude that separator as well.
-    const from = start > 0 && !lines[start - 1]?.trim() ? start - 1 : start
-    lines.splice(from, end - from + 1)
-  }
-  const source = lines.join('\n')
+  const source = withoutToc(text)
+  const lines = source.split('\n')
   const archived = frontmatter(source).get('archived') === 'true'
   const topics = archived ? [] : mappedSections(source)
   const front = lines[0]?.trimEnd() === '---' ? lines.findIndex((line, i) => i > 0 && line.trimEnd() === '---') : -1
@@ -194,13 +204,15 @@ export async function observeMap(
       : files
         ? files.find(file => file.path === path)?.text
         : await mapForObservation(project)) ?? ''
+  const mode = mapMode(project)
+  const switched = previous && switchedMode(previous, mode)
   const check = contentCheck(previous)
   const shadow = (key: string) => snapshot && !key.startsWith(`${KNOWLEDGE}/`)
   const read = (key: string) => project.store.read(`${project.root}/${key}`)
   // An editor can restore the timestamp and size. Detect these edits before
   // reusing an entry, including when only the title or description changed.
   const missed = new Set<string>()
-  if (previous?.documents && (check.due || snapshot)) {
+  if (!switched && previous?.documents && (check.due || snapshot)) {
     for (const [key, old] of Object.entries(previous.documents)) {
       if (old.stamp !== stamps[key]) continue
       if (shadow(key)) {
@@ -218,18 +230,18 @@ export async function observeMap(
     }
   }
   const text = fingerprint(source)
-  if (!missed.size && previous?.text === text && previous.documents && sameDocumentStamps(previous.documents, stamps)) {
+  if (!missed.size && previous?.text === text && sameDocumentStamps(project, previous, stamps)) {
     check.finish(previous)
     return { prints: previous, note: '' }
   }
   const { other, entries } = mapParts(source)
   const documents: Record<string, DocumentPrint> = Object.create(null)
-  const changes: string[] = []
+  const changes: string[] = switched ? [documentationSwitch(mode, path)] : []
   const notices = other
     .split('\n')
     .filter(line => /^(Pinned:|off:)/.test(line))
     .join('\n')
-  const prints: MapPrints = { text, map: Object.create(null), notices: fingerprint(notices), documents }
+  const prints: MapPrints = { mode, text, map: Object.create(null), notices: fingerprint(notices), documents }
   if (previous && prints.notices !== previous.notices && (previous.documents || fingerprint(other) !== previous.notices)) {
     if (notices) changes.push('Documentation map notices changed.')
     else if (previous.documents) changes.push('Documentation map notices cleared.')
@@ -240,7 +252,7 @@ export async function observeMap(
     const was = previous?.map[key]
     const old = previous?.documents?.[key]
     const stamp = stamps[key]
-    if (old && !missed.has(key) && old.stamp === stamp && was === hash) {
+    if (old && (old.navigation !== undefined) === !!shadow(key) && !missed.has(key) && old.stamp === stamp && was === hash) {
       documents[key] = old
       continue
     }
@@ -263,8 +275,10 @@ export async function observeMap(
     const hints = snapshot?.[key]?.hints
     if (current) documents[key] = Object.assign(current.print, reviewWatch(hints))
     if (!previous || recordPath(project, key)) continue
-    const navigationChanged = current && old?.navigation !== undefined && old.navigation !== current.print.navigation
-    const reviews = old && shape ? reviewChanges(old, hints) : []
+    const navigationChanged =
+      current?.print.navigation !== undefined && old?.navigation !== undefined && old.navigation !== current.print.navigation
+    const legacySwitch = switched && !previous.documents && was !== undefined
+    const reviews = shape && (old || legacySwitch) ? reviewChanges(old ?? {}, hints) : []
     if (confirmed && !navigationChanged && !reviews.length) {
       if (!shape) {
         if (confirmed(key, body, old?.content)) continue
@@ -292,6 +306,12 @@ export async function observeMap(
         changes.push(entry)
       continue
     }
+    if (current && legacySwitch) {
+      // Entry-only checkpoints have no body hash. Compare the common file metadata.
+      if (!sameSourceStamp(legacyStamps?.[key], stamp)) changes.push(`${label} (changed)`)
+      for (const review of reviews) changes.push(`${label} — ${review}`)
+      continue
+    }
     if (!old || !current) {
       // An older checkpoint only knows the whole rendered entry and the file stamp.
       const reformatted = current && !previous.documents && was === fingerprint(legacyEntry(entry, current))
@@ -300,15 +320,21 @@ export async function observeMap(
       else if (!previous.documents && legacyStamps?.[key] && legacyStamps[key] !== stamp) changes.push(`${label} (changed)`)
       continue
     }
+    if (changedFormat(old, current.print)) {
+      if (!old.outline || !sameDocumentBody(old.outline, current.print.outline!)) changes.push(`${label} (changed)`)
+      for (const review of reviews) changes.push(`${label} — ${review}`)
+      continue
+    }
     const delta = documentDelta(label, old, current, reviews)
     if (delta) changes.push(delta)
     else if (navigationChanged) changes.push(`${label} (navigation changed)`)
   }
-  const visible = project.settings.docs.shadow.length ? workerAccess(project) : undefined
+  const visible = switched || project.settings.docs.shadow.length ? workerAccess(project) : undefined
   for (const key of Object.keys(previous?.map ?? {})) {
     if (
       (!previous?.documents || previous.documents[key]) &&
       !recordPath(project, key) &&
+      !omitted(project.settings.docs.exclude, key) &&
       !Object.hasOwn(prints.map, key) &&
       (!visible || ((await visible(key)) && !(await project.store.exists(`${project.root}/${key}`)))) &&
       !confirmed?.(key, null, previous?.documents?.[key]?.content)
@@ -325,7 +351,7 @@ export async function initialMap(project: Project, files: SessionFile[]) {
 
 export async function currentMap(project: Project, previous: MapPrints, confirmed?: ConfirmedEdit, legacyStamps?: Record<string, string>) {
   const stamps = await docStamps(project)
-  const same = previous.documents && sameDocumentStamps(previous.documents, stamps)
+  const same = sameDocumentStamps(project, previous, stamps)
   if ((same && !contentCheck(previous).due) || (await staleLayout(project))) return { prints: previous, note: '' }
   if (!same) await refreshDocs(project, { tocs: false })
   return observeMap(project, previous, undefined, stamps, confirmed, legacyStamps)

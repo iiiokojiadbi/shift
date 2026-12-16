@@ -1,8 +1,9 @@
-import { docStamps, type ShadowIndex, shadowMapIndex, TOC_END, TOC_START, withMap, workerAccess } from './docs'
+import { docStamps, type ShadowIndex, shadowMapIndex, withMap, workerAccess } from './docs'
 import { KNOWLEDGE } from './layout'
-import { type HeadingMode, lineOutside, mappedSections, shadowMode, textFingerprint } from './markdown'
+import { type HeadingMode, mappedSections, shadowMode, textFingerprint, withoutToc } from './markdown'
 import type { Project } from './project'
 import { reviewChanges, type ReviewWatch, reviewWatch, shadowPrint, shadowShape } from './shadow'
+import { documentationSwitch } from './texts/prompts'
 import type { SessionFile } from './types'
 import { sourceOf } from './working'
 
@@ -23,20 +24,15 @@ export function contentCheck(previous?: object | null) {
 
 // A session remembers only fingerprints and section names, never a second copy
 // of a document. Small unsectioned files can also identify a changed span.
-export type OutlinePrint = { hash: number; sections?: [string, number][]; rows?: number[] }
+export type OutlinePrint = { hash: number; managedHash?: number; sourceHash?: number; sections?: [string, number][]; rows?: number[] }
 export function outlinePrint(text: string, shadow: HeadingMode = false): OutlinePrint {
   if (shadow) return shadowPrint(shadowShape(text, false, shadow))
-  const lines = text.split('\n')
-  const start = lineOutside(lines, line => line.trim() === TOC_START)
-  const end = start < 0 ? -1 : lineOutside(lines, line => line.trim() === TOC_END, start + 1)
-  if (end >= 0) {
-    const first = start && !lines[start - 1]?.trim() ? start - 1 : start
-    lines.splice(first, end - first + 1)
-  }
-  const body = lines.join('\n')
+  const body = withoutToc(text)
+  const lines = body.split('\n')
   const hash = textFingerprint(body)
+  const base = body === text ? { hash } : { hash, sourceHash: textFingerprint(text) }
   const topics = mappedSections(body)
-  if (!topics.length) return lines.length <= 512 && end < 0 ? { hash, rows: lines.map(textFingerprint) } : { hash }
+  if (!topics.length) return lines.length <= 512 && body === text ? { hash, rows: lines.map(textFingerprint) } : base
   const sections: [string, number][] = topics.map((heading, i) => [
     heading.title,
     textFingerprint(
@@ -46,7 +42,7 @@ export function outlinePrint(text: string, shadow: HeadingMode = false): Outline
         .trim(),
     ),
   ])
-  return { hash, sections }
+  return { ...base, sections }
 }
 
 export function describeChange(old: OutlinePrint, now: OutlinePrint) {
@@ -76,7 +72,30 @@ export function describeChange(old: OutlinePrint, now: OutlinePrint) {
   return last === first + 1 ? `line ${last}` : `lines ${first + 1}-${last}`
 }
 
-export type WorkerWatch = { root: string; files: Record<string, ReviewWatch & { stamp: string; print: OutlinePrint; navigation?: number }> }
+export function mapMode({ settings: { docs } }: Project) {
+  return docs.shadow.length ? 'Shadow Docs' : docs.dirs.length ? 'Managed' : 'Native'
+}
+export type MapMode = ReturnType<typeof mapMode>
+
+// Checkpoints predating the mode field still distinguish Shadow documents by navigation.
+export function changedFormat(prior: { navigation?: number }, current: { navigation?: number }) {
+  return (prior.navigation === undefined) !== (current.navigation === undefined)
+}
+
+// Compare the same view of the file in both modes. Older Shadow observations
+// only have the raw hash, so also compare the unstripped source on rollback.
+export function sameDocumentBody(before: OutlinePrint, after: OutlinePrint) {
+  return (
+    (before.managedHash ?? before.hash) === (after.managedHash ?? after.hash) ||
+    (before.sourceHash ?? before.hash) === (after.sourceHash ?? after.hash)
+  )
+}
+
+export type WorkerWatch = {
+  root: string
+  mode?: MapMode
+  files: Record<string, ReviewWatch & { stamp: string; print: OutlinePrint; navigation?: number }>
+}
 
 // A successful write advances only the matching file in the writer's watch.
 // Leave a pending external edit visible if the writer had not seen its base.
@@ -91,14 +110,14 @@ export function acknowledgeWorkerWrite(
   if (!watch || watch.root !== project.root || after === null) return watch
   const old = watch.files[path]
   const shadow =
-    !!project.settings.docs.shadow.length &&
+    (old ? old.navigation !== undefined : !!project.settings.docs.shadow.length) &&
     !path.startsWith(`${KNOWLEDGE}/`) &&
     path !== project.settings.files.glossary &&
     shadowMode(path)
   if (before === null ? !!old : old?.print.hash !== outlinePrint(before, shadow).hash) return watch
   const key = project.working?.key(path)
   const stamp = key ? (project.working?.saved.get(key) ?? '') : ''
-  return { root: watch.root, files: { ...watch.files, [path]: { ...old, stamp, print: outlinePrint(after, shadow) } } }
+  return { ...watch, files: { ...watch.files, [path]: { ...old, stamp, print: outlinePrint(after, shadow) } } }
 }
 
 // Each worker has an independent cursor. Its shared inputs have already been
@@ -122,6 +141,9 @@ export async function workerChanges(
     const stamp = key ? ((await project.working?.all())?.[key]?.revision ?? '') : ''
     files[path] = { stamp, print: outlinePrint(path === settings.shift ? withMap(text, '').trim() : text) }
   }
+  // A worker may see the generated map before a main session has published it.
+  // Only changes to the owner's rules should surface as a shared record edit.
+  const generated = textFingerprint(withMap(null, '').trim())
   for (const [path, stamp] of Object.entries(stamps)) {
     if (!(await allowed(path))) continue
     const prior = old?.[path]
@@ -137,12 +159,25 @@ export async function workerChanges(
     if (print) files[path] = { stamp, print, ...reviewWatch(snapshot?.[path]?.hints), ...(navigation === undefined ? {} : { navigation }) }
     else if (prior) files[path] = prior
   }
+  const mode = mapMode(project)
   const rows: string[] = []
   if (old) {
+    const switched = previous?.mode
+      ? previous.mode !== mode
+      : Object.entries(old).some(
+          ([path, entry]) =>
+            ![settings.owner, settings.glossary, settings.shift].includes(path) &&
+            !path.startsWith(`${KNOWLEDGE}/`) &&
+            (entry.navigation !== undefined) !== !!snapshot,
+        )
+    if (switched) rows.push(documentationSwitch(mode, settings.shift))
     for (const [path, entry] of Object.entries(files)) {
       const prior = old[path]
+      if (!prior && path === settings.shift && entry.print.hash === generated) continue
       if (!prior) rows.push(`+ ${path}${await sourceOf(project, path, '', entry.stamp)}`)
-      else if (prior.print.hash !== entry.print.hash) {
+      else if (changedFormat(prior, entry)) {
+        if (!sameDocumentBody(prior.print, entry.print)) rows.push(`~ ${path}`)
+      } else if (prior.print.hash !== entry.print.hash) {
         const detail = describeChange(prior.print, entry.print)
         rows.push(`~ ${path}${await sourceOf(project, path, prior.stamp, entry.stamp)}${detail ? ` — ${detail}` : ''}`)
       } else if (prior.navigation !== undefined && prior.navigation !== entry.navigation) rows.push(`~ ${path} — navigation changed`)
@@ -152,6 +187,7 @@ export async function workerChanges(
     }
     for (const path of Object.keys(old)) {
       if (Object.hasOwn(files, path) || !(await allowed(path, false))) continue
+      if (path === settings.shift && old[path]?.print.hash === generated) continue
       if ((await project.store.exists(`${project.root}/${path}`)) && ![settings.owner, settings.glossary, settings.shift].includes(path)) {
         const prior = old[path]
         if (prior) files[path] = prior
@@ -171,5 +207,5 @@ export async function workerChanges(
     return { watch: previous, notice: '', persistWatch }
   }
   const notice = rows.length ? `Project knowledge updated. Reread affected sections before acting.\n${rows.join('\n')}` : ''
-  return { watch: { root: project.root, files }, notice, persistWatch }
+  return { watch: { root: project.root, files, mode } satisfies WorkerWatch, notice, persistWatch }
 }

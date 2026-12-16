@@ -1,6 +1,17 @@
 import { OUTCOME, readAbout, renderAbout, shiftFill } from './about'
 import { contentCheck, describeChange, type OutlinePrint, outlinePrint, workerChanges, type WorkerWatch } from './changes'
-import { docsReport, isDoc, presentedMap, refreshDocs, type ShadowIndex, shadowMapIndex, withMap, withToc, workerAccess } from './docs'
+import {
+  docsReport,
+  excludedDoc,
+  isDoc,
+  presentedMap,
+  refreshDocs,
+  type ShadowIndex,
+  shadowMapIndex,
+  withMap,
+  withToc,
+  workerAccess,
+} from './docs'
 import { renderHistory } from './history'
 import { ABOUT_MAX, BOARD, BOARD_KEY, DIR, GUIDE_TOOL, HOLD, KNOWLEDGE, LETTER, LETTER_SECTIONS, NAMES, SETTINGS } from './layout'
 import { formatK, frontmatter, openingParagraph, sections, textFingerprint } from './markdown'
@@ -49,7 +60,7 @@ export function recordFingerprint(project: Project, path: string, text: string):
   if (path === project.settings.files.shift) observed = withMap(text, '').trim()
   else if (
     project.settings.docs.toc &&
-    !project.settings.docs.exclude.includes(path) &&
+    !excludedDoc(project.settings, path) &&
     isDoc(path, project.settings.docs.dirs, project.settings.docs.maxDepth)
   )
     observed = withToc(text) ?? text

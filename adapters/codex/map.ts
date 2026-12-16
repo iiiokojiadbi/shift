@@ -34,7 +34,7 @@ export async function observeMap(
 // Take the document baseline at tool boundaries. Settling tocs and diagnostics still belongs to the next prompt.
 export async function mapAtTool(project: Project, previous: MapPrints, edits: () => Promise<EditEvidence>) {
   const stamps = await docStamps(project)
-  const same = previous.documents && sameDocumentStamps(previous.documents, stamps)
+  const same = sameDocumentStamps(project, previous, stamps)
   if (!previous.documents || (same && !contentCheck(previous).due) || (await staleLayout(project))) return { prints: previous, note: '' }
   if (!same) await refreshDocs(project, { tocs: false })
   const evidence = await edits()

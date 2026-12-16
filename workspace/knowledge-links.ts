@@ -18,7 +18,7 @@ async function targets(project: Project, wanted?: Set<string>) {
     .filter(({ name }) => !isMechanism(`${KNOWLEDGE}/${name}`) && linkablePath(`${KNOWLEDGE}/${name}`))
     .map(({ name, text }) => linkTarget(`${KNOWLEDGE}/${name}`, text))
   const shadow = settings.docs.shadow.length ? await shadowMapIndex(project) : null
-  const candidates = shadow ? Object.keys(shadow) : await docPaths(store, root, dirs, maxDepth)
+  const candidates = shadow ? Object.keys(shadow) : await docPaths(store, root, dirs, maxDepth, settings.docs.exclude)
   for (const path of candidates) {
     if (wanted && !wanted.has(path)) continue
     if (!linkablePath(path, !!shadow) || path.startsWith(`${KNOWLEDGE}/`) || excludedDoc(settings, path)) continue

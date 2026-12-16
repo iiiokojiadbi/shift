@@ -1415,3 +1415,28 @@ test('client ceilings and fork evidence apply before giving a thread its first b
   await Promise.all([bindRole(dir, same, root, 'worker'), bindRole(dir, same, root, 'main')])
   expect(checkpointRole(await sessionState(same))).toBe('worker')
 })
+
+test('a mode switch upgrades an entry-only checkpoint without announcing untouched documents', async () => {
+  const { root, doc, home, hook } = await fixture()
+  await writeFile(join(root, 'docs/unchanged.md'), '# Example\n\n## Intro\nBody')
+  await hook('SessionStart')
+  const { file } = stateFile('scope', join(home, 'plugins/data/shift-sessions'))
+  const state = await sessionState(file)
+  if (!state?.map) throw new Error('Missing checkpoint')
+  delete state.map.documents
+  delete state.map.mode
+  const db = new Database(`${file}.sqlite`)
+  try {
+    db.exec('DELETE FROM checkpoint')
+    db.query('INSERT INTO checkpoint VALUES (1, ?)').run(JSON.stringify(state))
+  } finally {
+    db.close()
+  }
+  await writeFile(join(root, '.shift/settings.toml'), '[files]\nalways = ["details.txt"]\n[docs]\ndirs = []\nshadow = ["docs"]\n')
+  await appendFile(doc, 'Changed text.\n')
+  const notice = await hook('UserPromptSubmit')
+  expect(notice).toContain('Documentation switched to Shadow Docs')
+  expect(notice).toContain('docs/example.md` (changed)')
+  expect(notice).not.toContain('docs/unchanged.md` (changed)')
+  expect(await hook('UserPromptSubmit')).toBe('')
+})

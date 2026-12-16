@@ -33,6 +33,12 @@ export const WAIT_ONLY = 'Shift level 2: use after="wait" only. The next owner m
 export const UPGRADE_NOTE =
   'Before other work, run shift_setup(section="migration") and shift_guide(section="migration"). Reconcile any waiting letter with the board. Complete the safe migration steps now. Once verified, write a fresh letter preserving the original request and shift with review, even before a hint.'
 
+export function documentationSwitch(mode: string, map: string) {
+  return mode === 'Native'
+    ? 'Documentation switched to Native. Use the project files directly.'
+    : `Documentation switched to ${mode}. Reread the current map in ${map}.`
+}
+
 export const NOTE_KINDS = {
   recovery: 'optional recovery',
   migration: 'one-time project upgrade',

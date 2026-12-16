@@ -63,6 +63,21 @@ export function lineOutside(lines: readonly string[], matches: (line: string) =>
   return lines.findIndex((line, index) => index >= from && !inside.has(index) && matches(line))
 }
 
+export const TOC_START = '<!-- toc -->'
+export const TOC_END = '<!-- /toc -->'
+
+// Managed observations omit the generated block and the separator inserted by withToc.
+export function withoutToc(text: string) {
+  if (!text.includes(TOC_START)) return text
+  const lines = text.split('\n')
+  const start = lineOutside(lines, line => line.trim() === TOC_START)
+  const end = start < 0 ? -1 : lineOutside(lines, line => line.trim() === TOC_END, start + 1)
+  if (end < 0) return text
+  const first = start && !lines[start - 1]?.trim() ? start - 1 : start
+  lines.splice(first, end - first + 1)
+  return lines.join('\n')
+}
+
 // The targets of a text's Markdown links outside code fences — inline, in `<…>` or bare, with or without a title, and
 // reference definitions — each as written, without its `?query` and `#fragment`, and as the file is named:
 // `my%20guide.md` is `my guide.md`, `a%23b.md` is `a#b.md`; null when it does not decode.

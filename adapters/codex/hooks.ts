@@ -226,6 +226,10 @@ async function contextFor(input: Fields, project: Project, state: HookState, res
   } else if (state.docsSettings !== docsSettings) {
     if (!(await staleLayout(project))) await refreshDocs(project, { tocs: false })
   }
+  if (state.map && !state.map.documents && !state.map.mode && state.docsSettings) {
+    const [prior] = JSON.parse(state.docsSettings)
+    state.map.mode = prior.shadow?.length ? 'Shadow Docs' : prior.dirs?.length ? 'Managed' : 'Native'
+  }
   state.docsSettings = docsSettings
   const legacyStamps = state.looks.docs
   const records = await promptRecords(

@@ -1,5 +1,7 @@
 import { readAbout } from './about'
 import { backupNotice } from './backup'
+import { outlinePrint } from './changes'
+import { omitted } from './doc-exclusions'
 import { docStamps, followWrite, MAP_START, mapBounds, refreshDocs, settleDocs } from './docs'
 import {
   type ChangedBy,
@@ -14,7 +16,8 @@ import {
 import { type GaugeKeeper, PROGRESS_PREFIX, UNASSISTED_HINT } from './hint'
 import { KNOWLEDGE, LETTER, MOD, NAMES } from './layout'
 import { type Loop, loopHint, loopOffer, waitingNote } from './loop'
-import { currentMap, type MapPrints, savedDocument } from './map'
+import { currentMap, type MapPrints, sameSourceStamp, savedDocument } from './map'
+import { textFingerprint } from './markdown'
 import type { OwnerTotals } from './owner-budget'
 import { fromRoot } from './paths'
 import type { Project } from './project'
@@ -116,17 +119,21 @@ export function acknowledgeWrite(
   const previous = before === null ? undefined : recordFingerprint(project, path, before)
   const map = looks.map
   const doc = map?.documents?.[path]
-  if (
-    map &&
-    doc &&
-    !path.startsWith(`${KNOWLEDGE}/`) &&
-    !project.settings.files.always.includes(path) &&
-    after !== null &&
-    doc.content === previous
-  ) {
+  // A receipt can arrive before the observer has switched modes. Match
+  // the last observed text even if the new settings would generate a toc.
+  const matchesBase = () => {
+    if (!doc || before === null) return false
+    if (doc.navigation !== undefined) return doc.content === String(textFingerprint(before))
+    if (project.settings.docs.shadow.length && doc.outline) return doc.outline.hash === outlinePrint(before).hash
+    return doc.content === previous
+  }
+  if (map && doc && !path.startsWith(`${KNOWLEDGE}/`) && !project.settings.files.always.includes(path) && after !== null && matchesBase()) {
     const saved = savedDocument(project, path, after, fingerprint)
     // A receipt covers only the text. A concurrent annotation still needs delivery.
-    if (doc.navigation !== undefined) {
+    // Preserve the observed format until the mode notice has been delivered.
+    if (doc.navigation === undefined) delete saved.navigation
+    else {
+      saved.content = String(textFingerprint(after))
       saved.navigation = doc.navigation
       saved.header = doc.header
       if (doc.pending) saved.pending = doc.pending
@@ -210,7 +217,7 @@ export async function afterToolRecords(courier: RecordCourier, before: readonly 
       claimed = current.running ? [] : (current.mapNotes ?? [])
       return claimed.length ? { ...current, mapNotes: [] } : current
     })
-    notes.push(...claimed.map(body => ({ kind: 'map' as const, body })))
+    if (claimed.length) notes.push(...visibleMapNotes(await courier.project(), claimed))
   }
   return notes
 }
@@ -312,7 +319,7 @@ export async function promptRecords(
   if (outside?.body != null) notes.push({ kind: 'records', body: outside.body })
   if (running === 0) await checkMap(courier)
   const mapNotes = running === 0 ? ((await courier.looks()).mapNotes ?? []) : []
-  notes.push(...mapNotes.map(body => ({ kind: 'map' as const, body })))
+  notes.push(...visibleMapNotes(project, mapNotes))
   if (running === 0) await scripted(courier)
   const docs = running === 0 ? await settle(courier) : null
   if (docs !== null) notes.push({ kind: 'docs', body: docs.body })
@@ -372,6 +379,26 @@ async function checkMap(courier: RecordCourier, done?: ToolEnd): Promise<void> {
     const body = changed.note
     return { ...current, map: changed.prints, mapNotes: body ? [...(current.mapNotes ?? []), body] : current.mapNotes }
   })
+}
+
+// A cancelled tool can leave whole notices queued across a settings change.
+// Keep each path with its indented details and acknowledge the original queue.
+function visibleMapNotes(project: Project, pending: readonly string[]): Note[] {
+  const { exclude } = project.settings.docs
+  const notes: Note[] = []
+  for (let body of pending) {
+    if (exclude.length) {
+      body = body
+        .split(/\n(?=\S)/)
+        .filter(row => {
+          const path = /^- `([^`]+)`/.exec(row)?.[1]
+          return !path || !omitted(exclude, path.replace(/\/$/, ''), path.endsWith('/'))
+        })
+        .join('\n')
+    }
+    if (body) notes.push({ kind: 'map', body })
+  }
+  return notes
 }
 
 async function takeMapNotes(courier: RecordCourier, delivered: readonly string[]): Promise<void> {
@@ -443,9 +470,16 @@ async function scripted(courier: RecordCourier): Promise<void> {
     const project = await courier.project()
     const now = await docStamps(project)
     const { docs: before, docsFormat } = await courier.looks()
-    const changed = Object.keys(now).filter(path => before?.[path] !== now[path])
+    const rollback = !project.settings.docs.shadow.length && Object.values(before ?? {}).some(stamp => stamp.includes('#'))
+    const changed = Object.keys(now).filter(path => {
+      const prior = before?.[path]
+      // A rollback to Managed must not schedule a toc rewrite just because
+      // Shadow stamps carry more fields.
+      if (rollback && prior?.includes('#') && sameSourceStamp(prior, now[path])) return false
+      return prior !== now[path]
+    })
     const removed = Object.keys(before ?? {}).some(path => now[path] === undefined)
-    if (before !== undefined && (changed.length > 0 || removed)) {
+    if (before !== undefined && (changed.length > 0 || removed || rollback)) {
       await courier.updateLooks(current => ({
         ...current,
         written: [

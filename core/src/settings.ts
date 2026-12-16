@@ -177,7 +177,8 @@ export const SETTING_KEYS: readonly Key[] = [
     since: 'schema 1',
     kind: 'files',
     at: ['docs', 'exclude'],
-    about: 'List of individual project-relative documents to omit from the map, tocs and checks. [] excludes none.',
+    about:
+      'Project-relative files, folders or patterns to omit from documentation. * matches within one name, ** spans directories. [] excludes none.',
   },
   {
     key: 'docs.dirs',
@@ -260,6 +261,7 @@ const OLD_DIRS_HELP =
 const GENERATED_HELP = new Set(
   [
     SCHEMA_HELP,
+    'List of individual project-relative documents to omit from the map, tocs and checks. [] excludes none.',
     'List of project-relative directories or individual Markdown files to map and maintain. [] selects Native (use existing docs as written). A nonempty list selects Managed.',
     ...SETTING_KEYS.map(key => key.about),
   ].map(help => `# Shift: ${help}`),
