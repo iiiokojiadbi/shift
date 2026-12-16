@@ -2,6 +2,21 @@
 
 The adapters share the project's version number. Newest first.
 
+## 0.64.0
+
+**Upgrade note** — If any project or shared catalog still uses bbolt or LMDB, [convert it with Shift 0.63.0](docs/records.md#upgrade-the-archive) before updating. This release opens SQLite only and removes `sft migrate`. Existing SQLite stores keep their current paths. [Update all clients and the workspace CLI](docs/install.md#upgrade-an-existing-project) together before setting `startup_tokens` or excluding folders and wildcard patterns.
+
+### Added
+
+- [Choose documentation sources](docs/records.md#starting-a-project) with `shift_start(sources=["manual", "README.md"])`. New projects use Shadow Docs on `docs/` by default. Use `sources=[]` for local knowledge only. Existing projects keep their settings.
+- [Exclude translations or other files](docs/records.md#settings) by path, folder or wildcard pattern. Removing the exclusion makes saved navigation hints available again.
+- In Shadow Docs, [Context size](docs/workspace.md#read-the-context) shows characters and tokens side by side, compares the startup map with the full map and points to documents that need navigation.
+
+### Changed
+
+- In Shadow Docs, the [startup map](docs/records.md#settings) now budgets 12,000 tokens by default for the Documents section. Set `[docs] startup_tokens` to change it. Long outlines fold individually. If paths still do not fit, a separate notice uses up to 1,000 extra tokens to identify them. Use `doc_outline` to browse a folder or a section.
+- Switching documentation modes gives each reader one short notice. Changes to individual files still reach readers, including changes outside the startup map.
+
 ## 0.63.0
 
 **Upgrade note** — [Update all clients and the workspace CLI](docs/install.md#upgrade-an-existing-project) together and restart the workspace server. Older clients can drop the Shadow Docs setting or disable Shift when they encounter the new [terminal roles table](docs/workflow.md#named-terminal-workers). Existing projects keep their documentation mode and glossary location.
