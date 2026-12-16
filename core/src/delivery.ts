@@ -124,7 +124,10 @@ export function acknowledgeWrite(
     after !== null &&
     doc.content === previous
   ) {
-    const documents = { ...map.documents, [path]: savedDocument(project, path, after, fingerprint) }
+    const saved = savedDocument(project, path, after, fingerprint)
+    // A receipt covers only the text. A concurrent annotation still needs delivery.
+    if (doc.navigation !== undefined) saved.navigation = doc.navigation
+    const documents = { ...map.documents, [path]: saved }
     return { ...looks, map: { ...map, documents } }
   }
   if (!looks.seen || looks.seen[path]?.split('#').pop() !== previous) return looks

@@ -24,12 +24,18 @@ export type Settings = {
 // checked against after an edit (null — no such check).
 export type DocsSettings = {
   dirs: string[]
+  shadow: string[]
   exclude: string[]
   maxDepth: number
   maxPinned: number
   toc: boolean
   maxDescription: number | null
   maxLines: number | null
+}
+
+// Keep managed roots empty in Shadow mode so older readers cannot maintain these files.
+export function docRoots(docs: DocsSettings) {
+  return docs.shadow.length ? docs.shadow : docs.dirs
 }
 
 export const PLACEMENTS = ['local', 'project', 'split'] as const
@@ -48,6 +54,7 @@ export const DEFAULT_SETTINGS: Settings = {
   files: { shift: SHIFT_FILE, owner: OWNER, glossary: GLOSSARY, always: [] },
   docs: {
     dirs: ['docs'],
+    shadow: [],
     exclude: [],
     maxDepth: DOCS_MAX_DEPTH,
     maxPinned: DOCS_PINNED_MAX_CHARS,
@@ -174,7 +181,14 @@ export const SETTING_KEYS: readonly Key[] = [
     kind: 'docs',
     at: ['docs', 'dirs'],
     about:
-      'List of project-relative directories or individual Markdown files to map and maintain. [] selects Native (use existing docs as written). A nonempty list selects Managed.',
+      'List of project-relative directories or individual Markdown files to map and maintain. [] selects Native unless shadow is set. A nonempty list selects Managed.',
+  },
+  {
+    key: 'docs.shadow',
+    since: '0.63.0',
+    kind: 'docs',
+    at: ['docs', 'shadow'],
+    about: 'Shadow Docs roots. Set dirs = [] before selecting Markdown files or directories here. No markup or automatic edits.',
   },
   {
     key: 'docs.max_pinned',
@@ -232,7 +246,13 @@ const EXAMPLES: Record<string, string> = {
 const SCHEMA_HELP = 'Settings format version, maintained by Shift during migration.'
 const OLD_DIRS_HELP =
   '# Shift: List of project-relative directories or individual Markdown files to map and maintain. [] disables project documentation.'
-const GENERATED_HELP = new Set([SCHEMA_HELP, ...SETTING_KEYS.map(key => key.about)].map(help => `# Shift: ${help}`))
+const GENERATED_HELP = new Set(
+  [
+    SCHEMA_HELP,
+    'List of project-relative directories or individual Markdown files to map and maintain. [] selects Native (use existing docs as written). A nonempty list selects Managed.',
+    ...SETTING_KEYS.map(key => key.about),
+  ].map(help => `# Shift: ${help}`),
+)
 
 type Row = { raw: string; name?: string; value?: Value }
 type Sections = Map<string, Row[]>
@@ -437,6 +457,8 @@ export function settingsDocument(text: string, upgrade: boolean): Document | str
     }
     sections.set(table, kept)
   }
+  if (settings.docs.shadow.length && settings.docs.dirs.length)
+    return `${SETTINGS}: Shadow Docs requires [docs] dirs = [] to disable Managed documentation.`
   if (!Number.isSafeInteger(historyWindow(settings))) return `${SETTINGS}: history.full + history.brief must be a safe whole number.`
   if (!upgrade) return { settings, set, version, next: text }
   if (version < SETTINGS_SCHEMA) {

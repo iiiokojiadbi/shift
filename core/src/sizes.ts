@@ -1,4 +1,4 @@
-import { mapBounds, mapParts, readMapped } from './docs'
+import { mapBounds, mapParts, readMapped, shadowIndex } from './docs'
 import { handBack, sessionFiles, taskCounts } from './flows'
 import { BOARD, KNOWLEDGE, KNOWLEDGE_GROUPS, knowledgeGroup, LETTER, NAMES } from './layout'
 import { ownerGroups, textCounts } from './owner-budget'
@@ -87,7 +87,10 @@ async function measure(project: Project, role: Role, included: Source[], outside
 
 export async function contextSizes(project: Project, { level, role = 'main', details = true }: Options = {}): Promise<SizeTree> {
   const files = await sessionFiles(project, { refresh: false, role })
-  const worker = role === 'worker' ? renderWorkerContext(files, project.settings.docs.dirs.length > 0) : null
+  const worker =
+    role === 'worker'
+      ? renderWorkerContext(files, project.settings.docs.shadow.length ? 'shadow' : project.settings.docs.dirs.length > 0)
+      : null
   const doctrine = worker?.observation.doctrine ?? sessionDoctrine(project.settings, level).doctrine
   const session = worker?.text ?? [doctrine, renderSessionFiles(files, await taskCounts(project))].filter(Boolean).join('\n\n')
   const rows: Source[] = [
@@ -119,6 +122,7 @@ export async function contextSizes(project: Project, { level, role = 'main', det
     if (!details) continue
     const hints: Source[] = [],
       available: Source[] = []
+    const shadow = project.settings.docs.shadow.length ? await shadowIndex(project) : undefined
     for (const [name, entry] of mapParts(text).entries) {
       const hint: Source = { kind: 'file', path: name, text: entry }
       hints.push(hint)
@@ -127,7 +131,10 @@ export async function contextSizes(project: Project, { level, role = 'main', det
         hint.target = name === paths.owner ? 'decisions' : 'record'
         continue
       }
-      const body = await readMapped(project, name, undefined, role).catch(() => null)
+      const body =
+        shadow && !name.startsWith(`${KNOWLEDGE}/`)
+          ? (shadow[name]?.text ?? null)
+          : await readMapped(project, name, undefined, role).catch(() => null)
       if (body === null) available.push({ kind: 'unavailable', path: name })
       else {
         hint.target = 'document'

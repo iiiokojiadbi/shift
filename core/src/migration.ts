@@ -23,7 +23,7 @@ export async function migrationInventory(project: Project) {
     view
       ? `Archive: ${view.format}${view.converted ? ' (converted from a legacy archive)' : ''}. Waiting letters: ${view.waiting}. Pending or unsettled shifts: ${view.pending}.`
       : 'No history archive yet.',
-    `Records: ${settings.commit ? 'files' : 'internal by default'}. Documentation: ${settings.docs.dirs.length ? 'Managed' : 'Native'}.`,
+    `Records: ${settings.commit ? 'files' : 'internal by default'}. Documentation: ${settings.docs.shadow.length ? 'Shadow Docs' : settings.docs.dirs.length ? 'Managed' : 'Native'}.`,
   ]
   for (const dir of [DIR, KNOWLEDGE, `${DIR}/drafts`]) {
     if ((await disk.listing?.(`${root}/${dir}`)) === 'denied')

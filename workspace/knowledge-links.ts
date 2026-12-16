@@ -1,4 +1,4 @@
-import { docPaths, excludedDoc } from '../core/src/docs'
+import { docPaths, excludedDoc, shadowIndex } from '../core/src/docs'
 import { KNOWLEDGE } from '../core/src/layout'
 import { type KnowledgeLink, knowledgeLinks, linkablePath, linkProblem, linkTarget } from '../core/src/links'
 import { frontmatter } from '../core/src/markdown'
@@ -16,11 +16,14 @@ async function targets(project: Project, wanted?: Set<string>) {
   const rows = (await readKnowledge(project))
     .filter(({ name }) => !isMechanism(`${KNOWLEDGE}/${name}`) && linkablePath(`${KNOWLEDGE}/${name}`))
     .map(({ name, text }) => linkTarget(`${KNOWLEDGE}/${name}`, text))
-  for (const path of await docPaths(store, root, dirs, maxDepth)) {
+  const shadow = settings.docs.shadow.length ? await shadowIndex(project) : null
+  const candidates = shadow ? Object.keys(shadow) : await docPaths(store, root, dirs, maxDepth)
+  for (const path of candidates) {
     if (wanted && !wanted.has(path)) continue
     if (!linkablePath(path) || path.startsWith(`${KNOWLEDGE}/`) || excludedDoc(settings, path)) continue
-    const text = await store.read(`${root}/${path}`)
-    if (text !== null && frontmatter(text).get('archived') !== 'true') rows.push(linkTarget(path, text))
+    const text = shadow ? (shadow[path]?.text ?? null) : await store.read(`${root}/${path}`)
+    if (text !== null && (settings.docs.shadow.length || frontmatter(text).get('archived') !== 'true'))
+      rows.push(linkTarget(path, text, !!settings.docs.shadow.length))
   }
   return rows
 }
@@ -28,21 +31,37 @@ async function targets(project: Project, wanted?: Set<string>) {
 export async function linkView(project: Project, choices = false) {
   const links = await knowledgeLinks(project)
   const items = choices ? await targets(project) : links.length ? await targets(project, new Set(links.map(row => row.document))) : []
-  return { links: links.map(row => ({ ...row, problem: linkProblem(row, items) })), ...(choices ? { targets: items } : {}) }
+  return {
+    links: links.map(row => ({
+      ...row,
+      section: items.find(item => item.path === row.document)?.addresses?.get(row.section) ?? row.section,
+      problem: linkProblem(row, items),
+    })),
+    ...(choices ? { targets: items.map(({ path, sections }) => ({ path, sections })) } : {}),
+  }
 }
 
 export async function changeLink(project: Project, action: string, input: Partial<KnowledgeLink>) {
   if (action !== 'add' && action !== 'remove') throw Error('Expected add or remove')
   const { file, topic, document, section = '', id } = input ?? {}
+  let address = section
+  let sectionAlias: string | undefined
   if (action === 'remove') {
     if (typeof id !== 'string' || !/^k-[0-9a-f]+$/.test(id)) throw Error('Choose a link ID from sft links.')
   } else {
     if (typeof file !== 'string' || typeof topic !== 'string' || typeof document !== 'string' || typeof section !== 'string')
       throw Error('Choose a knowledge topic and a mapped document or runbook.')
-    const problem = linkProblem({ file, topic, document, section }, await targets(project, new Set([document])))
+    const items = await targets(project, new Set([document]))
+    const problem = linkProblem({ file, topic, document, section }, items)
     if (problem) throw Error(`${problem}. Choose exact, unique ## headings from the current files.`)
+    const addresses = items.find(item => item.path === document)?.addresses
+    address = addresses?.get(section) ?? section
+    if (addresses) sectionAlias = [...addresses].find(([short, full]) => short !== full && full === address)?.[0]
   }
   const kept = await keepRecordsOut(project, 'history')
   if ('deny' in kept) throw Error(kept.deny)
-  return archiveCall(project, action === 'remove' ? { action: 'link-remove', id } : { action: 'link-add', file, topic, document, section })
+  return archiveCall(
+    project,
+    action === 'remove' ? { action: 'link-remove', id } : { action: 'link-add', file, topic, document, section: address, sectionAlias },
+  )
 }

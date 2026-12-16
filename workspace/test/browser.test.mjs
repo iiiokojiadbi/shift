@@ -3218,3 +3218,26 @@ test('memory versions show local status and open an individual commit as plain t
   await page.locator('pre').filter({ hasText: '<b>Versioned idea</b>' }).waitFor()
   assert.equal(await page.locator('pre b').count(), 0)
 })
+
+test('Shadow Docs opens a unique heading path and keeps private hints outside the document', async t => {
+  const { page, cwd, url } = await workspace(t)
+  const file = 'manual.md'
+  const source = '# Auth\n## Users\n### Refresh\nUser guide\n## Devices\n### Refresh\nDevice guide\n'
+  await writeFile(join(cwd, file), source)
+  await writeFile(join(cwd, '.shift/settings.toml'), 'commit = true\n[docs]\ndirs = []\nshadow = ["manual.md"]')
+  const call = request => archiveCall(join(cwd, '.shift/history.db'), request)
+  const { revision } = await call({ action: 'shadow-inspect', file })
+  await call({ action: 'shadow-write', file, revision, section: 'Auth → Users → Refresh', text: 'Check rotation' })
+  await page.goto(url)
+  await page.locator('[data-page=map]').click()
+  await page.getByRole('button', { name: 'Auth → Users → Refresh', exact: true }).click()
+  await page.locator('article').getByText('User guide').waitFor()
+  assert.equal(await page.locator('article').getByText('Device guide').count(), 0)
+  await page.locator('[data-shadow-hints] summary').click()
+  await page
+    .locator('[data-shadow-hints]')
+    .getByText(/Check rotation/)
+    .waitFor()
+  assert.doesNotMatch(await page.locator('article').innerText(), /Check rotation/)
+  assert.equal(await readFile(join(cwd, file), 'utf8'), source)
+})

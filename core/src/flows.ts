@@ -1,6 +1,6 @@
 import { OUTCOME, readAbout, renderAbout, shiftFill } from './about'
 import { contentCheck, describeChange, type OutlinePrint, outlinePrint, workerChanges, type WorkerWatch } from './changes'
-import { docsReport, isDoc, presentedMap, refreshDocs, withMap, withToc, workerAccess } from './docs'
+import { docsReport, isDoc, presentedMap, refreshDocs, type ShadowIndex, shadowIndex, withMap, withToc, workerAccess } from './docs'
 import { renderHistory } from './history'
 import { ABOUT_MAX, BOARD, BOARD_KEY, DIR, GUIDE_TOOL, HOLD, KNOWLEDGE, LETTER, LETTER_SECTIONS, NAMES, SETTINGS } from './layout'
 import { formatK, frontmatter, openingParagraph, sections, textFingerprint } from './markdown'
@@ -404,6 +404,16 @@ export async function shiftBase(project: Project, sessionId: string): Promise<nu
 // Rebuild older cached blocks that could contain an unpublished documentation map.
 export const SESSION_FILES_VERSION = 8
 
+// The observer must checkpoint exactly the files used to render the block.
+// Never serialize document bodies into host session state.
+const deliveredShadow = new WeakMap<SessionFile[], ShadowIndex>()
+
+export function takeShadowSnapshot(files: SessionFile[]) {
+  const snapshot = deliveredShadow.get(files)
+  deliveredShadow.delete(files)
+  return snapshot
+}
+
 // What comes into every session: SHIFT.md with a fresh map of the docs, OWNER.md, GLOSSARY.md, with
 // paths from the project's root; none when the mod is off here. `refresh: false` reads them as they are, writing nothing.
 export async function sessionFiles(
@@ -413,7 +423,10 @@ export async function sessionFiles(
   if (!project.settings.enabled || (await staleLayout(project)) !== null) return []
   if (role === 'worker') return sharedRecords(project, role, workerAccess(project))
   if (refresh) await refreshDocs(project)
-  return sharedRecords(project, 'main')
+  const snapshot = project.settings.docs.shadow.length ? await shadowIndex(project) : undefined
+  const files = await sharedRecords(project, 'main', undefined, snapshot)
+  if (snapshot) deliveredShadow.set(files, snapshot)
+  return files
 }
 
 // Workers read published records without refreshing the map or loading main-only extras.
@@ -422,10 +435,16 @@ export type KnowledgeOptions = { tools?: boolean; notifyChanges?: boolean; editS
 export async function readWorkerContext(project: Project, previous?: WorkerWatch, options?: KnowledgeOptions) {
   if (!project.started || !project.settings.enabled || (await staleLayout(project)) !== null) return null
   const allowed = workerAccess(project)
-  const shared = await sharedRecords(project, 'worker', allowed)
-  const block = renderWorkerContext(shared, project.settings.docs.dirs.length > 0, options?.tools, options?.editShared)
+  const snapshot = project.settings.docs.shadow.length ? await shadowIndex(project) : undefined
+  const shared = await sharedRecords(project, 'worker', allowed, snapshot)
+  const block = renderWorkerContext(
+    shared,
+    project.settings.docs.shadow.length ? 'shadow' : project.settings.docs.dirs.length > 0,
+    options?.tools,
+    options?.editShared,
+  )
   if (options && !options.notifyChanges) return { ...block, watch: undefined, notice: '', persistWatch: false }
-  const changes = await workerChanges(project, shared, previous, allowed).catch(() => ({
+  const changes = await workerChanges(project, shared, previous, allowed, snapshot).catch(() => ({
     watch: previous,
     notice: '',
     persistWatch: false,
@@ -463,7 +482,12 @@ export async function workerMemory(project: Project, saved?: WorkerMemory | Work
   }
 }
 
-async function sharedRecords(project: Project, role: 'main' | 'worker', allowed?: ReturnType<typeof workerAccess>): Promise<SessionFile[]> {
+async function sharedRecords(
+  project: Project,
+  role: 'main' | 'worker',
+  allowed?: ReturnType<typeof workerAccess>,
+  snapshot?: ShadowIndex,
+): Promise<SessionFile[]> {
   const { store, root, settings } = project
   const { shift, owner, glossary } = settings.files
   const extras = role === 'main' ? settings.files.always : []
@@ -472,7 +496,8 @@ async function sharedRecords(project: Project, role: 'main' | 'worker', allowed?
     paths.map(async path => {
       if (allowed && !(await allowed(path, false))) return { path, text: null }
       const text = await store.read(`${root}/${path}`)
-      if (text !== null && path === shift) return { path, text: await presentedMap(project, text, allowed) }
+      if (path === shift && (text !== null || settings.docs.shadow.length))
+        return { path, text: await presentedMap(project, text ?? '', allowed, true, snapshot) }
       return { path, text: path === owner && text !== null ? ownerForSession(text, role) : text }
     }),
   )

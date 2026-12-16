@@ -4,6 +4,8 @@
 export type Heading = { level: number; title: string; line: number; note: string }
 
 const HEADING = /^ {0,3}(#{1,6}) +(.+?)\s*$/
+// In project Markdown even an unnamed ATX heading ends the preceding section.
+const SHADOW_HEADING = /^ {0,3}(#{1,6})(?:[ \t]+(.*?))?[ \t]*\r?$/
 const FENCE = /^ {0,3}(`{3,}|~{3,})([^\r\n]*)\r?$/
 
 // The text with its fenced lines left out: a check over raw text never reads an example as the record.
@@ -18,7 +20,7 @@ export function unfenced(text: string): string {
 // of the same character at least as long with nothing else on it. A backtick opener with a backtick after it is
 // inline code, and an opener never closed is no fence, so a stray one never hides the rest of a record. A leading
 // frontmatter is fenced too: a `# ` comment in it is no title.
-export function fenced(lines: readonly string[]): Set<number> {
+export function fenced(lines: readonly string[], throughEnd = false): Set<number> {
   const inside = new Set<number>()
   const front = lines[0]?.trimEnd() === '---' ? lines.findIndex((line, index) => index > 0 && line.trimEnd() === '---') : -1
   for (let index = 0; index <= front; index++) inside.add(index)
@@ -26,8 +28,9 @@ export function fenced(lines: readonly string[]): Set<number> {
     const [, mark = '', info = ''] = FENCE.exec(lines[at] ?? '') ?? []
     if (mark === '' || (mark.startsWith('`') && info.includes('`'))) continue
     const closer = new RegExp(`^ {0,3}${mark.startsWith('`') ? '`' : '~'}{${mark.length},}\\s*$`)
-    const close = lines.findIndex((line, index) => index > at && closer.test(line))
-    if (close === -1) continue
+    let close = at + 1
+    while (close < lines.length && !closer.test(lines[close] ?? '')) close++
+    if (close === lines.length && !throughEnd) continue
     for (let index = at; index <= close; index++) inside.add(index)
     at = close
   }
@@ -66,17 +69,18 @@ export function linkTargets(text: string): { link: string; file: string | null }
 }
 
 // Every heading outside code fences: its level, its title, its line from 1, and the `> ` line right under it.
-export function headings(text: string): Heading[] {
+export function headings(text: string, shadow = false): Heading[] {
   const lines = text.split('\n')
-  const inside = fenced(lines)
+  const inside = fenced(lines, shadow)
+  const pattern = shadow ? SHADOW_HEADING : HEADING
   const found: Heading[] = []
   for (const [index, line] of lines.entries()) {
-    const match = inside.has(index) ? null : HEADING.exec(line)
+    const match = inside.has(index) ? null : pattern.exec(line)
     if (match === null) continue
     const under = lines[index + 1] ?? ''
     found.push({
       level: match[1]?.length ?? 1,
-      title: match[2] ?? '',
+      title: shadow ? (match[2] ?? '').replace(/(?:^|[ \t]+)#+$/, '') : (match[2] ?? ''),
       line: index + 1,
       note: under.startsWith('> ') ? under.slice(2).trim() : '',
     })
@@ -105,10 +109,36 @@ export function mapSectionRows(sections: readonly MappedSection[]): string[] {
     : ['', ...sections.flatMap(({ title, summary }) => (summary ? [`  - ${title}\\`, `    ${summary}`] : [`  - ${title}`]))]
 }
 
+// Preserve all heading levels. A suffix is convenient for reading, but annotations
+// always bind to the complete chain. Repeated siblings have no unique address.
+export function shadowBoundaries(text: string) {
+  const parents: Heading[] = []
+  return headings(text, true).map(h => {
+    while (parents.length && parents[parents.length - 1]!.level >= h.level) parents.pop()
+    if (!h.title) return { ...h, chain: [], address: '' }
+    parents.push(h)
+    const chain = parents.map(p => p.title)
+    return { ...h, chain, address: chain.join(' → ') }
+  })
+}
+
+// Unnamed headings bound edits and change reports but have no navigable address.
+export function shadowHeadings(text: string) {
+  return shadowBoundaries(text).filter(h => h.address)
+}
+
+export function shadowHeading(text: string, title: string) {
+  const outline = shadowHeadings(text)
+  const matches = outline.filter(h => h.chain.some((_, i) => h.chain.slice(i).join(' → ') === title))
+  if (matches.length !== 1 || outline.some(h => h !== matches[0] && h.address === matches[0]?.address))
+    throw Error('Section missing or ambiguous. Use a unique heading path from doc_outline or read the whole file.')
+  return matches[0]!
+}
+
 // Zero-based line bounds including the heading and all nested sections.
-export function sectionRange(text: string, title: string) {
-  const outline = headings(text)
-  const matches = outline.filter(h => h.title === title)
+export function sectionRange(text: string, title: string, shadow = false) {
+  const outline = headings(text, shadow)
+  const matches = shadow ? [shadowHeading(text, title)] : outline.filter(h => h.title === title)
   const heading = matches[0]
   if (!heading || matches.length !== 1)
     throw new Error('Section missing or ambiguous. Read the whole file or name a unique parent heading.')

@@ -14,6 +14,11 @@ function restoreMemory(db, files) {
   db.putSync('sequence:knowledge-links', BigInt(value('links-sequence.json')))
   let high = 0n
   for (const path of Object.keys(files)) {
+    if (/^shadow\/[0-9a-f]{64}\.json$/.test(path)) {
+      const record = value(path)
+      if (path !== `shadow/${digest(record.path)}.json`) throw Error('Invalid Shadow Docs record')
+      db.putSync('shadow:' + digest(record.path), record)
+    }
     if (path.startsWith('revisions/') || path.startsWith('letters/')) {
       const { name, revision, text } = value(path)
       const body = path.startsWith('letters/') ? text : files[`records/${name === 'board.md' ? 'BOARD.md' : name}`]

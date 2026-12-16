@@ -3,6 +3,7 @@ import type { Editor } from '@tiptap/core'
 import { Plugin, PluginKey } from '@tiptap/pm/state'
 import { Decoration, DecorationSet } from '@tiptap/pm/view'
 import { createSignal, onSettled, Show } from 'solid-js'
+import type { ShadowHints } from '../../../core/src/documents'
 import { sectionRange } from '../../../core/src/markdown'
 import type { MechanismStatus } from '../../../core/src/mechanisms'
 import { budgetLevel, type OwnerBudget } from '../../../core/src/owner-budget'
@@ -28,6 +29,8 @@ interface Reader {
     owner?: Duration
     budget?: OwnerBudget
     generatedToc?: boolean
+    shadow?: boolean
+    hints?: ShadowHints
     guard: (check: () => boolean) => void
     revision: string
   }
@@ -131,8 +134,8 @@ function navigation(node: HTMLElement, props: Reader, editor?: Editor, initial =
 
 // A section is a view onto the full revision. Keep both sides, including the
 // original newlines, when the edited section is put back.
-function excerpt(source: string, heading: string) {
-  const { first, after } = sectionRange(source, heading)
+function excerpt(source: string, heading: string, shadow = false) {
+  const { first, after } = sectionRange(source, heading, shadow)
   const lines = source.split('\n')
   const start = lines.slice(0, first).join('\n').length + (first ? 1 : 0)
   const text = lines.slice(first, after).join('\n').trimEnd()
@@ -174,7 +177,7 @@ function TextView(props: Reader) {
   function currentSection() {
     if (!props.section) return
     try {
-      return excerpt(original, props.section)
+      return excerpt(original, props.section, edit?.shadow)
     } catch {
       // The map can lag a renamed or duplicated heading. Keep the full file usable.
       return undefined
@@ -192,6 +195,7 @@ function TextView(props: Reader) {
   const [base, setBase] = createSignal(initial)
   const [value, setValue] = createSignal(initial)
   const [generation, reset] = createSignal(1)
+  const [hints, setHints] = createSignal(edit.hints)
   const [check, setCheck] = createSignal(props.mechanism)
   const [busy, setBusy] = createSignal(false)
   const [problem, setProblem] = createSignal('')
@@ -245,6 +249,7 @@ function TextView(props: Reader) {
       const result = await api(edit.path, { action: 'replace', input: { text, revision } })
       setBudget(result.budget)
       setCheck(result.mechanism)
+      setHints(result.hints)
       revision = result.revision
       original = result.text
       if (part) part = currentSection()
@@ -311,6 +316,19 @@ function TextView(props: Reader) {
         <Action label={t('cancel')} disabled={busy() || !dirty()} action={() => setDiscard(true)} />
         <Action label={t('save')} primary disabled={busy() || !dirty()} action={save} />
       </div>
+      <Show keyed when={!dirty() && (hints()?.description || hints()?.sections.length) ? hints() : undefined}>
+        {current => (
+          <details data-shadow-hints="" class={styles.proof}>
+            <summary>{t('shadowHints')}</summary>
+            {current.description && <p>{current.description}</p>}
+            {current.sections.map(item => (
+              <p>
+                <strong>{item.title}</strong> — {item.summary}
+              </p>
+            ))}
+          </details>
+        )}
+      </Show>
       <article class={styles.draft} inert={busy()}>
         <Show keyed when={generation()}>
           {_key => (

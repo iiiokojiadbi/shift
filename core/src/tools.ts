@@ -30,6 +30,7 @@ import { isMechanism } from './records'
 import type { ShiftRole } from './role'
 import { MAIN_SHIFT_TOOLS } from './role'
 import { historyAction, isSaved } from './saved'
+import { docRoots } from './settings'
 import type { Settings } from './settings'
 import { migrationReport, setupReport } from './setup'
 import { sizeReport } from './sizes'
@@ -106,7 +107,7 @@ async function readOne(project: Project, call: KnowledgeCall, raw: Record<string
   if (raw.section !== undefined && (typeof raw.section !== 'string' || !raw.section.trim())) throw Error('Name a section heading.')
 
   let result: string
-  const resolved = readingPath(path, project.settings.docs.dirs, project.settings.docs.maxDepth)
+  const resolved = readingPath(path, docRoots(project.settings.docs), project.settings.docs.maxDepth)
   if (isMechanism(resolved)) {
     const text = await readMapped(project, path, undefined, !call.subagent && call.role === 'main' ? 'main' : 'worker')
     if (raw.numbered) result = numberedText(text, raw.section)
@@ -117,15 +118,16 @@ async function readOne(project: Project, call: KnowledgeCall, raw: Record<string
         (section ? text.split('\n').slice(section.first, section.after).join('\n').trimEnd() : text)
     }
   } else if (raw.numbered === true) {
+    const shadow = !!project.settings.docs.shadow.length && !resolved.startsWith('.shift/')
     const editable =
       !call.subagent &&
       (call.role === 'main' || (call.editShared && (await workerAccess(project)(path)) && !path.startsWith('.shift/knowledge/')))
     if (!editable) {
       const source = await readMapped(project, path, undefined, 'worker')
-      result = numberedText(source, raw.section)
+      result = numberedText(source, raw.section, shadow)
     } else {
       const saved = await documentVersion(project, path)
-      result = `${saved.revision}\n${numberedText(saved.text, raw.section)}`
+      result = `${saved.revision}\n${numberedText(saved.text, raw.section, shadow)}`
     }
   } else result = await readMapped(project, path, raw.section, !call.subagent && call.role === 'main' ? 'main' : 'worker')
   return { path: resolved, text: result, ...(raw.section === undefined ? {} : { heading: raw.section }) }
@@ -161,7 +163,12 @@ const ROWS: readonly Row[] = [
       const section = GUIDE_SECTIONS.find(candidate => candidate === raw.section)
       if (raw.section !== undefined && !section) return { deny: `section must be one of ${GUIDE_SECTIONS.join(', ')}.` }
       const project = await call.project()
-      const guide = guideFor(section, project.settings.docs.dirs.length > 0, project.settings.files, call.level)
+      const guide = guideFor(
+        section,
+        project.settings.docs.shadow.length ? 'shadow' : project.settings.docs.dirs.length > 0,
+        project.settings.files,
+        call.level,
+      )
       const showPlacement = !section || section === 'knowledge' || section === 'records'
       const prefix = showPlacement ? `${knowledgePlacement(project.settings.knowledge, project.settings.files.owner)}\n\n` : ''
       return { result: prefix + guide.trimEnd() }
@@ -328,7 +335,7 @@ export const TOOLS: readonly Tool[] = ROWS.map(row => {
     const project = await call.project()
     if (!project.started) return { deny: NOT_STARTED }
     if (!project.settings.enabled) return { deny: DISABLED }
-    if (row.docs && project.settings.docs.dirs.length === 0) return { deny: 'No documentation is configured for Shift.' }
+    if (row.docs && docRoots(project.settings.docs).length === 0) return { deny: 'No documentation is configured for Shift.' }
 
     const scoped = { ...call, role, project: async () => project }
     if (row.name === RECORD_TOOL && editor) {
@@ -361,7 +368,9 @@ export function shownTools(
 
   const available = TOOLS.filter(
     tool =>
-      mayUseShiftTool(tool.name, role, editShared) && (!tool.docs || settings.docs.dirs.length > 0) && (level !== 1 || tool.name !== TOOL),
+      mayUseShiftTool(tool.name, role, editShared) &&
+      (!tool.docs || docRoots(settings.docs).length > 0) &&
+      (level !== 1 || tool.name !== TOOL),
   )
   if (level !== 2) return available
   const properties = TOOL_SCHEMA.properties
@@ -407,8 +416,8 @@ export function sessionDoctrine(settings: Settings, level: SupportLevel = 3): { 
   const names = shownTools(settings, true, 'main', level).map(tool => tool.name)
 
   return {
-    doctrine: atPlaces(doctrine(names, settings.knowledge, level), settings.files),
-    doctrineBody: atPlaces(doctrineBody(names, settings.knowledge, level), settings.files),
+    doctrine: atPlaces(doctrine(names, settings.knowledge, level, !!settings.docs.shadow.length), settings.files),
+    doctrineBody: atPlaces(doctrineBody(names, settings.knowledge, level, !!settings.docs.shadow.length), settings.files),
   }
 }
 

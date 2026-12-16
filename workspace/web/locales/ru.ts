@@ -160,6 +160,7 @@ export default {
   deletePoint: 'Убрать пункт',
   deleteIdea: 'Удалить группу',
   restoreIdea: 'Вернуть группу',
+  shadowHints: 'Shadow Docs · Подсказки для навигации',
   documentConflict: 'Документ изменился. Скопируйте правки и откройте его заново.',
   ownerGroup: 'Группа',
   recipient: 'Получатель группы',

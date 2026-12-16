@@ -39,7 +39,7 @@ export const GUIDE_DESCRIPTION =
   'Request one topic before writing. Use mechanism to save and verify how code works for your next stretch, editing for edits by revision, letter for a shift, flow for refusals and history, records for the detailed reference or migration for upgrades.'
 
 export const SETUP_DESCRIPTION =
-  "Show the project's effective settings, defaults and the version that introduced each key, the record checks a shift makes, the files loaded into the session and any changes since they were loaded, document remarks and the layout of .shift/. Call without a section to list every missing map summary in active mapped documents and local knowledge."
+  "Show the project's effective settings, defaults and the version that introduced each key, the record checks a shift makes, the files loaded into the session and any changes since they were loaded, document remarks and the layout of .shift/. Call without a section to list every missing map summary in active Managed documents and local knowledge."
 
 export const TASKS_DESCRIPTION = 'Show how to list cases and open the Shift board with sft'
 
@@ -57,7 +57,7 @@ export const STATUS_DESCRIPTION =
 export const STATUS_SCHEMA = { type: 'object', properties: {} }
 
 export const OUTLINE_DESCRIPTION =
-  "A document's description and its ## and ### sections with line numbers, to read only the section you need. path — from the project's root."
+  "A document's description and its mapped headings with line numbers, to read only the section you need. path — from the project's root."
 
 export const OUTLINE_SCHEMA = {
   type: 'object',
@@ -175,9 +175,13 @@ export const TOOL_TEXTS: Record<string, ToolText> = {
       properties: {
         action: {
           type: 'string',
-          enum: ['list', 'read', 'replace', 'checkout', 'apply', 'drafts', 'discard', 'delete', 'import', 'inspect', 'confirm'],
+          enum: ['list', 'read', 'replace', 'checkout', 'apply', 'drafts', 'discard', 'delete', 'import', 'inspect', 'confirm', 'annotate'],
         },
-        path: { type: 'string', description: 'Editable mapped document, instead of name. Only for replace with lines or edits.' },
+        path: {
+          type: 'string',
+          description:
+            'Editable mapped document, instead of name. Use replace for Markdown. In Shadow Docs inspect the path, then annotate with its revision and replacement. Omit section for the description, or name one heading path for a summary.',
+        },
         name: { type: 'string', description: 'BOARD.md, letter.md, OWNER.md, GLOSSARY.md, SHIFT.md or knowledge/<name>.md' },
         revision: {
           type: 'string',

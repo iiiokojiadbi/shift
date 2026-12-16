@@ -12,6 +12,7 @@ import {
   beforeTool,
   containsOffer,
   deliveryStatus,
+  docRoots,
   docStamps,
   FRESH_LOOKS,
   isNotice,
@@ -211,7 +212,7 @@ async function contextFor(input: Fields, project: Project, state: HookState, res
   const changedWarnings = warnings.filter(row => fresh || !state.warnings?.includes(row))
   state.warnings = warnings
   // An empty folder has no document stamp; creating or removing it still changes the map.
-  const present = await Promise.all(project.settings.docs.dirs.map(path => project.store.exists(`${project.root}/${path}`)))
+  const present = await Promise.all(docRoots(project.settings.docs).map(path => project.store.exists(`${project.root}/${path}`)))
   const docsSettings = JSON.stringify([project.settings.docs, project.settings.files.shift, present])
   if (fresh) {
     if (!(await staleLayout(project))) await refreshDocs(project)

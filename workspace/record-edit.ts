@@ -3,13 +3,14 @@ import { createHash } from 'node:crypto'
 import { lstatSync, mkdtempSync, readdirSync, realpathSync, renameSync, rmdirSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { readingPath, readMapped } from '../core/src/docs'
-import { documentVersion } from '../core/src/documents'
+import { currentHints, documentVersion } from '../core/src/documents'
 import { KNOWLEDGE } from '../core/src/layout'
 import { mechanismStatus } from '../core/src/mechanisms'
 import { ownerBudget } from '../core/src/owner-budget'
 import { basename, dirname, isInside } from '../core/src/paths'
 import type { Project } from '../core/src/project'
 import { checkKnowledge, checkOwner, isMechanism } from '../core/src/records'
+import { docRoots } from '../core/src/settings'
 
 const conflict = 'Revision conflict: Markdown changed. Reread the whole document and reapply only the edits still needed.'
 // Serialize the disk store's final expected-text check and rename across CLI and web processes.
@@ -58,7 +59,7 @@ function claim(file: string) {
 
 function destination(project: Project, section: string, id?: string) {
   const { docs, files } = project.settings
-  const path = section === 'decisions' ? files.owner : readingPath(id || '', docs.dirs, docs.maxDepth)
+  const path = section === 'decisions' ? files.owner : readingPath(id || '', docRoots(docs), docs.maxDepth)
   if (!isInside(path) || /[\\:\0]/.test(path) || path.split('/').some(name => !name || name === '.') || !path.endsWith('.md'))
     throw Error('Invalid Markdown path')
   const owner = path === files.owner
@@ -82,7 +83,14 @@ export async function editRecord(
   report = false,
 ) {
   const { path, file, owner, knowledge } = destination(project, section, id)
-  if (!owner && !knowledge) return { ...(await documentVersion(project, path, change)), generatedToc: project.settings.docs.toc }
+  if (!owner && !knowledge) {
+    const saved = await documentVersion(project, path, change)
+    if (project.settings.docs.shadow.length) {
+      const hints = report ? await currentHints(project, path, saved.text).catch(() => undefined) : undefined
+      return { ...saved, generatedToc: false, shadow: true, hints }
+    }
+    return { ...saved, generatedToc: project.settings.docs.toc }
+  }
   const address = `${project.root}/${path}`
   const base = section === 'decisions' ? await project.store.read(address) : await readMapped(project, path)
   if (base === null && (await project.store.exists(address, 'checked'))) throw Error('Unreadable owner record')

@@ -694,6 +694,8 @@ function workingCopy(data, path, key) {
       revision: data.revision,
       budget: data.budget,
       generatedToc: data.generatedToc,
+      shadow: data.shadow,
+      hints: data.hints,
       path: endpoint(path ? `document?id=${encodeURIComponent(path)}` : 'decisions'),
       owner: path ? undefined : key === 'temporary' ? 'temporary' : 'permanent',
       guard: check => {

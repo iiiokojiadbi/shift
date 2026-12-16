@@ -6,6 +6,8 @@ export const readActions = new Set([
   'mechanism-status',
   'page',
   'links-list',
+  'shadow-list',
+  'shadow-inspect',
   'working-list',
   'list',
   'read',
@@ -27,6 +29,7 @@ export function mayCreate(r) {
   return (
     r.action === 'mechanism-confirm' ||
     r.action === 'link-add' ||
+    r.action === 'shadow-write' ||
     r.action === 'working-write' ||
     (r.action === 'begin' && r.key && r.about && r.files['letter.md'] && r.files['board.md'])
   )
@@ -441,8 +444,16 @@ function updateLinks(store, r) {
   const { file, topic, document, section } = r
   if (!file || !topic || !document || [file, topic, document, section].some(field => /[\r\n\0]/.test(field)))
     throw Error('Invalid knowledge link')
-  const existing = rows.find(row => row.file === file && row.topic === topic && row.document === document && row.section === section)
+  const matches = rows.filter(row => row.file === file && row.topic === topic && row.document === document)
+  const existing = matches.find(row => row.section === section)
   if (existing) return existing
+  // An explicit add in Shadow Docs can confirm the unique path of a former short link.
+  const legacy = r.sectionAlias && matches.find(row => row.section === r.sectionAlias)
+  if (legacy) {
+    const resolved = { ...legacy, section }
+    store.setLinks(rows.map(row => (row.id === legacy.id ? resolved : row)))
+    return resolved
+  }
   const row = { id: `k-${store.next('knowledge-links').toString(16)}`, file, topic, document, section }
   store.setLinks([...rows, row])
   return row

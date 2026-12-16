@@ -173,3 +173,25 @@ test('saved shifts and private letters require individual opt-ins and restore ne
   assert.equal(git(repository, 'show', 'HEAD:records/BOARD.md'), `${board}New`)
   assert.equal((await report(dir)).overflow, false)
 })
+
+test('Shadow Docs backup retains authored hints without the source and requires review in a different tree', async t => {
+  const { root, dir, parent, run } = await setup(t)
+  const file = 'guide.md'
+  const body = '# Documentation\n## Topic\nPrivate fixture body\n'
+  writeFileSync(join(root, file), body)
+  run(root, 'backup', 'enable')
+  const inspect = { action: 'shadow-inspect', file }
+  const { revision } = await call(root)(inspect)
+  await call(root)({ action: 'shadow-write', file, revision, section: 'Documentation → Topic', text: 'Check this topic' })
+  run(root, 'backup', 'sync')
+  const { repository } = info(dir)
+  const changes = git(repository, 'log', '-p')
+  assert.match(changes, /Check this topic/)
+  assert.doesNotMatch(changes, /Private fixture body/)
+  const target = join(parent, 'two')
+  assert.equal(run(root, 'backup', 'restore', repository, target).verified, true)
+  writeFileSync(join(target, file), body)
+  const recovered = await call(target)(inspect)
+  assert.deepEqual(recovered.hints.sections, [])
+  assert.deepEqual(recovered.previous, [(await call(root)(inspect)).hints])
+})

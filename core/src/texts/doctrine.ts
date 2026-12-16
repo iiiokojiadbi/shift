@@ -104,6 +104,8 @@ Saving never confirms. Call shift_record(action="inspect", name=...) on the save
 
 Use ordinary shift_read for change warnings. On a warning, recheck before relying on the explanation. Matching files cannot prove dependencies or behavior unchanged.`
 
+const SHADOW_DOCS =
+  'Shadow Docs: use the map and doc_outline to find existing documents. Read a section with shift_read using its title or a unique heading path such as Users → Refresh. Update affected documentation in the project style. Do not add Shift markup or edit the generated map. Optional navigation hints: shift_record(action="inspect", path), then annotate with path, revision and a one-line replacement. Name a section for its summary or omit it for the description. Empty clears a hint. Recheck unverified hints against the source.'
 const NATIVE_DOCS = `Native documentation. Find, read and update project docs using project tools and conventions. Update affected guidance alongside the code. Leave existing structure intact. Shift does not map these docs or require metadata, section hints or a table of contents. Use shift_read for local knowledge. Keep shared requirements accessible without Shift.`
 
 const GLOSSARY_RULES = `\`${GLOSSARY}\` holds the project's own words, one article each — names, codes, abbreviations, terms that mean something particular here:
@@ -127,10 +129,12 @@ A \`> [!IMPORTANT]\` block in one of those documents is pinned: the map shows it
 
 Those documents the mod keeps as you write them. After an Edit or a Write the map follows at once; with \`[docs] toc = true\` each document carries a toc between \`${TOC_START}\` and \`${TOC_END}\` under its \`# \` title, written by the mod from its \`##\` and \`###\` and the \`> \` line under a heading — never edit it by hand. The rest waits until the run is over, so a set of documents can be written in any order: with the next message the mod writes the tocs of the files you wrote — by any tool, a script's change is found by its file's stamp — and checks them, in one note — the tocs it wrote, so read such a file again before editing it, and the remarks: no description, a description or a file over the limits the settings set, a link to a document that is not there. The documents with remarks also come after a shift. Use \`${SETUP_TOOL}\` to list missing map summaries.`
 
-export function doctrineBody(tools: readonly string[], knowledge: Placement = 'local', level: SupportLevel = 3): string {
-  const docs = tools.includes(MENTIONS_TOOL)
-    ? `Managed docs: update mapped documents with the code. Pass all changed paths to ${MENTIONS_TOOL} in one files array. Maintain shift:summary under each new or revised ## in mapped docs.`
-    : NATIVE_DOCS
+export function doctrineBody(tools: readonly string[], knowledge: Placement = 'local', level: SupportLevel = 3, shadow = false): string {
+  const docs = shadow
+    ? SHADOW_DOCS
+    : tools.includes(MENTIONS_TOOL)
+      ? `Managed docs: update mapped documents with the code. Pass all changed paths to ${MENTIONS_TOOL} in one files array. Maintain shift:summary under each new or revised ## in mapped docs.`
+      : NATIVE_DOCS
   const action =
     level === 1
       ? MEMORY_ONLY
@@ -153,9 +157,9 @@ ${action}`
 }
 
 // In a tag that names the mod: the agent tells this section from the owner's own instructions.
-export function doctrine(tools: readonly string[], knowledge: Placement = 'local', level: SupportLevel = 3): string {
+export function doctrine(tools: readonly string[], knowledge: Placement = 'local', level: SupportLevel = 3, shadow = false): string {
   return `<${MOD} note="how the ${MOD} mod works: records and when to shift">
-${doctrineBody(tools, knowledge, level)}
+${doctrineBody(tools, knowledge, level, shadow)}
 </${MOD}>`
 }
 
@@ -179,11 +183,11 @@ const DOC_FORMAT = `Managed documentation. Follow the knowledge rules in \`${SHI
 
 Update the relevant passage when behavior changes. Verify commands and limits. Where enabled, pass all changed paths to ${MENTIONS_TOOL} in one files array. Keep pins (> [!IMPORTANT]) brief and essential. Shift generates the map and any enabled table of contents. Leave both to Shift. Use ${SETUP_TOOL} for missing summaries and the records section for detailed writing guidance.`
 
-function recordGuide(managed: boolean) {
+function recordGuide(managed: boolean | 'shadow') {
   return [
     '## What goes where',
     GRAPH_LAYOUT,
-    editingRules(managed),
+    editingRules(!!managed),
     `Write the next step in the letter. ${TASK_TRACKING}`,
     BOARD_RULES,
     OWNER_RULES,
@@ -191,7 +195,7 @@ function recordGuide(managed: boolean) {
     GLOSSARY_RULES,
     KNOWLEDGE_RULES,
     MECHANISM_RULES,
-    ...(managed ? [SHIFT_RULES, DOC_WRITING] : [NATIVE_DOCS]),
+    ...(managed === 'shadow' ? [SHADOW_DOCS] : managed ? [SHIFT_RULES, DOC_WRITING] : [NATIVE_DOCS]),
   ].join('\n\n')
 }
 export const GUIDE_RECORDS = recordGuide(true)
@@ -253,7 +257,7 @@ export const GUIDES: Record<(typeof GUIDE_SECTIONS)[number], string> = {
 // Upgrade steps refer to literal destinations even when a configured source lives elsewhere.
 export function guideFor(
   section: (typeof GUIDE_SECTIONS)[number] | undefined,
-  managed: boolean,
+  managed: boolean | 'shadow',
   files?: Settings['files'],
   level: SupportLevel = 3,
 ): string {
@@ -262,7 +266,11 @@ export function guideFor(
   const place = (text: string) => (files ? atPlaces(text, files) : text)
   if (section === 'letter') return place(letterRules(level))
   if (section === 'flow') return place(flow(level))
-  if (!section) return [place(flow(level).trimEnd()), place(managed ? GUIDE_RECORDS : recordGuide(false)), migration].join('\n\n')
+  if (!section) return [place(flow(level).trimEnd()), place(recordGuide(managed)), migration].join('\n\n')
+  if (managed === 'shadow') {
+    if (section === 'docs') return SHADOW_DOCS
+    if (section === 'records') return place(recordGuide(managed))
+  }
   if (!managed) {
     if (section === 'docs') return place(NATIVE_DOCS)
     if (section === 'editing') return place(editingRules(false))

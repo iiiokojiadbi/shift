@@ -159,6 +159,7 @@ export default {
   deletePoint: 'Remove point',
   deleteIdea: 'Delete group',
   restoreIdea: 'Restore group',
+  shadowHints: 'Shadow Docs · Navigation hints',
   documentConflict: 'The document changed. Copy your edits and reopen it.',
   ownerGroup: 'Group',
   recipient: 'Group recipient',

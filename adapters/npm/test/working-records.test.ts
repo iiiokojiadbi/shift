@@ -1,15 +1,17 @@
 import { afterAll, beforeAll, expect, test } from 'bun:test'
 import { execFileSync, spawnSync } from 'node:child_process'
-import { chmod, mkdir, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
+import { chmod, link, mkdir, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import {
   acceptShift,
   acknowledgeWorkerWrite,
+  acknowledgeWrite,
   changedRecords,
   currentMap,
   initialMap,
   loadProject,
   type Project,
+  readMapped,
   readWorkerContext,
   registerShift,
   registerSub,
@@ -25,10 +27,21 @@ import { historyRuntime } from './native-history'
 import { cleanup, scratch } from './scratch'
 
 let native: Awaited<ReturnType<typeof historyRuntime>>
+const gitEnv: Record<string, string> = {}
 beforeAll(async () => {
+  // A hook can export the outer repository's index to both Git and the store in scratch worktrees.
+  for (const key of execFileSync('git', ['rev-parse', '--local-env-vars'], { encoding: 'utf8' }).trim().split(/\s+/)) {
+    const value = process.env[key]
+    if (value === undefined) continue
+    gitEnv[key] = value
+    delete process.env[key]
+  }
   native = await historyRuntime()
 }, 60000)
-afterAll(cleanup)
+afterAll(async () => {
+  Object.assign(process.env, gitEnv)
+  await cleanup()
+})
 
 function project(root: string, actor = 'first') {
   return loadProject({ ...nodeStore, archive: async (dir, input) => native.run(dir, input) }, root, actor)
@@ -678,3 +691,191 @@ test('standalone workers edit only shared records and mapped documents at their 
   }
   expect(await readFile(join(root, 'docs/private.md'), 'utf8')).toBe('Private contents')
 }, 15000)
+
+test('Shadow Docs keeps Git clean and fences private annotations by source, revision, role and worktree', async () => {
+  const root = await scratch('shadow')
+  const path = 'documentation/backend/auth.md'
+  const source = '# Auth\n## Users\n### Refresh\nSee [guide].\n## Devices\n### Refresh\nRun it.\n\n[guide]: prod.md\n'
+  const file = join(root, path)
+  const git = (...args: string[]) => execFileSync('git', ['-C', root, ...args], { encoding: 'utf8' })
+  git('init', '-q')
+  await mkdir(join(root, 'documentation/backend'), { recursive: true })
+  await writeFile(file, source)
+  await writeFile(join(root, 'documentation/hidden.md'), '## Hidden')
+  await writeFile(join(root, 'documentation/private.md'), '## Private')
+  git('add', 'documentation')
+  git('-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '--no-gpg-sign', '-qm', 'Fixture')
+  const other = await scratch('shadow-other')
+  git('worktree', 'add', '--detach', '-q', other, 'HEAD')
+  const config =
+    'schema_version = 3\n[files]\nalways = ["documentation/private.md"]\n[docs]\ndirs = []\nshadow = ["documentation"]\nexclude = ["documentation/hidden.md"]\ntoc = true\n'
+  const state = () => [git('status', '--porcelain'), git('ls-files', '--stage'), git('diff')]
+  const before = state()
+  for (const dir of [root, other]) {
+    await begin(dir)
+    await writeFile(join(dir, '.shift/settings.toml'), config)
+  }
+  const map = async (dir = root) => (await sessionFiles(await project(dir))).find(row => row.path === '.shift/SHIFT.md')?.text
+  const inspect = async (dir = root) => JSON.parse(await edit(dir, { action: 'inspect', path }))
+  const annotate = (revision: string, replacement: string, section?: string) =>
+    edit(root, { action: 'annotate', path, section, revision, replacement })
+  const worker = async (name: string, raw: Record<string, unknown>, editable = true) => {
+    const tool = TOOLS.find(row => row.name === name)!
+    return registerSub(await project(root, 'child'), editable).run(tool, raw)
+  }
+  expect(await map()).toContain('Users → Refresh')
+  await writeFile(join(root, 'constructor'), '## Private')
+  expect(await worker('doc_outline', { path: 'constructor' }, false)).toHaveProperty('deny')
+  const protectedRead = await project(root)
+  const original = protectedRead.store.read
+  protectedRead.store.read = async name => (name === file ? 'Unverified replacement' : original(name))
+  expect(await readMapped(protectedRead, path, undefined, 'worker')).toBe(source)
+  await rm(join(root, 'constructor'))
+  expect(await map()).not.toMatch(/hidden.md|private.md/)
+  expect(await worker('shift_read', { path, numbered: true, section: 'Devices → Refresh' })).toMatchObject({
+    result: expect.stringContaining('6 | ### Refresh'),
+  })
+  const first = await inspect()
+  expect((await inspect(other)).revision).not.toBe(first.revision)
+  const claim = { action: 'annotate', path, revision: first.revision, replacement: 'Token lifecycle' }
+  expect(await worker('shift_record', claim, false)).toHaveProperty('deny')
+  expect(await worker('shift_record', claim)).toHaveProperty('result')
+  await expect(annotate(first.revision, 'Stale')).rejects.toThrow('Revision conflict')
+  const second = await inspect()
+  await expect(annotate(second.revision, 'Wrong', 'Refresh')).rejects.toThrow('ambiguous')
+  await annotate(second.revision, 'Check rotation', 'Users → Refresh')
+  expect(await map()).toContain('Token lifecycle')
+  expect(await map(other)).not.toContain('Token lifecycle')
+  expect((await readWorkerContext(await project(root)))?.text).toContain('Check rotation')
+  const last = await inspect()
+  expect(last).not.toHaveProperty('digest')
+  await applyText(root, 'letter.md', LETTER)
+  const p = await project(root)
+  const accepted = await acceptShift(p, {
+    input: { letter: '.shift/letter.md', after: 'wait', review: 'no_changes_needed' },
+    sessionId: 'first',
+    at: 1,
+  })
+  if (!('shift' in accepted)) throw Error(accepted.deny)
+  await settleShift(p, { shift: accepted.shift, before: 100, after: 1 })
+  expect((await resumeShift(await project(root))).prompt).not.toContain('without `description:`')
+  expect(await map()).toContain('Check rotation')
+  expect(await readFile(file, 'utf8')).toBe(source)
+  expect(state()).toEqual(before)
+  git('switch', '-qc', 'sandbox')
+  await writeFile(file, source.replace('prod.md', 'sandbox.md'))
+  await expect(annotate(last.revision, 'Old')).rejects.toThrow('Revision conflict')
+  expect(await map()).not.toContain('Check rotation')
+  const changed = await inspect()
+  expect(changed.unverified[0].description).toBe('Token lifecycle')
+  await annotate(changed.revision, 'Sandbox')
+  git('add', path)
+  git('-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '--no-gpg-sign', '-qm', 'Sandbox')
+  git('switch', '-q', '-')
+  expect(await map()).toContain('Check rotation')
+  expect(await map()).not.toContain('Sandbox')
+  await writeFile(join(root, 'documentation/copy.md'), source)
+  expect((await map())?.match(/Check rotation/g)).toHaveLength(1)
+  if (process.platform !== 'win32') {
+    await symlink('private.md', join(root, 'documentation/alias.md'))
+    await link(join(root, 'documentation/hidden.md'), join(root, 'documentation/hard.md'))
+    expect(await map()).not.toMatch(/alias.md|hard.md/)
+    for (const name of ['alias', 'hard', 'private', 'hidden']) {
+      const target = 'documentation/' + name + '.md'
+      expect(await worker('shift_read', { path: target })).toHaveProperty('deny')
+      expect(await worker('shift_record', { action: 'inspect', path: target })).toHaveProperty('deny')
+    }
+  }
+  const document = await worker('shift_read', { path, numbered: true })
+  if (!('result' in document)) throw Error(document.deny)
+  await edit(root, { action: 'replace', path, revision: document.result.split('\n')[0], lines: '4', replacement: 'New instructions' })
+  expect(await readFile(file, 'utf8')).toBe(source.replace('See [guide].', 'New instructions'))
+}, 30000)
+
+test('Shadow Docs projects private hints without Git and notifies each reader on an annotation alone', async () => {
+  const root = await scratch('shadow-files')
+  const path = 'manual.md'
+  const file = join(root, path)
+  const source = '# Auth\n## Tokens\nBody'
+  await mkdir(join(root, '.shift'))
+  await writeFile(join(root, '.shift/BOARD.md'), BOARD)
+  await writeFile(join(root, '.shift/settings.toml'), 'commit = true\n[docs]\ndirs = []\nshadow = ["manual.md"]\n')
+  const rules = join(root, '.shift/SHIFT.md')
+  await writeFile(rules, 'Rules\n')
+  await writeFile(file, source)
+  const inspect = async () => JSON.parse(await edit(root, { action: 'inspect', path }))
+  const annotate = (revision: string, replacement: string) =>
+    edit(root, { action: 'annotate', path, section: 'Tokens', revision, replacement })
+  const { revision } = await inspect()
+  await expect(annotate(revision, '<!-- /shift:docs -->')).rejects.toThrow('marker')
+  const race = await Promise.allSettled([annotate(revision, 'One'), annotate(revision, 'Two')])
+  expect(race.filter(r => r.status === 'fulfilled')).toHaveLength(1)
+  expect(race.filter(r => r.status === 'rejected')).toHaveLength(1)
+  const p = await project(root)
+  const delivered = await sessionFiles(p)
+  const worker = await readWorkerContext(p)
+  await annotate((await inspect()).revision, 'Replacement hint')
+  const prints = await initialMap(p, delivered)
+  const main = await currentMap(await project(root), prints)
+  expect(main.note).toContain(path)
+  expect((await currentMap(await project(root), main.prints)).note).toBe('')
+  const changed = await readWorkerContext(await project(root), worker?.watch)
+  expect(changed?.notice).toContain(path)
+  expect(changed?.notice).not.toContain('Replacement hint')
+  expect(changed?.text).toContain('Replacement hint')
+  expect((await readWorkerContext(await project(root), changed?.watch))?.notice).toBe('')
+  expect(await readFile(rules, 'utf8')).toBe('Rules\n')
+  await writeFile(file, '\0')
+  await expect(inspect()).rejects.toThrow('UTF-8')
+  const unreadable = await readWorkerContext(await project(root), changed?.watch)
+  expect(unreadable?.text).not.toContain('Replacement hint')
+  expect(unreadable?.notice).toBe('')
+  expect((await currentMap(await project(root), main.prints)).note).toBe('')
+  await writeFile(file, source)
+  expect((await inspect()).sections[1].summary).toBe('Replacement hint')
+  const after = source + ' changed'
+  await writeFile(file, after)
+  const updated = acknowledgeWrite({ seen: {}, running: 0, map: main.prints }, p, path, source, after)
+  const written = acknowledgeWorkerWrite(changed?.watch, p, path, source, after)
+  expect((await currentMap(await project(root), updated.map!)).note).toBe('')
+  expect((await readWorkerContext(await project(root), written))?.notice).toBe('')
+  await annotate((await inspect()).revision, 'New navigation')
+  expect((await currentMap(await project(root), updated.map!)).note).toContain('navigation changed')
+  expect((await readWorkerContext(await project(root), written))?.notice).toContain('navigation changed')
+}, 30000)
+
+test('Shadow Docs saves one canonical knowledge link even when given a short name', async () => {
+  const { changeLink, linkView } = await import('../../../workspace/knowledge-links')
+  const root = await scratch('shadow-links')
+  await begin(root)
+  await writeFile(join(root, '.shift/settings.toml'), '[docs]\ndirs = []\nshadow = ["manual.md"]\n')
+  await applyText(root, 'knowledge/traps-demo.md', TRAPS)
+  const document = 'manual.md'
+  const row = { file: '.shift/knowledge/traps-demo.md', topic: 'Edits', document }
+  await writeFile(join(root, document), '# Auth\n## Users\n')
+  const first = await changeLink(await project(root), 'add', { ...row, section: 'Users' })
+  expect(first).toMatchObject({ section: 'Auth → Users' })
+  expect(await changeLink(await project(root), 'add', { ...row, section: 'Auth → Users' })).toEqual(first)
+  await writeFile(join(root, document), '# Billing\n## Users\n')
+  const { links } = await linkView(await project(root))
+  expect(links).toHaveLength(1)
+  expect(links[0]?.problem).toContain('Missing')
+  expect(await readMapped(await project(root), '.shift/SHIFT.md')).not.toContain('↳ traps-demo.md')
+})
+
+test('a Managed knowledge link keeps its ID when added again by its Shadow Docs address', async () => {
+  const { changeLink, linkView } = await import('../../../workspace/knowledge-links')
+  const root = await scratch('shadow-managed-link')
+  await begin(root)
+  const settings = join(root, '.shift/settings.toml')
+  await writeFile(settings, '[docs]\ndirs = ["manual.md"]\n')
+  await applyText(root, 'knowledge/traps-demo.md', TRAPS)
+  const row = { file: '.shift/knowledge/traps-demo.md', topic: 'Edits', document: 'manual.md' }
+  await writeFile(join(root, row.document), '# Auth\n## Users\n')
+  const first = await changeLink(await project(root), 'add', { ...row, section: 'Users' })
+  await writeFile(settings, '[docs]\ndirs = []\nshadow = ["manual.md"]\n')
+  const again = await changeLink(await project(root), 'add', { ...row, section: 'Auth → Users' })
+  expect(again).toMatchObject({ ...(first as object), section: 'Auth → Users' })
+  expect((await linkView(await project(root))).links).toHaveLength(1)
+  expect((await readMapped(await project(root), '.shift/SHIFT.md'))?.match(/↳ traps-demo.md/g)).toHaveLength(1)
+})

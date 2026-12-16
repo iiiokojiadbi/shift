@@ -1,6 +1,6 @@
 import type { Receipt } from './delivery'
 import { workerAccess } from './docs'
-import { DOCUMENT_CONFLICT, documentVersion } from './documents'
+import { DOCUMENT_CONFLICT, documentVersion, shadowRecord } from './documents'
 import { DIR, NAMES, recordName, SHIFT_FILE, storageName } from './layout'
 import { pendingMap } from './map-import'
 import { headings, sectionRange } from './markdown'
@@ -62,8 +62,8 @@ export function replacePassage(text: string, find: string, replacement: string, 
   return text.slice(0, start + at) + replacement + text.slice(start + at + find.length)
 }
 
-export function numberedText(text: string, section?: string) {
-  const range = section === undefined ? { first: 0, after: undefined } : sectionRange(text, section)
+export function numberedText(text: string, section?: string, shadow = false) {
+  const range = section === undefined ? { first: 0, after: undefined } : sectionRange(text, section, shadow)
   return recordLines(text)
     .slice(range.first, range.after)
     .map((line, i) => `${range.first + i + 1} | ${line}`)
@@ -118,7 +118,7 @@ function readSelection(text: string, raw: Record<string, unknown>) {
 }
 
 // Locate all bodies in the same source. Leave headings, summaries and boundary whitespace in place.
-export function editBatch(text: string, edits: unknown) {
+export function editBatch(text: string, edits: unknown, shadow = false) {
   if (!Array.isArray(edits) || !edits.length) throw Error('Supply a nonempty edits array.')
   const rows = recordLines(text)
   if (edits.some(edit => edit?.lines !== undefined)) {
@@ -137,7 +137,7 @@ export function editBatch(text: string, edits: unknown) {
     }
     return rows.join('')
   }
-  const outline = headings(text)
+  const outline = headings(text, shadow)
   const changes = edits
     .map(edit => {
       if (
@@ -147,7 +147,7 @@ export function editBatch(text: string, edits: unknown) {
         (edit.replacement === undefined) === (edit.append === undefined)
       )
         throw Error('Each edit needs a section and either replacement or append.')
-      const { first, after = rows.length } = sectionRange(text, field(edit, 'section'))
+      const { first, after = rows.length } = sectionRange(text, field(edit, 'section'), shadow)
       if (outline.some(h => h.line > first + 1 && h.line <= after)) throw Error('Choose a nested section or use lines to edit a parent.')
       const append = edit.append !== undefined
       const body = field(edit, append ? 'append' : 'replacement')
@@ -176,17 +176,17 @@ export function editBatch(text: string, edits: unknown) {
   if (new Set(changes.map(c => c.first)).size !== changes.length) throw Error('Edit each section only once.')
   for (const { start, end, value } of changes) rows.splice(start, end - start, value)
   const next = rows.join('')
-  const updated = headings(next)
+  const updated = headings(next, shadow)
   if (outline.length !== updated.length || outline.some((h, i) => h.title !== updated[i]?.title || h.level !== updated[i]?.level))
     throw Error('Section edits must preserve headings. Use lines for structural changes.')
   return next
 }
 
-function replacementText(text: string, raw: Record<string, unknown>) {
+function replacementText(text: string, raw: Record<string, unknown>, shadow = false) {
   if (raw.edits !== undefined) {
     if (['replacement', 'lines', 'find', 'section'].some(k => raw[k] !== undefined))
       throw Error('Use edits without lines, find, section or replacement at the top level.')
-    return editBatch(text, raw.edits)
+    return editBatch(text, raw.edits, shadow)
   }
   const replacement = field(raw, 'replacement')
   if (raw.lines !== undefined) {
@@ -203,7 +203,7 @@ async function editDocument(p: Project, raw: Record<string, unknown>, receipt?: 
   const revision = field(raw, 'revision')
   const current = await documentVersion(p, path)
   if (current.revision !== revision) throw Error(DOCUMENT_CONFLICT)
-  const text = replacementText(current.text, raw)
+  const text = replacementText(current.text, raw, !!p.settings.docs.shadow.length)
   const saved = await documentVersion(p, path, { revision, text })
   await receipt?.(p, path, current.text, saved.text).catch(() => {})
   return `${path} ${saved.revision}`
@@ -216,6 +216,27 @@ export async function editRecord(p: Project, raw: Record<string, unknown>, recei
     for (const request of readBatch(raw, 'name') ?? [])
       results.push(`${request.name}\n${await editRecord(p, { ...request, action: 'read' }, receipt, worker)}`)
     return results.join('\n\n')
+  }
+  if (raw.path !== undefined && (raw.action === 'inspect' || raw.action === 'annotate')) {
+    if (
+      raw.name !== undefined ||
+      raw.edits !== undefined ||
+      raw.lines !== undefined ||
+      raw.find !== undefined ||
+      raw.sections !== undefined
+    )
+      throw Error('Use a document path alone for inspect, or with revision, replacement and optional section for annotate.')
+    return shadowRecord(
+      p,
+      field(raw, 'path'),
+      raw.action === 'inspect'
+        ? undefined
+        : {
+            revision: field(raw, 'revision'),
+            replacement: field(raw, 'replacement'),
+            section: raw.section === undefined ? undefined : field(raw, 'section'),
+          },
+    )
   }
   if (worker) {
     const denied = 'Workers can read, list or replace named knowledge records and GLOSSARY.md, or replace a mapped document.'

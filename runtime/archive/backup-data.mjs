@@ -66,6 +66,8 @@ export function view(db, name, config, transaction) {
   for (const [key, item] of store.working.entries()) Object.assign(files, recordFiles(key, item, config))
   files['working-sequence.json'] = json(get('sequence:working') ?? 0n)
   files['links.json'] = json(store.links())
+  for (const { key, value } of db.getRange({ start: 'shadow:', end: 'shadow;', transaction }))
+    files[`shadow/${key.slice(7)}.json`] = json(value)
   files['links-sequence.json'] = json(get('sequence:knowledge-links') ?? 0n)
   if (config.history) files['shifts/sequence.json'] = json(get('sequence:shifts') ?? 0n)
   if (config.history)

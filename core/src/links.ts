@@ -1,11 +1,11 @@
 import { KNOWLEDGE, knowledgeGroup } from './layout'
-import { headings } from './markdown'
+import { headings, shadowHeadings } from './markdown'
 import { basename, isInside, normalize } from './paths'
 import type { Project } from './project'
 import { archiveCall, hasArchive } from './saved'
 
 export type KnowledgeLink = { id: string; file: string; topic: string; document: string; section: string }
-export type LinkTarget = { path: string; sections: string[] }
+export type LinkTarget = { path: string; sections: string[]; addresses?: Map<string, string> }
 
 export async function knowledgeLinks(project: Project): Promise<KnowledgeLink[]> {
   if (project.working) {
@@ -22,7 +22,25 @@ export function linkablePath(path: string) {
 }
 
 // Only headings that shift_read can address unambiguously are offered.
-export function linkTarget(path: string, text: string): LinkTarget {
+export function linkTarget(path: string, text: string, shadow = false): LinkTarget {
+  if (shadow) {
+    const outline = shadowHeadings(text)
+    const counts = new Map<string, number>()
+    for (const h of outline) {
+      for (let i = 0; i < h.chain.length; i++) {
+        const name = h.chain.slice(i).join(' → ')
+        counts.set(name, (counts.get(name) ?? 0) + 1)
+      }
+    }
+    const addresses = new Map<string, string>()
+    const sections: string[] = []
+    for (const h of outline) {
+      if (h.level !== 2 || counts.get(h.address) !== 1) continue
+      if (counts.get(h.title) === 1) addresses.set(h.title, h.address)
+      sections.push(h.address)
+    }
+    return { path, sections, addresses }
+  }
   const all = headings(text)
   const counts = new Map<string, number>()
   for (const h of all) counts.set(h.title, (counts.get(h.title) ?? 0) + 1)
@@ -48,7 +66,7 @@ export function linkProblem(row: Omit<KnowledgeLink, 'id'>, targets: LinkTarget[
   if (!knowledge.sections.includes(row.topic)) return 'Missing or ambiguous knowledge topic'
   if (!doc) return 'Missing or inactive document'
   if (linkSource(row.file, row.document) !== row.file) return 'Link experience to a runbook, or either kind to a document'
-  if (row.section && !doc.sections.includes(row.section)) return 'Missing or ambiguous document section'
+  if (row.section && !doc.sections.includes(row.section) && !doc.addresses?.has(row.section)) return 'Missing or ambiguous document section'
   return ''
 }
 

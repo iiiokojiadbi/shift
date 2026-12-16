@@ -1,5 +1,6 @@
-import { docStamps, TOC_END, TOC_START, withMap, workerAccess } from './docs'
-import { lineOutside, mappedSections, textFingerprint } from './markdown'
+import { docStamps, type ShadowIndex, shadowIndex, TOC_END, TOC_START, withMap, workerAccess } from './docs'
+import { KNOWLEDGE } from './layout'
+import { lineOutside, mappedSections, shadowBoundaries, textFingerprint } from './markdown'
 import type { Project } from './project'
 import type { SessionFile } from './types'
 import { sourceOf } from './working'
@@ -22,17 +23,17 @@ export function contentCheck(previous?: object | null) {
 // A session remembers only fingerprints and section names, never a second copy
 // of a document. Small unsectioned files can also identify a changed span.
 export type OutlinePrint = { hash: number; sections?: [string, number][]; rows?: number[] }
-export function outlinePrint(text: string): OutlinePrint {
+export function outlinePrint(text: string, shadow = false): OutlinePrint {
   const lines = text.split('\n')
   const start = lineOutside(lines, line => line.trim() === TOC_START)
   const end = start < 0 ? -1 : lineOutside(lines, line => line.trim() === TOC_END, start + 1)
-  if (end >= 0) {
+  if (!shadow && end >= 0) {
     const first = start && !lines[start - 1]?.trim() ? start - 1 : start
     lines.splice(first, end - first + 1)
   }
   const body = lines.join('\n')
   const hash = textFingerprint(body)
-  const topics = mappedSections(body)
+  const topics = shadow ? shadowBoundaries(body).map(h => ({ line: h.line, title: h.address })) : mappedSections(body)
   if (!topics.length) return lines.length <= 512 && end < 0 ? { hash, rows: lines.map(textFingerprint) } : { hash }
   const sections: [string, number][] = topics.map((heading, i) => [
     heading.title,
@@ -57,7 +58,7 @@ export function describeChange(old: OutlinePrint, now: OutlinePrint) {
     else names.push(name)
   }
   for (const [name] of missing) if (!names.includes(name)) names.push(name)
-  if (names.length) return [...new Set(names)].join(' · ')
+  if (names.length) return [...new Set(names)].filter(Boolean).join(' · ')
   const a = old.rows
   const b = now.rows
   if (!a || !b) return ''
@@ -73,7 +74,7 @@ export function describeChange(old: OutlinePrint, now: OutlinePrint) {
   return last === first + 1 ? `line ${last}` : `lines ${first + 1}-${last}`
 }
 
-export type WorkerWatch = { root: string; files: Record<string, { stamp: string; print: OutlinePrint }> }
+export type WorkerWatch = { root: string; files: Record<string, { stamp: string; print: OutlinePrint; navigation?: number }> }
 
 // A successful write advances only the matching file in the writer's watch.
 // Leave a pending external edit visible if the writer had not seen its base.
@@ -87,19 +88,27 @@ export function acknowledgeWorkerWrite(
 ) {
   if (!watch || watch.root !== project.root || after === null) return watch
   const old = watch.files[path]
-  if (before === null ? !!old : old?.print.hash !== outlinePrint(before).hash) return watch
+  const shadow = !!project.settings.docs.shadow.length && !path.startsWith(`${KNOWLEDGE}/`) && path !== project.settings.files.glossary
+  if (before === null ? !!old : old?.print.hash !== outlinePrint(before, shadow).hash) return watch
   const key = project.working?.key(path)
   const stamp = key ? (project.working?.saved.get(key) ?? '') : ''
-  return { root: watch.root, files: { ...watch.files, [path]: { stamp, print: outlinePrint(after) } } }
+  return { root: watch.root, files: { ...watch.files, [path]: { ...old, stamp, print: outlinePrint(after, shadow) } } }
 }
 
 // Each worker has an independent cursor. Its shared inputs have already been
 // filtered for this role. Never consult the parent's working letter or board.
-export async function workerChanges(project: Project, shared: SessionFile[], previous?: WorkerWatch, allowed = workerAccess(project)) {
+export async function workerChanges(
+  project: Project,
+  shared: SessionFile[],
+  previous?: WorkerWatch,
+  allowed = workerAccess(project),
+  current?: ShadowIndex,
+) {
   const old = previous?.root === project.root ? previous.files : undefined
   const files: WorkerWatch['files'] = Object.create(null)
   const check = contentCheck(old)
-  const stamps = await docStamps(project)
+  const snapshot = project.settings.docs.shadow.length ? (current ?? (await shadowIndex(project))) : undefined
+  const stamps = await docStamps(project, snapshot)
   const settings = project.settings.files
   for (const path of [settings.owner, settings.glossary, settings.shift]) delete stamps[path]
   for (const { path, text } of shared) {
@@ -110,12 +119,14 @@ export async function workerChanges(project: Project, shared: SessionFile[], pre
   for (const [path, stamp] of Object.entries(stamps)) {
     if (!(await allowed(path))) continue
     const prior = old?.[path]
-    if (!check.due && prior?.stamp === stamp) {
+    const shadow = snapshot && !path.startsWith(`${KNOWLEDGE}/`)
+    const navigation = shadow ? textFingerprint(stamp.split('#')[1] ?? '') : undefined
+    if (!check.due && prior?.stamp === stamp && prior.navigation === navigation) {
       files[path] = prior
       continue
     }
-    const text = await project.store.read(`${project.root}/${path}`)
-    if (text !== null) files[path] = { stamp, print: outlinePrint(text) }
+    const text = shadow ? (snapshot[path]?.text ?? null) : await project.store.read(`${project.root}/${path}`)
+    if (text !== null) files[path] = { stamp, print: outlinePrint(text, shadow), ...(navigation === undefined ? {} : { navigation }) }
     else if (prior) files[path] = prior
   }
   const rows: string[] = []
@@ -126,7 +137,7 @@ export async function workerChanges(project: Project, shared: SessionFile[], pre
       else if (prior.print.hash !== entry.print.hash) {
         const detail = describeChange(prior.print, entry.print)
         rows.push(`~ ${path}${await sourceOf(project, path, prior.stamp, entry.stamp)}${detail ? ` — ${detail}` : ''}`)
-      }
+      } else if (prior.navigation !== undefined && prior.navigation !== entry.navigation) rows.push(`~ ${path} — navigation changed`)
     }
     for (const path of Object.keys(old)) {
       if (Object.hasOwn(files, path) || !(await allowed(path, false))) continue

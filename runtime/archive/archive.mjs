@@ -3,7 +3,7 @@ import { dirname, join } from 'node:path'
 import { commitWrite, report, retryIfNeeded } from './backup.mjs'
 import { archiveFormat } from './bbolt.mjs'
 import { contextCall } from './context.mjs'
-import { documentCall } from './documents.mjs'
+import { documentCall, shadowOperation } from './documents.mjs'
 import { prepareMechanism } from './mechanisms.mjs'
 import { publishArchive, useLegacy } from './migration.mjs'
 import { mayCreate, missingArchive, readActions, transact } from './operations.mjs'
@@ -21,6 +21,7 @@ const writeActions = new Set([
   'working-write',
   'working-delete',
   'mechanism-confirm',
+  'shadow-write',
   'link-add',
   'link-remove',
   'migrate',
@@ -42,6 +43,7 @@ function request(raw) {
     'topic',
     'document',
     'section',
+    'sectionAlias',
     'id',
     'key',
     'about',
@@ -161,13 +163,20 @@ export async function archiveCall(path, raw) {
     const inspected = prepareMechanism(path, r, raw.sources)
     if (inspected) return inspected
   }
+  const shadow = ['shadow-list', 'shadow-inspect', 'shadow-write'].includes(r.action)
+  if (r.action === 'shadow-list') {
+    if (!Array.isArray(raw.paths) || !raw.paths.every(path => typeof path === 'string')) throw Error('Invalid document selection')
+    r.paths = raw.paths
+    r.stampsOnly = raw.stampsOnly === true
+  }
+  const run = store => (shadow ? shadowOperation(path, store, r) : transact(store, r))
   const readOnly = readActions.has(r.action)
   if (!readOnly && !writeActions.has(r.action)) throw new Error('unknown archive operation')
   privateDirectory(dirname(path), Boolean(mayCreate(r)))
   for (;;) {
     const format = detect(path)
     if (format === 'missing') {
-      if (readOnly) return missingArchive(r.action)
+      if (readOnly) return shadow ? run(null) : missingArchive(r.action)
       if (!mayCreate(r)) throw new Error('no saved shift or missing initial records')
       await publishArchive(path)
       continue
@@ -178,7 +187,7 @@ export async function archiveCall(path, raw) {
           'Convert an offline copy of this bbolt archive on Linux or macOS, then put the converted file in the history.db directory as data.mdb.',
         )
       }
-      const legacy = await useLegacy(path, !readOnly, snapshot => transact(legacyStore(snapshot), r))
+      const legacy = await useLegacy(path, !readOnly, snapshot => run(legacyStore(snapshot)))
       if (legacy.retry) continue
       return legacy.result
     }
@@ -193,8 +202,8 @@ export async function archiveCall(path, raw) {
           return db.get(migrationKey, { transaction }) ?? null
         })
       }
-      if (readOnly) return readStore(db, transaction => transact(archiveStore(db, transaction), r))
-      return commitWrite(db, dirname(path), 'history.db', r.action, () => transact(archiveStore(db), r))
+      if (readOnly) return readStore(db, transaction => run(archiveStore(db, transaction)))
+      return commitWrite(db, dirname(path), 'history.db', r.action, () => run(archiveStore(db)))
     } finally {
       await db.close()
     }

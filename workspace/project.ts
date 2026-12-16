@@ -93,7 +93,7 @@ async function currentText(project: Project, path: string) {
       await file.close()
     }
   } catch {
-    return null
+    return path === project.settings.files.shift && project.settings.docs.shadow.length ? '' : null
   }
 }
 
@@ -104,12 +104,16 @@ async function currentView(project: Project, section: string, key?: string) {
     const item = records.find(record => record.name === recordName(name))
     const text = item ? await currentText(project, item.path) : null
     if (text === null && section === 'records') throw Error('Unknown Shift record. Run sft records to list available names.')
-    return name === NAMES.shift && text ? presentedMap(project, text) : (text ?? '')
+    return name === NAMES.shift && text !== null ? presentedMap(project, text) : (text ?? '')
   }
   const texts = await Promise.all(records.map(item => currentText(project, item.path)))
   const available = records.filter((_, index) => texts[index] !== null)
   return section === 'navigation'
-    ? { map: texts[0] ? await presentedMap(project, texts[0]) : '', records: available, glossaryPath: project.settings.files.glossary }
+    ? {
+        map: texts[0] != null ? await presentedMap(project, texts[0]) : '',
+        records: available,
+        glossaryPath: project.settings.files.glossary,
+      }
     : available
 }
 
@@ -122,7 +126,7 @@ export async function sessionPreview(project: Project, section: 'map' | 'decisio
   if (allowed && !(await allowed(path, false))) throw Error('Record unavailable')
   const text = map ? await currentText(project, path) : await project.store.read(recordPath(project.root, path))
   if (text === null) throw Error('Record unavailable')
-  return map ? presentedMap(project, text, allowed) : ownerForSession(text, role)
+  return map ? presentedMap(project, text, allowed, true) : ownerForSession(text, role)
 }
 
 export function discardShift(project: Project, id: string, revision: string) {

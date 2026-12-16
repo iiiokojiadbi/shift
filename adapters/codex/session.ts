@@ -12,6 +12,7 @@ import {
   beforeTool,
   countGrowth,
   type Courier,
+  docRoots,
   docStamps,
   dropWaiting,
   FAILURE_NOTE,
@@ -278,7 +279,7 @@ export class Session {
       if (!tool) throw new Error(`Unknown tool: ${name}`)
       const file =
         name === 'shift_read' && typeof raw.path === 'string'
-          ? readingPath(raw.path.trim(), project.settings.docs.dirs, project.settings.docs.maxDepth)
+          ? readingPath(raw.path.trim(), docRoots(project.settings.docs), project.settings.docs.maxDepth)
           : name === 'doc_outline'
             ? raw.path
             : name === 'shift'
@@ -288,7 +289,7 @@ export class Session {
         name === 'shift_read' && Array.isArray(raw.reads)
           ? raw.reads.map(read =>
               typeof read?.path === 'string'
-                ? readingPath(read.path.trim(), project.settings.docs.dirs, project.settings.docs.maxDepth)
+                ? readingPath(read.path.trim(), docRoots(project.settings.docs), project.settings.docs.maxDepth)
                 : undefined,
             )
           : [file]

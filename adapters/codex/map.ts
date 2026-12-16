@@ -22,7 +22,7 @@ export const mapHash = (text: string) => createHash('sha256').update(text).diges
 export async function observeMap(
   project: Project,
   previous: MapPrints | undefined,
-  files: SessionFile[],
+  files: SessionFile[] | undefined,
   stamps: Record<string, string>,
   confirmed?: ConfirmedEdit,
   legacyStamps?: Record<string, string>,
@@ -37,8 +37,6 @@ export async function mapAtTool(project: Project, previous: MapPrints, edits: ()
   const same = previous.documents && sameDocumentStamps(previous.documents, stamps)
   if (!previous.documents || (same && !contentCheck(previous).due) || (await staleLayout(project))) return { prints: previous, note: '' }
   if (!same) await refreshDocs(project, { tocs: false })
-  const path = project.settings.files.shift
-  const text = await project.store.read(`${project.root}/${path}`)
   const evidence = await edits()
-  return observeMap(project, previous, text === null ? [] : [{ path, text }], stamps, evidence.confirmed)
+  return observeMap(project, previous, undefined, stamps, evidence.confirmed)
 }

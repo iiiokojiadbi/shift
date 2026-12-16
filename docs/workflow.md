@@ -34,7 +34,7 @@ You can append a request to a shift or restore action. In the original chat a wa
 
 ### Client profiles
 
-Use the same package for the main chat and its helpers. A **Sub** session gets the shared map, glossary and decisions addressed to workers or everyone. It can receive change notices and use `shift_read`, plus `doc_outline` and `docs_mentioning` for managed documentation when the host offers tools. A native child and a session explicitly limited to `sub` have read access only. The main chat owns the board, owner decisions, letters and shifts. Only main receives shift reminders and controls compaction.
+Use the same package for the main chat and its helpers. A **Sub** session gets the shared map, glossary and decisions addressed to workers or everyone. It can receive change notices and use `shift_read`, plus `doc_outline` and `docs_mentioning` for [Managed or Shadow Docs](records.md#settings) when the host offers tools. A native child and a session explicitly limited to `sub` have read access only. The main chat owns the board, owner decisions, letters and shifts. Only main receives shift reminders and controls compaction.
 
 For a dedicated process, run `SHIFT_PROFILE=sub pi` or `SHIFT_PROFILE=sub omp`. To limit a host across projects, create `~/.shift/clients.toml` in your home directory. The keys are the [host identifiers](../core/src/observed-context.ts) in `CONTEXT_HOSTS`. Use one line per host. This example keeps pi in its usual role, limits OMP to shared knowledge and disables Shift for the shared service.
 
