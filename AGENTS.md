@@ -15,7 +15,11 @@ Shift lets the main project agent continue from its own records and letter after
 ## Documentation
 <!-- shift:summary Find the document to update when a project interface or workflow changes. -->
 
-Update the document that owns a changed interface, workflow, design decision or release procedure in the same commit. Read the implementation when guidance is stale, and use `docs_mentioning` to find other references by filename. Keep durable facts, reasons and traps in one place and link to them. Use Git and retained shifts for work history. Give each mapped document a frontmatter `description` that says when to open it. Under each active mapped document’s level-two headings, keep a one-sentence map hint as described in [Records](docs/records.md#ownermd-glossarymd-shiftmd). Shift refreshes the map in `.shift/SHIFT.md` so it can direct the next stretch to the right section.
+Update the document that owns a changed interface, workflow, design decision or release procedure in the same commit. Read the implementation when guidance is stale. Keep durable facts, reasons and traps in one place and link to them. Use Git and retained shifts for work history.
+
+Keep the documentation usable in a fresh clone. Give pages descriptive headings and link related pages. Keep the list between `<!-- toc -->` and `<!-- /toc -->` in sync with `##` and nested `###` headings. Check links to renamed sections. Use the table below and search the checkout for filename references when Shift is unavailable.
+
+With [Shadow Docs](docs/records.md#settings), map only `docs/`. The host supplies this guide separately. Pass changed paths together to `docs_mentioning`. After editing a mapped page, use `shift_record` with `inspect` and `annotate` to refresh private descriptions and useful hints against the final text. Read-only helpers report gaps to the main session. Keep existing frontmatter and `shift:summary` comments for rollback. Maintain new hints only in Shadow Docs. Before returning to Managed, review the in-file hints against the current pages. Switching settings leaves private edits in the local archive.
 
 | Working on | Read |
 |---|---|
