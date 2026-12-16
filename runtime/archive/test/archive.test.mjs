@@ -1,32 +1,16 @@
 import { Database } from 'bun:sqlite'
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
-import {
-  closeSync,
-  existsSync,
-  linkSync,
-  mkdirSync,
-  mkdtempSync,
-  openSync,
-  readFileSync,
-  rmSync,
-  symlinkSync,
-  writeFileSync,
-} from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import test from 'node:test'
-import { setTimeout } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
-import { gunzipSync } from 'node:zlib'
 import { archiveCall } from '../archive.mjs'
-import { migrationMarker } from '../bbolt.mjs'
-import { lockLegacy } from '../migration.mjs'
-import { transact } from '../operations.mjs'
-import { contentID, recordKey } from '../records.mjs'
+import { contentID } from '../records.mjs'
 import { dataPath } from '../sqlite.mjs'
-import { legacyStore, openStore } from '../store.mjs'
+import { openStore } from '../store.mjs'
 
 const cli = fileURLToPath(new URL('../cli.mjs', import.meta.url))
 const exec = promisify(execFile)
@@ -234,146 +218,6 @@ test('long session IDs and file names are preserved', async t => {
   assert.equal(Object.getOwnPropertyDescriptor(entry.files, '__proto__').value, 'name from the request')
 })
 
-// Created by the previous Go runtime with branch pages, overflow contents,
-// pending and waiting letters, and sequences beyond every live record.
-const fixture = gunzipSync(readFileSync(new URL('fixtures/bbolt.db.gz', import.meta.url)))
-const windows = process.platform === 'win32'
-const held = 's-0000000000000001'
-const pending = 's-0000000000000003'
-const waiting = { action: 'waiting', session: 'reader' }
-const current = { action: 'working-list', session: 'reader' }
-const migrate = { action: 'migrate' }
-
-test('legacy reads and verified migration preserve receipts, pending replay and sequence gaps', { skip: windows }, async t => {
-  const path = temporary(t)
-  const call = r => archiveCall(path, r)
-  writeFileSync(path, fixture)
-  assert.equal(await call(waiting), held)
-  const working = await call(current)
-  assert.equal(working['letter.md'].text, 'private')
-  const audit = { ...current, key: 'migration' }
-  const old = await call(audit)
-  assert.equal(old.format, 'bbolt')
-  assert.equal(old.waiting, 1)
-  assert.equal(old.pending, 1)
-  assert.notEqual(old.records['letter.md']?.text, 'private')
-  assert.equal((await call({ ...current, key: 'with-links' })).upgrade, true)
-  const letter = (await call({ action: 'read', id: held })).files['letter.md']
-  assert.equal(letter, 'overflow segment & '.repeat(800))
-  const entries = await call({ action: 'list' })
-  assert.deepEqual(
-    entries.map(entry => entry.id),
-    [held, pending],
-  )
-  assert.deepEqual(readFileSync(path), fixture)
-  assert.equal(existsSync(`${path}.bbolt`), false)
-
-  const report = await call(migrate)
-  assert.deepEqual(report, { sha256: contentID(fixture), counts: { contents: 8, shifts: 2, waiting: 1, working: 83 } })
-  assert.deepEqual(readFileSync(`${path}.bbolt`), fixture)
-  assert.equal(await call(waiting), held)
-  assert.deepEqual(await call(current), working)
-  assert.deepEqual(await call(audit), { ...old, format: 'SQLite', converted: true })
-  assert.equal(await call({ ...current, key: 'upgrade' }), true)
-  assert.deepEqual(await call({ action: 'list' }), entries)
-  await assert.rejects(call({ action: 'delete', id: held }), /waiting letter/)
-
-  const pendingEntry = await call({ action: 'read', id: pending })
-  assert.equal(await call({ ...pendingEntry, action: 'begin', about: pendingEntry.about.replace('at: old', 'at: retry') }), pending)
-  assert.equal(await call(begin('new')), 's-0000000000000064')
-  assert.equal((await call(write('board.md', 'changed', working['board.md'].revision)))['board.md'].revision, 'r-00000000000003e8')
-  assert.deepEqual(await call(migrate), report)
-  assert.equal(await call(waiting), held)
-  await call({ action: 'received', id: held, session: 'reader', limit: 1 })
-  assert.equal(await call(waiting), '')
-  assert.deepEqual(readFileSync(`${path}.bbolt`), fixture)
-})
-
-test('migration waits for the legacy writer lock and concurrent retries preserve a receipt', { skip: windows }, async t => {
-  const path = temporary(t)
-  writeFileSync(path, fixture)
-  const fd = openSync(path, 'r+')
-  let completed = false
-  let calls
-  try {
-    await lockLegacy(fd, true)
-    calls = Promise.all([cliCall(path, migrate), cliCall(path, migrate), cliCall(path, waiting)]).finally(() => {
-      completed = true
-    })
-    await setTimeout(200)
-    assert.equal(completed, false)
-    assert.deepEqual(readFileSync(path), fixture)
-    assert.equal(existsSync(`${path}.bbolt`), false)
-  } finally {
-    closeSync(fd)
-  }
-  const [first, second, receipt] = await calls
-  assert.deepEqual(first, second)
-  assert.equal(receipt, held)
-})
-
-test('migration recovers a process interrupted between retiring bbolt and publishing SQLite', { skip: windows }, async t => {
-  const path = temporary(t)
-  writeFileSync(path, fixture)
-  const preloader = join(dirname(path), 'interrupt.cjs')
-  // Interrupt only the final rename. The backup exists and the old inode has been retired.
-  writeFileSync(
-    preloader,
-    `const fs = require('node:fs')
-const rename = fs.renameSync
-fs.renameSync = (from, to) => {
-  if (to === process.argv[2]) process.exit(83)
-  return rename(from, to)
-}
-require('node:module').syncBuiltinESMExports()
-`,
-  )
-  const task = exec(process.execPath, ['--require', preloader, cli, path])
-  task.child.stdin.end(JSON.stringify(migrate))
-  await assert.rejects(task, { code: 83 })
-  assert.deepEqual(readFileSync(path), migrationMarker)
-  assert.deepEqual(readFileSync(`${path}.bbolt`), fixture)
-  assert.equal(await archiveCall(path, waiting), held)
-  assert.equal((await archiveCall(path, migrate)).sha256, contentID(fixture))
-  assert.equal(await archiveCall(path, waiting), held)
-  assert.equal((await archiveCall(path, { action: 'read', id: pending })).state, 'pending')
-})
-
-test('damaged legacy data refuses migration before making changes', { skip: windows }, async t => {
-  const path = temporary(t)
-  const damaged = Buffer.from(fixture)
-  const pattern = 'overflow segment'
-  for (let offset = damaged.indexOf(pattern); offset >= 0; offset = damaged.indexOf(pattern, offset + 1)) damaged[offset] = 0x58
-  writeFileSync(path, damaged)
-  await assert.rejects(archiveCall(path, migrate), /damaged bbolt archive/)
-  assert.deepEqual(readFileSync(path), damaged)
-  assert.equal(existsSync(`${path}.bbolt`), false)
-})
-
-test('a converted data.mdb opens in the SQLite directory layout', { skip: windows }, async t => {
-  const source = temporary(t)
-  const destination = temporary(t)
-  writeFileSync(source, fixture)
-  const report = await archiveCall(source, migrate)
-  mkdirSync(destination)
-  writeFileSync(join(destination, 'data.mdb'), readFileSync(source))
-  assert.deepEqual(await archiveCall(destination, migrate), report)
-  assert.equal(await archiveCall(destination, waiting), held)
-  assert.equal(await archiveCall(destination, begin('portable')), 's-0000000000000064')
-})
-
-test('Windows refuses in-place bbolt migration and creates fresh SQLite archives in a directory', { skip: !windows }, async t => {
-  const legacy = temporary(t)
-  const fresh = temporary(t)
-  writeFileSync(legacy, fixture)
-  assert.equal(await archiveCall(legacy, waiting), held)
-  await assert.rejects(archiveCall(legacy, migrate), /offline copy/)
-  assert.deepEqual(readFileSync(legacy), fixture)
-  assert.equal(existsSync(`${legacy}.bbolt`), false)
-  assert.equal(await archiveCall(fresh, begin('fresh')), 's-0000000000000001')
-  assert.equal(existsSync(join(fresh, 'data.mdb')), true)
-})
-
 const workspaceID = '3ae6434e-2939-48f5-bc7d-f64660177371'
 const contextFile = path => join(dirname(path), 'context.db')
 const contextFor = (session, fields) => ({
@@ -538,22 +382,6 @@ test('legacy context bodies keep their original IDs, prepared digest and retenti
   }
 })
 
-test('migration never retires a legacy inode shared with another project or its own backup', { skip: windows }, async t => {
-  for (const backup of [true, false]) {
-    const path = temporary(t)
-    const other = backup ? `${path}.bbolt` : temporary(t)
-    writeFileSync(path, fixture)
-    linkSync(path, other)
-    assert.equal(await archiveCall(path, waiting), held)
-    for (const operation of [migrate, write('OWNER.md', 'change')]) {
-      await assert.rejects(archiveCall(path, operation), /hard link/)
-      assert.deepEqual(readFileSync(path), fixture)
-      assert.deepEqual(readFileSync(other), fixture)
-      assert.equal(existsSync(`${path}.bbolt`), backup)
-    }
-  }
-})
-
 test('document revisions serialize processes and reconcile changed, removed and restored Markdown', async t => {
   const root = dirname(temporary(t))
   const history = join(root, '.shift/history.db')
@@ -678,19 +506,6 @@ test('pending shifts with identical content keep independent private delivery ch
   await call({ action: 'received', session: 'delivery', id: b, limit: 2 })
   assert.equal(await call({ action: 'letter-state', session: first.session }), 'unknown')
   assert.equal(await call({ action: 'letter-state', session: second.session }), 'same')
-})
-
-test('a legacy archive can still distinguish waiting, missing and unverified private letters', () => {
-  const session = 'branch'
-  const waiting = new Map()
-  const working = new Map()
-  const store = legacyStore({ buckets: { working, waiting }, initialized: true })
-  const state = () => transact(store, { action: 'letter-state', session, key: 'delivery' })
-  assert.equal(state(), 'missing')
-  working.set(recordKey('letter.md', session), { revision: 'r-1', text: 'draft' })
-  assert.equal(state(), 'unknown')
-  waiting.set('delivery', 's-0000000000000001')
-  assert.equal(state(), 'waiting')
 })
 
 const modeAbout = mode => `---\nafter: ${mode}\nresult: shifted\n---\n`

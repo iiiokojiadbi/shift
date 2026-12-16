@@ -78,7 +78,7 @@ export function claudeStore($: EngineInterface): Store {
     write: async (path, text, expected) => {
       if (expected !== undefined) {
         const existing = (await $.fs.exists(path)) ? await $.fs.read(path) : null
-        if (existing !== expected) throw new Error('File changed during initialization.')
+        if (existing !== expected) throw Object.assign(new Error('File changed during initialization.'), { code: 'EEXIST' })
       }
       await $.fs.write(path, text)
     },

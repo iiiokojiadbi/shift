@@ -1,12 +1,12 @@
-import { deepStrictEqual } from 'node:assert/strict'
-
-export { openStore } from './sqlite.mjs'
+import { closeSync, fsyncSync, linkSync, lstatSync, mkdirSync, mkdtempSync, openSync, renameSync, rmSync } from 'node:fs'
+import { basename, dirname, join } from 'node:path'
+import { openStore, requireCleanTarget } from './sqlite.mjs'
+export { openStore }
 
 import { contentID } from './records.mjs'
 
 const bucketNames = ['shifts', 'contents', 'working', 'waiting']
 const formatKey = 'meta:format'
-export const migrationKey = 'meta:migration'
 
 export function readStore(db, callback) {
   return db.read(callback)
@@ -71,48 +71,46 @@ export function archiveStore(db, transaction) {
   }
 }
 
-export function legacyStore(snapshot) {
-  return {
-    legacy: true,
-    ...Object.fromEntries(
-      bucketNames.map(name => [
-        name,
-        {
-          get: key => snapshot.buckets[name]?.get(key),
-          *entries(reverse = false) {
-            const rows = [...(snapshot.buckets[name] ?? [])]
-            yield* reverse ? rows.reverse() : rows
-          },
-        },
-      ]),
-    ),
-    initialized: snapshot.initialized,
+// Publish a complete, verified archive without replacing another starter's file.
+export async function publishArchive(path) {
+  const dir = dirname(path)
+  const stage = mkdtempSync(join(dir, `${basename(path)}.stage-`))
+  const directory = process.platform === 'win32'
+  const staged = join(stage, directory ? 'archive' : 'archive.db')
+  try {
+    if (directory) mkdirSync(staged, { mode: 0o700 })
+    const db = openStore(staged)
+    try {
+      db.transactionSync(() => db.putSync(formatKey, 'shift-sqlite-v1'))
+    } finally {
+      await db.close()
+    }
+    const reopened = openStore(staged, true)
+    try {
+      reopened.verify()
+      archiveStore(reopened)
+    } finally {
+      await reopened.close()
+    }
+    if (!lstatSync(path, { throwIfNoEntry: false })) requireCleanTarget(path)
+    try {
+      if (directory) renameSync(staged, path)
+      else {
+        linkSync(staged, path)
+        rmSync(staged, { force: true })
+      }
+    } catch (error) {
+      if (error.code !== 'EEXIST' && !(directory && lstatSync(path, { throwIfNoEntry: false }))) throw error
+    }
+    if (!directory) {
+      const fd = openSync(dir, 'r')
+      try {
+        fsyncSync(fd)
+      } finally {
+        closeSync(fd)
+      }
+    }
+  } finally {
+    rmSync(stage, { recursive: true, force: true })
   }
-}
-
-export function populateStore(db, snapshot, migration) {
-  db.transactionSync(() => {
-    db.putSync(formatKey, 'shift-sqlite-v1')
-    if (!snapshot) return
-    const store = archiveStore(db)
-    if (snapshot.initialized) store.initialize()
-    for (const name of bucketNames) {
-      if (snapshot.sequences[name] !== undefined) db.putSync(`sequence:${name}`, snapshot.sequences[name])
-      for (const [key, value] of snapshot.buckets[name] ?? []) store[name].set(key, value)
-    }
-    db.putSync(migrationKey, migration)
-    db.putSync('meta:upgrade-review', true)
-  })
-}
-
-export function verifyStore(db, snapshot, migration) {
-  readStore(db, transaction => {
-    const store = archiveStore(db, transaction)
-    deepStrictEqual(store.initialized, snapshot?.initialized ?? false)
-    for (const name of bucketNames) {
-      deepStrictEqual(new Map(store[name].entries()), snapshot?.buckets[name] ?? new Map())
-      deepStrictEqual(db.get(`sequence:${name}`, { transaction }), snapshot?.sequences[name])
-    }
-    deepStrictEqual(db.get(migrationKey, { transaction }), migration)
-  })
 }

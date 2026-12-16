@@ -1,8 +1,10 @@
 // One file per store. Retain the physical path so an older client cannot recreate a missing store.
 import { Database } from 'bun:sqlite'
-import { closeSync, linkSync, lstatSync, openSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { closeSync, linkSync, lstatSync, openSync, readdirSync, readSync, rmSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
-import { archiveFormat } from './bbolt.mjs'
+
+const signature = Buffer.from('SQLite format 3\0')
+const applicationId = 1397118001
 
 export function dataPath(path) {
   return lstatSync(path, { throwIfNoEntry: false })?.isDirectory() ? join(path, 'data.mdb') : path
@@ -31,19 +33,31 @@ function finishPublication(file) {
 
 export function formatOf(file) {
   let stat = lstatSync(file, { throwIfNoEntry: false })
-  // Another creator may be between publishing the hard link and unlinking its staging name.
-  if (stat?.nlink === 2) {
-    finishPublication(file)
-    stat = lstatSync(file, { throwIfNoEntry: false })
-  }
   if (!stat) return 'missing'
-  if (!stat.isFile() || stat.nlink !== 1) throw Error('Expected an independent regular database file')
+  if (!stat.isFile()) throw Error('Expected an independent regular database file')
   const fd = openSync(file, 'r')
   try {
-    return archiveFormat(fd)
+    const header = Buffer.alloc(signature.length)
+    if (readSync(fd, header) !== signature.length || !header.equals(signature)) return 'unknown'
   } finally {
     closeSync(fd)
   }
+  if (stat.nlink === 2) {
+    // A staging name alone cannot establish ownership of a foreign or truncated database.
+    const db = new Database(file, { readonly: true })
+    try {
+      db.exec('PRAGMA trusted_schema=OFF')
+      if (db.query('PRAGMA application_id').get().application_id !== applicationId) throw Error('Not a Shift SQLite store')
+      db.query('SELECT key, value FROM entries LIMIT 1').get()
+      db.query('SELECT revision FROM generation WHERE id=1').get()
+    } finally {
+      db.close()
+    }
+    finishPublication(file)
+    stat = lstatSync(file)
+  }
+  if (stat.nlink !== 1) throw Error('Expected an independent regular database file')
+  return 'sqlite'
 }
 
 // JSON numbers cannot hold the uint64 counters and completion IDs. Escape literal strings in the same namespace.
@@ -67,7 +81,7 @@ function initialize(file) {
   const stage = `${file}.stage-${crypto.randomUUID()}`
   const db = new Database(':memory:')
   try {
-    db.exec(`PRAGMA application_id=1397118001;
+    db.exec(`PRAGMA application_id=${applicationId};
       CREATE TABLE entries (key TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID;
       CREATE TABLE generation (id INTEGER PRIMARY KEY CHECK(id=1), revision INTEGER NOT NULL);
       INSERT INTO generation VALUES(1,0)`)
@@ -86,7 +100,7 @@ function initialize(file) {
 
 export function requireReady(dir) {
   if (lstatSync(join(dir, 'history.db.migrating'), { throwIfNoEntry: false }))
-    throw Error('Interrupted storage migration. Stop clients and rerun sft migrate.')
+    throw Error('Interrupted storage migration. Preserve all files and finish conversion with Shift 0.63.0 before upgrading.')
 }
 
 export function requireCleanTarget(file) {
@@ -95,23 +109,23 @@ export function requireCleanTarget(file) {
   }
 }
 
-export function openStore(path, readOnly = false, { inspecting = false, recover = true, busyTimeout = 10000 } = {}) {
-  if (!inspecting) requireReady(dirname(path))
+export function openStore(path, readOnly = false, { create = true, recover = true, busyTimeout = 10000 } = {}) {
+  requireReady(dirname(path))
   const file = dataPath(path)
   for (const suffix of ['-journal', '-wal', '-shm']) {
     const info = lstatSync(file + suffix, { throwIfNoEntry: false })
     if (info && (!info.isFile() || info.nlink !== 1)) throw Error('Unexpected linked SQLite sidecar')
   }
   const format = formatOf(file)
-  if (format === 'lmdb') throw Error('Stop older clients and run sft migrate before opening this LMDB store.')
-  if (format === 'missing' && !readOnly) {
+  if (format === 'missing' && !readOnly && create) {
     requireCleanTarget(file)
     initialize(file)
-  } else if (format !== 'sqlite') throw Error('Unknown database format')
+  } else if (format !== 'sqlite')
+    throw Error('Unknown database format. Preserve the original. Convert older stores with Shift 0.63.0 before upgrading.')
   const db = new Database(file, { readonly: readOnly, readwrite: !readOnly, strict: true })
   try {
     db.exec(`PRAGMA busy_timeout=${busyTimeout}; PRAGMA trusted_schema=OFF`)
-    if (db.query('PRAGMA application_id').get().application_id !== 1397118001) throw Error('Not a Shift SQLite store')
+    if (db.query('PRAGMA application_id').get().application_id !== applicationId) throw Error('Not a Shift SQLite store')
     const get = db.query('SELECT value FROM entries WHERE key=?')
     const scalar = sql => db.query(sql).get().n
     let dirty = false
@@ -181,13 +195,13 @@ export function openStore(path, readOnly = false, { inspecting = false, recover 
       } finally {
         recovery.close()
       }
-      return openStore(path, true, { inspecting, recover: false })
+      return openStore(path, true, { create, recover: false, busyTimeout })
     }
     throw error
   }
 }
 
-// Hold a separate lock across asynchronous Git or migration work. A killed process
+// Hold a separate lock across asynchronous Git operations. A killed process
 // drops its lock without holding a transaction in any of the actual data stores.
 export async function exclusive(file, fn) {
   // A raw open/close here would drop this process's existing POSIX locks on the inode.

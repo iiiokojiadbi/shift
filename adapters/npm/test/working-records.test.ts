@@ -19,6 +19,7 @@ import {
   sessionFiles,
   settingsDocument,
   settleShift,
+  startProject,
   TOOLS,
 } from '../../../core/src'
 import { BOARD, LETTER, TRAPS } from '../../../core/test/data'
@@ -76,6 +77,78 @@ async function applyText(root: string, name: string, body: string) {
   await edit(root, { action: 'apply', name, revision: draft.revision })
   return draft
 }
+test('a fresh start publishes roots once and retries without turning defaults into explicit choices', async () => {
+  for (const seed of [null, '# My project\n', '\uFEFF[docs]\r\ntoc = false\r\n']) {
+    const root = await scratch('start-roots')
+    const path = join(root, '.shift/settings.toml')
+    await mkdir(join(root, 'docs'))
+    await writeFile(join(root, 'docs/manual.md'), '# Manual')
+    if (seed !== null) {
+      await mkdir(join(root, '.shift'))
+      await writeFile(path, seed)
+    }
+    let attempts = 0
+    let fail = seed !== null
+    const store = {
+      ...nodeStore,
+      async write(file: string, text: string, expected?: string | null) {
+        if (file === path && !fail && ++attempts > 1) throw Error('Second settings write')
+        await nodeStore.write(file, text, expected)
+      },
+      async archive(dir: string, input: string) {
+        if (fail && JSON.parse(input).action === 'working-write') throw Error('Interrupted start')
+        return native.run(dir, input)
+      },
+    }
+    const start = async () => startProject(await loadProject(store, root), 'en', [])
+    if (fail) {
+      expect(await start()).toMatchObject({ deny: expect.stringContaining('Interrupted start') })
+      expect((await project(root)).started).toBe(false)
+      expect(await readFile(path, 'utf8')).toBe(seed ?? '')
+      fail = false
+    }
+    expect(await start()).toMatchObject({ created: true })
+    expect(await start()).toMatchObject({ created: false })
+    expect(attempts).toBe(1)
+    const opened = await project(root)
+    expect(opened.settings.docs).toMatchObject({ dirs: [], shadow: [] })
+    expect(JSON.stringify(await sessionFiles(opened))).not.toContain('docs/manual.md')
+  }
+}, 15000)
+
+test('a losing starter cannot undo identical settings published by another starter', async () => {
+  const root = await scratch('start-race')
+  const path = join(root, '.shift/settings.toml')
+  await mkdir(join(root, '.shift'))
+  await writeFile(path, '# Project\n')
+  const publishing = Promise.withResolvers<void>()
+  const resume = Promise.withResolvers<void>()
+  const loser = {
+    ...nodeStore,
+    async write(file: string, text: string, expected?: string | null) {
+      if (file === path) {
+        publishing.resolve()
+        await resume.promise
+      }
+      return nodeStore.write(file, text, expected)
+    },
+  }
+  const competing = startProject(await loadProject(loser, root), 'en', [])
+  await publishing.promise
+  const winner = {
+    ...nodeStore,
+    async archive(dir: string, input: string) {
+      if (JSON.parse(input).action === 'working-write') {
+        resume.resolve()
+        expect(await competing).toHaveProperty('deny')
+      }
+      return native.run(dir, input)
+    },
+  }
+  expect(await startProject(await loadProject(winner, root), 'en', [])).toMatchObject({ created: true })
+  expect((await project(root)).settings.docs).toMatchObject({ dirs: [], shadow: [] })
+})
+
 test('a fresh archive initializes the board and shared language rule together and respects revocation', async () => {
   const root = await scratch('owner-language')
   const first = await begin(root)
@@ -245,70 +318,82 @@ test('apply reports the saved revision and preserves an edit made during cleanup
   expect(await readFile(draft.path, 'utf8')).toBe(`${BOARD}\n`)
 })
 
-test('numbered document edits share a revision with the workspace, keep CRLF and do not leak a new token on conflict', async () => {
-  const root = await scratch('versioned-docs')
-  const path = 'docs/edit.md'
-  await mkdir(join(root, 'docs'))
-  await begin(root)
-  const source = '# Guide\r\n\r\n## Rules\r\nfirst\r\nsecond\r\n## Other\r\nend\r\n'
-  await writeFile(join(root, path), source)
-  const tool = TOOLS.find(t => t.name === 'shift_read')
-  if (!tool) throw Error('missing read tool')
-  const open = async (role: 'main' | 'worker' = 'main') => {
-    const response = await tool.run({ path, numbered: true, section: 'Rules' }, { project: () => project(root), role })
-    if ('deny' in response) throw Error(response.deny)
-    return response.result
-  }
-  const worker = await open('worker')
-  expect(worker).toBe('3 | ## Rules\r\n4 | first\r\n5 | second\r\n')
-  expect(await readdir(join(root, '.shift'))).not.toContain('documents.db')
-  const read = await open()
-  const revision = read.split('\n')[0]
-  expect(read).toBe(`${revision}\n${worker}`)
-  const command = { action: 'replace', path, revision, lines: '4-5', replacement: 'next\nlast' }
-  const result = await edit(root, command)
-  expect(result).toMatch(/^docs\/edit\.md d-[a-f0-9-]+$/)
-  expect(await readFile(join(root, path), 'utf8')).toBe(source.replace('first\r\nsecond', 'next\r\nlast'))
-  const latest = (await open()).split('\n')[0]
-  expect(result).toBe(`${path} ${latest}`)
-  await writeFile(join(root, path), `${source}Independent change.`)
-  await expect(edit(root, { ...command, revision: latest })).rejects.toThrow(
-    /^Error: Revision conflict: reread the whole document[^\n]*needed\.$/,
-  )
-  expect(await readFile(join(root, path), 'utf8')).toBe(`${source}Independent change.`)
-  for (const invalid of ['docs/../secret.md', '.shift/BOARD.md', 'unmapped.md', '/outside.md'])
-    await expect(edit(root, { ...command, path: invalid })).rejects.toThrow('editable Markdown')
-}, 15000)
+test.each(['Shadow Docs', 'Managed'])(
+  '%s: numbered document edits share a revision with the workspace, keep CRLF and do not leak a new token on conflict',
+  async mode => {
+    const root = await scratch('versioned-docs')
+    const path = 'docs/edit.md'
+    await mkdir(join(root, 'docs'))
+    await begin(root)
+    if (mode === 'Managed') await writeFile(join(root, '.shift/settings.toml'), 'schema_version = 3\n[docs]\ndirs = ["docs"]\n')
+    const source = '# Guide\r\n\r\n## Rules\r\nfirst\r\nsecond\r\n## Other\r\nend\r\n'
+    await writeFile(join(root, path), source)
+    const tool = TOOLS.find(t => t.name === 'shift_read')
+    if (!tool) throw Error('missing read tool')
+    const open = async (role: 'main' | 'worker' = 'main') => {
+      const response = await tool.run({ path, numbered: true, section: 'Rules' }, { project: () => project(root), role })
+      if ('deny' in response) throw Error(response.deny)
+      return response.result
+    }
+    const worker = await open('worker')
+    expect(worker).toBe('3 | ## Rules\r\n4 | first\r\n5 | second\r\n')
+    expect(await readdir(join(root, '.shift'))).not.toContain('documents.db')
+    const read = await open()
+    const revision = read.split('\n')[0]
+    expect(read).toBe(`${revision}\n${worker}`)
+    const command = { action: 'replace', path, revision, lines: '4-5', replacement: 'next\nlast' }
+    const result = await edit(root, command)
+    expect(result).toMatch(/^docs\/edit\.md d-[a-f0-9-]+$/)
+    expect(await readFile(join(root, path), 'utf8')).toBe(source.replace('first\r\nsecond', 'next\r\nlast'))
+    const latest = (await open()).split('\n')[0]
+    expect(result).toBe(`${path} ${latest}`)
+    await writeFile(join(root, path), `${source}Independent change.`)
+    await expect(edit(root, { ...command, revision: latest })).rejects.toThrow(
+      /^Error: Revision conflict: reread the whole document[^\n]*needed\.$/,
+    )
+    expect(await readFile(join(root, path), 'utf8')).toBe(`${source}Independent change.`)
+    for (const invalid of ['docs/../secret.md', '.shift/BOARD.md', 'unmapped.md', '/outside.md'])
+      await expect(edit(root, { ...command, path: invalid })).rejects.toThrow(
+        mode === 'Managed' ? 'editable Markdown' : 'Choose a visible Shadow Docs path.',
+      )
+  },
+  15000,
+)
 
-test('reconciling a document conflict leaves the main and each worker their own notice', async () => {
-  const root = await scratch('document-observers')
-  const path = 'docs/rules.md'
-  await mkdir(join(root, 'docs'))
-  await begin(root)
-  await writeFile(join(root, path), '# Guide\n\n## Rules\nFirst.\n')
-  const main = await project(root)
-  const baseline = await initialMap(main, await sessionFiles(main))
-  const workers = await Promise.all(['left', 'right'].map(async id => (await readWorkerContext(await project(root, id)))?.watch))
-  const read = TOOLS.find(t => t.name === 'shift_read')
-  if (!read) throw Error('missing read tool')
-  const opened = await read.run({ path, numbered: true }, { project: () => project(root), role: 'main' })
-  if ('deny' in opened) throw Error(opened.deny)
-  const revision = opened.result.split('\n')[0]
-  await writeFile(join(root, path), '# Guide\n\n## Rules\nIndependent change.\n')
-  await expect(edit(root, { action: 'replace', path, lines: '4', replacement: 'Stale.', revision })).rejects.toThrow('Revision conflict')
-  const next = await currentMap(await project(root), baseline)
-  expect(next.note).toContain(path)
-  expect(next.note).toContain('Rules')
-  expect(next.note).not.toMatch(/Independent change|d-[0-9a-f]{8}-/)
-  expect((await currentMap(await project(root), next.prints)).note).toBe('')
-  for (const [i, id] of ['left', 'right'].entries()) {
-    const worker = await project(root, id)
-    const update = await readWorkerContext(worker, workers[i])
-    expect(update?.notice).toContain('~ docs/rules.md — Rules')
-    expect(update?.notice).not.toMatch(/Independent change|d-[0-9a-f]{8}-/)
-    expect((await readWorkerContext(worker, update?.watch))?.notice).toBe('')
-  }
-}, 15000)
+test.each(['Shadow Docs', 'Managed'])(
+  '%s: reconciling a document conflict leaves the main and each worker their own notice',
+  async mode => {
+    const root = await scratch('document-observers')
+    const path = 'docs/rules.md'
+    await mkdir(join(root, 'docs'))
+    await begin(root)
+    if (mode === 'Managed') await writeFile(join(root, '.shift/settings.toml'), 'schema_version = 3\n[docs]\ndirs = ["docs"]\n')
+    await writeFile(join(root, path), '# Guide\n\n## Rules\nFirst.\n')
+    const main = await project(root)
+    const baseline = await initialMap(main, await sessionFiles(main))
+    const workers = await Promise.all(['left', 'right'].map(async id => (await readWorkerContext(await project(root, id)))?.watch))
+    const read = TOOLS.find(t => t.name === 'shift_read')
+    if (!read) throw Error('missing read tool')
+    const opened = await read.run({ path, numbered: true }, { project: () => project(root), role: 'main' })
+    if ('deny' in opened) throw Error(opened.deny)
+    const revision = opened.result.split('\n')[0]
+    await writeFile(join(root, path), '# Guide\n\n## Rules\nIndependent change.\n')
+    await expect(edit(root, { action: 'replace', path, lines: '4', replacement: 'Stale.', revision })).rejects.toThrow('Revision conflict')
+    const next = await currentMap(await project(root), baseline)
+    expect(next.note).toContain(path)
+    expect(next.note).toContain('Rules')
+    expect(next.note).not.toMatch(/Independent change|d-[0-9a-f]{8}-/)
+    expect((await currentMap(await project(root), next.prints)).note).toBe('')
+    for (const [i, id] of ['left', 'right'].entries()) {
+      const worker = await project(root, id)
+      const update = await readWorkerContext(worker, workers[i])
+      expect(update?.notice).toContain(mode === 'Managed' ? '~ docs/rules.md — Rules' : '~ docs/rules.md — Guide → Rules')
+      expect(update?.notice).not.toMatch(/Independent change|d-[0-9a-f]{8}-/)
+      expect((await readWorkerContext(worker, update?.watch))?.notice).toBe('')
+    }
+  },
+  15000,
+)
 
 test.skipIf(process.platform === 'win32')(
   'a worker skips a mapped alias of a private record and can still read an ordinary alias',

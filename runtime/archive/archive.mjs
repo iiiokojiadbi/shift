@@ -1,15 +1,13 @@
 import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, realpathSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { commitWrite, report, retryIfNeeded } from './backup.mjs'
-import { archiveFormat } from './bbolt.mjs'
 import { contextCall } from './context.mjs'
 import { documentCall, glossaryText, shadowMap, shadowOperation, shadowRecords } from './documents.mjs'
 import { prepareMechanism } from './mechanisms.mjs'
-import { publishArchive, useLegacy } from './migration.mjs'
 import { mayCreate, missingArchive, readActions, transact } from './operations.mjs'
 import { draftOperation } from './records.mjs'
 import { requireReady } from './sqlite.mjs'
-import { archiveStore, legacyStore, migrationKey, openStore, readStore } from './store.mjs'
+import { archiveStore, openStore, publishArchive, readStore } from './store.mjs'
 
 const writeActions = new Set([
   'begin',
@@ -25,7 +23,6 @@ const writeActions = new Set([
   'shadow-import',
   'link-add',
   'link-remove',
-  'migrate',
 ])
 
 function request(raw) {
@@ -129,23 +126,6 @@ async function withAnnotations(history, paths, use) {
   }
 }
 
-function detect(path) {
-  const info = lstatSync(path, { throwIfNoEntry: false })
-  if (!info) return 'missing'
-  const directory = info.isDirectory()
-  const data = directory ? join(path, 'data.mdb') : path
-  if (!(directory ? lstatSync(data, { throwIfNoEntry: false }) : info)?.isFile()) {
-    throw new Error('expected a regular shift archive or a directory containing data.mdb')
-  }
-  const fd = openSync(data, 'r')
-  try {
-    const format = archiveFormat(fd)
-    return directory && !['lmdb', 'sqlite'].includes(format) ? 'unknown' : format
-  } finally {
-    closeSync(fd)
-  }
-}
-
 // These optional stores never participate in a history transaction. Only counts cross the process boundary.
 async function taskCounts(dir) {
   privateDirectory(dir, false)
@@ -217,34 +197,14 @@ async function onArchive(path, r, shadow, run) {
   if (!readOnly && !writeActions.has(r.action)) throw new Error('unknown archive operation')
   privateDirectory(dirname(path), Boolean(mayCreate(r)))
   for (;;) {
-    const format = detect(path)
-    if (format === 'missing') {
+    if (!lstatSync(path, { throwIfNoEntry: false })) {
       if (readOnly) return shadow ? run(null) : missingArchive(r.action)
       if (!mayCreate(r)) throw new Error('no saved shift or missing initial records')
       await publishArchive(path)
       continue
     }
-    if (format === 'bbolt' || format === 'retired') {
-      if (!readOnly && process.platform === 'win32') {
-        throw new Error(
-          'Convert an offline copy of this bbolt archive on Linux or macOS, then put the converted file in the history.db directory as data.mdb.',
-        )
-      }
-      const legacy = await useLegacy(path, !readOnly, snapshot => run(legacyStore(snapshot)))
-      if (legacy.retry) continue
-      return legacy.result
-    }
-    if (format === 'lmdb') throw Error('Stop older clients and run sft migrate before opening this LMDB store.')
-    if (format !== 'sqlite') throw new Error('unrecognized shift archive')
-
-    const db = openStore(path, readOnly || r.action === 'migrate')
+    const db = openStore(path, readOnly, { create: false })
     try {
-      if (r.action === 'migrate') {
-        return readStore(db, transaction => {
-          archiveStore(db, transaction)
-          return db.get(migrationKey, { transaction }) ?? null
-        })
-      }
       if (readOnly) return readStore(db, transaction => run(archiveStore(db, transaction)))
       return commitWrite(db, dirname(path), 'history.db', r.action, () => run(archiveStore(db)))
     } finally {

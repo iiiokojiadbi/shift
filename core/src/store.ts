@@ -26,6 +26,7 @@ export type Store = {
   listing?(path: string): Promise<'ok' | 'missing' | 'denied'>
   // Writes the file whole, making its folders.
   // Settings initialization supplies the text it read, or null to create a missing file.
+  // Report a failed comparison as EEXIST so the caller never rolls back a competing writer.
   write(path: string, text: string, expected?: string | null): Promise<void>
   // During migration, distinguish a missing path from a failed filesystem lookup.
   exists(path: string, mode?: 'checked'): Promise<boolean>

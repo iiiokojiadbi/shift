@@ -27,7 +27,7 @@ Shift supports interactive terminals (TUIs). The agent can work unattended in an
 
 ## Install
 
-Choose your host. All hosts use `@iiiokojiadbi/shift` and need Bun 1.4.5 or newer on PATH. The host and installer have their own requirements. **Already using Shift?** Check the [upgrade steps](docs/install.md#upgrade-an-existing-project) first, including `sft migrate` for LMDB and bbolt projects.
+Choose your host. All hosts use `@iiiokojiadbi/shift` and need Bun 1.4.5 or newer on PATH. The host and installer have their own requirements. **Already using Shift?** Check the [upgrade steps](docs/install.md#upgrade-an-existing-project) first, especially if your project needs conversion to SQLite with Shift 0.63.0.
 
 ### Codex
 
@@ -90,6 +90,8 @@ opencode plugin add @iiiokojiadbi/shift
 **One working directory, one main session.** We recommend against running two main Shift sessions in the same directory because both update the shared board and project records. For independent sessions, use separate Git worktrees, each with its own `.shift/`. Workers can share their main session’s directory.
 
 Reopen your host in the project and ask the agent to **start Shift**. Until you ask, Shift leaves the project untouched. Give the agent a task as usual. At level 1 the agent keeps records current. At level 3 it also chooses when to shift and can continue on its own or wait for you.
+
+New projects map `docs/` without adding markup. You can ask the agent to [map other folders or files](docs/records.md#starting-a-project) or start without a documentation map.
 
 To try a shift at level 3, use `$shift:shift` in Codex or `/shift` elsewhere. See [what the agent gets back](docs/workflow.md#what-carries-forward) and [how to resume](docs/workflow.md#start-in-a-project).
 

@@ -201,7 +201,7 @@ function author(session) {
 // Only the last completion can be offered. A later delivery never exposes
 // an older chat's unrelated waiting letter as a replacement.
 function missed(store, r) {
-  if (!r.session || store.legacy || store.waiting.get(r.session)) return ''
+  if (!r.session || store.waiting.get(r.session)) return ''
   let latest
   for (const [, entry] of store.shifts.entries()) {
     if (entry.state === 'complete' && entry.completion && (!latest || entry.completion > latest.completion)) latest = entry
@@ -464,7 +464,6 @@ function updateLinks(store, r) {
 // The owner can explicitly abandon an interrupted operation. Compare the exact
 // risk shown in the dialog again inside the same transaction as the deletion.
 function cleanupOffer(store, entry) {
-  if (store.legacy) return
   const waiting = [...store.waiting.entries()].find(([, id]) => id === entry.id)
   if (entry.state !== 'pending' && entry.state !== 'unsettled' && !(entry.state === 'complete' && waiting && !explicitWait(entry))) return
   return contentID(JSON.stringify([entry.id, entry.initial, entry.state, entry.about, waiting]))
@@ -500,16 +499,15 @@ export function transact(store, r) {
   if (r.action === 'links-list') return store.links?.() ?? []
   if (r.action === 'link-add' || r.action === 'link-remove') return updateLinks(store, r)
   if (r.action === 'working-list' && r.key) {
-    const converted = store.proof?.('meta:upgrade-review') === true
-    const upgrade = store.legacy === true || converted
+    const upgrade = store.proof('meta:upgrade-review') === true
     if (r.key === 'upgrade') return upgrade
     if (r.key === 'with-links')
       return { records: currentRecords(store, r.session), links: store.links?.() ?? [], ...(upgrade ? { upgrade } : {}) }
     if (r.key === 'migration') {
       // Match the shared import view. Never expose a session's private working letter.
       return {
-        format: store.legacy ? 'bbolt' : 'SQLite',
-        converted,
+        format: 'SQLite',
+        converted: upgrade,
         records: currentRecords(store, ''),
         waiting: [...store.waiting.entries()].length,
         pending: [...store.shifts.entries()].filter(([, entry]) => entry.state === 'pending' || entry.state === 'unsettled').length,

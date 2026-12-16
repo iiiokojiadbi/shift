@@ -3,8 +3,7 @@ import { lstatSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } 
 import { dirname, join, resolve } from 'node:path'
 import { digest, json, stores, view } from './backup-data.mjs'
 import { repository } from './backup-git.mjs'
-import { publishArchive } from './migration.mjs'
-import { archiveStore, openStore, readStore } from './store.mjs'
+import { archiveStore, openStore, publishArchive, readStore } from './store.mjs'
 
 function restoreMemory(db, files) {
   const store = archiveStore(db)

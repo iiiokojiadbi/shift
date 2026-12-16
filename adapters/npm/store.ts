@@ -120,7 +120,7 @@ export const nodeStore: Store = {
         await unlink(temporary)
       } else {
         if (expected !== undefined && (await readFile(target, 'utf8')) !== expected)
-          throw new Error('Settings changed during initialization.')
+          throw Object.assign(new Error('Settings changed during initialization.'), { code: 'EEXIST' })
         await rename(temporary, target)
       }
     } catch (error) {

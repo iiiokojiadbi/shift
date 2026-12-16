@@ -10,8 +10,8 @@ description: How Shift stores records and tasks, upgrades an existing project, a
 - Starting a project
 - Upgrading an existing project
   - Review the project first
-  - Update the installed plugin
   - Upgrade the archive
+  - Update the installed plugin
   - Choose the glossary location
   - Migrate loose legacy records
   - Verify and continue
@@ -81,9 +81,13 @@ To recover a project, use a trusted bare repository or a fresh bare clone of the
 ## Starting a project
 <!-- shift:summary Check first-start records, project glossary placement, decision language and recovery of a missing board. -->
 
-Shift does nothing in a project until it is started: no settings file, no records, no doctrine in the system prompt, no hints or notes, no change to the project's documents or Git exclude. The agent sees one tool, `shift_start`, and calls it only when the owner asks to start using Shift in the project. The call writes `.shift/settings.toml` with the defaults, keeps `.shift/` out of the project's Git and creates an empty board and a permanent rule in OWNER.md. Both roles receive the rule to write decisions in the user's language until explicitly revoked. The optional `language` argument selects the wording of that initial rule (`ru` by default, or `en`). It does not set the UI or case language. A subsequent start leaves existing projects and revoked rules alone. The tool answers with the doctrine and the session's files, so the rest of the turn follows the same rules; the other tools are shown from the next message on. Starting is not a reason to write a letter, to shift or to create a case.
+Shift does nothing in a project until it is started: no settings file, no records, no doctrine in the system prompt, no hints or notes, no change to the project's documents or Git exclude. The agent sees one tool, `shift_start`, and calls it only when the owner asks to start using Shift in the project. The call writes `.shift/settings.toml` with the initial settings, keeps `.shift/` out of the project's Git and creates an empty board and a permanent rule in OWNER.md. Both roles receive the rule to write decisions in the user's language until explicitly revoked. The optional `language` argument selects the wording of that initial rule (`ru` by default, or `en`). It does not set the UI or case language. A subsequent start leaves existing projects and revoked rules alone. The tool answers with the doctrine and the session's files, so the rest of the turn follows the same rules; the other tools are shown from the next message on. Starting is not a reason to write a letter, to shift or to create a case.
 
 A new project selects `glossary = "GLOSSARY.md"` under `[files]` when the root path is free. The file first appears when someone writes terms. If the path already exists, Shift keeps its internal default until the owner chooses a source. Existing projects keep their configured or internal glossary. See [Choose the glossary location](#choose-the-glossary-location).
+
+For a new project, give `shift_start` one list of documentation sources. Omitting `sources` maps `docs/`. For example, `shift_start(sources=["manual", "README.md", "notes.txt"])` maps those paths with Shadow Docs. Use `shift_start(sources=[])` to keep project documents outside the map. Local knowledge stays available. Mapping adds no markup or tables of contents.
+
+After startup, edit the [source list and exclusions](#settings) in settings. Calling `shift_start` again leaves the selection alone. Existing projects keep their current behavior, including Managed when settings or `dirs` were absent.
 
 A project counts as started when it keeps any record of Shift's — the board, a letter, owner rules, a glossary, the map, a knowledge file or `.shift/history.db` — or when its settings hold any choice of the owner's, `enabled = false` included. Settings left at their defaults with no record are what an earlier version wrote by itself at the first session: such a project counts as not started until the owner asks. `shift_start` in a project that already runs writes nothing: with a board it says so; without one — what a start that failed midway leaves behind, or a project that lost it — it says that the board is missing and that the agent writes it. In a project the owner turned off, or whose settings need them, it refuses and names the reason. Every step reads the project again, so what the owner or another chat did in between decides, and the state the start ended in is the answer. A directory with `.shift/sessions/` and no board belongs to the separate shift skill, and starting is refused there.
 
@@ -100,6 +104,16 @@ Stop competing writers and verify an independent private backup of the project, 
 
 Keep the current documentation mode. Native leaves project documentation outside the map. Shadow Docs maps existing Markdown, MDX and plain text without requiring markup. In Managed projects, check existing descriptions, headings and summaries with `shift_setup`. Fill gaps as you revise the affected sections. Do not reformat the whole project, switch modes or move shared documentation for the upgrade. All three modes keep local knowledge.
 
+### Upgrade the archive
+
+Shift opens SQLite stores only. Existing SQLite projects can upgrade directly. Keep each store in its current location. A directory containing `data.mdb` can already hold SQLite, including on Windows. Do not infer the database format from the filename.
+
+For an older bbolt or LMDB project, stop all clients, the workspace server and the backup publisher. Back up the complete project, including private records and any Git backup state, and the catalog under `SHIFT_WORKSPACE_HOME` (default `$XDG_STATE_HOME/shift/workspace` or `~/.local/state/shift/workspace`). Use independent copies without hard links.
+
+Before installing the new clients, use the **0.63.0 CLI** and its [conversion instructions](https://github.com/iiiokojiadbi/shift/blob/shift-npm--v0.63.0/docs/records.md#upgrade-the-archive), including the Windows procedure if applicable. Run `sft migrate --project PATH --json` with that version for each project and profile. Check for `verified: true` and verify the catalog, records and waiting letters. The current CLI no longer provides this command.
+
+If conversion was interrupted, keep the originals, backups and journals in place and resume with 0.63.0. If verification fails or the format is unknown, stop and investigate before upgrading. For rollback before new writes, restore the matching backup and clients together. After further edits, preserve both versions and reconcile the changes first.
+
 ### Update the installed plugin
 
 Update the Shift package in each host you use, then reload the plugin or reopen the session to load the new tools. On the next main-session map refresh, Shift updates the generated block in `.shift/SHIFT.md` and preserves the project-authored rules outside it. As the agent works, it adds one-line `shift:summary` comments to sections it creates or revises in managed documentation, runbooks and experience. Upgrade all clients before creating mechanisms. Earlier versions can refuse shifts containing the new kind. Run `shift_setup` when you want to see all outstanding gaps.
@@ -109,19 +123,6 @@ Saved shifts retain their original snapshots. A pending shift accepted by an ear
 At session start, Shift upgrades `settings.toml` in a project that has started and creates the file if it is missing. It fills defaults and help comments, preserves supported values including `enabled = false`, and drops retired keys. With private records, it checks that Git ignores `.shift/` before migrating. An unreadable or invalid settings file, a newer schema or a Git exclusion conflict needs attention. A project that has never started Shift stays as it is. [Starting a project](#starting-a-project)
 
 The board now appears as `BOARD.md`. Existing `board.md` tool and CLI requests still work. Stored boards, drafts and saved shifts keep their original keys and revisions. A loose `.shift/board.md` stays in use until you rename it. If both files exist, `.shift/BOARD.md` takes precedence. Keep only one after reconciling any differences.
-
-### Upgrade the archive
-
-Before opening an older project with the new clients, stop all writers. Make an independent private copy of the complete project and the catalog under `SHIFT_WORKSPACE_HOME` (default `$XDG_STATE_HOME/shift/workspace` or `~/.local/state/shift/workspace`). Include legacy backups, drafts, settings and file-backed records. Keep the Git backup state as well. Reserve space for both the originals and SQLite copies.
-
-Run `sft migrate --project PATH --json` with the new CLI at the project root or give its exact path. Check for `verified: true`. The command converts each present store in place, including history, context, document revisions, cases, ideas and the profile's project catalog. Existing directory stores retain the filename `data.mdb` for compatibility with the old layout. The new contents are SQLite. The old clients must stay closed throughout conversion.
-
-- LMDB needs a temporary reader. Bun installs the locked version in a private cache on first conversion with lifecycle scripts disabled. Shift reads an independent copy, preserves all keys including pending deliveries and Git queues, changes the format tag, reopens SQLite and checks integrity and every value. It retains the old bytes beside each database with a `.lmdb` suffix.
-- For bbolt, the converter takes the legacy lock, verifies the buckets and sequences, then keeps `history.db.bbolt`. On supported Unix systems a first archive write also performs this conversion. On Windows convert an independent copy of the bbolt file on Linux using the same architecture. Place that copy in a disposable project's `.shift/history.db`, run the command there with a temporary workspace home, and transfer the verified SQLite file back as `history.db/data.mdb` with all clients stopped.
-
-After an interruption keep all files in place and repeat the command. It checks the migration journal before continuing. The catalog is verified separately. An already converted database stays in place. If verification fails, stop and resolve the reported problem. Do not remove journals or substitute a backup from another project. To roll back before resuming writes, restore the complete matching backup and the old clients together. After new edits, preserve both versions and reconcile the changes first.
-
-The migration readers are temporary. Keep them for the first two releases with SQLite. If you skip both, install a release containing `sft migrate`, convert and verify every project and catalog, then upgrade to the current version. Older task directories remain independent.
 
 ### Choose the glossary location
 
@@ -269,11 +270,13 @@ The map stays inside `.shift` in every project. Its logical name is `.shift/SHIF
 ## Settings
 <!-- shift:summary Choose a documentation mode, set the startup map budget, import navigation and bind private sections. -->
 
-In `.shift/settings.toml`, the `dirs` and `shadow` lists under `[docs]` select how Shift handles project documentation. There is no separate mode key.
+In a new project, edit `[docs] shadow` in `.shift/settings.toml` to change the source list. Keep `dirs = []`. Use `exclude` for translations or other paths to omit. The tool argument `sources` is never a settings key.
+
+Existing settings retain their meaning. Update clients together before using new options. Version 0.63.0 understands both lists and all three Shadow Docs formats. It treats exclusions as exact paths and can remove newer keys such as `startup_tokens`.
 
 - **Native** (`dirs = []`, `shadow = []`). Read and update documents using the project's usual tools and conventions. Shift leaves them out of the map and skips its formatting checks and table of contents updates. Leave existing documents as they are unless the work calls for a change.
-- **Managed** (a nonempty list, for example `dirs = ["docs", "AGENTS.md"]`). Shift maps the selected paths. Maintain [descriptions and section summaries](#ownermd-glossarymd-shiftmd) there. Set `toc = true` to maintain tables of contents automatically. Omitting `dirs` currently selects `["docs"]`.
-- **Shadow Docs** maps selected UTF-8 files (`.md`, `.mdx` and `.txt`) in the working tree. Use this mode for existing documentation with its own conventions. Update all clients before enabling it. Older clients may remove unknown keys on startup.
+- **Managed** (a nonempty `dirs` list, for example `dirs = ["docs", "AGENTS.md"]`). Shift maps the selected paths. Maintain [descriptions and section summaries](#ownermd-glossarymd-shiftmd) there. Set `toc = true` to maintain tables of contents automatically. Omitting `dirs` currently selects `["docs"]`.
+- **Shadow Docs** maps selected UTF-8 files (`.md`, `.mdx` and `.txt`) in the working tree. Use this mode for existing documentation with its own conventions. Only selected paths appear in the map.
 
 ```toml
 [docs]

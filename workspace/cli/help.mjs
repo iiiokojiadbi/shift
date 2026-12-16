@@ -1,12 +1,5 @@
 import { statuses } from '../storage/cases.mjs'
 export const commands = {
-  migrate: [
-    '',
-    'After stopping old clients, verify and convert legacy project databases and the workspace catalog to SQLite',
-    0,
-    0,
-    'migrate --project PATH',
-  ],
   'backup enable': [
     '[--history] [--letters]',
     'Start local Git backups of internal records, settings, cases, links and ideas',
@@ -159,7 +152,7 @@ export function optionsFor(key) {
   return []
 }
 const sections = [
-  ['WORKSPACE', ['projects', 'settings', 'web', 'migrate']],
+  ['WORKSPACE', ['projects', 'settings', 'web']],
   [
     'CASES AND EPICS',
     [
@@ -270,10 +263,6 @@ export function help(key = '') {
   ].join('\n')
 }
 const examples = {
-  migrate: [
-    'Stop clients, the workspace and the backup publisher. Back up the project and the workspace catalog first.',
-    'Run once at each project root. If interrupted, keep all files and retry.',
-  ],
   link: [
     'Use the paths from sft map and exact, unique ## headings. Omit SECTION for the entire target.',
     'Connect experience to a runbook, or either kind to a mapped document.',

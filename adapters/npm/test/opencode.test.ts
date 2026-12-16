@@ -203,8 +203,9 @@ test('a native child loses owner tools at the first prompt and cannot claim the 
     const read = host.tools.get('shift_read')
     if (!read) throw new Error('Missing shift_read')
     const result = await read.execute({ path: '.shift/SHIFT.md' }, { sessionID: 'child' })
-    expect(result.content).toBe('# Current map')
-    await expect(read.execute({ path: '.shift/board.md' }, { sessionID: 'child' })).rejects.toThrow('document path')
+    expect(result.content).toContain('# Current map\n')
+    expect(result.content).toContain('## Documents')
+    await expect(read.execute({ path: '.shift/board.md' }, { sessionID: 'child' })).rejects.toThrow('visible Shadow Docs path')
     const reads = native.query<{ id: string }[]>(root, { action: 'context-list', kind: 'read' })
     expect(reads).toMatchObject([{ kind: 'read', session: 'child', host: 'opencode', role: 'worker', path: '.shift/SHIFT.md' }])
     expect(native.query(root, { action: 'context-read', id: reads[0]?.id })).toEqual({
@@ -247,6 +248,8 @@ test('session hooks keep per-chat map changes across plugin reload and refresh t
   await mkdir(join(root, 'docs'))
   await writeFile(join(root, path), body)
 
+  await mkdir(join(root, '.shift'), { recursive: true })
+  await writeFile(join(root, '.shift/settings.toml'), '[docs]\ndirs = ["docs"]\n')
   const original = await setup(root, storage)
   await original.tools.get('shift_start')?.execute({}, { sessionID: 'reader' })
   // The next request publishes the tools the started project shows, and reads its block.

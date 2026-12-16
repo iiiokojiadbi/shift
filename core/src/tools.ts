@@ -149,7 +149,7 @@ const ROWS: readonly Row[] = [
       if (raw.language !== undefined && raw.language !== 'ru' && raw.language !== 'en') return { deny: 'Expected language ru or en.' }
       // Every step reads the project again: what the owner or another chat did in between decides. An adapter that
       // still holds it as not started brings itself up to date on any success.
-      const started = await startProject(await call.project(), raw.language)
+      const started = await startProject(await call.project(), raw.language, raw.sources)
       if ('deny' in started) return started
       const word = 'noBoard' in started ? NO_BOARD : started.created ? STARTED : ALREADY_STARTED
 

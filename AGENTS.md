@@ -45,7 +45,7 @@ This project keeps internal Markdown and saved shifts in `.shift/history.db` and
 | `adapters/codex/` | Marketplace plugin, hooks, MCP server and protocol tests |
 | `adapters/claude-code/` | Plugin wiring, state contract and adapter tests |
 | `adapters/npm/` | pi, OMP and opencode entry points, the shared file store, and the shared npm runtime loader |
-| `runtime/archive/` | Bun SQLite record archive and offline bbolt and LMDB conversion |
+| `runtime/archive/` | Bun SQLite record archive, backup and restore |
 | `workspace/` | Case board, project catalog, local server and CLI |
 | `scripts/` | Plugin assembly, runtime builds, packaging and release checks |
 

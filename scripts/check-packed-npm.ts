@@ -87,7 +87,7 @@ try {
   assert.equal(cli('idea', 'list', '--search', 'find')[0].id, idea.id)
   assert.equal(cli('decisions'), 'Verbatim rule')
   assert.deepEqual(cli('history'), [])
-  assert.deepEqual(cli('migrate').converted, [])
+  assert.doesNotMatch(run('bun', [join(root, man.bin.sft), '--help'], project), /\bmigrate\b/)
   if (process.platform !== 'win32') {
     await writeFile(join(project, 'bunfig.toml'), 'preload = ["./unavailable.mjs"]')
     assert.equal(cli('case', 'show', card.id).title, card.title)

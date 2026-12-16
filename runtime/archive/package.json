@@ -1,7 +1,0 @@
-{
-  "name": "shift-legacy-reader",
-  "private": true,
-  "dependencies": {
-    "lmdb": "3.5.12"
-  }
-}

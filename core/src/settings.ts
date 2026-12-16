@@ -251,6 +251,7 @@ const EXAMPLES: Record<string, string> = {
   knowledge: '"local"',
   'files.owner': `"${OWNER}"`,
   'files.glossary': `"${GLOSSARY}"`,
+  'docs.startup_tokens': String(DEFAULT_SETTINGS.docs.startupTokens),
   'docs.max_description': '200',
   'docs.max_lines': '150',
 }
@@ -416,7 +417,7 @@ export function clientPolicy(host: ContextHost, text?: string, override?: string
 }
 
 // Normal reads diagnose unknown names; a session start removes them. Both use the same checks.
-export function settingsDocument(text: string, upgrade: boolean): Document | string {
+export function settingsDocument(text: string, upgrade: boolean, sources?: string[]): Document | string {
   const file = readSections(text)
   if (typeof file === 'string') return file
   const { sections, version } = file
@@ -434,6 +435,18 @@ export function settingsDocument(text: string, upgrade: boolean): Document | str
     Object.assign(settings.files, result)
   }
   let changed = version < SETTINGS_SCHEMA
+  // Select roots before migration fills missing keys with historical defaults.
+  if (sources && upgrade) {
+    const docs = sections.get('docs') ?? [{ raw: '[docs]' }]
+    if (!docs.some(row => row.name === 'dirs' || row.name === 'shadow')) {
+      docs.push(
+        { name: 'dirs', value: [], raw: 'dirs = []' },
+        { name: 'shadow', value: sources, raw: `shadow = ${JSON.stringify(sources)}` },
+      )
+      sections.set('docs', docs)
+      changed = true
+    }
+  }
   for (const [table, rows] of sections) {
     if (table && !TABLES.has(table)) {
       if (!upgrade) return `${SETTINGS}: unknown table \`[${table}]\`.`

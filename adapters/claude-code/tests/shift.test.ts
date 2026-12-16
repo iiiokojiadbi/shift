@@ -1289,7 +1289,10 @@ test('a raw Windows terminal uses a bounded host lookup before loading the proje
 })
 
 test('a project that has not started Shift registers the start tool alone — no command, no doctrine, no write — until the agent starts it', async ($, on) => {
-  const files = new Map<string, string>([['/proj/docs/a.md', '---\ndescription: The cold guide\n---\n# A\n']])
+  const files = new Map<string, string>([
+    ['/proj/docs/a.md', '---\ndescription: The cold guide\n---\n# A\n'],
+    ['/proj/.shift/settings.toml', '[docs]\ndirs = ["docs"]\n'],
+  ])
   const logs: string[] = []
   stubSession(on, files, logs)
   const registered: string[] = []
@@ -1311,12 +1314,12 @@ test('a project that has not started Shift registers the start tool alone — no
   expect(commands).toEqual([])
   expect((await compose()).sections).toEqual([])
   expect(logs).toEqual([])
-  expect(files.size).toBe(1)
+  expect(files.size).toBe(2)
   // A command typed before any prompt is answered by the project, not by what the session read at its start.
   const tasks = () =>
     $.command.run({ command: 'shift-tasks', args: '', origin: { kind: 'composer' }, presentation: { isFullscreen: false, columns: 80 } })
   expect(await tasks()).toEqual({ text: 'Shift is not started in this project. Ask the agent to start it.' })
-  expect(files.size).toBe(1)
+  expect(files.size).toBe(2)
 
   const begun = await $.tool.call({ tool: 'mcp__shift__shift_start', language: 'en' })
   expect(String(begun.result)).toContain('# Shift')

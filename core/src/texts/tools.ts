@@ -154,6 +154,12 @@ export const TOOL_TEXTS: Record<string, ToolText> = {
     schema: {
       type: 'object',
       properties: {
+        sources: {
+          type: 'array',
+          items: { type: 'string' },
+          description:
+            'New project only. Map project-relative folders or .md, .mdx and .txt files without changing them. Omit for ["docs"]. Use [] for local knowledge only.',
+        },
         language: {
           type: 'string',
           enum: ['ru', 'en'],

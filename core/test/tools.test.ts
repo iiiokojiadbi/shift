@@ -757,3 +757,53 @@ test('support levels restrict shifts at registration and execution while retaini
     expect((await call.loop.read()).pending).toBeNull()
   }
 })
+
+test('shift_start maps only the selected sources and leaves an occupied glossary and project files intact', async () => {
+  for (const sources of [undefined, [], ['./manual/', 'manual', 'read me#1.txt']]) {
+    const files = {
+      [`${ROOT}/docs/test.md`]: '# Default document',
+      [`${ROOT}/manual/example.mdx`]: '# Selected document',
+      [`${ROOT}/read me#1.txt`]: 'Plain text',
+      [`${ROOT}/GLOSSARY.md`]: 'Reserved',
+    }
+    const store = memoryStore(files)
+    const result = await tool('shift_start').run({ sources }, callOn(await loadProject(store, ROOT)))
+    if ('deny' in result) throw Error(result.deny)
+    const project = await loadProject(store, ROOT)
+    expect(project.settings.docs).toMatchObject({
+      dirs: [],
+      shadow: sources === undefined ? ['docs'] : sources.length ? ['manual', 'read me#1.txt'] : [],
+    })
+    expect(project.settings.files.glossary).toBe('.shift/GLOSSARY.md')
+    expect(result.result.includes('Default document')).toBe(sources === undefined)
+    expect(result.result.includes('Selected document')).toBe(!!sources?.length)
+    expect(result.result.includes('read me#1.txt')).toBe(!!sources?.length)
+    expect((await startSession(project)).tools.some(row => row.name === 'doc_outline')).toBe(sources?.length !== 0)
+    for (const [path, text] of Object.entries(files)) expect(await store.read(path)).toBe(text)
+    await tool('shift_start').run({ sources: ['elsewhere'] }, callOn(project))
+    expect((await loadProject(store, ROOT)).settingsText).toBe(project.settingsText)
+  }
+})
+
+test('invalid start sources leave a cold project untouched', async () => {
+  for (const sources of [
+    null,
+    'docs',
+    [false],
+    ['.'],
+    ['../manual'],
+    ['docs/../test'],
+    ['/tmp'],
+    ['.shift/docs'],
+    ['.git'],
+    ['C:/docs'],
+    ['bad"key'],
+    ['bad\nkey'],
+  ]) {
+    const store = memoryStore()
+    expect(await tool('shift_start').run({ sources }, callOn(await loadProject(store, ROOT)))).toMatchObject({
+      deny: expect.stringContaining('sources'),
+    })
+    expect(store.files.size).toBe(0)
+  }
+})

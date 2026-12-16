@@ -521,7 +521,7 @@ test('a queued shift command keeps its waiting letter until pi records the match
 test('branch checkpoints keep a stable map for two observers, a resumed observer and a fresh stretch', async () => {
   const path = 'docs/api.md'
   const body = '---\ndescription: API guide\n---\n# API\n## Slots\none\n## Stable\ntwo\n'
-  const root = await project({ [path]: body })
+  const root = await project({ [path]: body, '.shift/settings.toml': '[docs]\ndirs = ["docs"]\n' })
   const writer = load(root)
   const reader = load(root)
   await writer.on('session_start')
@@ -587,7 +587,8 @@ test('every open chat follows the project: a start in one activates the others, 
   expect(second.active()).toContain('shift')
   const run = { systemPromptOptions: { sections: {} as Record<string, string>, contextFiles: [] }, messageType: 'user' }
   await second.on('before_agent_start', run)
-  expect(run.systemPromptOptions.sections.shift_map).toContain('The first guide')
+  expect(run.systemPromptOptions.sections.shift_map).toContain('docs/a.md')
+  expect(run.systemPromptOptions.sections.shift_map).not.toContain('The first guide')
   // The owner takes Shift's records away: nothing is told, nothing is written, and nothing is installed.
   await rename(join(root, '.shift'), join(root, '.shift.away'))
   second.notes.length = 0
@@ -603,8 +604,8 @@ test('every open chat follows the project: a start in one activates the others, 
   expect(await second.call('shift_start')).toContain('Shift is started')
   run.systemPromptOptions.sections = {}
   await second.on('before_agent_start', run)
-  expect(run.systemPromptOptions.sections.shift_map).toContain('The second guide')
-  expect(run.systemPromptOptions.sections.shift_map).not.toContain('The first guide')
+  expect(run.systemPromptOptions.sections.shift_map).toContain('docs/b.md')
+  expect(run.systemPromptOptions.sections.shift_map).not.toContain('docs/a.md')
 })
 
 test('a task command from an earlier project is not offered once the project has changed under the chat', async () => {
@@ -709,12 +710,12 @@ test('a terminal worker starts scoped, survives reopening, and leaves the main b
     await writeFile(join(root, 'docs/a.md'), '---\ndescription: Worker reference\n---\n# A\n## Updated\nNew content.')
     const observe = async () => JSON.stringify(await reopened.on('context_with_system', { messages }))
     const prepare = async () => JSON.stringify((await reopened.on('before_agent_start', run)) ?? '')
-    expect(await prepare()).toContain('~ docs/a.md — Updated')
-    expect(await prepare()).toContain('~ docs/a.md — Updated')
+    expect(await prepare()).toContain('~ docs/a.md — A → Updated')
+    expect(await prepare()).toContain('~ docs/a.md — A → Updated')
     expect(await observe()).not.toContain('Project knowledge updated')
     expect(await prepare()).not.toContain('Project knowledge updated')
     await expect(reopened.call('shift_status')).rejects.toThrow('Only the main')
-    expect(await reopened.call('doc_outline', { path: 'docs/a.md' })).toContain('Worker reference')
+    expect(await reopened.call('doc_outline', { path: 'docs/a.md' })).toContain('A → Updated')
     await writeFile(join(root, '.shift/settings.toml'), 'enabled = false\n')
     await worker.on('before_agent_start', run)
     expect(await worker.on('context_with_system', { messages })).toBeUndefined()

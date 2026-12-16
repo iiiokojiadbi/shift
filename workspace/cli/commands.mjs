@@ -14,8 +14,7 @@ import {
   workspaceSettings,
 } from '../project.mjs'
 import { openWorkspace, serve } from '../server/lifecycle.mjs'
-import { runtime } from '../storage/backup.mjs'
-import { projects, stateDirectory } from '../storage/catalog.mjs'
+import { projects } from '../storage/catalog.mjs'
 import { backupCommand, restoreBackup } from './backup.mjs'
 import { caseCommand } from './cases.mjs'
 import { commands, fields, help, optionsFor } from './help.mjs'
@@ -99,10 +98,6 @@ export async function execute() {
   }
   if (rest.length < min || rest.length > max) throw Error(help(key))
   if (values.project !== undefined && !values.project.trim()) throw Error('Expected a nonempty path after --project.')
-  if (key === 'migrate') {
-    const { migrate } = await import(new URL('convert.mjs', runtime))
-    return output(await migrate(values.project ?? process.cwd(), stateDirectory()), values.json)
-  }
   if (key === 'backup restore') {
     if (values.project !== undefined) throw Error('Supply the target folder directly')
     return output(await restoreBackup(rest), values.json)

@@ -1,7 +1,7 @@
 import { keepRecordsOut, staleLayout } from './flows'
 import { BOARD, BOARD_KEY, DIR, EMPTY_BOARD, GLOSSARY, KINDS, KNOWLEDGE, NAMES, OWNER, SETTINGS } from './layout'
 import { pendingMap, prepareMapImport } from './map-import'
-import { basename } from './paths'
+import { basename, isInside, normalize } from './paths'
 import { ARCHIVE_DB, archiveCall } from './saved'
 import {
   DEFAULT_SETTINGS,
@@ -183,7 +183,7 @@ export async function loadProject(
     }
   // A start initializes only what is cold. A project with records, with settings of the owner's, with settings that
   // need them or with Shift turned off is returned as it is: a start writes nothing in it.
-  if (lifecycle === 'init' && !cold) return project(source, parseSettings(source ?? ''))
+  if (lifecycle === 'init') return { ...project(source, parseSettings(source ?? '')), started: !cold }
   if (!lifecycle) {
     const parsed = parseSettings(source ?? '')
     if (typeof parsed === 'string') {
@@ -206,8 +206,8 @@ export async function loadProject(
     try {
       await queueUpgrade(current, document.version < SETTINGS_SCHEMA)
     } catch (error) {
-      current.problem = String(error).includes('sft migrate')
-        ? 'Stop older clients and run sft migrate in this project before reopening it.'
+      current.problem = String(error).includes('Shift 0.63.0')
+        ? 'Preserve the archive. For older databases, finish conversion with Shift 0.63.0 before upgrading.'
         : 'Unable to prepare the upgrade review. Check archive access, Git exclusions and write access to .shift/, then reopen the project.'
       return current
     }
@@ -282,30 +282,79 @@ async function plan(
 export async function startProject(
   project: Project,
   language: keyof typeof FIRST_DECISION = 'ru',
+  sources: unknown = ['docs'],
 ): Promise<{ deny: string } | { project: Project; created: boolean } | { project: Project; noBoard: true }> {
   // The disk store: a project passed in may hold a view of records that are gone by now.
   const store = project.working?.disk ?? project.store
   const { root, actor } = project
   const board = `${root}/${BOARD}`
-  const decided = await plan(await loadProject(store, root, actor))
+  const initial = await loadProject(store, root, actor)
+  const decided = await plan(initial)
   if (decided !== null) return decided
+  if (!Array.isArray(sources)) return { deny: 'Expected sources to be a list of project-relative folders or documents.' }
+  const paths = new Set<string>()
+  for (const source of sources) {
+    const path = typeof source === 'string' && isInside(source) && normalize(source)
+    if (
+      !path ||
+      !path.trim() ||
+      /[\\:"`\p{Cc}\p{Cs}\p{Zl}\p{Zp}]/u.test(path) ||
+      path.split('/').some(part => /^\.(git|shift)$/i.test(part))
+    )
+      return { deny: 'Use project-relative folders or files outside .git and .shift in sources.' }
+    paths.add(path)
+  }
   const current = await loadProject(store, root, actor, actor, 'init')
-  if (current.problem !== null) return { deny: current.problem }
-  if (!current.settings.enabled) return { deny: OFF_START }
-  // What the initialization read: the owner or another chat may have started the project, or put another tool's
-  // folder here, since the first read.
-  const again = await plan(await loadProject(store, root, actor))
+  const again = await plan(current)
   if (again !== null) return again
-  // Private records stay out of the project's git before the first one is written.
+  const owner = `${root}/${OWNER}`
+  const ownerExists = await store.exists(owner, 'checked')
+  if (ownerExists && !(await readable(store, owner))) return { deny: `Could not create ${OWNER}. Check the path and retry.` }
+
+  // Publish the final selection once. A failed settings write must never leave a board with different roots.
+  const original = current.settingsText
+  const document = settingsDocument(original ?? '', true, [...paths])
+  if (typeof document === 'string') return { deny: document }
+  const free = store.nativeRecords
+    ? await archiveCall<boolean>(current, { action: 'glossary-free' }).catch(() => false)
+    : !(await store.exists(`${root}/${NAMES.glossary}`, 'checked'))
+  const next = free ? projectGlossarySettings(document.next) : document.next
+  const parsed = parseSettings(next)
+  if (typeof parsed === 'string') return { deny: parsed }
   const kept = await keepRecordsOut(current)
   if ('deny' in kept) return kept
+  const path = `${root}/${SETTINGS}`
+  const latest = await loadProject(store, root, actor)
+  const changed = await plan(latest)
+  if (changed !== null) return changed
+  if (latest.settingsText !== original) return { deny: 'Settings changed during initialization. Retry the start.' }
+  const abort = async (deny: string) => {
+    // Restore only our own settings and only while no records have appeared.
+    if (
+      next !== original &&
+      (await store.read(path)) === next &&
+      !(await hasRecords(store, root, await store.stamps(`${root}/${DIR}`).catch(() => null)))
+    ) {
+      try {
+        await store.write(path, original ?? '', next)
+      } catch (error) {
+        return { deny: `Could not restore ${SETTINGS} after a failed start: ${String(error)}` }
+      }
+    }
+    return { deny }
+  }
+  try {
+    if (next !== original) await store.write(path, next, original)
+    if ((await store.read(path)) !== next) return abort('Settings changed during initialization. Retry the start.')
+  } catch (error) {
+    // A writer can fail while removing the temporary name after publication.
+    const deny = `Could not initialize ${SETTINGS}: ${String(error)}`
+    if ((error as { code?: string })?.code === 'EEXIST') return { deny }
+    return abort(deny)
+  }
   let failure: string | null = null
   try {
-    // Initialize both records in one archive transaction. Never restore a revoked
-    // decision on session startup, on retry or in an existing project.
-    const owner = `${root}/${OWNER}`
-    const ownerExists = await store.exists(owner, 'checked')
-    if (ownerExists && !(await readable(store, owner))) return { deny: `Could not create ${OWNER}. Check the path and retry.` }
+    // Initialize both records in one archive transaction. Never restore a revoked decision.
     if (current.working && !ownerExists && !(await store.exists(board))) {
       await current.working.put({
         [NAMES.board]: { text: EMPTY_BOARD, revision: '' },
@@ -326,24 +375,6 @@ export async function startProject(
   if (ended !== null && 'deny' in ended) return ended
   // A board that is there now is this call's or another starter's. A project that lost it again, or that is somebody
   // else's without one, is not a start.
-  if (ended === null || 'noBoard' in ended)
-    return { deny: failure ?? `The board did not survive the start. Create ${BOARD} and call again.` }
-
-  // Only change a fresh, successfully initialized project. A pre-existing
-  // document needs explicit adoption and an interrupted start must remain cold.
-  if (
-    !failure &&
-    current.settingsText &&
-    current.settingsText === ended.project.settingsText &&
-    (store.nativeRecords
-      ? await archiveCall<boolean>(ended.project, { action: 'glossary-free' }).catch(() => false)
-      : !(await store.exists(`${root}/${NAMES.glossary}`, 'checked')))
-  ) {
-    const next = projectGlossarySettings(current.settingsText)
-    if (next !== current.settingsText) {
-      await store.write(`${root}/${SETTINGS}`, next, current.settingsText)
-      return { project: await loadProject(store, root, actor), created: true }
-    }
-  }
+  if (ended === null || 'noBoard' in ended) return abort(failure ?? `The board did not survive the start. Create ${BOARD} and call again.`)
   return { project: ended.project, created: failure === null }
 }

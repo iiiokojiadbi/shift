@@ -5,14 +5,14 @@ import { archiveCall, hasArchive } from './saved'
 import type { CurrentRecord } from './working'
 
 export type MigrationView = {
-  format: 'bbolt' | 'SQLite'
+  format: 'SQLite'
   converted: boolean
   records: Record<string, CurrentRecord>
   waiting: number
   pending: number
 }
 
-// A receipt in the archive itself would convert bbolt before the agent can check the backup.
+// Keep the upgrade receipt independent of the archive under review.
 export const UPGRADE_MARK = 'history.db.upgrade'
 const queued = 'review-v1\n'
 const delivered = 'offered-v1\n'

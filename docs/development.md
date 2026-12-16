@@ -17,7 +17,7 @@ description: Set up a checkout, build the shared plugin, run checks, and prepare
 ## Tooling
 <!-- shift:summary Set up the package manager, formatter, type checker and Git hooks. -->
 
-Use Bun 1.4.5 or newer. Run `bun install` to install dependencies and Git hooks (lefthook). Bun runs Vite, the scripts and the test suites. `bun fmt` formats JavaScript, TypeScript and JSON and sorts imports according to `bunfig.toml`. Oxlint runs under Bun as a development dependency. The pre-commit hook applies lint fixes and formatting to staged files. TypeScript checks each project. npm is needed for packing and publishing. The development LMDB dependency supplies test fixtures only.
+Use Bun 1.4.5 or newer. Run `bun install` to install dependencies and Git hooks (lefthook). Bun runs Vite, the scripts and the test suites. `bun fmt` formats JavaScript, TypeScript and JSON and sorts imports according to `bunfig.toml`. Oxlint runs under Bun as a development dependency. The pre-commit hook applies lint fixes and formatting to staged files. TypeScript checks each project. npm is needed for packing and publishing.
 
 For a fresh clone, run `bun run setup:types` before the first type check or commit. This opens the installed client using the current profile with the built plugin in an empty temporary project. Select a development profile first if you have another copy enabled. Exit at the interactive prompt without submitting a message. The script saves only the host API declarations, built-in tool declarations and compiler settings under the adapter's ignored `.claude-plugin/types/`. Repeat after changing the host version. Building and packing work without this step.
 
@@ -35,7 +35,7 @@ For a fresh clone, run `bun run setup:types` before the first type check or comm
 | `bun run build:workspace` | builds the browser assets and Bun bundles for the checkout CLI |
 | `bun run fix` | applies lint, import and formatting fixes |
 | `bun run typecheck` | `tsc` over every package: `types:core`, `types:claude-code`, `types:npm`, `types:codex`, `types:workspace` |
-| `bun run test` | archive migration and workspace tests (`test:archive`, `test:workspace`), core tests (`test:core`), and the npm, Claude Code and Codex adapter suites (`test:npm`, `test:claude-code`, `test:codex`) |
+| `bun run test` | SQLite archive and workspace tests (`test:archive`, `test:workspace`), core tests (`test:core`), and the npm, Claude Code and Codex adapter suites (`test:npm`, `test:claude-code`, `test:codex`) |
 | `bun run pack:npm /tmp/shift/<new-directory>` | assembles the main npm tarball outside the checkout without registry access |
 | `bun run preview` | builds from source and saves a private, versioned [local preview](#installing-for-development) without changing the selected build |
 | `bun run preview:select <id>` | verifies a saved build and moves the local marketplace entry to it, leaving installed copies alone |

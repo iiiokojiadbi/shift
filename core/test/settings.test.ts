@@ -130,7 +130,11 @@ test('a start selects a new project glossary and an empty board once; a session 
   const begun = await begin(store)
   expect(begun.problem).toBeNull()
   expect(begun.started).toBe(true)
-  expect(begun.settings).toEqual({ ...DEFAULT_SETTINGS, files: { ...DEFAULT_SETTINGS.files, glossary: 'GLOSSARY.md' } })
+  expect(begun.settings).toEqual({
+    ...DEFAULT_SETTINGS,
+    docs: { ...DEFAULT_SETTINGS.docs, dirs: [], shadow: ['docs'] },
+    files: { ...DEFAULT_SETTINGS.files, glossary: 'GLOSSARY.md' },
+  })
   expect(begun.settingsText).toContain('schema_version = 3')
   for (const key of SETTING_KEYS) expect(begun.settingsText).toContain(`# Shift: ${key.about}\n`)
   expect(begun.set.has('knowledge')).toBe(false)
@@ -223,6 +227,7 @@ test('a start refuses when the owner turned Shift off since the project was load
     project: expect.objectContaining({ started: true }),
     created: true,
   })
+  expect((await open(failed)).settings.docs.shadow).toEqual(['docs'])
   expect(await failed.read(`${R}/BOARD.md`)).toBe(EMPTY_BOARD)
   expect(failed.files.get(`${ROOT}/.git/info/exclude`)).toContain('.shift/')
 
@@ -261,6 +266,37 @@ test('a start refuses when the owner turned Shift off since the project was load
   }
   expect(await startProject(await loadProject(between, ROOT))).toEqual({ deny: expect.stringContaining('enabled = false') })
   expect(between.files.size).toBe(0)
+})
+
+test('interrupted settings publication stays retryable and preserves concurrent edits', async () => {
+  for (const fault of ['read', 'cleanup', 'owner']) {
+    const store = memoryStore()
+    const { read, write } = store
+    let published = false
+    store.write = async (path, text, expected) => {
+      await write(path, text, expected)
+      if (path !== settingsPath || published) return
+      published = true
+      if (fault === 'owner') store.files.set(path, 'enabled = false')
+      if (fault === 'cleanup') throw Error('Failed to remove temporary file')
+    }
+    store.read = async path => {
+      if (published && path === settingsPath && fault === 'read') {
+        store.read = read
+        return null
+      }
+      return read(path)
+    }
+    expect(await startProject(await loadProject(store, ROOT), 'en', [])).toHaveProperty('deny')
+    expect(await store.read(`${R}/BOARD.md`)).toBeNull()
+    if (fault === 'owner') {
+      expect(await store.read(settingsPath)).toBe('enabled = false')
+      continue
+    }
+    expect((await loadProject(store, ROOT)).started).toBe(false)
+    expect(await startProject(await loadProject(store, ROOT), 'en', [])).toMatchObject({ created: true })
+    expect((await open(store)).settings.docs).toMatchObject({ dirs: [], shadow: [] })
+  }
 })
 
 test('a project of its own without a board is not completed by a start, and settings that need the owner stop it', async () => {
@@ -579,4 +615,27 @@ test('progress estimates require explicit opt-in independently of early reminder
   })
   expect(parseSettings('[hints]\nprogress = true')).toMatchObject({ settings: { hints: { soft: true, progress: true } } })
   expect(parseSettings('[hints]\nprogress = 50000')).toContain('true or false')
+})
+
+test('a start and an upgrade retain existing roots, disabled maps and implicit Managed defaults', async () => {
+  for (const [source, dirs, shadow] of [
+    [null, ['docs'], []],
+    ['schema_version = 3', ['docs'], []],
+    ['[docs]\ndirs = []', [], []],
+    ['[docs]\ndirs = [".shift/docs"]\ntoc = true', ['.shift/docs'], []],
+    ['[docs]\ndirs = []\nshadow = ["public"]', [], ['public']],
+  ] as const) {
+    const store = memoryStore({ [`${R}/BOARD.md`]: BOARD, ...(source === null ? {} : { [settingsPath]: source }) })
+    const current = await loadProject(store, ROOT)
+    await startProject(current, 'en', ['replacement'])
+    expect(await store.read(settingsPath)).toBe(source)
+    expect((await open(store)).settings.docs).toMatchObject({ dirs, shadow, toc: source?.includes('toc = true') ?? false })
+  }
+  const explicit = memoryStore({ [settingsPath]: '[docs]\ndirs = ["docs"] # keep' })
+  expect((await begin(explicit)).settings.docs).toMatchObject({ dirs: ['docs'], shadow: [] })
+  const commented = memoryStore({ [settingsPath]: 'schema_version = 3\r\n[docs] # keep\r\n# Notes\r\n' })
+  const selected = await begin(commented)
+  expect(selected.settings.docs).toMatchObject({ dirs: [], shadow: ['docs'] })
+  expect(selected.settingsText).toContain('[docs] # keep\r\n')
+  expect(selected.settingsText).toContain('# Notes')
 })

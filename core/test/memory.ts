@@ -46,7 +46,8 @@ export function memoryStore(seed: Record<string, string> = {}, ignored = true): 
     listing: async path => (files.has(path) || under(path).length > 0 ? 'ok' : 'missing'),
     // `null` is create-if-absent, as the file stores do; a text is the content the writer read.
     write: async (path, text, expected) => {
-      if (expected !== undefined && (files.get(path) ?? null) !== expected) throw new Error('File changed during initialization.')
+      if (expected !== undefined && (files.get(path) ?? null) !== expected)
+        throw Object.assign(new Error('File changed during initialization.'), { code: 'EEXIST' })
       files.set(path, text)
       stamps.set(path, ++clock)
     },
