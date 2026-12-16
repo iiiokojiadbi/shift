@@ -181,7 +181,7 @@ test('a native child loses owner tools at the first prompt and cannot claim the 
     const ownerState = structuredClone(storage)
     await writeFile(join(root, '.shift/SHIFT.md'), '# Current map')
     replaceInitialOwner(root, '# Owner rule\n- Lead rule\n  Permanent main\n- Helper rule\n  Permanent worker')
-    await writeFile(join(root, '.shift/GLOSSARY.md'), '# Shared term')
+    await writeFile(join(root, 'GLOSSARY.md'), '# Shared term')
     await writeFile(join(root, '.shift/workspace-id'), '3ae6434e-2939-48f5-bc7d-f64660177371')
     const tools = Object.fromEntries([...host.tools.keys(), 'external'].map(name => [name, {}]))
     const system = [{ type: 'text', text: 'Other plugin' }]
@@ -209,7 +209,7 @@ test('a native child loses owner tools at the first prompt and cannot claim the 
     expect(reads).toMatchObject([{ kind: 'read', session: 'child', host: 'opencode', role: 'worker', path: '.shift/SHIFT.md' }])
     expect(native.query(root, { action: 'context-read', id: reads[0]?.id })).toEqual({
       ...reads[0],
-      glossaryPath: '.shift/GLOSSARY.md',
+      glossaryPath: 'GLOSSARY.md',
       text: result.content,
     })
     expect(Object.keys(tools).sort()).toEqual(['doc_outline', 'docs_mentioning', 'external', 'shift_read'])

@@ -1,9 +1,9 @@
 import type { Receipt } from './delivery'
 import { workerAccess } from './docs'
 import { DOCUMENT_CONFLICT, documentVersion, shadowRecord } from './documents'
-import { DIR, NAMES, recordName, SHIFT_FILE, storageName } from './layout'
+import { DIR, GLOSSARY, NAMES, recordName, SHIFT_FILE, storageName } from './layout'
 import { pendingMap } from './map-import'
-import { headings, sectionRange } from './markdown'
+import { headings, sectionRange, type ShadowHints } from './markdown'
 import { mechanismNotice, verifyMechanism } from './mechanisms'
 import { budgetNotice, ownerSnapshot } from './owner-budget'
 import { keepRecordsOut } from './privacy'
@@ -62,8 +62,8 @@ export function replacePassage(text: string, find: string, replacement: string, 
   return text.slice(0, start + at) + replacement + text.slice(start + at + find.length)
 }
 
-export function numberedText(text: string, section?: string, shadow = false) {
-  const range = section === undefined ? { first: 0, after: undefined } : sectionRange(text, section, shadow)
+export function numberedText(text: string, section?: string, shadow = false, hints?: ShadowHints) {
+  const range = section === undefined ? { first: 0, after: undefined } : sectionRange(text, section, shadow, hints)
   return recordLines(text)
     .slice(range.first, range.after)
     .map((line, i) => `${range.first + i + 1} | ${line}`)
@@ -221,7 +221,7 @@ export async function editRecord(p: Project, raw: Record<string, unknown>, recei
     if (
       raw.name !== undefined ||
       raw.edits !== undefined ||
-      raw.lines !== undefined ||
+      (raw.lines !== undefined && (raw.action !== 'annotate' || !raw.section || !raw.lines)) ||
       raw.find !== undefined ||
       raw.sections !== undefined
     )
@@ -233,6 +233,7 @@ export async function editRecord(p: Project, raw: Record<string, unknown>, recei
         ? undefined
         : {
             revision: field(raw, 'revision'),
+            lines: raw.lines === undefined ? undefined : field(raw, 'lines'),
             replacement: field(raw, 'replacement'),
             section: raw.section === undefined ? undefined : field(raw, 'section'),
           },
@@ -247,7 +248,7 @@ export async function editRecord(p: Project, raw: Record<string, unknown>, recei
     } else {
       const name = field(raw, 'name')
       const glossary = name === NAMES.glossary
-      const path = `${DIR}/${name}`
+      const path = glossary ? p.settings.files.glossary : `${DIR}/${name}`
       if ((!glossary && !/^knowledge\/[^/]+\.md$/.test(name)) || !(await allowed(path, !glossary))) throw Error(denied)
     }
   }
@@ -255,6 +256,8 @@ export async function editRecord(p: Project, raw: Record<string, unknown>, recei
   if (raw.edits !== undefined && raw.action !== 'replace') throw Error('Use edits with replace.')
   if (raw.path !== undefined) return editDocument(p, raw, receipt)
   if (raw.action === 'inspect' || raw.action === 'confirm') return verifyMechanism(p, raw)
+  if (raw.name === NAMES.glossary && p.set.has('files.glossary') && p.settings.files.glossary !== GLOSSARY)
+    return editProjectGlossary(p, raw, receipt)
   const w = p.working
   if (!w) throw new Error('This project uses file-backed records. Edit its Markdown files directly.')
   const action = field(raw, 'action')
@@ -345,4 +348,44 @@ export async function editRecord(p: Project, raw: Record<string, unknown>, recei
     }
   }
   return result
+}
+
+// Use the same revision fence as editable documents, without applying document
+// formatting or making the glossary an ordinary entry in the document map.
+async function editProjectGlossary(p: Project, raw: Record<string, unknown>, receipt?: Receipt) {
+  const { glossary: file, owner, shift } = p.settings.files
+  if (
+    p.problem ||
+    !p.settings.enabled ||
+    !file.endsWith('.md') ||
+    file === owner ||
+    file === shift ||
+    file.split('/').some(part => /^\.(git|shift)$/i.test(part)) ||
+    !(await workerAccess(p)(file, false))
+  )
+    throw Error('Choose a shared project glossary path.')
+  const kept = await keepRecordsOut(p, true)
+  if ('deny' in kept) throw Error(kept.deny)
+  const current = await archiveCall<{ revision: string; text: string | null }>(p, { action: 'document-read', file })
+  const revision = current.text === null ? 'new' : current.revision
+  if (raw.action === 'list') return `${NAMES.glossary} ${revision}`
+  if (raw.action === 'read')
+    return current.text === null
+      ? 'Record missing. Use replace with lines="all" and revision="new" to create it.'
+      : `${revision}\n${readSelection(current.text, raw)}`
+  if (raw.action !== 'replace') throw Error('Use read or replace for a project glossary.')
+  if (raw.revision !== revision) throw Error(DOCUMENT_CONFLICT)
+  const text = replacementText(current.text ?? '', raw)
+  const problem = recordProblem(NAMES.glossary, text)
+  if (problem) throw Error(problem)
+  const result = await archiveCall<{ revision: string } | null>(p, {
+    action: 'document-write',
+    file,
+    revision,
+    text,
+    create: current.text === null,
+  })
+  if (!result) throw Error(DOCUMENT_CONFLICT)
+  await receipt?.(p, file, current.text, text).catch(() => {})
+  return `${NAMES.glossary} ${result.revision}`
 }

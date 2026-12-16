@@ -19,11 +19,7 @@ export async function backupCommand(project, key, args, values) {
       return backup.diff(dir, id)
     case 'backup enable': {
       const records = await project.working?.all()
-      if (
-        project.settings.commit ||
-        !records?.['BOARD.md'] ||
-        ['owner', 'glossary'].some(key => !project.working.key(project.settings.files[key]))
-      )
+      if (project.settings.commit || !records?.['BOARD.md'] || !project.working.key(project.settings.files.owner))
         throw Error('Backup requires internal records. Review shift_setup(section="migration") before importing.')
       await protectBackup(project.root)
       return backup.enable(dir, values)

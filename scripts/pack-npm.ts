@@ -122,10 +122,12 @@ export async function assemble(main: string, gitHead: string) {
   include('.claude-plugin/plugin.json')
   include('.codex-plugin/plugin.json')
   for (const name of archiveFiles) await copy(join(ROOT, 'runtime/archive', name), `archive/${name}`)
-  const tokens = await Bun.build({ entrypoints: [join(ROOT, 'runtime/archive/tokens.mjs')], target: 'bun', minify: true })
-  if (!tokens.success || tokens.outputs.length !== 1) throw Error('Could not bundle the local tokenizer')
-  await Bun.write(join(main, 'archive/tokens.mjs'), tokens.outputs[0])
-  include('archive/tokens.mjs')
+  for (const name of ['tokens.mjs', 'anchors.mjs']) {
+    const bundle = await Bun.build({ entrypoints: [join(ROOT, 'runtime/archive', name)], target: 'bun', minify: true })
+    if (!bundle.success || bundle.outputs.length !== 1) throw Error(`Could not bundle archive/${name}`)
+    await Bun.write(join(main, 'archive', name), bundle.outputs[0])
+    include(`archive/${name}`)
+  }
   for (const name of workspaceFiles) await copy(join(ROOT, 'workspace', name), `workspace/${name}`)
   await writeJSON(join(main, 'package.json'), { ...manifest, files, gitHead })
   assert.ok(expected.includes('core/texts/upgrade-guide.ts'))

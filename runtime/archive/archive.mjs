@@ -3,7 +3,7 @@ import { dirname, join } from 'node:path'
 import { commitWrite, report, retryIfNeeded } from './backup.mjs'
 import { archiveFormat } from './bbolt.mjs'
 import { contextCall } from './context.mjs'
-import { documentCall, shadowOperation } from './documents.mjs'
+import { documentCall, glossaryText, shadowOperation } from './documents.mjs'
 import { prepareMechanism } from './mechanisms.mjs'
 import { publishArchive, useLegacy } from './migration.mjs'
 import { mayCreate, missingArchive, readActions, transact } from './operations.mjs'
@@ -22,6 +22,7 @@ const writeActions = new Set([
   'working-delete',
   'mechanism-confirm',
   'shadow-write',
+  'shadow-import',
   'link-add',
   'link-remove',
   'migrate',
@@ -43,6 +44,7 @@ function request(raw) {
     'topic',
     'document',
     'section',
+    'lines',
     'sectionAlias',
     'id',
     'key',
@@ -145,6 +147,8 @@ export async function archiveCall(path, raw) {
   if (raw?.action !== 'count-tokens') requireReady(dirname(path))
   if (raw?.action === 'backup-status') return raw.retry ? retryIfNeeded(dirname(path)) : report(dirname(path))
   if (raw?.action === 'task-counts') return taskCounts(dirname(path))
+  if (raw?.action === 'glossary-free') return !lstatSync(join(dirname(dirname(path)), 'GLOSSARY.md'), { throwIfNoEntry: false })
+  if (raw?.action === 'glossary-read') return glossaryText(path, raw.file)
   // Local calculation only. Never open a database for a token count.
   if (raw?.action === 'count-tokens') {
     const { countTokens } = await import('./tokens.mjs')
@@ -163,8 +167,8 @@ export async function archiveCall(path, raw) {
     const inspected = prepareMechanism(path, r, raw.sources)
     if (inspected) return inspected
   }
-  const shadow = ['shadow-list', 'shadow-inspect', 'shadow-write'].includes(r.action)
-  if (r.action === 'shadow-list') {
+  const shadow = ['shadow-list', 'shadow-inspect', 'shadow-write', 'shadow-import', 'shadow-preview'].includes(r.action)
+  if (['shadow-list', 'shadow-import', 'shadow-preview'].includes(r.action)) {
     if (!Array.isArray(raw.paths) || !raw.paths.every(path => typeof path === 'string')) throw Error('Invalid document selection')
     r.paths = raw.paths
     r.stampsOnly = raw.stampsOnly === true

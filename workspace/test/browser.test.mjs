@@ -3228,6 +3228,14 @@ test('Shadow Docs opens a unique heading path and keeps private hints outside th
   const call = request => archiveCall(join(cwd, '.shift/history.db'), request)
   const { revision } = await call({ action: 'shadow-inspect', file })
   await call({ action: 'shadow-write', file, revision, section: 'Auth → Users → Refresh', text: 'Check rotation' })
+  await call({
+    action: 'shadow-write',
+    file,
+    revision: (await call({ action: 'shadow-inspect', file })).revision,
+    section: 'Virtual range',
+    lines: '7',
+    text: 'Device help',
+  })
   await page.goto(url)
   await page.locator('[data-page=map]').click()
   await page.getByRole('button', { name: 'Auth → Users → Refresh', exact: true }).click()
@@ -3239,5 +3247,11 @@ test('Shadow Docs opens a unique heading path and keeps private hints outside th
     .getByText(/Check rotation/)
     .waitFor()
   assert.doesNotMatch(await page.locator('article').innerText(), /Check rotation/)
+  await page.goto(url)
+  await page.locator('[data-page=map]').click()
+  await page.getByRole('button', { name: 'Virtual range', exact: true }).click()
+  await page.locator('article').getByText('Device guide').waitFor()
+  assert.equal(await page.locator('article').getByText('User guide').count(), 0)
+  assert.doesNotMatch(await page.locator('article').innerText(), /Refresh|Device help/)
   assert.equal(await readFile(join(cwd, file), 'utf8'), source)
 })

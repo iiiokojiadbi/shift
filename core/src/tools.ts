@@ -1,7 +1,7 @@
 import { backupReport } from './backup'
 import type { Receipt } from './delivery'
 import { docOutline, docsMentioning, readingPath, readMapped, workerAccess } from './docs'
-import { documentVersion } from './documents'
+import { currentHints, documentVersion } from './documents'
 import { editRecord, numberedText, readBatch } from './editing'
 import { acceptShift, keepRecordsOut, sessionFiles, shiftHistory, staleLayout, taskCounts, tasksView } from './flows'
 import { parseHistoryCount, parsePath, parseShiftInput } from './input'
@@ -117,6 +117,9 @@ async function readOne(project: Project, call: KnowledgeCall, raw: Record<string
         (await mechanismNotice(project, resolved, text)) +
         (section ? text.split('\n').slice(section.first, section.after).join('\n').trimEnd() : text)
     }
+  } else if (raw.numbered === true && resolved === project.settings.files.glossary) {
+    const role = !call.subagent && call.role === 'main' ? 'main' : 'worker'
+    result = numberedText(await readMapped(project, path, undefined, role), raw.section)
   } else if (raw.numbered === true) {
     const shadow = !!project.settings.docs.shadow.length && !resolved.startsWith('.shift/')
     const editable =
@@ -124,10 +127,13 @@ async function readOne(project: Project, call: KnowledgeCall, raw: Record<string
       (call.role === 'main' || (call.editShared && (await workerAccess(project)(path)) && !path.startsWith('.shift/knowledge/')))
     if (!editable) {
       const source = await readMapped(project, path, undefined, 'worker')
-      result = numberedText(source, raw.section, shadow)
+      const hints =
+        shadow && raw.section && (await workerAccess(project)(resolved)) ? await currentHints(project, resolved, source) : undefined
+      result = numberedText(source, raw.section, shadow, hints)
     } else {
       const saved = await documentVersion(project, path)
-      result = `${saved.revision}\n${numberedText(saved.text, raw.section, shadow)}`
+      const hints = shadow && raw.section ? await currentHints(project, path, saved.text) : undefined
+      result = `${saved.revision}\n${numberedText(saved.text, raw.section, shadow, hints)}`
     }
   } else result = await readMapped(project, path, raw.section, !call.subagent && call.role === 'main' ? 'main' : 'worker')
   return { path: resolved, text: result, ...(raw.section === undefined ? {} : { heading: raw.section }) }

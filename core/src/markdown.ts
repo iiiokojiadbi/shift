@@ -91,6 +91,16 @@ export function headings(text: string, shadow = false): Heading[] {
 
 export type MappedSection = { title: string; summary: string }
 
+export type ShadowSection = MappedSection & { first?: number; after?: number }
+export type ShadowHints = { managed?: boolean; description: string; sections: ShadowSection[] }
+
+export function shadowOutline(text: string, hints?: ShadowHints) {
+  const virtual = hints?.sections.filter(row => row.first !== undefined) ?? []
+  const summaries = new Map(hints?.sections.map(row => [row.title, row.summary]))
+  const real = shadowHeadings(text).map(h => ({ title: h.address, summary: summaries.get(h.address) ?? '', line: h.line }))
+  return real.concat(virtual.map(row => ({ ...row, line: row.first! + 1 }))).sort((a, b) => a.line - b.line)
+}
+
 export function mappedSections(text: string): (MappedSection & Pick<Heading, 'line'>)[] {
   const lines = text.split('\n')
   return headings(text)
@@ -136,7 +146,9 @@ export function shadowHeading(text: string, title: string) {
 }
 
 // Zero-based line bounds including the heading and all nested sections.
-export function sectionRange(text: string, title: string, shadow = false) {
+export function sectionRange(text: string, title: string, shadow = false, hints?: ShadowHints) {
+  const virtual = shadow && hints?.sections.find(row => row.first !== undefined && row.title === title)
+  if (virtual) return { first: virtual.first!, after: virtual.after }
   const outline = headings(text, shadow)
   const matches = shadow ? [shadowHeading(text, title)] : outline.filter(h => h.title === title)
   const heading = matches[0]

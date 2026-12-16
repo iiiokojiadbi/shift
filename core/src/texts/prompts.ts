@@ -84,7 +84,7 @@ export function renderWorkerContext(records: readonly SessionFile[], managed: bo
       ? 'Use shift_record (read or list by name, then replace at the current revision) for GLOSSARY.md and knowledge/*.md.' +
         (managed ? ' For mapped documents use shift_read(numbered=true), then shift_record with path and the returned revision.' : '') +
         (managed === 'shadow'
-          ? ' Optional private hints: shift_record inspect by path, then annotate with revision, replacement and optional section.'
+          ? ' Optional private hints: shift_record inspect by path, then annotate with revision, replacement and optional section. Add lines for a virtual section.'
           : '') +
         ' Reread after conflicts. Report changes and any remaining work to the main session.'
       : 'Report results, conflicts, verified procedures and pitfalls, and needed record changes to the main session. Flag mechanisms worth explaining or clarifying so the next stretch can skip retracing code. Only the main session manages Shift records and makes shifts.'

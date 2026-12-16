@@ -180,7 +180,7 @@ export const TOOL_TEXTS: Record<string, ToolText> = {
         path: {
           type: 'string',
           description:
-            'Editable mapped document, instead of name. Use replace for Markdown. In Shadow Docs inspect the path, then annotate with its revision and replacement. Omit section for the description, or name one heading path for a summary.',
+            'Editable mapped document, instead of name. Use replace for Markdown. In Shadow Docs inspect the path, then annotate with its revision and replacement. Omit section for the description, or name a heading for a summary. To create or rebind a virtual section, supply a unique section title and lines.',
         },
         name: { type: 'string', description: 'BOARD.md, letter.md, OWNER.md, GLOSSARY.md, SHIFT.md or knowledge/<name>.md' },
         revision: {
@@ -189,9 +189,13 @@ export const TOOL_TEXTS: Record<string, ToolText> = {
             'Current revision from list or read. Use "new" only for a missing record. For confirm use the m- revision from inspect.',
         },
         numbered: { type: 'boolean', description: 'Read with 1-based line numbers, excluding the revision header.' },
-        lines: { type: 'string', description: 'Replace whole lines "7", "7-12" inclusive, or "all". Omit find and section.' },
+        lines: {
+          type: 'string',
+          description:
+            'One-based "7" or "7-12" inclusive. For replace also "all", without find or section. For annotate use a section title, or "remove" with its title and empty replacement to delete a virtual section.',
+        },
         find: { type: 'string' },
-        replacement: { type: 'string', description: 'New Markdown without line numbers. An empty string deletes the selection.' },
+        replacement: { type: 'string', description: 'New Markdown, or a one-line hint for annotate. Empty clears the selection or hint.' },
         section: { type: 'string' },
         reads: readsSchema('name'),
         sections: { type: 'array', items: { type: 'string' }, minItems: 1 },

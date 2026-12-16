@@ -3,7 +3,7 @@ import type { Editor } from '@tiptap/core'
 import { Plugin, PluginKey } from '@tiptap/pm/state'
 import { Decoration, DecorationSet } from '@tiptap/pm/view'
 import { createSignal, onSettled, Show } from 'solid-js'
-import type { ShadowHints } from '../../../core/src/documents'
+import type { ShadowHints } from '../../../core/src/markdown'
 import { sectionRange } from '../../../core/src/markdown'
 import type { MechanismStatus } from '../../../core/src/mechanisms'
 import { budgetLevel, type OwnerBudget } from '../../../core/src/owner-budget'
@@ -134,8 +134,8 @@ function navigation(node: HTMLElement, props: Reader, editor?: Editor, initial =
 
 // A section is a view onto the full revision. Keep both sides, including the
 // original newlines, when the edited section is put back.
-function excerpt(source: string, heading: string, shadow = false) {
-  const { first, after } = sectionRange(source, heading, shadow)
+function excerpt(source: string, heading: string, shadow = false, hints?: ShadowHints) {
+  const { first, after } = sectionRange(source, heading, shadow, hints)
   const lines = source.split('\n')
   const start = lines.slice(0, first).join('\n').length + (first ? 1 : 0)
   const text = lines.slice(first, after).join('\n').trimEnd()
@@ -174,10 +174,11 @@ function TextView(props: Reader) {
   let ownerEditor: Editor | undefined
   let original = props.text
   let revision: string | undefined = edit.revision
+  const [hints, setHints] = createSignal(edit.hints)
   function currentSection() {
     if (!props.section) return
     try {
-      return excerpt(original, props.section, edit?.shadow)
+      return excerpt(original, props.section, edit?.shadow, hints())
     } catch {
       // The map can lag a renamed or duplicated heading. Keep the full file usable.
       return undefined
@@ -195,7 +196,6 @@ function TextView(props: Reader) {
   const [base, setBase] = createSignal(initial)
   const [value, setValue] = createSignal(initial)
   const [generation, reset] = createSignal(1)
-  const [hints, setHints] = createSignal(edit.hints)
   const [check, setCheck] = createSignal(props.mechanism)
   const [busy, setBusy] = createSignal(false)
   const [problem, setProblem] = createSignal('')
@@ -323,7 +323,9 @@ function TextView(props: Reader) {
             {current.description && <p>{current.description}</p>}
             {current.sections.map(item => (
               <p>
-                <strong>{item.title}</strong> — {item.summary}
+                <strong>{item.title}</strong>
+                {item.first !== undefined && ` · ${item.first + 1}–${item.after}`}
+                {item.summary && ` — ${item.summary}`}
               </p>
             ))}
           </details>

@@ -12,7 +12,7 @@ description: How Shift stores records and tasks, upgrades an existing project, a
   - Review the project first
   - Update the installed plugin
   - Upgrade the archive
-  - Bring the glossary inside Shift
+  - Choose the glossary location
   - Migrate loose legacy records
   - Verify and continue
 - Board and project tasks
@@ -61,13 +61,13 @@ For a recoverable draft, use `checkout`, edit the returned file, then `apply` wi
 Project documentation, settings and explicit file sources stay on disk. With `commit = true` working records stay file-backed for version control. Before switching an existing database-backed project to file sources, copy its current records to the desired paths and verify their contents. The archive preserves earlier versions.
 
 ## Private memory versions
-<!-- shift:summary Choose backup scope, check Git failures or recover records in a fresh project. -->
+<!-- shift:summary Check backup coverage for internal records, project files and annotations, or recover a private repository. -->
 
 Versions are off by default. In a project with internal SQLite records, run `sft backup enable` to create a private local Git repository outside the project. Run `sft backup status` for its path, project branch, queue and last successful commit. Local history alone cannot recover a lost disk.
 
 - The repository contains internal Markdown, knowledge links, cases (including archived cases), ideas, counters and project settings. Review the project TOML files before connecting a remote. Comments are included. Never put credentials in them.
 - Private backups include Shadow Docs annotations and their version checks.
-- Store project documents and any loose files separately. Use `shift_setup(section="migration")` before moving loose records inside Shift. File-backed projects need to switch to internal records first. Context logs, draft checkouts, pending deliveries, caches, global preferences and credentials for Git stay outside the backup.
+- Keep the project glossary and documents in project Git or another backup. The private backup includes the configured path and any retained internal glossary. It does not back up the current external file. Use `shift_setup(section="migration")` before moving loose records inside Shift. File-backed projects need to switch to internal records first. Context logs, draft checkouts, pending deliveries, caches, global preferences and credentials for Git stay outside the backup.
 - At first enablement, `--history` includes retained completed shifts. Without `--letters` their letter and first-paragraph description are omitted. `--letters` includes working letters and any letters in the selected history. Rotation or deletion from Shift leaves previous commits readable. `sft backup disable` stops scheduling and preserves local history. Re-enable with the original options and explicitly reconnect the remote if needed.
 
 Each database queues its own changes with the transaction. Commits preserve order within each database. There is no cross-database transaction. A local publisher runs after edits and reconciles project settings during sync. Only the latest state is guaranteed after a queue reaches 512 transactions or about 8 MiB per database. Later writes advance a gap marker until a full snapshot catches up. A failed push leaves commits local. New activity can retry an interrupted backup. The main agent receives a short warning for a local failure, a queue overflow or a push delayed by 15 minutes. Inspect `shift_setup(section="backup")` or `sft backup status` and retry with `sft backup sync`. Get owner approval before changing the destination or rewriting history.
@@ -79,16 +79,18 @@ Use `sft backup log` and `sft backup diff COMMIT` to choose a version. To bring 
 To recover a project, use a trusted bare repository or a fresh bare clone of the remote. Run `sft backup restore BARE-REPO TARGET` for the local tip, or append a commit ID or the project branch from status. A shared repository requires an explicit selection. TARGET must have no `.shift`. Shift rebuilds and reopens the databases, compares their logical data with the selected tree and publishes the verified directory. Check the restored board, links, cases and settings. Backups stay disabled and old deliveries stay inactive. Keep the original repository until recovery is verified.
 
 ## Starting a project
-<!-- shift:summary Check what the first start creates, how the decision language is chosen and how to recover a missing board. -->
+<!-- shift:summary Check first-start records, project glossary placement, decision language and recovery of a missing board. -->
 
 Shift does nothing in a project until it is started: no settings file, no records, no doctrine in the system prompt, no hints or notes, no change to the project's documents or Git exclude. The agent sees one tool, `shift_start`, and calls it only when the owner asks to start using Shift in the project. The call writes `.shift/settings.toml` with the defaults, keeps `.shift/` out of the project's Git and creates an empty board and a permanent rule in OWNER.md. Both roles receive the rule to write decisions in the user's language until explicitly revoked. The optional `language` argument selects the wording of that initial rule (`ru` by default, or `en`). It does not set the UI or case language. A subsequent start leaves existing projects and revoked rules alone. The tool answers with the doctrine and the session's files, so the rest of the turn follows the same rules; the other tools are shown from the next message on. Starting is not a reason to write a letter, to shift or to create a case.
+
+A new project selects `glossary = "GLOSSARY.md"` under `[files]` when the root path is free. The file first appears when someone writes terms. If the path already exists, Shift keeps its internal default until the owner chooses a source. Existing projects keep their configured or internal glossary. See [Choose the glossary location](#choose-the-glossary-location).
 
 A project counts as started when it keeps any record of Shift's — the board, a letter, owner rules, a glossary, the map, a knowledge file or `.shift/history.db` — or when its settings hold any choice of the owner's, `enabled = false` included. Settings left at their defaults with no record are what an earlier version wrote by itself at the first session: such a project counts as not started until the owner asks. `shift_start` in a project that already runs writes nothing: with a board it says so; without one — what a start that failed midway leaves behind, or a project that lost it — it says that the board is missing and that the agent writes it. In a project the owner turned off, or whose settings need them, it refuses and names the reason. Every step reads the project again, so what the owner or another chat did in between decides, and the state the start ended in is the answer. A directory with `.shift/sessions/` and no board belongs to the separate shift skill, and starting is refused there.
 
 Folders alone — `.shift/bin`, `.shift/beads`, `.shift/shifts` — are not records. A project that has only those is not started; once it is, `shift_guide(section="migration")` covers adopting them.
 
 ## Upgrading an existing project
-<!-- shift:summary Review an old project, migrate the archive and glossary, then verify the records before resuming work. -->
+<!-- shift:summary Review an older project, choose where terms live and verify the archive and working records. -->
 
 ### Review the project first
 
@@ -121,7 +123,13 @@ After an interruption keep all files in place and repeat the command. It checks 
 
 The migration readers are temporary. Keep them for the first two releases with SQLite. If you skip both, install a release containing `sft migrate`, convert and verify every project and catalog, then upgrade to the current version. Older task directories remain independent.
 
-### Bring the glossary inside Shift
+### Choose the glossary location
+
+To move private terms into project Git, run `sft glossary-export` in a private terminal. Review every term for publication and resolve any conflict with an existing root file. With approval run `sft glossary-export --revision REV` using the preview revision. It copies the reviewed text to `GLOSSARY.md`, leaves the private record intact and selects the file in settings. An existing explicit setting stays in place. If interrupted, preview again. Check `sft glossary` and review the Git diff before committing. To roll back, reconcile newer edits and restore the former settings. The project file remains on disk.
+
+Keep project terms in an independent regular file. Shift skips symbolic links and hard links when reading a project glossary. Even a dangling link occupies the name at startup and blocks export.
+
+Main and editable workers use `shift_record` with `name="GLOSSARY.md"` for either location. Read the active revision before replacing terms. For a new glossary use `revision="new"` and `lines="all"`. File-backed project terms use read, list by name and replace. The glossary is delivered once per session block, outside the document map.
 
 Check the configured source, loose `.shift/GLOSSARY.md`, any stored `GLOSSARY.md` and older `knowledge/glossary.md` before switching. The migration report compares even a stored copy hidden by an explicit file setting. If the owner wants an internal glossary, preserve the external original and check Git tracking, references, aliases and `[files] always`. Do not remove or redirect a shared project file. If its purpose is unclear, ask.
 
@@ -255,7 +263,7 @@ The main session sees the active `knowledge` setting at startup, in `shift_guide
 The map stays inside `.shift` in every project. Its logical name is `.shift/SHIFT.md`, stored in the working database by default. The placement decision applies to the documents and knowledge it points to. During an [upgrade](#upgrading-an-existing-project), a temporary marker identifies map rules staged for migration until the settings write succeeds. A retry preserves independent edits to the internal map. While an import is pending, session context and snapshots omit uncommitted rules.
 
 ## Settings
-<!-- shift:summary Choose Native, Managed or Shadow Docs and check configuration keys, defaults and settings migrations. -->
+<!-- shift:summary Choose a documentation mode, import existing navigation, bind private sections and configure project settings. -->
 
 In `.shift/settings.toml`, the `dirs` and `shadow` lists under `[docs]` select how Shift handles project documentation. There is no separate mode key.
 
@@ -275,7 +283,11 @@ At startup and after a shift, a Shadow Docs map over 12,000 characters before lo
 
 Main and editable workers can save optional private hints. Use `shift_record(action="inspect", path="documentation/backend/auth.md")` to see the current revision. Call `shift_record(action="annotate", path=…, revision=…, replacement=…)` to describe the file. Add `section="Users → Refresh"` to update just that summary. An empty replacement removes the selected hint. Reread the document and inspect again after a conflict.
 
-A hint applies only to the file version it describes at that relative path in the same physical project directory. Changing any part of the file can affect another section, including through a reference link. Inspect returns earlier hints as unverified for review. Returning to the same version at the same path restores its hints. Restoring a backup in a different directory leaves the hints unverified even if the files are identical. An unchanged file can still have a different purpose on another branch. Confirm the current source before relying on the advice.
+To name a passage in plain text, read the file with `numbered=true`, inspect its annotations and pass a unique title and inclusive lines. For example, use `shift_record(action="annotate", path="manual.md", revision=…, section="Token renewal", lines="7-12", replacement="Check before changing expiry.")`. The same title works in the map, outline, web reader and `shift_read`. Use the current lines and an empty replacement to keep just the title. Use `lines="remove"` and an empty replacement to delete the virtual section. Use line edits for source changes.
+
+Inspection reports the location (`exact`, `moved`, `changed`, `ambiguous` or `missing`) and hint state (`verified`, `empty` or `review`). Exact passages can survive line shifts and CRLF changes when their context and referenced definitions still match. A changed value, negation or link destination needs review. A `candidate` only suggests where to look. Read the current file and annotate again to confirm. Ambiguous or missing passages never redirect a read. File descriptions still apply to the entire version. Returning to a previously annotated version restores its hints in the same tree. A restore elsewhere requires review. Identical text can have a different purpose on another branch.
+
+To try a Managed migration, first run `sft shadow-import` on an isolated copy. Review the candidate descriptions, summaries, conflicts, archived entries and pin counts. Resolve conflicts and preview again. Run `sft shadow-import --revision REV` to save private annotations for eligible project files. Previously imported files are skipped, preserving subsequent manual changes. The command leaves settings, Markdown and tables of contents alone. Switch to `dirs = []` and put the same public roots in `shadow`. Compare `sft map`, `sft links` and section reads. Imported files retain the archive flag and pinned blocks from the working copy. Shadow skips private paths such as `.shift/docs`. Restore the previous settings to return to Managed. Keep Managed when the project relies on automatic tables of contents, document checks or private documentation roots.
 
 All three modes keep [local runbooks, experience and mechanisms](#knowledge-and-where-it-goes) in the map. Owner decisions, cases, ideas and shift history work the same way in all modes.
 

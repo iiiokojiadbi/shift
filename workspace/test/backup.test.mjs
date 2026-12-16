@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -183,9 +183,18 @@ test('Shadow Docs backup retains authored hints without the source and requires 
   const inspect = { action: 'shadow-inspect', file }
   const { revision } = await call(root)(inspect)
   await call(root)({ action: 'shadow-write', file, revision, section: 'Documentation → Topic', text: 'Check this topic' })
+  await call(root)({
+    action: 'shadow-write',
+    file,
+    revision: (await call(root)(inspect)).revision,
+    section: 'Virtual',
+    lines: '3',
+    text: 'Range hint',
+  })
   run(root, 'backup', 'sync')
   const { repository } = info(dir)
   const changes = git(repository, 'log', '-p')
+  assert.match(changes, /Range hint/)
   assert.match(changes, /Check this topic/)
   assert.doesNotMatch(changes, /Private fixture body/)
   const target = join(parent, 'two')
@@ -193,5 +202,91 @@ test('Shadow Docs backup retains authored hints without the source and requires 
   writeFileSync(join(target, file), body)
   const recovered = await call(target)(inspect)
   assert.deepEqual(recovered.hints.sections, [])
-  assert.deepEqual(recovered.previous, [(await call(root)(inspect)).hints])
+  assert.deepEqual(recovered.previous[0].sections, [
+    { title: 'Documentation → Topic', summary: 'Check this topic' },
+    { title: 'Virtual', summary: 'Range hint' },
+  ])
+  assert.deepEqual(recovered.positions, [])
+})
+
+test('Shadow Docs imports Managed navigation from a reviewed snapshot only once and never switches mode', async t => {
+  const { root, dir, run } = await setup(t)
+  const file = 'manual.md'
+  const sources = ['manual.md', 'archived.md', 'excluded.md']
+  const settings = (shadow = false) =>
+    `schema_version = 3\n[docs]\ndirs = ${shadow ? '[]' : JSON.stringify(sources)}\nshadow = ${shadow ? JSON.stringify(sources) : '[]'}\nexclude = ["excluded.md"]\ntoc = true\n`
+  const text =
+    '---\ndescription: Use this guide\n---\n# Guide\n## Topic\n<!-- shift:summary Start here -->\n\n> [!IMPORTANT]\n> Keep this pin\n'
+  for (const path of sources)
+    writeFileSync(join(root, path), path === 'archived.md' ? text.replace('description:', 'archived: true\ndescription:') : text)
+  const configure = mode => writeFileSync(join(dir, 'settings.toml'), settings(mode))
+  configure(false)
+  const preview = () => run(root, 'shadow-import')
+  const apply = revision => run(root, 'shadow-import', '--revision', revision)
+  const first = preview()
+  assert.equal(first.documents.length, 2)
+  writeFileSync(join(root, file), text + 'Extra')
+  assert.throws(() => apply(first.revision), /Revision conflict/)
+  writeFileSync(join(root, file), text)
+  assert.equal(apply(preview().revision).imported, 2)
+  assert.equal(readFileSync(join(dir, 'settings.toml'), 'utf8'), settings(false))
+  configure(true)
+  const map = run(root, 'map')
+  assert.match(map, /Start here/)
+  assert.match(map, /Keep this pin/)
+  assert.match(map, /\[archived\] Use this guide/)
+  assert.doesNotMatch(map, /excluded.md/)
+  const request = call(root)
+  const { revision } = await request({ action: 'shadow-inspect', file })
+  await request({ action: 'shadow-write', file, revision, section: 'Guide → Topic', text: 'Newer advice' })
+  assert.equal(apply(preview().revision).imported, 0)
+  assert.match(run(root, 'map'), /Newer advice/)
+  assert.equal(readFileSync(join(root, file), 'utf8'), text)
+  configure(false)
+  assert.equal(readFileSync(join(root, file), 'utf8'), text)
+  writeFileSync(join(dir, 'settings.toml'), 'schema_version = 3\n[docs]\ndirs = []\n')
+  assert.throws(preview, /mapping is off/)
+})
+
+test('Glossary export requires a reviewed version, keeps the original and never overwrites project terms', async t => {
+  const { root, dir, run } = await setup(t)
+  const file = 'GLOSSARY.md'
+  const source = '## Live\nMeans: Current terms\n'
+  await call(root)({ action: 'working-write', changes: { [file]: { text: source, revision: '' } } })
+  const preview = () => run(root, 'glossary-export')
+  const apply = revision => run(root, 'glossary-export', '--revision', revision)
+  const first = preview()
+  assert.equal(first.source, source)
+  if (process.platform !== 'win32') {
+    symlinkSync('unreviewed.md', join(root, file))
+    assert.throws(() => apply(first.revision), /independent project files/)
+    assert.equal(existsSync(join(root, 'unreviewed.md')), false)
+    rmSync(join(root, file))
+  }
+  for (const collision of ['owner = "glossary.md"', 'always = ["Glossary.md"]']) {
+    writeFileSync(join(dir, 'settings.toml'), `schema_version = 3\n[files]\n${collision}\n`)
+    assert.throws(() => apply(preview().revision), /glossary selection/)
+    assert.equal(existsSync(join(root, file)), false)
+  }
+  writeFileSync(join(dir, 'settings.toml'), 'schema_version = 3\n')
+  writeFileSync(join(root, file), 'Other')
+  assert.throws(() => apply(first.revision), /Revision conflict/)
+  assert.equal(preview().conflict, true)
+  assert.throws(() => apply(preview().revision), /different content/)
+  assert.equal(readFileSync(join(root, file), 'utf8'), 'Other')
+  rmSync(join(root, file))
+  assert.equal(apply(preview().revision).selected, file)
+  assert.equal(readFileSync(join(root, file), 'utf8'), source)
+  assert.equal(preview().changed, false)
+  const changed = source.replace('Current', 'Updated')
+  writeFileSync(join(root, file), changed)
+  assert.equal(run(root, 'glossary'), changed)
+  writeFileSync(join(dir, 'settings.toml'), 'schema_version = 3\n')
+  assert.equal(run(root, 'glossary'), source)
+  writeFileSync(join(dir, 'settings.toml'), '[files]\nglossary="terms.md"\n')
+  assert.equal(preview().selected, 'terms.md')
+  writeFileSync(join(root, 'terms.md'), changed)
+  writeFileSync(join(dir, 'settings.toml'), '[files]\nglossary="terms.md"\nalways=["terms.md"]\n')
+  assert.equal(run(root, 'glossary'), changed)
+  assert.equal(run(root, 'records', file), changed)
 })

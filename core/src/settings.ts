@@ -503,6 +503,21 @@ export function settingsDocument(text: string, upgrade: boolean): Document | str
   return { settings, set, version, next: blocks.join(newline + newline) + newline }
 }
 
+// Preserve user comments and every unrelated setting. The caller already
+// checked that the project has no explicit glossary selection.
+export function projectGlossarySettings(text: string) {
+  const eol = text.includes('\r\n') ? '\r\n' : '\n'
+  const key = 'glossary = "GLOSSARY.md"'
+  const sample = /^# glossary = "\.shift\/GLOSSARY\.md"$/m
+  if (sample.test(text)) {
+    const selected = text.replace(sample, key)
+    const parsed = parseSettings(selected)
+    if (typeof parsed !== 'string' && parsed.settings.files.glossary === 'GLOSSARY.md') return selected
+  }
+  const header = /^\s*\[files\][ \t]*(?:#[^\r\n]*)?$/m
+  return header.test(text) ? text.replace(header, line => line + eol + key) : text + eol + '[files]' + eol + key + eol
+}
+
 export function parseSettings(text: string): ParsedSettings | string {
   const parsed = settingsDocument(text, false)
   return typeof parsed === 'string' ? parsed : { settings: parsed.settings, set: parsed.set }

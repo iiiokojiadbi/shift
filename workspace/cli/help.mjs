@@ -106,7 +106,21 @@ export const commands = {
     'decisions temporary "Keep the old path" --group Storage --until "Migration is verified"',
   ],
   records: ['[NAME]', 'List or read current Shift records', 0, 1, 'records BOARD.md'],
+  'glossary-export': [
+    '[--revision REV]',
+    'Preview the private glossary or copy reviewed terms to project GLOSSARY.md and select it',
+    0,
+    0,
+    'glossary-export',
+  ],
   glossary: ['', 'Read the project glossary', 0, 0, 'glossary'],
+  'shadow-import': [
+    '[--revision REV]',
+    'Preview Managed hints or import the reviewed selection into private Shadow Docs without switching modes',
+    0,
+    0,
+    'shadow-import',
+  ],
   map: ['', 'Read the documentation map', 0, 0, 'map'],
   links: ['[PATH]', 'List knowledge links and unresolved headings', 0, 1, 'links .shift/knowledge/runbook-releases.md'],
   link: [
@@ -124,7 +138,7 @@ export const commands = {
 export const fields = ['title', 'description', 'source', 'criteria', 'decision', 'summary', 'status', 'kind', 'parent']
 export function optionsFor(key) {
   if (key === 'backup enable') return ['history', 'letters']
-  if (key === 'backup revert') return ['revision']
+  if (key === 'backup revert' || key === 'shadow-import' || key === 'glossary-export') return ['revision']
   if (key === 'case item') return ['revision', 'check', 'uncheck', 'delete']
   if (key === 'idea item') return ['revision', 'delete']
   if (key === 'case comment') return ['reply', 'revision', 'from']
@@ -163,7 +177,10 @@ const sections = [
     ],
   ],
   ['IDEAS', ['idea list', 'idea show', 'idea create', 'idea edit', 'idea item', 'idea delete', 'idea save']],
-  ['PROJECT KNOWLEDGE', ['records', 'glossary', 'decisions', 'map', 'document', 'links', 'link', 'unlink']],
+  [
+    'PROJECT KNOWLEDGE',
+    ['records', 'glossary', 'glossary-export', 'decisions', 'map', 'shadow-import', 'document', 'links', 'link', 'unlink'],
+  ],
   ['PRIVATE BACKUPS', Object.keys(commands).filter(key => key.startsWith('backup '))],
   ['SESSION RECORDS', ['contexts', 'history']],
 ]

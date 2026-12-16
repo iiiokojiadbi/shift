@@ -13,7 +13,8 @@ import {
   type Pin,
   pinned,
   sectionRange,
-  shadowHeadings,
+  type ShadowHints,
+  shadowOutline,
   unfenced,
 } from './markdown'
 import { basename, dirname, fromRoot, isInside, normalize, resolvePath } from './paths'
@@ -113,6 +114,12 @@ export function workerAccess({ settings, store, root }: Project) {
     const shadow = !!docs.shadow.length && !shared.includes(path) && dirname(path) !== KNOWLEDGE
     if (shadow && (!linkablePath(path) || path.split('/').some(part => /^\.(git|shift)$/i.test(part)))) return false
     if (shared.includes(path)) {
+      if (
+        path === files.glossary &&
+        (extra.has(path.toLowerCase()) ||
+          [files.owner, files.shift, OWNER, SHIFT_FILE].some(other => other.toLowerCase() === path.toLowerCase()))
+      )
+        return false
       if (document || [BOARD, LETTER, SETTINGS].some(name => name.toLowerCase() === path.toLowerCase())) return false
       if (/^\.shift\/(drafts|sessions)\//i.test(path)) return false
     } else {
@@ -312,8 +319,13 @@ export async function docsReport(project: Project, scope: 'shift' | 'setup' | 'm
   const links = scope === 'setup' ? await knowledgeLinks(project) : []
   const targets: LinkTarget[] = []
   if (shadow && links.length) {
-    for (const [path, { text }] of Object.entries(await shadowIndex(project))) {
-      if (text !== undefined && links.some(link => link.document === path)) targets.push(linkTarget(path, text, true))
+    for (const [path, { text, hints }] of Object.entries(await shadowIndex(project))) {
+      if (
+        text !== undefined &&
+        !(hints?.managed && frontmatter(text).get('archived') === 'true') &&
+        links.some(link => link.document === path)
+      )
+        targets.push(linkTarget(path, text, true))
     }
   }
   for (const path of paths) {
@@ -403,11 +415,10 @@ export async function docOutline(project: Project, file: string, worker = false)
     if (!Object.hasOwn(entries, path) || entry?.text === undefined) throw Error('Choose a visible Shadow Docs path.')
     const body = entry.text
     const hints = entry.hints
-    const summaries = new Map(hints?.sections.map(row => [row.title, row.summary]))
     return [
       `${path} — ${lineCount(body)} lines`,
       hints?.description,
-      ...shadowHeadings(body).map(h => [`${h.line}  ${h.address}`, summaries.get(h.address)].filter(Boolean).join(' — ')),
+      ...shadowOutline(body, hints).map(h => [`${h.line}  ${h.title}`, h.summary].filter(Boolean).join(' — ')),
     ]
       .filter(Boolean)
       .join('\n')
@@ -432,7 +443,9 @@ export async function readMapped(project: Project, input: string, section?: stri
   const path = readingPath(input, docRoots(project.settings.docs), project.settings.docs.maxDepth)
   const map = path === project.settings.files.shift
   const allowed = role === 'worker' ? workerAccess(project) : undefined
-  const shared = role === 'worker' && [project.settings.files.owner, project.settings.files.glossary].includes(path)
+  const shared =
+    (role === 'worker' && path === project.settings.files.owner) ||
+    (path === project.settings.files.glossary && !!role && (await workerAccess(project)(path, false)))
   const knowledge = dirname(path) === KNOWLEDGE
   const doc = !excludedDoc(project.settings, path) && isDoc(path, docRoots(project.settings.docs), project.settings.docs.maxDepth)
   if (
@@ -445,10 +458,10 @@ export async function readMapped(project: Project, input: string, section?: stri
   ) {
     throw new Error(`Use ${project.settings.files.shift}, a local knowledge file, or a document path from the project map.`)
   }
-  const source =
-    doc && project.settings.docs.shadow.length
-      ? ((await shadowIndex(project, [path]))[path]?.text ?? null)
-      : ((await project.store.read(`${project.root}/${path}`)) ?? (map && project.settings.docs.shadow.length ? '' : null))
+  const shadow = doc && project.settings.docs.shadow.length ? await shadowIndex(project, [path]) : undefined
+  const source = shadow
+    ? (shadow[path]?.text ?? null)
+    : ((await project.store.read(`${project.root}/${path}`)) ?? (map && project.settings.docs.shadow.length ? '' : null))
   if (source === null) throw new Error(`No file at ${path}.`)
   const text = map
     ? await presentedMap(project, source, allowed)
@@ -456,7 +469,7 @@ export async function readMapped(project: Project, input: string, section?: stri
       ? ownerForSession(source, role)
       : source
   if (section === undefined) return text
-  const { first, after } = sectionRange(text, section, doc && !!project.settings.docs.shadow.length)
+  const { first, after } = sectionRange(text, section, !!shadow, shadow?.[path]?.hints)
   return text.split('\n').slice(first, after).join('\n').trimEnd()
 }
 
@@ -609,7 +622,7 @@ export async function shadowIndex(project: Project, selection?: string[], stamps
   }
   return entries
 }
-type ShadowEntry = { stamp: string; text?: string; hints?: { description: string; sections: MappedSection[] } }
+type ShadowEntry = { stamp: string; text?: string; hints?: ShadowHints }
 
 export type ShadowIndex = Record<string, ShadowEntry>
 
@@ -620,10 +633,10 @@ function shadowDocs(snapshot: ShadowIndex, targets: LinkTarget[]) {
       docs.push({ path, description: 'unavailable', sections: [], pins: [] })
       continue
     }
-    const summaries = new Map(hints?.sections.map(row => [row.title, row.summary]))
-    targets.push(linkTarget(path, text, true))
-    const sections = shadowHeadings(text).map(h => ({ title: h.address, summary: summaries.get(h.address) ?? '' }))
-    docs.push({ path, description: hints?.description || null, sections, pins: [] })
+    const managed = hints?.managed ? readDoc(path, text) : undefined
+    if (!managed?.archived) targets.push(linkTarget(path, text, true))
+    const sections = shadowOutline(text, hints)
+    docs.push({ path, description: hints?.description || null, sections, pins: managed?.pins ?? [], archived: !!managed?.archived })
   }
   return docs
 }
@@ -673,7 +686,7 @@ function entryName(entry: string): string {
 }
 
 function documentHeader(doc: Doc, shadow = false) {
-  if (shadow && !doc.description) return `- \`${doc.path}\``
+  if (shadow && !doc.description) return `- \`${doc.path}\`${doc.archived ? ' — [archived]' : ''}`
   return `- \`${doc.path}\` — ${doc.archived ? '[archived] ' : ''}${doc.description ?? 'no description: add `description:` to its frontmatter'}`
 }
 

@@ -1,17 +1,20 @@
 // Bundle the same read paths used by the harnesses for the standalone Bun CLI.
 import { execFile } from 'node:child_process'
-import { existsSync, statSync } from 'node:fs'
-import { open, realpath, stat } from 'node:fs/promises'
+import { createHash, randomUUID } from 'node:crypto'
+import { constants, existsSync, statSync } from 'node:fs'
+import { link, lstat, open, realpath, stat, unlink, writeFile } from 'node:fs/promises'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { promisify } from 'node:util'
 import { nodeStore } from '../adapters/npm/store'
-import { presentedMap, workerAccess } from '../core/src/docs'
+import { presentedMap, shadowIndex, workerAccess } from '../core/src/docs'
+import { checkGlossary } from '../core/src/glossary'
 import { join as recordPath, loadProject, type Project, readMapped } from '../core/src/index'
-import { BOARD, LETTER, NAMES, OWNER, recordName } from '../core/src/layout'
+import { BOARD, GLOSSARY, LETTER, NAMES, OWNER, recordName, SETTINGS } from '../core/src/layout'
 import { keepRecordsOut } from '../core/src/privacy'
 import { visibleMap } from '../core/src/project'
 import { ownerForSession } from '../core/src/records'
 import { archiveCall, isSaved, readSaved, savedEntries } from '../core/src/saved'
+import { parseSettings, projectGlossarySettings } from '../core/src/settings'
 import { contextSizes } from '../core/src/sizes'
 import { workspaceSettings } from './settings'
 
@@ -36,6 +39,22 @@ const disk = {
     return (await proc).stdout
   },
 }
+export async function shadowImport(project: Project, revision?: string) {
+  const { docs } = project.settings
+  if (!docs.shadow.length && !docs.dirs.length) throw Error('Documentation mapping is off.')
+  const preview = docs.shadow.length
+    ? project
+    : { ...project, settings: { ...project.settings, docs: { ...docs, dirs: [], shadow: docs.dirs } } }
+  const paths = Object.keys(await shadowIndex(preview, undefined, true)).sort()
+  if (!paths.length) throw Error('No eligible project documents. Check the roots and exclusions.')
+  if (revision !== undefined) {
+    if (!revision) throw Error('Supply the preview revision.')
+    const kept = await keepRecordsOut(project, 'history')
+    if ('deny' in kept) throw Error(kept.deny)
+  }
+  return archiveCall(project, { action: revision ? 'shadow-import' : 'shadow-preview', paths, revision })
+}
+
 export async function protectBackup(root: string) {
   const project = await loadProject(disk, root)
   if (project.settings.commit) throw Error('Backup requires internal records')
@@ -70,6 +89,7 @@ async function currentText(project: Project, path: string) {
   const visible = (text: string) => (path === project.settings.files.shift ? visibleMap(project, text) : text)
   const privatePaths = [LETTER, OWNER, project.settings.files.owner]
   if (privatePaths.some(name => resolve(root, name) === resolve(root, path))) return null
+  const glossary = path === project.settings.files.glossary && path !== GLOSSARY
   const key = working?.key(path)
   if (working && key) {
     const saved = (await working.all())[key]
@@ -78,12 +98,13 @@ async function currentText(project: Project, path: string) {
   try {
     const target = await realpath(join(root, path === BOARD ? (project.store.boardPath ?? BOARD) : path))
     const local = relative(await realpath(root), target)
+    if (glossary && local.split(sep).join('/') !== path) return null
     if (isAbsolute(local) || local.startsWith(`..${sep}`) || !/\.(md|markdown)$/i.test(target) || !(await stat(target)).isFile())
       return null
-    const file = await open(target, 'r')
+    const file = await open(target, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
     try {
       const info = await file.stat({ bigint: true })
-      if (!info.isFile()) return null
+      if (!info.isFile() || (glossary && info.nlink !== 1n)) return null
       for (const name of privatePaths) {
         const other = statSync(join(root, name), { bigint: true, throwIfNoEntry: false })
         if (other && info.dev === other.dev && info.ino === other.ino) return null
@@ -156,3 +177,56 @@ export async function projectView(project: Project, section: string, key?: strin
 
 export { recordProblem } from '../core/src/records'
 export { addDecision, decisionPage } from './decisions'
+
+// Never overwrite a checkout's glossary. Publishing a copy and selecting it
+// are separate guarded operations, so an interruption can be retried safely.
+export async function exportGlossary(project: Project, expected?: string) {
+  const { root, settings, settingsText, set, store } = project
+  const file = NAMES.glossary
+  if (set.has('files.glossary')) return { selected: settings.files.glossary, changed: false }
+  const source = await currentText(project, GLOSSARY)
+  if (!source?.trim()) throw Error('No private glossary to export.')
+  const problem = checkGlossary(source, file)
+  if (problem) throw Error(problem)
+  async function regular(path: string) {
+    const info = await lstat(join(root, path)).catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== 'ENOENT') throw error
+      return null
+    })
+    if (info && (!info.isFile() || info.nlink !== 1)) throw Error('Expected independent project files.')
+    return info
+  }
+  await regular(SETTINGS)
+  const target = (await regular(file)) ? await archiveCall<string | null>(project, { action: 'glossary-read', file }) : null
+  const conflict = target !== null && target !== source
+  const revision = createHash('sha256')
+    .update(JSON.stringify([root, settingsText, source, target]))
+    .digest('hex')
+  if (expected === undefined) return { path: file, revision, source, conflict }
+  if (expected !== revision) throw Error('Revision conflict. Preview the glossary again.')
+  if (conflict) throw Error('GLOSSARY.md already has different content. Resolve the conflict before exporting.')
+  const next = projectGlossarySettings(settingsText ?? '')
+  const parsed = parseSettings(next)
+  if (
+    typeof parsed === 'string' ||
+    parsed.settings.files.glossary !== file ||
+    !(await workerAccess({ ...project, settings: parsed.settings })(file, false))
+  )
+    throw Error('Check the glossary selection and other shared paths.')
+  const fresh = await loadProject(disk, root)
+  if (fresh.problem || fresh.settingsText !== settingsText || (await currentText(fresh, GLOSSARY)) !== source)
+    throw Error('Revision conflict. Preview the glossary again.')
+  if (target === null) {
+    const temporary = join(root, `.shift-${randomUUID()}.tmp`)
+    await writeFile(temporary, source, { flag: 'wx', mode: 0o600 })
+    try {
+      await link(temporary, join(root, file))
+    } finally {
+      await unlink(temporary)
+    }
+  }
+  if (!(await regular(file)) || (await archiveCall(project, { action: 'glossary-read', file })) !== source)
+    throw Error('Glossary changed during export.')
+  await store.write(join(root, SETTINGS), next, settingsText)
+  return { selected: file, changed: true }
+}

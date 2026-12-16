@@ -1,5 +1,5 @@
 ---
-description: What the design stands on from outside: similar mechanisms in other harnesses and the lessons of billion-context — what confirms the shift, what to beware of, how to verify it. Before changing the hint, the doctrine or the words the model reads.
+description: What the design stands on from outside: similar mechanisms in other harnesses and the lessons of billion-context — what confirms the shift, what to beware of, how to verify it. Also covers memory boundaries across Git worktrees.
 ---
 
 # shift: research
@@ -7,6 +7,7 @@ description: What the design stands on from outside: similar mechanisms in other
 <!-- toc -->
 - Similar things in other harnesses
 - Lessons from billion-context
+- Memory across Git worktrees
 <!-- /toc -->
 
 ## Similar things in other harnesses
@@ -41,3 +42,18 @@ Read at `e518363`: the article, `CHANGELOG.md`, the core (`kernel/src/compress.t
 **For verification:** a load made of stages — a plan given once, then only "continue", each step checked automatically; questions about early details from memory; a planted value to recall after a shift; a count of repeated file reads.
 
 **An idea for later:** a mode where "fold now?" is a separate short request over a cached prefix, with no hint in the conversation (#2228, `src/nudge-decide.ts`); no results published.
+
+## Memory across Git worktrees
+<!-- shift:summary Choose what travels with a branch and what has to be reviewed in another working tree. -->
+
+Keep one main session per working directory. Two worktrees can use identical text for different purposes. In a two-branch probe the same instructions described a live environment in one tree and a test environment in another. Concurrent private hints, boards and backups stayed separate. Removing and restoring a file restored its exact hints. Recreating the worktree without its private directory gave a clean map.
+
+| Data | Source and scope |
+|---|---|
+| Documentation and project glossary | Files in the current checkout. Share reviewed edits through project Git. |
+| Documentation map | Local rules plus current eligible paths and headings. Shadow annotations belong to this tree. |
+| OWNER and knowledge | Private records by default. Explicit file choices follow their configured paths. |
+| Cases and ideas | Each private directory has its own databases and counters. |
+| Board, letters and retained shifts | A local board and history, with a working letter per chat. |
+
+Independent stores require entering local guidance again. Explicit import can recover existing Managed navigation. On a copy of this project it recovered 53 section hints across 12 documents without changing their bytes. A future explicit transfer between trees could offer selected annotations for review. Automatically sharing a database would also require coordinating concurrent boards, branch-specific instructions, link targets, deletion and backup ownership. Keep stores independent. A new worktree needs its own [private backup](records.md#private-memory-versions) if its records must survive removal.

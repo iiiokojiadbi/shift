@@ -22,7 +22,7 @@ async function targets(project: Project, wanted?: Set<string>) {
     if (wanted && !wanted.has(path)) continue
     if (!linkablePath(path) || path.startsWith(`${KNOWLEDGE}/`) || excludedDoc(settings, path)) continue
     const text = shadow ? (shadow[path]?.text ?? null) : await store.read(`${root}/${path}`)
-    if (text !== null && (settings.docs.shadow.length || frontmatter(text).get('archived') !== 'true'))
+    if (text !== null && ((shadow && !shadow[path]?.hints?.managed) || frontmatter(text).get('archived') !== 'true'))
       rows.push(linkTarget(path, text, !!settings.docs.shadow.length))
   }
   return rows

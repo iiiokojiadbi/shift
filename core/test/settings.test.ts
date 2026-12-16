@@ -125,17 +125,18 @@ const begin = async (store: ReturnType<typeof memoryStore>) => {
   return begun.project
 }
 
-test('a start writes usable defaults once, an empty board, and leaves optional choices unset; a session start writes nothing', async () => {
+test('a start selects a new project glossary and an empty board once; a session start writes nothing', async () => {
   const store = memoryStore()
   const begun = await begin(store)
   expect(begun.problem).toBeNull()
   expect(begun.started).toBe(true)
-  expect(begun.settings).toEqual(DEFAULT_SETTINGS)
+  expect(begun.settings).toEqual({ ...DEFAULT_SETTINGS, files: { ...DEFAULT_SETTINGS.files, glossary: 'GLOSSARY.md' } })
   expect(begun.settingsText).toContain('schema_version = 3')
   for (const key of SETTING_KEYS) expect(begun.settingsText).toContain(`# Shift: ${key.about}\n`)
   expect(begun.set.has('knowledge')).toBe(false)
   expect(begun.set.has('files.owner')).toBe(false)
-  expect(begun.set.has('files.glossary')).toBe(false)
+  expect(begun.set.has('files.glossary')).toBe(true)
+  expect(await store.read(`${ROOT}/GLOSSARY.md`)).toBeNull()
   expect(await store.read(`${R}/BOARD.md`)).toBe(EMPTY_BOARD)
   const owner = await store.read(`${R}/OWNER.md`)
   expect(owner).toContain('Вести решения на языке пользователя до прямой отмены этого решения.\n  Permanent')

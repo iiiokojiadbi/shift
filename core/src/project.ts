@@ -1,9 +1,17 @@
 import { keepRecordsOut, staleLayout } from './flows'
-import { BOARD, BOARD_KEY, DIR, EMPTY_BOARD, KINDS, KNOWLEDGE, NAMES, OWNER, SETTINGS } from './layout'
+import { BOARD, BOARD_KEY, DIR, EMPTY_BOARD, GLOSSARY, KINDS, KNOWLEDGE, NAMES, OWNER, SETTINGS } from './layout'
 import { pendingMap, prepareMapImport } from './map-import'
 import { basename } from './paths'
-import { ARCHIVE_DB } from './saved'
-import { DEFAULT_SETTINGS, type ParsedSettings, parseSettings, type Settings, SETTINGS_SCHEMA, settingsDocument } from './settings'
+import { ARCHIVE_DB, archiveCall } from './saved'
+import {
+  DEFAULT_SETTINGS,
+  type ParsedSettings,
+  parseSettings,
+  projectGlossarySettings,
+  type Settings,
+  SETTINGS_SCHEMA,
+  settingsDocument,
+} from './settings'
 import { legacyBoardStore, type Store } from './store'
 import { FIRST_DECISION, OFF_START } from './texts/prompts'
 import { queueUpgrade, UPGRADE_MARK } from './upgrade'
@@ -123,9 +131,14 @@ export async function loadProject(
     }
     const records = p.store
     const map = `${root}/${p.settings.files.shift}`
+    const glossary = p.settings.files.glossary
     p.store = {
       ...records,
       read: async path => {
+        if (store.nativeRecords && glossary !== GLOSSARY && path === `${root}/${glossary}`) {
+          if (!(await records.exists(path))) return null
+          return archiveCall<string | null>(p, { action: 'glossary-read', file: glossary }).catch(() => null)
+        }
         const text = await records.read(path)
         if (path !== map) return text
         return visibleMap(p, text)
@@ -316,5 +329,21 @@ export async function startProject(
   if (ended === null || 'noBoard' in ended)
     return { deny: failure ?? `The board did not survive the start. Create ${BOARD} and call again.` }
 
+  // Only change a fresh, successfully initialized project. A pre-existing
+  // document needs explicit adoption and an interrupted start must remain cold.
+  if (
+    !failure &&
+    current.settingsText &&
+    current.settingsText === ended.project.settingsText &&
+    (store.nativeRecords
+      ? await archiveCall<boolean>(ended.project, { action: 'glossary-free' }).catch(() => false)
+      : !(await store.exists(`${root}/${NAMES.glossary}`, 'checked')))
+  ) {
+    const next = projectGlossarySettings(current.settingsText)
+    if (next !== current.settingsText) {
+      await store.write(`${root}/${SETTINGS}`, next, current.settingsText)
+      return { project: await loadProject(store, root, actor), created: true }
+    }
+  }
   return { project: ended.project, created: failure === null }
 }

@@ -879,3 +879,132 @@ test('a Managed knowledge link keeps its ID when added again by its Shadow Docs 
   expect((await linkView(await project(root))).links).toHaveLength(1)
   expect((await readMapped(await project(root), '.shift/SHIFT.md'))?.match(/↳ traps-demo.md/g)).toHaveLength(1)
 })
+
+test('Shadow Docs virtual sections read the same numbered range for main, editable worker and read-only Sub', async () => {
+  const root = await scratch('shadow-ranges')
+  const path = 'manual.md'
+  const file = join(root, path)
+  const source = 'Introduction\nStep one.\nStep two.\nConclusion.\n'
+  await begin(root)
+  await writeFile(join(root, '.shift/settings.toml'), '[docs]\ndirs = []\nshadow = ["manual.md"]\n')
+  await writeFile(file, source)
+  const inspect = async () => JSON.parse(await edit(root, { action: 'inspect', path }))
+  const call = async (name: string, raw: Record<string, unknown>, editable = false) =>
+    registerSub(await project(root, 'child'), editable).run(
+      TOOLS.find(row => row.name === name)!,
+      raw,
+    )
+  const section = 'Procedure'
+  const claim = { action: 'annotate', path, section, lines: '2-3', revision: (await inspect()).revision, replacement: 'Use for recovery' }
+  expect(await call('shift_record', claim)).toHaveProperty('deny')
+  expect(await call('shift_record', claim, true)).toHaveProperty('result')
+  await expect(edit(root, claim)).rejects.toThrow('Revision conflict')
+  expect(await readMapped(await project(root), path, section)).toBe('Step one.\nStep two.')
+  expect((await readWorkerContext(await project(root)))?.text).toContain('Use for recovery')
+  expect(await call('doc_outline', { path })).toMatchObject({ result: expect.stringContaining('2  Procedure — Use for recovery') })
+  await writeFile(file, 'Extra\n' + source)
+  for (const editable of [true, false])
+    expect(await call('shift_read', { path, section, numbered: true }, editable)).toMatchObject({
+      result: expect.stringContaining('3 | Step one.\n4 | Step two.'),
+    })
+  expect((await inspect()).sections[0]).toMatchObject({ location: 'moved', state: 'verified', lines: '3-4' })
+  await writeFile(file, source + 'Step one.\nStep two.\n')
+  expect((await inspect()).sections[0]).toMatchObject({ location: 'ambiguous', state: 'review', summary: '' })
+  expect(await call('shift_read', { path, section })).toHaveProperty('deny')
+  await writeFile(file, source)
+  await edit(root, { ...claim, revision: (await inspect()).revision, replacement: '' })
+  expect((await inspect()).sections[0].state).toBe('empty')
+  await edit(root, { ...claim, revision: (await inspect()).revision, lines: 'remove', replacement: '' })
+  expect((await inspect()).sections).toEqual([])
+  expect(await readFile(file, 'utf8')).toBe(source)
+}, 15000)
+
+test('The project glossary follows the working copy, honors revisions and reaches each role only once', async () => {
+  const root = await scratch('project-glossary')
+  await begin(root)
+  const name = 'GLOSSARY.md'
+  expect((await project(root)).settings.files.glossary).toBe(name)
+  const source = '## Client\nMeans: The consumer'
+  const create = { action: 'replace', name, revision: 'new', lines: 'all', replacement: source }
+  await edit(root, create)
+  const revision = (await edit(root, { action: 'read', name })).split('\n')[0]
+  const p = await project(root, 'child')
+  const sub = registerSub(p)
+  const tool = TOOLS.find(row => row.name === 'shift_record')!
+  const read = TOOLS.find(row => row.name === 'shift_read')!
+  expect(await sub.run(tool, create)).toHaveProperty('deny')
+  expect(await sub.run(read, { path: name })).toMatchObject({ result: source })
+  const worker = registerSub(p, true)
+  const change = { ...create, revision, replacement: source + ' app' }
+  expect(await worker.run(tool, change)).toHaveProperty('result')
+  await expect(edit(root, change)).rejects.toThrow('Revision conflict')
+  expect(await readFile(join(root, name), 'utf8')).toBe(change.replacement)
+  await writeFile(join(root, '.shift/settings.toml'), '[files]\nglossary = "GLOSSARY.md"\n[docs]\ndirs = []\nshadow = ["GLOSSARY.md"]\n')
+  const main = await project(root)
+  const files = await sessionFiles(main)
+  expect(files.filter(row => row.path === name).map(row => row.text)).toEqual([change.replacement])
+  expect(files.find(row => row.path === '.shift/SHIFT.md')?.text).not.toContain(name)
+  const watch = await readWorkerContext(main)
+  expect(watch?.text.split(change.replacement)).toHaveLength(2)
+  await writeFile(join(root, name), source)
+  const next = await readWorkerContext(await project(root), watch?.watch)
+  expect(next?.notice).toContain(name)
+  expect((await readWorkerContext(await project(root), next?.watch))?.notice).toBe('')
+}, 15000)
+
+test('a project glossary never follows a private link, even if it changes after the access check', async () => {
+  const root = await scratch('linked-glossary')
+  const path = 'GLOSSARY.md'
+  const target = join(root, path)
+  const letter = join(root, '.shift/letter.md')
+  await begin(root)
+  await writeFile(letter, 'Private words')
+  await writeFile(target, '## First\nMeans: A term')
+  const read = TOOLS.find(row => row.name === 'shift_read')!
+  const numbered = { path, numbered: true }
+  expect(
+    await read.run(
+      numbered,
+      main(() => project(root)),
+    ),
+  ).toEqual({ result: '1 | ## First\n2 | Means: A term' })
+  await rm(target)
+  await link(letter, target)
+  const blocked = async () => {
+    const p = await project(root)
+    expect((await readWorkerContext(p))?.text).not.toContain('Private words')
+    expect((await sessionFiles(p)).some(row => row.path === path)).toBe(false)
+    expect(await registerSub(p).run(read, { path })).toHaveProperty('deny')
+    expect(
+      await read.run(
+        numbered,
+        main(() => project(root)),
+      ),
+    ).toHaveProperty('deny')
+  }
+  await blocked()
+  if (process.platform === 'win32') return
+  await rm(target)
+  await writeFile(join(root, '.shift/misc.md'), 'Private words')
+  await symlink('.shift/misc.md', target)
+  await blocked()
+  await rm(target)
+  await writeFile(target, '## Public')
+  const p = await project(root)
+  const { read: original } = p.store
+  p.store.read = async file => {
+    if (file === target) {
+      await rm(target)
+      await symlink(letter, target)
+    }
+    return original(file)
+  }
+  expect(await registerSub(p).run(read, { path })).toHaveProperty('deny')
+}, 15000)
+
+test.skipIf(process.platform === 'win32')('a dangling glossary link occupies the project path on first start', async () => {
+  const root = await scratch('occupied-glossary')
+  await symlink('missing.md', join(root, 'GLOSSARY.md'))
+  await begin(root)
+  expect((await project(root)).settings.files.glossary).toBe('.shift/GLOSSARY.md')
+})

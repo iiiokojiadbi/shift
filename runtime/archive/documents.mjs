@@ -6,6 +6,7 @@ import {
   closeSync,
   constants,
   fstatSync,
+  linkSync,
   lstatSync,
   openSync,
   readFileSync,
@@ -15,15 +16,16 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { dirname, join } from 'node:path'
+import { anchorIndex, managedNavigation } from './anchors.mjs'
 import { contentID } from './records.mjs'
 import { openStore } from './store.mjs'
 
 const format = 'shift-documents-v1'
 
-function physical(root, path) {
+function physical(root, path, markdown = true) {
   if (
     typeof path !== 'string' ||
-    !path.endsWith('.md') ||
+    (markdown && !path.endsWith('.md')) ||
     /[\\:\0]/.test(path) ||
     path.split('/').some(part => !part || part === '.' || part === '..' || part.toLowerCase() === '.git')
   )
@@ -43,7 +45,7 @@ function contents(file, info = lstatSync(file, { throwIfNoEntry: false })) {
   const fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
   try {
     const actual = fstatSync(fd)
-    if (!actual.isFile() || actual.nlink !== 1 || actual.dev !== info.dev || actual.ino !== info.ino)
+    if (!actual.isFile() || actual.nlink !== 1 || actual.dev !== info.dev || actual.ino !== info.ino || realpathSync(file) !== file)
       throw Error('Document changed during read')
     const text = readFileSync(fd, 'utf8')
     if (/[\0\ufffd]/.test(text)) throw Error('Expected UTF-8 Markdown')
@@ -51,6 +53,14 @@ function contents(file, info = lstatSync(file, { throwIfNoEntry: false })) {
   } finally {
     closeSync(fd)
   }
+}
+
+// Ordinary glossary reads must not populate the document editor cache.
+// Older settings also accept filenames without a .md suffix.
+export function glossaryText(history, path) {
+  const root = realpathSync(dirname(dirname(history)))
+  const file = physical(root, path, false)
+  return file ? contents(file) : null
 }
 
 function document(db, root, request) {
@@ -76,7 +86,8 @@ function document(db, root, request) {
   if (request.action === 'document-read') return current
   // Return a conflict instead of throwing inside the transaction. The new
   // baseline must commit even when an editor submitted an obsolete revision.
-  if (base === null || revision !== current.revision) return null
+  const create = base === null && request.create === true && revision === 'new'
+  if (!create && (base === null || revision !== current.revision)) return null
   if (typeof text !== 'string' || !text.trim() || /[\0\ufffd]/.test(text)) throw Error('Expected nonempty UTF-8 Markdown')
   if (base === text) return current
   const temporary = join(dirname(file), `.shift-${randomUUID()}.tmp`)
@@ -91,7 +102,8 @@ function document(db, root, request) {
       observe(last)
       return null
     }
-    renameSync(temporary, file)
+    if (create) linkSync(temporary, file)
+    else renameSync(temporary, file)
   } finally {
     if (lstatSync(temporary, { throwIfNoEntry: false })) unlinkSync(temporary)
   }
@@ -141,8 +153,41 @@ function sourceAt(root, source, record) {
   return { text, digest, revision, current }
 }
 
+// Prefer a snapshot of this exact version. Otherwise only the last local
+// version may supply anchors. An empty version also records intentional removal.
+function navigation(root, record, source) {
+  const tree = contentID(root)
+  const base = source.current ?? record.versions.find(row => row.tree === tree)
+  const saved = base?.hints ?? { description: '', sections: [] }
+  const hints = { description: source.current?.hints.description ?? '', sections: [] }
+  if (record.managed?.includes(tree)) hints.managed = true
+  const positions = []
+  let index
+  const anchors = () => (index ??= anchorIndex(source.text))
+  for (const row of saved.sections) {
+    const { title, summary, virtual } = row
+    if (!row.anchor && source.current) {
+      hints.sections.push({ title, summary })
+      continue
+    }
+    const { verified, ...match } =
+      row.source === source.digest
+        ? { verified: true, location: 'exact', first: row.anchor.first, after: row.anchor.after }
+        : anchors().locate(row)
+    const state = verified ? (summary ? 'verified' : 'empty') : 'review'
+    positions.push({ title, virtual, state, ...match, ...(!verified && summary ? { unverified: summary } : {}) })
+    if (verified) hints.sections.push({ title, summary, ...(virtual ? { first: match.first, after: match.after } : {}) })
+  }
+  return { tree, saved, hints, positions, anchors }
+}
+
+function previousHints({ hints }) {
+  return { description: hints.description, sections: hints.sections.map(({ title, summary }) => ({ title, summary })) }
+}
+
 export function shadowOperation(history, store, r) {
   const root = realpathSync(dirname(dirname(history)))
+  if (r.action === 'shadow-preview' || r.action === 'shadow-import') return importManaged(root, store, r)
   if (r.action === 'shadow-list') {
     const entries = {}
     let bytes = 0
@@ -155,10 +200,10 @@ export function shadowOperation(history, store, r) {
         if (!source) continue
         const entry = { stamp: source.stamp + '#' + record.revision }
         if (!r.stampsOnly) {
-          const { current, text } = sourceAt(root, source, record)
-          entry.text = text
+          const snapshot = sourceAt(root, source, record)
+          entry.text = snapshot.text
           bytes += source.stat.size
-          if (current) entry.hints = current.hints
+          if (record.versions.length || record.managed) entry.hints = navigation(root, record, snapshot).hints
         }
         entries[path] = entry
       } catch (error) {
@@ -171,23 +216,95 @@ export function shadowOperation(history, store, r) {
   const source = shadowFile(root, path)
   if (!source) throw Error('Expected an independent Markdown file')
   const record = annotation(store, path)
-  const { text, digest, revision, current } = sourceAt(root, source, record)
-  const hints = current?.hints ?? { description: '', sections: [] }
+  const snapshot = sourceAt(root, source, record)
+  const { text, digest, revision, current } = snapshot
+  const { tree, saved, hints, positions, anchors } = navigation(root, record, snapshot)
   if (r.action === 'shadow-inspect')
-    return { text, revision, hints, previous: record.versions.filter(row => row !== current).map(row => row.hints) }
+    return { text, revision, hints, positions, previous: record.versions.filter(row => row !== current).map(previousHints) }
   if (r.revision !== revision) throw Error('Revision conflict: reread the document and inspect its annotations again.')
   if (/[\r\n\0]/.test(r.section + r.text)) throw Error('Use one line per navigation hint.')
   const value = r.text.trim()
   if (/<!--\s*\/?shift:docs/.test(value)) throw Error('Reserved map marker in navigation hint.')
-  const next = { ...hints }
-  if (!r.section) next.description = value
-  else {
-    next.sections = hints.sections.filter(row => row.title !== r.section)
-    if (value) next.sections.push({ title: r.section, summary: value })
+  const title = r.section
+  const next = { description: hints.description, sections: saved.sections.filter(row => row.anchor || current) }
+  if (!title) {
+    if (r.lines) throw Error('Supply a virtual section title with lines.')
+    next.description = value
+  } else {
+    if (!title.trim() || title.trim() !== title || (r.lines && /<!--|\\$/.test(title))) throw Error('Invalid section title.')
+    const old = next.sections.find(row => row.title === title)
+    next.sections = next.sections.filter(row => row !== old)
+    if (r.lines === 'remove') {
+      if (!old?.virtual || value) throw Error('Remove an existing virtual section with an empty replacement.')
+    } else {
+      if (old?.virtual && !r.lines) throw Error('Supply the current lines for a virtual section, or "remove".')
+      if (value || r.lines)
+        next.sections.push({
+          title,
+          summary: value,
+          source: digest,
+          anchor: anchors().capture(title, r.lines),
+          ...(r.lines ? { virtual: true } : {}),
+        })
+    }
   }
   const versions = record.versions.filter(row => row !== current)
-  if (next.description || next.sections.length) versions.unshift({ digest, hints: next })
-  const updated = { path, revision: randomUUID(), versions }
+  versions.unshift({ digest, tree, hints: next })
+  const updated = { ...record, revision: randomUUID(), versions }
   store.setProof(shadowKey(path), updated)
   return { revision: 'a-' + contentID(JSON.stringify([path, digest, updated.revision])) }
+}
+
+// Rebuild the preview under the same SQLite writer as the commit. A single
+// conflict prevents all writes. Per-tree receipts protect subsequent removals.
+function importManaged(root, store, request) {
+  const tree = contentID(root)
+  const reports = []
+  const changes = []
+  const revisions = []
+  for (const path of request.paths) {
+    const record = annotation(store, path)
+    const file = shadowFile(root, path)
+    if (!file) throw Error('Document selection changed. Preview again.')
+    const snapshot = sourceAt(root, file, record)
+    revisions.push([path, snapshot.revision])
+    const { description, sections, archived, pins } = managedNavigation(snapshot.text)
+    const report = { path, description, sections, archived, pins }
+    reports.push(report)
+    if (record.managed?.includes(tree)) {
+      report.status = 'already imported'
+      continue
+    }
+    const { saved, anchors } = navigation(root, record, snapshot)
+    const next = { description: saved.description || description, sections: [...saved.sections] }
+    const conflicts = []
+    if (description && saved.description && description !== saved.description) conflicts.push('description')
+    if (/<!--\s*\/?shift:docs/.test(description)) conflicts.push('reserved marker')
+    for (const { title, summary } of sections) {
+      try {
+        if (!title || /<!--\s*\/?shift:docs/.test(title + summary)) throw Error('Invalid heading or hint')
+        const old = next.sections.find(row => row.title === title)
+        if (old && (old.summary !== summary || old.virtual)) throw Error('Different private hint')
+        if (!old) next.sections.push({ title, summary, source: snapshot.digest, anchor: anchors().capture(title) })
+      } catch (error) {
+        conflicts.push(`${title}: ${error.message}`)
+      }
+    }
+    // Never promote a previous description or a stale section to a new file version.
+    if (!snapshot.current && (saved.description || saved.sections.length)) conflicts.push('previous version')
+    if (conflicts.length) {
+      report.conflicts = conflicts
+      continue
+    }
+    report.status = 'ready'
+    const versions = record.versions.filter(row => row !== snapshot.current)
+    versions.unshift({ digest: snapshot.digest, tree, hints: next })
+    changes.push({ ...record, versions, managed: [...(record.managed ?? []), tree], revision: randomUUID() })
+  }
+  const revision = contentID(JSON.stringify(revisions))
+  if (request.action === 'shadow-preview') return { revision, documents: reports }
+  if (request.revision !== revision) throw Error('Revision conflict. Preview Shadow Docs again.')
+  if (reports.some(row => row.conflicts)) throw Error('Resolve conflicts in the Shadow Docs preview first.')
+  for (const row of changes) store.setProof(shadowKey(row.path), row)
+  return { imported: changes.length, skipped: reports.length - changes.length }
 }

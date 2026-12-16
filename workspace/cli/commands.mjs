@@ -6,8 +6,10 @@ import {
   changeLink,
   decisionPage,
   editRecord,
+  exportGlossary,
   linkView,
   projectView,
+  shadowImport,
   workspaceProject,
   workspaceSettings,
 } from '../project.mjs'
@@ -115,6 +117,8 @@ export async function execute() {
     if (['backup sync', 'backup enable'].includes(key) && data.state.endsWith('-error')) process.exitCode = 1
     return output(data, values.json)
   }
+  if (key === 'glossary-export') return output(await exportGlossary(project, values.revision), values.json)
+  if (key === 'shadow-import') return output(await shadowImport(project, values.revision), values.json)
   if (key === 'settings') return output(workspaceSettings(root), values.json)
   let result
   if (key === 'projects') result = await projects()
