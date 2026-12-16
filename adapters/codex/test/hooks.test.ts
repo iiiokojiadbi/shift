@@ -12,6 +12,7 @@ import { historyRuntime } from '../../npm/test/native-history'
 import { cleanup, isolateClients, outsideTerminalEnv, scratch } from '../../npm/test/scratch'
 import { prepareHandover, wakeInput, withSessionDb } from '../handover'
 import { bindRole, checkpointRole, runHook, sessionState } from '../hooks'
+import { stateFile } from '../profile'
 import { Session } from '../session'
 
 beforeAll(isolateClients)
@@ -553,19 +554,55 @@ test.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
   },
 )
 
+test('tool activity writes only progress until the map changes and drops old observations on rebind', async () => {
+  const { home, root, doc, rawHook, hook } = await fixture()
+  const { dir, file } = stateFile('scope', join(home, 'plugins/data/shift-sessions'))
+  await appendFile(doc, Array.from({ length: 200 }, (_, i) => `\n## Section ${i}\nBody\n`).join(''))
+  await hook('SessionStart')
+  await hook('UserPromptSubmit')
+  const db = new Database(`${file}.sqlite`)
+  try {
+    const size = db.query<{ bytes: number }, []>('SELECT length(state) AS bytes FROM checkpoint WHERE id = 1').get()
+    expect(size!.bytes).toBeLessThan(4096)
+    expect(JSON.stringify((await sessionState(file))?.map).length).toBeGreaterThan(16000)
+    db.exec(`CREATE TABLE writes (id INTEGER);
+      CREATE TRIGGER changed AFTER UPDATE ON checkpoint BEGIN INSERT INTO writes VALUES (new.id); END;
+      CREATE TRIGGER added AFTER INSERT ON checkpoint BEGIN INSERT INTO writes VALUES (new.id); END;
+      CREATE TRIGGER removed AFTER DELETE ON checkpoint BEGIN INSERT INTO writes VALUES (old.id); END`)
+    const shell = { tool_name: 'Bash' }
+    expect(await rawHook('PreToolUse', shell)).toEqual({})
+    expect(await sessionState(file)).toMatchObject({ shells: ['call'], looks: { running: 1 } })
+    expect(await rawHook('PostToolUse', shell)).toEqual({})
+    expect(await sessionState(file)).toMatchObject({ shells: [], looks: { running: 0 } })
+    expect(await rawHook('PostToolUse', shell)).toEqual({})
+    expect(db.query('SELECT id FROM writes').all()).toEqual([{ id: 1 }, { id: 1 }])
+    await appendFile(doc, 'External change.\n')
+    expect(await hook('PreToolUse', shell)).toContain('Section 199 (changed)')
+    expect(await hook('PostToolUse', shell)).toBe('')
+    await bindRole(dir, file, root, 'worker')
+    expect((await sessionState(file))?.map).toBeUndefined()
+    await hook('SessionStart')
+    expect((await sessionState(file))?.watch?.root).toBe(root)
+    await bindRole(dir, file, await scratch('replacement-root'), 'main')
+    expect((await sessionState(file))?.watch).toBeUndefined()
+    expect(db.query('SELECT id FROM checkpoint').all()).toEqual([{ id: 1 }])
+  } finally {
+    db.close()
+  }
+})
+
 test('a legacy entry-only checkpoint upgrades without repeating the session map', async () => {
   const { doc, home, hook } = await fixture()
   await hook('SessionStart')
-  const db = new Database(
-    join(home, 'plugins/data/shift-sessions', `session-${createHash('sha256').update('scope').digest('hex')}.json.sqlite`),
-  )
+  const { file } = stateFile('scope', join(home, 'plugins/data/shift-sessions'))
+  const state = await sessionState(file)
+  if (!state?.map) throw new Error('Missing checkpoint')
+  delete state.map.documents
+  delete state.mapOffset
+  const db = new Database(`${file}.sqlite`)
   try {
-    const row = db.query<{ state: string }, []>('SELECT state FROM checkpoint').get()
-    if (!row) throw new Error('Missing checkpoint')
-    const state = JSON.parse(row.state)
-    delete state.map.documents
-    delete state.mapOffset
-    db.query('UPDATE checkpoint SET state = ?').run(JSON.stringify(state))
+    db.exec('DELETE FROM checkpoint')
+    db.query('INSERT INTO checkpoint VALUES (1, ?)').run(JSON.stringify(state))
   } finally {
     db.close()
   }

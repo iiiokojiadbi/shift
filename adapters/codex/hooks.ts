@@ -286,10 +286,10 @@ export function hookWrite(file: string, project: Project, path: string, before: 
     const state = checkpoint(db)
     if (state && state.root === project.root && checkpointRole(state) === 'worker') {
       state.watch = acknowledgeWorkerWrite(state.watch, project, path, before, after)
-      db.query('UPDATE checkpoint SET state=? WHERE id=1').run(JSON.stringify(state))
+      saveCheckpoint(db, state)
     } else if (state && state.root === project.root && checkpointRole(state) === 'main') {
       const { map, ...looks } = acknowledgeWrite({ ...state.looks, map: state.map }, project, path, before, after, mapHash, budget)
-      db.query('UPDATE checkpoint SET state=? WHERE id=1').run(JSON.stringify({ ...state, map, looks }))
+      saveCheckpoint(db, { ...state, map, looks })
     }
     db.exec('COMMIT')
   } finally {
@@ -297,9 +297,45 @@ export function hookWrite(file: string, project: Project, path: string, before: 
   }
 }
 
+const slot = { header: 1, map: 2, watch: 3, seen: 4, docs: 5, settings: 6 } as const
+
+// Keep the fields that change during a tool call in a small row. Each writer already
+// holds BEGIN IMMEDIATE, including when replacing a thread's root or recording an edit.
+function saveCheckpoint(db: Database, state: HookState) {
+  const { map, watch, looks, docsSettings, warnings, ...header } = state
+  const { seen, docs, ...progress } = looks
+  const put = db.query(`INSERT INTO checkpoint(id, state) VALUES (?, ?)
+    ON CONFLICT(id) DO UPDATE SET state = excluded.state WHERE checkpoint.state <> excluded.state`)
+  function part(id: number, value: unknown) {
+    if (value === undefined) db.query('DELETE FROM checkpoint WHERE id = ?').run(id)
+    else put.run(id, JSON.stringify(value))
+  }
+  part(slot.header, { ...header, split: true, looks: { ...progress, seen: null } })
+  part(slot.map, map)
+  part(slot.watch, watch)
+  part(slot.seen, seen ?? undefined)
+  part(slot.docs, docs)
+  part(slot.settings, docsSettings === undefined && warnings === undefined ? undefined : { docsSettings, warnings })
+}
+
 function checkpoint(db: Database): HookState | undefined {
-  const row = db.query<{ state: string }, []>('SELECT state FROM checkpoint WHERE id = 1').get()
-  return row ? JSON.parse(row.state) : undefined
+  // One statement gives readers a consistent snapshot without taking a writer lock.
+  const rows = db.query<{ id: number; state: string }, []>('SELECT id, state FROM checkpoint ORDER BY id').all()
+  if (rows[0]?.id !== slot.header) return
+  const { split, ...state } = JSON.parse(rows[0].state) as HookState & { split?: boolean }
+  if (!split) return state
+  for (const row of rows) {
+    if (row.id === slot.map) state.map = JSON.parse(row.state)
+    if (row.id === slot.watch) state.watch = JSON.parse(row.state)
+    if (row.id === slot.seen) state.looks.seen = JSON.parse(row.state)
+    if (row.id === slot.docs) state.looks.docs = JSON.parse(row.state)
+    if (row.id === slot.settings) {
+      const { docsSettings, warnings } = JSON.parse(row.state)
+      state.docsSettings = docsSettings
+      state.warnings = warnings
+    }
+  }
+  return state
 }
 
 // Read the former profile layout until this thread's first hook migrates its gauge.
@@ -362,10 +398,11 @@ export async function bindRole(dir: string, file: string, root: string, proposal
     const state = checkpoint(db) ?? known
     const saved = checkpointRole(state)
     const role = saved === 'worker' ? saved : proposal
-    const binding = state?.root === root ? state : { root, looks: { ...FRESH_LOOKS }, usage: freshSample() }
+    const binding =
+      state?.root === root && (role !== 'worker' || saved === 'worker') ? state : { root, looks: { ...FRESH_LOOKS }, usage: freshSample() }
     binding.role = role
     if (parentSession !== undefined) binding.parentSession = parentSession
-    db.query('INSERT OR REPLACE INTO checkpoint VALUES (1, ?)').run(JSON.stringify(binding))
+    saveCheckpoint(db, binding)
     db.exec('COMMIT')
     return role
   } finally {
@@ -530,7 +567,7 @@ export async function runHook(
             live.watch = block.memory.watch
             if (fresh)
               live.context = offset === undefined ? undefined : { offset, length: block.text.length, hash: fingerprint(block.text) }
-            db.query('UPDATE checkpoint SET state=? WHERE id=1').run(JSON.stringify(live))
+            saveCheckpoint(db, live)
           }
           db.exec('COMMIT')
         } finally {
@@ -629,7 +666,7 @@ export async function runHook(
     const queued = queuedShift(prompt)
     const wake = row && (prompt === wakeInput(row.dir, project.root) || prompt === wakeInput(row.dir))
     if (queued && !wake) {
-      db.query('INSERT OR REPLACE INTO checkpoint VALUES (1, ?)').run(JSON.stringify(state))
+      saveCheckpoint(db, state)
       db.exec('COMMIT')
       return { continue: false, stopReason: 'The queued shift belongs to a different project or an earlier shift.' }
     }
@@ -656,7 +693,7 @@ export async function runHook(
     // already have continued in a different turn while this wake was queued.
     const redundantWake = wake && row?.phase === 'delivered'
     if (redundantWake) {
-      db.query('INSERT OR REPLACE INTO checkpoint VALUES (1, ?)').run(JSON.stringify(state))
+      saveCheckpoint(db, state)
       db.exec('COMMIT')
       return { continue: false, stopReason: 'The shift already continued with the owner.' }
     }
@@ -670,7 +707,7 @@ export async function runHook(
         if (status.notice) state.discardedId = status.notice.id
         handover = null
         if (wake) {
-          db.query('INSERT OR REPLACE INTO checkpoint VALUES (1, ?)').run(JSON.stringify(state))
+          saveCheckpoint(db, state)
           db.exec('COMMIT')
           return { continue: false, stopReason: 'This shift is no longer awaiting delivery.' }
         }
@@ -761,7 +798,7 @@ export async function runHook(
       )
       if (hint && !(command === SHIFT_COMMAND && hint.startsWith(PROGRESS_PREFIX))) notes.push(wrap({ kind: 'hint', body: hint }))
     }
-    db.query('INSERT OR REPLACE INTO checkpoint VALUES (1, ?)').run(JSON.stringify(state))
+    saveCheckpoint(db, state)
     db.exec('COMMIT')
     if (!project.settings.enabled && project.problem && input.hook_event_name === 'SessionStart') return { systemMessage: project.problem }
     const context = notes.filter(Boolean).join('\n\n')

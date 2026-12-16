@@ -1,3 +1,4 @@
+import { Database } from 'bun:sqlite'
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
 import {
@@ -24,7 +25,8 @@ import { migrationMarker } from '../bbolt.mjs'
 import { lockLegacy } from '../migration.mjs'
 import { transact } from '../operations.mjs'
 import { contentID, recordKey } from '../records.mjs'
-import { legacyStore } from '../store.mjs'
+import { dataPath } from '../sqlite.mjs'
+import { legacyStore, openStore } from '../store.mjs'
 
 const cli = fileURLToPath(new URL('../cli.mjs', import.meta.url))
 const exec = promisify(execFile)
@@ -462,6 +464,78 @@ test('successful reads retain exact answers separately from prepared context', a
   assert.deepEqual(await call({ ...contextList, kind: 'prepared' }), [block])
   assert.equal(await call({ action: 'context-read', id: first.id }), null)
   assert.equal(existsSync(path), false)
+})
+
+test('shared answers are written once and survive until their last event expires', async t => {
+  const path = temporary(t)
+  const call = r => archiveCall(path, r)
+  writeFileSync(join(dirname(path), 'workspace-id'), workspaceID)
+  const read = contextFor('one', { kind: 'read', source: 'shift-read', path: 'guide.md', text: 'x'.repeat(116312) })
+  const first = await call(read)
+  const db = new Database(dataPath(contextFile(path)))
+  try {
+    const bodies = () => db.query("SELECT key FROM entries WHERE key LIKE 'payload/%'").all()
+    const original = bodies()
+    assert.equal(original.length, 1)
+    db.exec(`CREATE TRIGGER no_copy BEFORE INSERT ON entries WHEN new.key LIKE 'payload/%'
+      BEGIN SELECT raise(ABORT, 'repeated answer'); END`)
+    const other = await call({ ...read, session: 'two', role: 'worker', path: 'other.md', heading: 'Details' })
+    for (let i = 0; i < 10; i++) await call(read)
+    assert.equal(await call({ action: 'context-read', id: first.id }), null)
+    assert.deepEqual(bodies(), original)
+    assert.equal('payload' in other, false)
+    db.exec('DROP TRIGGER no_copy')
+    for (let i = 0; i < 8; i++) await call({ ...read, text: 'changed' })
+    assert.equal(bodies().length, 2)
+    assert.deepEqual(await call({ action: 'context-read', id: other.id }), { ...other, text: read.text })
+    for (let i = 0; i < 8; i++) await call({ ...read, session: 'two', role: 'worker', text: 'changed' })
+    assert.equal(await call({ action: 'context-read', id: other.id }), null)
+    assert.equal(bodies().length, 1)
+    assert.notDeepEqual(bodies(), original)
+  } finally {
+    db.close()
+  }
+})
+
+test('context retention charges repeated answers at full size across streams', async t => {
+  const path = temporary(t)
+  writeFileSync(join(dirname(path), 'workspace-id'), workspaceID)
+  const read = { kind: 'read', source: 'shift-read', path: 'a.md', text: 'x'.repeat(4 * 1024 * 1024 - 4) }
+  for (let i = 0; i < 9; i++) await archiveCall(path, contextFor(String(i), read))
+  const rows = await archiveCall(path, contextList)
+  assert.equal(rows.length, 8)
+  assert.equal(rows.at(-1).session, '1')
+})
+
+test('legacy context bodies keep their original IDs, prepared digest and retention', async t => {
+  const path = temporary(t)
+  const call = r => archiveCall(path, r)
+  writeFileSync(join(dirname(path), 'workspace-id'), workspaceID)
+  const db = openStore(contextFile(path))
+  const id = 'c-000000000001'
+  const old = contextFor('old')
+  const body = { doctrine: old.doctrine, files: old.files }
+  const row = { id, session: old.session, host: old.host, role: old.role, source: old.source, at: new Date().toISOString() }
+  try {
+    db.transactionSync(() => {
+      db.putSync('format', 'shift-context-v1')
+      db.putSync('workspace', workspaceID)
+      db.putSync('sequence', 1)
+      db.putSync(`row/${id}`, { ...row, digest: contentID(JSON.stringify(body)), bytes: 31 })
+      db.putSync(`body/${id}`, body)
+      db.putSync('payload/orphan', { text: 'already expired' })
+    })
+    assert.equal(await call(old), null)
+    await call(contextFor('new'))
+    assert.equal(db.get('payload/orphan'), undefined)
+    assert.deepEqual(await call({ action: 'context-read', id }), { ...row, kind: 'prepared', ...body })
+    for (let i = 0; i < 8; i++) await call({ ...old, files: String(i) })
+    assert.equal(db.get(`body/${id}`), undefined)
+    assert.equal(await call({ action: 'context-read', id }), null)
+    assert.equal((await call({ action: 'context-read', id: 'c-000000000002' })).files, old.files)
+  } finally {
+    db.close()
+  }
 })
 
 test('migration never retires a legacy inode shared with another project or its own backup', { skip: windows }, async t => {

@@ -16,9 +16,11 @@ description: How the code is built: the core's modules and their interfaces, the
 The core holds everything that does not depend on a harness; an adapter is wiring plus a few small ports. A behaviour written in an adapter is written once per harness and drifts — the second review found four such drifts in the shift loop alone — so anything two adapters would do the same way belongs in the core.
 
 ## Core and adapters
-<!-- shift:summary Locate work shared by the core, supplied by the host or handled by the archive and local workspace. -->
+<!-- shift:summary Locate shared behavior, host capabilities and storage for project records and session observations. -->
 
 All hosts send JSON archive requests to the bundled Bun entry in `archive/cli.mjs`. SQLite holds versioned records, saved shifts and pending letters. The optional case board and web server live in `workspace/`. Registered projects keep a separate bounded context database. When a host identifies the caller, the shared `shift_read` implementation records the successful tool result there. Browser document views call the mapped-file reader directly. [Workspace guide](workspace.md)
+
+In `context.db`, each new event references an immutable body by the SHA-256 digest of its serialized content. A write retains events by their logical size and removes unreferenced bodies in the same transaction. The reader still resolves older bodies by event ID. These [activity and context limits](workspace.md#read-the-context) apply independently of the saved shift archive.
 
 The host supplies capabilities. The caller's verified role and [client profile](workflow.md#client-profiles) limit the capabilities available to that session. All adapters ship together. Use `registerShift` from `core/src/adapter.ts` to bind the current caller to a prefix of these modules.
 

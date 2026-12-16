@@ -24,7 +24,7 @@ function workspace(dir) {
 }
 
 function publicRow(row) {
-  const { digest: _digest, bytes: _bytes, kind = 'prepared', ...summary } = row
+  const { digest: _digest, payload: _payload, bytes: _bytes, kind = 'prepared', ...summary } = row
   return { ...summary, kind }
 }
 
@@ -77,18 +77,23 @@ function saveContext(db, view) {
   if (typeof view.glossaryPath === 'string' && view.glossaryPath) body.glossaryPath = view.glossaryPath
   const bytes = [...Object.values(metadata), ...Object.values(body)].reduce((sum, text) => sum + Buffer.byteLength(text ?? ''), 0)
   if (bytes > blockBytes) return null
-  const digest = kind === 'prepared' ? contentID(JSON.stringify(body)) : undefined
+  const payload = contentID(JSON.stringify(body))
   const current = [...db.getRange(rows)].map(({ value }) => value)
   const stream = { session, host, role, kind }
-  if (digest && current.find(row => sameStream(row, stream))?.digest === digest) return null
+  if (kind === 'prepared') {
+    const last = current.find(row => sameStream(row, stream))
+    if ((last?.payload ?? last?.digest) === payload) return null
+  }
 
   const sequence = (db.get('sequence') ?? 0) + 1
   const id = `c-${sequence.toString(16).padStart(12, '0')}`
-  const row = { id, ...stream, source, at: new Date().toISOString(), bytes, ...(digest ? { digest } : {}), ...metadata }
+  const row = { id, ...stream, source, at: new Date().toISOString(), bytes, payload, ...metadata }
   db.putSync('sequence', sequence)
   db.putSync(`row/${id}`, row)
-  db.putSync(`body/${id}`, body)
+  if (!current.some(previous => previous.payload === payload)) db.putSync(`payload/${payload}`, body)
 
+  // Charge the full size per event, even when several sessions share a single answer.
+  const kept = new Set([payload])
   let total = bytes
   let retained = 1
   let sessionCount = 1
@@ -96,12 +101,18 @@ function saveContext(db, view) {
     const same = sameStream(previous, row)
     if (retained >= historyLimit || total + previous.bytes > totalBytes || (same && sessionCount >= sessionLimit)) {
       db.removeSync(`row/${previous.id}`)
-      db.removeSync(`body/${previous.id}`)
+      if (!previous.payload) db.removeSync(`body/${previous.id}`)
       continue
     }
+    if (previous.payload) kept.add(previous.payload)
     total += previous.bytes
     retained++
     if (same) sessionCount++
+  }
+  // Older writers can evict rows without knowing about shared bodies. Sweep keys
+  // in the same transaction, without loading the retained documents into memory.
+  for (const key of db.getKeys({ start: 'payload/', end: 'payload0' })) {
+    if (!kept.has(key.slice('payload/'.length))) db.removeSync(key)
   }
   return publicRow(row)
 }
@@ -162,7 +173,9 @@ export async function contextCall(archivePath, request) {
       const { id } = request
       if (typeof id !== 'string' || !/^c-[a-f0-9]{12}$/.test(id)) return null
       const row = db.get(`row/${id}`, { transaction })
-      return row ? { ...publicRow(row), ...db.get(`body/${id}`, { transaction }) } : null
+      if (!row) return null
+      const key = row.payload ? `payload/${row.payload}` : `body/${id}`
+      return { ...publicRow(row), ...db.get(key, { transaction }) }
     })
   } finally {
     await db.close()

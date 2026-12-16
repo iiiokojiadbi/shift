@@ -73,6 +73,30 @@ async function setUp(reading: Reading = { tokens: 20_000, window: 1_000_000, thr
   return { project, courier, kept, rows, put }
 }
 
+test('tool activity alone never requests another map checkpoint, including after a cold restore', async () => {
+  const { project, courier, kept } = await setUp()
+  kept.looks = { ...kept.looks, map: await initialMap(project, await sessionFiles(project)) }
+  await (await atPrompt(courier, { owner: true, runStarts: true })).delivered()
+  kept.looks = { ...FRESH_LOOKS, ...structuredClone(mapCheckpoint(kept.looks)) }
+  const worker = await readWorkerContext(project)
+  const writes: Looks[] = []
+  courier.updateLooks = async change => {
+    const previous = kept.looks
+    kept.looks = change(previous)
+    if (checkpointChanged(previous, kept.looks)) writes.push(kept.looks)
+  }
+  for (let i = 0; i < 3; i++) {
+    const before = await beforeTool(courier)
+    expect(await afterTool(courier, before, { ...TOOL, shellWrite: true })).toEqual([])
+  }
+  expect(writes).toHaveLength(0)
+  expect((await readWorkerContext(project, structuredClone(worker?.watch)))?.persistWatch).toBe(false)
+  await project.store.write(`${ROOT}/docs/a.md`, '# A\n## Changed\n')
+  await beforeTool(courier)
+  expect(writes.length).toBeGreaterThan(0)
+  expect((await readWorkerContext(project, worker?.watch))?.persistWatch).toBe(true)
+})
+
 test('unattributed changes during a tool remain visible and record validation is independent', async () => {
   const { courier, kept, rows, put } = await setUp()
   // The first look only remembers.
