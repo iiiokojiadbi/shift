@@ -1,7 +1,3 @@
----
-description: Start a project, restore a letter, delegate to workers and track work on the Shift board.
----
-
 # Working with Shift
 
 <!-- toc -->
@@ -16,7 +12,6 @@ description: Start a project, restore a letter, delegate to workers and track wo
 <!-- /toc -->
 
 ## Start in a project
-<!-- shift:summary Find shift commands and configure client profiles, named terminal workers or Herdr launches. -->
 
 Open a session in the project and give the agent work. Shift stays out of a project until you ask for it: it writes nothing there, adds nothing to the agent's prompt and sends no reminders. Say "start Shift" and the agent starts it — commented settings in `.shift/settings.toml`, an empty board and a shared [decision language rule](records.md#starting-a-project) — then sees the documentation map and record instructions. The agent maintains its board at every [support level](../README.md#support-levels). At level 1 the host controls compaction. The final reminder asks the agent to update its working letter. At levels 2 and 3 the agent chooses when to shift.
 
@@ -98,7 +93,6 @@ In `auto`, a live worker terminal with a parent ID verified by `hc get` receives
 Codex gives a built-in subagent the same worker context when it starts. After its own compaction the next prompt or tool hook restores the block once the replacement appears in its rollout. A host that forks the parent's history can copy previously delivered text into a child. A shared tool picker can list main-only tools. Shift checks access when each tool runs.
 
 ## What carries forward
-<!-- shift:summary Check what a new stretch receives and how many descriptions it can see. -->
 
 - The **board** gives the stage goals and current shared focus. The current **letter** gives the agent's next step, what remains to verify and what to hold.
 - At startup and after each shift, the main agent sees one line of **task counts** in its context. For example, `Cases · To Do 3 · Hold 2 · In Progress 1 | Idea groups 4`. Each active case or epic counts once. Done and archived cards are excluded. An idea group counts once regardless of its points. The totals are a snapshot. Use `sft case list` or `sft idea list` for current details.
@@ -108,7 +102,6 @@ Codex gives a built-in subagent the same worker context when it starts. After it
 Current internal records are Markdown in `.shift/history.db`, alongside the saved shifts. Shift keeps this directory private by default. The agent can replace a line range, an exact passage or a complete record at its current revision. A temporary Markdown draft supports longer edits. Project documentation stays in its own files. [Records and settings](records.md)
 
 ## Cases and ideas
-<!-- shift:summary Open the local workspace and follow a case from the first idea to a verified result. -->
 
 Use the Shift board for cases and ideas. Keep case decisions and verified results on the card, project rules in [OWNER.md](records.md#ownermd-glossarymd-shiftmd) and the next step in the letter. You can shift without creating a case.
 

@@ -1,7 +1,3 @@
----
-description: Check how each adapter detects its support level, loads tools and records, and handles restarts and changes to the active conversation.
----
-
 # shift: adapters
 
 <!-- toc -->
@@ -17,7 +13,6 @@ description: Check how each adapter detects its support level, loads tools and r
 An adapter fills the core's ports (`docs/architecture.md`) with what its harness offers. Marks: **[run]** built and run in the harness, **[types]** checked against the harness's types, **[code]** read in its sources, not run.
 
 ## Slots
-<!-- shift:summary Check which launches activate Shift and how each host supplies context, tools, measurements and shift events. -->
 
 Shift supports interactive terminal sessions, including an agent working autonomously between owner messages. The launch mode determines whether the adapter runs. An idle terminal, a redirected plugin stream and an SDK-origin message inside a TUI session do not identify a headless client.
 
@@ -45,7 +40,6 @@ A standalone worker can edit shared material through Shift with a [named role](w
 For [missed restores](records.md#saved-shifts), keep the first owner input separate from a new stretch or a host reload. Check cached delivery IDs against the archive before using them. Preserve held owner messages and attachments when a letter expires or the owner removes it. A notice acknowledgment is separate from a letter receipt. A host cannot retract text already admitted to its history.
 
 ## Before a project starts
-<!-- shift:summary Check which tools a fresh chat sees and when Shift first writes to the project. -->
 
 In a project that has not started Shift, a main chat can call `shift_start`, and the mod writes nothing in it and tells nothing: no doctrine, no session files, no hint, no note, no row, no gauge, no change to its documents or Git exclude. `shift_start` starts it on the owner's word; from then on the adapter behaves as below. Workers cannot start Shift. The host can remember the chat's role outside the project.
 
@@ -56,15 +50,13 @@ In a project that has not started Shift, a main chat can call `shift_start`, and
 - **Codex**: the hooks return nothing and write nothing in the project; a startup hook keeps the thread's project root and role in the host profile so the MCP server can check each call. The MCP catalog is the same in every project — the harness sends no thread identity with `tools/list` — so the tool names stay visible there; every call but `shift_start` is refused until the project starts. The picker skills are static too: typed in a project without Shift they answer that it is not started. The source launcher registers the namespace with the start tool alone for such a thread.
 
 ## Claude Code
-<!-- shift:summary Trace hook registration, tool visibility and context delivery across a restart or background compaction. -->
 
 For [named workers](workflow.md#named-terminal-workers), `classic.SessionStart` supplies the root agent name and `session.start` confirms an interactive terminal. The events can overlap in either order. When this host has named roles, withhold main access until the root event distinguishes an ordinary terminal from a named one. Ignore child names. A terminal started with `--agent` can discard composed system sections. Deliver its worker block through accepted input and renew it once after history replacement, even when parallel tool results arrive first. On resume, append updated access instructions separately if the role changed. Record the prepared context only when the host accepts it.
 
 The adapter is a mod: a hooks module in TypeScript, `adapters/claude-code/hooks/`. It checks the launch role before main startup and remembers workers by session ID. A worker opens projects without the main startup lifecycle. For a native child, `classic.SubagentStart` can be the only opportunity to attach the filtered block. Append to the other hooks' context and cache by child ID so composition does not repeat it. After a confirmed replacement, the first composition or tool result can restore it. Cache its filtered block per project, session and child ID. Check for changes on prompt submission and tool results because the terminal can reuse the composed system section for multiple turns.
 
-> [!IMPORTANT]
-> Each hooks file declares the state atoms it reads or writes — the engine's scan does not follow an atom through an import;
-> `$` crosses files only into a function declaration (`function f($) {…}`), never into an arrow bound to a name.
+Each hooks file declares the state atoms it reads or writes. The engine's scan does not follow an atom through an import.
+`$` crosses files only into a function declaration (`function f($) {…}`). An arrow bound to a name cannot receive it across files.
 
 - In the assembled plugin the module imports only relative files inside the plugin folder and `claude-code`. Run `bun run build` to test the module with the shared `core/` under `dist/plugin/`.
 - The loop's state is one atom, `loop` — the pending shift, the waiting letter and a let-go in flight — so a change that claims the shift or marks the owner heard is one update; it lives in `handover.ts`, and other files reach it through `loopOf($)`.
@@ -87,7 +79,6 @@ The adapter is a mod: a hooks module in TypeScript, `adapters/claude-code/hooks/
 - Under an organization's guard (`sec-default@builtin`, loaded on a machine with managed settings or a `managed-mcp.json`, and for a session on a Team or Enterprise `/login`) a mod that counts as the user's runs no hook on `prompt.compose`, `session.compact`, `prompt.context`, `prompt.attachment`, `skill.prompt`, `settings.read`, or on `session.append`'s attachment, hook-context and compaction rows; `/plugin` names those hooks. For this mod that means the doctrine and the session's files never reach the prompt, an unasked let-go gets no instructions, the gauge misses a compaction, and a let-go's `/compact` settles nothing — so it falls back to `$.session.compact` and lets the history go once more, the whole message then going as the prompt. A shift is still made, at the cost of a second compaction. An organization that installs the plugin as its own keeps every hook; a machine with managed settings but without the guard in `prependPlugins` has none.
 
 ## pi
-<!-- shift:summary Trace pi's branch identity, held input and letter delivery across reloads. -->
 
 The adapter marks its project in the environment inherited by child processes. A nested pi worker started there adds worker context to the model request and keeps the tool set supplied by its launcher. An independent chat gets its role from the launcher. A session entry preserves the worker role across compaction and resume. Forking before that entry starts a new runtime, which checks the source session file supplied by the host. An unavailable source on a known fork keeps the worker restriction.
 
@@ -106,7 +97,6 @@ The adapter is `index.ts` of the npm package `adapters/npm/`, checked against pi
 - Try it: `pi -e ./adapters/npm` for one run, or `pi install ./adapters/npm` (loads in place). With the npm package also installed the tools conflict and the second fails to load: `pi -ne -e <dir>` loads only the one given.
 
 ## Oh My Pi (OMP)
-<!-- shift:summary Trace OMP shift levels, branch receipts, owner input, named workers and native tasks. -->
 
 The npm manifest selects `omp.ts` through `omp.extensions` before the pi fallback. The main TUI uses level 3 when both `ctx.compact` and `sendUserMessage` are available, as tested in OMP 19.6.1. With only the former, the agent can shift with `wait` at level 2. Without compaction it keeps memory at level 1. The two commands that submit prompts, `/shift` and `/unshift`, require level 3 and an idle terminal.
 
@@ -123,7 +113,6 @@ OMP retains control of the editor, images and input queue. Input before compacti
 The branch records the delivery channel, a waiting checkpoint and a unique tag and digest for the offered message. Shift acknowledges the letter only when the exact custom message appears on that branch. A lost receipt can retry before the next shift. Tree navigation restores the selected path, a fork has its own session identity, and a clear cuts off prior checkpoints at the reset boundary.
 
 ## opencode
-<!-- shift:summary Trace server events, message delivery and acknowledgments for a waiting letter. -->
 
 The adapter is `server.ts` of the npm package `adapters/npm/`, a server plugin over opencode 2.1.4's `@opencode/plugin` API.
 
@@ -143,7 +132,6 @@ The adapter is `server.ts` of the npm package `adapters/npm/`, a server plugin o
 - Try it: link `adapters/npm` into a project's `.opencode/plugins/` or the global `~/.config/opencode/plugins/`, then `opencode run -s <id> --auto -m <model> '…'` against the background service; the plugin keeps working after `run` exits, and `opencode api GET /api/session/<id>/context` shows what the model read.
 
 ## Codex
-<!-- shift:summary Trace thread identity, hook checkpoints, compaction and resume. -->
 
 Nested edits may have a completed `FileChange` transcript event without a matching pair of tool hooks. For a recent patch the adapter reverses the recorded diff against the current file and compares the result to the previous fingerprint. This can distinguish a nested edit from another writer touching the same file before the next observation. Shell writes without a file event use the tool-hook interval.
 

@@ -219,11 +219,14 @@ export async function editRecord(p: Project, raw: Record<string, unknown>, recei
       results.push(`${request.name}\n${await editRecord(p, { ...request, action: 'read' }, receipt, worker)}`)
     return results.join('\n\n')
   }
-  if (raw.path !== undefined && (raw.action === 'inspect' || raw.action === 'annotate')) {
+  const pin = raw.action === 'pin'
+  if (pin && (!raw.path || !raw.section || !raw.lines || raw.lines === 'remove'))
+    throw Error('Pin a passage with its document path, revision, unique virtual section title and lines.')
+  if (raw.path !== undefined && (raw.action === 'inspect' || raw.action === 'annotate' || pin)) {
     if (
       raw.name !== undefined ||
       raw.edits !== undefined ||
-      (raw.lines !== undefined && (raw.action !== 'annotate' || !raw.section || !raw.lines)) ||
+      (raw.lines !== undefined && ((!pin && raw.action !== 'annotate') || !raw.section || !raw.lines)) ||
       raw.find !== undefined ||
       raw.sections !== undefined
     )
@@ -236,7 +239,8 @@ export async function editRecord(p: Project, raw: Record<string, unknown>, recei
         : {
             revision: field(raw, 'revision'),
             lines: raw.lines === undefined ? undefined : field(raw, 'lines'),
-            replacement: field(raw, 'replacement'),
+            pin,
+            replacement: pin && raw.replacement === undefined ? '' : field(raw, 'replacement'),
             section: raw.section === undefined ? undefined : field(raw, 'section'),
           },
     )

@@ -1,7 +1,3 @@
----
-description: How the code is built: the core's modules and their interfaces, the ports an adapter fills, how a shift runs through them, and where a new tool, setting, record or harness goes. Before changing the code.
----
-
 # shift: architecture
 
 <!-- toc -->
@@ -16,7 +12,6 @@ description: How the code is built: the core's modules and their interfaces, the
 The core holds everything that does not depend on a harness; an adapter is wiring plus a few small ports. A behaviour written in an adapter is written once per harness and drifts — the second review found four such drifts in the shift loop alone — so anything two adapters would do the same way belongs in the core.
 
 ## Core and adapters
-<!-- shift:summary Locate shared behavior, host capabilities and storage for project records and session observations. -->
 
 All hosts send JSON archive requests to the bundled Bun entry in `archive/cli.mjs`. SQLite holds versioned records, saved shifts and pending letters. The optional case board and web server live in `workspace/`. Registered projects keep a separate bounded context database. When a host identifies the caller, the shared `shift_read` implementation records the successful tool result there. Browser document views call the mapped-file reader directly. [Workspace guide](workspace.md)
 
@@ -58,7 +53,6 @@ An adapter keeps only what its harness alone can do:
 - registering the core's tools and the commands: `/unshift`; `/shift` — the owner's word to shift now, a turn of its own after the one in flight with the words typed after it (`SHIFT_NOW`); and `/shift-tasks` for the Shift board commands.
 
 ## The core's modules
-<!-- shift:summary Locate shared operations, startup map selection, private navigation checks and storage entry points. -->
 
 Each is one place for its concern; the interface is what a caller must know.
 
@@ -105,7 +99,6 @@ For a host that identifies a standalone agent at startup, `clientPolicy` matches
 To integrate another orchestrator, add a source to `startupSources` in the core. Return `undefined` when that orchestrator is absent, `worker` or `main` for a verified launch, and `unverified` when present evidence cannot be resolved. Any verified worker takes precedence. An unresolved launch cannot acquire main privileges. For hosts that require literal declarations of environment variables or executable names, add the new source’s capabilities to the adapter as well. The same tool checks and per-chat persistence apply across launchers. `mayUseShiftTool` checks the caller before the tool table loads the project, including calls through a shared catalog.
 
 ## How a shift runs
-<!-- shift:summary Trace a shift through history replacement, recovery, continuation and confirmation of delivery. -->
 
 ```mermaid
 sequenceDiagram
@@ -143,7 +136,6 @@ A host that can take input back uses `holdOwner` to preserve the text and attach
 For a shift using the chat’s private working letter, acceptance binds the snapshot to that letter’s channel, revision and content hash. Delivery may use a different key, for example after a branch change. Only a matching acknowledgement or a completed shift that carried the letter advances the channel’s comparison baseline. Use the accepted version even if the agent edited its working letter in the meantime. The baseline survives history rotation. See [unassisted recovery](hints.md#the-rule).
 
 ## Where a change goes
-<!-- shift:summary Find the files to update for a new tool, setting, record or adapter. -->
 
 - **A new tool:** its name in `layout.ts`, its texts in `texts/tools.ts`, a row in `tools.ts`. The adapters register every row; only a Claude Code test that calls it needs its arguments in `McpToolInputs` (`types/index.d.ts`).
 - **A new settings key:** one row of `SETTING_KEYS` with the version it ships in; `shift_setup` shows it as new.
@@ -152,7 +144,6 @@ For a shift using the chat’s private working letter, acceptance binds the snap
 - **A new harness:** an adapter that fills `Store`, `GaugeKeeper`, `Loop` and `LetGoHarness`, registers `TOOLS`, and delivers the doctrine, hints and the message after a shift — see `docs/adapters.md` for the slots.
 
 ## Marketplace catalogs
-<!-- shift:summary Check which repository owns the public catalogs and how installed hosts select a package version. -->
 
 One npm package serves all hosts. The two public indexes live in `iiiokojiadbi/agent-plugins` so installation avoids cloning the source history. The compatibility catalogs at this repository's root retain the old name `shift` and resolve the same npm package. For local development use [the generated catalogs under dist](development.md#other-development-installs).
 
@@ -171,7 +162,6 @@ Both public catalogs and the compatibility catalogs use this source.
 Omitting the version makes the catalogs follow `latest`. Regular releases require no catalog edits. See [installation](install.md#codex) for the one-time catalog migration and host updates.
 
 ## Tests
-<!-- shift:summary Choose the fixture and test suite for the boundary being changed. -->
 
 - `core/test/` — all core logic under `bun test`, over an in-memory store (`memory.ts`: `memoryStore`, `memoryProject`) and one set of fixtures (`fixtures.ts`); runs in the pre-commit hook.
 - `adapters/claude-code/tests/` — the plugin's wiring under `claude plugin test`: hooks, atoms, delivery. It imports nothing to test logic.

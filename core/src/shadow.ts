@@ -69,7 +69,9 @@ export function shadowPrint(shape: ShadowShape) {
 
 export function shadowSections(shape: ShadowShape, hints?: ShadowHints) {
   const summaries = new Map(hints?.sections.map(row => [row.title, row.summary]))
-  const real = shape.boundaries.filter(([name]) => name).map(([title, line]) => ({ title, line, summary: summaries.get(title) ?? '' }))
+  const real: { title: string; line: number; summary: string; pin?: boolean }[] = shape.boundaries
+    .filter(([name]) => name)
+    .map(([title, line]) => ({ title, line, summary: summaries.get(title) ?? '' }))
   const virtual = hints?.sections.filter(row => row.first !== undefined) ?? []
   return virtual.length ? real.concat(virtual.map(row => ({ ...row, line: row.first! + 1 }))).sort((a, b) => a.line - b.line) : real
 }
@@ -119,7 +121,7 @@ export function outlineText(path: string, shape: ShadowShape, hints?: ShadowHint
     `${path} — ${shape.lines} lines`,
     hints?.description || (!hints?.reviews?.some(h => !h.title) && (shape.lines >= 200 || rows.length >= 30) ? 'No file description.' : ''),
     ...(reviews?.map(reviewLabel) ?? []),
-    ...rows.map(h => [`${h.line}  ${h.title}`, h.summary].filter(Boolean).join(' — ')),
+    ...rows.map(h => [`${h.line}  ${h.title}`, h.pin ? 'pinned' : '', h.summary].filter(Boolean).join(' — ')),
   ]
     .filter(Boolean)
     .join('\n')

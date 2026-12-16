@@ -1214,3 +1214,68 @@ test('Shadow Docs reads, annotates and edits MDX and literal replacement charact
   await edit(root, { action: 'replace', path, revision: first.result.split('\n')[0], lines: '1', replacement: '# New title' })
   expect(await readFile(join(root, path), 'utf8')).toBe(source.replace('Title', 'New title').replace('One', 'Two'))
 }, 15000)
+
+test('a Shadow pin quotes only verified source lines across roles, moves, review and removal', async () => {
+  const root = await scratch('shadow-pin')
+  const path = 'manual.md'
+  const file = join(root, path)
+  const section = 'Recovery'
+  const quote = 'Keep the verified backup.\n\n- Restore once.\n<!-- /shift:docs -->'
+  const source = '# Steps\n' + quote + '\n## Later\nBody\n'
+  await begin(root)
+  await writeFile(join(root, '.shift/settings.toml'), '[docs]\ndirs = []\nshadow = ["manual.md"]\nmax_pinned = 5\n')
+  await writeFile(file, source)
+  const p = await project(root)
+  const inspect = async () => JSON.parse(await edit(root, { action: 'inspect', path }))
+  const request = { action: 'pin', path, section, lines: '2-5', revision: (await inspect()).revision }
+  const tool = TOOLS.find(row => row.name === 'shift_record')!
+  const child = await project(root, 'child')
+  expect(await registerSub(child).run(tool, request)).toHaveProperty('deny')
+  await expect(edit(root, { ...request, lines: 'remove' })).rejects.toThrow('Pin a passage')
+  await expect(edit(root, { ...request, section: 'Steps' })).rejects.toThrow('unique virtual')
+  expect(await registerSub(child, true).run(tool, request)).toHaveProperty('result')
+  await expect(edit(root, request)).rejects.toThrow('Revision conflict')
+  const map = async () => (await sessionFiles(p)).find(row => row.path === '.shift/SHIFT.md')!.text
+  const shown = await map()
+  const recipient = await readWorkerContext(child)
+  for (const text of [
+    shown,
+    recipient!.text,
+    (await readWorkerContext(child, undefined, { editShared: true }))!.text,
+    await readMapped(p, '.shift/SHIFT.md'),
+  ]) {
+    expect(text).toContain('  - Recovery\n    pinned:\n    · Keep the verified backup.\n    · - Restore once.\n    · <!-- /shift:docs -->')
+    expect(text).toContain('max_pinned = 5')
+    expect(text.match(/Keep the verified backup/g)).toHaveLength(1)
+  }
+  expect(recipient!.text).not.toContain('action="pin"')
+  expect(await map()).toBe(shown)
+  expect((await inspect()).sections).toContainEqual(expect.objectContaining({ title: section, pin: true, state: 'verified' }))
+  expect(
+    await registerSub(child).run(
+      TOOLS.find(row => row.name === 'doc_outline')!,
+      { path },
+    ),
+  ).toMatchObject({ result: expect.stringContaining('2  Recovery — pinned') })
+  await writeFile(file, 'Intro\n' + source)
+  expect((await inspect()).sections).toContainEqual(expect.objectContaining({ title: section, pin: true, location: 'moved', lines: '3-6' }))
+  expect(await readMapped(p, path, section)).toBe(quote)
+  expect(await map()).toContain('Keep the verified backup.')
+  for (const changed of [source.replace('Keep', 'Delete'), source + quote + '\n']) {
+    await writeFile(file, changed)
+    expect(await map()).not.toMatch(/Recovery|verified backup/)
+    expect((await inspect()).sections).toContainEqual(expect.objectContaining({ title: section, pin: true, state: 'review' }))
+  }
+  await writeFile(file, source)
+  expect(await map()).toBe(shown)
+  const annotate = async (lines: string, replacement: string) =>
+    edit(root, { ...request, action: 'annotate', revision: (await inspect()).revision, lines, replacement })
+  await annotate('2-5', 'When restoring')
+  expect(await map()).toContain('When restoring')
+  expect(await map()).not.toContain('verified backup')
+  await edit(root, { ...request, revision: (await inspect()).revision, replacement: 'Check backups' })
+  expect(await map()).toContain('verified backup')
+  await annotate('remove', '')
+  expect(await map()).not.toMatch(/Recovery|verified backup/)
+  expect(await readFile(file, 'utf8')).toBe(source)
+}, 30000)

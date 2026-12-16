@@ -20,6 +20,7 @@ const writeActions = new Set([
   'working-delete',
   'mechanism-confirm',
   'shadow-write',
+  'shadow-pin',
   'shadow-import',
   'link-add',
   'link-remove',
@@ -181,7 +182,7 @@ export async function archiveCall(path, raw) {
     const inspected = prepareMechanism(path, r, raw.sources)
     if (inspected) return inspected
   }
-  const shadow = ['shadow-list', 'shadow-inspect', 'shadow-write', 'shadow-import', 'shadow-preview'].includes(r.action)
+  const shadow = ['shadow-list', 'shadow-inspect', 'shadow-write', 'shadow-pin', 'shadow-import', 'shadow-preview'].includes(r.action)
   if (['shadow-list', 'shadow-import', 'shadow-preview'].includes(r.action)) {
     if (!Array.isArray(raw.paths) || !raw.paths.every(path => typeof path === 'string')) throw Error('Invalid document selection')
     r.paths = raw.paths

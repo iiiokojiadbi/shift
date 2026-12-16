@@ -85,7 +85,7 @@ export function knowledgePlacement(knowledge: Placement | null, owner = OWNER): 
 }
 
 export const NAVIGATION_ADVICE =
-  'When working on a large or folded document, add or refresh its private description with the topics and when to open it. Summarize only useful entry points. If independent topics are hard to find, propose splitting them and check links. Keep references and generated files intact.'
+  'To pin a short passage in the map, use shift_record(action="pin", path, revision, section, lines) with a unique virtual title. When working on a large or folded document, add or refresh its private description with the topics and when to open it. Summarize only useful entry points. If independent topics are hard to find, propose splitting them and check links. Keep references and generated files intact.'
 
 export function renderWorkerContext(records: readonly SessionFile[], managed: boolean | 'shadow' = true, tools = true, editShared = false) {
   const changes =

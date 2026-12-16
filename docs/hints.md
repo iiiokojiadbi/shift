@@ -1,7 +1,3 @@
----
-description: When and how the mod hints a shift: the soft and final hints as shares of the harness's limit, the gauge and what the history grew from, how a hint reaches the model, the restore after a restart, shift_status, and why it is so.
----
-
 # shift: hints
 
 <!-- toc -->
@@ -14,7 +10,6 @@ description: When and how the mod hints a shift: the soft and final hints as sha
 A model rarely shifts by itself: without a hint it does not, and a frequent hint does harm (see `docs/research.md`). So the mod hints at growth, not at a percentage, and not on every turn.
 
 ## The rule
-<!-- shift:summary Find the growth thresholds for soft and final hints and when the count resets. -->
 
 Use the harness's own let-go threshold as the effective limit L, falling back to its reported window. The base is the first reading after a shift. An adapter can supply reminder targets calibrated for its reported window; the Codex targets are in `docs/adapters.md`.
 
@@ -34,7 +29,6 @@ Use the harness's own let-go threshold as the effective limit L, falling back to
 The agent may shift before the first hint on the owner's request. Otherwise it keeps working and maintaining its records.
 
 ## The gauge
-<!-- shift:summary See how Shift attributes history growth and restores the baseline after a restart. -->
 
 The gauge is the stretch's count: the fill it started from, the fill at the last hint, whether the last let-go was unasked, and the growth per source. The harness gives no token count per row, so every row of the main history is counted in characters by source — a tool by its name, the agent's own responses, the owner's messages, attachments and reminders — and a hint names the largest shares: "Mostly from: Bash 51%, your responses 30%". A large share of tool output no longer needed is the strongest reason to shift.
 
@@ -43,7 +37,6 @@ The core keeps the gauge over a `GaugeKeeper` port; the adapter only stores it a
 A pending context estimate is reserved for that prompt so a parallel tool result cannot repeat it. A hint at the next prompt is marked given only once that prompt went with it; a prompt that failed or was dropped gets it again with the next one.
 
 ## Delivery
-<!-- shift:summary Trace when a reminder or recovery hint reaches the next prompt or tool result. -->
 
 At level 1 the soft reminder asks for a review of the board and working letter at a stage boundary. The final reminder asks the agent to update them now and keep working. At level 2 the checklist only permits waiting. At level 3 the agent can also choose automatic continuation.
 
@@ -56,6 +49,5 @@ The final hint and the owner's `/shift` command include the same checklist. It c
 `shift_status` answers on request: the fill against the window, where the harness lets the history go by itself, the growth since the last shift, when the next hints come and what the history grew from.
 
 ## Why not a percentage
-<!-- shift:summary See why window fill alone gives the agent too little information to act. -->
 
 A bare fill percentage is a bad signal: a model that sees "20%" anchors on it and refuses to fold, and the percentage says nothing about what to fold — 30% of a window can be one useful file or a dozen test logs. Two signals with different meanings instead: growth since the last shift ("there is something to let go") and the fill against the harness's own limit ("it is time, or the harness does it without your letter").

@@ -207,14 +207,21 @@ function navigation(root, record, source) {
       row.source === source.digest
         ? { verified: true, location: 'exact', first: row.anchor.first, after: row.anchor.after }
         : anchors().locate(row)
-    const state = verified ? (summary ? 'verified' : 'empty') : 'review'
+    const state = verified ? (summary || row.pin ? 'verified' : 'empty') : 'review'
+    if (row.pin) match.pin = true
     positions.push({ title, virtual, state, ...match, ...(!verified && summary ? { unverified: summary } : {}) })
     if (!verified) {
       const candidate = match.candidate ?? (match.first === undefined ? undefined : { first: match.first, after: match.after })
       const reason = match.location === 'exact' || match.location === 'moved' ? 'context or dependencies changed' : match.location
       reviews.push({ title, virtual, reason, ...(candidate ? { candidate } : {}) })
     }
-    if (verified) hints.sections.push({ title, summary, ...(virtual ? { first: match.first, after: match.after } : {}) })
+    if (verified)
+      hints.sections.push({
+        title,
+        summary,
+        ...(row.pin ? { pin: true } : {}),
+        ...(virtual ? { first: match.first, after: match.after } : {}),
+      })
   }
   if (reviews.length) hints.reviews = reviews
   return { tree, saved, hints, positions, anchors }
@@ -242,7 +249,7 @@ function cacheForMap(history) {
 // an access time on hits or stamp a failed read as clean.
 const tick = 2000
 // Includes file and outline sizes measured with o200k_base. Bump when either representation changes.
-const indexVersion = 5
+const indexVersion = 6
 
 // Keep large outlines off SQLite overflow pages as far as possible. A scan
 // looks up adjacent keys repeatedly, even when none of the Markdown changed.
@@ -253,6 +260,16 @@ function packShape(data) {
 
 function unpackShape(saved) {
   return typeof saved === 'string' ? JSON.parse(Buffer.from(Bun.zstdDecompressSync(Buffer.from(saved, 'base64'))).toString()) : saved
+}
+
+// Persist only the verified ranges. For pinned documents even a warm hit
+// checks the live bytes before quoting them, reusing the outline on a match.
+function withPassages(data, snapshot) {
+  const ranges = data.hints?.sections.filter(row => row.pin)
+  if (!ranges?.length) return data
+  const lines = snapshot.text.split(/\r?\n/)
+  const pins = ranges.map(({ title, first, after }) => ({ section: title, text: lines.slice(first, after).join('\n'), virtual: true }))
+  return { ...data, hints: { ...data.hints, pins } }
 }
 
 function projectedEntry(db, updates, root, source, record) {
@@ -275,7 +292,14 @@ function projectedEntry(db, updates, root, source, record) {
   } catch {
     previous = undefined
   }
-  if (previous?.trusted && trusted && previous.signature === signature && checked >= previous.checked) return data
+  if (
+    previous?.trusted &&
+    trusted &&
+    previous.signature === signature &&
+    checked >= previous.checked &&
+    !data.hints?.sections.some(row => row.pin)
+  )
+    return data
   const snapshot = sourceAt(root, source, record)
   const { digest } = snapshot
   if (previous?.digest !== digest) {
@@ -288,14 +312,14 @@ function projectedEntry(db, updates, root, source, record) {
       data.sizes = { file: size(snapshot.text), outline: size(outlineText(record.path, shape, hints)) }
     } catch {
       // Tokenizer availability must not decide whether a document exists.
-      return data
+      return withPassages(data, snapshot)
     }
     if (db) {
       try {
         updates.set(shapeKey, packShape(data))
       } catch {
         // Never advance the signature without its matching outline.
-        return data
+        return withPassages(data, snapshot)
       }
     }
   }
@@ -307,7 +331,7 @@ function projectedEntry(db, updates, root, source, record) {
     checked < previous.checked
   )
     updates.set(statKey, { version: indexVersion, tree, annotation: record.revision, signature, trusted, checked, digest })
-  return data
+  return withPassages(data, snapshot)
 }
 
 export function shadowMap(history, records, cache, sameDirectory) {
@@ -407,6 +431,8 @@ export function shadowOperation(history, store, r) {
   const value = r.text.trim()
   if (/<!--\s*\/?shift:docs/.test(value)) throw Error('Reserved map marker in navigation hint.')
   const title = r.section
+  const pin = r.action === 'shadow-pin'
+  if (pin && (!title || !r.lines || r.lines === 'remove')) throw Error('Pin a named range of lines.')
   const next = { description: hints.description, sections: saved.sections.filter(row => row.anchor || current) }
   if (!title) {
     if (r.lines) throw Error('Supply a virtual section title with lines.')
@@ -427,6 +453,7 @@ export function shadowOperation(history, store, r) {
           source: digest,
           anchor: anchors().capture(title, r.lines),
           ...(r.lines ? { virtual: true } : {}),
+          ...(pin ? { pin: true } : {}),
         })
     }
   }

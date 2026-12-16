@@ -1,7 +1,3 @@
----
-description: Install or update the package in a host, migrate an older marketplace and check an existing project.
----
-
 # Installation and updates
 
 <!-- toc -->
@@ -16,7 +12,6 @@ description: Install or update the package in a host, migrate an older marketpla
 <!-- /toc -->
 
 ## Install
-<!-- shift:summary Choose the commands for your host and verify the installed version. -->
 
 Use an interactive terminal session. Check [which launch modes Shift recognizes](adapters.md#slots) before running an unattended command. The workspace CLI and browser work independently of the agent's launch mode.
 
@@ -84,7 +79,6 @@ Update with `opencode plugin update` and restart the server.
 Install or update separately with `npm install -g @iiiokojiadbi/shift@latest`. Run `sft` for help and [open the workspace](workspace.md#open-a-project) with `sft web`.
 
 ## Upgrade an existing project
-<!-- shift:summary Review an existing installation and check glossary placement before migrating records. -->
 
 1. Stop all Shift clients, including background services, the old workspace server and any running Git backup publisher. Back up the project, its private `.shift/` directory and the workspace catalog. Keep independent copies without hard links.
 2. Check the [archive format](records.md#upgrade-the-archive) before updating. SQLite projects can upgrade directly. If any store still uses LMDB or bbolt, convert it with Shift 0.63.0 first. The current CLI has no converter. Verify each project and the shared catalog, then update the workspace CLI and all plugins together.

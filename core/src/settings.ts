@@ -207,7 +207,7 @@ export const SETTING_KEYS: readonly Key[] = [
     since: '0.13.0',
     kind: 'limit',
     at: ['docs', 'maxPinned'],
-    about: 'Combined character budget for pinned blocks (integer >= 1). Excess produces a remark. All pins still appear.',
+    about: 'Combined character budget for pinned blocks (integer >= 1). Excess produces a remark. All pins still appear in the full map.',
   },
   {
     key: 'docs.toc',

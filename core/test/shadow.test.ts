@@ -41,6 +41,7 @@ test('Shadow Docs maps a plain worktree without imposing project markup', async 
   expect(p.problem).toBeNull()
   const map = (await sessionFiles(p)).find(f => f.path === '.shift/SHIFT.md')?.text
   expect(map).toContain(path)
+  expect(map).not.toContain('shift:summary')
   expect(map).toContain('Users → Refresh')
   expect(map).toContain('Devices → Refresh')
   expect(map).not.toMatch(/Fake|no description|Not a pin|extra.md|excluded.md/)
@@ -624,4 +625,63 @@ test('a receipt after enabling Managed tocs matches the original Shadow source',
     expect(next.note).toContain('switched to Managed')
     expect(next.note).not.toContain('book.md')
   }
+})
+
+test('the startup map keeps verified pins before other hints and signals an omitted pin within the base budget', async () => {
+  const { fitDocuments } = await import('../src/startup-map')
+  const { countTokens } = await import('gpt-tokenizer/encoding/o200k_base')
+  const path = 'docs/rules.md'
+  const pin = '  - Recovery\n    pinned:\n    · Restore the verified copy.'
+  const entry = '- `docs/rules.md` — ' + 'Description '.repeat(120) + '\n  - Commands\\\n    ' + 'Other '.repeat(100) + '\n' + pin
+  const budget = { full: '## Documents\n\n' + entry, items: [{ path, entry, headings: 1, virtual: 1, description: 'current' as const }] }
+  const plan = fitDocuments({ ...budget, limit: 64 }, countTokens)
+  expect(plan.text).toContain(pin)
+  expect(plan.text).not.toMatch(/Other|Description|omitted/)
+  expect(plan.tokens).toBeLessThanOrEqual(64)
+  expect(plan.reserveUsed).toBe(0)
+  for (const measure of [countTokens, (text: string) => new TextEncoder().encode(text).length]) {
+    const long = entry + ' extra'.repeat(80)
+    const result = fitDocuments({ full: '## Documents\n\n' + long, items: [{ ...budget.items[0]!, entry: long }], limit: 64 }, measure)
+    expect(result.text).toContain('Pins omitted')
+    expect(result.text).not.toContain('Restore')
+    expect(result.tokens).toBe(measure(result.text))
+    expect(result.tokens - result.reserveUsed).toBeLessThanOrEqual(64)
+    expect(result.reserveUsed).toBeLessThanOrEqual(1000)
+  }
+})
+
+test('folded maps preserve the pin length warning even with the smallest budget', async () => {
+  const { fitDocuments } = await import('../src/startup-map')
+  const { renderMap, mapParts } = await import('../src/docs')
+  const { DEFAULT_SETTINGS } = await import('../src/settings')
+  const path = 'docs/manual.md'
+  const sections = Array.from({ length: 120 }, (_, i) => ({ title: 'Rules ' + i, summary: '' }))
+  const pins = [{ section: 'Recovery', text: 'Restore the copy.', virtual: true }]
+  const full = renderMap(
+    [{ path, description: null, sections, pins }],
+    { ...DEFAULT_SETTINGS.docs, shadow: ['docs'], dirs: [], maxPinned: 5 },
+    [],
+  )
+  const items = [{ path, entry: mapParts(full).entries.get(path)!, description: 'missing' as const, headings: 120, virtual: 1 }]
+  const count = (text: string) => new TextEncoder().encode(text).length
+  for (const limit of [64, 256]) {
+    const result = fitDocuments({ full, items, limit }, count)
+    expect(result.text).toContain('Over max_pinned')
+    expect(result.text).toContain(limit === 64 ? 'Pins omitted' : 'Restore the copy.')
+    expect(result.tokens - result.reserveUsed).toBeLessThanOrEqual(limit)
+    expect(result.reserveUsed).toBeLessThanOrEqual(1000)
+  }
+})
+
+test('a summary reading pinned: does not turn a heading into a pin', async () => {
+  const { fitDocuments } = await import('../src/startup-map')
+  const { renderMap, mapParts } = await import('../src/docs')
+  const { DEFAULT_SETTINGS } = await import('../src/settings')
+  const path = 'a.md'
+  const sections = [{ title: 'FAQ', summary: 'pinned:' }]
+  const full = renderMap([{ path, description: null, sections, pins: [] }], { ...DEFAULT_SETTINGS.docs, shadow: [path], dirs: [] }, [])
+  const items = [{ path, entry: mapParts(full).entries.get(path)!, description: 'missing' as const, headings: 1, virtual: 0 }]
+  const plan = fitDocuments({ full, items, limit: 64 }, text => new TextEncoder().encode(text).length)
+  expect(plan.text).not.toContain('Pins omitted')
+  expect(plan.text).toContain('a.md')
 })

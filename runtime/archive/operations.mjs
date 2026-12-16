@@ -31,6 +31,7 @@ export function mayCreate(r) {
     r.action === 'mechanism-confirm' ||
     r.action === 'link-add' ||
     r.action === 'shadow-write' ||
+    r.action === 'shadow-pin' ||
     r.action === 'shadow-import' ||
     r.action === 'working-write' ||
     (r.action === 'begin' && r.key && r.about && r.files['letter.md'] && r.files['board.md'])

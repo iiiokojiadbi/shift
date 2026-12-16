@@ -1,7 +1,3 @@
----
-description: What the design stands on from outside: similar mechanisms in other harnesses and the lessons of billion-context — what confirms the shift, what to beware of, how to verify it. Also covers memory boundaries across Git worktrees.
----
-
 # shift: research
 
 <!-- toc -->
@@ -11,7 +7,6 @@ description: What the design stands on from outside: similar mechanisms in other
 <!-- /toc -->
 
 ## Similar things in other harnesses
-<!-- shift:summary Compare context resets, checkpoints and selective folding across hosts. -->
 
 The examples below are research observations. For the interfaces Shift currently uses, see [adapters](adapters.md).
 
@@ -20,7 +15,6 @@ The examples below are research observations. For the interfaces Shift currently
 - **billion-context** — the model folds ranges into summaries, early context is kept in layers. The hint and doctrine techniques come from here; targeted folding does not — it is out of scope. The analysis and figures are in `docs/archive/fold-mod-brief.md`.
 
 ## Lessons from billion-context
-<!-- shift:summary Review the observations behind Shift’s hints and the tests they suggest. -->
 
 Read at `e518363`: the article, `CHANGELOG.md`, the core (`kernel/src/compress.ts`, `nudge-text.ts`, `compression-rules.ts`). Almost all of their conclusions come from incident analyses of one user; the controlled data is one 27B model, three runs.
 
@@ -44,7 +38,6 @@ Read at `e518363`: the article, `CHANGELOG.md`, the core (`kernel/src/compress.t
 **An idea for later:** a mode where "fold now?" is a separate short request over a cached prefix, with no hint in the conversation (#2228, `src/nudge-decide.ts`); no results published.
 
 ## Memory across Git worktrees
-<!-- shift:summary Choose what travels with a branch and what has to be reviewed in another working tree. -->
 
 Keep one main session per working directory. Two worktrees can use identical text for different purposes. In a two-branch probe the same instructions described a live environment in one tree and a test environment in another. Concurrent private hints, boards and backups stayed separate. Removing and restoring a file restored its exact hints. Recreating the worktree without its private directory gave a clean map.
 

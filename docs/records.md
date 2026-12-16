@@ -1,7 +1,3 @@
----
-description: How Shift stores records and tasks, upgrades an existing project, and checks records before a shift. Use shift_guide for the agent's instructions.
----
-
 # shift: records
 
 <!-- toc -->
@@ -30,7 +26,6 @@ The main session receives the work rules at startup. Before writing an unfamilia
 For more detail, `records` covers record formats and documentation, `flow` covers the shift procedure, refusals and history, and `migration` contains the upgrade instructions below. Calling `shift_guide` without a section still returns the entire guide.
 
 ## Layout
-<!-- shift:summary Locate working records, retained shifts and the optional case and idea databases. -->
 
 Internal records are Markdown stored in `.shift/history.db`. Logical names such as `BOARD.md` and `knowledge/runbook-build.md` identify the current text. The board, owner rules, glossary, knowledge and documentation map are shared. Each chat edits its own working letter; pi distinguishes branches. Completed snapshots retain the text accepted at that shift.
 
@@ -61,7 +56,6 @@ For a recoverable draft, use `checkout`, edit the returned file, then `apply` wi
 Project documentation, settings and explicit file sources stay on disk. With `commit = true` working records stay file-backed for version control. Before switching an existing database-backed project to file sources, copy its current records to the desired paths and verify their contents. The archive preserves earlier versions.
 
 ## Private memory versions
-<!-- shift:summary Check backup coverage for internal records, project files and annotations, or recover a private repository. -->
 
 Versions are off by default. In a project with internal SQLite records, run `sft backup enable` to create a private local Git repository outside the project. Run `sft backup status` for its path, project branch, queue and last successful commit. Local history alone cannot recover a lost disk.
 
@@ -79,7 +73,6 @@ Use `sft backup log` and `sft backup diff COMMIT` to choose a version. To bring 
 To recover a project, use a trusted bare repository or a fresh bare clone of the remote. Run `sft backup restore BARE-REPO TARGET` for the local tip, or append a commit ID or the project branch from status. A shared repository requires an explicit selection. TARGET must have no `.shift`. Shift rebuilds and reopens the databases, compares their logical data with the selected tree and publishes the verified directory. Check the restored board, links, cases and settings. Backups stay disabled and old deliveries stay inactive. Keep the original repository until recovery is verified.
 
 ## Starting a project
-<!-- shift:summary Check first-start records, project glossary placement, decision language and recovery of a missing board. -->
 
 Shift does nothing in a project until it is started: no settings file, no records, no doctrine in the system prompt, no hints or notes, no change to the project's documents or Git exclude. The agent sees one tool, `shift_start`, and calls it only when the owner asks to start using Shift in the project. The call writes `.shift/settings.toml` with the initial settings, keeps `.shift/` out of the project's Git and creates an empty board and a permanent rule in OWNER.md. Both roles receive the rule to write decisions in the user's language until explicitly revoked. The optional `language` argument selects the wording of that initial rule (`ru` by default, or `en`). It does not set the UI or case language. A subsequent start leaves existing projects and revoked rules alone. The tool answers with the doctrine and the session's files, so the rest of the turn follows the same rules; the other tools are shown from the next message on. Starting is not a reason to write a letter, to shift or to create a case.
 
@@ -94,7 +87,6 @@ A project counts as started when it keeps any record of Shift's — the board, a
 Folders alone — `.shift/bin`, `.shift/beads`, `.shift/shifts` — are not records. A project that has only those is not started; once it is, `shift_guide(section="migration")` covers adopting them.
 
 ## Upgrading an existing project
-<!-- shift:summary Review an older project, choose where terms live and verify the archive and working records. -->
 
 ### Review the project first
 
@@ -153,7 +145,6 @@ Review old tracker references in owner decisions and project-authored map rules,
 Repeat `shift_setup(section="migration")`, compare records and retained shifts against the backup and check delivery of any waiting letter for this chat. A successful import alone does not verify the result. At level 1, update the board and working letter and resume work. At levels 2 and 3 a migration note is a one-time request to shift early after verification. Review the affected records and documentation, update the board, write a fresh four-section letter with the original task and next step, then call `shift` with `review` even before a hint. Use `wait` at level 2. At level 3 use `continue` for remaining work you can resume yourself, otherwise `wait`. On return check the board and resume the task. Do not repeat the migration shift just because an old backup remains.
 
 ## Board and project tasks
-<!-- shift:summary Decide what belongs on the shared board, in a task or in the next letter. -->
 
 Start a fresh working letter when a result would be costly to reconstruct. Keep it brief and update only what changes. Before shifting, check all four sections. For unfinished work, use the letter’s existing sections to record what has been verified, what to do or observe next, and which result will finish the task. Track cases on the Shift board and keep case-specific decisions on the card. A shift can proceed without a case. Put the card ID and next concrete step in the working letter when a chat needs to resume a tracked case.
 
@@ -164,7 +155,6 @@ The shared board returns in full. Read it when starting work in an existing proj
 Existing boards with Goal, Decisions and Dead ends can still be used for a shift. When revising one, carry forward any constraints that still affect current work and move lasting knowledge to its destination. Saved snapshots retain their original board text.
 
 ## OWNER.md, GLOSSARY.md, SHIFT.md
-<!-- shift:summary Choose recipients, review the OWNER token budget and maintain shared terms and the documentation map. -->
 
 The main session receives all three files at startup and after each shift. At startup and after compaction, an independently launched worker receives a short instruction and the available map, owner decisions and glossary from the project's configured paths. A missing map does not suppress the other records. Shift leaves map updates, extra files from `[files] always`, the board and letters to the main session. Listing those files in `[docs] dirs` gives workers no extra access. Worker tools, change notices and saved map entries use the same visibility rules. The owner record is filtered before it can supply an outline or a section. A regular document under an explicitly configured directory such as `.shift/docs` remains available. See [adapters](adapters.md#slots) for native child behavior. `shift_setup` reports the size of each file and the doctrine in characters and estimated tokens.
 
@@ -210,7 +200,6 @@ Reading or saving in one session leaves the other sessions' observations intact.
 A `> [!IMPORTANT]` block in a Managed document is pinned: the map shows it under the document with its section in every session — for the few lines an agent must always have in front of it without opening the document. GitHub draws the same quote as a highlighted note, so a person reading the document sees the line as important too. Pins are optional, and nothing is pinned until the agent pins it; past `[docs] max_pinned` the map, the report after a shift and the note after a run say so, and never refuse.
 
 ## Knowledge and where it goes
-<!-- shift:summary Choose a runbook, experience or mechanism and learn how to verify an explanation against the code. -->
 
 Record a procedure or pitfall as soon as you verify something another agent would otherwise have to rediscover. A first occurrence is enough. Search the map and update the closest existing topic before creating one. Workers send findings and evidence to the main session. Keep details specific to one case on its card and unresolved hypotheses in the letter’s `Unverified` section.
 
@@ -268,7 +257,6 @@ The main session sees the active `knowledge` setting at startup, in `shift_guide
 The map stays inside `.shift` in every project. Its logical name is `.shift/SHIFT.md`, stored in the working database by default. The placement decision applies to the documents and knowledge it points to. During an [upgrade](#upgrading-an-existing-project), a temporary marker identifies map rules staged for migration until the settings write succeeds. A retry preserves independent edits to the internal map. While an import is pending, session context and snapshots omit uncommitted rules.
 
 ## Settings
-<!-- shift:summary Choose a documentation mode, set the startup map budget, import navigation and bind private sections. -->
 
 In a new project, edit `[docs] shadow` in `.shift/settings.toml` to change the source list. Keep `dirs = []`. Use `exclude` for translations or other paths to omit. The tool argument `sources` is never a settings key.
 
@@ -316,6 +304,8 @@ To name a passage in plain text, read the file with `numbered=true`, inspect its
 
 Inspection reports the location (`exact`, `moved`, `changed`, `ambiguous` or `missing`) and hint state (`verified`, `empty` or `review`). Exact passages can survive line shifts and CRLF changes when their context and referenced definitions still match. A changed value, negation or link destination needs review. Each recipient gets a notice when a hint enters or leaves review. Open `doc_outline` for the reason and any candidate lines. A `candidate` only suggests where to look. A virtual section under review cannot be read by name. Use `shift_read(path=…, numbered=true)` without a section to check the current text. A real heading remains readable when its summary needs review. Read the current file and annotate again to confirm. Ambiguous or missing passages never redirect a read. File descriptions still apply to the entire version. Returning to a previously annotated version restores its hints in the same tree. A restore elsewhere requires review. Identical text can have a different purpose on another branch.
 
+**Pin a passage.** Read the numbered source and inspect the file. Use `shift_record(action="pin", path="manual.md", revision=…, section="Recovery rule", lines="7-8")` with a unique virtual title. The map shows the verified lines from the working tree. Pin only short rules needed on every task. The startup map keeps pins ahead of other hints and reports if even the paths and pins cannot fit together. Read the full map for omitted pins. The `max_pinned` setting warns about their combined length without removing them. Shift keeps the anchor private and leaves the file untouched. An optional `replacement` supplies a short outline hint. Check the location with `doc_outline` or `inspect`. If the passage changes or becomes ambiguous, check the source and pin it again. To keep the virtual section without pinning it, use `annotate` with its current lines and a summary. To delete it, use `annotate` with `lines="remove"` and an empty replacement.
+
 To try a Managed migration, first run `sft shadow-import` on an isolated copy. Review the candidate descriptions, summaries, conflicts, archived entries and pin counts. Resolve conflicts and preview again. Run `sft shadow-import --revision REV` to save private annotations for eligible project files. Previously imported files are skipped, preserving subsequent manual changes. Only `.md` files qualify for Managed import. The command leaves settings, Markdown and tables of contents alone. Switch to `dirs = []` and put the same public roots in `shadow`. Compare `sft map`, `sft links` and section reads. Imported files retain the archive flag and pinned blocks from the working copy. Shadow skips private paths such as `.shift/docs`. Restore the previous settings to return to Managed. Keep Managed when the project relies on automatic tables of contents, document checks or private documentation roots.
 
 When an open chat switches between Managed and Shadow Docs, Shift announces the new mode once. Reread the map for the current section names. For documents visible in both modes, the notice lists files whose text changed during the switch. It ignores the generated table of contents and differences in heading paths. Later edits identify sections as usual. Each observer keeps its own place, and the map already in the conversation stays intact.
@@ -337,7 +327,6 @@ A future schema change with a rename or a change in meaning must translate the p
 `.shift/` is the agent's own, with no git of its own. Whether the project's git takes it in is the owner's choice (`commit`); by default the mod adds it to the repository's local exclude file. This also covers migrations in disabled projects.
 
 ## Saved shifts
-<!-- shift:summary Check when a waiting letter expires, recover a missed restore or inspect retained shifts. -->
 
 The opening paragraph of “Where I am” supplies the history description. Put the essential work and result in two or three sentences (up to 400 characters). Following paragraphs and block elements stay in the full letter. Older clients can still supply an explicit description through `about`. A restore includes the current opening once in that letter and preceding history according to the project settings.
 
@@ -358,7 +347,6 @@ Pending and unsettled shifts, unconfirmed continuations and waits with an unknow
 To transfer a project, stop writers and copy the whole `.shift/` directory along with any project files selected by settings. The next session restores the saved letter. Use `sft case list` to open the transferred case board. Diverged copies have independent histories.
 
 ## What the mod refuses
-<!-- shift:summary Check which record errors, missing review or project conditions prevent a shift. -->
 
 In a project that has not started Shift, every tool but `shift_start` is refused, whatever the harness registered.
 

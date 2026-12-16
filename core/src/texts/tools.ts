@@ -186,12 +186,26 @@ export const TOOL_TEXTS: Record<string, ToolText> = {
       properties: {
         action: {
           type: 'string',
-          enum: ['list', 'read', 'replace', 'checkout', 'apply', 'drafts', 'discard', 'delete', 'import', 'inspect', 'confirm', 'annotate'],
+          enum: [
+            'list',
+            'read',
+            'replace',
+            'checkout',
+            'apply',
+            'drafts',
+            'discard',
+            'delete',
+            'import',
+            'inspect',
+            'confirm',
+            'annotate',
+            'pin',
+          ],
         },
         path: {
           type: 'string',
           description:
-            'Editable mapped document, instead of name. Use replace for source edits. In Shadow Docs inspect the path, then annotate with its revision and replacement. Omit section for the description, or name a heading for a summary. To create or rebind a virtual section, supply a unique section title and lines.',
+            'Editable mapped document, instead of name. Use replace for source edits. In Shadow Docs inspect the path, then annotate with its revision and replacement. Omit section for the description, or name a heading for a summary. To create or rebind a virtual section, supply a unique section title and lines. Use action pin with the same revision, section and lines to show that passage in the map. A summary is optional for pin.',
         },
         name: { type: 'string', description: 'BOARD.md, letter.md, OWNER.md, GLOSSARY.md, SHIFT.md or knowledge/<name>.md' },
         revision: {

@@ -70,7 +70,7 @@ export async function currentHints(project: Project, file: string, text: string)
 export async function shadowRecord(
   project: Project,
   path: string,
-  change?: { revision: string; section?: string | undefined; lines?: string | undefined; replacement: string },
+  change?: { revision: string; pin?: boolean; section?: string | undefined; lines?: string | undefined; replacement: string },
 ) {
   const file = documentPath(project, path)
   if (!project.settings.docs.shadow.length || !(await workerAccess(project)(file))) throw Error(SHADOW_PATH_ERROR)
@@ -83,7 +83,7 @@ export async function shadowRecord(
     const kept = await keepRecordsOut(project, 'history')
     if ('deny' in kept) throw Error(kept.deny)
     const saved = await archiveCall<{ revision: string }>(project, {
-      action: 'shadow-write',
+      action: change.pin ? 'shadow-pin' : 'shadow-write',
       file,
       revision,
       section,

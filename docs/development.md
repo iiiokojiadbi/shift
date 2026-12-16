@@ -1,7 +1,3 @@
----
-description: Set up a checkout, build the shared plugin, run checks, and prepare a local preview or npm package.
----
-
 # shift: development
 
 <!-- toc -->
@@ -15,14 +11,12 @@ description: Set up a checkout, build the shared plugin, run checks, and prepare
 <!-- /toc -->
 
 ## Tooling
-<!-- shift:summary Set up the package manager, formatter, type checker and Git hooks. -->
 
 Use Bun 1.4.5 or newer. Run `bun install` to install dependencies and Git hooks (lefthook). Bun runs Vite, the scripts and the test suites. `bun fmt` formats JavaScript, TypeScript and JSON and sorts imports according to `bunfig.toml`. Oxlint runs under Bun as a development dependency. The pre-commit hook applies lint fixes and formatting to staged files. TypeScript checks each project. npm is needed for packing and publishing.
 
 For a fresh clone, run `bun run setup:types` before the first type check or commit. This opens the installed client using the current profile with the built plugin in an empty temporary project. Select a development profile first if you have another copy enabled. Exit at the interactive prompt without submitting a message. The script saves only the host API declarations, built-in tool declarations and compiler settings under the adapter's ignored `.claude-plugin/types/`. Repeat after changing the host version. Building and packing work without this step.
 
 ## Commands
-<!-- shift:summary Find the build, type setup, test or package check for a checkout. -->
 
 | Command | What it does |
 |---|---|
@@ -53,7 +47,6 @@ For a second type-checking opinion, use `bun check --no-script -p core` or anoth
 The pre-commit hook formats staged files, builds once and runs the applicable checks in parallel. Standalone `test:*` commands prepare their own inputs. The internal `suite:*` commands reuse the current build.
 
 ## Tests
-<!-- shift:summary Choose a suite and identify the host or fixture it exercises. -->
 
 - **Workspace** — Set `SHIFT_TEST_BROWSER` to the path of a local Chromium executable and run `bun run test:workspace` for the CLI, HTTP, Markdown and browser checks. Without that variable the browser cases skip. Playwright Core uses the local browser and a disposable project, including a separate catalog and loopback server. The drag test checks that filters and unrelated cards stay mounted through a move and an external edit.
 - **Core** — `core/test/*.test.ts` uses the in-memory store in `memory.ts` and records from `data.ts` and `fixtures.ts`. `archive-fixture.ts` stands in for the native archive. Test behavior through the module's interface.
@@ -63,7 +56,6 @@ The pre-commit hook formats staged files, builds once and runs the applicable ch
 - **Codex** — `bun run test:codex` starts an isolated installed CLI with a loopback fixture model. It checks the actual model inputs, the wait and continue transitions, owner input arriving during a shift and the saved outcome without host text. The resume test restarts the App Server each turn, reopens the same thread by ID and compares the saved input prefix, instructions, tools and cache key. On Linux it also checks that a direct `codex exec` receives no Shift tools, doctrine or letter. The integration cases skip when the CLI is absent. Set `SHIFT_TEST_TARBALL` to an absolute path to exercise its installed manifest, hooks and MCP code.
 
 ## Installing for development
-<!-- shift:summary Prepare a private preview, update the CLI separately or switch a test profile to a saved build. -->
 
 ### Local previews
 
@@ -89,6 +81,5 @@ For local marketplace installs, run `bun run build` and register the absolute pa
 - opencode in place: link `adapters/npm` into `~/.config/opencode/plugins/` or a project's `.opencode/plugins/`; a folder loads its `server.ts`. Not beside the npm entry. The main tarball from `bun run pack:npm` loads as `"file:<path>.tgz"` in `plugins`; `plugin add` takes only the registry or git.
 
 ## Release
-<!-- shift:summary Find the procedure for publishing a verified build. -->
 
 The maintainer keeps the release procedure in the local Shift runbook **Releases**. A fresh clone includes the [catalog design](architecture.md#marketplace-catalogs) and the [release checks](../scripts/release-npm.ts). It does not include private runbooks. Obtain the procedure and publication approval from the owner before publishing.

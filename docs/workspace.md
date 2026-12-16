@@ -1,7 +1,3 @@
----
-description: Open when capturing ideas, using the local case board, registering a workspace or interpreting the documents and delivery evidence in the owner view.
----
-
 # Local workspace
 
 <!-- toc -->
@@ -14,7 +10,6 @@ description: Open when capturing ideas, using the local case board, registering 
 <!-- /toc -->
 
 ## Open a project
-<!-- shift:summary Select a project, open the global catalog or enable startup with the main agent. -->
 
 Install the shared npm package globally to expose `sft`. Run `sft web` from a project using Shift or pass `--project PATH`. Outside a project the command opens the global catalog. The catalog records the project UUID in `.shift/workspace-id`. After moving a project, run the command in its new location to reconnect the same ID. Use `--no-open` when a graphical browser is unavailable. Run `sft projects --json` for registered locations.
 
@@ -29,7 +24,6 @@ The server runs as a detached process bound to IPv4 loopback. Local clients can 
 Open **Memory versions** to check [private backups](records.md#private-memory-versions), inspect queued work and see the most recent local commit and push. Select a commit to read its changes as plain text. Reopen the page to refresh it after a sync. Configuration and recovery are available through `sft backup`.
 
 ## Configure the workspace
-<!-- shift:summary Set shared defaults, project preferences and the prefix for new card IDs. -->
 
 Run `sft settings --json` outside a project for the global defaults or inside a started project for its effective settings. Use `--project PATH` to select another project. Shift reads two optional files in order. `~/.shift/workspace.toml` sets your defaults and `<project>/.shift/workspace.toml` overrides only the fields you specify. The web catalog uses the global settings. Reopen the project or reload the page after editing a file.
 
@@ -70,7 +64,6 @@ language = "en"
 Open Project settings next to the theme control to set the prefix for future cards. Run `sft case prefix` to see it and `sft case prefix SHIFT` to change it. Use `--previous CASE` when setting a prefix to check the expected old value. This project-local value lives with the sequence in the case database. Use 1–12 ASCII letters and digits, starting with a letter. Shift uppercases the prefix. The default is `CASE`. Changing it after `CASE-4` gives the next card `SHIFT-5`. Existing IDs, links and the numeric sort order stay intact.
 
 ## Capture an idea
-<!-- shift:summary Capture groups and list items on one page, search the outline and save changes together. -->
 
 Open **Ideas** in its own sidebar section below Archive. The page contains headings and bullet lists. Each existing idea keeps its ID, title and points. Groups appear in creation order. Type in **New group** at the bottom and press Enter to begin the list, or save just the heading. Enter after a plain point inserts the next point. Enter on an empty point takes you to the next group heading. Click **New point** under a group to add to it. Click any text to edit it in place. The visual editor supports Markdown formatting and slash commands. Search matches the group title and its points.
 
@@ -89,7 +82,6 @@ sft idea item 1 new "Check links" --revision 2
 Use the ID and revision returned in your project. `sft idea item ID` lists numbered points. Supply a number and text to replace one, `new` to append, or a number and `--delete` to remove one. Pass the group revision for every change. Repeated `--point` values replace the list in order. Rename with `--title` alone to keep all points, use `--clear-points` to empty the list, or delete a group with `sft idea delete ID --revision N`. For a multi-group edit, run `sft idea save --help` for the JSON format. Use `--from FILE` or pipe the array to `--from -`. A conflict rolls back the entire batch. The CLI returns one result per operation in input order. Even with `--json`, unrelated groups are omitted. Use `sft idea list` to read the whole page.
 
 ## Work on a case
-<!-- shift:summary Edit Markdown blocks, link project records and cases, and resolve concurrent changes from the browser and CLI. -->
 
 Run `sft` without arguments for a command map, `sft case` or `sft idea` for a group, and `sft case edit --help` for individual flags. For agent work, use the following entry points.
 
@@ -166,7 +158,6 @@ An epic accepts repeated `--link ID` arguments on create or edit and `--unlink I
 Use `sft case --help` for the case commands and `sft case edit --help` for editable fields, statuses and an example. A visible board, archive, session context list or activity log refreshes when you return to the browser tab and every 15 seconds while you watch. An open case editor keeps its draft. Read the revision before editing fields. A conflict keeps the other writer's changes and leaves the editor open. Read the latest version and reconcile the edit. Independent comments append transactionally. The agent works on the same cases through `sft`. A shift can proceed without opening the board.
 
 ## Edit documentation and owner decisions
-<!-- shift:summary Open real or virtual document sections, edit decision recipients and handle revision conflicts. -->
 
 Editable documents and Decisions open directly in the visual editor. Save and Cancel have a fixed place above the text. Selecting text and following links leave the record unchanged. Opening a section from the map keeps that section in view while editing. Save checks the full revision and preserves the surrounding text. The editor and agent share [document revisions](records.md#layout). If saving conflicts, reopen the full item and reconcile the draft with the latest text. A lock marks read-only blocks. Frontmatter stays at the top when you move other blocks. Use the project file or record tools for frontmatter, map hints and other protected blocks. When Shift generates the table of contents, edit the document headings to update its entries on save. Select Save or press Ctrl+Enter (Cmd+Enter on macOS) to write changes. Cancel asks before dropping unsaved edits.
 
@@ -196,7 +187,6 @@ sft decisions temporary "Keep the old link" --group Documentation --until "All r
 The browser validates [owner decisions](records.md#ownermd-glossarymd-shiftmd) and local knowledge on save. If a record changed elsewhere, the draft stays open. Copy your changes and reopen the editor to merge them with the new version. A save request may contain up to 1 MiB of JSON.
 
 ## Read the context
-<!-- shift:summary Inspect document navigation, compare startup and full map sizes and check the activity log. -->
 
 Open **SHIFT** in the sidebar to read the current project records. Only readable records appear. File-backed entries must resolve to readable `.md` or `.markdown` files inside the project. Links to the working letter or owner decisions are excluded. `SHIFT.md` opens the interactive map, `GLOSSARY.md` defines project terms and `BOARD.md` holds the agent’s goals and current focus. The working letter stays with the agent. These views are read-only. **Decisions** remains the place to read and edit owner rules. **Documentation** lists mapped documents. **Knowledge** groups local procedures under **Runbooks** and lessons, traps and observations under **Experience**. Open either side to follow a link, add a connection or remove it without editing the text.
 

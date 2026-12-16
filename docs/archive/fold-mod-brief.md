@@ -1,6 +1,5 @@
 ---
 archived: true
-description: Why the original pointwise fold was replaced by a whole shift, including experiments and risks.
 ---
 
 # fold-mod: brief for the agent who will build the MVP

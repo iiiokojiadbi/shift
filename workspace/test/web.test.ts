@@ -1,5 +1,7 @@
 import { expect, test } from 'bun:test'
 import { visit } from 'unist-util-visit'
+import { renderMap } from '../../core/src/docs'
+import { DEFAULT_SETTINGS } from '../../core/src/settings'
 import { caseList } from '../case-list'
 import { criteria } from '../criteria.mjs'
 import { addDecision, decisionPage, saveDecisionPage } from '../decisions'
@@ -211,4 +213,24 @@ test('mixed permanent recipients need explicit reassignment and temporary change
   expect(() => addDecision(s, 'permanent', 'Legacy', 'New')).toThrow('Mixed recipients')
   expect(addDecision(s, 'temporary', 'Legacy', 'Short', 'done')).toStartWith(s)
   expect(addDecision(s, 'permanent', 'Legacy', undefined, undefined, 'worker')).toBe(s.replace('main', 'worker'))
+})
+
+test('a private pin stays a section target while imported quote labels remain plain text', () => {
+  const path = 'docs/manual.txt'
+  const map = renderMap(
+    [
+      {
+        path,
+        description: null,
+        sections: [],
+        pins: [
+          { section: 'Legacy', text: 'Old block' },
+          { section: 'Recovery', text: 'Restore once.', virtual: true },
+        ],
+      },
+    ],
+    { ...DEFAULT_SETTINGS.docs, dirs: [], shadow: ['docs'] },
+    [],
+  )
+  expect(mapLinks(map).filter(row => row.section)).toEqual([expect.objectContaining({ path, section: 'Recovery' })])
 })

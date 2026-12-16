@@ -726,8 +726,9 @@ function shadowDocs(snapshot: ShadowIndex, targets: LinkTarget[]) {
       continue
     }
     if (!shape.archived) targets.push(shadowTarget(path, shape))
-    const sections = shadowSections(shape, hints)
-    docs.push({ path, description: hints?.description || null, sections, pins: shape.pins ?? [], archived: !!shape.archived })
+    const sections = shadowSections(shape, hints).filter(row => !row.pin)
+    const pins = [...(shape.pins ?? []), ...(hints?.pins ?? [])]
+    docs.push({ path, description: hints?.description || null, sections, pins, archived: !!shape.archived })
   }
   return docs
 }
@@ -787,6 +788,7 @@ export function savedHeader(path: string, text: string) {
 
 // Each active entry keeps its sections regardless of the size of its siblings.
 export function renderMap(docs: readonly Doc[], settings: DocsSettings, missing: readonly string[], knowledge = ''): string {
+  const start = settings.shadow.length ? `<!-- ${MOD}:docs — Shadow Docs -->` : MAP_START
   const dirs = docRoots(settings)
   const end = [...(knowledge ? ['', '## Knowledge', '', knowledge] : []), '', MAP_END]
   if (dirs.length === 0) {
@@ -810,7 +812,7 @@ export function renderMap(docs: readonly Doc[], settings: DocsSettings, missing:
           entry =>
             `- ${entryName(entry)} — ${isFile(entry) ? 'no such file' : missing.includes(entry) ? 'no such folder' : 'no documents'}`,
         )
-  if (docs.length === 0) return [MAP_START, '', `## Documents`, '', 'none:', ...empty, ...end].join('\n')
+  if (docs.length === 0) return [start, '', `## Documents`, '', 'none:', ...empty, ...end].join('\n')
   const folders = new Map<string, Doc[]>()
   for (const doc of docs) {
     const folder = dirname(doc.path)
@@ -838,7 +840,7 @@ export function renderMap(docs: readonly Doc[], settings: DocsSettings, missing:
   const pins = pinnedOver(docs, settings)
 
   return [
-    MAP_START,
+    start,
     '',
     `## Documents`,
     '',
@@ -1069,10 +1071,11 @@ export async function refreshDocs(project: Project, { tocs = true }: { tocs?: bo
 // every line of the block under it starting with " · ", a list item's own marker replaced.
 function pinRows(pins: readonly Pin[]): string[] {
   return pins.flatMap(pin => [
-    `  pinned${pin.section === null ? '' : ` (${pin.section})`}:`,
+    // A virtual pin remains a section link in the map and the reference picker.
+    ...(pin.virtual ? [`  - ${pin.section}`, '    pinned:'] : [`  pinned${pin.section === null ? '' : ` (${pin.section})`}:`]),
     ...pin.text
       .split('\n')
-      .map(line => line.trim().replace(/^[-*+] +/, ''))
+      .map(line => (pin.virtual ? line : line.trim().replace(/^[-*+] +/, '')))
       .filter(line => line !== '')
       .map(line => `    · ${line}`),
   ])
@@ -1084,7 +1087,7 @@ export function pinnedOver(docs: readonly Doc[], settings: DocsSettings): string
 
   return size <= settings.maxPinned
     ? null
-    : `Pinned: ${size} characters, over \`[docs] max_pinned = ${settings.maxPinned}\` in the settings — every block still shows. Unpin what is not needed in every task, or tell the owner to raise the limit.`
+    : `Pinned: ${size} characters, over \`[docs] max_pinned = ${settings.maxPinned}\` in the settings — every block still shows in the full map. Unpin what is not needed in every task, or tell the owner to raise the limit.`
 }
 
 // What the map shows of a document.

@@ -41,9 +41,11 @@ function compact(item: MapItem) {
     if (!groups.length || /^  (?:- |pinned|↳)/.test(line)) groups.push([])
     groups.at(-1)!.push(line)
   }
-  const linked = (group: string[]) => group.some(line => line.trimStart().startsWith('↳ ')) || group[0]?.startsWith('  pinned')
+  const pinned = (group: string[]) => group[0]?.startsWith('  pinned') || (group[1] === '    pinned:' && group[2]?.startsWith('    · '))
+  const pins = groups.filter(pinned)
+  const linked = (group: string[]) => pinned(group) || group.some(line => line.trimStart().startsWith('↳ '))
   const selected = groups.filter(group => linked(group) || (group[0]?.endsWith('\\') && group.length > 1))
-  const priority = groups.some(linked) ? 2 : description !== 'missing' || selected.length || virtual ? 1 : 0
+  const priority = pins.length ? 3 : groups.some(linked) ? 2 : description !== 'missing' || selected.length || virtual ? 1 : 0
   const fold = (groups: string[][]) => [first, counts, ...groups.flat()].join('\n')
   const brief = fold(selected)
   // A tiny unannotated entry can cost less than its detailed counters.
@@ -57,11 +59,12 @@ function compact(item: MapItem) {
     brief,
     index,
     linked: fold(selected.filter(linked)),
-    short: fold([]),
+    short: fold(pins),
     plain: priority ? entry : bare,
     // Prefer keeping the cost of opening a book over a small heading count.
     book: index === brief,
-    described: first!,
+    described: [first, ...pins.flat()].join('\n'),
+    minimal: [bare, ...pins.flat()].join('\n'),
     bare,
   }
 }
@@ -85,7 +88,8 @@ export function fitDocuments({ full, limit, items }: MapBudget, count: Count): S
   const complete = { text: full, tokens: fullTokens, fullTokens, folded: [], overflow: [], reserveUsed: 0 }
   if (fullTokens <= limit) return complete
   const rows = items.map(compact)
-  const join = () => [header, directions, ...rows.map(r => r.text).filter(Boolean)].join('\n\n')
+  const over = /^Pinned: /m.test(full) ? 'Over max_pinned. ' : ''
+  const join = () => [header, over + directions, ...rows.map(r => r.text).filter(Boolean)].join('\n\n')
   const folded = () => rows.filter(r => r.text !== r.original).map(r => r.path)
   let cost = 0
   function check() {
@@ -101,14 +105,14 @@ export function fitDocuments({ full, limit, items }: MapBudget, count: Count): S
     if (!costs.has(text)) costs.set(text, count(text))
     return costs.get(text)!
   }
-  for (const level of ['brief', 'index', 'plain', 'linked', 'short', 'described', 'bare'] as const) {
+  for (const level of ['brief', 'index', 'plain', 'linked', 'short', 'described', 'minimal'] as const) {
     const savings = rows
       .filter(row => row.text !== row[level])
       .map(row => ({ row, gain: weight(row.text) - weight(row[level]) }))
       .filter(x => x.gain > 0)
       .sort((a, b) => {
         if (level === 'plain' && a.row.book !== b.row.book) return a.row.book ? 1 : -1
-        if (level === 'bare' && a.row.priority !== b.row.priority) return a.row.priority - b.row.priority
+        if (level === 'minimal' && a.row.priority !== b.row.priority) return a.row.priority - b.row.priority
         return b.gain - a.gain
       })
     let i = 0
@@ -124,8 +128,24 @@ export function fitDocuments({ full, limit, items }: MapBudget, count: Count): S
   }
   // Before using the reserve, try all paths with just a directory pointer.
   // Removing one complete row at a time must never add counters or headings.
-  const directory = [header, 'Use doc_outline(path) for files and folders.'].join('\n\n')
-  const list = () => [directory, ...rows.map(row => row.text).filter(Boolean)].join('\n')
+  let direction = over ? over + 'Use doc_outline(path).' : 'Use doc_outline(path) for files and folders.'
+  const list = () => [header, '', direction, ...rows.map(row => row.text).filter(Boolean)].join('\n')
+  // Keep passages until even the paths and pins alone would overflow.
+  // Announce any loss inside the base budget, never in the path reserve.
+  const pinned = rows.filter(row => row.priority === 3)
+  if (pinned.length && count(list()) > limit) {
+    direction = over + 'Pins omitted. See SHIFT.md.'
+    const order = pinned.map(row => ({ row, gain: weight(row.text) - weight(row.bare) })).sort((a, b) => b.gain - a.gain)
+    let remaining = count(list())
+    for (const { row, gain } of order) {
+      row.text = row.bare
+      remaining -= gain
+      if (remaining <= limit) {
+        remaining = count(list())
+        if (remaining <= limit) break
+      }
+    }
+  }
   const byFolder = new Map<string, number>()
   for (const row of rows) {
     const folder = dirname(row.path)

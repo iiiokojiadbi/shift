@@ -1,7 +1,3 @@
----
-description: The idea and the loop: why the agent shifts itself, the five steps of a shift, how the model sees it and in what order a shift hands its work back, what is out of scope, the open questions. Before changing how the mod works.
----
-
 # shift: concept
 
 <!-- toc -->
@@ -24,7 +20,6 @@ The project is narrow: only this loop. Not a transport between sessions, not orc
 Shift is not in a project until the owner asks for it. Until then it writes nothing there, adds nothing to the prompt and shows the agent one tool, `shift_start`. The start writes the settings, an empty board and one shared decision about language, and from then on the loop above runs. See [Starting a project](records.md#starting-a-project).
 
 ## The loop
-<!-- shift:summary Follow a shift from updating records through the next turn or recovery after an uncertain outcome. -->
 
 The [support level](../README.md#support-levels) determines how far the loop goes. At level 1 the agent keeps its records current and checks them again after a host reset. At level 2 it can shift and wait. Level 3 also lets it resume independently.
 
@@ -37,7 +32,6 @@ The [support level](../README.md#support-levels) determines how far the loop goe
 The digest carries reasoning, the letter gives the next step and the board sets the shared focus. When the letter names a card, the agent can reopen it with `sft case show ID --json`. [Project records and retention](records.md)
 
 ## How the model sees it
-<!-- shift:summary See which instructions, terms and records reach the agent. -->
 
 - **Give instructions when needed.** The main prompt opens with the role of project records and the letter in resuming work, then gives the [active knowledge placement](records.md#knowledge-and-where-it-goes), the work rules and the timing of a shift. The host supplies tool descriptions. Before unfamiliar edits the agent requests a [short guide section](records.md) for that operation. A final hint or an explicit shift command includes the letter checklist. Workers have their own instructions and do not need access to the guide.
 - **Use "shift" in Shift's instructions.** Harness terms such as "compaction" can prompt a model to write a summary instead of calling the tool. The adapters translate harness outcomes for the agent.
@@ -46,14 +40,12 @@ The digest carries reasoning, the letter gives the next step and the board sets 
 - **Language.** Keep code, docs, prompts and tool descriptions in English. Follow the owner's language decision for the owner record.
 
 ## Out of scope
-<!-- shift:summary Check the boundaries before proposing selective folding or additional memory layers. -->
 
 - folding an arbitrary range, restoring a folded part, a hierarchy of folds;
 - transport and communication between sessions;
 - inferring decisions or knowledge automatically. The first start supplies only the default language rule.
 
 ## Open questions
-<!-- shift:summary Review unresolved questions about recent turns and hint delivery. -->
 
 1. **A shared policy for recent turns.** Adapters inherit their harness's retention behavior. See [adapter slots](adapters.md#slots) before trying to standardize it.
 2. **A hint outside the conversation history.** Current hints use the delivery paths in [Hints](hints.md#delivery).

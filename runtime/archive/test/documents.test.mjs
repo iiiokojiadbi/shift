@@ -245,3 +245,41 @@ test('Shadow reads invalidate an editor revision after observing a removed file'
   assert.equal(await call({ action: 'document-write', revision, text: 'Old draft' }), null)
   assert.equal(readFileSync(path, 'utf8'), 'A')
 })
+
+test('A warm private pin reuses the outline without persisting the quoted passage or touching either store', async t => {
+  const { path, call, inspect, root } = fixture(t)
+  const text = 'Keep this uniquely identified passage in front of the reader.'
+  writeFileSync(path, '# Heading\n' + text + '\n')
+  const { revision } = await call({ action: 'shadow-inspect' })
+  await call({ action: 'shadow-pin', revision, section: 'Rule', lines: '2' })
+  const query = { action: 'shadow-list', metadata: true, cache: true, paths: ['guide.md'] }
+  const original = Date.now
+  try {
+    Date.now = () => original() + 3000
+    const warm = await call(query)
+    assert.equal(warm.entries['guide.md'].hints.pins[0].text, text)
+    const key = contentID('guide.md')
+    const shape = inspect(db => db.get('shadow-shape/' + key))
+    assert.equal(shape.hints.sections[0].pin, true)
+    assert.equal(JSON.stringify(shape).includes(text), false)
+    assert.equal(inspect(db => db.get('shadow-stat/' + key)).trusted, true)
+    const generation = inspect(db => db.revision())
+    const history = openStore(join(root, '.shift/history.db'), true)
+    try {
+      const prior = history.revision()
+      assert.deepEqual(await call(query), warm)
+      assert.equal(history.revision(), prior)
+      assert.equal(JSON.stringify(history.get('shadow:' + key)).includes(text), false)
+    } finally {
+      history.close()
+    }
+    assert.equal(
+      inspect(db => db.revision()),
+      generation,
+    )
+    writeFileSync(path, '# Heading\nChanged\n')
+    assert.equal((await call(query)).entries['guide.md'].hints.pins, undefined)
+  } finally {
+    Date.now = original
+  }
+})

@@ -125,9 +125,9 @@ export function headings(text: string, shadow: HeadingMode = false): Heading[] {
 
 export type MappedSection = { title: string; summary: string }
 
-export type ShadowSection = MappedSection & { first?: number; after?: number }
+export type ShadowSection = MappedSection & { first?: number; after?: number; pin?: boolean }
 export type ShadowReview = { title: string; virtual?: boolean; reason: string; candidate?: { first: number; after: number } }
-export type ShadowHints = { managed?: boolean; description: string; sections: ShadowSection[]; reviews?: ShadowReview[] }
+export type ShadowHints = { managed?: boolean; pins?: Pin[]; description: string; sections: ShadowSection[]; reviews?: ShadowReview[] }
 
 export function reviewLabel(row: ShadowReview) {
   const { candidate } = row
@@ -204,7 +204,7 @@ const PIN = /^ {0,3}> ?\[!IMPORTANT\]\s*$/
 const QUOTED = /^ {0,3}> ?/
 
 // A pinned block: a `> [!IMPORTANT]` quote, as GitHub draws it, outside code fences.
-export type Pin = { section: string | null; text: string }
+export type Pin = { section: string | null; text: string; virtual?: boolean }
 
 // The pinned blocks of a text: each one's lines without their `> `, and the `##` or `###` section it is in.
 export function pinned(text: string): Pin[] {
