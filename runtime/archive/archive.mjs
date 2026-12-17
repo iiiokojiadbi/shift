@@ -3,7 +3,7 @@ import { dirname, join } from 'node:path'
 import { addressOperation } from './addresses.mjs'
 import { commitWrite, report, retryIfNeeded } from './backup.mjs'
 import { contextCall } from './context.mjs'
-import { documentCall, glossaryText, shadowMap, shadowOperation, shadowRecords } from './documents.mjs'
+import { documentCall, glossaryText, publishCleanup, shadowMap, shadowOperation, shadowRecords } from './documents.mjs'
 import { prepareMechanism } from './mechanisms.mjs'
 import { mayCreate, missingArchive, readActions, transact } from './operations.mjs'
 import { draftOperation } from './records.mjs'
@@ -25,6 +25,7 @@ const writeActions = new Set([
   'shadow-pin',
   'shadow-select',
   'shadow-import',
+  'shadow-clean',
   'link-add',
   'link-remove',
 ])
@@ -187,27 +188,28 @@ export async function archiveCall(path, raw) {
     const inspected = prepareMechanism(path, r, raw.sources)
     if (inspected) return inspected
   }
-  const shadow = [
-    'shadow-list',
-    'shadow-inspect',
-    'shadow-write',
-    'shadow-pin',
-    'shadow-select',
-    'shadow-import',
-    'shadow-preview',
-  ].includes(r.action)
+  const cleanup = r.action === 'shadow-clean' || r.action === 'shadow-clean-preview'
+  const shadow =
+    cleanup ||
+    ['shadow-list', 'shadow-inspect', 'shadow-write', 'shadow-pin', 'shadow-select', 'shadow-import', 'shadow-preview'].includes(r.action)
   if (r.action === 'shadow-select') {
     if (raw.selection !== null && (!Array.isArray(raw.selection) || !raw.selection.every(name => typeof name === 'string' && name.trim())))
       throw Error('Expected section titles')
     r.selection = raw.selection
   }
-  if (['shadow-list', 'shadow-import', 'shadow-preview'].includes(r.action)) {
+  if (cleanup || ['shadow-list', 'shadow-import', 'shadow-preview'].includes(r.action)) {
     if (!Array.isArray(raw.paths) || !raw.paths.every(path => typeof path === 'string')) throw Error('Invalid document selection')
     r.paths = raw.paths
     r.stampsOnly = raw.stampsOnly === true
   }
   if (r.action === 'shadow-list' && raw.metadata === true)
     return withAnnotations(path, r.paths, (records, sameDirectory) => shadowMap(path, records, raw.cache === true, sameDirectory))
+  if (r.action === 'shadow-clean') {
+    // Commit both versions before replacing any files. Reacquire the writer
+    // and check the receipt so a concurrent annotation cannot be lost.
+    const plan = await onArchive(path, r, true, store => shadowOperation(path, store, r))
+    return onArchive(path, r, true, store => publishCleanup(path, store, plan))
+  }
   return onArchive(path, r, shadow, store => (shadow ? shadowOperation(path, store, r) : transact(store, r)))
 }
 

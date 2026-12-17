@@ -48,7 +48,10 @@ export async function execute() {
       revision: { type: 'string' },
       'no-open': { type: 'boolean' },
       ...Object.fromEntries(
-        ['history', 'letters', 'archive', 'open', 'clear-points', 'check', 'uncheck', 'delete'].map(name => [name, { type: 'boolean' }]),
+        ['history', 'letters', 'archive', 'open', 'clear-points', 'check', 'uncheck', 'delete', 'clean'].map(name => [
+          name,
+          { type: 'boolean' },
+        ]),
       ),
       ...Object.fromEntries(
         [
@@ -113,7 +116,33 @@ export async function execute() {
     return output(data, values.json)
   }
   if (key === 'glossary-export') return output(await exportGlossary(project, values.revision), values.json)
-  if (key === 'shadow-import') return output(await shadowImport(project, values.revision), values.json)
+  if (key === 'shadow-import' || key === 'shadow-cleanup') {
+    const mode = key === 'shadow-cleanup' ? 'imported' : values.clean ? 'switch' : undefined
+    const result = await shadowImport(project, values.revision, mode)
+    if (values.json || !mode) return output(result, values.json)
+    const conflicts = result.documents.filter(row => row.conflicts)
+    return [
+      result.revision ? 'Preview' : 'Applied',
+      result.switching
+        ? `Switch to Shadow Docs at ${JSON.stringify(result.roots)}. The map also includes eligible .mdx and .txt files.`
+        : 'Previously imported Markdown in Shadow Docs',
+      `${result.imported} imports, ${result.comments} shift:summary lines, ${result.review} hints needing review.`,
+      ...result.documents.map(
+        row =>
+          `${row.path} — ${row.conflicts?.join(', ') ?? row.status}, remove ${row.lines.length}, keep ${row.retained.length} markers, review ${row.review.length} hints`,
+      ),
+      'Review retained markers, frontmatter, contents lists and public pins in context. Use --json for details.',
+      conflicts.length
+        ? 'Resolve conflicts and preview again.'
+        : !result.switching && !result.comments
+          ? 'No comments to remove.'
+          : result.revision
+            ? `Apply with sft ${key}${values.clean ? ' --clean' : ''} --revision ${result.revision}`
+            : '',
+    ]
+      .filter(Boolean)
+      .join('\n')
+  }
   if (key === 'settings') return output(workspaceSettings(root), values.json)
   let result
   if (key === 'projects') result = await projects()

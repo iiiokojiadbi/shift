@@ -152,7 +152,7 @@ export function reviewLabel(row: ShadowReview) {
   return `${row.title || 'File description'} — needs review (${row.reason}${where})`
 }
 
-export function mappedSections(text: string): (MappedSection & Pick<Heading, 'line'>)[] {
+export function managedSections(text: string) {
   const lines = text.split('\n')
   return headings(text)
     .filter(heading => heading.level === 2)
@@ -160,8 +160,12 @@ export function mappedSections(text: string): (MappedSection & Pick<Heading, 'li
       let at = heading.line
       while (at < lines.length && !lines[at]?.trim()) at++
       const comment = /^ {0,3}<!-- shift:summary[ \t]+((?:(?!-->).)*?)[ \t]*-->[ \t\r]*$/.exec(lines[at] ?? '')
-      return { title: heading.title, line: heading.line, summary: comment?.[1]?.trim() ?? '' }
+      return { title: heading.title, line: heading.line, summary: comment?.[1]?.trim() ?? '', commentLine: at + 1 }
     })
+}
+
+export function mappedSections(text: string): (MappedSection & Pick<Heading, 'line'>)[] {
+  return managedSections(text).map(({ title, line, summary }) => ({ title, line, summary }))
 }
 
 export function mapSectionRows(sections: readonly MappedSection[]): string[] {

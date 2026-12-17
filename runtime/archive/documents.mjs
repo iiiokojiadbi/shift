@@ -17,7 +17,17 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { anchorIndex, characterCount, documentFile, managedNavigation, outlineText, shadowMode, shadowShape } from './anchors.mjs'
+import {
+  anchorIndex,
+  characterCount,
+  documentFile,
+  managedNavigation,
+  outlineText,
+  parseSettings,
+  shadowMode,
+  shadowSettings,
+  shadowShape,
+} from './anchors.mjs'
 import { contentID } from './records.mjs'
 import { openStore } from './store.mjs'
 
@@ -114,24 +124,29 @@ function document(db, root, request) {
   if (!create && (base === null || revision !== current.revision)) return null
   if (typeof text !== 'string' || !text.trim() || text.includes('\0') || !text.isWellFormed()) throw Error('Expected nonempty UTF-8 text')
   if (base === text) return observed
+  const conflict = replaceFile(root, path, file, base, text, create)
+  if (conflict) {
+    observe(conflict.last)
+    return null
+  }
+  return observe(text)
+}
+
+function replaceFile(root, path, file, base, text, create, markdown = true) {
   const temporary = join(dirname(file), `.shift-${randomUUID()}.tmp`)
   writeFileSync(temporary, text, { flag: 'wx', mode: 0o600 })
   try {
     const mode = lstatSync(file, { throwIfNoEntry: false })?.mode
     if (mode !== undefined) chmodSync(temporary, mode & 0o777)
-    const actual = physical(root, path)
+    const actual = physical(root, path, markdown)
     if (!actual) throw Error('Linked or invalid Markdown path')
     const last = contents(actual)
-    if (last !== base) {
-      observe(last)
-      return null
-    }
+    if (last !== base) return { last }
     if (create) linkSync(temporary, file)
     else renameSync(temporary, file)
   } finally {
     if (lstatSync(temporary, { throwIfNoEntry: false })) unlinkSync(temporary)
   }
-  return observe(text)
 }
 
 export async function documentCall(history, request, record) {
@@ -209,14 +224,15 @@ function navigation(root, record, source) {
   const anchors = () => (index ??= anchorIndex(source.text, shadowMode(record.path)))
   for (const row of saved.sections) {
     const { title, summary, virtual } = row
-    if (!row.anchor && source.current) {
+    if (!row.anchor && source.current && !row.pending) {
       hints.sections.push({ title, summary })
       continue
     }
-    const { verified, ...match } =
+    const { verified: located, ...match } =
       row.source === source.digest
         ? { verified: true, location: 'exact', first: row.anchor.first, after: row.anchor.after }
         : anchors().locate(row)
+    const verified = located && !row.pending
     const state = verified ? (summary || row.pin ? 'verified' : 'empty') : 'review'
     if (row.pin) match.pin = true
     positions.push({ title, virtual, state, ...match, ...(!verified && summary ? { unverified: summary } : {}) })
@@ -259,7 +275,7 @@ function cacheForMap(history) {
 // an access time on hits or stamp a failed read as clean.
 const tick = 2000
 // Includes file and outline sizes measured with o200k_base. Bump when either representation changes.
-const indexVersion = 9
+const indexVersion = 10
 
 // Keep large outlines off SQLite overflow pages as far as possible. A scan
 // looks up adjacent keys repeatedly, even when none of the Markdown changed.
@@ -402,6 +418,7 @@ export function shadowMap(history, records, cache, sameDirectory) {
 
 export function shadowOperation(history, store, r) {
   const root = realpathSync(dirname(dirname(history)))
+  if (r.action === 'shadow-clean' || r.action === 'shadow-clean-preview') return prepareCleanup(root, store, r)
   if (r.action === 'shadow-preview' || r.action === 'shadow-import') return importManaged(root, store, r)
   if (r.action === 'shadow-list') {
     const entries = {}
@@ -499,6 +516,43 @@ export function shadowOperation(history, store, r) {
   return publish(updated)
 }
 
+const markerID = ({ title, summary }) => contentID(JSON.stringify([title, summary]))
+
+function importedRecord(root, record, snapshot, report) {
+  const tree = contentID(root)
+  const { description, sections } = report
+  const { saved, anchors } = navigation(root, record, snapshot)
+  const next = {
+    description: saved.descriptionPending ? '' : saved.description || description,
+    ...(saved.descriptionPending ? { descriptionPending: true } : {}),
+    sections: [...saved.sections],
+  }
+  const conflicts = []
+  if (description && saved.description && description !== saved.description) conflicts.push('description')
+  if (/<!--\s*\/?shift:docs/.test(description)) conflicts.push('reserved marker')
+  for (const { title, summary } of sections) {
+    try {
+      if (!title || /<!--\s*\/?shift:docs/.test(title + summary)) throw Error('Invalid heading or hint')
+      const old = next.sections.find(row => row.title === title)
+      if (old && (old.summary !== summary || old.virtual)) throw Error('Different private hint')
+      if (!old) next.sections.push({ title, summary, source: snapshot.digest, anchor: anchors().capture(title) })
+    } catch (error) {
+      conflicts.push(`${title}: ${error.message}`)
+    }
+  }
+  // Never promote a previous description or a stale section to a new file version.
+  if (!snapshot.current && (saved.description || saved.sections.length)) conflicts.push('previous version')
+  if (conflicts.length) {
+    report.conflicts = conflicts
+    return record
+  }
+  report.status = 'ready'
+  const versions = record.versions.filter(row => row !== snapshot.current)
+  versions.unshift({ digest: snapshot.digest, tree, hints: next })
+  const markers = { ...record.markers, [tree]: sections.map(markerID) }
+  return { ...record, versions, markers, managed: [...(record.managed ?? []), tree], revision: randomUUID() }
+}
+
 // Rebuild the preview under the same SQLite writer as the commit. A single
 // conflict prevents all writes. Per-tree receipts protect subsequent removals.
 function importManaged(root, store, request) {
@@ -520,31 +574,8 @@ function importManaged(root, store, request) {
       report.status = 'already imported'
       continue
     }
-    const { saved, anchors } = navigation(root, record, snapshot)
-    const next = { description: saved.description || description, sections: [...saved.sections] }
-    const conflicts = []
-    if (description && saved.description && description !== saved.description) conflicts.push('description')
-    if (/<!--\s*\/?shift:docs/.test(description)) conflicts.push('reserved marker')
-    for (const { title, summary } of sections) {
-      try {
-        if (!title || /<!--\s*\/?shift:docs/.test(title + summary)) throw Error('Invalid heading or hint')
-        const old = next.sections.find(row => row.title === title)
-        if (old && (old.summary !== summary || old.virtual)) throw Error('Different private hint')
-        if (!old) next.sections.push({ title, summary, source: snapshot.digest, anchor: anchors().capture(title) })
-      } catch (error) {
-        conflicts.push(`${title}: ${error.message}`)
-      }
-    }
-    // Never promote a previous description or a stale section to a new file version.
-    if (!snapshot.current && (saved.description || saved.sections.length)) conflicts.push('previous version')
-    if (conflicts.length) {
-      report.conflicts = conflicts
-      continue
-    }
-    report.status = 'ready'
-    const versions = record.versions.filter(row => row !== snapshot.current)
-    versions.unshift({ digest: snapshot.digest, tree, hints: next })
-    changes.push({ ...record, versions, managed: [...(record.managed ?? []), tree], revision: randomUUID() })
+    const updated = importedRecord(root, record, snapshot, report)
+    if (updated !== record) changes.push(updated)
   }
   const revision = contentID(JSON.stringify(revisions))
   if (request.action === 'shadow-preview') return { revision, documents: reports }
@@ -577,4 +608,183 @@ export function absentAddress(history, store, path) {
 export function knowledgeContents(history, path) {
   const file = physical(realpathSync(dirname(dirname(history))), path, false)
   return file ? contents(file) : null
+}
+
+const cleanupConflict = 'Revision conflict. Preview Shadow Docs cleanup again.'
+const settingsPath = '.shift/settings.toml'
+
+function checkSettings(root, expected) {
+  const file = physical(root, settingsPath, false)
+  if (!file || contents(file) !== expected) throw Error(cleanupConflict)
+  return file
+}
+
+function cleanupSettings(before, switching) {
+  if (before === null) throw Error('Create .shift/settings.toml with the intended Managed roots before cleanup.')
+  const parsed = parseSettings(before)
+  if (typeof parsed === 'string') throw Error(parsed)
+  const { dirs, shadow } = parsed.settings.docs
+  if (!switching) {
+    if (!shadow.length) throw Error('Use shadow-cleanup only in Shadow Docs.')
+    return { settings: before, roots: shadow }
+  }
+  if (!dirs.length || dirs.some(dir => dir.split('/').some(part => /^\.(git|shift)$/i.test(part))))
+    throw Error('Select public Managed documentation roots before switching to Shadow Docs.')
+  const text = shadowSettings(before)
+  const next = parseSettings(text)
+  if (typeof next === 'string' || JSON.stringify(next.settings.docs.shadow) !== JSON.stringify(dirs))
+    throw Error('Check the documentation roots before switching to Shadow Docs.')
+  return { settings: text, roots: dirs }
+}
+
+// Keep every other byte, including the separator following each retained line.
+function withoutSummaries(text, lines) {
+  const remove = new Set(lines)
+  return text
+    .split(/(?<=\n)/)
+    .filter((_, i) => !remove.has(i + 1))
+    .join('')
+}
+
+// Recapture only verified locations. A passage spanning a deleted line needs
+// human review, as does any hint whose target was already in doubt.
+function cleanedRecord(root, record, source, report) {
+  const { tree, saved, hints, positions, anchors: original } = navigation(root, record, source)
+  // Legacy imports kept no marker receipts. Only matching saved hints
+  // demonstrate that the advice made it out of the public document.
+  const known = new Set(record.markers?.[tree] ?? saved.sections.filter(row => !row.virtual && row.anchor).map(markerID))
+  const lines = report.sections.filter(row => known.has(markerID(row)) && original().unique(row.title)).map(row => row.line)
+  report.lines = lines
+  if (!lines.length) {
+    report.review = hints.reviews?.map(row => row.title || 'File description') ?? []
+    return record
+  }
+  const target = sourceText(root, withoutSummaries(source.text, lines), record)
+  const anchors = anchorIndex(target.text)
+  const matches = new Map(positions.map(row => [row.title, row]))
+  const shift = at => {
+    let lo = 0
+    let hi = lines.length
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1
+      if (lines[mid] <= at) lo = mid + 1
+      else hi = mid
+    }
+    return at - lo
+  }
+  const sections = saved.sections.map(row => {
+    const match = matches.get(row.title)
+    const pending = { ...row, pending: true }
+    if (!match || match.state === 'review') return pending
+    const first = shift(match.first)
+    const after = shift(match.after)
+    if (row.virtual && after - first !== match.after - match.first) return pending
+    try {
+      const anchor = anchors.capture(row.title, row.virtual ? `${first + 1}-${after}` : undefined)
+      if (anchor.first !== first || (row.virtual && anchor.hash !== row.anchor.hash)) return pending
+      return { ...row, source: target.digest, anchor, ...(row.virtual ? { binding: binding(row) } : {}) }
+    } catch {
+      return pending
+    }
+  })
+  const descriptionPending = hints.reviews?.some(row => !row.title)
+  const next = { description: hints.description, ...(descriptionPending ? { descriptionPending: true } : {}), sections }
+  report.rebased = sections.filter(row => !row.pending).length
+  report.review = sections.filter(row => row.pending).map(row => row.title)
+  if (descriptionPending) report.review.unshift('File description')
+  if (target.current) {
+    if (JSON.stringify(target.current.hints) !== JSON.stringify(next))
+      report.conflicts = ['Different private hints for the cleaned version']
+    return record
+  }
+  // The exact pre-cleanup snapshot stays usable if file publication fails.
+  // A fresh preview can then reuse the prepared destination without a journal.
+  const versions = [...record.versions]
+  if (!source.current)
+    versions.unshift({
+      tree,
+      digest: source.digest,
+      hints: { ...saved, description: hints.description, ...(descriptionPending ? { descriptionPending: true } : {}) },
+    })
+  versions.unshift({ tree, digest: target.digest, hints: next })
+  return { ...record, versions, revision: randomUUID() }
+}
+
+function prepareCleanup(root, store, request) {
+  const before = request.expected?.settings ?? null
+  checkSettings(root, before)
+  const switching = request.state === 'switch'
+  const { settings, roots } = cleanupSettings(before, switching)
+  const tree = contentID(root)
+  const changes = []
+  const files = []
+  const documents = []
+  let imported = 0
+  for (const path of request.paths) {
+    if (!path.endsWith('.md')) throw Error('Expected a Markdown file.')
+    const original = annotation(store, path)
+    const file = shadowFile(root, path)
+    if (!file) throw Error(cleanupConflict)
+    const source = sourceAt(root, file, original)
+    const report = { path, ...managedNavigation(source.text, true), lines: [], review: [], rebased: 0 }
+    documents.push(report)
+    let record = original
+    if (original.managed?.includes(tree)) report.status = 'already imported'
+    else if (switching) {
+      record = importedRecord(root, original, source, report)
+      if (record !== original) imported++
+    } else report.status = 'not imported'
+    if (record.managed?.includes(tree)) record = cleanedRecord(root, record, sourceText(root, source.text, record), report)
+    const removed = new Set(report.lines)
+    report.retained = report.markers.filter(line => !removed.has(line))
+    delete report.markers
+    if (record !== original) changes.push(record)
+    files.push({ path, digest: source.digest, revision: original.revision, prepared: record.revision, lines: report.lines })
+  }
+  const revision = contentID(
+    JSON.stringify([before, settings, files.map(({ path, digest, revision, lines }) => [path, digest, revision, lines])]),
+  )
+  const result = {
+    switching,
+    roots,
+    imported,
+    documents,
+    comments: documents.reduce((n, row) => n + row.lines.length, 0),
+    review: documents.reduce((n, row) => n + row.review.length, 0),
+  }
+  if (request.action === 'shadow-clean-preview') return { ...result, revision }
+  if (request.revision !== revision) throw Error(cleanupConflict)
+  if (documents.some(row => row.conflicts)) throw Error('Resolve conflicts in the cleanup preview first.')
+  for (const row of changes) store.setProof(shadowKey(row.path), row)
+  return { before, settings, root, files, result }
+}
+
+// No history mutation here. Hold the annotation writer through publication,
+// and the editor writer while comparing and replacing each document.
+export function publishCleanup(history, store, { before, settings, root, files, result }) {
+  if (realpathSync(dirname(dirname(history))) !== root) throw Error(cleanupConflict)
+  for (const { path, digest, prepared } of files) {
+    const file = shadowFile(root, path)
+    const record = annotation(store, path)
+    if (!file || record.revision !== prepared || sourceAt(root, file, record).digest !== digest) throw Error(cleanupConflict)
+  }
+  const path = checkSettings(root, before)
+  if (result.switching && replaceFile(root, settingsPath, path, before, settings, false, false)) throw Error(cleanupConflict)
+  if (!result.comments) return result
+  const db = openStore(join(dirname(history), 'documents.db'))
+  try {
+    for (const { path: file, digest, lines } of files) {
+      if (!lines.length) continue
+      db.transactionSync(() => {
+        checkSettings(root, settings)
+        const current = document(db, root, { action: 'document-read', file, shadow: true })
+        if (current.text === null || contentID(root + '\0' + current.text) !== digest) throw Error(cleanupConflict)
+        const text = withoutSummaries(current.text, lines)
+        if (!document(db, root, { action: 'document-write', file, revision: current.revision, text })) throw Error(cleanupConflict)
+      })
+    }
+    return result
+  } finally {
+    db.close()
+  }
 }

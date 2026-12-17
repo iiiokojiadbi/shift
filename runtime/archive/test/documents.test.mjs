@@ -283,3 +283,144 @@ test('A warm private pin reuses the outline without persisting the quoted passag
     Date.now = original
   }
 })
+
+test('Shadow cleanup of 622 Managed hints keeps an unrelated edit in review and never confirms a manual strip', async t => {
+  const { root, path, call } = fixture(t)
+  const settings = '[docs]\ndirs = []\nshadow = ["guide.md"]\n'
+  writeFileSync(join(root, '.shift/settings.toml'), settings)
+  const text = Array.from({ length: 622 }, (_, i) => `## Step ${i}\n<!-- shift:summary Read ${i} -->\nText ${i}.\n`).join('')
+  writeFileSync(path, text)
+  const paths = ['guide.md']
+  const { revision } = await call({ action: 'shadow-preview', paths })
+  await call({ action: 'shadow-import', paths, revision })
+  const options = { paths, state: 'imported', expected: { settings } }
+  const preview = () => call({ ...options, action: 'shadow-clean-preview' })
+  const apply = revision => call({ ...options, action: 'shadow-clean', revision })
+  const strip = text => text.replaceAll(/<!-- shift:summary .* -->\n/g, '')
+  const all = await preview()
+  assert.equal(all.documents[0].rebased, 622)
+  writeFileSync(path, strip(text))
+  const manual = await preview()
+  assert.equal(manual.comments, 0)
+  assert.equal(manual.review, 622)
+  await apply(manual.revision)
+  assert.equal((await call({ action: 'shadow-inspect' })).hints.sections.length, 0)
+  const edited = text.replace('Text 333.', 'Other content.')
+  writeFileSync(path, edited)
+  await assert.rejects(apply(all.revision), /Revision conflict/)
+  const plan = await preview()
+  assert.equal(plan.documents[0].rebased, 621)
+  assert.deepEqual(plan.documents[0].review, ['Step 333'])
+  const done = await apply(plan.revision)
+  assert.equal(done.comments, 622)
+  const current = await call({ action: 'shadow-inspect' })
+  assert.equal(current.text, strip(edited))
+  assert.equal(current.hints.sections.length, 621)
+  assert.deepEqual(
+    current.hints.reviews.map(row => row.title),
+    ['Step 333'],
+  )
+  assert.equal(current.positions[333].unverified, 'Read 333')
+  await assert.rejects(apply(plan.revision), /Revision conflict/)
+})
+
+test('Shadow cleanup rejects collisions, linked settings and competing annotations for the destination', async t => {
+  const { root, path, call } = fixture(t)
+  const settings = 'schema_version = 3\n'
+  const config = join(root, '.shift/settings.toml')
+  writeFileSync(config, settings)
+  const options = { paths: ['guide.md'], state: 'switch', expected: { settings } }
+  const preview = () => call({ ...options, action: 'shadow-clean-preview' })
+  const apply = revision => call({ ...options, action: 'shadow-clean', revision })
+  const marked = '## Begin\n<!-- shift:summary Try this -->\nBody\n'
+  writeFileSync(path, marked + marked)
+  const conflict = await preview()
+  assert.ok(conflict.documents[0].conflicts.length)
+  await assert.rejects(apply(conflict.revision), /Resolve conflicts/)
+  assert.equal(readFileSync(config, 'utf8'), settings)
+  assert.equal(readFileSync(path, 'utf8'), marked + marked)
+  writeFileSync(path, marked)
+  const plan = await preview()
+  const link = join(root, 'other')
+  linkSync(config, link)
+  await assert.rejects(apply(plan.revision), /Linked/)
+  rmSync(link)
+  linkSync(path, link)
+  await assert.rejects(apply(plan.revision), /Revision conflict/)
+  rmSync(link)
+  await apply(plan.revision)
+  const next = readFileSync(config, 'utf8')
+  assert.match(next, /dirs = \[\]\nshadow = \["docs"\]/)
+  const { revision } = await call({ action: 'shadow-inspect' })
+  await call({ action: 'shadow-write', revision, section: 'Begin', text: 'Updated privately' })
+  writeFileSync(path, marked)
+  const retry = { ...options, state: 'imported', expected: { settings: next } }
+  const plan2 = await call({ ...retry, action: 'shadow-clean-preview' })
+  assert.match(plan2.documents[0].conflicts[0], /Different private hints/)
+  await assert.rejects(call({ ...retry, action: 'shadow-clean', revision: plan2.revision }), /Resolve conflicts/)
+  assert.equal(readFileSync(path, 'utf8'), marked)
+})
+
+test('Shadow cleanup requires evidence of transfer even for a legacy receipt on the exact file', async t => {
+  const { root, path, call } = fixture(t)
+  const paths = ['guide.md']
+  const settings = '[docs]\ndirs=[]\nshadow=["guide.md"]\n'
+  writeFileSync(join(root, '.shift/settings.toml'), settings)
+  const text = '\uFEFF## Hidden\n<!-- shift:summary Only -->\n## Saved\n<!-- shift:summary Advice -->\n'
+  const annotate = async text =>
+    call({ action: 'shadow-write', revision: (await call({ action: 'shadow-inspect' })).revision, section: 'Saved', text })
+  writeFileSync(path, '## Saved\nBefore import\n')
+  await annotate('Old')
+  writeFileSync(path, text)
+  await annotate('Advice')
+  const { revision } = await call({ action: 'shadow-preview', paths })
+  await call({ action: 'shadow-import', paths, revision })
+  const db = openStore(join(root, '.shift/history.db'))
+  try {
+    db.transactionSync(() => {
+      const key = 'shadow:' + contentID('guide.md')
+      const record = db.get(key)
+      delete record.markers
+      db.putSync(key, record)
+    })
+  } finally {
+    db.close()
+  }
+  const options = { paths, state: 'imported', expected: { settings } }
+  const preview = () => call({ ...options, action: 'shadow-clean-preview' })
+  const plan = await preview()
+  assert.deepEqual(plan.documents[0].lines, [4])
+  assert.deepEqual(plan.documents[0].retained, [2])
+  writeFileSync(path, text.replace('Advice', 'Old'))
+  assert.equal((await preview()).comments, 0)
+  writeFileSync(path, text + '## Saved\nSecond copy\n')
+  const ambiguous = await preview()
+  assert.equal(ambiguous.comments, 0)
+  assert.deepEqual(ambiguous.documents[0].review, ['Saved'])
+  writeFileSync(path, text)
+  await call({ ...options, action: 'shadow-clean', revision: plan.revision })
+  assert.equal(readFileSync(path, 'utf8'), text.replace('<!-- shift:summary Advice -->\n', ''))
+})
+
+test('Shadow clean import needs a settings file and preserves a private description awaiting review', async t => {
+  const { root, path, call } = fixture(t)
+  const paths = ['guide.md']
+  const start = '---\ndescription: Public description\n---\n## A\n<!-- shift:summary Open A -->\n## B\n'
+  writeFileSync(path, start)
+  const read = () => call({ action: 'shadow-inspect' })
+  await call({ action: 'shadow-write', revision: (await read()).revision, text: 'Private description' })
+  writeFileSync(path, start + 'More\n')
+  await call({ action: 'shadow-write', revision: (await read()).revision, section: 'B', text: 'Open B' })
+  const settings = '[docs]\ndirs=["guide.md"]\n'
+  const options = { paths, state: 'switch', expected: { settings } }
+  await assert.rejects(call({ action: 'shadow-clean-preview', paths, state: 'switch' }), /Create .shift\/settings/)
+  assert.equal((await read()).hints.managed, undefined)
+  writeFileSync(join(root, '.shift/settings.toml'), settings)
+  const plan = await call({ ...options, action: 'shadow-clean-preview' })
+  assert.deepEqual(plan.documents[0].review, ['File description'])
+  await call({ ...options, action: 'shadow-clean', revision: plan.revision })
+  const current = await read()
+  assert.equal(current.hints.description, '')
+  assert.deepEqual(current.hints.reviews, [{ title: '', reason: 'file changed' }])
+  assert.equal(current.hints.sections.length, 2)
+})

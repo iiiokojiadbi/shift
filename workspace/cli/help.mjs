@@ -108,11 +108,18 @@ export const commands = {
   ],
   glossary: ['', 'Read the project glossary', 0, 0, 'glossary'],
   'shadow-import': [
-    '[--revision REV]',
-    'Preview Managed hints or import the reviewed selection into private Shadow Docs without switching modes',
+    '[--clean] [--revision REV]',
+    'Preview Managed hints or import them privately. Only --clean switches to Shadow Docs and edits Markdown.',
     0,
     0,
     'shadow-import',
+  ],
+  'shadow-cleanup': [
+    '[--revision REV]',
+    'Preview or remove recognized shift:summary lines from previously imported Markdown in Shadow Docs',
+    0,
+    0,
+    'shadow-cleanup',
   ],
   map: ['', 'Read the documentation map', 0, 0, 'map'],
   links: ['[PATH]', 'List knowledge links and unresolved headings', 0, 1, 'links .shift/knowledge/runbook-releases.md'],
@@ -131,7 +138,8 @@ export const commands = {
 export const fields = ['title', 'description', 'source', 'criteria', 'decision', 'summary', 'status', 'kind', 'parent']
 export function optionsFor(key) {
   if (key === 'backup enable') return ['history', 'letters']
-  if (key === 'backup revert' || key === 'shadow-import' || key === 'glossary-export') return ['revision']
+  if (key === 'shadow-import') return ['clean', 'revision']
+  if (key === 'backup revert' || key === 'shadow-cleanup' || key === 'glossary-export') return ['revision']
   if (key === 'case item') return ['revision', 'check', 'uncheck', 'delete']
   if (key === 'idea item') return ['revision', 'delete']
   if (key === 'case comment') return ['reply', 'revision', 'from']
@@ -172,12 +180,25 @@ const sections = [
   ['IDEAS', ['idea list', 'idea show', 'idea create', 'idea edit', 'idea item', 'idea delete', 'idea save']],
   [
     'PROJECT KNOWLEDGE',
-    ['records', 'glossary', 'glossary-export', 'decisions', 'map', 'shadow-import', 'document', 'links', 'link', 'unlink'],
+    [
+      'records',
+      'glossary',
+      'glossary-export',
+      'decisions',
+      'map',
+      'shadow-import',
+      'shadow-cleanup',
+      'document',
+      'links',
+      'link',
+      'unlink',
+    ],
   ],
   ['PRIVATE BACKUPS', Object.keys(commands).filter(key => key.startsWith('backup '))],
   ['SESSION RECORDS', ['contexts', 'history']],
 ]
 const hints = {
+  clean: '       Switch Managed roots and remove recognized shift:summary lines. Preview first.',
   history: ' Include retained completed shifts. Letters require --letters.',
   letters: ' Include working letters and any letters in saved shifts.',
   project: 'PATH   Use another started project.',
@@ -263,6 +284,12 @@ export function help(key = '') {
   ].join('\n')
 }
 const examples = {
+  'shadow-import': [
+    'sft shadow-import --clean',
+    'sft shadow-import --clean --revision REV',
+    'After switching, preview any remaining changes with sft shadow-cleanup.',
+  ],
+  'shadow-cleanup': ['sft shadow-cleanup --revision REV', 'Review other markup separately. After interruption, preview again.'],
   link: [
     'Use the paths from sft map and exact, unique ## headings. Omit SECTION for the entire target.',
     'Connect experience to a runbook, or either kind to a mapped document.',

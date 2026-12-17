@@ -364,7 +364,21 @@ Read the source with `shift_read(path=…, numbered=true)`. Get the navigation r
 
 ### Move from Managed to Shadow Docs
 
-To try a Managed migration, first run `sft shadow-import` on an isolated copy. Review the candidate descriptions, summaries, conflicts, archived entries and pin counts. Resolve conflicts and preview again. Run `sft shadow-import --revision REV` to save private annotations for eligible project files. Previously imported files are skipped, preserving subsequent manual changes. Only `.md` files qualify for Managed import. The command leaves settings, Markdown and tables of contents alone. Switch to `dirs = []` and put the same public roots in `shadow`. Compare `sft map`, `sft links` and section reads. Imported files retain the archive flag and pinned blocks from the working copy. Shadow skips private paths such as `.shift/docs`. Restore the previous settings to return to Managed. Keep Managed when the project relies on automatic tables of contents, document checks or private documentation roots.
+Try the migration on an isolated copy first. Keep Managed if you need automatic tables of contents, document checks or private documentation roots such as `.shift/docs`. Check the Managed roots in `.shift/settings.toml` before using `--clean`. Create the file first if missing. Back up the checkout and private records together. Pause other editors during the switch.
+
+| Goal | Preview | Apply the reviewed plan |
+|---|---|---|
+| Copy hints only, keeping settings and files unchanged | `sft shadow-import` | `sft shadow-import --revision REV` |
+| Import, switch public Managed roots to Shadow Docs and clean Markdown | `sft shadow-import --clean` | `sft shadow-import --clean --revision REV` |
+| Clean previously imported files after switching | `sft shadow-cleanup` | `sft shadow-cleanup --revision REV` |
+
+Use the revision from the same preview. Add `--json` to inspect paths, descriptions, section hints, conflicts and the original line numbers of comments to remove or retain. Resolve conflicts and preview again. With a copy-only import, switch manually by setting `dirs = []` and putting the same public roots in `shadow`. Only `.md` files qualify for import and cleanup. Shadow Docs can also map `.mdx` and `.txt` files under those roots.
+
+Cleanup removes a standalone `<!-- shift:summary ... -->` on the first nonblank line under an eligible `##` heading. It skips archived documents, ambiguous headings and examples in code. A comment added or revised since import stays in place. For older imports without a per-comment receipt, Shift needs a matching saved hint. It preserves private edits and deletions. It rebinds verified hints to the cleaned text. Existing doubts and passages crossing a removed line still need [review](#review-a-changed-hint). If you already stripped comments manually, restore the original bytes before previewing or check the affected hints individually.
+
+Read the remaining markup in context. Keep metadata, tables of contents and public warnings that readers or other tools use. Move private advice to [navigation hints](#private-hints-and-virtual-sections) or [pins](#pin-a-passage) where appropriate. Imported files still use the archive flag and public pins from the checkout. Compare `sft map`, `sft links` and section reads.
+
+Shift saves annotations for both versions before switching settings and replacing files individually. If interrupted, check which mode is active. Preview again with `sft shadow-import --clean` in Managed or `sft shadow-cleanup` in Shadow Docs. Review the remaining changes before applying the new revision. Switching the settings back alone cannot restore removed comments.
 
 When an open chat switches between Managed and Shadow Docs, Shift announces the new mode once. Reread the map for the current section names. For documents visible in both modes, the notice lists files whose text changed during the switch. It ignores the generated table of contents and differences in heading paths. Later edits identify sections as usual. Each observer keeps its own place, and the map already in the conversation stays intact.
 

@@ -1,8 +1,9 @@
 // Only hashes and positions cross the archive boundary. Never trust a fuzzy
 // match as the source of a section read or as evidence for a navigation hint.
 import { createHash } from 'node:crypto'
-import { codeBlocks, frontmatter, mappedSections, pinned, shadowBoundaries } from '../../core/src/markdown.ts'
+import { codeBlocks, frontmatter, managedSections, pinned, shadowBoundaries } from '../../core/src/markdown.ts'
 
+export { parseSettings, shadowSettings } from '../../core/src/settings.ts'
 export { documentFile } from '../../core/src/paths.ts'
 export { shadowMode, textFingerprint } from '../../core/src/markdown.ts'
 export { shadowShape, outlineText, characterCount } from '../../core/src/shadow.ts'
@@ -253,19 +254,52 @@ export function anchorIndex(text, mode = true) {
       : moved && (anchor.before || anchor.next) && !neighbor(first - 1, anchor.before) && !neighbor(after, anchor.next)
     return { ...hit, location: moved ? 'moved' : 'exact', verified: !displaced && dependencies(first, after) === anchor.dependencies }
   }
-  return { capture, locate }
+  return { capture, locate, unique: title => names.get(title)?.address === title }
 }
 
-// Read existing Managed navigation only during an explicit import. The import
-// does not change source files, section headings or the configured roots.
-export function managedNavigation(text) {
-  const meta = frontmatter(text)
+// For destructive cleanup also require two standalone blocks in the renderer.
+// The lightweight Managed scanner alone can see headings inside raw HTML.
+function removable(text, rows) {
+  if (!rows.length || /\r(?!\n)/.test(text)) return []
+  const { markdownSource } = require('../../workspace/markdown-source.ts')
+  const blocks = markdownSource.parse(text).children
+  const comments = new Map()
+  for (const [i, node] of blocks.entries()) {
+    const prev = blocks[i - 1]
+    if (node.type !== 'html' || prev?.type !== 'heading' || prev.depth !== 2) continue
+    if (node.position.start.line !== node.position.end.line || node.value.indexOf('<!--', 4) >= 0) continue
+    const next = blocks[i + 1]
+    if (next?.type === 'html' && next.value.trimStart().startsWith('<!-- shift:summary')) continue
+    comments.set(prev.position.start.line, node.position.start.line)
+  }
+  const lines = text.split('\n')
+  let toc = false
+  const inside = codeBlocks(lines, true).inside
+  for (const [i, line] of lines.entries()) {
+    if (inside.has(i)) continue
+    if (line.trim() === '<!-- toc -->') toc = true
+    if (toc) comments.delete(i + 1)
+    if (line.trim() === '<!-- /toc -->') toc = false
+  }
+  return rows.filter(row => comments.get(row.line) === row.commentLine)
+}
+
+export function managedNavigation(text, clean = false) {
+  const source = clean ? text.replace(/^\uFEFF/, '') : text
+  const meta = frontmatter(source)
   const archived = meta.get('archived') === 'true'
-  const headings = new Map(shadowBoundaries(text).map(h => [h.line, h.address]))
-  const sections = archived
-    ? []
-    : mappedSections(text)
-        .filter(row => row.summary)
-        .map(row => ({ title: headings.get(row.line), summary: row.summary }))
-  return { description: meta.get('description') ?? '', sections, archived, pins: pinned(text).length }
+  const headings = new Map(shadowBoundaries(source).map(h => [h.line, h.address]))
+  const rows = archived ? [] : managedSections(source).filter(row => row.summary)
+  const sections = (clean ? removable(source, rows).filter(row => headings.get(row.line)) : rows).map(row => ({
+    title: headings.get(row.line),
+    summary: row.summary,
+    ...(clean ? { line: row.commentLine } : {}),
+  }))
+  const report = { description: meta.get('description') ?? '', sections, archived, pins: pinned(source).length }
+  if (clean) {
+    const lines = source.split('\n')
+    report.markers = lines.flatMap((line, i) => (line.includes('<!-- shift:summary') ? [i + 1] : []))
+    report.toc = lines.some(line => line.trim() === '<!-- toc -->')
+  }
+  return report
 }

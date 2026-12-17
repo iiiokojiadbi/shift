@@ -50,7 +50,7 @@ export function shadowShape(text: string, managed = false, mode: HeadingMode = t
     boundaries,
     ...(literalChains.length ? { literalChains } : {}),
     ...(!topics.length && lines.length <= 512 ? { rows: lines.map(textFingerprint) } : {}),
-    ...(managed ? { archived: frontmatter(text).get('archived') === 'true', pins: pinned(text) } : {}),
+    ...(managed ? { archived: frontmatter(text.replace(/^\uFEFF/, '')).get('archived') === 'true', pins: pinned(text) } : {}),
   }
 }
 export type ShadowShape = ReturnType<typeof shadowShape>

@@ -10,6 +10,7 @@ export const readActions = new Set([
   'shadow-list',
   'shadow-inspect',
   'shadow-preview',
+  'shadow-clean-preview',
   'working-list',
   'list',
   'read',
@@ -36,6 +37,7 @@ export function mayCreate(r) {
     r.action === 'shadow-pin' ||
     r.action === 'shadow-select' ||
     r.action === 'shadow-import' ||
+    r.action === 'shadow-clean' ||
     r.action === 'working-write' ||
     (r.action === 'begin' && r.key && r.about && r.files['letter.md'] && r.files['board.md'])
   )
