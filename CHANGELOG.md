@@ -2,6 +2,13 @@
 
 The adapters share the project's version number. Newest first.
 
+## 0.65.2
+
+### Changed
+
+- Both READMEs now link to a [Shadow Docs walkthrough](docs/workflow.md#use-shadow-docs). It shows how to find a rule in a folded manual, leave a private hint and check it after an edit.
+- The [settings reference](docs/records.md#settings) now has 13 topics. Open [translation exclusions](docs/records.md#exclude-translations-and-other-copies), [short addresses](docs/records.md#short-addresses) or [private pins](docs/records.md#pin-a-passage) directly. When the reference is on the project map, `shift_read` can read each topic by heading.
+
 ## 0.65.1
 
 ### Changed
