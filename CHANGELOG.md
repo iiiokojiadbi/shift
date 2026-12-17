@@ -2,6 +2,17 @@
 
 The adapters share the project's version number. Newest first.
 
+## 0.65.1
+
+### Changed
+
+- The startup instructions explain how [Shadow Docs](docs/records.md#settings) builds the map and how private hints save the next reader a search. Use `shift_guide(section="docs")` for examples of virtual sections, pins, selective navigation and hint review.
+- [Line editing guidance](docs/records.md#layout) now explains when to reread with `numbered=true`. After a save that moves lines, refresh the numbers before another edit. In a single `edits` batch, use the original numbers for every range.
+
+### Fixed
+
+- Updating settings now removes the obsolete built-in [`max_pinned` help](docs/records.md#settings) while preserving the configured value and custom comments.
+
 ## 0.65.0
 
 **Upgrade note** — [Update all clients and the workspace CLI](docs/install.md#upgrade-an-existing-project) together before using short addresses, selective startup or private pins. Existing paths and section names still work.
