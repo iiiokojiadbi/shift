@@ -48,6 +48,7 @@ This project keeps internal Markdown and saved shifts in `.shift/history.db` and
 
 ## Checks and releases
 
+- Before committing code that inserts, substitutes, reorders or replaces agent input, run the [prompt cache checks](docs/architecture.md#prompt-cache-checks) on every affected host and role. Include tool definitions, hooks and history restoration. Report what stayed fixed and what changed in the outgoing requests. Resolve any unexplained change to the existing prefix before merging.
 - Run `bun run check`, `bun run typecheck` and `bun run test` before committing. Run `bun run validate` when `adapters/claude-code/` changes. Fix lint findings at their source.
 - Put temporary files and reviewer probes under `/tmp/shift/`. Tests clean up their own files.
 - Include the `Co-authored-by: Codex <noreply@openai.com>` trailer in commits.

@@ -4,6 +4,7 @@
 - The core's modules
 - How a shift runs
 - Where a change goes
+- Prompt cache checks
 - Marketplace catalogs
 - Tests
 
@@ -142,6 +143,7 @@ Start with the behavior you are changing. Follow the same example through each c
 
 | Behavior | Source of the behavior | Consumers to check | Tests to start with |
 |---|---|---|---|
+| Prompt assembly and history replacement | [Instructions and templates](../core/src/texts/), [session files](../core/src/flows.ts), [tool definitions](../core/src/tools.ts) and [delivery](../core/src/delivery.ts) | Follow the [prompt cache checks](#prompt-cache-checks) through each affected [host adapter](adapters.md#slots), including worker and child requests. | [Delivery tests](../core/test/delivery.test.ts), [request prefix on resume](../adapters/codex/test/native.test.ts), [hook composition](../adapters/claude-code/tests/shift.test.ts), [branch checkpoints](../adapters/npm/test/pi.test.ts), [revived tasks](../adapters/npm/test/omp.test.ts), [plugin reload](../adapters/npm/test/opencode.test.ts) |
 | Heading identity and map labels | [`core/src/markdown.ts`](../core/src/markdown.ts), [`shadow.ts`](../core/src/shadow.ts), [`docs.ts`](../core/src/docs.ts) | Agent map in [`address-map.ts`](../core/src/address-map.ts), `doc_outline` and `shift_read`. The [web map](../workspace/web/records.js) and [plain `sft map`](../workspace/cli/commands.mjs) share [`workspace/navigation.ts`](../workspace/navigation.ts). Keep full paths for JSON, the [reference picker](../workspace/web/composer/references.ts) and saved links. | [`shadow.test.ts`](../core/test/shadow.test.ts), [`web.test.ts`](../workspace/test/web.test.ts), [`backup.test.mjs`](../workspace/test/backup.test.mjs), [`browser.test.mjs`](../workspace/test/browser.test.mjs) |
 | Private hints, pins and review | [`runtime/archive/anchors.mjs`](../runtime/archive/anchors.mjs) and [`documents.mjs`](../runtime/archive/documents.mjs) | `shift_record`, `sft docs`, the map and the hint panel in [`workspace/web/components/reader.tsx`](../workspace/web/components/reader.tsx). Check a moved passage and a changed one. | [`documents.test.mjs`](../runtime/archive/test/documents.test.mjs), [`working-records.test.ts`](../adapters/npm/test/working-records.test.ts), [`browser.test.mjs`](../workspace/test/browser.test.mjs) |
 | Visibility and startup limits | [`core/src/docs.ts`](../core/src/docs.ts), [`startup-map.ts`](../core/src/startup-map.ts), [`flows.ts`](../core/src/flows.ts) | Main and worker context, direct reads, session previews and [`workspace/web/sizes.tsx`](../workspace/web/sizes.tsx). Compare the delivered map with the full map. | [`tools.test.ts`](../core/test/tools.test.ts), [`working-records.test.ts`](../adapters/npm/test/working-records.test.ts), [`workspace.test.mjs`](../workspace/test/workspace.test.mjs) |
@@ -155,6 +157,20 @@ Run [`sft sources`](records.md#check-knowledge-against-project-sources) with the
 - **A new record file:** its name in `NAMES`; `readRecords` loads it and `savedFiles` selects its snapshot contents. Document the record in the guide and setup report.
 - **A rule the model reads and a check enforces:** the text interpolates the constant the check uses, so they cannot drift; a section list is rendered from its constant, and a section without its description does not compile.
 - **A new harness:** an adapter that fills `Store`, `GaugeKeeper`, `Loop` and `LetGoHarness`, registers `TOOLS`, and delivers the doctrine, hints and the message after a shift — see `docs/adapters.md` for the slots.
+
+## Prompt cache checks
+
+Run these checks whenever code changes how Shift builds or modifies a model request. This includes substitutions in templates, injected records, tool lists and schemas, changes to earlier messages, and hooks that restore or replace history. For shared code, check every host that uses it. Exercise each affected role in its own conversation.
+
+**Preserve the request prefix within the same history.** Once a host has delivered a session block, leave it in place. Append changing values such as counts, reminders and record updates to new input. For example, when another editor renames a visible heading, append one notice and keep the original map intact.
+
+1. **Capture four turns.** Use the candidate build in an isolated profile with a local model fixture. Capture the actual outgoing requests. Keep the model, role, permissions and settings fixed. Match tool results by call ID and exclude unrelated title and prediction requests.
+2. **Verify the first request.** Check for a unique marker in the expected block and verify the role instructions. Put a second marker in a main-only rule and check that it is absent from the worker and child blocks. A shared server can ignore the role in its launch environment.
+3. **Compare turns one and two.** Verify that the instructions, ordered tool definitions and any exposed cache key stay identical. The previous input must be an exact prefix of the next input, including whitespace, message order and tool results. Compare the fields as sent, without trimming or sorting.
+4. **Trigger the changed code.** After turn two, edit a visible rule or mapped section externally, or trigger the substitution under test. On turn three, repeat the prefix comparison and verify the expected new value or notice in the appended input. On turn four, check the prefix again and verify that no second notice was appended. Earlier notices remain in the history.
+5. **Exercise the affected history transitions.** Resume a saved conversation with its history intact and verify the same prefix. After a confirmed history replacement, check that the current role receives its permitted context once and use the first new request as the next baseline. A restart alone does not establish a new history.
+
+Report the host, role, tested transition and result. For a mismatch, identify the first differing field. If the host itself varies a field, repeat the scenario on the previous build to isolate the cause. Fix unexpected prefix changes and add a regression test before merging. A rendered map or transcript alone cannot establish what the client sent. A stable prefix is a prerequisite for reuse. Actual cache hits require separate runtime measurements.
 
 ## Marketplace catalogs
 
