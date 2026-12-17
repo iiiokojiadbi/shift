@@ -2,6 +2,13 @@
 
 The adapters share the project's version number. Newest first.
 
+## 0.68.1
+
+### Changed
+
+- [Batch reads](docs/records.md#layout) in `shift_read` and `shift_record` now separate text blocks with headers such as `--- [2/3] docs/auth.md → Refresh ---`. In `shift_read(reads=…, partial=true)`, a failed read keeps its place in the response. Header lines do not count toward source line numbers.
+- When `shift_history` lists several [saved shifts](docs/records.md#saved-shifts), each header shows the entry’s position on the current page.
+
 ## 0.68.0
 
 ### Upgrade note
