@@ -2,6 +2,22 @@
 
 The adapters share the project's version number. Newest first.
 
+## 0.68.0
+
+### Upgrade note
+
+If you use private Git backups, [update the CLI and all clients together](docs/install.md#upgrade-an-existing-project) before saving your first source binding. Stop older workspace servers and backup publishers. An older publisher can omit source bindings from the next snapshot. Existing SQLite projects need no conversion.
+
+### Added
+
+- [Check knowledge against project sources](docs/records.md#check-knowledge-against-project-sources) with `sft source`. Link a claim in a knowledge file, document, glossary or case to a file, a JS or TS declaration, a JSON value, a heading or a passage. Preview the selection, then confirm it with the reason you trust it. Run `sft sources PATH...` to find affected claims and see what needs review.
+- Use `targets` in `shift_record` to [replace several records or documents](docs/records.md#layout) or [inspect and annotate several files](docs/records.md#private-hints-and-virtual-sections). Save multiple hints with one revision per file. A revision conflict leaves that target unchanged while other targets can succeed.
+- Mix [short addresses](docs/records.md#short-addresses) and paths in `shift_read(reads=[…])`. Set `partial=true` to keep successful reads alongside individual errors in request order. The `ids` form still requires every address to resolve.
+
+### Changed
+
+- Shadow Docs inspection now shows the description, counts and pending reviews by default. Request specific sections with `sections` or use `details=true` on one document for the full list and earlier versions.
+
 ## 0.67.0
 
 ### Added
