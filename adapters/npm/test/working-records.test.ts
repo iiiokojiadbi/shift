@@ -659,14 +659,14 @@ test('OWNER writes return a single role budget notice and preserve full delivery
   const save = async (n: number) => {
     const name = 'OWNER.md'
     const revision = (await (await project(root)).working?.all())?.[name]?.revision
-    const replacement = Array.from({ length: n }, (_, i) => `- Private ${i}${' word'.repeat(30)}\n  Permanent main`).join('\n')
+    const replacement = Array.from({ length: n }, (_, i) => `- OwnerOnlyRule ${i}${' word'.repeat(30)}\n  Permanent main`).join('\n')
     return edit(root, { action: 'replace', name, revision, lines: 'all', replacement })
   }
   expect(await save(90)).toContain('OWNER · main')
   expect(await save(91)).not.toContain('tokens')
   expect(await save(150)).toContain('OWNER · main')
-  expect((await readWorkerContext(await project(root)))?.text).not.toContain('Private')
-  expect((await sessionFiles(await project(root))).find(f => f.path.endsWith('OWNER.md'))?.text).toContain('Private 149')
+  expect((await readWorkerContext(await project(root)))?.text).not.toContain('OwnerOnlyRule')
+  expect((await sessionFiles(await project(root))).find(f => f.path.endsWith('OWNER.md'))?.text).toContain('OwnerOnlyRule 149')
   expect(await save(80)).not.toContain('tokens')
   expect(await save(150)).toContain('OWNER · main')
 }, 15000)

@@ -36,7 +36,9 @@ export const GUIDE_SECTIONS = [
   'migration',
 ] as const
 export const GUIDE_DESCRIPTION =
-  'Request one topic before writing. Use mechanism to save and verify how code works for your next stretch, editing for edits by revision, letter for a shift, flow for refusals and history, records for the detailed reference or migration for upgrades.'
+  'Request one topic before writing. Use docs for the current documentation mode and navigation examples, editing for revisions and line ranges, mechanism to save and verify how code works, letter for a shift, flow for refusals and history, records for the detailed reference or migration for upgrades.'
+
+export const LINE_ADVICE = 'After a save that moves lines, reread with numbered=true before using line numbers again.'
 
 export const SETUP_DESCRIPTION =
   "Show the project's effective settings, defaults and the version that introduced each key, the record checks a shift makes, the files loaded into the session and any changes since they were loaded, document remarks and the layout of .shift/. Call without a section to list every missing map summary in active Managed documents and local knowledge."
@@ -190,8 +192,7 @@ export const TOOL_TEXTS: Record<string, ToolText> = {
   },
   [RECORD_TOOL]: {
     label: 'Working records',
-    description:
-      'Read internal records by name, optionally a whole section or sections with nested content. Use list with name for one revision if text is known. Replace at that revision using lines and replacement, unique find and replacement, or edits. For mapped documents use path and the revision from shift_read(numbered=true). After conflicts reread the whole item and reassess. See shift_guide for editing or mechanism verification.',
+    description: `Read internal records by name. Use list for a revision if you know the text. Replace at that revision using lines, a unique find, or edits. For mapped documents use path and the revision from shift_read(numbered=true). ${LINE_ADVICE} After conflicts reread the whole item and reassess. See shift_guide for editing or mechanism verification.`,
     schema: {
       type: 'object',
       properties: {
@@ -230,7 +231,7 @@ export const TOOL_TEXTS: Record<string, ToolText> = {
         lines: {
           type: 'string',
           description:
-            'One-based "7" or "7-12" inclusive. For replace also "all", without find or section. For annotate use a section title, or "remove" with its title and empty replacement to delete a virtual section.',
+            'Use the current numbered text. One-based "7" or "7-12" inclusive. For replace also "all", without find or section. For annotate use a section title, or "remove" with its title and empty replacement to delete a virtual section.',
         },
         find: { type: 'string' },
         replacement: { type: 'string', description: 'New Markdown, or a one-line hint for annotate. Empty clears the selection or hint.' },
@@ -244,7 +245,8 @@ export const TOOL_TEXTS: Record<string, ToolText> = {
         edits: {
           type: 'array',
           minItems: 1,
-          description: 'Atomic edits. Use disjoint lines with replacement, or unique leaf sections with replacement or append.',
+          description:
+            'Atomic edits. Use disjoint line ranges from the same original text with replacement, or unique leaf sections with replacement or append.',
           items: {
             type: 'object',
             properties: {

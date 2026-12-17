@@ -47,7 +47,7 @@ For multiple files, pass `reads` instead of the single selection. Each entry tak
 
 Use `replace` with one revision and `edits` to change several parts of the same record or mapped document in one save. Each entry supplies either an original line range and `replacement`, or a unique leaf `section` with `replacement` for its body or `append` for new lines. Use one addressing method throughout. Overlapping ranges and repeated headings fail the whole edit. Use lines for structural changes.
 
-- To change whole lines, use `action="replace"` with the same name and revision, `lines="7"` or `lines="7-12"` (inclusive), and `replacement` containing only the new text. An empty string deletes those lines. The tool keeps the surrounding lines. Read again before using new line numbers.
+- To change whole lines, use `action="replace"` with the same name and revision, `lines="7"` or `lines="7-12"` (inclusive), and `replacement` containing only the new text. An empty string deletes those lines. The tool keeps the surrounding lines. If a save adds or removes lines, reread with `numbered=true` before the next line edit. Inserting two lines above line 12 moves it to line 14. Using the new revision with the old range can duplicate text or overwrite another passage.
 - To rewrite a letter, take its revision from `shift_record(action="list", name="letter.md")` and call `shift_record(action="replace", name="letter.md", revision=..., lines="all", replacement=...)`. This saves the exact new text. Use `revision="new"` only when creating a missing record. If the revision changed, read the current record and reconcile before retrying.
 - For a smaller change, pass a unique literal `find` instead of `lines`. An optional `section` title limits the match to that heading's body.
 
@@ -272,6 +272,10 @@ dirs = []
 shadow = ["documentation", "README.md"]
 startup_tokens = 12000
 ```
+
+Shift builds the map from visible files and headings when needed. It checks for changes during use without a background watcher. The conversation keeps its original startup map and receives change notices. Read `shift_read(path=".shift/SHIFT.md")` for the current full map.
+
+Keep shared facts in the document. If you had to search to find an answer, leave a private hint so the next reader can go straight to it after a shift. For example, a heading called “Refresh” might need the hint “Check why retrying an old token ends the session.” Use `shift_guide(section="docs")` for examples.
 
 Keep Managed roots empty when Shadow Docs is active. The same depth limit and file exclusions apply. Shift skips private records, main-only extras and linked files. It leaves tables of contents alone and requires no frontmatter or summary comments. Open a document with `shift_read`. Use `doc_outline` for heading paths and line numbers. For Markdown and MDX, Shift recognizes ATX headings (`#` through `######`) outside fenced code and leading frontmatter. An unnamed heading marks a boundary and has no address. A unique title or a path such as `Users → Refresh` selects a section. For indistinguishable siblings, open their parent or the file.
 

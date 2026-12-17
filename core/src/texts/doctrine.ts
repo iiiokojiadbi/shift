@@ -24,8 +24,8 @@ import {
 } from '../layout'
 import type { Placement, Settings } from '../settings'
 import type { SupportLevel } from '../types'
-import { ADDRESS_ADVICE, knowledgePlacement, MEMORY_ONLY, NAVIGATION_ADVICE, WAIT_ONLY } from './prompts'
-import { type GUIDE_SECTIONS, REVIEW_DESCRIPTION, REVIEW_SCOPE } from './tools'
+import { ADDRESS_ADVICE, knowledgePlacement, MEMORY_ONLY, NAVIGATION_ADVICE, SHADOW_OVERVIEW, WAIT_ONLY } from './prompts'
+import { type GUIDE_SECTIONS, LINE_ADVICE, REVIEW_DESCRIPTION, REVIEW_SCOPE } from './tools'
 import { UPGRADE_GUIDE } from './upgrade-guide'
 
 // A list of sections in their order, each with what goes in it: a section without its text does not compile.
@@ -91,7 +91,7 @@ In \`${KNOWLEDGE}/\` use one file per subject, frontmatter kind and about. No da
 - experience-<subject>.md: symptom and remedy. Each ### entry needs ${KINDS.experience.join(' and ')}. Preserve legacy formats.
 - mechanism-<subject>.md: explain hard-to-trace code. Refine the same record as you learn more. See shift_guide(section="mechanism"). Keep it self-contained. No links to docs or section hints.
 
-For runbook and experience use ## topics with shift:summary hints. Use sft link --help for links to managed docs or from experience to a runbook. Correct stale knowledge on use.`
+For runbook and experience use ## topics with shift:summary hints. Use sft link --help for links to mapped documents or from experience to a runbook. Correct stale knowledge on use.`
 
 const MECHANISM_RULES = `Save yourself a second investigation. Read the existing mechanism first. If a step is unclear or you verify an exception, refine it in place and recheck it. Write a new one in your own words only for a distinct, hard-to-trace behavior that lacks a clear explanation.
 
@@ -104,11 +104,36 @@ Saving never confirms. Call shift_record(action="inspect", name=...) on the save
 
 Use ordinary shift_read for change warnings. On a warning, recheck before relying on the explanation. Matching files cannot prove dependencies or behavior unchanged.`
 
-const SHADOW_DOCS =
-  'Shadow Docs: ' +
-  ADDRESS_ADVICE +
-  ' Use doc_outline on a folded file or folder. Read a section with shift_read using its title or a unique heading path such as Users → Refresh. Update affected documentation in the project style. Do not add Shift markup or edit the generated map. Optional navigation hints: shift_record(action="inspect", path), then annotate with path, revision and a one-line replacement. Name a section for its summary or omit it for the description. To name a passage without changing the document, read with numbered=true and annotate with a unique section and lines="7-12". Empty clears the hint. Use lines="remove" and empty replacement to remove a virtual section. Use line ranges to edit plain text or MDX. Check review candidates in doc_outline against the numbered source before annotating again. ' +
-  NAVIGATION_ADVICE
+const SHADOW_START = `${SHADOW_OVERVIEW} ${ADDRESS_ADVICE} Open folded files or folders with ${OUTLINE_TOOL}. Update affected docs with the code. Use line edits for MDX and plain text. For private hints, ${RECORD_TOOL}(action="inspect", path), then annotate with its revision and a one-line replacement. Add section for a heading or a unique title and numbered lines for a passage. ${NAVIGATION_ADVICE} See ${GUIDE_TOOL}(section="docs") for examples.`
+
+const SHADOW_DOCS = `## How Shadow Docs works
+
+${SHADOW_OVERVIEW} Keep shared facts in the source so someone with a fresh checkout can follow them. Shift finds headings automatically. You supply the reason to open a particular passage.
+
+### Find the answer
+
+Shift checks files during use, without a background watcher. The startup map stays in the conversation as delivered. Changes arrive as notices. Read ${READ_TOOL}(path="${SHIFT_FILE}") for the current full map. Large outlines can fold to fit the startup budget. Open its outline to see what was left out.
+
+${ADDRESS_ADVICE} Use ${OUTLINE_TOOL}(path="./") to browse folders or ${OUTLINE_TOOL}(path="docs/auth.md") for headings and line numbers. Read by path and a unique title or heading path such as Users → Refresh. Use paths in shared links because short addresses belong to this working tree.
+
+### Leave a useful route for the next shift
+
+Update the document when behavior changes. Check related pages with ${MENTIONS_TOOL}(files=[...]) and verify links. If independent topics are hard to find together, propose separate pages. Keep generated files and unified references intact.
+
+Suppose you had to search a long manual to learn why a renewed session fails. Help the next reader go straight there. Start with ${RECORD_TOOL}(action="inspect", path="docs/auth.md"). Use the revision from inspect for navigation, and the revision from a numbered read for source edits. Each save returns a new revision. Inspect again if unsure.
+
+- Describe the file when the path alone tells too little. Use ${RECORD_TOOL}(action="annotate", path="docs/auth.md", revision=…, replacement="Check token expiry and session renewal before changing sign-in.").
+- If a heading already exists, add section="Users → Refresh" and a more specific replacement such as "Check why retrying an old token ends the session." Skip obvious headings.
+- For an unheaded passage, read ${READ_TOOL}(path="docs/auth.md", numbered=true). Use annotate with a unique section="Retry rules", lines="7-12" and a short replacement. This creates a virtual section without changing the file. Plain text has no automatic headings. Use line edits for plain text and MDX.
+- For a changelog with many identical headings, choose a few unique paths or virtual titles with ${RECORD_TOOL}(action="selective", path="docs/changes.md", revision=…, sections=["Upgrade steps"]). Inspect that file first. The startup map reports how many sections are hidden. Use action="automatic" with path and revision to reset.
+- For a rule needed on every task, use ${RECORD_TOOL}(action="pin", path="docs/auth.md", revision=…, section="Token safety", lines="7-8"). Choose a unique title and current lines. Shift quotes the verified source. Pins survive selection but the startup budget still applies.
+
+### Check changes
+
+After editing the source, inspect again. A file description needs review when the file changes. A section or virtual passage can stay verified when it moves and its text and context still match. If a hint needs review, open ${OUTLINE_TOOL} and compare any candidate with the current numbered source. Never assume a similar passage is the same one. An unverified virtual section cannot be read by name.
+
+Confirm by annotating or pinning the checked passage again. An empty replacement clears a description or summary. To delete a virtual section, use annotate with its title, lines="remove" and an empty replacement. For source edits use the revision from ${READ_TOOL}(path, numbered=true). ${LINE_ADVICE}`
+
 const NATIVE_DOCS = `Native documentation. Find, read and update project docs using project tools and conventions. Update affected guidance alongside the code. Leave existing structure intact. Shift does not map these docs or require metadata, section hints or a table of contents. Use shift_read for local knowledge. Keep shared requirements accessible without Shift.`
 
 const GLOSSARY_RULES = `\`${GLOSSARY}\` holds the project's own words, one article each — names, codes, abbreviations, terms that mean something particular here:
@@ -134,7 +159,7 @@ Those documents the mod keeps as you write them. After an Edit or a Write the ma
 
 export function doctrineBody(tools: readonly string[], knowledge: Placement = 'local', level: SupportLevel = 3, shadow = false): string {
   const docs = shadow
-    ? SHADOW_DOCS
+    ? SHADOW_START
     : tools.includes(MENTIONS_TOOL)
       ? `Managed docs: update mapped documents with the code. Pass all changed paths to ${MENTIONS_TOOL} in one files array. Maintain shift:summary under each new or revised ## in mapped docs.`
       : NATIVE_DOCS
@@ -178,7 +203,9 @@ export const GRAPH_LAYOUT = `Default internal Markdown records live in .shift/hi
 
 function editingRules(managed: boolean) {
   const mapped = managed ? ` For existing mapped documents use ${READ_TOOL}(path, numbered=true).` : ''
-  return `Use ${RECORD_TOOL}(action="read", name="BOARD.md", numbered=true) for stored records.${mapped} Use section or sections for whole topics including children. Batch files with reads, each with name or path and optional section. Reuse the revision. Replace with ${RECORD_TOOL}(action="replace", revision=..., lines="7-12", replacement=...) and the same name or path. Use new Markdown and absolute 1-based lines, inclusive. Use "7" for one line or "all" for the whole text. Internal records also accept a unique find instead of lines. For one or more leaf sections use edits=[{"section":"Next","replacement":"Check the result."},{"section":"Hold","append":"Keep the sample."}] instead. Use revision="new" for a missing record. After a conflict reread the whole item and reassess the edit.
+  return `Read stored records with ${RECORD_TOOL}(action="read", name="BOARD.md", numbered=true).${mapped} Select topics with section or sections. Batch files with reads. Use the same name or path and its revision in ${RECORD_TOOL}(action="replace", revision=…, lines="7-12", replacement=…). Count absolute lines from 1, including blanks, excluding the revision header. Both ends count. Use "7" for one line or "all" for the whole text.
+
+${LINE_ADVICE} Reusing old numbers with a new revision can overwrite or duplicate text. If you insert two lines above line 12, the old line 12 is now 14. For one save, put disjoint ranges from the same original text in edits. Alternatively, edit unique leaf sections with replacement or append. Internal records accept a unique find. Use revision="new" for a missing record. After a conflict reread the whole item and reassess.
 
 For a draft use checkout, edit the returned file, then apply with its revision. Recover with drafts or remove with discard. Import validates all candidate records before adopting them together. To retire current knowledge, move any loose original first, then delete at its revision. Edit file-backed records directly.`
 }
@@ -271,7 +298,7 @@ export function guideFor(
   if (section === 'flow') return place(flow(level))
   if (!section) return [place(flow(level).trimEnd()), place(recordGuide(managed)), migration].join('\n\n')
   if (managed === 'shadow') {
-    if (section === 'docs') return SHADOW_DOCS
+    if (section === 'docs') return place(SHADOW_DOCS)
     if (section === 'records') return place(recordGuide(managed))
   }
   if (!managed) {

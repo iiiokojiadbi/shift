@@ -309,6 +309,46 @@ test('the main session and guides name the effective knowledge placement before 
   }
 })
 
+test('Shadow Docs explains the map at startup and teaches navigation on demand', async () => {
+  const project = await memoryProject(started({ [`${R}/settings.toml`]: '[docs]\ndirs = []\nshadow = ["docs"]' }))
+  const { doctrine } = sessionDoctrine(project.settings)
+  const worker = (await readWorkerContext(project, undefined, { editShared: true }))!.observation.doctrine
+  const sub = (await readWorkerContext(project))!.observation.doctrine
+  for (const text of [doctrine, worker, sub]) {
+    expect(text).toContain('builds the map from selected files')
+    expect(text).toContain('across shifts')
+    expect(text).toContain('skip the search')
+    expect(text).not.toContain('docs/auth.md')
+  }
+  for (const text of [doctrine, worker]) {
+    expect(text).toContain('action="selective"')
+    expect(text).toContain('action="pin"')
+  }
+  expect(sub).toContain('Report missing descriptions')
+  expect(sub).not.toMatch(/annotate|action="pin"|action="selective"/)
+  expect(doctrine).toContain('shift_guide(section="docs")')
+  for (const section of ['docs', 'records', undefined]) {
+    const reply = await tool('shift_guide').run({ section }, callOn(project))
+    if ('deny' in reply) throw Error(reply.deny)
+    expect(reply.result).toContain('without a background watcher')
+    expect(reply.result).toContain('section="Users → Refresh"')
+    expect(reply.result).toContain('lines="remove"')
+    expect(reply.result).not.toContain('links to managed docs')
+  }
+})
+
+test('line edit guidance distinguishes a single batch from consecutive saves', async () => {
+  expect(tool('shift_record').description).toContain('reread with numbered=true')
+  for (const settings of ['', '[docs]\ndirs = []', '[docs]\ndirs = []\nshadow = ["docs"]']) {
+    const project = await memoryProject(started({ [`${R}/settings.toml`]: settings }))
+    const reply = await tool('shift_guide').run({ section: 'editing' }, callOn(project))
+    if ('deny' in reply) throw Error(reply.deny)
+    expect(reply.result).toContain('reread with numbered=true')
+    expect(reply.result).toContain('old line 12 is now 14')
+    expect(reply.result).toContain('same original text')
+  }
+})
+
 test('size table shows only sizes and the three newest available letters', async () => {
   const project = await memoryProject(started())
   for (const key of ['one', 'two', 'three', 'four']) {
