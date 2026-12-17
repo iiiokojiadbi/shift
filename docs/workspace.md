@@ -1,6 +1,5 @@
 # Local workspace
 
-<!-- toc -->
 - Open a project
 - Configure the workspace
 - Capture an idea
@@ -8,7 +7,6 @@
 - Edit documentation and user decisions
 - Read the context
 - Check tool usage
-<!-- /toc -->
 
 ## Open a project
 
@@ -159,6 +157,8 @@ An epic accepts repeated `--link ID` arguments on create or edit and `--unlink I
 Use `sft case --help` for the case commands and `sft case edit --help` for editable fields, statuses and an example. A visible board, archive, session context list or activity log refreshes when you return to the browser tab and every 15 seconds while you watch. An open case editor keeps its draft. Read the revision before editing fields. A conflict keeps the other writer's changes and leaves the editor open. Read the latest version and reconcile the edit. Independent comments append transactionally. The agent works on the same cases through `sft`. A shift can proceed without opening the board.
 
 ## Edit documentation and user decisions
+
+In Shadow Docs, the web map, the navigation hints panel and `sft map` show a tree. Follow the parent headings to distinguish sections with the same name. The panel shows only branches with hints or review notices. Use `sft map --json` for the map text with full heading paths. Links keep those paths even when the web shows just the last heading. [Short addresses](records.md#short-addresses) appear in the agent context and its preview.
 
 Editable documents and Decisions open directly in the visual editor. Save and Cancel have a fixed place above the text. Selecting text and following links leave the record unchanged. Opening a section from the map keeps that section in view while editing. Save checks the full revision and preserves the surrounding text. The editor and agent share [document revisions](records.md#layout). If saving conflicts, reopen the full item and reconcile the draft with the latest text. A lock marks read-only blocks. Frontmatter stays at the top when you move other blocks. Use the project file or record tools for frontmatter, map hints and other protected blocks. When Shift generates the table of contents, edit the document headings to update its entries on save. Select Save or press Ctrl+Enter (Cmd+Enter on macOS) to write changes. Cancel asks before dropping unsaved edits.
 

@@ -1,11 +1,9 @@
-# shift: hints
+# Shift reminders
 
-<!-- toc -->
 - The rule
 - The gauge
 - Delivery
 - Why not a percentage
-<!-- /toc -->
 
 A model rarely shifts by itself: without a hint it does not, and a frequent hint does harm (see `docs/research.md`). So the mod hints at growth, not at a percentage, and not on every turn.
 

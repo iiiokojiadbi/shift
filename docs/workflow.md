@@ -1,6 +1,5 @@
 # Working with Shift
 
-<!-- toc -->
 - Start in a project
   - Client profiles
   - Named OMP workers
@@ -10,7 +9,6 @@
 - What carries forward
 - Cases and ideas
   - Using the Shift board
-<!-- /toc -->
 
 ## Start in a project
 

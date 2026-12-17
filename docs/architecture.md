@@ -1,13 +1,11 @@
-# shift: architecture
+# Architecture
 
-<!-- toc -->
 - Core and adapters
 - The core's modules
 - How a shift runs
 - Where a change goes
 - Marketplace catalogs
 - Tests
-<!-- /toc -->
 
 The core holds everything that does not depend on a harness; an adapter is wiring plus a few small ports. A behaviour written in an adapter is written once per harness and drifts — the second review found four such drifts in the shift loop alone — so anything two adapters would do the same way belongs in the core.
 
@@ -139,6 +137,18 @@ A host that can take input back uses `holdOwner` to preserve the text and attach
 For a shift using the chat’s private working letter, acceptance binds the snapshot to that letter’s channel, revision and content hash. Delivery may use a different key, for example after a branch change. Only a matching acknowledgement or a completed shift that carried the letter advances the channel’s comparison baseline. Use the accepted version even if the agent edited its working letter in the meantime. The baseline survives history rotation. See [unassisted recovery](hints.md#the-rule).
 
 ## Where a change goes
+
+Start with the behavior you are changing. Follow the same example through each consumer in the row. Check both the visible result and the underlying data. For example, two branches can each show `Refresh`. Opening either one must still select its own section.
+
+| Behavior | Source of the behavior | Consumers to check | Tests to start with |
+|---|---|---|---|
+| Heading identity and map labels | [`core/src/markdown.ts`](../core/src/markdown.ts), [`shadow.ts`](../core/src/shadow.ts), [`docs.ts`](../core/src/docs.ts) | Agent map in [`address-map.ts`](../core/src/address-map.ts), `doc_outline` and `shift_read`. The [web map](../workspace/web/records.js) and [plain `sft map`](../workspace/cli/commands.mjs) share [`workspace/navigation.ts`](../workspace/navigation.ts). Keep full paths for JSON, the [reference picker](../workspace/web/composer/references.ts) and saved links. | [`shadow.test.ts`](../core/test/shadow.test.ts), [`web.test.ts`](../workspace/test/web.test.ts), [`backup.test.mjs`](../workspace/test/backup.test.mjs), [`browser.test.mjs`](../workspace/test/browser.test.mjs) |
+| Private hints, pins and review | [`runtime/archive/anchors.mjs`](../runtime/archive/anchors.mjs) and [`documents.mjs`](../runtime/archive/documents.mjs) | `shift_record`, `sft docs`, the map and the hint panel in [`workspace/web/components/reader.tsx`](../workspace/web/components/reader.tsx). Check a moved passage and a changed one. | [`documents.test.mjs`](../runtime/archive/test/documents.test.mjs), [`working-records.test.ts`](../adapters/npm/test/working-records.test.ts), [`browser.test.mjs`](../workspace/test/browser.test.mjs) |
+| Visibility and startup limits | [`core/src/docs.ts`](../core/src/docs.ts), [`startup-map.ts`](../core/src/startup-map.ts), [`flows.ts`](../core/src/flows.ts) | Main and worker context, direct reads, session previews and [`workspace/web/sizes.tsx`](../workspace/web/sizes.tsx). Compare the delivered map with the full map. | [`tools.test.ts`](../core/test/tools.test.ts), [`working-records.test.ts`](../adapters/npm/test/working-records.test.ts), [`workspace.test.mjs`](../workspace/test/workspace.test.mjs) |
+| Edits and change notices | [`core/src/editing.ts`](../core/src/editing.ts), [`documents.ts`](../core/src/documents.ts), [`map.ts`](../core/src/map.ts), [`changes.ts`](../core/src/changes.ts) | Tool and web edits, CLI writes, author receipts and a second reader after resume. Exercise a stale revision. | [`delivery.test.ts`](../core/test/delivery.test.ts), [`working-records.test.ts`](../adapters/npm/test/working-records.test.ts), [`browser.test.mjs`](../workspace/test/browser.test.mjs) |
+| Stored records and source checks | [`core/src/working.ts`](../core/src/working.ts), [`sources.ts`](../core/src/sources.ts), [`runtime/archive/`](../runtime/archive/) | Reads, `sft sources`, workspace records, backup export and restore. Check an older archive and a fresh project. | [`working-records.test.ts`](../adapters/npm/test/working-records.test.ts), [`backup.test.mjs`](../workspace/test/backup.test.mjs), [`workspace.test.mjs`](../workspace/test/workspace.test.mjs) |
+
+Run [`sft sources`](records.md#check-knowledge-against-project-sources) with the changed paths to find explanations that depend on them. Recheck those explanations against the implementation. Update this table when a consumer moves or a new view starts using the same data.
 
 - **A new tool:** its name in `layout.ts`, its texts in `texts/tools.ts`, a row in `tools.ts`. The adapters register every row; only a Claude Code test that calls it needs its arguments in `McpToolInputs` (`types/index.d.ts`).
 - **A new settings key:** one row of `SETTING_KEYS` with the version it ships in; `shift_setup` shows it as new.

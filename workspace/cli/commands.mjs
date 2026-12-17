@@ -12,6 +12,7 @@ import {
   exportGlossary,
   linkView,
   projectView,
+  readableMap,
   saveSources,
   shadowImport,
   sourceInventory,
@@ -304,6 +305,8 @@ export async function execute() {
     else result = await caseCommand(root, key, rest, values)
     const reading = key.endsWith(' list') || key.endsWith(' show') || (item && result.items)
     if (!values.json && !reading && key !== 'case prefix') return receipt(result)
+  } else if (key === 'map' && !values.json) {
+    result = await readableMap(project)
   } else if (key === 'contexts' && values.kind !== undefined) {
     if (rest.length || !['read', 'prepared'].includes(values.kind))
       throw Error('Use sft contexts --kind read or --kind prepared without an ID.')

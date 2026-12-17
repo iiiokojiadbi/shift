@@ -2,9 +2,11 @@ import { expect, test } from 'bun:test'
 import { visit } from 'unist-util-visit'
 import { renderMap } from '../../core/src/docs'
 import { DEFAULT_SETTINGS } from '../../core/src/settings'
+import { shadowSections, shadowShape } from '../../core/src/shadow'
 import { caseList } from '../case-list'
 import { criteria } from '../criteria.mjs'
 import { addDecision, decisionPage, saveDecisionPage } from '../decisions'
+import { hintTree, mapLabels } from '../navigation'
 import { changedFields, startDraft } from '../web/draft'
 import en from '../web/locales/en'
 import ru from '../web/locales/ru'
@@ -233,4 +235,89 @@ test('a private pin stays a section target while imported quote labels remain pl
     [],
   )
   expect(mapLinks(map).filter(row => row.section)).toEqual([expect.objectContaining({ path, section: 'Recovery' })])
+})
+
+test('human map labels keep targets, passage titles, summaries and links under their headings', () => {
+  const path = 'docs/guide.md'
+  const shape = shadowShape('# Auth\n## Users\nDetails\n### Refresh\n## Devices\n### Refresh\n# Auth → Literal')
+  const hints = {
+    description: '',
+    sections: [
+      { title: 'Auth → Users → Refresh', summary: 'Renew user credentials.' },
+      { title: 'Auth → Passage', first: 2, after: 3, summary: 'Read carefully.' },
+    ],
+  }
+  const map = renderMap(
+    [{ path, description: null, sections: shadowSections(shape, hints), pins: [] }],
+    { ...DEFAULT_SETTINGS.docs, dirs: [], shadow: ['docs'] },
+    [],
+  ).replace('Renew user credentials.', 'Renew user credentials.\n    ↳ runbook-help.md → Next')
+  const rows = mapLinks(map, mapLabels(map, { [path]: { stamp: '1', shape, hints } }))
+  expect(rows.filter(r => r.section).map(r => r.line)).toEqual([
+    '  - Auth',
+    '    - Users',
+    '      - Auth → Passage\\',
+    '      - Refresh\\',
+    '    - Devices',
+    '      - Refresh',
+    '  - Auth → Literal',
+  ])
+  expect(rows.filter(r => r.label === 'Refresh').map(r => r.section)).toEqual(['Auth → Users → Refresh', 'Auth → Devices → Refresh'])
+  expect(rows.map(r => r.line).join('\n')).toContain('      - Refresh\\\n        Renew user credentials.\n        ↳ runbook-help.md → Next')
+})
+
+test('private hints follow heading order and leave unmatched or virtual paths intact', () => {
+  const current = { title: 'Auth → Users → Refresh', summary: 'Renew.' }
+  const virtual = { title: 'Other → Passage', first: 3, after: 4, summary: 'Details.' }
+  const review = { title: 'Auth → Devices → Refresh', reason: 'changed' }
+  const missing = { title: 'Missing → Old', reason: 'missing' }
+  const nodes = hintTree('# Auth\n## Users\n### Refresh\nDetails\n## Skip\n## Devices\n### Refresh', true, {
+    description: '',
+    sections: [virtual, current],
+    reviews: [missing, review],
+  })
+  expect(nodes.map(row => row.label)).toEqual(['Auth', 'Other → Passage', 'Missing → Old'])
+  const topics = nodes[0]!.children
+  expect(topics.map(row => row.label)).toEqual(['Users', 'Devices'])
+  expect(topics[0]!.children[0]!.hint).toBe(current)
+  expect(topics[1]!.children[0]!.review).toBe(review)
+})
+
+test('an unnamed boundary ends passage nesting and a trailing backslash stays in the heading path', () => {
+  const path = 'docs/manual.md'
+  const shape = shadowShape('# Guide\n## C:\\\n### Setup\n#\nNotes')
+  const hints = {
+    description: '',
+    sections: [
+      { title: 'Guide → C:\\ → Setup', summary: 'pinned:' },
+      { title: 'Recovery', summary: 'Check this.', first: 4, after: 5 },
+    ],
+  }
+  const map = renderMap(
+    [{ path, description: null, sections: shadowSections(shape, hints), pins: [] }],
+    { ...DEFAULT_SETTINGS.docs, dirs: [], shadow: ['docs'] },
+    [],
+  )
+  const rows = mapLinks(map, mapLabels(map, { [path]: { stamp: '1', shape, hints } }))
+  expect(rows.filter(r => r.section).map(r => [r.line, r.section])).toEqual([
+    ['  - Guide', 'Guide'],
+    ['    - C:\\', 'Guide → C:\\'],
+    ['      - Setup\\', 'Guide → C:\\ → Setup'],
+    ['  - Recovery\\', 'Recovery'],
+  ])
+})
+
+test('a knowledge link after a single backslash heading keeps that target and its children', () => {
+  const path = 'docs/guide.md'
+  const shape = shadowShape('## \\\n### Setup')
+  const map = renderMap(
+    [{ path, description: null, sections: shadowSections(shape), pins: [] }],
+    { ...DEFAULT_SETTINGS.docs, dirs: [], shadow: ['docs'] },
+    [],
+  ).replace('  - \\\n', '  - \\\n    ↳ runbook-help.md → Next\n')
+  const rows = mapLinks(map, mapLabels(map, { [path]: { stamp: '1', shape } }))
+  expect(rows.filter(row => row.section).map(row => [row.section, row.line])).toEqual([
+    ['\\', '  - \\'],
+    ['\\ → Setup', '    - Setup'],
+  ])
 })

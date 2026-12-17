@@ -1,42 +1,26 @@
-import { mapBounds } from '../../core/src/docs'
 import { GLOSSARY_LABELS } from '../../core/src/glossary'
 import { GLOSSARY, NAMES, recordName } from '../../core/src/layout'
 import { fenced, frontmatter } from '../../core/src/markdown'
+import { mapLinks } from '../navigation'
 import { t } from './i18n'
 import { button, date, el } from './ui.js'
 
-export function mapLinks(text) {
-  const lines = text.split('\n'),
-    { start, end } = mapBounds(lines)
-  let path,
-    knowledge = false
-  return lines.map((line, i) => {
-    if (i <= start || i >= end) return { line }
-    if (line.trimEnd() === '## Knowledge') knowledge = true
-    if (line.trimEnd() === '## Documents') knowledge = false
-    const always = line.startsWith('* ')
-    const file = /^[-*] `([^`]+)`/.exec(line)
-    if (file) path = file[1]
-    else if (line.trim() && !line.startsWith(' ')) path = null
-    const section = path && /^ {2}- (.+?)\\?$/.exec(line.trimEnd())?.[1]
-    return file || section ? { line, path, section, knowledge, ...(always ? { always } : {}) } : { line }
-  })
-}
+export { mapLinks }
 
-export function renderMap(content, text, open, reader) {
+export function renderMap(content, text, open, reader, labels) {
   const mapTargets = []
-  const presentation = mapLinks(text)
-    .map(({ line, path, section }) => {
+  const presentation = mapLinks(text, labels)
+    .map(({ line, path, section, label: local }) => {
       if (!path) {
         const hint = /^ +↳ ([^/]+?\.md) → (.+?)\r?$/.exec(line)
         if (!hint) return line
         const target = mapTargets.push(() => open.document(`.shift/knowledge/${hint[1]}`, hint[2])) - 1
         return line.replace(hint[0].trim(), label => `  [${label.replaceAll(/[\\[\]]/g, '\\$&')}](#mapped-${target})`)
       }
-      const label = section || path
+      const label = local || path
       const target = mapTargets.push(() => open.document(path, section)) - 1
       const link = `[${label.replaceAll(/[\\[\]]/g, '\\$&')}](#mapped-${target})`
-      return line.replace(section || `\`${path}\``, () => link)
+      return line.replace(local || `\`${path}\``, () => link)
     })
     .join('\n')
   return reader(content, { text, presentation, mapTargets, follow: open.reference })
@@ -95,7 +79,7 @@ function shiftSummary(row, detail = false) {
 export function renderRecords(content, key, data, open, reader) {
   if (key === 'map') {
     const text = data.map ?? data
-    if (text) return renderMap(content, text, open, reader)
+    if (text) return renderMap(content, text, open, reader, data.labels)
     content.append(el('pre', () => t('noMap')))
   } else if ([NAMES.board, NAMES.glossary].includes(key)) {
     if (data == null) content.append(el('p', () => t('recordUnavailable'), 'empty'))

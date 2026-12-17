@@ -3,7 +3,7 @@ import type { ShadowIndex } from './docs'
 import { KNOWLEDGE } from './layout'
 import { mappedSections } from './markdown'
 import { basename } from './paths'
-import { shadowSections } from './shadow'
+import { sectionTrail, shadowSections } from './shadow'
 import type { KnowledgeFile } from './types'
 
 // Only the model-facing projection carries addresses. The web, link resolver
@@ -41,8 +41,7 @@ export function addressedEntry(path: string, entry: string, source: AddressSourc
   let skip = false,
     count = 0,
     hidden = 0
-  const ancestors: string[] = []
-  const literal = new Map(source.shape.literalChains)
+  const trail = sectionTrail(source.shape, source.hints)
   for (const line of lines) {
     if (line.startsWith('  pinned')) skip = false
     if (!line.startsWith('  - ')) {
@@ -62,16 +61,10 @@ export function addressedEntry(path: string, entry: string, source: AddressSourc
       result.push(line)
       continue
     }
-    const chain = literal.get(name)
-    while (ancestors.length) {
-      const parent = ancestors.at(-1)!
-      if (chain ? chain.some((_, i) => i > 0 && chain.slice(0, i).join(' → ') === parent) : name.startsWith(parent + ' → ')) break
-      ancestors.pop()
-    }
-    const local = ancestors.length ? name.slice(ancestors.at(-1)!.length + 3) : title
+    const { depth, label } = pins.has(name) ? { depth: 0, label: title } : trail(name)
+    const local = depth ? label : title
     const code = file.code(name, false)
-    result.push('  '.repeat(1 + ancestors.length) + '- ' + (code || '·') + ' ' + local + (summary ? '\\' : ''))
-    if (!pins.has(name)) ancestors.push(name)
+    result.push('  '.repeat(1 + depth) + '- ' + (code || '·') + ' ' + local + (summary ? '\\' : ''))
   }
   if (visible) result.splice(1, 0, `  selective · ${count} sections · ${hidden} hidden · doc_outline`)
   return result.join('\n')

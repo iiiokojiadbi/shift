@@ -837,3 +837,13 @@ test('backup commands read and revert USER.md across legacy storage keys', async
   backup('revert', initial.commit, 'USER.md', '--revision', backup('read', 'USER.md').revision)
   assert.equal(backup('read', 'USER.md').text, 'none')
 })
+
+test('sft map prints local headings while JSON retains complete section paths', async t => {
+  const { root, dir, run } = await setup(t)
+  writeFileSync(join(dir, 'settings.toml'), 'schema_version = 3\n[docs]\ndirs = []\nshadow = ["guide.md"]\n')
+  writeFileSync(join(root, 'guide.md'), '# Auth\n## Users\n### Refresh\n## Devices\n### Refresh\n')
+  const map = execFileSync(process.execPath, [cli, 'map'], { cwd: root, encoding: 'utf8' })
+  assert.match(map, /  - Auth\n    - Users\n      - Refresh\n    - Devices\n      - Refresh/)
+  assert.doesNotMatch(map, /Auth →|^- \d+ /m)
+  assert.match(run(root, 'map'), /  - Auth → Users → Refresh\n  - Auth → Devices\n  - Auth → Devices → Refresh/)
+})

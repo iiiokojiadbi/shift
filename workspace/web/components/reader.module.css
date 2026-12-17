@@ -78,6 +78,22 @@
   overflow-wrap: anywhere;
   color: var(--sub);
 }
+.hints {
+  margin: 0.4em 0;
+  padding: 0;
+  list-style: none;
+}
+.hints .hints {
+  border-inline-start: 1px solid var(--line);
+  padding-inline-start: 1em;
+  margin-inline-start: 0.25em;
+}
+.hints li + li {
+  margin-top: 0.6em;
+}
+.hints strong {
+  color: var(--ink);
+}
 .mode {
   gap: 6px;
   display: flex;

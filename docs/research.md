@@ -1,10 +1,8 @@
-# shift: research
+# Research and design notes
 
-<!-- toc -->
 - Similar things in other harnesses
 - Lessons from billion-context
 - Memory across Git worktrees
-<!-- /toc -->
 
 ## Similar things in other harnesses
 

@@ -28,7 +28,8 @@ async function targets(kind: Kind): Promise<Target[]> {
     const rows: { id: string; about: string }[] = await get('history')
     return rows.map(({ id, about }) => ({ label: `${id} · ${about}`, text: id, href: `#shift/${id}` }))
   }
-  const entries: { path?: string; section?: string }[] = mapLinks((await get('map')) || '')
+  const index = await get('map?view=index')
+  const entries = mapLinks(index.map ?? index, index.labels)
   return entries.flatMap(({ path, section }) => {
     if (!path || !!section !== (kind === 'sectionLink')) return []
     const href = `#doc/${encodeURIComponent(path)}${section ? `/${encodeURIComponent(section)}` : ''}`

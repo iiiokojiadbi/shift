@@ -6,7 +6,7 @@ import { link, lstat, open, realpath, stat, unlink, writeFile } from 'node:fs/pr
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { promisify } from 'node:util'
 import { nodeStore } from '../adapters/npm/store'
-import { presentedMap, shadowIndex, workerAccess } from '../core/src/docs'
+import { presentedMap, shadowIndex, shadowMapIndex, workerAccess } from '../core/src/docs'
 import { checkGlossary } from '../core/src/glossary'
 import { join as recordPath, loadProject, type Project, readMapped } from '../core/src/index'
 import { BOARD, decisionPaths, GLOSSARY, LETTER, NAMES, recordName, SETTINGS } from '../core/src/layout'
@@ -16,6 +16,7 @@ import { ownerForSession } from '../core/src/records'
 import { archiveCall, isSaved, readSaved, savedEntries } from '../core/src/saved'
 import { parseSettings, projectGlossarySettings } from '../core/src/settings'
 import { contextSizes } from '../core/src/sizes'
+import { mapLabels, mapLinks } from './navigation'
 import { workspaceSettings } from './settings'
 
 export { recordName, storageName } from '../core/src/layout'
@@ -155,6 +156,23 @@ async function currentText(project: Project, path: string) {
   }
 }
 
+async function navigationMap(project: Project, text: string | null) {
+  if (text === null) return { map: '' }
+  if (!project.settings.docs.shadow.length) return { map: await presentedMap(project, text) }
+  const snapshot = await shadowMapIndex(project)
+  const map = await presentedMap(project, text, undefined, false, snapshot)
+  return { map, labels: mapLabels(map, snapshot) }
+}
+
+export async function readableMap(project: Project) {
+  const { map, labels } = await navigationMap(project, await currentText(project, project.settings.files.shift))
+  return labels
+    ? mapLinks(map, labels)
+        .map(row => row.line)
+        .join('\n')
+    : map
+}
+
 async function currentView(project: Project, section: string, key?: string) {
   const records = currentRecords(project)
   const name = section === 'map' ? NAMES.shift : section === 'glossary' ? NAMES.glossary : key
@@ -168,7 +186,7 @@ async function currentView(project: Project, section: string, key?: string) {
   const available = records.filter((_, index) => texts[index] !== null)
   return section === 'navigation'
     ? {
-        map: texts[0] != null ? await presentedMap(project, texts[0]) : '',
+        ...(await navigationMap(project, texts[0] ?? null)),
         records: available,
         glossaryPath: project.settings.files.glossary,
       }

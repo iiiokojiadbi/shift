@@ -1,6 +1,5 @@
 # Installation and updates
 
-<!-- toc -->
 - Install
   - Codex
   - Claude Code
@@ -9,7 +8,6 @@
   - opencode
   - Workspace CLI
 - Upgrade an existing project
-<!-- /toc -->
 
 ## Install
 

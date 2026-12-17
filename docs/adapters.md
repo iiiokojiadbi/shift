@@ -1,6 +1,5 @@
-# shift: adapters
+# Host adapters
 
-<!-- toc -->
 - Slots
 - Before a project starts
 - Claude Code
@@ -8,7 +7,6 @@
 - Oh My Pi (OMP)
 - opencode
 - Codex
-<!-- /toc -->
 
 An adapter fills the core's ports (`docs/architecture.md`) with what its harness offers. Marks: **[run]** built and run in the harness, **[types]** checked against the harness's types, **[code]** read in its sources, not run.
 

@@ -311,6 +311,7 @@ export function help(key = '') {
   ].join('\n')
 }
 const examples = {
+  map: ['Shadow Docs shows a tree. Use sft map --json for map text with full heading paths.'],
   source: [
     '{"path":"docs/setup.md","section":"Setup → Install","reason":"Checked the entry point.","sources":[{"path":"package.json","pointer":"/omp/extensions"}]}',
     'Select one of pointer, symbol, section or lines per source. Omit for the entire file. Use sources: [] to remove a binding.',
@@ -332,7 +333,7 @@ const examples = {
     'Review other markup separately. After interruption, preview again.',
   ],
   link: [
-    'Use the paths from sft map and exact, unique ## headings. Omit SECTION for the entire target.',
+    'Choose exact, unique ## headings. Use sft map --json for full paths. Omit SECTION for the entire target.',
     'Connect experience to a runbook, or either kind to a mapped document.',
     'sft link .shift/knowledge/runbook-releases.md "Prepare the release" docs/development.md Release',
     'Run sft links to check both directions. Adding the same link again returns its existing ID.',

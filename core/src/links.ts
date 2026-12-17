@@ -69,9 +69,9 @@ export function annotateMap(lines: string[], start: number, end: number, links: 
         files.set(path, current)
       }
     }
-    const heading = current && /^ {2}- (.+?)\\?$/.exec(line)?.[1]
-    if (current && heading) {
+    if (current && line.startsWith('  - ')) {
       const summary = line.endsWith('\\') && lines[i + 1]?.startsWith('    ')
+      const heading = line.slice(4, summary ? -1 : undefined)
       current.set(heading, current.has(heading) ? -1 : i + Number(summary))
     }
   }

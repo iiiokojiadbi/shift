@@ -1,11 +1,9 @@
-# shift: concept
+# How Shift works
 
-<!-- toc -->
 - The loop
 - How the model sees it
 - Out of scope
 - Open questions
-<!-- /toc -->
 
 Long work outlives the context window, and a harness's own compaction keeps a generic summary, not the agent's thread of thought. With the shift the agent manages its own context: at a stage boundary it decides to shift, prepares its records, writes a letter to itself and says what to hold; the harness lets the stretch's history go, and right after it the agent gets its letter and board back and continues from where it stopped — or waits for the user. The agent does not change; only what is in front of it does.
 

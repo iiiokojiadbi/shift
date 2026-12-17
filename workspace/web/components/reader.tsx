@@ -10,6 +10,7 @@ import type { MechanismStatus } from '../../../core/src/mechanisms'
 import { budgetLevel, type OwnerBudget } from '../../../core/src/owner-budget'
 import { decisionPage, type Duration, groupCosts, permanentRecipients, type Recipient, saveDecisionPage } from '../../decisions'
 import { slug } from '../../heading-slug'
+import { type HintNode, hintTree } from '../../navigation'
 import { checkDecisionBlocks, ownerError } from '../composer/owner'
 import { Visual } from '../composer/visual'
 import { date, t } from '../i18n'
@@ -175,6 +176,23 @@ function checkLabel(check: MechanismStatus) {
   ]
     .filter(Boolean)
     .join(' · ')
+}
+
+function hintList(nodes: HintNode[]) {
+  if (!nodes.length) return null
+  return (
+    <ul class={styles.hints}>
+      {nodes.map(({ label, hint, review, children }) => (
+        <li>
+          <strong>{review ? t('shadowReview', { name: label }) : label}</strong>
+          {review?.candidate && ` · ${review.candidate.first + 1}–${review.candidate.after}`}
+          {hint?.first !== undefined && ` · ${hint.first + 1}–${hint.after}`}
+          {hint?.summary && <div>{hint.summary}</div>}
+          {hintList(children)}
+        </li>
+      ))}
+    </ul>
+  )
 }
 
 function TextView(props: Reader) {
@@ -351,19 +369,8 @@ function TextView(props: Reader) {
           <details data-shadow-hints="" class={styles.proof}>
             <summary>{t('shadowHints')}</summary>
             {current.description && <p>{current.description}</p>}
-            {current.reviews?.map(item => (
-              <p>
-                {t('shadowReview', { name: item.title || t('shadowDescription') })}
-                {item.candidate && ` · ${item.candidate.first + 1}–${item.candidate.after}`}
-              </p>
-            ))}
-            {current.sections.map(item => (
-              <p>
-                <strong>{item.title}</strong>
-                {item.first !== undefined && ` · ${item.first + 1}–${item.after}`}
-                {item.summary && ` — ${item.summary}`}
-              </p>
-            ))}
+            {current.reviews?.some(item => !item.title) && <p>{t('shadowReview', { name: t('shadowDescription') })}</p>}
+            {hintList(hintTree(original, mode, current))}
           </details>
         )}
       </Show>

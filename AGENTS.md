@@ -1,18 +1,16 @@
 # Shift repository guide
 
-<!-- toc -->
 - Documentation
 - Where changes go
 - Checks and releases
-<!-- /toc -->
 
 Shift lets the main project agent continue from its own records and letter after starting a fresh stretch. The optional case board has its own SQLite database. Start with the [work loop](docs/concept.md) for product behavior and the [README](README.md) for installation.
 
 ## Documentation
 
-Update the document that owns a changed interface, workflow, design decision or release procedure in the same commit. Read the implementation when guidance is stale. Keep durable facts, reasons and traps in one place and link to them. Use Git and retained shifts for work history.
+Before changing shared behavior, follow the [implementation map](docs/architecture.md#where-a-change-goes) across the affected tools, CLI and web views. Check each consumer and add any new one to the map. Update the document that owns a changed interface, workflow, design decision or release procedure in the same commit. Read the implementation when guidance is stale. Keep durable facts, reasons and traps in one place and link to them. Use Git and retained shifts for work history.
 
-Keep the documentation usable in a fresh clone. Give pages descriptive headings and link related pages. Keep the list between `<!-- toc -->` and `<!-- /toc -->` in sync with `##` and nested `###` headings. Check links to renamed sections. Use the table below and search the checkout for filename references when Shift is unavailable.
+Keep the documentation usable in a fresh clone. Give pages descriptive headings and link related pages. Keep plain contents lists in sync with `##` and nested `###` headings. Leave out service markers. Check links to renamed sections. Use the table below and search the checkout for filename references when Shift is unavailable.
 
 With [Shadow Docs](docs/records.md#settings), map only `docs/`. The host supplies this guide separately. Pass changed paths together to `docs_mentioning`. Keep navigation hints private. After editing a mapped page, use `shift_record` with `inspect` and `annotate` to check the description and useful section hints against the final text. Read-only helpers report gaps to the main session.
 

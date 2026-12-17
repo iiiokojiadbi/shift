@@ -1,6 +1,5 @@
-# shift: records
+# Project records and settings
 
-<!-- toc -->
 - Layout
 - Private memory versions
 - Starting a project
@@ -33,7 +32,6 @@
   - Settings upgrades and defaults
 - Saved shifts
 - What the mod refuses
-<!-- /toc -->
 
 A record describes current state. Its sections, line limit and date check keep it usable between shifts. Earlier versions remain readable in retained snapshots.
 

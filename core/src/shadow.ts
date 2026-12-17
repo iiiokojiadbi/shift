@@ -106,6 +106,35 @@ export function shadowPrint(shape: ShadowShape) {
   return { ...base, sections: boundaries.map(([name, , part]): [string, number] => [name, part]) }
 }
 
+// Indent only under a visible ancestor. A literal arrow in a heading is text.
+export function sectionTrail(shape?: ShadowShape, hints?: ShadowHints) {
+  const literal = new Map(shape?.literalChains)
+  const passages = new Map(hints?.sections.map(row => [row.title, row.first]))
+  const boundaries = shape?.boundaries ?? []
+  const parents: string[] = []
+  let cursor = 0
+  return (name: string) => {
+    const first = passages.get(name)
+    if (first !== undefined) {
+      // Passages arrive in document order. A hidden or unnamed heading can
+      // end the visible branch before the passage starts.
+      while (cursor < boundaries.length && boundaries[cursor]![1] <= first + 1) cursor++
+      if (parents.at(-1) !== boundaries[cursor - 1]?.[0]) parents.length = 0
+      return { depth: parents.length, label: name }
+    }
+    const chain = literal.get(name)
+    while (parents.length) {
+      const last = parents.at(-1)!
+      if (chain ? chain.some((_, i) => i > 0 && chain.slice(0, i).join(' → ') === last) : name.startsWith(last + ' → ')) break
+      parents.pop()
+    }
+    const depth = parents.length
+    const label = depth ? name.slice(parents.at(-1)!.length + 3) : name
+    parents.push(name)
+    return { depth, label }
+  }
+}
+
 export function shadowSections(shape: ShadowShape, hints?: ShadowHints) {
   const summaries = new Map(hints?.sections.map(row => [row.title, row.summary]))
   const real: { title: string; line: number; summary: string; pin?: boolean }[] = shape.boundaries

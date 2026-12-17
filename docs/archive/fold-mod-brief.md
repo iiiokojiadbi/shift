@@ -4,7 +4,6 @@ archived: true
 
 # fold-mod: brief for the agent who will build the MVP
 
-<!-- toc -->
 - How to read the marks
 - 1. What we want
 - 2. Environment and constraints (what is not visible from the code)
@@ -30,7 +29,6 @@ archived: true
 - 11. Questions for the owner (ask before starting)
 - 12. The agent's first step
 - Appendix: sources
-<!-- /toc -->
 
 A file for the agent who will come to the project later and work with the owner on the MVP. Written from the results of a research session. It collects what is not visible in the repositories: why this is needed, what has already been found out, what has been checked, and what is only an assumption.
 

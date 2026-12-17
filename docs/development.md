@@ -1,6 +1,5 @@
-# shift: development
+# Development and testing
 
-<!-- toc -->
 - Tooling
 - Commands
 - Tests
@@ -8,7 +7,6 @@
   - Local previews
   - Other development installs
 - Release
-<!-- /toc -->
 
 ## Tooling
 

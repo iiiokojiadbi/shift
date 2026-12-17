@@ -2256,3 +2256,13 @@ test('only the exact pending hint can be cleared after a heading disappears', as
   await edit(root, clear)
   expect((await inspect()).counts.review).toBe(0)
 })
+
+test('Short addresses keep a passage outside an earlier visible branch when its own heading is hidden', async () => {
+  const { root, path, write, annotate, map } = await addressing('hidden-passage-parent')
+  await write('# Users\n# Devices\nRecover the device here.')
+  await annotate('Recovery', '3')
+  expect(await map()).toMatch(/^    - [a-z]+ Recovery/m)
+  const { revision } = JSON.parse(await edit(root, { action: 'inspect', path }))
+  await edit(root, { action: 'selective', path, revision, sections: ['Users', 'Recovery'] })
+  expect(await map()).toMatch(/^  - [a-z]+ Users\n  - [a-z]+ Recovery/m)
+})
