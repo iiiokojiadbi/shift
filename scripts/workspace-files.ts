@@ -12,6 +12,7 @@ export const archiveFiles = [
   'store.mjs',
   'sqlite.mjs',
   'mechanisms.mjs',
+  'sources.mjs',
   'cli.mjs',
   'operations.mjs',
   'records.mjs',

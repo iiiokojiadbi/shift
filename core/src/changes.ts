@@ -4,6 +4,7 @@ import { KNOWLEDGE } from './layout'
 import { type HeadingMode, mappedSections, type ShadowHints, shadowMode, textFingerprint, withoutToc } from './markdown'
 import type { Project } from './project'
 import { reviewChanges, type ReviewWatch, reviewWatch, shadowPrint, shadowShape } from './shadow'
+import { observeSources, type SourceWatch } from './sources'
 import { documentationSwitch } from './texts/prompts'
 import type { SessionFile } from './types'
 import { sourceOf } from './working'
@@ -96,6 +97,7 @@ export type NavigationReceipt = AddressWatch & ({ previous: number; next: number
 export type WorkerWatch = {
   root: string
   mode?: MapMode
+  sources?: SourceWatch
   files: Record<string, ReviewWatch & AddressWatch & { stamp: string; print: OutlinePrint; navigation?: number }>
 }
 
@@ -245,12 +247,15 @@ export async function workerChanges(
     }
   }
   await addAddresses(project, rows, addresses)
+  const priorSources = old ? previous?.sources : undefined
+  const sources = check.due ? await observeSources(project, old ? (priorSources ?? {}) : undefined, rows) : priorSources
   check.finish(files)
   // An unchanged rewrite only updates the fast path in memory. A previously
   // visible path that became private must still be retired from the checkpoint.
   const persistWatch =
     !old ||
     rows.length > 0 ||
+    JSON.stringify(priorSources ?? {}) !== JSON.stringify(sources ?? {}) ||
     Object.keys(files).some(path => files[path]?.stamp.startsWith('r-') && files[path]?.stamp !== old[path]?.stamp) ||
     Object.keys(old).length !== Object.keys(files).length
   if (old && !persistWatch && Object.keys(files).every(path => old[path]?.stamp === files[path]?.stamp)) {
@@ -258,5 +263,9 @@ export async function workerChanges(
     return { watch: previous, notice: '', persistWatch }
   }
   const notice = rows.length ? `Project knowledge updated. Reread affected sections before acting.\n${rows.join('\n')}` : ''
-  return { watch: { root: project.root, files, mode } satisfies WorkerWatch, notice, persistWatch }
+  return {
+    watch: { root: project.root, files, mode, ...(sources && Object.keys(sources).length ? { sources } : {}) } satisfies WorkerWatch,
+    notice,
+    persistWatch,
+  }
 }

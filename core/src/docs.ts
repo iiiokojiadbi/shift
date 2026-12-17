@@ -155,10 +155,8 @@ export function excludedDoc(settings: Settings, path: string, directory = false)
 
 // A mapped directory can overlap private files. Check both the configured
 // name and, where available, the target of a filesystem alias.
-export function workerAccess({ settings, store, root }: Project) {
+export function projectFileAccess({ settings, store, root }: Project) {
   const { files, docs } = settings
-  const shared = [files.shift, files.owner, files.glossary]
-  const extra = new Set(files.always.map(path => path.toLowerCase()))
   const resolved = store.realPath
   const physicalRoot = resolved?.(root)
   // A private setting can itself point through a link to a mapped file.
@@ -169,6 +167,28 @@ export function workerAccess({ settings, store, root }: Project) {
     ...(docs.shadow.length ? docs.exclude.filter(rule => !rule.includes('*')) : []),
   ])
   const targets = resolved && Promise.all([...privatePaths].map(async path => ({ path, target: await resolved(`${root}/${path}`) })))
+  return async (path: string, mode: 'shadow' | 'mapped' | 'source') => {
+    if (!resolved) return true
+    const base = await physicalRoot
+    const target = await resolved(`${root}/${path}`)
+    if (!target) return true // Logical records can live entirely in the archive.
+    if ((await targets)?.some(entry => entry.target === target && entry.path !== path)) return false
+    // The archive never follows source links. Keep their original name
+    // available for an unavailable result unless a private alias hides it.
+    if (mode === 'source') return true
+    if (!base || !target.startsWith(`${base}/`)) return false
+    const actual = target.slice(base.length + 1)
+    if (actual !== path && (mode === 'shadow' || excludedDoc(settings, actual))) return false
+    return true
+  }
+}
+
+export function workerAccess(project: Project) {
+  const { settings } = project
+  const access = projectFileAccess(project)
+  const { files, docs } = settings
+  const shared = [files.shift, files.owner, files.glossary]
+  const extra = new Set(files.always.map(path => path.toLowerCase()))
   const checked = new Map<string, Promise<boolean>>()
   const privateFile = (path: string) => internalFile(settings, path) || extra.has(path.toLowerCase())
   const visible = async (path: string, document: boolean) => {
@@ -189,14 +209,7 @@ export function workerAccess({ settings, store, root }: Project) {
       if (dirname(path) !== KNOWLEDGE && (!isDoc(path, docRoots(docs), docs.maxDepth, shadow) || omitted(docs.exclude, path))) return false
     }
     if (!documentFile(path, shadow) && !shared.includes(path)) return false
-    if (!resolved) return true
-    const base = await physicalRoot
-    const target = await resolved(`${root}/${path}`)
-    if (!target) return true // Logical records can live entirely in the archive.
-    if (!base || !target.startsWith(`${base}/`)) return false
-    const actual = target.slice(base.length + 1)
-    if (actual !== path && (shadow || privateFile(actual) || omitted(docs.exclude, actual))) return false
-    return !(await targets)?.some(entry => entry.target === target && entry.path !== path)
+    return access(path, shadow ? 'shadow' : 'mapped')
   }
   return (path: string, document = true) => {
     const key = (document ? 'doc:' : 'shared:') + path
@@ -1390,6 +1403,12 @@ export async function addressedReads(project: Project, targets: Target[]) {
     const lines = source.text.split('\n')
     const { first, after } = title ? exactRange(source, target) : { first: 0, after: undefined }
     const label = [id + ' ' + path, title, `lines ${first + 1}-${after ?? source.shape.lines}`].filter(Boolean).join(' — ')
-    return { label, path, text: title ? lines.slice(first, after).join('\n').trimEnd() : source.text, ...(title ? { heading: title } : {}) }
+    return {
+      label,
+      path,
+      fullText: source.text,
+      text: title ? lines.slice(first, after).join('\n').trimEnd() : source.text,
+      ...(title ? { heading: title } : {}),
+    }
   })
 }

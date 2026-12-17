@@ -4,6 +4,7 @@ import { basename, dirname, fromRoot } from './paths'
 import type { Project } from './project'
 import { ownerRevisionProblem, recordProblem } from './records'
 import { ARCHIVE_DB, archiveCall } from './saved'
+import type { SourceEntry } from './sources'
 import type { Store } from './store'
 
 export type CurrentRecord = { revision: string; text: string; previous?: string; origin?: string }
@@ -38,6 +39,7 @@ const fileKeys: Record<string, 'owner' | 'glossary'> = {
 // consistent view; revisions fence both later edits and snapshot acceptance.
 export class WorkingRecords {
   links: KnowledgeLink[] = []
+  sources: SourceEntry[] = []
   upgrade = false
   private loaded: Promise<Current> | undefined
   constructor(
@@ -50,13 +52,17 @@ export class WorkingRecords {
     this.loaded ??= this.disk.exists(`${this.project.root}/${ARCHIVE_DB}`).then(async exists => {
       if (!exists) return {}
       // Read private links and working Markdown in one transaction and one process.
-      const view = await archiveCall<Current | { records: Current; links: KnowledgeLink[]; upgrade?: boolean }>(this.project, {
-        action: 'working-list',
-        session: this.session,
-        key: 'with-links',
-      })
+      const view = await archiveCall<Current | { records: Current; links: KnowledgeLink[]; upgrade?: boolean; sources?: SourceEntry[] }>(
+        this.project,
+        {
+          action: 'working-list',
+          session: this.session,
+          key: 'with-links',
+        },
+      )
       if ('records' in view && Array.isArray(view.links)) {
         this.links = view.links
+        this.sources = Array.isArray(view.sources) ? view.sources : []
         this.upgrade = view.upgrade === true
         return logicalRecords(view.records as Current)
       }

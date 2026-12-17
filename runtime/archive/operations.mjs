@@ -1,7 +1,11 @@
 import { mechanismOperation } from './mechanisms.mjs'
 import { contentID, currentRecords, recordKey, workingOperation } from './records.mjs'
+import { sourceIndex } from './sources.mjs'
 
 export const readActions = new Set([
+  'source-index',
+  'source-report',
+  'source-preview',
   'address-view',
   'letter-state',
   'mechanism-status',
@@ -31,6 +35,7 @@ export function missingArchive(action) {
 
 export function mayCreate(r) {
   return (
+    r.action === 'source-save' ||
     r.action === 'address-save' ||
     r.action === 'mechanism-confirm' ||
     r.action === 'link-add' ||
@@ -509,7 +514,12 @@ export function transact(store, r) {
     const upgrade = store.proof('meta:upgrade-review') === true
     if (r.key === 'upgrade') return upgrade
     if (r.key === 'with-links')
-      return { records: currentRecords(store, r.session), links: store.links?.() ?? [], ...(upgrade ? { upgrade } : {}) }
+      return {
+        records: currentRecords(store, r.session),
+        links: store.links?.() ?? [],
+        ...(store.proof('meta:sources')?.length ? { sources: sourceIndex(store) } : {}),
+        ...(upgrade ? { upgrade } : {}),
+      }
     if (r.key === 'migration') {
       // Match the shared import view. Never expose a session's private working letter.
       return {

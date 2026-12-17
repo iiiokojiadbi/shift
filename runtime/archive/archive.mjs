@@ -7,10 +7,12 @@ import { documentCall, glossaryText, publishCleanup, shadowMap, shadowOperation,
 import { prepareMechanism } from './mechanisms.mjs'
 import { mayCreate, missingArchive, readActions, transact } from './operations.mjs'
 import { draftOperation } from './records.mjs'
+import { prepareSource, sourceIndex, sourceReport } from './sources.mjs'
 import { requireReady } from './sqlite.mjs'
 import { archiveStore, openStore, publishArchive, readStore } from './store.mjs'
 
 const writeActions = new Set([
+  'source-save',
   'address-save',
   'begin',
   'finish',
@@ -191,6 +193,19 @@ export async function archiveCall(path, raw) {
   if (['context-put', 'context-list', 'context-read'].includes(raw?.action)) return contextCall(path, raw)
   if (raw?.action === 'address-view' || raw?.action === 'address-save')
     return onArchive(path, raw, true, store => addressOperation(path, store, raw))
+  if (raw?.action === 'source-index') return onArchive(path, raw, true, sourceIndex)
+  if (raw?.action === 'source-report') return onArchive(path, raw, true, store => sourceReport(path, store, raw))
+  if (raw?.action === 'source-preview' || raw?.action === 'source-save') {
+    return withAnnotations(path, [], async (_, sameDirectory) => {
+      const plan = await onArchive(path, { action: 'source-preview' }, true, store => prepareSource(path, store, raw))
+      if (raw.action === 'source-preview') return plan.preview
+      sameDirectory()
+      return onArchive(path, raw, true, store => {
+        sameDirectory()
+        return plan.publish(store)
+      })
+    })
+  }
   const r = request(raw)
   if (r.action.startsWith('draft-')) {
     privateDirectory(dirname(path), true)

@@ -22,6 +22,8 @@ import {
   startProject,
   TOOLS,
 } from '../../../core/src'
+import { mechanismStatus, sourceInventory } from '../../../core/src/mechanisms'
+import { saveSources, sourceReports } from '../../../core/src/sources'
 import { BOARD, LETTER, TRAPS } from '../../../core/test/data'
 import { nodeStore } from '../store'
 import { historyRuntime } from './native-history'
@@ -516,6 +518,8 @@ test('mechanism verification fences both the record and actual sources across br
   await writeFile(source, 'a')
   await confirm(await inspect())
   expect(await readMechanism(root)).toBe(mechanism)
+  const legacy = await sourceInventory(await project(root), 'src.ts')
+  expect(legacy.map(row => [row.path, row.state])).toEqual([['.shift/' + mechanismName, 'match']])
   git('switch', '-qc', 'other')
   expect(await readMechanism(root)).toBe(mechanism)
   await writeFile(source, 'c')
@@ -1726,4 +1730,114 @@ test('Short addresses distinguish a literal arrow from the separator between hea
   await write('# A\n## B\nThird')
   await map()
   await expect(read('1c')).rejects.toThrow('unavailable')
+}, 15000)
+
+test('source bindings narrow mechanism checks, verify explicitly and notify each reader once', async () => {
+  const root = await scratch('source-notices')
+  await begin(root)
+  const path = '.shift/' + mechanismName
+  const src = join(root, 'src.ts')
+  const text = 'export function deliver() { return true }'
+  await writeFile(src, text)
+  await edit(root, { action: 'replace', name: mechanismName, revision: 'new', lines: 'all', replacement: mechanism })
+  const binding = { path, reason: 'Tested a retry after delivery.', sources: [{ path: 'src.ts', symbol: 'deliver' }] }
+  await expect(saveSources(await project(root), { ...binding, sources: [{ path: 'else.ts' }] })).rejects.toThrow('every mechanism')
+  const preview = await saveSources(await project(root), binding)
+  expect(await readMechanism(root)).toContain('Unverified')
+  await saveSources(await project(root), binding, preview.revision)
+  expect((await sourceInventory(await project(root), 'src.ts')).map(row => row.reason)).toEqual([binding.reason])
+  await writeFile(src, text + '\nexport const version = 2')
+  expect(await readMechanism(root)).toBe(mechanism)
+  const main = (await changedRecords(await project(root), null, 'other')).seen
+  const worker = (await readWorkerContext(await project(root)))?.watch
+  expect(worker?.sources).toBeDefined()
+  const inspect = async () => (await edit(root, { action: 'inspect', name: mechanismName })).split('\n')[0]!
+  const confirm = (revision: string) => edit(root, { action: 'confirm', name: mechanismName, revision })
+  const old = await inspect()
+  await writeFile(src, text.replace('true', 'false'))
+  await expect(confirm(old)).rejects.toThrow('changed')
+  expect(await readMechanism(root)).toContain('Changed: src.ts')
+  const changed = await changedRecords(await project(root), structuredClone(main), 'other')
+  const seen = await readWorkerContext(await project(root), structuredClone(worker))
+  expect(changed.body).toContain('sources need review')
+  expect(seen?.notice).toContain('sources need review')
+  expect((await changedRecords(await project(root), structuredClone(changed.seen), 'other')).body).toBeNull()
+  expect((await readWorkerContext(await project(root), structuredClone(seen?.watch)))?.notice).toBe('')
+  await confirm(await inspect())
+  expect((await changedRecords(await project(root), structuredClone(changed.seen), 'other')).body).toContain('sources match again')
+  expect((await readWorkerContext(await project(root), structuredClone(seen?.watch)))?.notice).toContain('sources match again')
+  expect(await readMechanism(root)).toBe(mechanism)
+}, 30000)
+
+test.skipIf(process.platform === 'win32')(
+  'source bindings check the displayed text and private aliases on each read',
+  async () => {
+    const root = await scratch('source-access')
+    const path = '.shift/' + mechanismName
+    await mkdir(join(root, '.shift/knowledge'), { recursive: true })
+    await writeFile(join(root, '.shift/settings.toml'), 'commit = true\n[files]\nalways = ["extra.md"]\n')
+    await writeFile(join(root, path), mechanism)
+    await writeFile(join(root, 'src.ts'), 'source')
+    await writeFile(join(root, 'hidden.md'), 'internal')
+    const binding = { path, reason: 'Checked the retry.', sources: [{ path: 'src.ts' }, { path: 'hidden.md' }] }
+    const preview = await saveSources(await project(root), binding)
+    await saveSources(await project(root), binding, preview.revision)
+    expect((await mechanismStatus(await project(root), path, mechanism)).state).toBe('match')
+    expect((await mechanismStatus(await project(root), path, mechanism.replace('stops', 'allows'))).state).not.toBe('match')
+    await symlink('hidden.md', join(root, 'extra.md'))
+    await writeFile(join(root, 'hidden.md'), 'changed')
+    expect(await sourceReports(await project(root))).toEqual([])
+    expect(await readMechanism(root, {}, true)).not.toContain('hidden.md')
+    await expect(saveSources(await project(root), binding)).rejects.toThrow('visible')
+  },
+  15000,
+)
+
+test('legacy mechanism confirmations reject private entry points', async () => {
+  const root = await scratch('legacy-source-access')
+  await begin(root)
+  await writeFile(join(root, 'src.ts'), 'source')
+  await edit(root, { action: 'replace', name: mechanismName, revision: 'new', lines: 'all', replacement: mechanism })
+  const inspect = () => edit(root, { action: 'inspect', name: mechanismName })
+  const revision = (await inspect()).split('\n')[0]
+  await writeFile(join(root, '.shift/settings.toml'), '[files]\nalways=["src.ts"]\n')
+  await expect(inspect()).rejects.toThrow('visible')
+  await expect(edit(root, { action: 'confirm', name: mechanismName, revision })).rejects.toThrow('visible')
+  expect(await sourceInventory(await project(root), 'src.ts')).toEqual([])
+}, 10000)
+
+test('source bindings for runbook and experience topics stay outside the map and warn on ordinary reads', async () => {
+  const root = await scratch('source-knowledge')
+  await begin(root)
+  const check = 'check.txt'
+  await writeFile(join(root, check), 'ready')
+  const section = 'Build → Test'
+  const reason = 'Private check outcome.'
+  const claims = []
+  for (const [kind, body] of [
+    ['runbook', '**Steps.** Check the output.\n**Shows.** Ready.'],
+    ['experience', '**Why.** A stale build.\n**Do.** Build again.'],
+  ]) {
+    const name = 'knowledge/' + kind + '-build.md'
+    const text = '---\nkind: ' + kind + '\nabout: Builds\n---\n# Build\n## Test\n### Verify\n' + body + '\n'
+    await edit(root, { action: 'replace', name, revision: 'new', lines: 'all', replacement: text })
+    claims.push({ path: '.shift/' + name, section, reason, sources: [{ path: check }] })
+  }
+  const map = async () => readMapped(await project(root), '.shift/SHIFT.md', undefined, 'worker')
+  await sessionFiles(await project(root))
+  const before = await map()
+  for (const draft of claims) {
+    const preview = await saveSources(await project(root), draft)
+    await saveSources(await project(root), draft, preview.revision)
+  }
+  expect(await map()).toBe(before)
+  expect((await sourceInventory(await project(root), check)).map(row => row.state)).toEqual(['match', 'match'])
+  await writeFile(join(root, check), 'changed')
+  const read = TOOLS.find(row => row.name === 'shift_read')!
+  for (const { path } of claims) {
+    const result = await read.run({ path, section: 'Test' }, { project: () => project(root), role: 'worker' })
+    if ('deny' in result) throw Error(result.deny)
+    expect(result.result).toContain('Recheck sources for ' + path + ' → ' + section)
+    expect(result.result).not.toContain(reason)
+  }
 }, 15000)

@@ -10,6 +10,7 @@ function restoreMemory(db, files) {
   store.initialize()
   const value = path => JSON.parse(files[path])
   store.setLinks(value('links.json'))
+  if (files['sources.json']) db.putSync('meta:sources', value('sources.json'))
   db.putSync('sequence:knowledge-links', BigInt(value('links-sequence.json')))
   if (files['addresses/index.json']) db.putSync('meta:addresses', value('addresses/index.json'))
   let high = 0n

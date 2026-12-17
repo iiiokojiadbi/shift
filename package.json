@@ -39,6 +39,7 @@
     "validate:plugin": "claude plugin validate dist/plugin"
   },
   "devDependencies": {
+    "@babel/parser": "7.29.17",
     "@earendil-works/pi-coding-agent": "1.4.0",
     "@opencode/plugin": "2.1.4",
     "@solidjs/vite-plugin": "3.0.1",

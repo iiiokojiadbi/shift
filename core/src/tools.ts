@@ -35,6 +35,7 @@ import { docRoots } from './settings'
 import type { Settings } from './settings'
 import { migrationReport, setupReport } from './setup'
 import { sizeReport } from './sizes'
+import { sourceNotice } from './sources'
 import { doctrine, doctrineBody, guideFor } from './texts/doctrine'
 import {
   ALREADY_STARTED,
@@ -108,9 +109,11 @@ async function readOne(project: Project, call: KnowledgeCall, raw: Record<string
   if (raw.section !== undefined && (typeof raw.section !== 'string' || !raw.section.trim())) throw Error('Name a section heading.')
 
   let result: string
+  let fullText: string | undefined
   const resolved = readingPath(path, docRoots(project.settings.docs), project.settings.docs.maxDepth)
   if (isMechanism(resolved)) {
     const text = await readMapped(project, path, undefined, !call.subagent && call.role === 'main' ? 'main' : 'worker')
+    fullText = text
     if (raw.numbered) result = numberedText(text, raw.section)
     else {
       const section = raw.section === undefined ? undefined : sectionRange(text, raw.section)
@@ -136,7 +139,13 @@ async function readOne(project: Project, call: KnowledgeCall, raw: Record<string
       const saved = await documentVersion(project, path, undefined, shadow && !!raw.section)
       result = `${saved.revision}\n${numberedText(saved.text, raw.section, shadow && shadowMode(path), saved.hints)}`
     }
-  } else result = await readMapped(project, path, raw.section, !call.subagent && call.role === 'main' ? 'main' : 'worker')
+  } else {
+    const source = await mappedSource(project, path, !call.subagent && call.role === 'main' ? 'main' : 'worker')
+    fullText = source.text
+    const range = raw.section === undefined ? undefined : sectionRange(source.text, raw.section, source.shadow, source.hints)
+    result = range ? source.text.split('\n').slice(range.first, range.after).join('\n').trimEnd() : source.text
+  }
+  if (!raw.numbered) result = (await sourceNotice(project, resolved, fullText)) + result
   return { path: resolved, text: result, ...(raw.section === undefined ? {} : { heading: raw.section }) }
 }
 
@@ -245,10 +254,9 @@ const ROWS: readonly Row[] = [
           const rows = await addressedReads(project, await addressTargets(project, raw.ids)).catch(() => null)
           if (!rows) throw Error(unavailableID)
           const results: string[] = []
-          for (const { label, ...block } of rows) {
-            if (isMechanism(block.path))
-              block.text =
-                (await mechanismNotice(project, block.path, await readMapped(project, block.path, undefined, 'worker'))) + block.text
+          for (const { label, fullText, ...block } of rows) {
+            if (isMechanism(block.path)) block.text = (await mechanismNotice(project, block.path, fullText)) + block.text
+            block.text = (await sourceNotice(project, block.path, fullText)) + block.text
             if (call.host)
               await observeContext(project, call.host, call.subagent ? call.childSession : project.actor, 'shift-read', {
                 kind: 'read',

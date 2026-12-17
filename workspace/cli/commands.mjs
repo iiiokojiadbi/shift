@@ -11,7 +11,9 @@ import {
   exportGlossary,
   linkView,
   projectView,
+  saveSources,
   shadowImport,
+  sourceInventory,
   workspaceProject,
   workspaceSettings,
 } from '../project.mjs'
@@ -110,7 +112,7 @@ export async function execute() {
   }
   if (key === 'projects' && !values.project) return output(await projects(), values.json)
   let selection
-  if (key === 'docs confirm') {
+  if (key === 'docs confirm' || key === 'source') {
     if (!values.from) throw Error('Supply --from FILE or --from -.')
     selection = JSON.parse(await readInput(values.from))
   }
@@ -131,6 +133,31 @@ export async function execute() {
       result.documents + ' documents, ' + result.issues.length + ' warnings',
       ...result.issues.map(row => row.path + ':' + row.line + ' — ' + row.reason),
     ].join('\n')
+  }
+  if (key === 'source') return output(await saveSources(project, selection, values.revision), values.json)
+  if (key === 'sources') {
+    const rows = await sourceInventory(project, rest[0])
+    if (values.json) return output(rows, true)
+    return (
+      rows
+        .map(row =>
+          [
+            [row.path, row.section].filter(Boolean).join(' → ') + ' — ' + row.state + ' (record: ' + row.owner.state + ')',
+            '  ' + (row.at ? row.at + ' — ' : '') + row.reason,
+            ...row.sources.map(
+              s =>
+                '  ' +
+                s.path +
+                ' ' +
+                (s.symbol ?? s.pointer ?? s.section ?? '') +
+                (s.currentLines ? ' L' + s.currentLines : '') +
+                ' — ' +
+                s.state,
+            ),
+          ].join('\n'),
+        )
+        .join('\n') || 'No matching sources.'
+    )
   }
   if (key === 'docs review') return output(await docsReview(project), values.json)
   if (key === 'docs confirm') {

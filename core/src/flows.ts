@@ -23,6 +23,7 @@ import { keepRecordsOut } from './privacy'
 import type { Project } from './project'
 import { checkLetter, checkWork, checkWritten, ownerForSession, ownerRevisionProblem } from './records'
 import { archiveCall, deliveryStatus, hasArchive, noticeId, readSaved, retention, savedEntries, type SavedEntry, savedFiles } from './saved'
+import { observeSources } from './sources'
 import { readRecords, recentShifts } from './store'
 import {
   ACCEPTED,
@@ -151,6 +152,11 @@ export async function changedRecords(
         lines.push(`\`${path}\` was removed${by === 'other' ? ' outside your tools' : ''}.`)
       }
   }
+  const sources = seen?.[':sources']
+  if (check.due) {
+    const state = await observeSources(project, seen ? JSON.parse(sources ?? '{}') : undefined, lines)
+    if (Object.keys(state).length) now[':sources'] = JSON.stringify(state)
+  } else if (sources) now[':sources'] = sources
   check.finish(now)
   if (changed.length === 0) await addAddresses(project, lines, addresses)
   if (changed.length === 0) return { seen: now, body: lines.join('\n') || null }

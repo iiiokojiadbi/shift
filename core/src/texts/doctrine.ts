@@ -91,7 +91,7 @@ In \`${KNOWLEDGE}/\` use one file per subject, frontmatter kind and about. No da
 - experience-<subject>.md: symptom and remedy. Each ### entry needs ${KINDS.experience.join(' and ')}. Preserve legacy formats.
 - mechanism-<subject>.md: explain hard-to-trace code. Refine the same record as you learn more. See shift_guide(section="mechanism"). Keep it self-contained. No links to docs or section hints.
 
-For runbook and experience use ## topics with shift:summary hints. Use sft link --help for links to mapped documents or from experience to a runbook. Correct stale knowledge on use.`
+For runbook and experience use ## topics with shift:summary hints. Use sft link --help for links to mapped documents or from experience to a runbook. Correct stale knowledge on use. For a claim that depends on code, use sft source --help to bind its section to the relevant declarations or files. Explain how you checked it. Use sft sources PATH to see what depends on a file.`
 
 const MECHANISM_RULES = `Save yourself a second investigation. Read the existing mechanism first. If a step is unclear or you verify an exception, refine it in place and recheck it. Write a new one in your own words only for a distinct, hard-to-trace behavior that lacks a clear explanation.
 
@@ -102,7 +102,7 @@ In ## Flow explain steps or components and what must hold, e.g. a lost letter re
 
 Saving never confirms. Call shift_record(action="inspect", name=...) on the saved explanation. Review the full text against the sources and perform its check. If correct, call shift_record(action="confirm", name=..., revision="m-...") with the inspection token. On conflict reread, inspect and verify again. Edit file-backed Markdown directly and use the same two calls.
 
-Use ordinary shift_read for change warnings. On a warning, recheck before relying on the explanation. Matching files cannot prove dependencies or behavior unchanged.`
+Use shift_read for warnings. Check sft sources PATH for evidence and dependents. Use sft source --help to bind selected code or settings. Copy the returned inspection token exactly. Matching sources cannot prove behavior unchanged.`
 
 const SHADOW_START = `${SHADOW_OVERVIEW} ${ADDRESS_ADVICE} Open folded files or folders with ${OUTLINE_TOOL}. Update affected docs with the code. Use line edits for MDX and plain text. For private hints, ${RECORD_TOOL}(action="inspect", path), then annotate with its revision and a one-line replacement. Add section for a heading or a unique title and numbered lines for a passage. ${NAVIGATION_ADVICE} See ${GUIDE_TOOL}(section="docs") for examples.`
 

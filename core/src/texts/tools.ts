@@ -225,7 +225,7 @@ export const TOOL_TEXTS: Record<string, ToolText> = {
         revision: {
           type: 'string',
           description:
-            'Current revision from list or read. Use "new" only for a missing record. For confirm use the m- revision from inspect.',
+            'Current revision from list or read. Use "new" only for a missing record. For confirm copy the inspection revision including its prefix.',
         },
         numbered: { type: 'boolean', description: 'Read with 1-based line numbers, excluding the revision header.' },
         lines: {

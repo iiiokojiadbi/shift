@@ -647,3 +647,172 @@ test('98 imported files keep verified hints after removing contents lists and co
   })
   assert.equal(run(root, 'docs', 'review').documents.length, 1)
 })
+
+test('selected sources explain individual claims, follow moved passages and survive private recovery', async t => {
+  const { root, dir, parent, run } = await setup(t)
+  const put = (path, text) => writeFileSync(join(root, path), text)
+  mkdirSync(join(root, 'docs'))
+  put('.shift/settings.toml', '[docs]\ndirs=[]\nshadow=["docs"]\n')
+  const file = 'docs/guide.md'
+  put(file, '# Guide\n## Setup\nRun.\n## Details\nFirst.\n')
+  put('package.json', '{"version":1,"omp":{"extensions":["./main.ts"]}}')
+  const code = "import { input } from './input'\nexport function run() { return input }\nexport const version = 1"
+  put('src.ts', code)
+  put('example.txt', 'Before\nRun this command\nAfter')
+  const draft = {
+    path: file,
+    section: 'Guide → Setup',
+    reason: 'Ran the declared command.',
+    sources: [
+      { path: 'package.json', pointer: '/omp/extensions' },
+      { path: 'src.ts', symbol: 'run' },
+      { path: 'example.txt', lines: '2' },
+    ],
+  }
+  const save = (binding, revision) => {
+    put('request.json', JSON.stringify(binding))
+    return run(root, 'source', '--from', 'request.json', ...(revision ? ['--revision', revision] : []))
+  }
+  const report = () => run(root, 'sources', 'src.ts')[0]
+  const preview = save(draft)
+  assert.equal(preview.sources[1].currentLines, '2')
+  assert.equal(report(), undefined)
+  put('src.ts', code + '\n')
+  assert.throws(() => save(draft, preview.revision))
+  const { revision } = save(draft)
+  save(draft, revision)
+  assert.throws(() => save(draft, revision))
+  assert.equal(report().state, 'match')
+  assert.equal(report().reason, draft.reason)
+  put('package.json', '{"version":2,"omp":{"extensions":["./main.ts"]}}')
+  put('src.ts', '\n' + code.replace('version = 1', 'version = 2'))
+  put('example.txt', 'New\nBefore\nRun this command\nAfter')
+  put(file, '# Guide\n## Setup\nRun.\n## Details\nAnother.\n')
+  assert.equal(report().state, 'match')
+  assert.deepEqual(
+    report().sources.map(s => s.state),
+    ['match', 'moved', 'moved'],
+  )
+  put('package.json', '{"omp":{"extensions":["./other.ts"]}}')
+  put('src.ts', code.replace("'./input'", "'./other'"))
+  put('example.txt', 'Before\nRun this command\nAfter\nRun this command')
+  assert.equal(report().state, 'review')
+  assert.deepEqual(
+    report().sources.map(s => s.state),
+    ['changed', 'changed', 'ambiguous'],
+  )
+  assert.equal(report().state, 'review')
+  put(file, '# Guide\n## Setup\nStop.')
+  assert.equal(report().owner.state, 'changed')
+  put('package.json', '{"omp":{},"omp":{"extensions":["./main.ts"]}}')
+  assert.equal(report().sources[0].state, 'unresolved')
+  assert.throws(() => save(draft))
+  put('package.json', '{"omp":{"extensions":["./main.ts"]}}')
+  put('example.txt', 'Before\nRun this command\nAfter')
+  symlinkSync('src.ts', join(root, 'linked.ts'))
+  for (const target of [
+    { path: 'linked.ts' },
+    { path: '../outside' },
+    { path: '.shift/settings.toml' },
+    { path: 'src.ts', symbol: 'missing' },
+    { path: 'src.ts', symbol: 'run', lines: '1' },
+  ])
+    assert.throws(() => save({ ...draft, sources: [target] }))
+  run(root, 'backup', 'enable')
+  const repo = info(dir).repository
+  const target = join(parent, 'two')
+  run(root, 'backup', 'restore', repo, target)
+  mkdirSync(join(target, 'docs'))
+  for (const p of [file, 'src.ts', 'package.json', 'example.txt']) writeFileSync(join(target, p), readFileSync(join(root, p)))
+  assert.equal(run(target, 'sources', file)[0].state, 'unverified')
+  const remove = { path: file, section: draft.section, sources: [] }
+  save(remove, save(remove).revision)
+  assert.equal(report(), undefined)
+})
+
+test('sources track a case decision and glossary entry independently of status and other terms', async t => {
+  const { root, run } = await setup(t)
+  const put = (p, text) => writeFileSync(join(root, p), text)
+  put('.shift/settings.toml', '[files]\nglossary="Terms.md"\n')
+  put('Terms.md', '# Terms\n## Clock\nMeans: a timer.\n## Other\nMeans: one.')
+  put('guide.md', '# Clock\nConfig')
+  const issue = run(root, 'case', 'create', 'Time', '--decision', '- Use a timer')
+  for (const [path, section] of [
+    ['Terms.md', 'Terms → Clock'],
+    ['case:' + issue.id, 'decision'],
+  ]) {
+    put(
+      'request.json',
+      JSON.stringify({ path, section, reason: 'Compared with guide.', sources: [{ path: 'guide.md', section: 'Clock' }] }),
+    )
+    const args = ['source', '--from', 'request.json']
+    run(root, ...args, '--revision', run(root, ...args).revision)
+  }
+  const states = () => run(root, 'sources', 'guide.md').map(row => row.state)
+  run(root, 'case', 'archive', issue.id, '--revision', '1')
+  put('Terms.md', '# Terms\n## Clock\nMeans: a timer.\n## Other\nMeans: two.')
+  assert.deepEqual(states(), ['match', 'match'])
+  run(root, 'case', 'edit', issue.id, '--revision', '2', '--decision', '- Use a counter')
+  assert.deepEqual(states(), ['match', 'review'])
+  put('guide.md', '# Clock\nChanged')
+  assert.deepEqual(states(), ['review', 'review'])
+})
+
+test('sources keep Managed claims, reject weak ranges and check code context and TypeScript imports', async t => {
+  const { root, run } = await setup(t)
+  const put = (path, text) => writeFileSync(join(root, path), text)
+  mkdirSync(join(root, '.shift/docs'))
+  put('.shift/settings.toml', '[docs]\ndirs=[".shift/docs"]\n')
+  const path = '.shift/docs/guide.md'
+  put(path, '# Guide\nUse run().')
+  put('text.txt', 'Header\n\nON\n\nFooter')
+  const code = 'import dep = require("./a")\nexport function run(){\n  return dep()\n}'
+  put('src.ts', code)
+  const prepare = sources => {
+    put('input.json', JSON.stringify({ path, reason: 'Tested run().', sources }))
+    return run(root, 'source', '--from', 'input.json')
+  }
+  assert.throws(() => prepare([{ path: 'text.txt', lines: '3' }]))
+  const draft = prepare([
+    { path: 'src.ts', lines: '3' },
+    { path: 'src.ts', symbol: 'run' },
+  ])
+  run(root, 'source', '--from', 'input.json', '--revision', draft.revision)
+  const states = () => run(root, 'sources', path)[0].sources.map(row => row.state)
+  assert.deepEqual(states(), ['match', 'match'])
+  put('src.ts', code.replace('./a', './b'))
+  assert.deepEqual(states(), ['context changed', 'changed'])
+  put('src.ts', code.replace('run()', 'other()'))
+  assert.deepEqual(states(), ['context changed', 'unresolved'])
+  put('src.ts', code.replace('  return dep()', '/*\n  return dep()\n*/'))
+  assert.deepEqual(states(), ['context changed', 'changed'])
+})
+
+test('sources reject duplicate bindings, handle patterns, and use LF for JavaScript ranges', async t => {
+  const { root, run } = await setup(t)
+  mkdirSync(join(root, 'docs'))
+  const path = 'docs/guide.md'
+  writeFileSync(join(root, path), '# Guide')
+  const put = text => writeFileSync(join(root, 'code.js'), text)
+  const select = target => {
+    writeFileSync(join(root, 'draft.json'), JSON.stringify({ path, reason: 'Tested run.', sources: [{ path: 'code.js', ...target }] }))
+    const args = ['source', '--from', 'draft.json']
+    run(root, ...args, '--revision', run(root, ...args).revision)
+  }
+  const status = () => run(root, 'sources', 'code.js')[0].sources[0].state
+  put('export const {ops: [, {selected: run = fallback}]} = api')
+  select({ symbol: 'run' })
+  assert.equal(status(), 'match')
+  put('var run = first; var {run} = api')
+  assert.equal(status(), 'unresolved')
+  assert.throws(() => select({ symbol: 'run' }))
+  const code = '//a\r//b\u2028//c\nfunction run() {\n  return checkedOperation();\n}'
+  put(code)
+  select({ lines: '3' })
+  assert.equal(status(), 'match')
+  put(code.replace('run()', 'other()'))
+  assert.equal(status(), 'context changed')
+  renameSync(join(root, 'code.js'), join(root, 'other.js'))
+  symlinkSync('other.js', join(root, 'code.js'))
+  assert.equal(status(), 'unavailable')
+})

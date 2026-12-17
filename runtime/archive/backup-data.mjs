@@ -66,6 +66,7 @@ export function view(db, name, config, transaction) {
   for (const [key, item] of store.working.entries()) Object.assign(files, recordFiles(key, item, config))
   files['working-sequence.json'] = json(get('sequence:working') ?? 0n)
   files['links.json'] = json(store.links())
+  if (get('meta:sources')?.length) files['sources.json'] = json(get('meta:sources'))
   for (const { key, value } of db.getRange({ start: 'shadow:', end: 'shadow;', transaction }))
     files[`shadow/${key.slice(7)}.json`] = json(value)
   if (get('meta:addresses')) {

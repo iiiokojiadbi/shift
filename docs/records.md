@@ -14,6 +14,7 @@
 - Board and project tasks
 - OWNER.md, GLOSSARY.md, SHIFT.md
 - Knowledge and where it goes
+- Check knowledge against project sources
 - Settings
   - Documentation sources and modes
   - Shadow Docs
@@ -75,7 +76,7 @@ Project documentation, settings and explicit file sources stay on disk. With `co
 Versions are off by default. In a project with internal SQLite records, run `sft backup enable` to create a private local Git repository outside the project. Run `sft backup status` for its path, project branch, queue and last successful commit. Local history alone cannot recover a lost disk.
 
 - The repository contains internal Markdown, knowledge links, cases (including archived cases), ideas, counters and project settings. Review the project TOML files before connecting a remote. Comments are included. Never put credentials in them.
-- Private backups include Shadow Docs annotations, their version checks, selective startup choices and the short address registry. A restored tree must verify its own passages.
+- Private backups include Shadow Docs annotations, their version checks, selective startup choices, the short address registry and [source bindings](#check-knowledge-against-project-sources). A restored tree must verify its own passages.
 - Keep the project glossary and documents in project Git or another backup. The private backup includes the configured path and any retained internal glossary. It does not back up the current external file. Use `shift_setup(section="migration")` before moving loose records inside Shift. File-backed projects need to switch to internal records first. Context logs, draft checkouts, pending deliveries, caches, global preferences and credentials for Git stay outside the backup.
 - At first enablement, `--history` includes retained completed shifts. Without `--letters` their letter and first-paragraph description are omitted. `--letters` includes working letters and any letters in the selected history. Rotation or deletion from Shift leaves previous commits readable. `sft backup disable` stops scheduling and preserves local history. Re-enable with the original options and explicitly reconnect the remote if needed.
 
@@ -258,10 +259,10 @@ retry in the transcript, then resume again. Expect no further delivery.
 Use a single `## Entry points` list with a backtick-quoted project path at the start of each bullet. Select ordinary, unlinked files outside `.git` and `.shift`. Describe the steps or components under a separate heading. Include one `## Verification` with the check and its expected outcome.
 
 1. Save the Markdown as usual. Only the main session confirms a mechanism. For a saved explanation, call `shift_record(action="inspect", name="knowledge/mechanism-delivery.md")` to get an inspection token.
-2. Review the whole explanation against the entry points and perform its check. If it holds, call `shift_record(action="confirm", name="knowledge/mechanism-delivery.md", revision="m-...")` with that token. On conflict reread, inspect again and repeat the check. The same calls work for file-backed knowledge.
+2. Review the whole explanation against the entry points and perform its check. If it holds, call `shift_record(action="confirm", name="knowledge/mechanism-delivery.md", revision="m-...")` with that token. For a mechanism with selected sources, copy the returned `s-` token instead. On conflict reread, inspect again and repeat the check. The same calls work for file-backed knowledge.
 3. Open with ordinary `shift_read` for a warning if unverified, changed or unavailable. Numbered reads preserve source lines for editing. Recheck before relying on a warning's affected steps. You can confirm unchanged text after checking new code.
 
-Confirmation stores a private baseline in SQLite with the explanation fingerprint, selected file hashes, verification time and available Git context. It uses working tree bytes, including uncommitted and untracked files. There is one baseline across branches. Reading never updates it. Matching files alone cannot prove that dependencies or behavior stayed the same. There is no background scan.
+By default, confirmation stores a private baseline in SQLite with the explanation fingerprint, selected file hashes, verification time and available Git context. It uses working tree bytes, including uncommitted and untracked files. There is one baseline across branches. Reading never updates it. Matching files alone cannot prove that dependencies or behavior stayed the same. There is no background scan.
 
 The main session sees the active `knowledge` setting at startup, in `shift_guide(section="knowledge")` and after a shift. With the key omitted, `local` applies without asking the owner. Shift leaves the example in `settings.toml` commented out. Existing choices stay in effect.
 
@@ -270,6 +271,43 @@ The main session sees the active `knowledge` setting at startup, in `shift_guide
 - `split` follows the boundary in the configured owner record. Keep anything outside a clear sharing rule local.
 
 The map stays inside `.shift` in every project. Its logical name is `.shift/SHIFT.md`, stored in the working database by default. The placement decision applies to the documents and knowledge it points to. During an [upgrade](#upgrading-an-existing-project), a temporary marker identifies map rules staged for migration until the settings write succeeds. A retry preserves independent edits to the internal map. While an import is pending, session context and snapshots omit uncommitted rules.
+
+## Check knowledge against project sources
+
+Use `sft sources PATH` before editing code to find claims that rely on it. Pass a record path instead to see what supports that record. Omit the path for all visible bindings. Add `--json` for individual results. Each row gives the last verification time and recorded reason when available, the state of the claim and the current location and state of each source. A match means the selected evidence still agrees with the last check. Undeclared dependencies and behavior still need judgment.
+
+For example, the extension loader can depend on one manifest key and one function. A package version bump leaves both selections intact. After reading the claim, prepare this JSON outside the checkout.
+
+```json
+{
+  "path": "docs/setup.md",
+  "section": "Setup → Loader",
+  "reason": "Started a clean profile and checked that the selected entry registered the expected tools.",
+  "sources": [
+    { "path": "package.json", "pointer": "/omp/extensions" },
+    { "path": "src/loader.ts", "symbol": "registerTools" }
+  ]
+}
+```
+
+1. Run `sft source --from FILE` or pipe the JSON to `sft source --from -`. Preview the selections and their line numbers.
+2. Check the current claim against every source and perform the verification described in the reason. Record what you actually checked. Keep secrets out of the reason.
+3. Repeat the same input with `--revision REV` from the preview. A conflict requires a fresh preview and review. Saving replaces the entire source list for this claim. To remove it, preview and apply the same path and section with `"sources": []`.
+4. Recheck with `sft sources src/loader.ts`. For a changed source, verify the affected claim, correct it if needed and repeat the preview and confirmation. Reading never confirms.
+
+**Claims.** Use the path of a mapped document, a local knowledge file or the configured glossary. Omit `section` for the whole file or use an exact full heading path, including the top heading. Each topic or term can have its own evidence. A whole mechanism must cover every entry point. Its selected sources replace whole-file checks while that binding exists. Section checks supplement the mechanism's own verification. The report also lists older mechanisms by their whole-file entry points. See their Verification section for the original check. For a case, use e.g. `"path": "case:CASE-5", "section": "decision"`. Supported fields are `title`, `description`, `criteria`, `decision` and `summary`. Check them through the CLI. Moving or archiving a case keeps its ID.
+
+**Sources.** Select ordinary UTF-8 project files by relative path. Leave out linked, excluded, private and always-loaded files. Use one selection per source and repeat the path for additional dependencies.
+
+| Selection | What Shift compares |
+|---|---|
+| Path only | The whole file |
+| `pointer` | The exact JSON value at a JSON Pointer such as `/scripts/build`. Duplicate keys are rejected. |
+| `symbol` | A unique top-level JS or TS declaration and the file's static imports. Include local helpers separately when they matter. |
+| `section` | A full Markdown or MDX heading path, its contents and reference dependencies |
+| `lines` | A unique text passage, initially selected by one-based inclusive lines such as `"7-12"`. For JS and TS this includes enclosing top-level statements and static imports. Expand short passages if their context is insufficient. |
+
+A move can keep a match. An unavailable, changed or ambiguous selection calls for review. Shift stores private fingerprints and the explanation without copying source bodies into the map. The ordinary record checks report changes in review state separately to each reader. Direct reads of a record can also warn about pending checks. Source review is independent of the navigation hints shown by `sft docs review`. The CLI checks case fields separately so ongoing work and shifts never require the case database.
 
 ## Settings
 

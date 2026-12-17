@@ -85,6 +85,8 @@ export async function docsReview(project: Project, selection?: unknown) {
     expected: { settings: project.settingsText ?? undefined },
   })
 }
+export { sourceInventory } from '../core/src/mechanisms'
+export { saveSources } from '../core/src/sources'
 export { checkDocs } from './docs-check'
 
 export async function protectBackup(root: string) {

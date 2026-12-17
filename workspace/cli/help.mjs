@@ -132,6 +132,8 @@ export const commands = {
     'shadow-cleanup',
   ],
   map: ['', 'Read the documentation map', 0, 0, 'map'],
+  sources: ['[PATH]', 'Check selected sources by record, case:ID or project source path', 0, 1, 'sources src/auth.ts'],
+  source: ['--from FILE [--revision REV]', 'Preview a source binding and confirm after verification', 0, 0, 'source --from -'],
   links: ['[PATH]', 'List knowledge links and unresolved headings', 0, 1, 'links .shift/knowledge/runbook-releases.md'],
   link: [
     'KNOWLEDGE TOPIC TARGET [SECTION]',
@@ -148,6 +150,7 @@ export const commands = {
 export const fields = ['title', 'description', 'source', 'criteria', 'decision', 'summary', 'status', 'kind', 'parent']
 export function optionsFor(key) {
   if (key === 'backup enable') return ['history', 'letters']
+  if (key === 'source') return ['from', 'revision']
   if (key === 'docs confirm') return ['from']
   if (key === 'shadow-cleanup') return ['toc', 'revision']
   if (key === 'shadow-import') return ['clean', 'revision']
@@ -202,6 +205,8 @@ const sections = [
       'shadow-cleanup',
       'shadow-toc',
       'document',
+      'sources',
+      'source',
       'links',
       'link',
       'unlink',
@@ -299,6 +304,11 @@ export function help(key = '') {
   ].join('\n')
 }
 const examples = {
+  source: [
+    '{"path":"docs/setup.md","section":"Setup → Install","reason":"Checked the entry point.","sources":[{"path":"package.json","pointer":"/omp/extensions"}]}',
+    'Select one of pointer, symbol, section or lines per source. Omit for the entire file. Use sources: [] to remove a binding.',
+    'Read the record and its sources, verify the claim and repeat with --revision REV.',
+  ],
   'shadow-import': [
     'sft shadow-import --clean',
     'sft shadow-import --clean --revision REV',
