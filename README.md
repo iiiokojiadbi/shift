@@ -91,7 +91,7 @@ opencode plugin add @iiiokojiadbi/shift
 
 Reopen your host in the project and ask the agent to **start Shift**. Until you ask, Shift leaves the project untouched. Give the agent a task as usual. At level 1 the agent keeps records current. At level 3 it also chooses when to shift and can continue on its own or wait for you.
 
-New projects map `docs/` without adding markup. You can ask the agent to [map other folders or files](docs/records.md#starting-a-project) or start without a documentation map.
+New projects use [Shadow Docs](docs/workflow.md#use-shadow-docs) to map `docs/` without adding markup. The agent can leave private hints so it can find the same passage after a shift. You can ask the agent to [map other folders or files](docs/records.md#starting-a-project) or start without a documentation map.
 
 To try a shift at level 3, use `$shift:shift` in Codex or `/shift` elsewhere. See [what the agent gets back](docs/workflow.md#what-carries-forward) and [how to resume](docs/workflow.md#start-in-a-project).
 

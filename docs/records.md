@@ -15,6 +15,19 @@
 - OWNER.md, GLOSSARY.md, SHIFT.md
 - Knowledge and where it goes
 - Settings
+  - Documentation sources and modes
+  - Shadow Docs
+  - MDX and plain text
+  - Exclude translations and other copies
+  - Short addresses
+  - Selective startup
+  - Startup map budget
+  - Browse folded files and folders
+  - Private hints and virtual sections
+  - Review a changed hint
+  - Pin a passage
+  - Move from Managed to Shadow Docs
+  - Settings upgrades and defaults
 - Saved shifts
 - What the mod refuses
 <!-- /toc -->
@@ -80,7 +93,7 @@ A new project selects `glossary = "GLOSSARY.md"` under `[files]` when the root p
 
 For a new project, give `shift_start` one list of documentation sources. Omitting `sources` maps `docs/`. For example, `shift_start(sources=["manual", "README.md", "notes.txt"])` maps those paths with Shadow Docs. Use `shift_start(sources=[])` to keep project documents outside the map. Local knowledge stays available. Mapping adds no markup or tables of contents.
 
-After startup, edit the [source list and exclusions](#settings) in settings. Calling `shift_start` again leaves the selection alone. Existing projects keep their current behavior, including Managed when settings or `dirs` were absent.
+After startup, edit the [source list](#documentation-sources-and-modes) and [exclusions](#exclude-translations-and-other-copies) in settings. Calling `shift_start` again leaves the selection alone. Existing projects keep their current behavior, including Managed when settings or `dirs` were absent.
 
 A project counts as started when it keeps any record of Shift's — the board, a letter, owner rules, a glossary, the map, a knowledge file or `.shift/history.db` — or when its settings hold any choice of the owner's, `enabled = false` included. Settings left at their defaults with no record are what an earlier version wrote by itself at the first session: such a project counts as not started until the owner asks. `shift_start` in a project that already runs writes nothing: with a board it says so; without one — what a start that failed midway leaves behind, or a project that lost it — it says that the board is missing and that the agent writes it. In a project the owner turned off, or whose settings need them, it refuses and names the reason. Every step reads the project again, so what the owner or another chat did in between decides, and the state the start ended in is the answer. A directory with `.shift/sessions/` and no board belongs to the separate shift skill, and starting is refused there.
 
@@ -156,7 +169,7 @@ Existing boards with Goal, Decisions and Dead ends can still be used for a shift
 
 ## OWNER.md, GLOSSARY.md, SHIFT.md
 
-The main session receives all three files at startup and after each shift. At startup and after compaction, an independently launched worker receives a short instruction and the available map, owner decisions and glossary from the project's configured paths. A missing map does not suppress the other records. Shift leaves map updates, extra files from `[files] always`, the board and letters to the main session. Listing those files in `[docs] dirs` gives workers no extra access. Worker tools, change notices and saved map entries use the same visibility rules. The owner record is filtered before it can supply an outline or a section. A regular document under an explicitly configured directory such as `.shift/docs` remains available. See [adapters](adapters.md#slots) for native child behavior. `shift_setup` reports the size of each file and the doctrine in characters and estimated tokens.
+The main session receives all three files at startup and after each shift. At startup and after compaction, an independently launched worker receives a short instruction and the available map, owner decisions and glossary from the project's configured paths. A missing map does not suppress the other records. Shift leaves changes to map rules, extra files from `[files] always`, the board and letters to the main session. Listing those files in `[docs] dirs` gives workers no extra access. Worker tools, change notices and map entries use the same visibility rules. The owner record is filtered before it can supply an outline or a section. Managed mode can include ordinary documents under `.shift/docs`. Shadow Docs skips private paths. See [adapters](adapters.md#slots) for native child behavior. `shift_setup` reports the size of each file and the doctrine in characters and estimated tokens.
 
 - **OWNER.md** holds the owner's project decisions. Write each rule as a bullet with a second line of `Permanent` or `Until <observable outcome>`. Group permanent rules by recipient. To target one role, use the same `Permanent main` or `Permanent worker` on each permanent rule in that group. Plain `Permanent` defaults to `all`, so existing shared groups need no conversion. Temporary decisions always go to both roles. The optional prefix `[tasks ID, ID] · ` links a rule to related cards.
 
@@ -172,7 +185,7 @@ The main session receives all three files at startup and after each shift. At st
 
   Before a shift and when a decision changes, review only the affected owner rules. Revise the existing rule in place when the owner changes it. A card closing fulfills an expiry condition when the rule names that closure. Keep an ambiguous rule in effect and ask the owner when its meaning or expiry affects the next action. Remove exact duplicates when revising the record. An existing free-form record can still shift while it matches the most recent snapshot. Setup and shift check this condition. Convert the whole record on edit.
 - **GLOSSARY.md** — one article per term: `## <term>`, then `Variants`, `Means` (what it is, not what it does), `Avoid` (words not to use for it, so one thing has one name), `Where`, and `Unconfirmed` while an inferred meaning is not checked with the owner. The format follows a glossary kept as a model prompt in another project, with `Avoid` from a domain-modeling practice.
-- **SHIFT.md** contains the owner's rules for keeping knowledge and a map. Read the current map with `shift_read(path=".shift/SHIFT.md")`. In [Shadow Docs](#settings), Shift builds it at read time, including when the project has no map record. The rules remain separate from the generated entries.
+- **SHIFT.md** contains the owner's rules for keeping knowledge and a map. Read the current map with `shift_read(path=".shift/SHIFT.md")`. In [Shadow Docs](#shadow-docs), Shift builds it at read time, including when the project has no map record. The rules remain separate from the generated entries.
 
 In Managed mode, Shift refreshes the map at main session start, at a shift and after a document write. Directory scans stop at a link back to an ancestor. Explicitly listed files and separate directory aliases keep their configured paths. Every active document keeps its description and sections regardless of map size. Mark an archived reference with `archived: true` in its frontmatter and describe when to consult it. Its map entry shows its path, archive status, description and any explicit pins. Its full outline remains available through `doc_outline`. Generated tables of contents and checks of changed documents wait until the next prompt so related files can be edited in any order.
 
@@ -187,7 +200,7 @@ Each active managed document, runbook and experience topic needs a one-sentence 
 
 When revising a section, reread its hint against the finished text and update it if the meaning has changed. As part of the edit, add any missing hints for sections you create or change. The agent confirms this review once when calling `shift`. The Documents section of `shift_setup` lists all outstanding gaps, including untouched topics in older projects. Open a matching section with `shift_read(path, section)` before acting on the topic. Existing projects get the new layout on the next main-session map refresh. Headings without a hint still appear. Refresh replaces the generated block between its markers and preserves project-authored rules outside them. Read the current map with `shift_read(path=".shift/SHIFT.md")` in projects that use the record database.
 
-A new stretch receives the current map for its role and [documentation mode](#settings). Within a stretch, the original session block stays fixed so that edits preserve the cached request prefix. A change notice adds a pointer to the new turn. Use the current record when it supersedes an earlier instruction. Each main and worker session compares mapped documents, local knowledge and its shared records against its own observations. Main sessions also check working records and settings. A change notice identifies a new or deleted path, an affected section or, for short unsectioned files, a range of lines when available. Open the current source before acting. Notices omit body text and revision tokens. For an internal record, a notice can identify a direct change through the web editor, CLI, main agent or a worker with [shared edit access](workflow.md#client-profiles). Shift compares the previous and saved revisions in SQLite with the recipient's observations, independently of Git. Skipped revisions, deletions and unconfirmed file edits receive no source label. Hidden rules never trigger a visible change by themselves. Changes to private Shadow Docs hints also prompt a reread. Cases, ideas and generated Managed tables of contents stay outside this check.
+A new stretch receives the current map for its role and [documentation mode](#documentation-sources-and-modes). Within a stretch, the original session block stays fixed so that edits preserve the cached request prefix. A change notice adds a pointer to the new turn. Use the current record when it supersedes an earlier instruction. Each main and worker session compares mapped documents, local knowledge and its shared records against its own observations. Main sessions also check working records and settings. A change notice identifies a new or deleted path, an affected section or, for short unsectioned files, a range of lines when available. Open the current source before acting. Notices omit body text and revision tokens. For an internal record, a notice can identify a direct change through the web editor, CLI, main agent or a worker with [shared edit access](workflow.md#client-profiles). Shift compares the previous and saved revisions in SQLite with the recipient's observations, independently of Git. Skipped revisions, deletions and unconfirmed file edits receive no source label. Hidden rules never trigger a visible change by themselves. Changes to private Shadow Docs hints also prompt a reread. Cases, ideas and generated Managed tables of contents stay outside this check.
 
 A quick check compares file timestamps and sizes. The first check after 20 seconds, a restored checkpoint or a new hook process also compares fingerprints. For Managed documents this reads the current text. The deadline lives only in memory.
 
@@ -258,6 +271,14 @@ The map stays inside `.shift` in every project. Its logical name is `.shift/SHIF
 
 ## Settings
 
+Edit `.shift/settings.toml` to change project settings. For a new project, see [Starting a project](#starting-a-project).
+
+Under `[hints]`, `progress = false` keeps periodic context updates off by default. Set it to `true` for a short estimate every 50,000 tokens of growth. The separate `soft` option controls early shift reminders. See [Hints](hints.md#the-rule).
+
+For board order, case defaults and interface language, see [workspace settings](workspace.md#configure-the-workspace).
+
+### Documentation sources and modes
+
 In a new project, edit `[docs] shadow` in `.shift/settings.toml` to change the source list. Keep `dirs = []`. Use `exclude` for translations or other paths to omit. The tool argument `sources` is never a settings key.
 
 Existing settings retain their meaning. Update clients together before using new options. Version 0.63.0 understands both lists and all three Shadow Docs formats. It treats exclusions as exact paths and can remove newer keys such as `startup_tokens`.
@@ -273,19 +294,23 @@ shadow = ["documentation", "README.md"]
 startup_tokens = 12000
 ```
 
-Shift builds the map from visible files and headings when needed. It checks for changes during use without a background watcher. The conversation keeps its original startup map and receives change notices. Read `shift_read(path=".shift/SHIFT.md")` for the current full map.
+All three modes keep [local runbooks, experience and mechanisms](#knowledge-and-where-it-goes) in the map. Owner decisions, cases, ideas and shift history work the same way in all modes.
 
-Keep shared facts in the document. If you had to search to find an answer, leave a private hint so the next reader can go straight to it after a shift. For example, a heading called “Refresh” might need the hint “Check why retrying an old token ends the session.” Use `shift_guide(section="docs")` for examples.
+### Shadow Docs
 
-Keep Managed roots empty when Shadow Docs is active. The same depth limit and file exclusions apply. Shift skips private records, main-only extras and linked files. It leaves tables of contents alone and requires no frontmatter or summary comments. Open a document with `shift_read`. Use `doc_outline` for heading paths and line numbers. For Markdown and MDX, Shift recognizes ATX headings (`#` through `######`) outside fenced code and leading frontmatter. An unnamed heading marks a boundary and has no address. A unique title or a path such as `Users → Refresh` selects a section. For indistinguishable siblings, open their parent or the file.
+Shift builds the map from visible files in the working tree and headings when needed. It checks for changes during use without a background watcher. The conversation keeps its original startup map and receives change notices. Read `shift_read(path=".shift/SHIFT.md")` for the current full map.
 
-**Short addresses.** The agent map groups files by directory. In Shadow Docs a decimal number identifies a document or local knowledge file in this worktree. Append the lowercase code beside a heading, at any depth. For example, `shift_read(ids=["125b", "127c"])` reads two sections in order. Use `doc_outline(id="125")` for the file or `doc_outline(id="125b")` for a subtree. An unavailable address rejects the entire batch. When Git exclusions do not protect the private registry, the map falls back to paths and keeps selective navigation. Refresh the outline or use the existing path forms. Keep paths in shared documentation.
+Follow the [walkthrough](workflow.md#use-shadow-docs) to find an exclusion rule and leave a shortcut for the next shift. Keep shared facts in the document. Use private hints to explain when to open it. The main agent can call `shift_guide(section="docs")` for examples.
 
-Shift stores issued addresses in private history. Inserting a heading or changing body text preserves the other addresses. Each address requires a unique target and current access. A confirmed removal retires its address. Replacing a section with another of the same name between observations can look like a body edit. File numbers never transfer. A section code can be reused within its file after two more structural changes. Copy any generation suffix in full. An old `125b` cannot open `125b2`. A write returns the revision on the first line and affected addresses below. Other readers receive updates at their next observation.
+Keep Managed roots empty when Shadow Docs is active. Directory depth and [path exclusions](#exclude-translations-and-other-copies) apply to both modes. Shift skips private records, main-only extras and linked files. It leaves tables of contents alone and requires no frontmatter or summary comments. Open a document with `shift_read`. Use `doc_outline` for heading paths and line numbers. For Markdown and MDX, Shift recognizes ATX headings (`#` through `######`) outside fenced code and leading frontmatter. An unnamed heading marks a boundary and has no address. A unique title or a path such as `Users → Refresh` selects a section. For indistinguishable siblings, open their parent or the file.
 
-**Selective startup.** For a repetitive reference, changelog or archive, inspect the document and choose useful entry points with `shift_record(action="selective", path=…, revision=…, sections=["Users → Refresh", "Recovery"])`. Use unique heading paths or verified virtual titles. Pins remain visible. The startup entry includes a hidden count. The budget still applies. Open the full outline on demand. To remove the private selection, inspect again and use `shift_record(action="automatic", path=…, revision=…)`. Neither operation edits the source.
+### MDX and plain text
 
-**Exclude translations or other copies.** Set `exclude` under `[docs]` in `.shift/settings.toml`. In both Managed and Shadow Docs, a literal path excludes that file or directory tree. Patterns start at the project root and are case-sensitive. `*` matches within one name. A whole `**` component matches zero or more directory levels. Other characters are literal.
+Shift reads MDX as source. It skips multiline JSX attributes, expressions and module declarations when scanning for headings. It never loads components or runs JavaScript. This is a static scan, so check the source for complex syntax. Use line ranges for MDX and text edits. A section inside a component can include the closing JSX tag. Plain text has no automatic headings. Use a virtual section to name lines in a `.txt` file. A literal U+FFFD character is valid. Malformed UTF-8 and NUL make just that file unavailable.
+
+### Exclude translations and other copies
+
+Set `exclude` under `[docs]` in `.shift/settings.toml`. In both Managed and Shadow Docs, a literal path excludes that file or directory tree. Patterns start at the project root and are case-sensitive. `*` matches within one name. A whole `**` component matches zero or more directory levels. Other characters are literal.
 
 ```toml
 [docs]
@@ -296,35 +321,54 @@ exclude = ["docs/draft.md", "docs/fr/", "docs/**/*.de.md", "docs/**/translations
 
 This keeps `docs/guide.md` and `docs/api/guide.md` while skipping their German copies, the French tree, any translations folder under `docs` and one draft. Use `docs/*.de.md` for direct children only. Check the result with `sft map`. Exclusions take precedence over explicitly listed documents. They leave files and private hints intact. Removing a rule makes matching files eligible again. Update all clients before relying on directory rules or patterns. Older clients match individual paths only.
 
-Shift reads MDX as source. It skips multiline JSX attributes, expressions and module declarations when scanning for headings. It never loads components or runs JavaScript. This is a static scan, so check the source for complex syntax. Use line ranges for MDX and text edits. A section inside a component can include the closing JSX tag. Plain text has no automatic headings. Use a virtual section to name lines in a `.txt` file. A literal U+FFFD character is valid. Malformed UTF-8 and NUL make just that file unavailable.
+### Short addresses
 
-**Startup map budget.** In Shadow Docs, `[docs] startup_tokens` defaults to 12,000 tokens. Use an integer of at least 64. Only the visible **Documents** section counts, including its title, links and navigation instructions. Knowledge, owner decisions, the glossary and other records are separate. Shift measures the joined section with the local o200k_base tokenizer. If unavailable, Shift uses the UTF-8 byte count as a conservative upper bound and labels the estimate in the size report. Changing the setting affects the next start or shift. It leaves the delivered context and change notices intact.
+The agent map groups files by directory. In Shadow Docs a decimal number identifies a document or local knowledge file in this worktree. Append the lowercase code beside a heading, at any depth. For example, `shift_read(ids=["125b", "127c"])` reads two sections in order. Use `doc_outline(id="125")` for the file or `doc_outline(id="125b")` for a subtree. An unavailable address rejects the entire batch. When Git exclusions do not protect the private registry, the map falls back to paths and keeps selective navigation. Refresh the outline or use the existing path forms. Keep paths in shared documentation.
+
+Shift stores issued addresses in private history. Inserting a heading or changing body text preserves the other addresses. Each address requires a unique target and current access. A confirmed removal retires its address. Replacing a section with another of the same name between observations can look like a body edit. File numbers never transfer. A section code can be reused within its file after two more structural changes. Copy any generation suffix in full. An old `125b` cannot open `125b2`. A write returns the revision on the first line and affected addresses below. Other readers receive updates at their next observation.
+
+### Selective startup
+
+For a repetitive reference, changelog or archive, use `shift_record(action="inspect", path=…)` for its navigation revision and choose useful entry points with `shift_record(action="selective", path=…, revision=…, sections=["Users → Refresh", "Recovery"])`. Use unique heading paths or verified virtual titles. Pins remain visible. The startup entry includes a hidden count. The [startup budget](#startup-map-budget) still applies. Open the full outline on demand. To remove the private selection, inspect again and use `shift_record(action="automatic", path=…, revision=…)`. Neither operation edits the source.
+
+### Startup map budget
+
+In Shadow Docs, `[docs] startup_tokens` defaults to 12,000 tokens. Use an integer of at least 64. Only the visible **Documents** section counts, including its title, links and navigation instructions. Knowledge, owner decisions, the glossary and other records are separate. Shift measures the joined section with the local o200k_base tokenizer. If unavailable, Shift uses the UTF-8 byte count as a conservative upper bound and labels the estimate in the size report. Changing the setting affects the next start or shift. It leaves the delivered context and change notices intact.
 
 If the map fits, every entry stays intact. Otherwise Shift folds expensive outlines first. A folded book keeps its path, verified description or description status, heading and virtual section counts, and file and outline sizes in characters and tokens when available. Short entries without descriptions may show just a path and heading count in parentheses. Links to knowledge and verified section hints take priority over plain headings. A long source with a short outline can stay open.
 
 Before spending the reserve, Shift can reduce entries to paths alone. It drops small heading counts before size details for large books. When paths still do not fit, **Outside the startup budget** names the remaining files or groups them by folder with counts. A fixed reserve of up to 1,000 tokens pays only for this notice. If even the folders exceed it, the notice gives the total and points to the root. Review noisy roots and suggest better starting points. Check [Context size](workspace.md#read-the-context) for the complete list.
 
+### Browse folded files and folders
+
 - Use `doc_outline(path="./")` to browse the visible tree. For example, `doc_outline(path="documentation/", filter="token", page=2)` returns the second page of matching paths or descriptions. Folder pages contain up to 50 rows.
 - Use `doc_outline(path)` for a full file outline with line numbers. Supply `page` for 50 rows at a time or `section` for a unique heading and its descendants. Read the text with `shift_read(path, section)`. An explicit read of `.shift/SHIFT.md` and the workspace map retain the full outline.
-- When you work on a large or folded document, explain what it contains and when to open it. Check hints marked for review against the source. Add summaries where they improve navigation. If unrelated topics are hard to find together, suggest separate pages and check links. Keep a single reference or generated file intact and use private navigation. Read-only helpers report gaps to the main session. Missing hints never block a shift.
 
-Main and editable workers can save optional private hints. Use `shift_record(action="inspect", path="documentation/backend/auth.md")` to see the current revision. Call `shift_record(action="annotate", path=…, revision=…, replacement=…)` to describe the file. Add `section="Users → Refresh"` to update just that summary. An empty replacement removes the selected hint. Reread the document and inspect again after a conflict.
+### Private hints and virtual sections
 
-To name a passage in plain text, read the file with `numbered=true`, inspect its annotations and pass a unique title and inclusive lines. For example, use `shift_record(action="annotate", path="manual.md", revision=…, section="Token renewal", lines="7-12", replacement="Check before changing expiry.")`. The same title works in the map, outline, web reader and `shift_read`. Use the current lines and an empty replacement to keep just the title. Use `lines="remove"` and an empty replacement to delete the virtual section. Use line edits for source changes.
+When you work on a large or folded document, explain what it contains and when to open it. Check hints marked for review against the source. Add summaries where they improve navigation. If unrelated topics are hard to find together, suggest separate pages and check links. Keep a single reference or generated file intact and use private navigation. Read-only helpers report gaps to the main session. Missing hints never block a shift.
 
-Inspection reports the location (`exact`, `moved`, `changed`, `ambiguous` or `missing`) and hint state (`verified`, `empty` or `review`). Exact passages can survive line shifts and CRLF changes when their context and referenced definitions still match. A changed value, negation or link destination needs review. Each recipient gets a notice when a hint enters or leaves review. Open `doc_outline` for the reason and any candidate lines. A `candidate` only suggests where to look. A virtual section under review cannot be read by name. Use `shift_read(path=…, numbered=true)` without a section to check the current text. A real heading remains readable when its summary needs review. Read the current file and annotate again to confirm. Ambiguous or missing passages never redirect a read. File descriptions still apply to the entire version. Returning to a previously annotated version restores its hints in the same tree. A restore elsewhere requires review. Identical text can have a different purpose on another branch.
+The main agent and workers with edit access can save optional private hints. Use `shift_record(action="inspect", path="documentation/backend/auth.md")` to see the navigation revision. Call `shift_record(action="annotate", path=…, revision=…, replacement=…)` to describe the file. Add `section="Users → Refresh"` to update just that summary. An empty replacement removes the selected hint. Reread the document and inspect again after a conflict.
 
-**Pin a passage.** Read the numbered source and inspect the file. Use `shift_record(action="pin", path="manual.md", revision=…, section="Recovery rule", lines="7-8")` with a unique virtual title. The map shows the verified lines from the working tree. Pin only short rules needed on every task. The startup map keeps pins ahead of other hints and reports if even the paths and pins cannot fit together. Read the full map for omitted pins. The `max_pinned` setting warns about their combined length without removing them. Shift keeps the anchor private and leaves the file untouched. An optional `replacement` supplies a short outline hint. Check the location with `doc_outline` or `inspect`. If the passage changes or becomes ambiguous, check the source and pin it again. To keep the virtual section without pinning it, use `annotate` with its current lines and a summary. To delete it, use `annotate` with `lines="remove"` and an empty replacement.
+To name a passage in plain text, read the file with `numbered=true`, inspect its annotations for the navigation revision and pass a unique title and inclusive lines. For example, use `shift_record(action="annotate", path="documentation/manual.txt", revision=…, section="Token renewal", lines="7-12", replacement="Check before changing expiry.")`. The same title works in the map, outline, web reader and `shift_read`. Use the current lines and an empty replacement to keep just the title. Use `lines="remove"` and an empty replacement to delete the virtual section. For a source edit, use the [document revision](#layout) from a numbered read. If the edit moves lines, refresh the numbers before another edit or annotation.
+
+### Review a changed hint
+
+After a source edit, run `shift_record(action="inspect", path=…)` again. A file description covers the entire version. A section hint can stay verified when a passage moves.
+
+Inspection reports the location (`exact`, `moved`, `changed`, `ambiguous` or `missing`) and hint state (`verified`, `empty` or `review`). Exact passages can survive line shifts and CRLF changes when their context and referenced definitions still match. A changed value, negation or link destination needs review. Each recipient gets a notice when a hint enters or leaves review. Open `doc_outline` for the reason and any candidate lines. A `candidate` only suggests where to look. A virtual section under review cannot be read by name. Use `shift_read(path=…, numbered=true)` without a section to check the current text. A real heading remains readable when its summary needs review. After checking the source, use the current navigation revision to [annotate](#private-hints-and-virtual-sections) or [pin](#pin-a-passage) the passage again. Ambiguous or missing passages never redirect a read. Returning to a previously annotated version restores its hints in the same tree. A restore elsewhere requires review. Identical text can have a different purpose on another branch.
+
+### Pin a passage
+
+Read the source with `shift_read(path=…, numbered=true)`. Get the navigation revision from `shift_record(action="inspect", path=…)`. Use `shift_record(action="pin", path="documentation/manual.md", revision=…, section="Recovery rule", lines="7-8")` with a unique virtual title. The map shows the verified lines from the working tree. Pin only short rules needed on every task. The startup map keeps pins ahead of other hints and reports if even the paths and pins cannot fit together. Read the full map for omitted pins. The `max_pinned` setting warns about their combined length without removing them. Shift keeps the anchor private and leaves the file untouched. An optional `replacement` supplies a short outline hint. Check the location with `doc_outline` or `inspect`. If the passage changes or becomes ambiguous, check the source and pin it again. To keep the virtual section without pinning it, use `annotate` with its current lines and a summary. To delete it, use `annotate` with `lines="remove"` and an empty replacement.
+
+### Move from Managed to Shadow Docs
 
 To try a Managed migration, first run `sft shadow-import` on an isolated copy. Review the candidate descriptions, summaries, conflicts, archived entries and pin counts. Resolve conflicts and preview again. Run `sft shadow-import --revision REV` to save private annotations for eligible project files. Previously imported files are skipped, preserving subsequent manual changes. Only `.md` files qualify for Managed import. The command leaves settings, Markdown and tables of contents alone. Switch to `dirs = []` and put the same public roots in `shadow`. Compare `sft map`, `sft links` and section reads. Imported files retain the archive flag and pinned blocks from the working copy. Shadow skips private paths such as `.shift/docs`. Restore the previous settings to return to Managed. Keep Managed when the project relies on automatic tables of contents, document checks or private documentation roots.
 
 When an open chat switches between Managed and Shadow Docs, Shift announces the new mode once. Reread the map for the current section names. For documents visible in both modes, the notice lists files whose text changed during the switch. It ignores the generated table of contents and differences in heading paths. Later edits identify sections as usual. Each observer keeps its own place, and the map already in the conversation stays intact.
 
-All three modes keep [local runbooks, experience and mechanisms](#knowledge-and-where-it-goes) in the map. Owner decisions, cases, ideas and shift history work the same way in all modes.
-
-Under `[hints]`, `progress = false` keeps periodic context updates off by default. Set it to `true` for a short estimate every 50,000 tokens of growth. The separate `soft` option controls early shift reminders. See [Hints](hints.md#the-rule).
-
-For board order, case defaults and interface language, see [workspace settings](workspace.md#configure-the-workspace).
+### Settings upgrades and defaults
 
 Starting Shift creates `.shift/settings.toml` with project defaults; a session start upgrades it. The top-level integer `schema_version` describes the file format independently of the plugin release. An unversioned file and an explicit version 0 use the same migration to schema 1. It retains supported values, fills missing defaults, transfers a former external map as described above and drops unsupported keys and tables, including the obsolete `[docs] max_chars`. Existing choices such as `enabled = false`, an explicit owner path and `knowledge = "split"` keep their meaning. Optional examples in the generated file are comments: uncommenting an owner or glossary path selects a physical file, and choosing a knowledge placement records the owner's decision.
 
@@ -334,7 +378,7 @@ An already current file may omit defaults. At the next session start unknown set
 
 A future schema change with a rename or a change in meaning must translate the previous schema before removing retired keys. Apply each missing version in order, validate the resulting document and write its final version only after its storage changes succeed. Never infer a file version from the installed release.
 
-`.shift/` is the agent's own, with no git of its own. Whether the project's git takes it in is the owner's choice (`commit`); by default the mod adds it to the repository's local exclude file. This also covers migrations in disabled projects.
+By default, Shift adds `.shift/` to the project repository’s local exclude file, including during migrations in disabled projects. The `commit` setting controls project Git visibility. [Private memory backups](#private-memory-versions) use a separate repository.
 
 ## Saved shifts
 
