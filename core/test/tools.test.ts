@@ -474,7 +474,16 @@ test('a knowledge-only project delivers topics at startup and reads an entry wit
     const found = await batch({ reads })
     if (!('result' in found)) throw Error(found.deny)
     expect(found.result).toContain('### The script stopped')
-    expect(found.result).toContain('.shift/SHIFT.md\n## Knowledge')
+    expect(found.result).toStartWith('--- [1/2] .shift/knowledge/traps.md → Edits ---\n## Edits')
+    expect(found.result).toContain('\n\n--- [2/2] .shift/SHIFT.md → Knowledge ---\n## Knowledge')
+    const repeated = await batch({ reads: [reads[0], reads[1], reads[0]] })
+    if (!('result' in repeated)) throw Error(repeated.deny)
+    expect(repeated.result.match(/^--- \[.*$/gm)).toEqual([
+      '--- [1/3] .shift/knowledge/traps.md → Edits ---',
+      '--- [2/3] .shift/SHIFT.md → Knowledge ---',
+      '--- [3/3] .shift/knowledge/traps.md → Edits ---',
+    ])
+    expect(await batch({ reads: [reads[0]] })).toEqual({ result: expect.stringMatching(/^\.shift\/knowledge\/traps.md\n## Edits/) })
     expect(await batch({ reads, path: 'knowledge/traps.md' })).toHaveProperty('deny')
     expect(await batch({ reads: [...reads, { path: '.shift/letter.md', numbered: true }] })).toHaveProperty('deny')
     expect(await batch({ reads: [] })).toHaveProperty('deny')

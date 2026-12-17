@@ -13,6 +13,7 @@ import { inspectOptions, type PreparedRecord, recordBatch, RevisionConflict, val
 import { isMechanism, recordProblem } from './records'
 import { archiveCall } from './saved'
 import { reviewWatch, shadowPrint } from './shadow'
+import { resultHeader } from './texts/tools'
 
 function field(raw: Record<string, unknown>, name: string): string {
   const value = raw[name]
@@ -110,21 +111,20 @@ function readSelection(text: string, raw: Record<string, unknown>) {
   if (!Array.isArray(titles) || !titles.length || titles.some(title => typeof title !== 'string' || !title.trim()))
     throw Error('Provide exact section headings.')
   const rows = recordLines(text)
-  const ranges = [...new Set<string>(titles)].map(title => sectionRange(text, title)).sort((a, b) => a.first - b.first)
+  const ranges = [...new Set<string>(titles)].map(title => ({ title, ...sectionRange(text, title) })).sort((a, b) => a.first - b.first)
   // A parent already includes its descendants.
   let through = 0
-  const blocks: string[] = []
-  for (const { first, after } of ranges) {
+  const blocks = []
+  for (const { title, first, after } of ranges) {
     if (first < through) continue
     through = after ?? rows.length
-    blocks.push(
-      rows
-        .slice(first, through)
-        .map((line, i) => (numbered ? `${i + first + 1} | ${line}` : line))
-        .join(''),
-    )
+    const body = rows
+      .slice(first, through)
+      .map((line, i) => (numbered ? `${i + first + 1} | ${line}` : line))
+      .join('')
+    blocks.push({ title, body })
   }
-  return blocks.join('\n')
+  return blocks.map(({ title, body }, i) => (blocks.length > 1 ? `${resultHeader(title, i, blocks.length)}\n${body}` : body)).join('\n')
 }
 
 // Locate all bodies in the same source. Leave headings, summaries and boundary whitespace in place.
@@ -245,8 +245,12 @@ async function prepareRecord(
   if (raw.reads !== undefined) {
     if (raw.action !== 'read') throw Error('Use reads only with read.')
     const results = []
-    for (const request of readBatch(raw, 'name') ?? [])
-      results.push(`${request.name}\n${await editRecord(p, { ...request, action: 'read' }, receipt, worker)}`)
+    const requests = readBatch(raw, 'name') ?? []
+    for (const [i, request] of requests.entries()) {
+      const header =
+        requests.length > 1 ? resultHeader([request.name, request.section].filter(Boolean).join(' → '), i, requests.length) : request.name
+      results.push(`${header}\n${await editRecord(p, { ...request, action: 'read' }, receipt, worker)}`)
+    }
     return results.join('\n\n')
   }
   if (raw.action === 'selective' || raw.action === 'automatic') {

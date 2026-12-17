@@ -591,6 +591,8 @@ test('record reads preserve whole sections and absolute lines, section writes ar
     { name: 'BOARD.md', section: 'Goal' },
   ]
   const batch = await edit(root, { action: 'read', reads })
+  expect(batch).toStartWith(`--- [1/2] letter.md → Hold ---\n${revision}\n## Hold\r\n`)
+  expect(batch).toContain('\n\n--- [2/2] BOARD.md → Goal ---\nr-')
   expect(batch).toContain('HOLD-THIS')
   expect(batch).toContain('## Goal')
   expect(batch).not.toContain('## Current focus')
@@ -598,8 +600,9 @@ test('record reads preserve whole sections and absolute lines, section writes ar
   const read = { action: 'read', name }
   expect(await edit(root, { ...read, section: 'Hold' })).toBe(`${revision}\n## Hold\r\n### Nested\r\nHOLD-THIS`)
   expect(await edit(root, { ...read, sections: ['Nested', 'Next', 'Hold', 'Next'], numbered: true })).toBe(
-    `${revision}\n3 | ## Next\r\n4 | claude plugin test\r\n\n7 | ## Hold\r\n8 | ### Nested\r\n9 | HOLD-THIS`,
+    `${revision}\n--- [1/2] Next ---\n3 | ## Next\r\n4 | claude plugin test\r\n\n--- [2/2] Hold ---\n7 | ## Hold\r\n8 | ### Nested\r\n9 | HOLD-THIS`,
   )
+  expect(await edit(root, { ...read, sections: ['Nested', 'Hold'] })).toBe(await edit(root, { ...read, section: 'Hold' }))
   await expect(edit(root, { ...read, section: 'Absent' })).rejects.toThrow('ambiguous')
   const patch = (...edits: object[]) => edit(root, { action: 'replace', name, revision, edits })
   const next = { section: 'Next', replacement: 'Verify output.' }
@@ -633,7 +636,8 @@ test('a document batch reads numbered topics and commits only a whole valid edit
   const revision = response.result.split('\n')[1]
   expect(revision).toMatch(/^d-/)
   expect(response.result).toContain('3 | old')
-  expect(response.result).toContain('docs/topics.md\n## Two\nkeep')
+  expect(response.result).toStartWith('--- [1/2] docs/topics.md → One ---\n')
+  expect(response.result).toContain('--- [2/2] docs/topics.md → Two ---\n## Two\nkeep')
   const patch = (edits: object[]) => edit(root, { action: 'replace', path, revision, edits })
   const first = { section: 'One', replacement: 'new' }
   await expect(patch([first, { section: 'Missing', append: 'fail' }])).rejects.toThrow('ambiguous')
@@ -1349,14 +1353,21 @@ test('Short addresses span Shadow Docs and knowledge, survive folding and reject
   expect(whole.result).toContain('1c  4  Guide → Secrets')
   if ('result' in whole) expect(whole.result).not.toMatch(/^1[a-z]+ .*Fixes/m)
   expect(await outline('1a')).toMatchObject({ result: expect.stringContaining('Guide → Start') })
-  expect(await read('1a', '2a')).toMatchObject({
-    result: expect.stringMatching(/Start here[\s\S]+2a .shift\/knowledge\/traps-demo.md[\s\S]+pattern matched twice/),
-  })
+  const pair = await read('1a', '2a')
+  if ('deny' in pair) throw Error(pair.deny)
+  expect(pair.result).toStartWith('--- [1/2] 1a docs/guide.md — Guide → Start — lines 2-3 ---\n## Start\nStart here')
+  expect(pair.result).toContain('\n\n--- [2/2] 2a .shift/knowledge/traps-demo.md')
+  expect(pair.result).toContain('pattern matched twice')
   const reads = [{ id: '1a' }, { path, section: 'Secrets', numbered: true }, { id: '1a1' }, { id: '2a' }]
   expect(await tool('shift_read', { reads })).toHaveProperty('deny')
-  expect(await tool('shift_read', { reads, partial: true })).toMatchObject({
-    result: expect.stringMatching(/Start here[\s\S]*5 \| Visible text[\s\S]*ERROR \[3\].*Address unavailable[\s\S]*pattern matched twice/),
-  })
+  const partial = await tool('shift_read', { reads, partial: true })
+  if ('deny' in partial) throw Error(partial.deny)
+  expect(partial.result).toStartWith('--- [1/4] 1a docs/guide.md')
+  expect(partial.result).toContain('Start here\n\n--- [2/4] docs/guide.md → Secrets ---\n')
+  expect(partial.result).toContain('5 | Visible text')
+  expect(partial.result).toMatch(/--- \[3\/4\] ERROR ---\n.*Address unavailable/)
+  expect(partial.result).toContain('\n\n--- [4/4] 2a .shift/knowledge/traps-demo.md')
+  expect(partial.result).toContain('pattern matched twice')
   for (const invalid of [{ id: '1a', path }, { id: '1a', section: 'Start' }, { id: '1a', numbered: true }, {}])
     expect(await tool('shift_read', { reads: [{ path }, invalid], partial: true })).toHaveProperty('deny')
   expect(await tool('shift_read', { ids: ['1a'], partial: true })).toHaveProperty('deny')
@@ -2038,7 +2049,7 @@ test('partial reads isolate a stale address save and observe only delivered file
   const read = TOOLS.find(t => t.name === 'shift_read')!
   const result = await read.run({ reads: [{ id: '1a' }, { id: '2' }], partial: true }, { ...main(async () => p), host: 'pi' })
   expect(changed).toBe(true)
-  expect(result).toMatchObject({ result: expect.stringMatching(/Stable[\s\S]*ERROR \[2\].*Address unavailable/) })
+  expect(result).toMatchObject({ result: expect.stringMatching(/Stable[\s\S]*--- \[2\/2\] ERROR ---\n.*Address unavailable/) })
   expect(observed).toEqual(['docs/a.md'])
 })
 

@@ -17,6 +17,10 @@ import {
   TOOL,
 } from '../layout'
 
+export function resultHeader(label: string, index: number, count: number) {
+  return `--- [${index + 1}/${count}] ${label.replace(/[\r\n\u2028\u2029]+/g, ' ')} ---`
+}
+
 export const REVIEW_SCOPE = 'affected documentation, section summaries, owner decisions and knowledge'
 export const REVIEW_DESCRIPTION = `Review ${REVIEW_SCOPE}. Check for missed procedures and pitfalls or hard-won explanations of mechanisms verified this stretch. Use updated if you added or revised any of these during the stretch, otherwise no_changes_needed. The letter alone does not count.`
 

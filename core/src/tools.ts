@@ -51,7 +51,7 @@ import {
   STARTED,
   WAIT_ONLY,
 } from './texts/prompts'
-import { GUIDE_SECTIONS, TOOL_SCHEMA, TOOL_TEXTS, type ToolText } from './texts/tools'
+import { GUIDE_SECTIONS, resultHeader, TOOL_SCHEMA, TOOL_TEXTS, type ToolText } from './texts/tools'
 import type { SupportLevel } from './types'
 
 export function mayUseShiftTool(name: string, role: ShiftRole, editShared = false): boolean {
@@ -188,13 +188,13 @@ async function readDocuments(project: Project, call: KnowledgeCall, raw: Record<
       } else rows.push(await readOne(project, call, row))
     } catch (error) {
       if (!partial) throw error
-      rows.push(`ERROR [${rows.length + 1}] ${String(error)}`)
+      rows.push(String(error))
     }
   }
   const results = []
-  for (const row of rows) {
+  for (const [i, row] of rows.entries()) {
     if (typeof row === 'string') {
-      results.push(row)
+      results.push(rows.length > 1 ? `${resultHeader('ERROR', i, rows.length)}\n${row}` : `ERROR [1] ${row}`)
       continue
     }
     const { label, ...block } = row
@@ -204,7 +204,11 @@ async function readDocuments(project: Project, call: KnowledgeCall, raw: Record<
         role: call.role === 'worker' || call.subagent ? 'worker' : 'main',
         ...block,
       })
-    results.push(batch ? `${label ?? block.path}\n${block.text}` : block.text)
+    const header =
+      rows.length > 1
+        ? resultHeader(label ?? [block.path, block.heading].filter(Boolean).join(' → '), i, rows.length)
+        : (label ?? block.path)
+    results.push(batch ? `${header}\n${block.text}` : block.text)
   }
   return results.join('\n\n')
 }

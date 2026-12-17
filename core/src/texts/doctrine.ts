@@ -215,7 +215,7 @@ export const GRAPH_LAYOUT = `Default internal Markdown records live in .shift/hi
 
 function editingRules(managed: boolean) {
   const mapped = managed ? ` For existing mapped documents use ${READ_TOOL}(path, numbered=true).` : ''
-  return `Read stored records with ${RECORD_TOOL}(action="read", name="BOARD.md", numbered=true).${mapped} Select topics with section or sections. Batch files with reads. Use that revision in ${RECORD_TOOL}(action="replace", revision=…, lines="7-12", replacement=…). Count lines from 1 including blanks and both endpoints. Exclude the revision header. Use "7" for one line or "all" for the whole text.
+  return `Read stored records with ${RECORD_TOOL}(action="read", name="BOARD.md", numbered=true).${mapped} Select topics with section or sections. Batch files with reads. Use that revision in ${RECORD_TOOL}(action="replace", revision=…, lines="7-12", replacement=…). Count lines from 1 including blanks and both endpoints. Ignore revision and batch headers. Use "7" for one line or "all" for the whole text.
 
 ${LINE_ADVICE} Reusing old numbers with a new revision can overwrite or duplicate text. If you insert two lines above line 12, the old line 12 is now 14. For one save, put disjoint ranges from the same original text in edits. Alternatively, edit unique leaf sections with replacement or append. Internal records accept a unique find. Use revision="new" for a missing record. After a conflict reread the whole item and reassess.
 

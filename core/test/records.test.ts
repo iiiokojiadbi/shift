@@ -195,7 +195,9 @@ test('history: count defaults to 10, entries read oldest first, the last one sho
     7,
   )
   expect(text).toContain('2 of 7')
-  expect(text).toContain('### b · wait · pending')
+  expect(text).toContain('--- [1/2] a ---\n\nNo about.md.')
+  expect(text).toContain('--- [2/2] b · wait · pending ---\n\nwebhooks ready')
+  expect(renderHistory([{ name: 'b', about }], 7)).toContain('### b · wait · pending')
   expect(renderHistory([], 0)).toContain('No shifts')
 })
 
