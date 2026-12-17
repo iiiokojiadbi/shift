@@ -257,8 +257,10 @@ const EXAMPLES: Record<string, string> = {
 }
 
 const SCHEMA_HELP = 'Settings format version, maintained by Shift during migration.'
-const OLD_DIRS_HELP =
-  '# Shift: List of project-relative directories or individual Markdown files to map and maintain. [] disables project documentation.'
+const OLD_DOCS_HELP = new Set([
+  '# Shift: List of project-relative directories or individual Markdown files to map and maintain. [] disables project documentation.',
+  '# Shift: Combined character budget for pinned blocks (integer >= 1). Excess produces a remark. All pins still appear.',
+])
 const GENERATED_HELP = new Set(
   [
     SCHEMA_HELP,
@@ -508,7 +510,7 @@ export function settingsDocument(text: string, upgrade: boolean, sources?: strin
   for (const [table, rows] of sections) {
     const annotated: Row[] = []
     for (const row of rows) {
-      if (GENERATED_HELP.has(row.raw) || (table === 'docs' && row.raw === OLD_DIRS_HELP)) continue
+      if (GENERATED_HELP.has(row.raw) || (table === 'docs' && OLD_DOCS_HELP.has(row.raw))) continue
       const name = exampleName(row)
       const key = table ? `${table}.${name}` : name
       const about = key === 'schema_version' ? SCHEMA_HELP : SETTING_KEYS.find(setting => setting.key === key)?.about

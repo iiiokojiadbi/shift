@@ -538,19 +538,31 @@ test('settings migration keeps owner comments, including notes on removed keys',
   expect((await open(store)).settingsText).toBe(text)
 })
 
-test('the old dirs hint is replaced once even if a previous startup already added the new hint', async () => {
-  const old =
-    '# Shift: List of project-relative directories or individual Markdown files to map and maintain. [] disables project documentation.'
-  const note = `${old} Team note.`
-  const current = `# Shift: ${SETTING_KEYS.find(setting => setting.key === 'docs.dirs')?.about}`
-  for (const hints of [[old], [old, current]]) {
-    const source = ['schema_version = 3', '[docs]', note, ...hints, 'dirs = [] # keep Native', ''].join('\r\n')
-    const store = memoryStore(started({ [settingsPath]: source }))
-    const next = (await open(store)).settingsText
-    expect(next).toEndWith(['[docs]', note, current, 'dirs = [] # keep Native', ''].join('\r\n'))
-    expect((await open(store)).settingsText).toBe(next)
-  }
-})
+for (const [key, value, old] of [
+  [
+    'dirs',
+    '[] # keep Native',
+    '# Shift: List of project-relative directories or individual Markdown files to map and maintain. [] disables project documentation.',
+  ],
+  [
+    'max_pinned',
+    '750 # custom limit',
+    '# Shift: Combined character budget for pinned blocks (integer >= 1). Excess produces a remark. All pins still appear.',
+  ],
+] as const) {
+  test(`the old ${key} hint is replaced once even if a previous startup already added the new hint`, async () => {
+    const note = `${old} Team note.`
+    const current = `# Shift: ${SETTING_KEYS.find(setting => setting.key === `docs.${key}`)?.about}`
+    const setting = `${key} = ${value}`
+    for (const hints of [[old], [old, current]]) {
+      const source = ['schema_version = 3', old, '[docs]', note, ...hints, setting, ''].join('\r\n')
+      const store = memoryStore(started({ [settingsPath]: source }))
+      const next = (await open(store)).settingsText
+      expect(next).toEndWith([old, '', '[docs]', note, current, setting, ''].join('\r\n'))
+      expect((await open(store)).settingsText).toBe(next)
+    }
+  })
+}
 
 test('a project note inserted next to generated help survives once with the help at its setting', async () => {
   const store = memoryStore()
