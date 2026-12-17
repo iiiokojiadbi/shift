@@ -2,6 +2,14 @@
 
 The adapters share the project's version number. Newest first.
 
+## 0.66.0
+
+### Added
+
+- Preview a [move from Managed to Shadow Docs](docs/records.md#move-from-managed-to-shadow-docs) with `sft shadow-import --clean`. Apply the reviewed plan with `--revision REV` to copy hints, switch public documentation roots and remove matching `shift:summary` comments. Plain `sft shadow-import` still leaves settings and Markdown unchanged.
+- Already switched after importing hints? Run `sft shadow-cleanup` to preview the remaining comments and `sft shadow-cleanup --revision REV` to apply. Use `--json` to see which lines Shift will remove or keep. Cleanup preserves private edits and rebinds verified hints so removing the comments alone does not send every section back for [review](docs/records.md#review-a-changed-hint).
+- Cleanup leaves metadata, tables of contents and public warnings for manual review. It skips archived documents, ambiguous headings and examples in code.
+
 ## 0.65.2
 
 ### Changed
