@@ -2,6 +2,22 @@
 
 The adapters share the project's version number. Newest first.
 
+## 0.69.0
+
+### Upgrade note
+
+[Update all clients](docs/install.md#upgrade-an-existing-project) before creating a loose `USER.md` file. Existing archives keep their records and revisions. A lone `.shift/OWNER.md` stays in place. If both names exist, [review both files before importing](docs/records.md#usermd-glossarymd-shiftmd).
+
+### Added
+
+- Run [`sft usage`](docs/workspace.md#check-tool-usage) for local tool and CLI counts or `sft usage --project .` for one project. Calls and requested items are counted separately. The counters store no arguments, documents or responses.
+
+### Changed
+
+- Project decisions now appear as `USER.md`. Use `shift_guide(section="user")` for guidance. The record name `OWNER.md` still works in `shift_record` and `shift_history`. Workers using `shift_read` should use the configured `[files] owner` path, now `.shift/USER.md` by default.
+- The [Shadow Docs map and navigation hints](docs/workspace.md#edit-documentation-and-user-decisions) in the workspace and the output of `sft map` show nested headings without repeating parent names. Links and `sft map --json` keep full paths. Agents keep their short addresses.
+- Shift explains [which roles can make a shift and edit shared records](docs/workflow.md#client-profiles) even when the project has no user decisions.
+
 ## 0.68.1
 
 ### Changed
@@ -33,7 +49,7 @@ If you use private Git backups, [update the CLI and all clients together](docs/i
 - Run [`sft docs check`](docs/records.md#check-documents-and-contents-lists) for a read-only audit of local links, images, fragments, code fences and ambiguous heading paths.
 - Preview updates to existing contents lists in imported Markdown with `sft shadow-toc`, or preview their removal with `sft shadow-cleanup --toc`. Apply the reviewed plan with `--revision REV`. Shift preserves verified hints where possible and leaves uncertain ones for review.
 - [Review and confirm hints in batches](docs/records.md#confirm-several-hints) with `sft docs review --json` and `sft docs confirm --from FILE`. A conflict in one file leaves the other selections unaffected.
-- Readable project files outside `.shift/` listed in `[files] always` now have a separate group in the main map and [workspace](docs/workspace.md#edit-documentation-and-owner-decisions). They stay private to the main agent and owner and do not count against the documentation budget.
+- Readable project files outside `.shift/` listed in `[files] always` now have a separate group in the main map and [workspace](docs/workspace.md#edit-documentation-and-user-decisions). They stay private to the main agent and owner and do not count against the documentation budget.
 
 ## 0.66.0
 
@@ -178,11 +194,11 @@ If you use private Git backups, [update the CLI and all clients together](docs/i
 ### Added
 
 - At startup and after a shift, the main agent sees one line with the number of cases in To Do, Hold and In Progress and the number of idea groups.
-- [Decisions](docs/workspace.md#edit-documentation-and-owner-decisions) shows the saved token totals for main and worker. Each heading shows the cost of the entire group across both decision pages. Expand `OWNER.md` in Context size for a breakdown by role.
+- [Decisions](docs/workspace.md#edit-documentation-and-user-decisions) shows the saved token totals for main and worker. Each heading shows the cost of the entire group across both decision pages. Expand `OWNER.md` in Context size for a breakdown by role.
 
 ### Changed
 
-- [Owner decisions](docs/records.md#ownermd-glossarymd-shiftmd) now have advisory budgets of 3,000 and 5,000 tokens per role. The main agent gets a short reminder when a total crosses a threshold upward. All active rules still reach their recipients, and size never blocks saving or shifting.
+- [Owner decisions](docs/records.md#usermd-glossarymd-shiftmd) now have advisory budgets of 3,000 and 5,000 tokens per role. The main agent gets a short reminder when a total crosses a threshold upward. All active rules still reach their recipients, and size never blocks saving or shifting.
 
 ### Fixed
 
@@ -244,7 +260,7 @@ If you use private Git backups, [update the CLI and all clients together](docs/i
 ### Fixed
 
 - Resuming a session retries a missing instruction update, including changes to knowledge placement, without repeating the saved project files.
-- Moving a heading in [Decisions](docs/workspace.md#edit-documentation-and-owner-decisions) moves its group with all rules and their recipient or conditions. Editors show the insertion point during a drag, and the board highlights the destination column.
+- Moving a heading in [Decisions](docs/workspace.md#edit-documentation-and-user-decisions) moves its group with all rules and their recipient or conditions. Editors show the insertion point during a drag, and the board highlights the destination column.
 
 ## 0.54.0
 
@@ -304,7 +320,7 @@ Update the global CLI and the host plugins together. If a browser tab still uses
 
 ### Added
 
-- Main and worker sessions receive independent [change notices](docs/records.md#ownermd-glossarymd-shiftmd) for documentation, local knowledge and shared records visible to them.
+- Main and worker sessions receive independent [change notices](docs/records.md#usermd-glossarymd-shiftmd) for documentation, local knowledge and shared records visible to them.
 - Edit [mapped Markdown](docs/records.md#layout) by line with a revision shared by the agent and the browser. An external change invalidates the old revision.
 - Edit numbered criteria, case decisions and idea points with `sft case item` and `sft idea item`.
 - Replace a line, a range or a whole letter with `shift_record` without sending the previous text back. All replacements return only the record name and revision. [Numbered reads](docs/records.md#layout) and revision checks keep edits tied to the version the agent saw.
