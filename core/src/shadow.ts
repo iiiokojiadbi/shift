@@ -19,15 +19,20 @@ export function shadowShape(text: string, managed = false, mode: HeadingMode = t
   const lines = text.split('\n')
   const topics = shadowBoundaries(text, mode)
   const counts = new Map<string, number>()
+  // Only literal arrows need extra data to recover the exact heading chain.
+  const literalChains: [string, string[]][] = []
   for (const { chain } of topics) {
     for (let i = 0; i < chain.length; i++) {
       const name = chain.slice(i).join(' → ')
       counts.set(name, (counts.get(name) ?? 0) + 1)
     }
   }
-  const boundaries = topics.map(({ address, title, line, level }, i): Boundary => {
+  const boundaries = topics.map(({ address, title, line, level, chain }, i): Boundary => {
     const end = (topics[i + 1]?.line ?? lines.length + 1) - 1
-    const body = textFingerprint(lines.slice(line, end).join('\n').trim())
+    const contents = lines.slice(line, end).join('\n').trim()
+    const literal = chain.some(part => part.includes('→'))
+    if (literal) literalChains.push([address, chain])
+    const body = textFingerprint(literal ? JSON.stringify(chain) + '\0' + contents : contents)
     const row: Boundary = [address, line, body]
     if (level === 2 && counts.get(address) === 1) row.push(counts.get(title) === 1 ? title : '')
     return row
@@ -43,6 +48,7 @@ export function shadowShape(text: string, managed = false, mode: HeadingMode = t
         .trim(),
     ),
     boundaries,
+    ...(literalChains.length ? { literalChains } : {}),
     ...(!topics.length && lines.length <= 512 ? { rows: lines.map(textFingerprint) } : {}),
     ...(managed ? { archived: frontmatter(text).get('archived') === 'true', pins: pinned(text) } : {}),
   }
@@ -76,10 +82,16 @@ export function shadowSections(shape: ShadowShape, hints?: ShadowHints) {
   return virtual.length ? real.concat(virtual.map(row => ({ ...row, line: row.first! + 1 }))).sort((a, b) => a.line - b.line) : real
 }
 
-export type ReviewWatch = { pending?: string[] }
+export type ReviewWatch = { pending?: string[]; annotations?: [string, number][] }
+export function hintPrint(hint: ShadowHints['sections'][number]) {
+  return textFingerprint(JSON.stringify([hint.summary, hint.pin, hint.binding ?? hint.first !== undefined]))
+}
 
 export function reviewWatch(hints?: ShadowHints): ReviewWatch {
-  return hints?.reviews?.length ? { pending: hints.reviews.map(row => row.title) } : {}
+  return {
+    ...(hints?.reviews?.length ? { pending: hints.reviews.map(row => row.title) } : {}),
+    ...(hints?.sections.length ? { annotations: hints.sections.map(row => [row.title, hintPrint(row)] as [string, number]) } : {}),
+  }
 }
 
 // Only transitions into or out of review matter. A moved candidate alone
@@ -105,7 +117,7 @@ export function characterCount(text: string) {
   return count
 }
 
-export function outlineText(path: string, shape: ShadowShape, hints?: ShadowHints, range?: { first: number; after?: number }) {
+export function outlineRows(path: string, shape: ShadowShape, hints?: ShadowHints, range?: { first: number; after?: number }) {
   const rows = shadowSections(shape, hints).filter(
     row => !range || (row.line > range.first && (range.after === undefined || row.line <= range.after)),
   )
@@ -121,8 +133,19 @@ export function outlineText(path: string, shape: ShadowShape, hints?: ShadowHint
     `${path} — ${shape.lines} lines`,
     hints?.description || (!hints?.reviews?.some(h => !h.title) && (shape.lines >= 200 || rows.length >= 30) ? 'No file description.' : ''),
     ...(reviews?.map(reviewLabel) ?? []),
-    ...rows.map(h => [`${h.line}  ${h.title}`, h.pin ? 'pinned' : '', h.summary].filter(Boolean).join(' — ')),
   ]
     .filter(Boolean)
+    .map(text => ({ text, name: '' }))
+    .concat(
+      rows.map(h => ({
+        text: [`${h.line}  ${h.title}`, h.pin ? 'pinned' : '', h.summary].filter(Boolean).join(' — '),
+        name: h.title,
+      })),
+    )
+}
+
+export function outlineText(path: string, shape: ShadowShape, hints?: ShadowHints, range?: { first: number; after?: number }) {
+  return outlineRows(path, shape, hints, range)
+    .map(row => row.text)
     .join('\n')
 }

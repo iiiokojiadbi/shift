@@ -58,8 +58,8 @@ export async function keepRecordsOut(
 
 // Readers must not modify a repository's ignore rules. Only populate the
 // optional index when Git already excludes the cache and its sidecars.
-export async function canCacheDocuments({ root, store }: Project) {
-  const paths = ['', '-journal', '-wal', '-shm', '.stage-test'].map(suffix => `${DIR}/documents.db${suffix}`)
+export async function canCacheDocuments({ root, store }: Project, database = 'documents.db') {
+  const paths = ['', '-journal', '-wal', '-shm', '.stage-test'].map(suffix => `${DIR}/${database}${suffix}`)
   const result = await store.git(root, ['check-ignore', '--', ...paths])
   if (result?.code === 0) {
     const ignored = new Set(result.stdout.trim().split(/\r?\n/))

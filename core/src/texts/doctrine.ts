@@ -24,7 +24,7 @@ import {
 } from '../layout'
 import type { Placement, Settings } from '../settings'
 import type { SupportLevel } from '../types'
-import { knowledgePlacement, MEMORY_ONLY, NAVIGATION_ADVICE, WAIT_ONLY } from './prompts'
+import { ADDRESS_ADVICE, knowledgePlacement, MEMORY_ONLY, NAVIGATION_ADVICE, WAIT_ONLY } from './prompts'
 import { type GUIDE_SECTIONS, REVIEW_DESCRIPTION, REVIEW_SCOPE } from './tools'
 import { UPGRADE_GUIDE } from './upgrade-guide'
 
@@ -105,7 +105,9 @@ Saving never confirms. Call shift_record(action="inspect", name=...) on the save
 Use ordinary shift_read for change warnings. On a warning, recheck before relying on the explanation. Matching files cannot prove dependencies or behavior unchanged.`
 
 const SHADOW_DOCS =
-  'Shadow Docs: use doc_outline on a folded file or folder. Read a section with shift_read using its title or a unique heading path such as Users → Refresh. Update affected documentation in the project style. Do not add Shift markup or edit the generated map. Optional navigation hints: shift_record(action="inspect", path), then annotate with path, revision and a one-line replacement. Name a section for its summary or omit it for the description. To name a passage without changing the document, read with numbered=true and annotate with a unique section and lines="7-12". Empty clears the hint. Use lines="remove" and empty replacement to remove a virtual section. Use line ranges to edit plain text or MDX. Check review candidates in doc_outline against the numbered source before annotating again. ' +
+  'Shadow Docs: ' +
+  ADDRESS_ADVICE +
+  ' Use doc_outline on a folded file or folder. Read a section with shift_read using its title or a unique heading path such as Users → Refresh. Update affected documentation in the project style. Do not add Shift markup or edit the generated map. Optional navigation hints: shift_record(action="inspect", path), then annotate with path, revision and a one-line replacement. Name a section for its summary or omit it for the description. To name a passage without changing the document, read with numbered=true and annotate with a unique section and lines="7-12". Empty clears the hint. Use lines="remove" and empty replacement to remove a virtual section. Use line ranges to edit plain text or MDX. Check review candidates in doc_outline against the numbered source before annotating again. ' +
   NAVIGATION_ADVICE
 const NATIVE_DOCS = `Native documentation. Find, read and update project docs using project tools and conventions. Update affected guidance alongside the code. Leave existing structure intact. Shift does not map these docs or require metadata, section hints or a table of contents. Use shift_read for local knowledge. Keep shared requirements accessible without Shift.`
 

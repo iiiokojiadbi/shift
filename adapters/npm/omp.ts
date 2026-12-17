@@ -164,8 +164,8 @@ export default function shift(omp: OmpPort) {
     const mainMemory = (): MemoryPorts => {
       const port = courier(ctx, project)
       return {
-        receipt: async (p, path, before, after, budget) =>
-          port.updateLooks(old => acknowledgeWrite(old, p, path, before, after, undefined, budget)),
+        receipt: async (p, path, before, after, budget, navigation) =>
+          port.updateLooks(old => acknowledgeWrite(old, p, path, before, after, undefined, budget, navigation)),
         loaded: async () => block?.files ?? null,
         status: async () =>
           (level === 1 ? MEMORY_ONLY : level === 2 ? WAIT_ONLY : 'Shift level 3.') + '\n' + (await gaugeStatus(port.gauge)),

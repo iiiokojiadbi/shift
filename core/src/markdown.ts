@@ -125,9 +125,22 @@ export function headings(text: string, shadow: HeadingMode = false): Heading[] {
 
 export type MappedSection = { title: string; summary: string }
 
-export type ShadowSection = MappedSection & { first?: number; after?: number; pin?: boolean }
-export type ShadowReview = { title: string; virtual?: boolean; reason: string; candidate?: { first: number; after: number } }
-export type ShadowHints = { managed?: boolean; pins?: Pin[]; description: string; sections: ShadowSection[]; reviews?: ShadowReview[] }
+export type ShadowSection = MappedSection & { binding?: string; first?: number; after?: number; pin?: boolean }
+export type ShadowReview = {
+  title: string
+  binding?: string
+  virtual?: boolean
+  reason: string
+  candidate?: { first: number; after: number }
+}
+export type ShadowHints = {
+  selection?: string[]
+  managed?: boolean
+  pins?: Pin[]
+  description: string
+  sections: ShadowSection[]
+  reviews?: ShadowReview[]
+}
 
 export function reviewLabel(row: ShadowReview) {
   const { candidate } = row

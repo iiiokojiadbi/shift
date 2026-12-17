@@ -365,8 +365,8 @@ export default function shift(pi: ExtensionAPI): void {
             },
           },
           memory: () => ({
-            receipt: (project, path, before, after, budget) =>
-              courierOf(ctx).updateLooks(looks => acknowledgeWrite(looks, project, path, before, after, undefined, budget)),
+            receipt: (project, path, before, after, budget, navigation) =>
+              courierOf(ctx).updateLooks(looks => acknowledgeWrite(looks, project, path, before, after, undefined, budget, navigation)),
             loaded: async () => loadedBlock,
             status: () => gaugeStatus(keeperOf(ctx, () => branchProject(ctx))),
           }),

@@ -1,5 +1,6 @@
+import { addAddresses, addressSource, type AddressWatch, hasAddresses, knowledgePath, observeAddressSource } from './addresses'
 import type { Receipt } from './delivery'
-import { workerAccess } from './docs'
+import { shadowIndex, workerAccess } from './docs'
 import { DOCUMENT_CONFLICT, documentVersion, shadowRecord } from './documents'
 import { DIR, GLOSSARY, NAMES, recordName, SHIFT_FILE, storageName } from './layout'
 import { pendingMap } from './map-import'
@@ -10,6 +11,7 @@ import { keepRecordsOut } from './privacy'
 import type { Project } from './project'
 import { isMechanism, recordProblem } from './records'
 import { archiveCall } from './saved'
+import { reviewWatch, shadowPrint } from './shadow'
 
 function field(raw: Record<string, unknown>, name: string): string {
   const value = raw[name]
@@ -202,13 +204,32 @@ async function editDocument(p: Project, raw: Record<string, unknown>, receipt?: 
   if (raw.action !== 'replace' || raw.name !== undefined || raw.find !== undefined || raw.section !== undefined)
     throw Error('Use path with replace, revision and either lines with replacement or edits.')
   const revision = field(raw, 'revision')
-  const current = await documentVersion(p, path)
+  const current = await documentVersion(p, path, undefined, hasAddresses(p))
   if (current.revision !== revision) throw Error(DOCUMENT_CONFLICT)
   let text = replacementText(current.text, raw, p.settings.docs.shadow.length ? shadowMode(path) : false)
   if (raw.lines !== 'all' && current.text.startsWith('\uFEFF') && !text.startsWith('\uFEFF')) text = '\uFEFF' + text
   const saved = await documentVersion(p, path, { revision, text })
-  await receipt?.(p, path, current.text, saved.text).catch(() => {})
-  return `${path} ${saved.revision}`
+  const after: AddressWatch = {}
+  const result = [`${path} ${saved.revision}`]
+  if (hasAddresses(p)) {
+    const row = await shadowIndex(p, [path])
+      .then(entries => entries[path])
+      .catch(() => undefined)
+    if (row?.text === saved.text)
+      await addAddresses(p, result, [
+        {
+          index: 0,
+          direct: true,
+          after,
+          path,
+          source: { ...addressSource(path, saved.text, row.hints), stamp: row.stamp },
+          before: { ...shadowPrint(addressSource(path, current.text).shape), ...reviewWatch(current.hints) },
+        },
+      ])
+    else result.push('Refresh doc_outline for current addresses.')
+  }
+  await receipt?.(p, path, current.text, saved.text, undefined, hasAddresses(p) ? after : undefined).catch(() => {})
+  return result.join('\n')
 }
 
 export async function editRecord(p: Project, raw: Record<string, unknown>, receipt?: Receipt, worker = false): Promise<string> {
@@ -218,6 +239,22 @@ export async function editRecord(p: Project, raw: Record<string, unknown>, recei
     for (const request of readBatch(raw, 'name') ?? [])
       results.push(`${request.name}\n${await editRecord(p, { ...request, action: 'read' }, receipt, worker)}`)
     return results.join('\n\n')
+  }
+  if (raw.action === 'selective' || raw.action === 'automatic') {
+    const { sections } = raw
+    if (
+      Object.keys(raw).some(key => raw[key] !== undefined && !['action', 'path', 'revision', 'sections'].includes(key)) ||
+      (raw.action === 'automatic'
+        ? sections !== undefined
+        : !Array.isArray(sections) || sections.some(name => typeof name !== 'string' || !name.trim()))
+    )
+      throw Error('Use selective with path, revision and sections, or automatic with path and revision.')
+    return shadowRecord(
+      p,
+      field(raw, 'path'),
+      { revision: field(raw, 'revision'), selection: Array.isArray(sections) ? sections : null, replacement: '' },
+      receipt,
+    )
   }
   const pin = raw.action === 'pin'
   if (pin && (!raw.path || !raw.section || !raw.lines || raw.lines === 'remove'))
@@ -243,6 +280,7 @@ export async function editRecord(p: Project, raw: Record<string, unknown>, recei
             replacement: pin && raw.replacement === undefined ? '' : field(raw, 'replacement'),
             section: raw.section === undefined ? undefined : field(raw, 'section'),
           },
+      receipt,
     )
   }
   if (worker) {
@@ -294,6 +332,7 @@ export async function editRecord(p: Project, raw: Record<string, unknown>, recei
     throw new Error('Existing Markdown record. Use import to adopt the internal files, or edit the original file.')
   if (action === 'list') return `${name} ${r.revision || 'new'}`
   if (action === 'read') {
+    if (name.startsWith('knowledge/')) await observeAddressSource(p, DIR + '/' + name, r.revision ? r.text : null)
     if (!r.revision) return 'Record missing. Use checkout or replace with lines="all" and revision="new" to create it.'
     const text = readSelection(r.text, raw)
     const path = `${DIR}/${name}`
@@ -317,7 +356,9 @@ export async function editRecord(p: Project, raw: Record<string, unknown>, recei
       throw new Error('A loose source still exists. Move or retire that file before deleting the imported record.')
     await w.remove(name, revision)
     await receipt?.(p, `${DIR}/${name}`, r.text, null).catch(() => {})
-    return `Deleted ${name}.`
+    const lines = [`Deleted ${name}.`]
+    await addAddresses(p, lines, [{ index: 0, path: DIR + '/' + name, source: null, before: {} }])
+    return lines[0]!
   }
   if (action === 'discard') {
     const body = await draft<string>('read', revision)
@@ -345,7 +386,13 @@ export async function editRecord(p: Project, raw: Record<string, unknown>, recei
   const warning =
     budget && r.text !== saved.text && (budget.main || budget.worker) ? budgetNotice(await ownerSnapshot(p, r.text), budget) : ''
   await receipt?.(p, `${DIR}/${name}`, r.revision ? r.text : null, saved.text, budget).catch(() => {})
-  const result = [`${name} ${saved.revision}`, warning].filter(Boolean).join('\n')
+  const response = [`${name} ${saved.revision}`, warning].filter(Boolean)
+  const path = DIR + '/' + name
+  if (hasAddresses(p) && knowledgePath(path) && (await workerAccess(p)(path)))
+    await addAddresses(p, response, [
+      { index: 0, direct: true, path, source: addressSource(path, saved.text), before: shadowPrint(addressSource(path, r.text).shape) },
+    ])
+  const result = response.join('\n')
   if (action === 'apply') {
     try {
       await draft('remove', revision, next)

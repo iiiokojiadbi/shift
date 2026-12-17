@@ -24,6 +24,7 @@ import {
   mayUseShiftTool,
   MEMORY_ONLY,
   missedShift,
+  type NavigationReceipt,
   observeContext,
   OWNER_NOT_STARTED,
   type OwnerTotals,
@@ -282,17 +283,34 @@ async function contextFor(input: Fields, project: Project, state: HookState, res
 
 // MCP runs in another process. Merge its write into the same per-thread
 // checkpoint that the next hook will read, never into another session.
-export function hookWrite(file: string, project: Project, path: string, before: string | null, after: string | null, budget?: OwnerTotals) {
+export function hookWrite(
+  file: string,
+  project: Project,
+  path: string,
+  before: string | null,
+  after: string | null,
+  budget?: OwnerTotals,
+  navigation?: NavigationReceipt,
+) {
   const db = new Database(`${file}.sqlite`, { readwrite: true })
   try {
     db.exec('PRAGMA busy_timeout = 10000')
     db.exec('BEGIN IMMEDIATE')
     const state = checkpoint(db)
     if (state && state.root === project.root && checkpointRole(state) === 'worker') {
-      state.watch = acknowledgeWorkerWrite(state.watch, project, path, before, after)
+      state.watch = acknowledgeWorkerWrite(state.watch, project, path, before, after, budget, navigation)
       saveCheckpoint(db, state)
     } else if (state && state.root === project.root && checkpointRole(state) === 'main') {
-      const { map, ...looks } = acknowledgeWrite({ ...state.looks, map: state.map }, project, path, before, after, mapHash, budget)
+      const { map, ...looks } = acknowledgeWrite(
+        { ...state.looks, map: state.map },
+        project,
+        path,
+        before,
+        after,
+        mapHash,
+        budget,
+        navigation,
+      )
       saveCheckpoint(db, { ...state, map, looks })
     }
     db.exec('COMMIT')

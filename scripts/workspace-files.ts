@@ -1,5 +1,6 @@
 // Explicit inventory: development databases, test fixtures and dependency caches must never enter a release.
 export const archiveFiles = [
+  'addresses.mjs',
   'archive.mjs',
   'backup-data.mjs',
   'backup-git.mjs',

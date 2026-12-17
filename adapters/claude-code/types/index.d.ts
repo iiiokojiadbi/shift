@@ -120,8 +120,9 @@ declare module 'claude-code' {
     mcp__shift__shift_setup: { section?: 'backup' | 'migration' | 'runtime' | 'tasks' | 'sbd' }
     mcp__shift__shift_read:
       | { path: string; section?: string; numbered?: boolean }
+      | { ids: string[] }
       | { reads: Array<{ path: string; section?: string; numbered?: boolean }> }
-    mcp__shift__doc_outline: { path: string; section?: string; filter?: string; page?: number }
+    mcp__shift__doc_outline: { path?: string; id?: string; section?: string; filter?: string; page?: number }
     mcp__shift__docs_mentioning: { file: string } | { files: string[] }
   }
 

@@ -62,12 +62,12 @@ export const OUTLINE_DESCRIPTION =
 export const OUTLINE_SCHEMA = {
   type: 'object',
   properties: {
+    id: { type: 'string', description: 'Short file or section address from the Shadow Docs map, instead of path.' },
     path: { type: 'string', description: 'File or folder from the project root.' },
     section: { type: 'string', description: 'Unique heading path in a Shadow document, including its descendants.' },
     filter: { type: 'string', description: 'Substring in folder results.' },
     page: { type: 'integer', minimum: 1, description: '50 rows per page. Omit for a complete file outline.' },
   },
-  required: ['path'],
 }
 
 export const MENTIONS_DESCRIPTION =
@@ -174,7 +174,18 @@ export const TOOL_TEXTS: Record<string, ToolText> = {
       'Read the project map at .shift/SHIFT.md or a project document or local knowledge file it lists. Pass an exact heading to read its text and nested entries. Omit section for the whole file. Use numbered=true for absolute line numbers. With editing access this opens an editable project document and returns its revision.',
     schema: {
       type: 'object',
-      properties: { path: { type: 'string' }, section: { type: 'string' }, numbered: { type: 'boolean' }, reads: readsSchema('path') },
+      properties: {
+        ids: {
+          type: 'array',
+          items: { type: 'string' },
+          minItems: 1,
+          description: 'Short addresses only, e.g. ["125b","127c"]. Do not mix with path or reads.',
+        },
+        path: { type: 'string' },
+        section: { type: 'string' },
+        numbered: { type: 'boolean' },
+        reads: readsSchema('path'),
+      },
     },
   },
   [RECORD_TOOL]: {
@@ -200,6 +211,8 @@ export const TOOL_TEXTS: Record<string, ToolText> = {
             'confirm',
             'annotate',
             'pin',
+            'selective',
+            'automatic',
           ],
         },
         path: {
@@ -223,7 +236,11 @@ export const TOOL_TEXTS: Record<string, ToolText> = {
         replacement: { type: 'string', description: 'New Markdown, or a one-line hint for annotate. Empty clears the selection or hint.' },
         section: { type: 'string' },
         reads: readsSchema('name'),
-        sections: { type: 'array', items: { type: 'string' }, minItems: 1 },
+        sections: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'For selective, list the heading paths to show at startup. Pins stay visible. Use automatic to clear the selection.',
+        },
         edits: {
           type: 'array',
           minItems: 1,

@@ -315,9 +315,18 @@ export class Session {
           },
         },
         memory: () => ({
-          receipt: async (project, path, before, after, budget) => {
-            if (this.hookFile) return hookWrite(this.hookFile, project, path, before, after, budget)
-            const { map, ...looks } = acknowledgeWrite({ ...this.looks, map: this.prints }, project, path, before, after, mapHash, budget)
+          receipt: async (project, path, before, after, budget, navigation) => {
+            if (this.hookFile) return hookWrite(this.hookFile, project, path, before, after, budget, navigation)
+            const { map, ...looks } = acknowledgeWrite(
+              { ...this.looks, map: this.prints },
+              project,
+              path,
+              before,
+              after,
+              mapHash,
+              budget,
+              navigation,
+            )
             this.prints = map
             this.looks = looks
           },

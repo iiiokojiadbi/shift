@@ -1,3 +1,16 @@
+import { addressedEntry, addressSources, retainAddresses } from './address-map'
+import {
+  type AddressSource,
+  addressSource,
+  type AddressWatch,
+  type FileAddresses,
+  hasAddresses,
+  knowledgePath,
+  observeAddressSource,
+  type Target,
+  unavailableID,
+  withAddresses,
+} from './addresses'
 import { omitted } from './doc-exclusions'
 import { BOARD, BOARD_KEY, DIR, DOCS_MAX_DEPTH, GLOSSARY, KNOWLEDGE, LETTER, MOD, NAMES, OWNER, SETTINGS, SHIFT_FILE } from './layout'
 import { annotateMap, knowledgeLinks, linkablePath, linkProblem, type LinkTarget, linkTarget } from './links'
@@ -14,6 +27,7 @@ import {
   type Pin,
   pinned,
   sectionRange,
+  shadowBoundaries,
   type ShadowHints,
   shadowMode,
   TOC_END,
@@ -26,9 +40,10 @@ import type { Project } from './project'
 import { isMechanism, knowledgeMap, ownerForSession } from './records'
 import { archiveCall } from './saved'
 import { docRoots, type DocsSettings, type Settings } from './settings'
-import { type DocumentSizes, outlineText, shadowSections, type ShadowShape, shadowShape, shadowTarget } from './shadow'
+import { type DocumentSizes, outlineRows, shadowSections, type ShadowShape, shadowShape, shadowTarget } from './shadow'
 import { fitDocuments, type MapItem, type StartupMap } from './startup-map'
 import { readKnowledge, type Store } from './store'
+import type { KnowledgeFile } from './types'
 
 // The project's documents the mod keeps, the ones `[docs] dirs` names — folders, or a single document such as
 // AGENTS.md at the root: a map of them in SHIFT.md, a toc inside each, checks after the agent writes a file, a
@@ -412,11 +427,14 @@ const REPORT_DOCS = 10
 
 const OUTLINE_PAGE = 50
 
-function pageRows(rows: string[], page: number) {
+function pageRows(rows: string[], page: number, format?: (row: string, i: number) => string) {
   const total = Math.max(1, Math.ceil(rows.length / OUTLINE_PAGE))
   if (page > total) throw Error('Choose a page from 1 to ' + total + '.')
   const first = (page - 1) * OUTLINE_PAGE
-  return [`${rows.length} results · page ${page}/${total}`, ...rows.slice(first, first + OUTLINE_PAGE)].join('\n')
+  const visible = rows.slice(first, first + OUTLINE_PAGE)
+  return [`${rows.length} results · page ${page}/${total}`, ...(format ? visible.map((row, i) => format(row, i + first)) : visible)].join(
+    '\n',
+  )
 }
 
 // A file keeps its full outline by default. Folders list only visible descendants.
@@ -424,7 +442,7 @@ export async function docOutline(
   project: Project,
   file: string,
   worker = false,
-  options: { section?: string; page?: number; filter?: string } = {},
+  options: { section?: string; page?: number; filter?: string; target?: Target } = {},
 ): Promise<string> {
   const { store, root } = project
   const path = fromRoot(root, file)
@@ -436,28 +454,61 @@ export async function docOutline(
       if ((folder === '' && file !== '.' && file !== './') || (folder && (!isInside(folder) || normalize(folder) !== folder)))
         throw Error(SHADOW_PATH_ERROR)
       const visible = Object.entries(await shadowMapIndex(project)).filter(([name]) => !folder || name.startsWith(folder + '/'))
-      if (!visible.length) throw Error(SHADOW_PATH_ERROR)
-      if (section) throw Error('Choose a document before selecting a section.')
+      const allowed = workerAccess(project)
+      const inFolder = async (name: string) => (!folder || name.startsWith(folder + '/')) && !knowledgePath(name) && (await allowed(name))
       const needle = filter?.toLowerCase()
-      const matches = visible
-        .filter(([name, row]) => !needle || name.toLowerCase().includes(needle) || row.hints?.description.toLowerCase().includes(needle))
-        .map(([name, row]) =>
-          [name, row.hints?.description, row.shape ? row.shape.boundaries.filter(([title]) => title).length + ' headings' : 'unavailable']
-            .filter(Boolean)
-            .join(' — '),
-        )
-      return pageRows(matches, page ?? 1)
+      const filtered = visible.filter(
+        ([name, row]) => !needle || name.toLowerCase().includes(needle) || row.hints?.description.toLowerCase().includes(needle),
+      )
+      const matches = filtered.map(([name, row]) =>
+        [name, row.hints?.description, row.shape ? row.shape.boundaries.filter(([title]) => title).length + ' headings' : 'unavailable']
+          .filter(Boolean)
+          .join(' — '),
+      )
+      function renderFolder(files?: Map<string, FileAddresses>) {
+        if (!visible.length) throw Error(SHADOW_PATH_ERROR)
+        if (section) throw Error('Choose a document before selecting a section.')
+        return pageRows(matches, page ?? 1, (line, i) => {
+          const file = files?.get(filtered[i]![0])
+          return file ? file.show() + ' ' + line : line
+        })
+      }
+      if (!hasAddresses(project)) return renderFolder()
+      const first = ((page ?? 1) - 1) * OUTLINE_PAGE
+      const paths = new Set(filtered.slice(first, first + OUTLINE_PAGE).map(([name]) => name))
+      for (const [name] of visible) paths.add(name)
+      const sources = addressSources(paths, Object.fromEntries(visible), [])
+      return withAddresses(project, sources, renderFolder, inFolder).catch(() => renderFolder())
     }
-    const entries = await shadowIndex(project, [path])
-    const entry = entries[path]
-    if (!Object.hasOwn(entries, path) || entry?.text === undefined) throw Error(SHADOW_PATH_ERROR)
     if (filter) throw Error('Use filter with a folder.')
-    const mode = shadowMode(path)
-    const range = section ? sectionRange(entry.text, section, mode, entry.hints) : undefined
-    const text = outlineText(path, shadowShape(entry.text, false, mode), entry.hints, range)
-    if (page === undefined) return text
-    const [title, ...rows] = text.split('\n')
-    return title + '\n' + pageRows(rows, page)
+    const source = await liveAddressSource(project, path)
+    const { text, hints, shape } = source
+    const target = options.target
+    function render(file?: FileAddresses) {
+      const range = target?.title ? exactRange(source, target) : section ? sectionRange(text, section, shadowMode(path), hints) : undefined
+      const [title, ...details] = outlineRows(path, shape, hints, range)
+      const rows = details.map(row => row.text)
+      function decorate(line: string, index: number) {
+        const name = details[index]!.name
+        const code = name && file?.code(name)
+        return file && code ? file.id + code + '  ' + line : line
+      }
+      return [
+        (file ? file.show() + ' ' : '') + title!.text,
+        ...(page === undefined ? rows.map(decorate) : [pageRows(rows, page, decorate)]),
+      ].join('\n')
+    }
+    if (!hasAddresses(project)) return render()
+    const result = await withAddresses(project, new Map([[path, source]]), files => {
+      const file = files.get(path)!
+      if (target && !file.matches(target)) return null
+      return render(file)
+    }).catch(error => {
+      if (target) throw error
+      return render()
+    })
+    if (result === null) throw Error(unavailableID)
+    return result
   }
   if (page !== undefined || section || filter) throw Error('Outline options require Shadow Docs.')
   const canonical = normalize(path) ?? path
@@ -508,9 +559,10 @@ export async function mappedSource(project: Project, input: string, role?: 'main
   const source = shadow
     ? (shadow[path]?.text ?? null)
     : ((await project.store.read(`${project.root}/${path}`)) ?? (map && project.settings.docs.shadow.length ? '' : null))
+  if (shadow || knowledge) await observeAddressSource(project, path, source, shadow?.[path]?.hints, shadow?.[path]?.stamp)
   if (source === null) throw new Error(shadow ? SHADOW_PATH_ERROR : `No file at ${path}.`)
   const text = map
-    ? await presentedMap(project, source, allowed)
+    ? await presentedMap(project, source, allowed, false, undefined, true)
     : role && path === project.settings.files.owner
       ? ownerForSession(source, role)
       : source
@@ -706,7 +758,7 @@ export async function shadowIndex(project: Project, selection?: string[], mode: 
   }
   return entries
 }
-type ShadowEntry = { stamp: string; text?: string; hints?: ShadowHints; shape?: ShadowShape; sizes?: DocumentSizes }
+type ShadowEntry = AddressWatch & { stamp: string; text?: string; hints?: ShadowHints; shape?: ShadowShape; sizes?: DocumentSizes }
 
 export async function shadowMapIndex(project: Project) {
   const snapshot = await shadowIndex(project, undefined, 'map')
@@ -881,7 +933,50 @@ export function mapBounds(lines: readonly string[]) {
 // Neither the full projection nor the index belongs in the persisted session.
 export const shadowPresentation = new WeakMap<ShadowIndex, { source: string; full: string; plan: StartupMap }>()
 
-async function startupDocuments(project: Project, source: string, snapshot: ShadowIndex) {
+async function startupDocuments(
+  project: Project,
+  source: string,
+  snapshot: ShadowIndex,
+  knowledgeFiles: KnowledgeFile[],
+  session: boolean,
+) {
+  const entries = mapParts(source).entries
+  const sources = addressSources(entries.keys(), snapshot, knowledgeFiles)
+  if (hasAddresses(project)) {
+    try {
+      const rendered = await withAddresses(
+        project,
+        sources,
+        async files => {
+          const text = await projectDocuments(project, source, snapshot, entries, sources, files, session)
+          const lines = text.split('\n')
+          const { start, end } = mapBounds(lines)
+          retainAddresses(lines.slice(start + 1, end).join('\n'), files)
+          return { text, files }
+        },
+        workerAccess(project),
+      )
+      for (const [path, file] of rendered.files) {
+        const entry = snapshot[path]
+        if (entry && file.delivered) entry.addressVersion = file.version
+      }
+      return rendered.text
+    } catch {
+      // Read-only projects and older archive runtimes keep path navigation.
+    }
+  }
+  return session ? projectDocuments(project, source, snapshot, entries, sources, new Map(), true) : source
+}
+
+async function projectDocuments(
+  project: Project,
+  source: string,
+  snapshot: ShadowIndex,
+  entries: Map<string, string>,
+  sources: Map<string, AddressSource>,
+  files: Map<string, FileAddresses>,
+  session: boolean,
+) {
   const lines = source.split('\n')
   const { start, end } = mapBounds(lines)
   if (end < 0) return source
@@ -889,21 +984,47 @@ async function startupDocuments(project: Project, source: string, snapshot: Shad
   const knowledge = lines.indexOf('## Knowledge', first + 1)
   const after = knowledge >= 0 && knowledge < end ? knowledge : end
   if (first < 0 || first >= after) return source
-  const full = lines.slice(first, after).join('\n').trimEnd()
+  const formatted = new Map<string, string>()
+  const selected = new Map<string, string>()
   const items: MapItem[] = []
-  for (const [path, entry] of mapParts(source).entries) {
+  for (const [path, original] of entries) {
+    const file = files.get(path)
+    const info = sources.get(path)
+    const chosen = session && info?.hints?.selection ? addressedEntry(path, original, info, file, true) : undefined
+    const whole = file && info ? addressedEntry(path, original, info, file, false) : original
+    formatted.set(path, whole)
+    const entry = chosen ?? whole
+    selected.set(path, entry)
     const row = snapshot[path]
     if (!row) continue
     items.push({
       path,
-      entry,
+      entry: file ? entry.replace('`' + basename(path) + '`', () => '`' + path + '`') : entry,
+      ...(file ? { id: file.id } : {}),
       headings: row.shape?.boundaries.filter(([title]) => title).length ?? 0,
       virtual: row.hints?.sections.filter(h => h.first !== undefined).length ?? 0,
       description: row.hints?.description ? 'current' : row.hints?.reviews?.some(h => !h.title) ? 'review' : 'missing',
       sizes: row.sizes,
     })
   }
-  const budget = { full, items, limit: project.settings.docs.startupTokens }
+  function projectRows(from: number, to: number, rows: Map<string, string>) {
+    const out: string[] = []
+    for (let i = from; i < to; i++) {
+      const line = lines[i]!
+      const path = /^- `([^`]+)`/.exec(line)?.[1]
+      if (path && rows.has(path)) {
+        out.push(rows.get(path)!)
+        i += entries.get(path)!.split('\n').length - 1
+      } else out.push(line)
+    }
+    return out.join('\n').trimEnd()
+  }
+  const full = projectRows(first, after, formatted)
+  const tail = projectRows(after, end, formatted)
+  const joined = (body: string) => [...lines.slice(0, first), body, '', ...(tail ? [tail, ''] : []), ...lines.slice(end)].join('\n')
+  if (!session) return joined(full)
+  const startup = projectRows(first, after, selected)
+  const budget = { full: startup, ...(full !== startup ? { complete: full } : {}), items, limit: project.settings.docs.startupTokens }
   let plan = await archiveCall<StartupMap>(project, { action: 'startup-map', budget }).catch(() => null)
   if (!plan || typeof plan.text !== 'string') {
     // Byte fallback is an upper bound even for non-Latin text.
@@ -920,7 +1041,7 @@ async function startupDocuments(project: Project, source: string, snapshot: Shad
     }
   }
   shadowPresentation.set(snapshot, { source, full, plan })
-  return [...lines.slice(0, first), plan.text, '', ...lines.slice(after)].join('\n')
+  return joined(plan.text)
 }
 
 // Stored Managed entries can predate a rule change, even after a refresh
@@ -943,13 +1064,16 @@ export async function presentedMap(
   allowed?: ReturnType<typeof workerAccess>,
   session = false,
   snapshot?: ShadowIndex,
+  agent = false,
 ) {
+  let knowledgeFiles: KnowledgeFile[] = []
   const targets: LinkTarget[] = []
   // A worker or the workspace may open the previous map before the next main refresh.
   if (project.settings.docs.shadow.length) {
     snapshot ??= await shadowMapIndex(project)
     const docs = shadowDocs(snapshot, targets)
-    const knowledge = knowledgeMap(await readKnowledge(project))
+    knowledgeFiles = await readKnowledge(project)
+    const knowledge = knowledgeMap(knowledgeFiles)
     raw = withMap(raw || null, renderMap(docs, project.settings.docs, [], knowledge))
   } else if (!project.settings.docs.dirs.length) {
     const lines = raw.split('\n')
@@ -969,7 +1093,7 @@ export async function presentedMap(
   allowed ??= managedFilter(project.settings.docs)
   const text = allowed ? await workerMap(raw, allowed) : raw
   const source = await addMapLinks(project, text, targets, allowed)
-  return session && snapshot ? startupDocuments(project, source, snapshot) : source
+  return (session || agent) && snapshot ? startupDocuments(project, source, snapshot, knowledgeFiles, session) : source
 }
 
 async function addMapLinks(project: Project, text: string, targets: LinkTarget[], allowed?: ReturnType<typeof workerAccess>) {
@@ -1014,12 +1138,18 @@ export function mapParts(text: string) {
   if (end < 0) return { other: '', entries }
   const other: string[] = []
   let key: string | undefined
+  let folder = ''
   for (const line of lines.slice(start + 1, end)) {
     if (!line.trim()) {
       if (key) entries.set(key, `${entries.get(key)}\n`)
       continue
     }
-    if (!line.startsWith(' ')) key = /^- `([^`]+)`/.exec(line)?.[1]
+    if (!line.startsWith(' ')) {
+      if (line.startsWith('### ')) folder = line.endsWith('/') && line !== '### ./' ? line.slice(4) : ''
+      const match = /^- (?:([0-9]+) )?`([^`]+)`/.exec(line)
+      key = match?.[2]
+      if (key && match?.[1] && !key.includes('/')) key = folder + key
+    }
     if (!key) {
       if (!line.startsWith('### ')) other.push(line)
     } else entries.set(key, entries.has(key) ? `${entries.get(key)}\n${line}` : line)
@@ -1100,4 +1230,57 @@ function readDoc(path: string, text: string): Doc {
     sections: mappedSections(text),
     pins: pinned(text),
   }
+}
+
+async function liveAddressSource(project: Project, path: string) {
+  if (!(await workerAccess(project)(path))) throw Error(SHADOW_PATH_ERROR)
+  if (knowledgePath(path)) {
+    const text = await project.store.read(project.root + '/' + path)
+    if (text !== null) return { ...addressSource(path, text), text, path }
+  }
+  const entry = knowledgePath(path) ? undefined : (await shadowIndex(project, [path]))[path]
+  if (entry?.text === undefined) {
+    if (!entry && hasAddresses(project)) await withAddresses(project, new Map([[path, null]]), () => {}).catch(() => {})
+    throw Error(SHADOW_PATH_ERROR)
+  }
+  return { ...addressSource(path, entry.text, entry.hints), text: entry.text, path, stamp: entry.stamp }
+}
+
+type LiveSource = Awaited<ReturnType<typeof liveAddressSource>>
+
+// A short address never uses suffix matching. The canonical parent can have
+// disappeared while a heading of the same name survives under another parent.
+function exactRange(source: LiveSource, target: Target) {
+  const { text, hints, path } = source
+  if (target.virtual) {
+    const section = hints?.sections.find(row => row.title === target.title && row.first !== undefined)
+    if (section) return { first: section.first!, after: section.after }
+  } else {
+    const outline = shadowBoundaries(text, shadowMode(path))
+    const matches = outline.filter(row => row.address === target.title)
+    if (matches.length === 1) {
+      const heading = matches[0]!
+      const next = outline.find(row => row.line > heading.line && row.level <= heading.level)
+      return { first: heading.line - 1, after: next ? next.line - 1 : undefined }
+    }
+  }
+  throw Error(unavailableID)
+}
+
+export async function addressedReads(project: Project, targets: Target[]) {
+  const sources = new Map<string, LiveSource>()
+  for (const path of new Set(targets.map(row => row.path))) {
+    const source = await liveAddressSource(project, path).catch(() => null)
+    if (source) sources.set(path, source)
+  }
+  const valid = await withAddresses(project, sources, files => targets.every(target => files.get(target.path)?.matches(target)))
+  if (!valid) throw Error(unavailableID)
+  return targets.map(target => {
+    const { path, title, id } = target
+    const source = sources.get(path)!
+    const lines = source.text.split('\n')
+    const { first, after } = title ? exactRange(source, target) : { first: 0, after: undefined }
+    const label = [id + ' ' + path, title, `lines ${first + 1}-${after ?? source.shape.lines}`].filter(Boolean).join(' — ')
+    return { label, path, text: title ? lines.slice(first, after).join('\n').trimEnd() : source.text, ...(title ? { heading: title } : {}) }
+  })
 }

@@ -1,15 +1,16 @@
-import { dirname } from './paths'
+import { basename, dirname } from './paths'
 import type { DocumentSizes } from './shadow'
 
 export type MapItem = {
   path: string
   entry: string
+  id?: string
   headings: number
   virtual: number
   description: 'current' | 'review' | 'missing'
   sizes?: DocumentSizes
 }
-export type MapBudget = { full: string; limit: number; items: MapItem[] }
+export type MapBudget = { complete?: string; full: string; limit: number; items: MapItem[] }
 export type StartupMap = {
   text: string
   tokens: number
@@ -29,6 +30,7 @@ const directions =
 function compact(item: MapItem) {
   const { path, entry, virtual, headings, sizes, description } = item
   const [first, ...lines] = entry.split('\n')
+  const selection = lines.find(line => line.startsWith('  selective · '))
   const status = description === 'current' ? '' : description === 'review' ? ' · description needs review' : ' · no description'
   const file = sizes
     ? ` · file ${sizes.file.characters}/${sizes.file.tokens} · outline ${sizes.outline.characters}/${sizes.outline.tokens}`
@@ -37,22 +39,47 @@ function compact(item: MapItem) {
   // Keep a linked heading with its target. Never output a summary on its own.
   const groups: string[][] = []
   for (const line of lines) {
-    if (!line) continue
-    if (!groups.length || /^  (?:- |pinned|↳)/.test(line)) groups.push([])
+    if (!line || line === selection) continue
+    if (!groups.length || /^  (?:- |pinned|↳)/.test(line) || (item.id && /^ +- /.test(line))) groups.push([])
     groups.at(-1)!.push(line)
   }
   const pinned = (group: string[]) => group[0]?.startsWith('  pinned') || (group[1] === '    pinned:' && group[2]?.startsWith('    · '))
-  const pins = groups.filter(pinned)
+  // A shortened heading only makes sense under its original parents.
+  // Keep the parent rows when a budget tier drops their other children.
+  function withParents(kept: string[][]) {
+    if (!item.id || !kept.length) return kept
+    const visible = new Set(kept)
+    const parents: string[][] = []
+    for (const group of groups) {
+      const indent = /^ +(?=- )/.exec(group[0]!)?.[0].length
+      if (!indent) continue
+      parents.length = indent / 2 - 1
+      if (visible.has(group)) for (const parent of parents) visible.add(parent)
+      parents.push(group)
+    }
+    return groups.filter(group => visible.has(group))
+  }
+  const pins = withParents(groups.filter(pinned))
   const linked = (group: string[]) => pinned(group) || group.some(line => line.trimStart().startsWith('↳ '))
-  const selected = groups.filter(group => linked(group) || (group[0]?.endsWith('\\') && group.length > 1))
+  const selected = groups.filter(group => linked(group) || selection || (group[0]?.endsWith('\\') && group.length > 1))
   const priority = pins.length ? 3 : groups.some(linked) ? 2 : description !== 'missing' || selected.length || virtual ? 1 : 0
-  const fold = (groups: string[][]) => [first, counts, ...groups.flat()].join('\n')
+  function title(kept: string[][]) {
+    if (!selection) return first!
+    const visible = kept.filter(group => /^ +- /.test(group[0]!)).length
+    const hidden = Math.max(0, headings + virtual - visible)
+    return first + '\n' + selection.replace(/\d+ hidden/, hidden + ' hidden')
+  }
+  const fold = (groups: string[][]) => {
+    const kept = withParents(groups)
+    return [title(kept), counts, ...kept.flat()].join('\n')
+  }
   const brief = fold(selected)
   // A tiny unannotated entry can cost less than its detailed counters.
   const index = !priority && headings < 10 && (sizes?.file.tokens ?? 0) < 5000 ? `${first} (${headings})` : brief
-  const bare = '- `' + path + '`'
+  const bare = '- ' + (item.id ? item.id + ' ' : '') + '`' + path + '`'
   return {
     path,
+    folder: item.id ? dirname(path) : undefined,
     priority,
     original: entry,
     text: entry,
@@ -63,7 +90,7 @@ function compact(item: MapItem) {
     plain: priority ? entry : bare,
     // Prefer keeping the cost of opening a book over a small heading count.
     book: index === brief,
-    described: [first, ...pins.flat()].join('\n'),
+    described: [title(pins), ...pins.flat()].join('\n'),
     minimal: [bare, ...pins.flat()].join('\n'),
     bare,
   }
@@ -83,13 +110,30 @@ ${paths.length} document paths did not fit. Use doc_outline(path, filter, page) 
 
 // Select from the visible Documents section after adding links. Entry costs
 // rank candidates. Only a count of the joined text can admit a plan.
-export function fitDocuments({ full, limit, items }: MapBudget, count: Count): StartupMap {
-  const fullTokens = count(full)
-  const complete = { text: full, tokens: fullTokens, fullTokens, folded: [], overflow: [], reserveUsed: 0 }
-  if (fullTokens <= limit) return complete
+export function fitDocuments({ full, limit, items, complete: unfiltered }: MapBudget, count: Count): StartupMap {
+  const tokens = count(full)
+  const fullTokens = unfiltered ? count(unfiltered) : tokens
+  const complete = { text: full, tokens, fullTokens, folded: [], overflow: [], reserveUsed: 0 }
+  if (tokens <= limit) return complete
   const rows = items.map(compact)
   const over = /^Pinned: /m.test(full) ? 'Over max_pinned. ' : ''
-  const join = () => [header, over + directions, ...rows.map(r => r.text).filter(Boolean)].join('\n\n')
+  // Consecutive addressed entries share one folder prefix even after folding.
+  // Singletons and the final bare list keep a full path when that costs less.
+  function grouped() {
+    const lines: string[] = []
+    const visible = rows.filter(row => row.text)
+    let previous: string | undefined
+    for (const [i, row] of visible.entries()) {
+      const folder = row.folder
+      if (folder && (previous === folder || visible[i + 1]?.folder === folder)) {
+        if (previous !== folder) lines.push('### ' + folder + '/')
+        lines.push(row.text.replace('`' + row.path + '`', () => '`' + basename(row.path) + '`'))
+      } else lines.push(row.text)
+      previous = folder
+    }
+    return lines
+  }
+  const join = () => [header, over + directions, ...grouped()].join('\n\n')
   const folded = () => rows.filter(r => r.text !== r.original).map(r => r.path)
   let cost = 0
   function check() {
@@ -129,7 +173,13 @@ export function fitDocuments({ full, limit, items }: MapBudget, count: Count): S
   // Before using the reserve, try all paths with just a directory pointer.
   // Removing one complete row at a time must never add counters or headings.
   let direction = over ? over + 'Use doc_outline(path).' : 'Use doc_outline(path) for files and folders.'
-  const list = () => [header, '', direction, ...rows.map(row => row.text).filter(Boolean)].join('\n')
+  const list = () => {
+    const prefix = [header, '', direction]
+    const flat = [...prefix, ...rows.map(row => row.text).filter(Boolean)].join('\n')
+    if (!items.some(item => item.id)) return flat
+    const short = [...prefix, ...grouped()].join('\n')
+    return count(short) < count(flat) ? short : flat
+  }
   // Keep passages until even the paths and pins alone would overflow.
   // Announce any loss inside the base budget, never in the path reserve.
   const pinned = rows.filter(row => row.priority === 3)

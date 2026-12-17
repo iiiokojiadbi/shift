@@ -68,6 +68,11 @@ export function view(db, name, config, transaction) {
   files['links.json'] = json(store.links())
   for (const { key, value } of db.getRange({ start: 'shadow:', end: 'shadow;', transaction }))
     files[`shadow/${key.slice(7)}.json`] = json(value)
+  if (get('meta:addresses')) {
+    files['addresses/index.json'] = json(get('meta:addresses'))
+    for (const { key, value } of db.getRange({ start: 'address:', end: 'address;', transaction }))
+      files[`addresses/${key.slice(8)}.json`] = json(value)
+  }
   files['links-sequence.json'] = json(get('sequence:knowledge-links') ?? 0n)
   if (config.history) files['shifts/sequence.json'] = json(get('sequence:shifts') ?? 0n)
   if (config.history)

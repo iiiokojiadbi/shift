@@ -1,6 +1,7 @@
+import { addressTargets, unavailableID } from './addresses'
 import { backupReport } from './backup'
 import type { Receipt } from './delivery'
-import { docOutline, docsMentioning, mappedSource, readingPath, readMapped, workerAccess } from './docs'
+import { addressedReads, docOutline, docsMentioning, mappedSource, readingPath, readMapped, workerAccess } from './docs'
 import { documentVersion } from './documents'
 import { editRecord, numberedText, readBatch } from './editing'
 import { acceptShift, keepRecordsOut, sessionFiles, shiftHistory, staleLayout, taskCounts, tasksView } from './flows'
@@ -236,6 +237,25 @@ const ROWS: readonly Row[] = [
     run: async (raw, call) => {
       try {
         const project = await call.project()
+        if (raw.ids !== undefined) {
+          if (Object.keys(raw).some(key => key !== 'ids' && raw[key] !== undefined)) return { deny: 'Supply ids alone.' }
+          const rows = await addressedReads(project, await addressTargets(project, raw.ids)).catch(() => null)
+          if (!rows) throw Error(unavailableID)
+          const results: string[] = []
+          for (const { label, ...block } of rows) {
+            if (isMechanism(block.path))
+              block.text =
+                (await mechanismNotice(project, block.path, await readMapped(project, block.path, undefined, 'worker'))) + block.text
+            if (call.host)
+              await observeContext(project, call.host, call.subagent ? call.childSession : project.actor, 'shift-read', {
+                kind: 'read',
+                role: call.role === 'worker' || call.subagent ? 'worker' : 'main',
+                ...block,
+              })
+            results.push(label + '\n' + block.text)
+          }
+          return { result: results.join('\n\n') }
+        }
         const requests = readBatch(raw, 'path')
         const blocks = []
         for (const request of requests ?? [raw]) blocks.push(await readOne(project, call, request))
@@ -279,11 +299,14 @@ const ROWS: readonly Row[] = [
     knowledge: true,
     docs: true,
     run: async (raw, call) => {
-      const path = parsePath(raw, 'path')
-
-      if (path === null) return { deny: "path is the document, from the project's root." }
       try {
+        const project = await call.project()
         const { section, filter, page } = raw
+        if (raw.id !== undefined && raw.path !== undefined) return { deny: 'Use id or path.' }
+        const target = raw.id === undefined ? undefined : (await addressTargets(project, [raw.id]))[0]
+        if (target?.title && section !== undefined) return { deny: 'Use a section address alone.' }
+        const path = target?.path ?? parsePath(raw, 'path')
+        if (path === null) return { deny: "path is the document, from the project's root." }
         if (
           (section !== undefined && typeof section !== 'string') ||
           (filter !== undefined && typeof filter !== 'string') ||
@@ -291,14 +314,15 @@ const ROWS: readonly Row[] = [
         )
           return { deny: 'Use text for section and filter and a number for page.' }
         return {
-          result: await docOutline(await call.project(), path, call.role !== 'main', {
+          result: await docOutline(project, path, call.role !== 'main', {
+            target,
             section: section?.trim(),
             filter: filter?.trim(),
             page,
           }),
         }
       } catch (error) {
-        return { deny: String(error) }
+        return { deny: raw.id !== undefined ? unavailableID : String(error) }
       }
     },
   },

@@ -2,6 +2,7 @@ import { mechanismOperation } from './mechanisms.mjs'
 import { contentID, currentRecords, recordKey, workingOperation } from './records.mjs'
 
 export const readActions = new Set([
+  'address-view',
   'letter-state',
   'mechanism-status',
   'page',
@@ -28,10 +29,12 @@ export function missingArchive(action) {
 
 export function mayCreate(r) {
   return (
+    r.action === 'address-save' ||
     r.action === 'mechanism-confirm' ||
     r.action === 'link-add' ||
     r.action === 'shadow-write' ||
     r.action === 'shadow-pin' ||
+    r.action === 'shadow-select' ||
     r.action === 'shadow-import' ||
     r.action === 'working-write' ||
     (r.action === 'begin' && r.key && r.about && r.files['letter.md'] && r.files['board.md'])

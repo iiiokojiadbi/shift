@@ -1,4 +1,5 @@
 import { OUTCOME, readAbout, renderAbout, shiftFill } from './about'
+import { addAddresses, type AddressNotices, addressSource, hasAddresses, knowledgePath } from './addresses'
 import { contentCheck, describeChange, type OutlinePrint, outlinePrint, workerChanges, type WorkerWatch } from './changes'
 import {
   docsReport,
@@ -70,7 +71,7 @@ export function recordFingerprint(project: Project, path: string, text: string):
 export function recordPrint(project: Project, path: string, text: string, stamp: string, budget?: OwnerTotals) {
   const files = project.settings.files
   const body = path === files.owner ? ownerForSession(text, 'main') : path === files.shift ? withMap(text, '').trim() : text
-  return `${stamp}#${JSON.stringify({ ...outlinePrint(body), budget })}#${recordFingerprint(project, path, text)}`
+  return `${stamp}#${JSON.stringify({ ...outlinePrint(body, knowledgePath(path) && hasAddresses(project)), budget })}#${recordFingerprint(project, path, text)}`
 }
 
 function priorOutline(entry: string): (OutlinePrint & { budget?: OwnerTotals }) | undefined {
@@ -96,6 +97,7 @@ export async function changedRecords(
   const now: Seen = Object.create(null)
   const changed: string[] = []
   let warning = ''
+  const addresses: AddressNotices = []
   const external = new Map<string, string>()
   const records = watchedFiles(project)
   for (const [path, stamp] of Object.entries(await recordStamps(project, records))) {
@@ -136,17 +138,20 @@ export async function changedRecords(
     }
   }
   const lines: string[] = []
-  if (by !== 'agent' && seen) {
+  if (seen) {
     for (const path of Object.keys(seen))
       if (
         !(path in now) &&
         (records.has(path) || (dirname(path) === KNOWLEDGE && path.endsWith('.md'))) &&
-        !(await project.store.exists(`${project.root}/${path}`)) &&
-        !confirmed?.(path, null, seen[path]?.split('#').pop())
-      )
+        !(await project.store.exists(`${project.root}/${path}`))
+      ) {
+        if (knowledgePath(path)) addresses.push({ index: -1, path, source: null, before: {} })
+        if (by === 'agent' || confirmed?.(path, null, seen[path]?.split('#').pop())) continue
         lines.push(`\`${path}\` was removed${by === 'other' ? ' outside your tools' : ''}.`)
+      }
   }
   check.finish(now)
+  if (changed.length === 0) await addAddresses(project, lines, addresses)
   if (changed.length === 0) return { seen: now, body: lines.join('\n') || null }
 
   const work = await readRecords(project)
@@ -154,9 +159,20 @@ export async function changedRecords(
   for (const path of changed) {
     const problem = path === LETTER ? await letterProblem(project) : work === null ? null : checkWritten(path, work, project)
     broken ||= problem !== null
+    if (knowledgePath(path) && hasAddresses(project)) {
+      const text = await project.store.read(project.root + '/' + path)
+      if (text !== null)
+        addresses.push({
+          index: external.has(path) ? lines.length : -1,
+          path,
+          source: addressSource(path, text),
+          before: priorOutline(seen?.[path] ?? '') ?? {},
+        })
+    }
     if (external.has(path)) lines.push(`\`${path}\` ${external.get(path)}. Reread before editing.`)
     if (problem !== null) lines.push(`\`${path}\`: ${problem}`)
   }
+  await addAddresses(project, lines, addresses)
   if (warning) lines.push(warning)
   if (broken) lines.push('The shift refuses until they are fixed; if you are still writing them, go on.')
 

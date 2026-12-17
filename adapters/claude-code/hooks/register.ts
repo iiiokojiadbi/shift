@@ -479,8 +479,8 @@ export const register: Register = on => {
           childSession: e.agentId,
         },
         memory: () => ({
-          receipt: (project, path, before, after, budget) =>
-            courierOf($).updateLooks(looks => acknowledgeWrite(looks, project, path, before, after, undefined, budget)),
+          receipt: (project, path, before, after, budget, navigation) =>
+            courierOf($).updateLooks(looks => acknowledgeWrite(looks, project, path, before, after, undefined, budget, navigation)),
           loaded: () => read($, files),
           status: () => statusText($),
         }),

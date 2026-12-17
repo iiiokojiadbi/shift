@@ -1,6 +1,7 @@
+import { addAddresses, type AddressNotices, addressSource, type AddressWatch, hasAddresses, knowledgePath } from './addresses'
 import { docStamps, type ShadowIndex, shadowMapIndex, withMap, workerAccess } from './docs'
 import { KNOWLEDGE } from './layout'
-import { type HeadingMode, mappedSections, shadowMode, textFingerprint, withoutToc } from './markdown'
+import { type HeadingMode, mappedSections, type ShadowHints, shadowMode, textFingerprint, withoutToc } from './markdown'
 import type { Project } from './project'
 import { reviewChanges, type ReviewWatch, reviewWatch, shadowPrint, shadowShape } from './shadow'
 import { documentationSwitch } from './texts/prompts'
@@ -91,10 +92,11 @@ export function sameDocumentBody(before: OutlinePrint, after: OutlinePrint) {
   )
 }
 
+export type NavigationReceipt = AddressWatch & ({ previous: number; next: number; hints: ShadowHints } | { previous?: undefined })
 export type WorkerWatch = {
   root: string
   mode?: MapMode
-  files: Record<string, ReviewWatch & { stamp: string; print: OutlinePrint; navigation?: number }>
+  files: Record<string, ReviewWatch & AddressWatch & { stamp: string; print: OutlinePrint; navigation?: number }>
 }
 
 // A successful write advances only the matching file in the writer's watch.
@@ -106,6 +108,7 @@ export function acknowledgeWorkerWrite(
   before: string | null,
   after: string | null,
   _budget?: unknown,
+  navigation?: NavigationReceipt,
 ) {
   if (!watch || watch.root !== project.root || after === null) return watch
   const old = watch.files[path]
@@ -115,9 +118,29 @@ export function acknowledgeWorkerWrite(
     path !== project.settings.files.glossary &&
     shadowMode(path)
   if (before === null ? !!old : old?.print.hash !== outlinePrint(before, shadow).hash) return watch
+  if (navigation?.previous !== undefined && old?.navigation !== navigation.previous) return watch
   const key = project.working?.key(path)
   const stamp = key ? (project.working?.saved.get(key) ?? '') : ''
-  return { ...watch, files: { ...watch.files, [path]: { ...old, stamp, print: outlinePrint(after, shadow) } } }
+  return {
+    ...watch,
+    files: {
+      ...watch.files,
+      [path]: {
+        ...old,
+        stamp,
+        print: outlinePrint(after, shadow || (hasAddresses(project) && knowledgePath(path))),
+        addressVersion: navigation?.addressVersion,
+        ...(navigation?.previous !== undefined
+          ? {
+              navigation: navigation.next,
+              annotations: undefined,
+              ...reviewWatch(navigation.hints),
+              pending: navigation.hints.reviews?.map(row => row.title),
+            }
+          : {}),
+      },
+    },
+  }
 }
 
 // Each worker has an independent cursor. Its shared inputs have already been
@@ -155,12 +178,21 @@ export async function workerChanges(
       continue
     }
     const text = shadow ? null : await project.store.read(`${project.root}/${path}`)
-    const print = shape ? shadowPrint(shape) : text === null ? null : outlinePrint(text)
-    if (print) files[path] = { stamp, print, ...reviewWatch(snapshot?.[path]?.hints), ...(navigation === undefined ? {} : { navigation }) }
-    else if (prior) files[path] = prior
+    const print = shape ? shadowPrint(shape) : text === null ? null : outlinePrint(text, hasAddresses(project) && knowledgePath(path))
+    if (print) {
+      const version = prior?.addressVersion ?? snapshot?.[path]?.addressVersion
+      files[path] = {
+        stamp,
+        print,
+        ...reviewWatch(snapshot?.[path]?.hints),
+        ...(navigation === undefined ? {} : { navigation }),
+        ...(version ? { addressVersion: version } : {}),
+      }
+    } else if (prior) files[path] = prior
   }
   const mode = mapMode(project)
   const rows: string[] = []
+  const addresses: AddressNotices = []
   if (old) {
     const switched = previous?.mode
       ? previous.mode !== mode
@@ -173,6 +205,7 @@ export async function workerChanges(
     if (switched) rows.push(documentationSwitch(mode, settings.shift))
     for (const [path, entry] of Object.entries(files)) {
       const prior = old[path]
+      const index = rows.length
       if (!prior && path === settings.shift && entry.print.hash === generated) continue
       if (!prior) rows.push(`+ ${path}${await sourceOf(project, path, '', entry.stamp)}`)
       else if (changedFormat(prior, entry)) {
@@ -184,6 +217,19 @@ export async function workerChanges(
       if (prior && snapshot?.[path]?.shape) {
         for (const change of reviewChanges(prior, snapshot[path]?.hints)) rows.push(`~ ${path} — ${change}`)
       }
+      if (index < rows.length && snapshot && hasAddresses(project)) {
+        const row = snapshot[path]
+        const body = knowledgePath(path) ? await project.store.read(project.root + '/' + path) : null
+        const source = row?.shape ? { ...row, shape: row.shape } : body !== null ? addressSource(path, body) : undefined
+        if (source)
+          addresses.push({
+            index,
+            path,
+            source,
+            before: { sections: prior?.print.sections, annotations: prior?.annotations, addressVersion: prior?.addressVersion },
+            after: entry,
+          })
+      }
     }
     for (const path of Object.keys(old)) {
       if (Object.hasOwn(files, path) || !(await allowed(path, false))) continue
@@ -191,9 +237,14 @@ export async function workerChanges(
       if ((await project.store.exists(`${project.root}/${path}`)) && ![settings.owner, settings.glossary, settings.shift].includes(path)) {
         const prior = old[path]
         if (prior) files[path] = prior
-      } else rows.push(`- ${path}`)
+      } else {
+        if (snapshot && (old[path]?.navigation !== undefined || knowledgePath(path)))
+          addresses.push({ index: rows.length, path, source: null, before: {} })
+        rows.push(`- ${path}`)
+      }
     }
   }
+  await addAddresses(project, rows, addresses)
   check.finish(files)
   // An unchanged rewrite only updates the fast path in memory. A previously
   // visible path that became private must still be retired from the checkpoint.

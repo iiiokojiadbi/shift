@@ -343,10 +343,11 @@ test.each(['Shadow Docs', 'Managed'])(
     expect(read).toBe(`${revision}\n${worker}`)
     const command = { action: 'replace', path, revision, lines: '4-5', replacement: 'next\nlast' }
     const result = await edit(root, command)
-    expect(result).toMatch(/^docs\/edit\.md d-[a-f0-9-]+$/)
+    expect(result.split('\n')[0]).toMatch(/^docs\/edit\.md d-[a-f0-9-]+$/)
     expect(await readFile(join(root, path), 'utf8')).toBe(source.replace('first\r\nsecond', 'next\r\nlast'))
     const latest = (await open()).split('\n')[0]
-    expect(result).toBe(`${path} ${latest}`)
+    expect(result.split('\n')[0]).toBe(`${path} ${latest}`)
+    if (mode === 'Shadow Docs') expect(result).toContain('~1a Guide → Rules')
     await writeFile(join(root, path), `${source}Independent change.`)
     await expect(edit(root, { ...command, revision: latest })).rejects.toThrow(
       /^Error: Revision conflict: reread the whole document[^\n]*needed\.$/,
@@ -507,7 +508,7 @@ test('mechanism verification fences both the record and actual sources across br
   const save = (text: string, revision = 'new') => edit(root, { action: 'replace', name, revision, lines: 'all', replacement: text })
   const inspect = async () => (await edit(root, { action: 'inspect', name })).split('\n')[0] ?? ''
   const confirm = (revision: string) => edit(root, { action: 'confirm', name, revision })
-  const version = (await save(mechanism)).split(' ')[1] ?? ''
+  const version = (await save(mechanism)).split(/\s+/)[1] ?? ''
   expect(await readMechanism(root)).toContain('Unverified')
   const token = await inspect()
   await writeFile(source, 'b')
@@ -562,7 +563,7 @@ test('record reads preserve whole sections and absolute lines, section writes ar
   expect(await edit(root, list)).toBe(`${name} new`)
   const text = LETTER.replace('HOLD-THIS', '### Nested\nHOLD-THIS').replaceAll('\n', '\r\n')
   const create = await edit(root, { action: 'replace', name, lines: 'all', replacement: text, revision: 'new' })
-  const revision = create.split(' ')[1]
+  const revision = create.split(/\s+/)[1]
   expect(await edit(root, list)).toEqual(create)
   const reads = [
     { name, section: 'Hold' },
@@ -587,7 +588,9 @@ test('record reads preserve whole sections and absolute lines, section writes ar
   await expect(patch(next, { section: 'Nested', append: '## Lost' })).rejects.toThrow('headings')
   expect(await edit(root, read)).toBe(`${revision}\n${text}`)
   const updated = await patch(next, { section: 'Nested', append: 'Another line.' })
-  expect(await edit(root, read)).toBe(`${updated.split(' ')[1]}\n${text.replace('claude plugin test', 'Verify output.')}\r\nAnother line.`)
+  expect(await edit(root, read)).toBe(
+    `${updated.split(/\s+/)[1]}\n${text.replace('claude plugin test', 'Verify output.')}\r\nAnother line.`,
+  )
   await expect(patch(next)).rejects.toThrow('changed')
 }, 15000)
 
@@ -620,7 +623,7 @@ test('a document batch reads numbered topics and commits only a whole valid edit
   const next = {
     action: 'replace',
     path,
-    revision: saved.split(' ')[1],
+    revision: saved.split(/\s+/)[1],
     edits: [
       { lines: '3', replacement: 'line one\nline two' },
       { lines: '6', replacement: 'done' },
@@ -745,7 +748,7 @@ test('standalone workers edit only shared records and mapped documents at their 
     if ('deny' in done) throw Error(done.deny)
     return done.result
   }
-  const revision = (await run(create)).split(' ')[1]
+  const revision = (await run(create)).split(/\s+/)[1]
   expect(revision).toMatch(/^r-/)
   expect((await readWorkerContext(await worker(), watch))?.notice).toBe('')
   const seen = (await changedRecords(await project(root), null, 'other')).seen
@@ -808,7 +811,7 @@ test('Shadow Docs keeps Git clean and fences private annotations by source, revi
     const tool = TOOLS.find(row => row.name === name)!
     return registerSub(await project(root, 'child'), editable).run(tool, raw)
   }
-  expect(await map()).toContain('Users → Refresh')
+  expect(await map()).toMatch(/    - [a-z]+ Users\n      - [a-z]+ Refresh/)
   await writeFile(join(root, 'constructor'), '## Private')
   expect(await worker('doc_outline', { path: 'constructor' }, false)).toHaveProperty('deny')
   const protectedRead = await project(root)
@@ -1191,7 +1194,7 @@ test('Shadow Docs reads, annotates and edits MDX and literal replacement charact
   const p = await project(root)
   const inspect = async () => JSON.parse(await edit(root, { action: 'inspect', path }))
   await edit(root, { action: 'annotate', path, revision: (await inspect()).revision, section: 'Intro', replacement: 'See example' })
-  expect((await readWorkerContext(p))?.text).toContain('Title → Intro')
+  expect((await readWorkerContext(p))?.text).toMatch(/  - [a-z]+ Title\n    - [a-z]+ Intro/)
   const result = await TOOLS.find(row => row.name === 'shift_read')!.run(
     { path, section: 'Intro', numbered: true },
     main(() => project(root)),
@@ -1244,7 +1247,8 @@ test('a Shadow pin quotes only verified source lines across roles, moves, review
     (await readWorkerContext(child, undefined, { editShared: true }))!.text,
     await readMapped(p, '.shift/SHIFT.md'),
   ]) {
-    expect(text).toContain('  - Recovery\n    pinned:\n    · Keep the verified backup.\n    · - Restore once.\n    · <!-- /shift:docs -->')
+    expect(text).toMatch(/  - [a-z]+ Recovery\n/)
+    expect(text).toContain('Recovery\n    pinned:\n    · Keep the verified backup.\n    · - Restore once.\n    · <!-- /shift:docs -->')
     expect(text).toContain('max_pinned = 5')
     expect(text.match(/Keep the verified backup/g)).toHaveLength(1)
   }
@@ -1279,3 +1283,440 @@ test('a Shadow pin quotes only verified source lines across roles, moves, review
   expect(await map()).not.toMatch(/Recovery|verified backup/)
   expect(await readFile(file, 'utf8')).toBe(source)
 }, 30000)
+
+test('Short addresses span Shadow Docs and knowledge, survive folding and reject old or invisible targets', async () => {
+  const root = await scratch('addresses')
+  await begin(root)
+  const path = 'docs/guide.md'
+  await mkdir(join(root, 'docs'))
+  const source = '# Guide\n## Start\nStart here\n## Secrets\nVisible text\n## Fixes\nOld\n## Fixes\nNew'
+  await writeFile(join(root, path), source)
+  const shadow = async (exclude = false) =>
+    writeFile(join(root, '.shift/settings.toml'), '[docs]\ndirs=[]\nshadow=["docs"]\n' + (exclude ? 'exclude=["docs/guide.md"]\n' : ''))
+  await shadow()
+  const map = async () => (await sessionFiles(await project(root))).find(f => f.path === '.shift/SHIFT.md')!.text
+  const tool = async (name: string, raw: Record<string, unknown>) =>
+    registerSub(await project(root, 'helper')).run(
+      TOOLS.find(t => t.name === name)!,
+      raw,
+    )
+  const read = (...ids: string[]) => tool('shift_read', { ids })
+  const outline = (id: string) => tool('doc_outline', { id })
+  const inspect = async () => JSON.parse(await edit(root, { action: 'inspect', path }))
+  const revision = (await inspect()).revision
+  const select = { action: 'selective', path, revision, sections: ['Start'] }
+  await expect(edit(root, { ...select, sections: ['Fixes'] })).rejects.toThrow('ambiguous')
+  expect(await tool('shift_record', select)).toHaveProperty('deny')
+  expect(await edit(root, select)).toContain('1a Guide → Start')
+  await expect(edit(root, select)).rejects.toThrow('Revision conflict')
+  const first = await map()
+  expect(first).toContain('1 `guide.md`')
+  expect(first).toContain('5 sections · 4 hidden')
+  expect(first).not.toContain('Secrets')
+  expect(first).toContain('a Guide → Start')
+  expect(native.query<any>(root, { action: 'address-view', paths: [path] }).rows[0].slots.length).toBe(1)
+  await applyText(root, 'knowledge/traps-demo.md', TRAPS)
+  const whole = await outline('1')
+  if ('deny' in whole) throw Error(whole.deny)
+  expect(whole.result).toContain('1c  4  Guide → Secrets')
+  if ('result' in whole) expect(whole.result).not.toMatch(/^1[a-z]+ .*Fixes/m)
+  expect(await outline('1a')).toMatchObject({ result: expect.stringContaining('Guide → Start') })
+  expect(await read('1a', '2a')).toMatchObject({
+    result: expect.stringMatching(/Start here[\s\S]+2a .shift\/knowledge\/traps-demo.md[\s\S]+pattern matched twice/),
+  })
+  expect(await read('1a', '1a1')).toHaveProperty('deny')
+  expect(await tool('shift_read', { ids: ['1a'], path })).toHaveProperty('deny')
+  await rm(join(root, '.shift/documents.db'), { force: true })
+  expect(await read('1c')).toMatchObject({ result: expect.stringContaining('Visible text') })
+  await shadow(true)
+  expect(await read('1c')).toEqual(await read('9999'))
+  expect(await outline('1')).toEqual(await outline('9999'))
+  await shadow()
+  expect(await read('1c')).toMatchObject({ result: expect.stringContaining('Visible text') })
+  await edit(root, { action: 'automatic', path, revision: (await inspect()).revision })
+  expect(await map()).toContain('c Secrets')
+  await writeFile(join(root, path), source + '\n## Start\nOther')
+  expect(await read('1a')).toHaveProperty('deny')
+  await writeFile(join(root, path), source)
+  expect(await read('1a')).toHaveProperty('deny')
+  expect(await map()).toContain('d Start')
+}, 30000)
+
+test('Short addresses accompany edits and navigation receipts without acknowledging another observer', async () => {
+  const root = await scratch('address-notice')
+  await begin(root)
+  const path = 'docs/guide.md'
+  await mkdir(join(root, 'docs'))
+  await writeFile(join(root, path), '# Guide\n## Start\nFirst')
+  const p = await project(root)
+  const files = await sessionFiles(p)
+  let map = await initialMap(p, files)
+  const worker = (await readWorkerContext(p))!
+  const inspect = async () => JSON.parse(await edit(root, { action: 'inspect', path }))
+  const tool = TOOLS.find(t => t.name === 'shift_record')!
+  const change = await tool.run(
+    { action: 'annotate', path, section: 'Start', revision: (await inspect()).revision, replacement: 'First step' },
+    {
+      ...main(() => project(root)),
+      receipt: async (p, path, before, after, budget, navigation) => {
+        map = acknowledgeWrite({ map, seen: {}, running: 0 }, p, path, before, after, undefined, budget, navigation).map!
+      },
+    },
+  )
+  expect(change).toMatchObject({ result: expect.stringContaining('1b Guide → Start') })
+  expect((await currentMap(await project(root), map)).note).toBe('')
+  const update = await readWorkerContext(await project(root), worker.watch)
+  expect(update?.notice).toContain('1b Guide → Start')
+  expect((await readWorkerContext(await project(root), update?.watch))?.notice).toBe('')
+  await writeFile(join(root, path), '# Guide\n## Next\nSecond')
+  const next = await currentMap(await project(root), map)
+  expect(next.note).toContain('-1b Guide → Start')
+  expect(next.note).toContain('+1c Guide → Next')
+  expect((await currentMap(await project(root), next.prints)).note).toBe('')
+}, 20000)
+
+async function addressing(name: string, path = 'docs/guide.md') {
+  const root = await scratch(name)
+  await begin(root)
+  await mkdir(join(root, 'docs'))
+  const file = join(root, path)
+  async function tool(name: string, args: Record<string, unknown>) {
+    const reply = await registerSub(await project(root, 'reader')).run(
+      TOOLS.find(t => t.name === name)!,
+      args,
+    )
+    if ('deny' in reply) throw Error(reply.deny)
+    return reply.result
+  }
+  return {
+    root,
+    file,
+    path,
+    write: (text: string) => writeFile(file, text),
+    read: (...ids: string[]) => tool('shift_read', { ids }),
+    outline: (id?: string, page?: number) => tool('doc_outline', { ...(id ? { id } : { path }), page }),
+    map: async () => (await sessionFiles(await project(root))).find(f => f.path === '.shift/SHIFT.md')!.text,
+    annotate: async (section: string, lines?: string) =>
+      edit(root, {
+        action: 'annotate',
+        path,
+        section,
+        lines,
+        revision: JSON.parse(await edit(root, { action: 'inspect', path })).revision,
+        replacement: 'See details',
+      }),
+    registry: () => native.query<any>(root, { action: 'address-view', paths: [path] }),
+  }
+}
+
+test('Short addresses retire on a fresh map, direct read and outline without a watch', async () => {
+  const { write, read, outline, map, file, annotate } = await addressing('direct-address')
+  await write('# A\nFirst\n#\nOutside\n# B\n## A\nNested\n## Setup — Linux\nInstall')
+  await outline()
+  expect(await read('1a')).toEndWith('First')
+  await annotate('Setup — Linux')
+  expect(await outline('1')).toContain('1d  8  B → Setup — Linux — See details')
+  await write('# A\nOne\n# A\nOther')
+  await expect(outline('1a')).rejects.toThrow('unavailable')
+  await write('# A\nOther')
+  await expect(read('1a')).rejects.toThrow('unavailable')
+  expect(await map()).toContain('1 `guide.md`')
+  await rm(file)
+  await map()
+  await write('# A\nSecond')
+  await expect(read('1')).rejects.toThrow('unavailable')
+  expect(await outline()).toContain('2a  1  A')
+  await rm(file)
+  await expect(read('2a')).rejects.toThrow('unavailable')
+  await write('# A\nThird')
+  await expect(read('2a')).rejects.toThrow('unavailable')
+  expect(await outline()).toContain('3a  1  A')
+}, 20000)
+
+test('Short addresses distinguish explicit reassignment from moving a verified passage', async () => {
+  const { write, annotate, read, outline } = await addressing('virtual-address', 'docs/help.txt')
+  const first = 'Open the account settings before you start the recovery procedure.'
+  await write(first + '\nAnother procedure')
+  expect(await annotate('Recovery', '1')).toContain('1a Recovery')
+  await write('Notes\n' + first + '\nAnother procedure')
+  expect(await read('1a')).toEndWith(first)
+  expect(await annotate('Recovery', '2')).toContain('1a Recovery')
+  expect(await annotate('Recovery', '3')).toContain('1b Recovery')
+  await expect(outline('1a')).rejects.toThrow('unavailable')
+  await expect(read('1a')).rejects.toThrow('unavailable')
+  expect(await read('1b')).toEndWith('Another procedure')
+}, 20000)
+
+test('Short addresses issue one page concurrently, reuse only after two changes and preserve the generation', async () => {
+  const { write, read, outline, registry } = await addressing('reused-address')
+  const lines = Array.from({ length: 55 }, (_, i) => '# Topic ' + i + '\nText ' + i)
+  await write(lines.join('\n'))
+  const [left, right] = await Promise.all([outline(undefined, 1), outline(undefined, 1)])
+  expect(left).toBe(right)
+  expect(left).toContain('No file description.')
+  expect(registry().rows[0].slots.length).toBe(49)
+  const revision = registry().revision
+  await outline('1', 1)
+  expect(registry().revision).toBe(revision)
+  lines.shift()
+  await write(lines.join('\n'))
+  await expect(read('1a')).rejects.toThrow('unavailable')
+  lines.unshift('# Intro')
+  await write(lines.join('\n'))
+  expect(await outline('1', 1)).toContain('1ax  1  Intro')
+  lines.unshift('# Change')
+  await write(lines.join('\n'))
+  expect(await outline('1', 1)).toContain('1a2  1  Change')
+  expect(await read('1a2')).toEndWith('# Change')
+  await expect(read('1a2', '1a')).rejects.toThrow('unavailable')
+}, 20000)
+
+test("Short addresses use each knowledge observer's own heading fingerprints", async () => {
+  const { root } = await addressing('knowledge-address')
+  const name = 'knowledge/traps-demo.md'
+  const body = TRAPS.split('## Edits')[0] + '# Runbook\n## A\nFirst\n## B\nSecond'
+  await applyText(root, name, body)
+  const start = await changedRecords(await project(root), null, 'other')
+  const worker = (await readWorkerContext(await project(root)))!
+  await applyText(root, name, body + ' updated\n## C\nThird')
+  const main = await changedRecords(await project(root), start.seen, 'other')
+  const next = await readWorkerContext(await project(root), worker.watch)
+  for (const note of [main.body, next?.notice]) {
+    expect(note).toMatch(/~1[a-z]+ Runbook → B/)
+    expect(note).toMatch(/\+1[a-z]+ Runbook → C/)
+    expect(note).not.toContain('Runbook → A')
+  }
+}, 20000)
+
+test('Short addresses fall back to paths when a reader would have to edit Git exclusions', async () => {
+  const { root, write, outline, registry } = await addressing('read-only-address')
+  await write('# Guide\nText')
+  execFileSync('git', ['init', '-q', root])
+  const exclude = join(root, '.git/info/exclude')
+  const before = await readFile(exclude, 'utf8')
+  expect(await outline()).toStartWith('docs/guide.md —')
+  expect(registry().rows).toEqual([])
+  expect(await readFile(exclude, 'utf8')).toBe(before)
+}, 10000)
+
+test('Short addresses reconcile confirmed edits, failed batches and folder views independently of delivery', async () => {
+  const { root, file, write, read, map } = await addressing('retire-silently')
+  const other = join(root, 'docs/other.md')
+  await write('# A\nOne')
+  await writeFile(other, '# Other')
+  const p = await project(root)
+  const start = await initialMap(p, await sessionFiles(p))
+  await write('# B')
+  const own = await currentMap(await project(root), start, () => true)
+  expect(own.note).toBe('')
+  await write('# A\nChanged')
+  await expect(read('1a')).rejects.toThrow('unavailable')
+  expect(await map()).toContain('b A')
+  await write('# A\nChanged\n# A\nNew')
+  await rm(other)
+  await expect(read('1b', '2a')).rejects.toThrow('unavailable')
+  await write('# A\nNew')
+  await expect(read('1b')).rejects.toThrow('unavailable')
+  await writeFile(other, '# Other')
+  await map()
+  await rm(file)
+  const folder = await registerSub(await project(root)).run(
+    TOOLS.find(t => t.name === 'doc_outline')!,
+    { path: 'docs/' },
+  )
+  expect(folder).toMatchObject({ result: expect.stringContaining('other.md') })
+  await write('# A\nAgain')
+  await expect(read('1')).rejects.toThrow('unavailable')
+}, 20000)
+
+test('Short addresses keep a repeated knowledge title on the mapped H2 and selective entries without Git exclusions', async () => {
+  const { root, path, write, read, map } = await addressing('mapped-title')
+  await write('# A\nOne\n# B\nTwo')
+  await applyText(root, 'knowledge/traps-demo.md', TRAPS.split('## Edits')[0] + '# Deploy\n## Deploy\nShip\n## Rollback\nUndo')
+  const view = await map()
+  const id = view.match(/- (\d+) `\.shift\/knowledge\/traps-demo.md`/)![1]!
+  const code = view.match(/^  - ([a-z]+) Deploy$/m)![1]!
+  const result = await read(id + code)
+  expect(result).toContain('Deploy → Deploy')
+  expect(result).not.toContain('Undo')
+  const revision = JSON.parse(await edit(root, { action: 'inspect', path })).revision
+  await edit(root, { action: 'selective', revision, path, sections: ['A'] })
+  execFileSync('git', ['init', '-q', root])
+  await writeFile(join(root, 'docs/new.md'), '# Next')
+  const fallback = await map()
+  expect(fallback).toContain('2 sections · 1 hidden')
+  expect(fallback).not.toContain('  - B')
+  await expect(read(id + code)).rejects.toThrow('unavailable')
+}, 15000)
+
+test('Short addresses return only affected hints and the latest retired generation to both observers', async () => {
+  const { root, write, path, outline, annotate } = await addressing('generation-notice')
+  const lines = Array.from('ABCDEFGHIJKLMNOPQRSTUVWXYZ', letter => '# ' + letter + '\nDetails')
+  await write(lines.join('\n'))
+  await outline()
+  lines.shift()
+  await write(lines.join('\n'))
+  await outline()
+  const last = lines.pop()!
+  await write(lines.join('\n'))
+  await outline()
+  await write([...lines, last].join('\n'))
+  expect(await outline()).toContain('1a2  49  Z')
+  expect(await annotate('B')).toContain('~1b B')
+  const saved = native.query<any>(root, { action: 'document-read', file: path, shadow: true })
+  const reply = await edit(root, { action: 'replace', path, revision: saved.revision, lines: '4', replacement: 'Changed' })
+  expect(reply).toContain('~1c C')
+  expect(reply).not.toContain('1b B')
+  const p = await project(root)
+  const previous = await initialMap(p, await sessionFiles(p))
+  const worker = (await readWorkerContext(await project(root)))!
+  await write(lines.join('\n'))
+  expect((await currentMap(await project(root), previous)).note).toContain('-1a2 Z')
+  expect((await readWorkerContext(await project(root), worker.watch))?.notice).toContain('-1a2 Z')
+}, 20000)
+
+test('Short addresses retire even when the requested outline is ambiguous', async () => {
+  const { root, write, read, outline, registry } = await addressing('ambiguous-outline')
+  await write('# A\nFirst')
+  await outline()
+  await write('# A\nFirst\n# A\nSecond\n# Extra')
+  const result = await registerSub(await project(root)).run(
+    TOOLS.find(t => t.name === 'doc_outline')!,
+    { id: '1', section: 'A' },
+  )
+  expect(result).toHaveProperty('deny')
+  expect(registry().rows[0].slots).toHaveLength(1)
+  await write('# A\nSecond')
+  await expect(read('1a')).rejects.toThrow('unavailable')
+}, 15000)
+
+test('Short addresses keep virtual pins attached to their own rows after importing an archive', async () => {
+  const { root, path, write, map, read } = await addressing('archived-pin')
+  await write('---\narchived: true\ndescription: History\n---\n# Old\nFirst\nRecover the account here.')
+  const paths = [path]
+  const preview = native.query<any>(root, { action: 'shadow-preview', paths })
+  native.query(root, { action: 'shadow-import', paths, revision: preview.revision })
+  const revision = async () => JSON.parse(await edit(root, { action: 'inspect', path })).revision
+  await edit(root, { action: 'pin', path, revision: await revision(), section: 'Recovery', lines: '7' })
+  const check = async () => {
+    const view = await map()
+    const code = view.match(/^  - ([a-z]+) Recovery$/m)?.[1]
+    expect(code).toBeDefined()
+    const text = await read('1' + code)
+    expect(text).toContain('Recovery — lines 7-7')
+    expect(text).not.toContain('First')
+  }
+  await check()
+  await edit(root, { action: 'selective', path, revision: await revision(), sections: [] })
+  await check()
+}, 15000)
+
+test('Short address removals refer to the generation observed by each reader', async () => {
+  const { root, write, outline } = await addressing('lagging-reader')
+  await write('# A')
+  const p = await project(root)
+  const main = await initialMap(p, await sessionFiles(p))
+  const worker = (await readWorkerContext(p))!
+  for (const title of ['B', 'A', 'B']) {
+    await write('# ' + title)
+    await outline()
+  }
+  for (const message of [
+    (await currentMap(await project(root), main)).note,
+    (await readWorkerContext(await project(root), worker.watch))?.notice,
+  ]) {
+    expect(message).toContain('-1a A')
+    expect(message).not.toContain('-1c A')
+    expect(message).toContain('+1d B')
+  }
+}, 15000)
+
+test('Short addresses observe plain and numbered path reads without issuing codes', async () => {
+  const { root, path, write, read, outline, file, registry } = await addressing('path-observation')
+  const tool = TOOLS.find(t => t.name === 'shift_read')!
+  const call = async (numbered: boolean, sub: boolean) =>
+    sub
+      ? registerSub(await project(root)).run(tool, { path, numbered })
+      : tool.run(
+          { path, numbered },
+          main(() => project(root)),
+        )
+  for (const [i, sub] of [true, true, false].entries()) {
+    const id = String(i + 1)
+    await write('# A\nFirst')
+    expect(await outline()).toContain(id + 'a  1  A')
+    const version = registry().revision
+    expect(await call(i > 0, sub)).toHaveProperty('result')
+    expect(registry().revision).toBe(version)
+    await write('# A\nFirst\n# A\nSecond\n# Extra')
+    expect(await call(i > 0, sub)).toMatchObject({ result: expect.stringContaining('Second') })
+    expect(registry().rows[0].slots).toHaveLength(1)
+    await write('# A\nSecond')
+    await expect(read(id + 'a')).rejects.toThrow('unavailable')
+    await rm(file)
+    expect(await call(i > 0, sub)).toHaveProperty('deny')
+    await write('# A\nFirst')
+    await expect(read(id)).rejects.toThrow('unavailable')
+  }
+}, 30000)
+
+test('Short address receipts advance the writer across multiple heading changes', async () => {
+  const { root, path, write } = await addressing('writer-generation')
+  await write('# A')
+  const p = await project(root)
+  let map = await initialMap(p, await sessionFiles(p))
+  let watch = (await readWorkerContext(p))!.watch
+  const tool = TOOLS.find(t => t.name === 'shift_record')!
+  for (const title of ['B', 'A']) {
+    const saved = native.query<any>(root, { action: 'document-read', file: path, shadow: true })
+    const change = await tool.run(
+      { action: 'replace', path, revision: saved.revision, lines: 'all', replacement: '# ' + title },
+      {
+        ...main(() => project(root)),
+        receipt: async (p, path, before, after, budget, navigation) => {
+          map = acknowledgeWrite({ map, seen: {}, running: 0 }, p, path, before, after, undefined, budget, navigation).map!
+          watch = acknowledgeWorkerWrite(watch, p, path, before, after, budget, navigation)
+        },
+      },
+    )
+    expect(change).toMatchObject({ result: expect.stringContaining(title === 'A' ? '+1c A' : '+1b B') })
+  }
+  await write('# C')
+  for (const message of [
+    (await currentMap(await project(root), map)).note,
+    (await readWorkerContext(await project(root), watch))?.notice,
+  ]) {
+    expect(message).toContain('-1c A')
+    expect(message).not.toContain('-1a A')
+  }
+}, 20000)
+
+test('Short addresses retire missing files on a rejected folder selection', async () => {
+  const { root, file, write, outline, read } = await addressing('rejected-folder')
+  await Promise.all(Array.from({ length: 50 }, (_, i) => writeFile(join(root, 'docs', i + '.md'), '# Other')))
+  for (const [i, query] of [{ page: 2 }, { section: 'A' }].entries()) {
+    await write('# A\nFirst')
+    const id = (await outline()).split(' ')[0]!
+    await rm(file)
+    const result = await registerSub(await project(root)).run(
+      TOOLS.find(t => t.name === 'doc_outline')!,
+      { path: 'docs/', ...query },
+    )
+    expect(result).toHaveProperty('deny')
+    await write('# A\nOther ' + i)
+    await expect(read(id)).rejects.toThrow('unavailable')
+  }
+}, 15000)
+
+test('Short addresses distinguish a literal arrow from the separator between headings', async () => {
+  const { write, outline, read, map } = await addressing('literal-arrow')
+  await write('# A\n## B\nFirst')
+  expect(await outline()).toContain('1b  2  A → B')
+  await write('# A\n# A → B\nSecond')
+  await expect(read('1b')).rejects.toThrow('unavailable')
+  expect(await map()).toContain('\n  - c A → B')
+  expect(await read('1c')).toEndWith('Second')
+  await write('# A\n## B\nThird')
+  await map()
+  await expect(read('1c')).rejects.toThrow('unavailable')
+}, 15000)

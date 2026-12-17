@@ -1,5 +1,6 @@
 import { readAbout } from './about'
 import { backupNotice } from './backup'
+import type { NavigationReceipt } from './changes'
 import { outlinePrint } from './changes'
 import { omitted } from './doc-exclusions'
 import { docStamps, followWrite, MAP_START, mapBounds, refreshDocs, settleDocs } from './docs'
@@ -22,6 +23,7 @@ import type { OwnerTotals } from './owner-budget'
 import { fromRoot } from './paths'
 import type { Project } from './project'
 import { archiveCall, deliveryStatus, missedShift, noticeId, readSaved } from './saved'
+import { reviewWatch } from './shadow'
 import { continuePrompt, NOTE_KINDS, type NoteKind, retiredLetter, sinceLetter, UPGRADE_NOTE, waitContext } from './texts/prompts'
 import { TOLD } from './texts/rows'
 import type { SupportLevel } from './types'
@@ -105,7 +107,14 @@ export type ToolEnd = {
 
 // Apply a successful write only to the session whose last observation matches
 // its exact base. A later, different disk version must still produce a notice.
-export type Receipt = (project: Project, path: string, before: string | null, after: string | null, budget?: OwnerTotals) => Promise<void>
+export type Receipt = (
+  project: Project,
+  path: string,
+  before: string | null,
+  after: string | null,
+  budget?: OwnerTotals,
+  navigation?: NavigationReceipt,
+) => Promise<void>
 
 export function acknowledgeWrite(
   looks: Looks,
@@ -115,6 +124,7 @@ export function acknowledgeWrite(
   after: string | null,
   fingerprint?: (text: string) => string,
   budget?: OwnerTotals,
+  navigation?: NavigationReceipt,
 ): Looks {
   const previous = before === null ? undefined : recordFingerprint(project, path, before)
   const map = looks.map
@@ -128,6 +138,7 @@ export function acknowledgeWrite(
     return doc.content === previous
   }
   if (map && doc && !path.startsWith(`${KNOWLEDGE}/`) && !project.settings.files.always.includes(path) && after !== null && matchesBase()) {
+    if (navigation?.previous !== undefined && doc.navigation !== navigation.previous) return looks
     const saved = savedDocument(project, path, after, fingerprint)
     // A receipt covers only the text. A concurrent annotation still needs delivery.
     // Preserve the observed format until the mode notice has been delivered.
@@ -135,8 +146,19 @@ export function acknowledgeWrite(
     else {
       saved.content = String(textFingerprint(after))
       saved.navigation = doc.navigation
+      if (navigation?.addressVersion) saved.addressVersion = navigation.addressVersion
       saved.header = doc.header
       if (doc.pending) saved.pending = doc.pending
+      if (doc.annotations) saved.annotations = doc.annotations
+      if (navigation?.previous !== undefined) {
+        saved.navigation = navigation.next
+        delete saved.pending
+        delete saved.annotations
+        Object.assign(saved, reviewWatch(navigation.hints))
+        saved.header = (fingerprint ?? (s => String(textFingerprint(s))))(
+          '- `' + path + '`' + (navigation.hints.description ? ' — ' + navigation.hints.description : ''),
+        )
+      }
     }
     const documents = { ...map.documents, [path]: saved }
     return { ...looks, map: { ...map, documents } }

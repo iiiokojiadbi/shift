@@ -1,3 +1,4 @@
+import { addAddresses, type AddressNotices, type AddressWatch } from './addresses'
 import { changedFormat, contentCheck, describeChange, type MapMode, mapMode, outlinePrint, sameDocumentBody } from './changes'
 import { omitted } from './doc-exclusions'
 import {
@@ -21,16 +22,17 @@ import type { SessionFile } from './types'
 
 // Store fingerprints of private text; names identify the parts removed since the last delivery.
 type Part = { name: string; hash: string }
-type DocumentPrint = ReviewWatch & {
-  stamp: string
-  navigation?: number
-  outline?: ReturnType<typeof outlinePrint>
-  archived: boolean
-  header: string
-  content: string
-  intro: string
-  sections: Part[]
-}
+type DocumentPrint = ReviewWatch &
+  AddressWatch & {
+    stamp: string
+    navigation?: number
+    outline?: ReturnType<typeof outlinePrint>
+    archived: boolean
+    header: string
+    content: string
+    intro: string
+    sections: Part[]
+  }
 export type MapPrints = {
   mode?: MapMode
   text: string
@@ -236,6 +238,7 @@ export async function observeMap(
   }
   const { other, entries } = mapParts(source)
   const documents: Record<string, DocumentPrint> = Object.create(null)
+  const addresses: AddressNotices = []
   const changes: string[] = switched ? [documentationSwitch(mode, path)] : []
   const notices = other
     .split('\n')
@@ -273,7 +276,11 @@ export async function observeMap(
             ? undefined
             : documentParts(project, key, body, stamp, entry, fingerprint)
     const hints = snapshot?.[key]?.hints
-    if (current) documents[key] = Object.assign(current.print, reviewWatch(hints))
+    if (current) {
+      documents[key] = Object.assign(current.print, reviewWatch(hints))
+      const version = old?.addressVersion ?? snapshot?.[key]?.addressVersion
+      if (version) current.print.addressVersion = version
+    }
     if (!previous || recordPath(project, key)) continue
     const navigationChanged =
       current?.print.navigation !== undefined && old?.navigation !== undefined && old.navigation !== current.print.navigation
@@ -290,8 +297,10 @@ export async function observeMap(
           source.stamp === stamp &&
           textFingerprint(source.text) === shape.hash &&
           confirmed(key, source.text, old?.content)
-        )
+        ) {
+          addresses.push({ index: -1, path: key, source: { shape, hints, stamp }, before: {}, after: documents[key] })
           continue
+        }
       }
     }
     const label = `- \`${key}\``
@@ -301,8 +310,10 @@ export async function observeMap(
     }
     if (!was || (current && !old && previous.documents)) {
       // Removing the last document already accounts for its newly empty folder.
-      if (current) changes.push(`${label} (new)`)
-      else if (!entry.endsWith(' — no documents') || !Object.keys(previous.documents ?? {}).some(path => path.startsWith(key)))
+      if (current) {
+        if (shape) addresses.push({ index: changes.length, path: key, source: { shape, hints, stamp }, before: {}, after: documents[key] })
+        changes.push(`${label} (new)`)
+      } else if (!entry.endsWith(' — no documents') || !Object.keys(previous.documents ?? {}).some(path => path.startsWith(key)))
         changes.push(entry)
       continue
     }
@@ -326,6 +337,14 @@ export async function observeMap(
       continue
     }
     const delta = documentDelta(label, old, current, reviews)
+    if (shape && (delta || navigationChanged))
+      addresses.push({
+        index: changes.length,
+        path: key,
+        source: { shape, hints, stamp },
+        before: { sections: old.outline?.sections, annotations: old.annotations, addressVersion: old.addressVersion },
+        after: current.print,
+      })
     if (delta) changes.push(delta)
     else if (navigationChanged) changes.push(`${label} (navigation changed)`)
   }
@@ -336,11 +355,14 @@ export async function observeMap(
       !recordPath(project, key) &&
       !omitted(project.settings.docs.exclude, key) &&
       !Object.hasOwn(prints.map, key) &&
-      (!visible || ((await visible(key)) && !(await project.store.exists(`${project.root}/${key}`)))) &&
-      !confirmed?.(key, null, previous?.documents?.[key]?.content)
-    )
+      (!visible || ((await visible(key)) && !(await project.store.exists(`${project.root}/${key}`))))
+    ) {
+      if (snapshot) addresses.push({ index: -1, path: key, source: null, before: {} })
+      if (confirmed?.(key, null, previous?.documents?.[key]?.content)) continue
       changes.push(`- \`${key}\` (deleted)`)
+    }
   }
+  await addAddresses(project, changes, addresses)
   check.finish(prints)
   return { prints, note: changes.join('\n') }
 }

@@ -84,8 +84,10 @@ export function knowledgePlacement(knowledge: Placement | null, owner = OWNER): 
   return 'Knowledge placement: local. Keep knowledge in Shift.'
 }
 
+export const ADDRESS_ADVICE =
+  'Combine the file number with a section code at any depth. Use shift_read(ids=["125b","127c"]) or doc_outline(id="125"). Copy any trailing generation digits. If unavailable, refresh the outline or use paths.'
 export const NAVIGATION_ADVICE =
-  'To pin a short passage in the map, use shift_record(action="pin", path, revision, section, lines) with a unique virtual title. When working on a large or folded document, add or refresh its private description with the topics and when to open it. Summarize only useful entry points. If independent topics are hard to find, propose splitting them and check links. Keep references and generated files intact.'
+  'For repetitive headings, logs or historical entries, inspect the file and use shift_record(action="selective", path, revision, sections) with useful heading paths or named passages. Pins remain visible. Use automatic to reset. To pin a short passage in the map, use shift_record(action="pin", path, revision, section, lines) with a unique virtual title. When working on a large or folded document, add or refresh its private description with the topics and when to open it. Summarize only useful entry points. If independent topics are hard to find, propose splitting them and check links. Keep references and generated files intact.'
 
 export function renderWorkerContext(records: readonly SessionFile[], managed: boolean | 'shadow' = true, tools = true, editShared = false) {
   const changes =
@@ -99,7 +101,7 @@ export function renderWorkerContext(records: readonly SessionFile[], managed: bo
         ' Reread after conflicts. Report changes and any remaining work to the main session.'
       : 'Report results, conflicts, verified procedures and pitfalls, and needed record changes to the main session. Flag mechanisms worth explaining or clarifying so the next stretch can skip retracing code. Only the main session manages Shift records and makes shifts.'
   const doctrine = `<${MOD} note="worker instructions">
-Follow the owner's decisions and use the project glossary. ${managed === 'shadow' ? 'Shadow Docs: follow project conventions without Shift markup.' + (tools && editShared ? '' : ' Report missing descriptions and stale navigation in large files to the main session.') : managed ? 'Follow the project style and use the map for managed docs.' : 'Native docs: use project tools and conventions without adding Shift markup.'}${tools ? ' Open relevant knowledge and linked ↳ topics with shift_read when available.' : ''} ${changes}
+Follow the owner's decisions and use the project glossary. ${managed === 'shadow' ? 'Shadow Docs: follow project conventions without Shift markup. ' + ADDRESS_ADVICE + (tools && editShared ? '' : ' Report missing descriptions and stale navigation in large files to the main session.') : managed ? 'Follow the project style and use the map for managed docs.' : 'Native docs: use project tools and conventions without adding Shift markup.'}${tools ? ' Open relevant knowledge and linked ↳ topics with shift_read when available.' : ''} ${changes}
 </${MOD}>`
   const files = records.length ? records.map(each => fileBlock(each.path, each.text)).join('\n\n') : null
   const observation = { role: 'worker' as const, doctrine, files }

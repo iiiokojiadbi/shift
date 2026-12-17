@@ -11,8 +11,22 @@ function restoreMemory(db, files) {
   const value = path => JSON.parse(files[path])
   store.setLinks(value('links.json'))
   db.putSync('sequence:knowledge-links', BigInt(value('links-sequence.json')))
+  if (files['addresses/index.json']) db.putSync('meta:addresses', value('addresses/index.json'))
   let high = 0n
   for (const path of Object.keys(files)) {
+    if (/^addresses\/[0-9a-f]{64}\.json$/.test(path)) {
+      const record = value(path)
+      if (
+        path !== `addresses/${digest(record.path)}.json` ||
+        !Number.isSafeInteger(record.number) ||
+        record.number < 1 ||
+        !(record.number <= db.get('meta:addresses')?.high) ||
+        db.get('address-file:' + record.number)
+      )
+        throw Error('Invalid address record')
+      db.putSync('address:' + digest(record.path), record)
+      if (!record.deleted) db.putSync('address-file:' + record.number, record.path)
+    }
     if (/^shadow\/[0-9a-f]{64}\.json$/.test(path)) {
       const record = value(path)
       if (path !== `shadow/${digest(record.path)}.json`) throw Error('Invalid Shadow Docs record')

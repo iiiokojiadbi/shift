@@ -24,6 +24,17 @@ export function handoverModules(level: SupportLevel, shift: () => ShiftPorts, re
 export function normalizeReadInput(name: string, args: Record<string, unknown>) {
   if (name !== 'shift_read' && !(name === 'shift_record' && args.action === 'read')) return args
   const { i: _intent, reads, ...single } = args
+  if (name === 'shift_read' && Array.isArray(single.ids)) {
+    if (!single.ids.length && (single.path || Array.isArray(reads))) delete single.ids
+    else if (
+      single.ids.length &&
+      (!Array.isArray(reads) ? reads === undefined : !reads.length) &&
+      (single.path === '' || single.path === undefined) &&
+      (single.section === '' || single.section === undefined) &&
+      (single.numbered === false || single.numbered === undefined)
+    )
+      return { ids: single.ids }
+  }
   if (single.section === '') delete single.section
   if (!Array.isArray(reads)) return reads === undefined ? single : args
   const key = name === 'shift_read' ? 'path' : 'name'

@@ -191,16 +191,31 @@ test('Shadow Docs backup retains authored hints without the source and requires 
     lines: '3',
     text: 'Range hint',
   })
+  const selection = ['Documentation → Topic']
+  const selected = await call(root)({ action: 'shadow-select', file, revision: (await call(root)(inspect)).revision, selection })
+  const row = {
+    path: file,
+    number: 42,
+    epoch: 3,
+    structure: 123,
+    slots: [{ title: selection[0], virtual: false, generation: 2, since: 3 }],
+  }
+  assert.equal(await call(root)({ action: 'address-save', revision: 0, rows: [{ ...row, stamp: selected.stamp }] }), 'saved')
   run(root, 'backup', 'sync')
   const { repository } = info(dir)
   const changes = git(repository, 'log', '-p')
   assert.match(changes, /Range hint/)
+  assert.match(changes, /"selection"/)
   assert.match(changes, /Check this topic/)
   assert.doesNotMatch(changes, /Private fixture body/)
   const target = join(parent, 'two')
   assert.equal(run(root, 'backup', 'restore', repository, target).verified, true)
   writeFileSync(join(target, file), body)
+  const registry = await call(target)({ action: 'address-view', numbers: [42] })
+  assert.deepEqual(registry.rows, [row])
+  assert.equal(registry.high, 42)
   const recovered = await call(target)(inspect)
+  assert.equal(recovered.hints.selection, undefined)
   assert.deepEqual(recovered.hints.sections, [])
   assert.deepEqual(recovered.previous[0].sections, [
     { title: 'Documentation → Topic', summary: 'Check this topic' },

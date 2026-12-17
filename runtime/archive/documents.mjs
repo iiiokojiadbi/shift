@@ -99,7 +99,9 @@ function document(db, root, request) {
   // Even an unavailable file invalidates an outstanding editor revision.
   if (request.action === 'document-read' && request.shadow) {
     const source = shadowFile(root, path)
-    return observe(source ? contents(source.file, source.stat) : null)
+    const observed = observe(source ? contents(source.file, source.stat) : null)
+    if (request.navigation && source) observed.stamp = source.stamp
+    return observed
   }
   const file = physical(root, path)
   if (!file) throw Error('Linked or invalid Markdown path')
@@ -143,7 +145,10 @@ export async function documentCall(history, request, record) {
   const db = openStore(path)
   try {
     const row = db.transactionSync(() => document(db, root, request))
-    if (record && row?.text != null) row.hints = navigation(root, record, sourceText(root, row.text, record)).hints
+    if (record && row?.text != null) {
+      row.hints = navigation(root, record, sourceText(root, row.text, record)).hints
+      if (row.stamp) row.stamp += '#' + record.revision
+    }
     return row
   } finally {
     await db.close()
@@ -184,11 +189,16 @@ function sourceText(root, text, record) {
 
 // Prefer a snapshot of this exact version. Otherwise only the last local
 // version may supply anchors. An empty version also records intentional removal.
+function binding(row) {
+  return row.binding ?? contentID(JSON.stringify([row.source, row.anchor]))
+}
+
 function navigation(root, record, source) {
   const tree = contentID(root)
   const base = source.current ?? record.versions.find(row => row.tree === tree)
   const saved = base?.hints ?? { description: '', sections: [] }
   const hints = { description: source.current?.hints.description ?? '', sections: [] }
+  if (record.selection?.tree === tree) hints.selection = record.selection.names
   if (record.managed?.includes(tree)) hints.managed = true
   const positions = []
   // A review pointer carries no previous advice. An edit to another hint
@@ -213,14 +223,14 @@ function navigation(root, record, source) {
     if (!verified) {
       const candidate = match.candidate ?? (match.first === undefined ? undefined : { first: match.first, after: match.after })
       const reason = match.location === 'exact' || match.location === 'moved' ? 'context or dependencies changed' : match.location
-      reviews.push({ title, virtual, reason, ...(candidate ? { candidate } : {}) })
+      reviews.push({ title, virtual, ...(virtual ? { binding: binding(row) } : {}), reason, ...(candidate ? { candidate } : {}) })
     }
     if (verified)
       hints.sections.push({
         title,
         summary,
         ...(row.pin ? { pin: true } : {}),
-        ...(virtual ? { first: match.first, after: match.after } : {}),
+        ...(virtual ? { binding: binding(row), first: match.first, after: match.after } : {}),
       })
   }
   if (reviews.length) hints.reviews = reviews
@@ -249,7 +259,7 @@ function cacheForMap(history) {
 // an access time on hits or stamp a failed read as clean.
 const tick = 2000
 // Includes file and outline sizes measured with o200k_base. Bump when either representation changes.
-const indexVersion = 6
+const indexVersion = 9
 
 // Keep large outlines off SQLite overflow pages as far as possible. A scan
 // looks up adjacent keys repeatedly, even when none of the Markdown changed.
@@ -303,7 +313,7 @@ function projectedEntry(db, updates, root, source, record) {
   const snapshot = sourceAt(root, source, record)
   const { digest } = snapshot
   if (previous?.digest !== digest) {
-    const hints = record.versions.length || record.managed ? navigation(root, record, snapshot).hints : undefined
+    const hints = record.versions.length || record.managed || record.selection ? navigation(root, record, snapshot).hints : undefined
     const shape = shadowShape(snapshot.text, hints?.managed, shadowMode(record.path))
     data = { shape, ...(hints ? { hints } : {}) }
     try {
@@ -408,7 +418,7 @@ export function shadowOperation(history, store, r) {
           const snapshot = sourceAt(root, source, record)
           entry.text = snapshot.text
           bytes += Number(source.stat.size)
-          if (record.versions.length || record.managed) entry.hints = navigation(root, record, snapshot).hints
+          if (record.versions.length || record.managed || record.selection) entry.hints = navigation(root, record, snapshot).hints
         }
         entries[path] = entry
       } catch (error) {
@@ -425,8 +435,31 @@ export function shadowOperation(history, store, r) {
   const { text, digest, revision, current } = snapshot
   const { tree, saved, hints, positions, anchors } = navigation(root, record, snapshot)
   if (r.action === 'shadow-inspect')
-    return { text, revision, hints, positions, previous: record.versions.filter(row => row !== current).map(previousHints) }
+    return {
+      text,
+      revision,
+      hints,
+      positions,
+      stamp: source.stamp + '#' + record.revision,
+      previous: record.versions.filter(row => row !== current).map(previousHints),
+    }
   if (r.revision !== revision) throw Error('Revision conflict: reread the document and inspect its annotations again.')
+  function publish(updated) {
+    const next = navigation(root, updated, sourceText(root, text, updated)).hints
+    store.setProof(shadowKey(path), updated)
+    return {
+      revision: 'a-' + contentID(JSON.stringify([path, digest, updated.revision])),
+      previous: record.revision,
+      stamp: source.stamp + '#' + updated.revision,
+      hints: next,
+    }
+  }
+  if (r.action === 'shadow-select') {
+    const updated = { ...record, revision: randomUUID() }
+    if (r.selection === null) delete updated.selection
+    else updated.selection = { tree, names: r.selection }
+    return publish(updated)
+  }
   if (/[\r\n\0]/.test(r.section + r.text)) throw Error('Use one line per navigation hint.')
   const value = r.text.trim()
   if (/<!--\s*\/?shift:docs/.test(value)) throw Error('Reserved map marker in navigation hint.')
@@ -446,22 +479,24 @@ export function shadowOperation(history, store, r) {
       if (!old?.virtual || value) throw Error('Remove an existing virtual section with an empty replacement.')
     } else {
       if (old?.virtual && !r.lines) throw Error('Supply the current lines for a virtual section, or "remove".')
-      if (value || r.lines)
+      if (value || r.lines) {
+        const anchor = anchors().capture(title, r.lines)
+        const active = hints.sections.find(row => row.title === title && row.first === anchor.first && row.after === anchor.after)
         next.sections.push({
           title,
           summary: value,
           source: digest,
-          anchor: anchors().capture(title, r.lines),
-          ...(r.lines ? { virtual: true } : {}),
+          anchor,
+          ...(r.lines ? { virtual: true, binding: active?.binding ?? randomUUID() } : {}),
           ...(pin ? { pin: true } : {}),
         })
+      }
     }
   }
   const versions = record.versions.filter(row => row !== current)
   versions.unshift({ digest, tree, hints: next })
   const updated = { ...record, revision: randomUUID(), versions }
-  store.setProof(shadowKey(path), updated)
-  return { revision: 'a-' + contentID(JSON.stringify([path, digest, updated.revision])) }
+  return publish(updated)
 }
 
 // Rebuild the preview under the same SQLite writer as the commit. A single
@@ -517,4 +552,29 @@ function importManaged(root, store, request) {
   if (reports.some(row => row.conflicts)) throw Error('Resolve conflicts in the Shadow Docs preview first.')
   for (const row of changes) store.setProof(shadowKey(row.path), row)
   return { imported: changes.length, skipped: reports.length - changes.length }
+}
+
+export function currentDocumentStamp(history, store, path) {
+  const root = realpathSync(dirname(dirname(history)))
+  const source = shadowFile(root, path)
+  return source && source.stamp + '#' + annotation(store, path).revision
+}
+
+// Absence must be established independently of the visibility and read checks.
+// A link, unreadable component or directory is never proof of deletion.
+export function absentAddress(history, store, path) {
+  try {
+    const knowledge = path.startsWith('.shift/knowledge/')
+    if (knowledge && store.working.get(path.slice(7))) return false
+    const file = physical(realpathSync(dirname(dirname(history))), path, !knowledge)
+    if (file) lstatSync(file)
+  } catch (error) {
+    return error.code === 'ENOENT'
+  }
+  return false
+}
+
+export function knowledgeContents(history, path) {
+  const file = physical(realpathSync(dirname(dirname(history))), path, false)
+  return file ? contents(file) : null
 }

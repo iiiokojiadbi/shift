@@ -850,8 +850,10 @@ const plugin: Definition = {
                 },
               },
               memory: () => ({
-                receipt: (project, path, before, after, budget) =>
-                  courierOf(call.sessionID).updateLooks(looks => acknowledgeWrite(looks, project, path, before, after, undefined, budget)),
+                receipt: (project, path, before, after, budget, navigation) =>
+                  courierOf(call.sessionID).updateLooks(looks =>
+                    acknowledgeWrite(looks, project, path, before, after, undefined, budget, navigation),
+                  ),
                 loaded: async () => (await state(call.sessionID)).block?.files ?? null,
                 status: () => gaugeStatus(keeperOf(call.sessionID)),
               }),

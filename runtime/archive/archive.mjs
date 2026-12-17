@@ -1,5 +1,6 @@
 import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, realpathSync } from 'node:fs'
 import { dirname, join } from 'node:path'
+import { addressOperation } from './addresses.mjs'
 import { commitWrite, report, retryIfNeeded } from './backup.mjs'
 import { contextCall } from './context.mjs'
 import { documentCall, glossaryText, shadowMap, shadowOperation, shadowRecords } from './documents.mjs'
@@ -10,6 +11,7 @@ import { requireReady } from './sqlite.mjs'
 import { archiveStore, openStore, publishArchive, readStore } from './store.mjs'
 
 const writeActions = new Set([
+  'address-save',
   'begin',
   'finish',
   'received',
@@ -21,6 +23,7 @@ const writeActions = new Set([
   'mechanism-confirm',
   'shadow-write',
   'shadow-pin',
+  'shadow-select',
   'shadow-import',
   'link-add',
   'link-remove',
@@ -172,6 +175,8 @@ export async function archiveCall(path, raw) {
     return withAnnotations(path, [raw.file], ([record]) => documentCall(path, raw, record))
   if (raw?.action === 'document-read' || raw?.action === 'document-write') return documentCall(path, raw)
   if (['context-put', 'context-list', 'context-read'].includes(raw?.action)) return contextCall(path, raw)
+  if (raw?.action === 'address-view' || raw?.action === 'address-save')
+    return onArchive(path, raw, true, store => addressOperation(path, store, raw))
   const r = request(raw)
   if (r.action.startsWith('draft-')) {
     privateDirectory(dirname(path), true)
@@ -182,7 +187,20 @@ export async function archiveCall(path, raw) {
     const inspected = prepareMechanism(path, r, raw.sources)
     if (inspected) return inspected
   }
-  const shadow = ['shadow-list', 'shadow-inspect', 'shadow-write', 'shadow-pin', 'shadow-import', 'shadow-preview'].includes(r.action)
+  const shadow = [
+    'shadow-list',
+    'shadow-inspect',
+    'shadow-write',
+    'shadow-pin',
+    'shadow-select',
+    'shadow-import',
+    'shadow-preview',
+  ].includes(r.action)
+  if (r.action === 'shadow-select') {
+    if (raw.selection !== null && (!Array.isArray(raw.selection) || !raw.selection.every(name => typeof name === 'string' && name.trim())))
+      throw Error('Expected section titles')
+    r.selection = raw.selection
+  }
   if (['shadow-list', 'shadow-import', 'shadow-preview'].includes(r.action)) {
     if (!Array.isArray(raw.paths) || !raw.paths.every(path => typeof path === 'string')) throw Error('Invalid document selection')
     r.paths = raw.paths

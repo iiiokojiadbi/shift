@@ -587,7 +587,7 @@ test('every open chat follows the project: a start in one activates the others, 
   expect(second.active()).toContain('shift')
   const run = { systemPromptOptions: { sections: {} as Record<string, string>, contextFiles: [] }, messageType: 'user' }
   await second.on('before_agent_start', run)
-  expect(run.systemPromptOptions.sections.shift_map).toContain('docs/a.md')
+  expect(run.systemPromptOptions.sections.shift_map).toContain('### docs/\n\n- 1 `a.md`')
   expect(run.systemPromptOptions.sections.shift_map).not.toContain('The first guide')
   // The owner takes Shift's records away: nothing is told, nothing is written, and nothing is installed.
   await rename(join(root, '.shift'), join(root, '.shift.away'))
@@ -604,8 +604,8 @@ test('every open chat follows the project: a start in one activates the others, 
   expect(await second.call('shift_start')).toContain('Shift is started')
   run.systemPromptOptions.sections = {}
   await second.on('before_agent_start', run)
-  expect(run.systemPromptOptions.sections.shift_map).toContain('docs/b.md')
-  expect(run.systemPromptOptions.sections.shift_map).not.toContain('docs/a.md')
+  expect(run.systemPromptOptions.sections.shift_map).toContain('### docs/\n\n- 1 `b.md`')
+  expect(run.systemPromptOptions.sections.shift_map).not.toContain('`a.md`')
 })
 
 test('a task command from an earlier project is not offered once the project has changed under the chat', async () => {

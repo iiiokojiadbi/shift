@@ -685,3 +685,23 @@ test('a summary reading pinned: does not turn a heading into a pin', async () =>
   expect(plan.text).not.toContain('Pins omitted')
   expect(plan.text).toContain('a.md')
 })
+
+test('folded addressed headings keep the ancestors that distinguish equal local titles', async () => {
+  const { fitDocuments } = await import('../src/startup-map')
+  const entry = [
+    '- 1 `docs/a.md`',
+    '  - a Users\\',
+    '    Accounts',
+    '    - b Refresh\\',
+    '    Tokens',
+    '  - c Devices',
+    '    - d Refresh\\',
+    '    Hardware',
+    '  - e ' + 'Other'.repeat(100),
+  ].join('\n')
+  const items = [{ path: 'docs/a.md', id: '1', entry, headings: 5, virtual: 0, description: 'missing' as const }]
+  const plan = fitDocuments({ full: '## Documents\n\n' + entry, items, limit: 400 }, text => text.length)
+  expect(plan.text).not.toContain('Other')
+  expect(plan.text).toContain('  - c Devices\n    - d Refresh')
+  expect(plan.tokens).toBeLessThanOrEqual(400)
+})

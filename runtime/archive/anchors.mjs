@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto'
 import { codeBlocks, frontmatter, mappedSections, pinned, shadowBoundaries } from '../../core/src/markdown.ts'
 
 export { documentFile } from '../../core/src/paths.ts'
-export { shadowMode } from '../../core/src/markdown.ts'
+export { shadowMode, textFingerprint } from '../../core/src/markdown.ts'
 export { shadowShape, outlineText, characterCount } from '../../core/src/shadow.ts'
 
 const digest = value => createHash('sha256').update(value).digest('hex')
