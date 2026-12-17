@@ -2,6 +2,21 @@
 
 The adapters share the project's version number. Newest first.
 
+## 0.65.0
+
+**Upgrade note** — [Update all clients and the workspace CLI](docs/install.md#upgrade-an-existing-project) together before using short addresses, selective startup or private pins. Existing paths and section names still work.
+
+### Added
+
+- In Shadow Docs, use [short addresses](docs/records.md#settings) for documents, local knowledge and their sections. For example, `shift_read(ids=["125b", "127c"])` reads two sections in order. Open a file or subtree with `doc_outline(id="125")` or `doc_outline(id="125b")`. A stale or unavailable address rejects the whole batch.
+- [Choose startup sections](docs/records.md#settings) for a long changelog or repetitive reference with `shift_record(action="selective")`. The map shows how many sections are hidden. The full outline stays available. Use `automatic` to clear the selection.
+- [Pin a short passage](docs/records.md#settings) with `shift_record(action="pin")` to include its verified text in the map without editing the source. If the passage changes or becomes ambiguous, Shift asks for review.
+- [Private backups](docs/records.md#private-memory-versions) include the address registry and startup selections.
+
+### Changed
+
+- The Shadow Docs map groups files by directory and nests headings under their parents. Edits return affected addresses to the author. Other readers see the changes at their next check.
+
 ## 0.64.0
 
 **Upgrade note** — If any project or shared catalog still uses bbolt or LMDB, [convert it with Shift 0.63.0](docs/records.md#upgrade-the-archive) before updating. This release opens SQLite only and removes `sft migrate`. Existing SQLite stores keep their current paths. [Update all clients and the workspace CLI](docs/install.md#upgrade-an-existing-project) together before setting `startup_tokens` or excluding folders and wildcard patterns.
