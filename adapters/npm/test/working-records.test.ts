@@ -79,6 +79,23 @@ async function applyText(root: string, name: string, body: string) {
   await edit(root, { action: 'apply', name, revision: draft.revision })
   return draft
 }
+test('the staged archive and its CLI share records and reject unknown requests', async () => {
+  const root = await scratch('archive-port')
+  await mkdir(join(root, '.shift'))
+  const id = native.seed(root, LETTER, BOARD)
+  const request = { action: 'read', id }
+  const saved = native.query(root, request)
+  expect(saved).toMatchObject({ id, files: { 'board.md': BOARD } })
+  expect(await native.run(root, JSON.stringify(request))).toBe(`${JSON.stringify(saved)}\n`)
+
+  const input = JSON.stringify({ action: 'unknown' })
+  const child = spawnSync('bun', [join(native.plugin, 'archive/cli.mjs'), join(root, '.shift/history.db')], { input, encoding: 'utf8' })
+  expect(child.status).toBe(1)
+  expect(child.stdout).toBe('')
+  expect(child.stderr.trim()).toBe('unknown archive operation')
+  await expect(native.run(root, input)).rejects.toThrow('unknown archive operation')
+})
+
 test('a fresh start publishes roots once and retries without turning defaults into explicit choices', async () => {
   for (const seed of [null, '# My project\n', '\uFEFF[docs]\r\ntoc = false\r\n']) {
     const root = await scratch('start-roots')
@@ -2090,7 +2107,7 @@ test('navigation preserves read splits for write receipts and checks a denied re
   const archive = p.store.archive
   p.store.archive = async (dir, input) => {
     const request = JSON.parse(input)
-    const result = native.run(dir, input)
+    const result = await native.run(dir, input)
     if (request.action === 'shadow-annotate') writes.push(request.targets?.length ?? 1)
     if (request.action.startsWith('shadow-') && result.length > 12000) throw Error('Output limit')
     return result

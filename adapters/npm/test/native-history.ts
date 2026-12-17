@@ -2,6 +2,7 @@
 import { execFileSync } from 'node:child_process'
 import { cp, mkdir, symlink, writeFile } from 'node:fs/promises'
 import { basename, join, resolve } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { scratch } from './scratch'
 
 type Entry = { id: string; about: string; state: string; files: Record<string, string> }
@@ -26,11 +27,20 @@ export async function historyRuntime() {
     await cp(join(repo, 'dist/plugin'), plugin, { recursive: true })
   }
   await symlink(join(repo, 'node_modules'), join(plugin, 'node_modules'), 'dir')
-  function run(root: string, input: string) {
+  // Keep the CLI as an independent reader and exercise it for every tarball request.
+  function cli(root: string, input: string) {
     return execFileSync('bun', [join(plugin, 'archive/cli.mjs'), join(root, '.shift/history.db')], { input, encoding: 'utf8' })
   }
+  const moduleURL = pathToFileURL(join(plugin, 'archive/archive.mjs')).href
+  async function run(root: string, input: string): Promise<string> {
+    if (tarball) return cli(root, input)
+    // Load the staged module on first use. Each call still crosses the JSON port and opens the project's SQLite store.
+    const { archiveCall } = await import(moduleURL)
+    const result = await archiveCall(join(root, '.shift/history.db'), JSON.parse(input))
+    return `${JSON.stringify(result)}\n`
+  }
   function query<T>(root: string, request: object): T {
-    return JSON.parse(run(root, JSON.stringify(request))) as T
+    return JSON.parse(cli(root, JSON.stringify(request))) as T
   }
   function seed(root: string, letter: string, board: string) {
     const about = '---\ndescription: Saved fixture\nresult: shifted\nafter: wait\n---'

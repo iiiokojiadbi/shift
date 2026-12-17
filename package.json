@@ -9,7 +9,8 @@
     "lint": "bunx --bun --no-install oxlint --import-plugin -D import/named --deny-warnings",
     "check": "bun run lint && bun fmt --check '**/*.{js,jsx,mjs,cjs,ts,tsx,mts,cts,json,jsonc}' && bun run build",
     "fix": "bun run lint --fix && bun fmt '**/*.{js,jsx,mjs,cjs,ts,tsx,mts,cts,json,jsonc}'",
-    "test": "bun run build && bun run test:archive && bun run suite:workspace && bun run suite:core && bun run suite:npm && bun run suite:claude-code && bun run suite:codex",
+    "test": "bun run build && bun run --parallel --no-exit-on-error suite:codex suite:workspace suite:remaining",
+    "suite:remaining": "bun run --sequential --no-exit-on-error suite:core test:archive suite:claude-code suite:npm",
     "test:core": "bun run build:guide && bun run suite:core",
     "suite:core": "bun test core/test",
     "test:npm": "bun run build && bun run suite:npm",
@@ -34,7 +35,7 @@
     "setup:types": "bun run build && bun scripts/host-types.ts",
     "suite:npm": "bun test adapters/npm/test",
     "suite:claude-code": "claude plugin test dist/plugin",
-    "suite:codex": "bun test adapters/codex/test",
+    "suite:codex": "bun test --parallel=2 adapters/codex/test",
     "suite:workspace": "bun test --timeout 60000 workspace/test/*.test.mjs && bun test workspace/test/web.test.ts",
     "validate:plugin": "claude plugin validate dist/plugin"
   },

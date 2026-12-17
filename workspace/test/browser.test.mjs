@@ -5,7 +5,7 @@ import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promis
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { test as nodeTest } from 'node:test'
+import { after, test as nodeTest } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { chromium } from 'playwright-core'
@@ -29,10 +29,23 @@ async function dragWithGuide(page, grip, target, edge, boundary = target) {
   assert.equal(await guide.count(), 0)
 }
 
+let browser
+let suiteDir
+after(async () => {
+  try {
+    await browser?.close()
+  } finally {
+    if (suiteDir) await rm(suiteDir, { recursive: true, force: true })
+  }
+})
+
 async function workspace(t) {
-  const base = join(tmpdir(), 'shift')
-  await mkdir(base, { recursive: true })
-  const cwd = await mkdtemp(join(base, 'browser-'))
+  if (!suiteDir) {
+    const base = join(tmpdir(), 'shift')
+    await mkdir(base, { recursive: true })
+    suiteDir = await mkdtemp(join(base, 'browser-'))
+  }
+  const cwd = await mkdtemp(join(suiteDir, 'project-'))
   // A port derived from the temporary path can already be reserved by the host.
   const probe = createServer().listen(0, '127.0.0.1')
   await once(probe, 'listening')
@@ -42,6 +55,8 @@ async function workspace(t) {
     ...process.env,
     HOME: cwd,
     USERPROFILE: cwd,
+    // A child finishing an archive call can write its transpiler cache after the project is gone.
+    BUN_RUNTIME_TRANSPILER_CACHE_PATH: join(suiteDir, 'transpiler'),
     XDG_STATE_HOME: join(cwd, 'private'),
     SHIFT_WORKSPACE_HOME: join(cwd, 'state'),
     SHIFT_WEB_PORT: port,
@@ -51,14 +66,19 @@ async function workspace(t) {
   const run = (...args) => JSON.parse(execFileSync(process.execPath, [cli, ...args, '--json'], { cwd, env, encoding: 'utf8' }))
   const server = spawn(process.execPath, [cli, 'serve'], { cwd, env, stdio: 'inherit' })
   const ended = once(server, 'exit')
+  let context
   t.after(async () => {
-    server.kill()
-    await ended
-    await rm(cwd, { recursive: true, force: true })
+    try {
+      await context?.close()
+    } finally {
+      server.kill()
+      await ended
+      await rm(cwd, { recursive: true, force: true })
+    }
   })
-  const browser = await chromium.launch({ executablePath })
-  t.after(() => browser.close())
-  const page = await browser.newPage()
+  if (!browser?.isConnected()) browser = await chromium.launch({ executablePath })
+  context = await browser.newContext()
+  const page = await context.newPage()
   page.setDefaultTimeout(5000)
   const { origin } = workspaceEndpoint(env.SHIFT_WORKSPACE_HOME, port)
   for (let i = 0; i < 100; i++) {
