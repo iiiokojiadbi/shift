@@ -54,7 +54,7 @@ export function readSaved(p: Project, id: string, file?: string, key?: 'delivery
 export function savedFiles(work: Work, letter: string, settings: string | null) {
   const files: Record<string, string> = { [BOARD_KEY]: work.board, [NAMES.letter]: letter }
   for (const [name, text] of [
-    [NAMES.owner, work.owner],
+    [storageName(NAMES.owner), work.owner],
     [NAMES.glossary, work.glossary],
     [NAMES.shift, work.shift],
     [NAMES.settings, settings],
@@ -72,7 +72,10 @@ export async function historyAction(p: Project, raw: Record<string, unknown>): P
     const limit = raw.count ?? 10
     if (typeof limit !== 'number' || !Number.isInteger(limit) || limit < 1 || limit > 50) throw new Error('count must be between 1 and 50.')
     const shifts = (await hasArchive(p)) ? await archiveCall<string[]>(p, { action: 'search', query: text, limit }) : []
-    return shifts.map(hit => `shift · ${hit.replace(/ · board\.md$/, ` · ${NAMES.board}`)}`).join('\n') || 'No matches.'
+    return (
+      shifts.map(hit => `shift · ${hit.replace(/ · (board\.md|OWNER\.md)$/, (_, name) => ` · ${recordName(name)}`)}`).join('\n') ||
+      'No matches.'
+    )
   }
   const id = String(raw.id ?? '')
   if (!isSaved(id)) throw new Error('Pass a saved shift ID from shift_history.')
@@ -89,7 +92,7 @@ export async function historyAction(p: Project, raw: Record<string, unknown>): P
       `<letter shift="${id}">`,
       letter,
       '</letter>',
-      "This letter is from another chat. Check Next against the current board and the owner's request before acting.",
+      "This letter is from another chat. Check Next against the current board and the user's request before acting.",
     ].join('\n')
   }
   if (raw.action === 'delete') {

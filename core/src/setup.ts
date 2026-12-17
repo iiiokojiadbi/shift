@@ -58,7 +58,7 @@ export async function setupReport(project: Project, loaded: string | null, level
     '',
     ...(budget
       ? [
-          `OWNER by role (${budget.estimated ? 'estimate' : 'o200k_base'}) — main ${budget.main}, worker ${budget.worker} tokens. Review at ${OWNER_REVIEW} and ${OWNER_HIGH}. Delivery stays complete.`,
+          `USER by role (${budget.estimated ? 'estimate' : 'o200k_base'}) — main ${budget.main}, worker ${budget.worker} tokens. Review at ${OWNER_REVIEW} and ${OWNER_HIGH}. Delivery stays complete.`,
           '',
         ]
       : []),
@@ -76,7 +76,7 @@ export async function setupReport(project: Project, loaded: string | null, level
     '',
     `## Settings — \`${SETTINGS}\``,
     '',
-    `The owner's file: change it only on their word. ${state} A change takes effect for the session's block at the next shift or in a new session, for everything else at once. Every key, its value here, the mod's version it came in, what it does:`,
+    `The user's file: change it only on their word. ${state} A change takes effect for the session's block at the next shift or in a new session, for everything else at once. Every key, its value here, the mod's version it came in, what it does:`,
     '',
     ...keys,
     '',

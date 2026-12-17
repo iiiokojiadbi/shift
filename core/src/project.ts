@@ -1,5 +1,5 @@
 import { keepRecordsOut, staleLayout } from './flows'
-import { BOARD, BOARD_KEY, DIR, EMPTY_BOARD, GLOSSARY, KINDS, KNOWLEDGE, NAMES, OWNER, SETTINGS } from './layout'
+import { BOARD, BOARD_KEY, DIR, EMPTY_BOARD, GLOSSARY, KINDS, KNOWLEDGE, NAMES, OWNER, SETTINGS, USER_KEY } from './layout'
 import { pendingMap, prepareMapImport } from './map-import'
 import { basename, isInside, normalize } from './paths'
 import { ARCHIVE_DB, archiveCall } from './saved'
@@ -12,7 +12,7 @@ import {
   SETTINGS_SCHEMA,
   settingsDocument,
 } from './settings'
-import { legacyBoardStore, type Store } from './store'
+import { legacyRecordStore, type Store } from './store'
 import { FIRST_DECISION, OFF_START } from './texts/prompts'
 import { queueUpgrade, UPGRADE_MARK } from './upgrade'
 import { WorkingRecords } from './working'
@@ -65,7 +65,7 @@ function canonical(value: unknown): string {
 
 // The files of `.shift/` that make a project started: a record, or the native archive. Folders — `bin/`, `beads/`,
 // another tool's `sessions/`, or a folder named like a record — are not records.
-const RECORD_FILES = [NAMES.board, NAMES.letter, NAMES.owner, NAMES.glossary, NAMES.shift, basename(ARCHIVE_DB)]
+const RECORD_FILES = [NAMES.board, NAMES.letter, NAMES.owner, USER_KEY, NAMES.glossary, NAMES.shift, basename(ARCHIVE_DB)]
 const KIND_FILES = Object.keys(KINDS).map(kind => `${kind}.md`)
 
 // Whether a path is a file that can be read: a folder of the same name is not one.
@@ -168,7 +168,15 @@ export async function loadProject(
     listed && Object.keys(listed).length
       ? Object.hasOwn(listed, BOARD_KEY) && !Object.hasOwn(listed, NAMES.board)
       : (await readable(store, `${dir}/${BOARD_KEY}`)) && !(await store.exists(`${root}/${BOARD}`))
-  if (looseBoard) store = legacyBoardStore(store, root)
+  const looseUser =
+    listed && Object.keys(listed).length
+      ? Object.hasOwn(listed, USER_KEY) && !Object.hasOwn(listed, NAMES.owner)
+      : (await readable(store, `${dir}/${USER_KEY}`)) && !(await store.exists(`${root}/${OWNER}`))
+  const configured = looseUser ? parseSettings(source ?? '') : null
+  const aliasUser =
+    looseUser &&
+    !(configured && typeof configured !== 'string' && (configured.set.has('files.owner') || configured.settings.files.owner !== OWNER))
+  if (looseBoard || aliasUser) store = legacyRecordStore(store, root, looseBoard, aliasUser)
   const cold = !looseBoard && !(await hasRecords(store, root, listed)) && (source === null || plainDefaults(source))
   if (lifecycle !== 'init' && cold)
     return {

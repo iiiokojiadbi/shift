@@ -717,7 +717,7 @@ export async function runHook(
     if (redundantWake) {
       saveCheckpoint(db, state)
       db.exec('COMMIT')
-      return { continue: false, stopReason: 'The shift already continued with the owner.' }
+      return { continue: false, stopReason: 'The shift already continued with the user.' }
     }
     let handover = submit && row?.phase === 'ready' ? row : null
     let ready: Awaited<ReturnType<typeof deliveryStatus>>['saved']
@@ -757,7 +757,7 @@ export async function runHook(
       const last = await resumeShift(project, project.actor, state.discardedId)
       restored = !!last.restored
       waiting = last.waiting ?? ''
-      letter = last.prompt ?? `<shift note="from the owner's /unshift">${last.text}</shift>`
+      letter = last.prompt ?? `<shift note="from the user's /unshift">${last.text}</shift>`
     }
     if (submit && !state.looks.ownerStarted && project.settings.enabled) {
       state.looks.ownerStarted = true

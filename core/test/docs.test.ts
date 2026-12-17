@@ -131,15 +131,15 @@ test('the report at a shift, the outline and mentions tools, and [files] always'
 test('the setup report: every key with its value here and its version, and which session files changed', async () => {
   const store = memoryStore({
     [SETTINGS]: '[docs]\ntoc = true # the toc',
-    [`${R}/OWNER.md`]: '# Owner decisions\n\nnone',
+    [`${R}/USER.md`]: '# Owner decisions\n\nnone',
   })
   const project = await at(store)
   const fresh = await setupReport(project, null)
   expect(fresh).toContain('- `[docs] toc` = true — set here, default false, since 0.5.0:')
   expect(fresh).toContain('- `[docs] max_lines` = unset — default, since 0.5.0:')
   expect(fresh).toContain('- `enabled` = true — default, since 0.2.9:')
-  // OWNER.md's block: its tag and its text.
-  expect(fresh).toContain('- `.shift/OWNER.md` — 61 characters, ~15 tokens')
+  // USER.md's block: its tag and its text.
+  expect(fresh).toContain('- `.shift/USER.md` — 60 characters, ~15 tokens')
   const chars = sessionDoctrine(project.settings).doctrine.length
   expect(fresh).toContain(
     `- the doctrine, the system prompt's "Shift" section — ${formatK(chars)} characters, ~${Math.round(chars / 4)} tokens`,
@@ -150,11 +150,11 @@ test('the setup report: every key with its value here and its version, and which
   expect(fresh).toContain('## Records\n\nNo board yet: create .shift/BOARD.md')
 
   const loaded = renderSessionFiles(await sessionFiles(await at(store)))
-  store.files.set(`${R}/OWNER.md`, '# Owner decisions\n\n## Scope\n\n- new')
-  expect(await setupReport(await at(store), loaded)).toContain("Changed or removed since this session's block was read: `.shift/OWNER.md`.")
-  store.files.delete(`${R}/OWNER.md`)
-  expect(await setupReport(await at(store), loaded)).toContain("Changed or removed since this session's block was read: `.shift/OWNER.md`.")
-  store.files.set(`${R}/OWNER.md`, '# Owner decisions\n\n## Scope\n\n- new')
+  store.files.set(`${R}/USER.md`, '# Owner decisions\n\n## Scope\n\n- new')
+  expect(await setupReport(await at(store), loaded)).toContain("Changed or removed since this session's block was read: `.shift/USER.md`.")
+  store.files.delete(`${R}/USER.md`)
+  expect(await setupReport(await at(store), loaded)).toContain("Changed or removed since this session's block was read: `.shift/USER.md`.")
+  store.files.set(`${R}/USER.md`, '# Owner decisions\n\n## Scope\n\n- new')
   store.files.set(`${R}/BOARD.md`, '## Goal\n\nthe mod')
   expect(await setupReport(await at(store), null)).toContain('## Records\n\nA shift would refuse them now: The board lacks sections')
   store.files.set(`${R}/BOARD.md`, '## Goal\n\nthe mod\n\n## Decisions\n\nnone\n\n## Dead ends\n\nnone')

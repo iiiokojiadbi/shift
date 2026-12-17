@@ -36,7 +36,7 @@ export async function backupReport(project: Project) {
     state.count && `Queued changes: ${state.count}`,
     state.savedAt && `Local: ${state.savedAt}`,
     state.pushedAt && `Remote: ${state.pushedAt}`,
-    'Run sft backup status. Retry a failed backup with sft backup sync. Ask the owner before changing a remote, deleting data or rewriting history.',
+    'Run sft backup status. Retry a failed backup with sft backup sync. Ask the user before changing a remote, deleting data or rewriting history.',
   ]
     .filter(Boolean)
     .join('\n')

@@ -2,7 +2,7 @@ import type { OwnerBudget } from '../core/src/owner-budget'
 import { decisionScope, type Recipient } from '../core/src/records'
 
 export type { Recipient } from '../core/src/records'
-// Both pages edit one revision of OWNER. Keep the title and the other page out of the editor.
+// Both pages edit one revision of USER. Keep the title and the other page out of the editor.
 export type Duration = 'permanent' | 'temporary'
 interface Rule {
   text: string
@@ -101,7 +101,7 @@ export class DecisionError extends Error {
       problem === 'mixed'
         ? 'Choose a group recipient before adding to a mixed group.'
         : problem === 'legacy'
-          ? 'Convert the existing OWNER record before editing a category.'
+          ? 'Convert the existing USER record before editing a category.'
           : problem === 'condition'
             ? `Supply an end condition for "${rule}".`
             : `Invalid decision "${rule}".`,

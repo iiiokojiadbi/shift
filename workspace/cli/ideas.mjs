@@ -1,21 +1,19 @@
 import { parseIdeaChanges } from '../project.mjs'
 import { ideas } from '../storage/ideas.mjs'
-import { readInput } from './input.mjs'
 
 function number(value, label) {
   if (!/^[1-9]\d*$/.test(value) || !Number.isSafeInteger(Number(value))) throw Error(`Expected a positive ${label}.`)
   return Number(value)
 }
 
-export async function ideaCommand(root, key, arg, values) {
+export async function ideaCommand(root, key, arg, values, selection) {
   const run = (action, input) => ideas(root, action, input)
   if (key === 'idea list') {
     const query = values.search?.trim().toLowerCase()
     return (await run('list')).reverse().filter(row => !query || [row.text, ...row.points].some(s => s.toLowerCase().includes(query)))
   }
   if (key === 'idea save') {
-    if (!values.from) throw Error('Supply --from FILE or --from -. See sft idea save --help.')
-    const edits = parseIdeaChanges(JSON.parse(await readInput(values.from)))
+    const edits = parseIdeaChanges(selection)
     return ideas(root, 'save', edits, { changesOnly: true })
   }
   if (key === 'idea create') return run('create', { text: arg, points: values.point })

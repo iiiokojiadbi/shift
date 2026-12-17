@@ -98,8 +98,10 @@ function navigationRequest(file: string, { text, revision, hints }: Inspection, 
   const outline = shadowHeadings(text, mode)
   const edits = change.hints.map(({ section, lines, replacement }) => {
     if (section !== undefined && !section.trim()) throw Error('Name a section.')
+    // A removed or renamed heading no longer resolves, but its exact pending hint can still be cleared.
+    const clear = !replacement.trim() && hints.reviews?.some(row => !row.virtual && row.title === section)
     return {
-      section: section === undefined ? '' : lines ? section : shadowHeading(text, section, mode, outline).address,
+      section: section === undefined ? '' : lines || clear ? section : shadowHeading(text, section, mode, outline).address,
       lines,
       text: replacement,
     }

@@ -1,14 +1,28 @@
 import assert from 'node:assert/strict'
-import { execFile, spawn } from 'node:child_process'
+import { execFile, execFileSync, spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { link, mkdir, mkdtemp, readdir, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import test from 'node:test'
+import test, { after, before } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { workspaceEndpoint } from '../server/lifecycle.mjs'
+
+let originalState, isolatedState
+before(async () => {
+  originalState = process.env.SHIFT_WORKSPACE_HOME
+  const base = join(tmpdir(), 'shift')
+  await mkdir(base, { recursive: true })
+  isolatedState = await mkdtemp(join(base, 'cli-state-'))
+  process.env.SHIFT_WORKSPACE_HOME = isolatedState
+})
+after(async () => {
+  if (originalState === undefined) delete process.env.SHIFT_WORKSPACE_HOME
+  else process.env.SHIFT_WORKSPACE_HOME = originalState
+  await rm(isolatedState, { recursive: true, force: true })
+})
 
 const exec = promisify(execFile),
   cli = fileURLToPath(new URL('../cli.mjs', import.meta.url))
@@ -56,6 +70,9 @@ test('working records omit directories, private aliases and links outside the pr
     await assert.rejects(projectView(project, 'records', 'GLOSSARY.md'), /Unknown Shift record/)
     await assert.rejects(projectView(project, 'records', 'board.md'), /Unknown Shift record/)
   }
+  await writeFile(join(root, '.shift/USER.md'), 'Selected glossary')
+  await writeFile(join(root, '.shift/settings.toml'), '[files]\nowner = "rules.md"\nglossary = ".shift/USER.md"')
+  assert.equal(await projectView(await workspaceProject(root), 'glossary'), 'Selected glossary')
   await writeFile(join(root, 'terms.markdown'), 'Common terms')
   await writeFile(join(root, '.shift/settings.toml'), 'schema_version = 3\n[files]\nglossary = "terms.markdown"\n')
   const project = await workspaceProject(root)
@@ -115,7 +132,7 @@ test('CLI and browser share cases, revisions and a single project catalog', asyn
   for (const root of [p, other]) {
     await mkdir(join(root, '.shift'), { recursive: true })
     await writeFile(join(root, '.shift/board.md'), '# Stage goals')
-    await writeFile(join(root, '.shift/OWNER.md'), '# Owner rule')
+    await writeFile(join(root, '.shift/USER.md'), '# Owner rule')
   }
   async function run(cwd, ...args) {
     return JSON.parse((await exec(process.execPath, [cli, ...args, '--json'], { cwd, env })).stdout)
@@ -431,7 +448,7 @@ test('a CLI writer cannot replace a loose record while another process is publis
   const dir = await mkdtemp(join(tmpdir(), 'shift', 'owner-write-'))
   t.after(() => rm(dir, { recursive: true, force: true }))
   await mkdir(join(dir, '.shift'))
-  await writeFile(join(dir, '.shift/OWNER.md'), 'none')
+  await writeFile(join(dir, '.shift/USER.md'), 'none')
   const project = await workspaceProject(dir)
   const { revision } = await editRecord(project, 'decisions')
   const publish = project.store.write
@@ -458,7 +475,7 @@ test('loose record editing recovers after a process exits while holding the file
   const dir = await mkdtemp(join(tmpdir(), 'shift', 'owner-retry-'))
   t.after(() => rm(dir, { recursive: true, force: true }))
   await mkdir(join(dir, '.shift'))
-  await writeFile(join(dir, '.shift/OWNER.md'), 'none')
+  await writeFile(join(dir, '.shift/USER.md'), 'none')
   const probe = `
    import {editRecord,workspaceProject} from '${new URL('../project.mjs', import.meta.url).href}'
    const project=await workspaceProject(process.cwd())
@@ -469,7 +486,7 @@ test('loose record editing recovers after a process exits while holding the file
   await assert.rejects(exec(process.execPath, ['--input-type=module', '-e', probe], { cwd: dir }), { code: 77 })
   const { stdout } = await exec(process.execPath, [cli, 'decisions', 'permanent', 'Recovered', '--group', 'Rules'], { cwd: dir })
   assert.equal(JSON.parse(stdout).group, 'Rules')
-  const saved = await readFile(join(dir, '.shift/OWNER.md'), 'utf8')
+  const saved = await readFile(join(dir, '.shift/USER.md'), 'utf8')
   assert.match(saved, /Recovered/)
   assert.doesNotMatch(saved, /Broken/)
 })
@@ -615,7 +632,7 @@ test('the browser and tool use the same document revision across sessions', asyn
   t.after(() => rm(dir, { recursive: true, force: true }))
   await mkdir(join(dir, '.shift'))
   await mkdir(join(dir, 'docs'))
-  await writeFile(join(dir, '.shift/OWNER.md'), 'none')
+  await writeFile(join(dir, '.shift/USER.md'), 'none')
   await writeFile(join(dir, '.shift/settings.toml'), '[docs]\ndirs = ["docs", ".shift/docs"]\n')
   const file = 'docs/guide.md'
   await writeFile(join(dir, file), 'Before')
@@ -674,4 +691,52 @@ test('case text files support retries, stdin and exact Markdown without silent f
   await run('comment', item.id, '--from', 'text.md')
   const updated = await run('edit-comment', item.id, '1', '--revision', '4', '--from', 'text.md')
   assert.equal(updated.comments[0].text, `${text}More`)
+})
+
+test('usage separates roots, counts CLI and tool batches and never stores input or report reads', async t => {
+  const base = join(tmpdir(), 'shift')
+  await mkdir(base, { recursive: true })
+  const dir = await mkdtemp(join(base, 'usage-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const state = join(dir, 'state')
+  const env = { ...process.env, SHIFT_WORKSPACE_HOME: state }
+  const run = async (cwd, ...args) => JSON.parse((await exec(process.execPath, [cli, ...args, '--json'], { cwd, env })).stdout)
+  const first = join(dir, 'one')
+  const second = join(dir, 'two')
+  for (const cwd of [first, second]) {
+    await mkdir(join(cwd, '.shift'), { recursive: true })
+    await writeFile(join(cwd, '.shift/BOARD.md'), 'none')
+    await run(cwd, 'settings')
+  }
+  const archive = fileURLToPath(new URL('../../runtime/archive/cli.mjs', import.meta.url))
+  for (let i = 0; i < 2; i++)
+    execFileSync(process.execPath, [archive, join(first, '.shift/history.db')], {
+      env,
+      input: JSON.stringify({ action: 'usage-count', label: 'shift_read', items: 3 }),
+    })
+  await run(first, 'case', 'create', 'private case title')
+  const changes = ['one', 'two'].map(text => ({ action: 'create', input: { text } }))
+  await writeFile(join(first, 'ideas.json'), JSON.stringify(changes))
+  await run(first, 'idea', 'save', '--from', 'ideas.json')
+  await assert.rejects(run(first, 'backup', 'restore', 'missing.git', first))
+  await assert.rejects(run(first, 'backup', 'restore', 'missing.git', join(dir, 'new')))
+  assert.equal((await run(first, 'usage')).find(row => row.name === 'sft backup restore').calls, 2)
+  await exec(process.execPath, [cli, 'case'], { cwd: first, env })
+  assert.equal((await run(first, 'usage')).find(row => row.name === 'sft help').calls, 1)
+  const rows = await run(first, 'usage', '--project', '.')
+  assert.deepEqual(rows, [
+    { name: 'shift_read', calls: 2, items: 6 },
+    { name: 'sft backup restore', calls: 1, items: 1 },
+    { name: 'sft case create', calls: 1, items: 1 },
+    { name: 'sft idea save', calls: 1, items: 2 },
+    { name: 'sft settings', calls: 1, items: 1 },
+  ])
+  assert.deepEqual(await run(first, 'usage', '--project', '.'), rows)
+  assert.equal((await run(first, 'usage')).find(row => row.name === 'sft settings').calls, 2)
+  const bytes = await readFile(join(state, 'usage.db'))
+  assert.ok(!bytes.includes('private case title') && !bytes.includes(first))
+  await rename(join(state, 'usage.db'), join(state, 'original'))
+  await symlink(join(state, 'original'), join(state, 'usage.db'))
+  await run(first, 'settings')
+  assert.deepEqual(await readFile(join(state, 'original')), bytes)
 })

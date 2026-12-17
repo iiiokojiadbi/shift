@@ -22,6 +22,6 @@ Install Node.js 22.12 or newer. Open a session in a project and give the agent w
 
 Shift creates commented settings in `.shift/settings.toml` and keeps current Markdown records and recent shifts in `.shift/history.db` by default. Project docs stay in their own files and appear by topic in the documentation map. For an older project, ask the agent to read `shift_guide(section="migration")`. [Records and upgrade guide](https://github.com/iiiokojiadbi/shift/blob/main/docs/records.md)
 
-Use `sft web` for the local case board. A global installation of the same npm package makes the CLI available to the owner and agent.
+Use `sft web` for the local case board. A global installation of the same npm package makes the CLI available to the user and agent.
 
 [Project documentation](https://github.com/iiiokojiadbi/shift) · [Changelog](https://github.com/iiiokojiadbi/shift/blob/main/CHANGELOG.md)

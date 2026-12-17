@@ -150,7 +150,7 @@ test('the shift schema, refusal and letter guide share the same scope for review
   const schema = shift.schema as { properties: { review: { description: string; enum: string[] } } }
   const review = schema.properties.review
   expect(review.enum).toEqual(['updated', 'no_changes_needed'])
-  expect(review.description).toContain('owner decisions and knowledge')
+  expect(review.description).toContain('user decisions and knowledge')
   expect(review.description).toContain('procedures and pitfalls')
   expect(review.description).toContain('this stretch')
   expect(await shift.run({ letter: '.shift/letter.md', after: 'wait' }, call)).toEqual({
@@ -164,7 +164,7 @@ test('a shift review is required before writing and leaves the usual record chec
   const project = await memoryProject({
     [`${R}/BOARD.md`]: '## Goal\nIncomplete board',
     [`${R}/letter.md`]: LETTER,
-    [`${R}/OWNER.md`]: OWNER,
+    [`${R}/USER.md`]: OWNER,
     [`${ROOT}/docs/legacy.md`]: '---\ndescription: Legacy guide\n---\n# Guide\n\n## Old section\n',
     [`${R}/knowledge/traps.md`]: TRAPS,
   })
@@ -186,7 +186,7 @@ test('a shift review is required before writing and leaves the usual record chec
   })
 })
 
-test("a project that has not started Shift shows the start tool alone, refuses every other tool, and starts on the owner's word", async () => {
+test("a project that has not started Shift shows the start tool alone, refuses every other tool, and starts on the user's word", async () => {
   const store = memoryStore()
   const cold = await loadProject(store, ROOT)
   expect(await startSession(cold)).toEqual({
@@ -222,7 +222,7 @@ test("a project that has not started Shift shows the start tool alone, refuses e
   })
   expect(await tool('shift_status').run({}, callOn(project))).toEqual({ result: 'STATUS' })
   // A project with records of its own but no board is missing one of them: nothing is written.
-  const own = await memoryProject({ [`${R}/OWNER.md`]: OWNER })
+  const own = await memoryProject({ [`${R}/USER.md`]: OWNER })
   expect(await tool('shift_start').run({}, callOn(own))).toMatchObject({
     result: expect.stringContaining('it has no board'),
     started: true,
@@ -236,7 +236,7 @@ test("a project that has not started Shift shows the start tool alone, refuses e
   expect(await tool('shift_status').run({}, callOn(off))).toEqual({ deny: expect.stringContaining('enabled = false') })
 })
 
-test('a session starts with the rows for the owner, the tools shown and instructions for available tools', async () => {
+test('a session starts with the rows for the user, the tools shown and instructions for available tools', async () => {
   const broken = await startSession(await memoryProject({ [`${R}/settings.toml`]: 'enabled = nope' }))
   expect(broken.enabled).toBe(true)
   expect(broken.rows[0]).toEqual({ text: expect.stringContaining('The mod stays on.'), level: 'warning' })
@@ -277,14 +277,14 @@ test('automatic workspace startup requires a started, opted-in project and a sta
 test('a doctrine built without a session start names the files where the settings put them, and only the tools shown', () => {
   const settings = {
     ...DEFAULT_SETTINGS,
-    files: { ...DEFAULT_SETTINGS.files, owner: 'OWNER.md' },
+    files: { ...DEFAULT_SETTINGS.files, owner: 'USER.md' },
     docs: { ...DEFAULT_SETTINGS.docs, dirs: [] },
   }
   const { doctrine, doctrineBody } = sessionDoctrine(settings)
   expect(doctrine).toStartWith('<shift note=')
   expect(doctrineBody).toStartWith('# Shift')
-  expect(doctrineBody).toContain('`OWNER.md`')
-  expect(doctrineBody).not.toContain('.shift/OWNER.md')
+  expect(doctrineBody).toContain('`USER.md`')
+  expect(doctrineBody).not.toContain('.shift/USER.md')
   expect(doctrineBody).not.toContain('doc_outline')
 })
 
@@ -382,7 +382,7 @@ test('the standing instructions route to small topics without repeating the cata
   expect(doctrine).toContain('project memory')
   expect(doctrine).toContain('short working letter')
   expect(doctrine).toContain('Record verified reusable procedures and non-obvious pitfalls as you discover them')
-  expect(doctrine).toContain('owner decisions and knowledge')
+  expect(doctrine).toContain('user decisions and knowledge')
   expect(doctrine).not.toMatch(/\bworkers?\b/i)
   expect(doctrine).not.toContain('## Tools')
   expect(doctrine).toContain('docs_mentioning')
@@ -396,7 +396,7 @@ test('the standing instructions route to small topics without repeating the cata
   }
   const topics = {
     board: 'Current focus',
-    owner: 'Permanent worker',
+    user: 'Permanent worker',
     glossary: 'Variants:',
     knowledge: 'runbook',
     docs: '<!-- shift:summary',
@@ -488,7 +488,7 @@ test('a knowledge-only project delivers topics at startup and reads an entry wit
     expect(await batch({ reads: [...reads, { path: '.shift/letter.md', numbered: true }] })).toHaveProperty('deny')
     expect(await batch({ reads: [] })).toHaveProperty('deny')
   }
-  expect(await read('knowledge/../OWNER.md')).toHaveProperty('deny')
+  expect(await read('knowledge/../USER.md')).toHaveProperty('deny')
   expect(await read('docs/manual.md')).toHaveProperty('deny')
 })
 
@@ -498,14 +498,14 @@ test('workers receive shared records without extra files, board, letter or direc
     [`${ROOT}/extra.md`]: 'Private extra',
     [`${R}/docs/ref.md`]: '# Configured reference',
     [`${R}/SHIFT.md`]: '# Loose map',
-    [`${R}/OWNER.md`]: '# Loose owner',
+    [`${R}/USER.md`]: '# Loose owner',
   })
   disk.nativeRecords = true
   const map = '# Shift\n\n## Documents\nCurrent map.\n\n## Knowledge\nSeparate section.\n'
   const p = await loadProject(disk, ROOT)
   await p.working?.put({
     'SHIFT.md': { text: map, revision: '' },
-    'OWNER.md': { text: 'Owner rule', revision: '' },
+    'USER.md': { text: 'Owner rule', revision: '' },
     'GLOSSARY.md': { text: 'Project term', revision: '' },
     'board.md': { text: 'Private board', revision: '' },
     'letter.md': { text: '# Private letter', revision: '' },
@@ -522,9 +522,9 @@ test('workers receive shared records without extra files, board, letter or direc
   expect(await read('.shift/SHIFT.md')).toEqual({ result: map })
   expect(await read('.shift/SHIFT.md', 'Documents')).toEqual({ result: '## Documents\nCurrent map.' })
   expect(await read('.shift/docs/ref.md')).toEqual({ result: '# Configured reference' })
-  expect(await read('.shift/OWNER.md')).toEqual({ result: 'Owner rule' })
+  expect(await read('.shift/USER.md')).toEqual({ result: 'Owner rule' })
   expect(await read('.shift/GLOSSARY.md')).toEqual({ result: 'Project term' })
-  for (const path of ['.shift/letter.md', '.shift/BOARD.md', '.shift//OWNER.md']) expect(await read(path)).toHaveProperty('deny')
+  for (const path of ['.shift/letter.md', '.shift/BOARD.md', '.shift//USER.md']) expect(await read(path)).toHaveProperty('deny')
   expect([...disk.files]).toEqual(before)
 })
 
@@ -544,7 +544,7 @@ test('worker context follows custom paths without a map and stays absent when in
   expect(await readWorkerContext(await loadProject(memoryStore({}), ROOT))).toBeNull()
 })
 
-test('permanent rules are delivered to their recipient while edits retain the complete owner record', async () => {
+test('permanent rules are delivered to their recipient while edits retain the complete user record', async () => {
   const text =
     '# Rules\r\n\r\n## Private\r\n- Only lead\r\n  [tasks CASE-1] · Permanent main\r\n\r\n## Shared\r\n- Only helper\r\n  Permanent worker\r\n- Everyone\r\n  Permanent\r\n- Temporary\r\n  Until approved'
   const disk = memoryStore({
@@ -582,9 +582,9 @@ test('mapping private files cannot expose them in a worker map, outline, read, r
     )
   const seed = {
     [`${R}/settings.toml`]:
-      '[docs]\ndirs = [".shift", ".shift/BOARD.md", "docs"]\n[files]\nalways = ["docs/private.md"]\nowner = "docs/OWNER.md"',
+      '[docs]\ndirs = [".shift", ".shift/BOARD.md", "docs"]\n[files]\nalways = ["docs/private.md"]\nowner = "docs/USER.md"',
     [`${R}/SHIFT.md`]: map,
-    [`${ROOT}/docs/OWNER.md`]: '## Hidden rules\n- Read needle.ts\n  Permanent main\n\n## Shared rules\n- Use the handbook\n  Permanent',
+    [`${ROOT}/docs/USER.md`]: '## Hidden rules\n- Read needle.ts\n  Permanent main\n\n## Shared rules\n- Use the handbook\n  Permanent',
     [`${ROOT}/${path}`]: '# Guide\n\n## Visible topic\n',
     ...Object.fromEntries(hidden.map(file => [`${ROOT}/${file}`, secret])),
   }
@@ -607,8 +607,8 @@ test('mapping private files cannot expose them in a worker map, outline, read, r
     for (const name of ['shift_read', 'doc_outline']) {
       const read = async (file: string) => JSON.stringify(await tool(name).run({ path: file }, args))
       expect(await read('.shift/SHIFT.md')).not.toMatch(/Hidden|Private|needle|(?:board|BOARD)\.md|letter\.md|private\.md/)
-      expect(await read('docs/OWNER.md')).toContain('Shared rules')
-      expect(await read('docs/OWNER.md')).not.toContain('Hidden rules')
+      expect(await read('docs/USER.md')).toContain('Shared rules')
+      expect(await read('docs/USER.md')).not.toContain('Hidden rules')
       expect(await read(path)).toContain('Visible topic')
     }
     expect(JSON.stringify(await tool('docs_mentioning').run({ file: 'needle.ts' }, args))).not.toMatch(
@@ -682,7 +682,7 @@ test('Native hands off project docs even with a stale managed map, retaining sta
 test('migration setup compares the shared import sources and hidden glossary without exposing their text', async () => {
   const disk = memoryStore({
     [`${R}/board.md`]: BOARD,
-    [`${R}/OWNER.md`]: OWNER,
+    [`${R}/USER.md`]: OWNER,
     [`${R}/GLOSSARY.md`]: 'private loose terms',
     [`${R}/history.db`]: JSON.stringify({
       entries: [],
@@ -715,7 +715,7 @@ test('migration setup compares the shared import sources and hidden glossary wit
     'stored GLOSSARY.md match',
     'Loose board alias',
     'Identical loose and stored copies: BOARD.md',
-    'Loose import candidates: OWNER.md',
+    'Loose import candidates: USER.md',
     'Merge terms',
     'tasks',
     'drafts',
@@ -855,4 +855,33 @@ test('invalid start sources leave a cold project untouched', async () => {
     })
     expect(store.files.size).toBe(0)
   }
+})
+
+test('usage observes a dispatch once, keeps only registered actions and leaves failures out of tool output', async () => {
+  const project = await memoryProject(started())
+  const counted: unknown[] = []
+  const archive = project.store.archive
+  project.store.archive = async (root, body) => {
+    const request = JSON.parse(body)
+    if (request.action === 'usage-count') {
+      counted.push(request)
+      throw Error('counter offline')
+    }
+    if (!archive) throw Error('no archive')
+    return archive(root, body)
+  }
+  const call = callOn(project)
+  expect(await tool('shift_status').run({}, call)).toHaveProperty('result')
+  await tool('shift_read').run({ reads: [{ path: 'secret.md' }, { path: 'hidden.md' }], partial: true }, call)
+  await tool('shift_record').run({ action: 'read', name: 'BOARD.md' }, call)
+  await tool('shift_record').run({ action: 'arbitrary value' }, call)
+  await tool('docs_mentioning').run({ files: ['one.ts', 'two.ts'] }, call)
+  await tool('doc_outline').run({ path: 'secret.md' }, call)
+  expect(counted).toEqual(
+    ['shift_status', 'shift_read', 'shift_record read', 'shift_record', 'docs_mentioning', 'doc_outline'].map((label, i) => ({
+      action: 'usage-count',
+      label,
+      items: i === 1 || i === 4 ? 2 : 1,
+    })),
+  )
 })

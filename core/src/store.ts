@@ -1,4 +1,4 @@
-import { BOARD, BOARD_KEY, DIR, KNOWLEDGE, logicalRecords, NAMES, recordName } from './layout'
+import { BOARD, BOARD_KEY, DIR, KNOWLEDGE, LEGACY_USER, NAMES, OWNER, USER_KEY } from './layout'
 import type { Project } from './project'
 import { savedEntries } from './saved'
 import { historyWindow } from './settings'
@@ -8,6 +8,7 @@ import type { KnowledgeFile, Recent, Work } from './types'
 export type Store = {
   nativeRecords?: boolean
   boardPath?: string
+  userPath?: string
   // The installed adapter owns the executable and the child process environment.
   openWorkspace?(root: string): Promise<void>
   archive?(root: string, request: string): Promise<string>
@@ -34,22 +35,29 @@ export type Store = {
   git(root: string, args: readonly string[]): Promise<{ code: number; stdout: string; stderr?: string } | null>
 }
 
-// A legacy loose board stays at its actual path. Resolve the alias below the
+// Legacy loose records stay at their actual paths. Resolve the alias below the
 // working store so an imported revision still takes precedence over its source.
-export function legacyBoardStore(disk: Store, root: string): Store {
+export function legacyRecordStore(disk: Store, root: string, board: boolean, user: boolean): Store {
   const dir = `${root}/${DIR}`
   const boardPath = `${DIR}/${BOARD_KEY}`
-  const physical = (path: string) => (path === `${root}/${BOARD}` ? `${root}/${boardPath}` : path)
+  const physical = (path: string) =>
+    board && path === `${root}/${BOARD}` ? `${root}/${boardPath}` : user && path === `${root}/${OWNER}` ? `${root}/${LEGACY_USER}` : path
+  const logical = (name: string) => (board && name === BOARD_KEY ? NAMES.board : user && name === USER_KEY ? NAMES.owner : name)
   return {
     ...disk,
-    boardPath,
+    ...(board ? { boardPath } : {}),
+    ...(user ? { userPath: LEGACY_USER } : {}),
+    ...(disk.realPath ? { realPath: (path: string) => disk.realPath!(physical(path)) } : {}),
     read: path => disk.read(physical(path)),
     exists: (path, mode) => disk.exists(physical(path), mode),
     write: (path, text, expected) => disk.write(physical(path), text, expected),
-    stamps: async path => (path === dir ? logicalRecords(await disk.stamps(path)) : disk.stamps(path)),
+    stamps: async path =>
+      path === dir
+        ? Object.fromEntries(Object.entries(await disk.stamps(path)).map(([name, stamp]) => [logical(name), stamp]))
+        : disk.stamps(path),
     list: async (path, kind) => {
       const files = await disk.list(path, kind)
-      return path === dir && kind === 'file' ? files.map(recordName).sort() : files
+      return path === dir && kind === 'file' ? files.map(logical).sort() : files
     },
   }
 }

@@ -1,7 +1,7 @@
 import { mapBounds } from './docs'
 import { currentWorkProblem } from './flows'
 import { checkGlossary } from './glossary'
-import { BOARD, BOARD_KEY, DIR, GLOSSARY, KNOWLEDGE, logicalRecords, NAMES, OWNER, SHIFT_FILE } from './layout'
+import { BOARD, BOARD_KEY, DIR, GLOSSARY, KNOWLEDGE, logicalRecords, NAMES, OWNER, SHIFT_FILE, USER_KEY } from './layout'
 import { frontmatter, sections } from './markdown'
 import type { Project } from './project'
 import { checkBoard, checkKnowledge, checkOwner } from './records'
@@ -30,6 +30,9 @@ export async function migrationInventory(project: Project) {
       rows.push(`Migration check incomplete: cannot list ${dir}. Preserve all sources.`)
   }
   const files = await disk.list(`${root}/${DIR}`, 'file')
+  if (disk.userPath) rows.push(`Loose user record alias: ${disk.userPath}.`)
+  else if (files.includes(USER_KEY) && files.includes(NAMES.owner))
+    rows.push(`Both loose decision records exist. Review ${OWNER} and ${DIR}/${USER_KEY} before import.`)
   const looseBoard = disk.boardPath ?? BOARD
   const board = await project.store.read(`${root}/${BOARD}`)
   if (board && sections(board).has('Dead ends')) rows.push('Legacy board sections. Keep current goals, decisions and lessons.')
@@ -52,7 +55,7 @@ export async function migrationInventory(project: Project) {
     differences: string[] = [],
     legacy: string[] = []
   for (const name of names) {
-    const path = `${DIR}/${name}`
+    const path = working?.path(name) ?? `${DIR}/${name}`
     const saved = shared[name]?.text
     const loose = (await exists(path)) ? await read(path) : undefined
     const external = path === GLOSSARY ? settings.files.glossary : path === OWNER ? settings.files.owner : undefined
@@ -131,7 +134,7 @@ export async function migrationChecks(project: Project, rows: string[]) {
   const invalid = work.knowledge.filter(file => checkKnowledge(file)).map(file => file.name)
   if (invalid.length) return `Review knowledge format before import: ${invalid.join(', ')}.`
   if (checkOwner(work.owner) || (await currentWorkProblem(project, work)))
-    return `Review ${files.owner} against shift_guide(section="owner").`
+    return `Review ${files.owner} against shift_guide(section="user").`
   if (rows.some(row => /incomplete|unreadable/i.test(row))) return 'Resolve inaccessible sources before shifting.'
   return 'Active record formats pass. Verify the letter and compare sources before shifting.'
 }

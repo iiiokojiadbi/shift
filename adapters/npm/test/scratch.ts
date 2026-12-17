@@ -11,9 +11,15 @@ let original: Map<string, string | undefined> | undefined
 // Every host in the suite must start outside the developer's session and client preferences.
 export async function isolateClients() {
   const home = await scratch('clients')
-  original = new Map(clientEnv.map(key => [key, process.env[key]]))
+  await isolateWorkspace()
+  for (const key of clientEnv) original!.set(key, process.env[key])
   for (const key of clientEnv) delete process.env[key]
   process.env.HOME = process.env.USERPROFILE = home
+}
+
+export async function isolateWorkspace() {
+  original = new Map([['SHIFT_WORKSPACE_HOME', process.env.SHIFT_WORKSPACE_HOME]])
+  process.env.SHIFT_WORKSPACE_HOME = await scratch('workspace')
 }
 
 export function outsideTerminalEnv() {

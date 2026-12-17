@@ -2,10 +2,10 @@ import { expect, test } from 'bun:test'
 import { basename, dirname, fromRoot, isInside, join, normalize, resolvePath } from '../src/paths'
 
 test('a path with no folder is in `.`, and `.` joins to the name alone', () => {
-  expect(dirname('OWNER.md')).toBe('.')
-  expect(dirname('.shift/OWNER.md')).toBe('.shift')
-  expect(dirname('/OWNER.md')).toBe('/')
-  expect(join(dirname('OWNER.md'), 'OWNER.md')).toBe('OWNER.md')
+  expect(dirname('USER.md')).toBe('.')
+  expect(dirname('.shift/USER.md')).toBe('.shift')
+  expect(dirname('/USER.md')).toBe('/')
+  expect(join(dirname('USER.md'), 'USER.md')).toBe('USER.md')
   expect(join('/p', '.')).toBe('/p')
   expect(join('.shift', 'board.md')).toBe('.shift/board.md')
   expect(basename('.shift/knowledge/traps.md')).toBe('traps.md')

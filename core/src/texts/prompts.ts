@@ -29,7 +29,7 @@ export const MEMORY_ONLY =
   'Shift level 1: project memory only. Keep the board and working letter current as you work. The host controls history replacement. Do not call shift.'
 export const SERVER_HINT =
   'For level 3, start the shared App Server with `codex app-server daemon start`, then reopen the terminal without options that force embedded mode (e.g. --no-daemon, --profile or --strict-config).'
-export const WAIT_ONLY = 'Shift level 2: use after="wait" only. The next owner message resumes the work.'
+export const WAIT_ONLY = 'Shift level 2: use after="wait" only. The next user message resumes the work.'
 export const UPGRADE_NOTE =
   'Before other work, run shift_setup(section="migration") and shift_guide(section="migration"). Reconcile any waiting letter with the board. Complete the safe migration steps now. Once verified, write a fresh letter preserving the original request and shift with review, even before a hint.'
 
@@ -66,7 +66,7 @@ export function compactInstructions(shift: Pick<PendingShift, 'hold' | 'board' |
 // Added to an automatic compaction the agent did not ask for.
 export function unassistedInstructions(files: Settings['files']): string {
   return atPlaces(
-    `The agent did not shift before this point. A working letter may exist. Its current board is identified by ${BOARD}, the owner's decisions at ${OWNER}. Keep the overall goal and how it evolved, open tasks with their status, decisions with their reasons, exact paths, commands, error texts and values. End with a short "Where to continue" section.`,
+    `The agent did not shift before this point. A working letter may exist. Its current board is identified by ${BOARD}, the user's decisions at ${OWNER}. Keep the overall goal and how it evolved, open tasks with their status, decisions with their reasons, exact paths, commands, error texts and values. End with a short "Where to continue" section.`,
     files,
   )
 }
@@ -113,7 +113,7 @@ export function renderWorkerContext(records: readonly SessionFile[], managed: bo
         ? 'Follow the project style and use the map for managed docs.'
         : 'Native docs: use project tools and conventions without adding Shift markup.'
   const doctrine = `<${MOD} note="worker instructions">
-Follow the owner's decisions and use the project glossary. ${docs}${tools ? ' Open relevant knowledge and linked ↳ topics with shift_read when available.' : ''} ${changes}
+Follow the user's decisions and use the project glossary. ${docs}${tools ? ' Open relevant knowledge and linked ↳ topics with shift_read when available.' : ''} ${changes}
 </${MOD}>`
   const files = records.length ? records.map(each => fileBlock(each.path, each.text)).join('\n\n') : null
   const observation = { role: 'worker' as const, doctrine, files }
@@ -224,7 +224,7 @@ export const WAKE = `The shift is done and your letter is above. Continue from "
 export const OMP_WAKE = 'Resume the work from the Shift letter accompanying this turn.'
 
 export function waitContext(letter: string, back: HandedBack): string {
-  return shiftMessage("You shifted and waited for the owner; the owner's message comes with this one.", letter, back, [])
+  return shiftMessage("You shifted and waited for the user; the user's message comes with this one.", letter, back, [])
 }
 
 export function resumePrompt(letter: string, back: HandedBack, outcome: string | null = null): string {
@@ -238,7 +238,7 @@ export function resumePrompt(letter: string, back: HandedBack, outcome: string |
     back,
     [
       `Past shifts — ${HISTORY_TOOL}; archived cases — sft case list --archive; how a shift works — ${GUIDE_TOOL}(section="flow").`,
-      `Check "${NEXT}" against what is on disk now and continue from the first step not done; the owner's accompanying request takes priority.`,
+      `Check "${NEXT}" against what is on disk now and continue from the first step not done; the user's accompanying request takes priority.`,
     ],
   )
 }
@@ -247,7 +247,7 @@ export function resumePrompt(letter: string, back: HandedBack, outcome: string |
 export const RESUME_GO = `<${MOD} note="from the mod after /${RESUME_COMMAND}">Pick up from the shift above: continue from "${NEXT}".</${MOD}>`
 
 const CHECK_RECORDS = `Check the board and ${REVIEW_SCOPE}. Update records. Write ${LETTER} with ## headings (${LETTER_SECTIONS.join(', ')}). Open with 2–3 sentences on results (up to ${ABOUT_MAX} characters). In Next include the case ID if applicable, next action and completion check. Use "none" for empty sections.`
-export const SHIFT_CHECKLIST = `${CHECK_RECORDS} Call \`${TOOL}\` with \`review\` (updated or no_changes_needed) and \`after\` (continue independently or wait for the owner).`
+export const SHIFT_CHECKLIST = `${CHECK_RECORDS} Call \`${TOOL}\` with \`review\` (updated or no_changes_needed) and \`after\` (continue independently or wait for the user).`
 
 export function checklist(level: SupportLevel = 3) {
   if (level === 1) return MEMORY_ONLY
@@ -256,33 +256,33 @@ export function checklist(level: SupportLevel = 3) {
 
 // The owner's /shift: their word to shift now, the first hint or not, with what they typed after the command.
 export const SHIFT_NOW = (words: string, level: 2 | 3 = 3) =>
-  `<${MOD} note="from the owner's /${SHIFT_COMMAND}">The owner asks you to shift now, whether a hint has come or not. ${checklist(level)}${words === '' ? '' : ` The owner's words: ${words}`}</${MOD}>`
+  `<${MOD} note="from the user's /${SHIFT_COMMAND}">The user asks you to shift now, whether a hint has come or not. ${checklist(level)}${words === '' ? '' : ` The user's words: ${words}`}</${MOD}>`
 
 // How the turn ends once a shift is accepted. The owner reads the turn's last message, not the letter or the records:
 // with `wait` it is the answer they come back to.
 const TURN_END: Record<ShiftAfter, string> = {
   continue: 'End the turn with one line and do nothing more',
-  wait: 'End the turn with your answer to the owner, whole — what you did and found, what you ask them to decide — and do nothing more: it is all the owner reads before you wait, they see neither your records nor this call',
+  wait: 'End the turn with your answer to the user, whole — what you did and found, what you ask them to decide — and do nothing more: it is all the user reads before you wait, they see neither your records nor this call',
 }
 
 export const ACCEPTED = (dir: string, after: ShiftAfter) =>
-  `Shift accepted, read its records with shift_history ID ${dir}. ${TURN_END[after]}. After the turn the stretch's history is let go, and you continue from the letter${after === 'wait' ? " with the owner's next message" : ''}.`
+  `Shift accepted, read its records with shift_history ID ${dir}. ${TURN_END[after]}. After the turn the stretch's history is let go, and you continue from the letter${after === 'wait' ? " with the user's next message" : ''}.`
 
 // A project that never started Shift: said only to an agent that called a tool it was not shown, and to an owner
 // who typed one of its commands.
-export const NOT_STARTED = `Shift is not started in this project. Its tools work only after ${START_TOOL}, which is for the owner's explicit request to start using Shift here.`
+export const NOT_STARTED = `Shift is not started in this project. Its tools work only after ${START_TOOL}, which is for the user's explicit request to start using Shift here.`
 
 export const OWNER_NOT_STARTED = `Shift is not started in this project. Ask the agent to start it.`
 
 // The owner's own off switch stands: starting is not turning it on.
-export const OFF_START = `Shift is off in this project: ${SETTINGS} has enabled = false. It is the owner's switch — ask them to turn it on.`
+export const OFF_START = `Shift is off in this project: ${SETTINGS} has enabled = false. It is the user's switch — ask them to turn it on.`
 
 export const FIRST_DECISION = {
-  ru: '# Решения владельца\n\n## Язык решений\n\n- Вести решения на языке пользователя до прямой отмены этого решения.\n  Permanent\n',
-  en: "# Owner decisions\n\n## Decision language\n\n- Write decisions in the user's language until the user explicitly revokes this rule.\n  Permanent\n",
+  ru: '# Решения пользователя\n\n## Язык решений\n\n- Вести решения на языке пользователя до прямой отмены этого решения.\n  Permanent\n',
+  en: "# User decisions\n\n## Decision language\n\n- Write decisions in the user's language until the user explicitly revokes this rule.\n  Permanent\n",
 }
 
-export const STARTED = `Shift is started in this project: ${BOARD} is an empty board. Its other tools are shown from your next message on; until then go by the instructions below. Read the board — it says "none" — and write the current goal and focus into it as soon as ${RECORD_TOOL} is available, then go on with the owner's task. Starting Shift is not a reason to write a letter, to shift or to create a case.`
+export const STARTED = `Shift is started in this project: ${BOARD} is an empty board. Its other tools are shown from your next message on; until then go by the instructions below. Read the board — it says "none" — and write the current goal and focus into it as soon as ${RECORD_TOOL} is available, then go on with the user's task. Starting Shift is not a reason to write a letter, to shift or to create a case.`
 
 export const ALREADY_STARTED =
   'Shift is already running in this project; the start wrote nothing. Its instructions and current records follow.'
@@ -293,11 +293,11 @@ export const NO_BOARD = `Shift is already running in this project, and it has no
 // A tool a harness still offers in a project the owner turned off.
 export const DISABLED = `Shift is off in this project: ${SETTINGS} has enabled = false.`
 
-export const NOT_IGNORED = `${DIR}/ could not be excluded from this project's git. Check the local exclude file and any overriding rules. Add "${DIR}/" to the project's .gitignore, or ask the owner to set commit = true in ${SETTINGS}, and call again.`
+export const NOT_IGNORED = `${DIR}/ could not be excluded from this project's git. Check the local exclude file and any overriding rules. Add "${DIR}/" to the project's .gitignore, or ask the user to set commit = true in ${SETTINGS}, and call again.`
 
 // The records were not ignored and the mod excluded them: told to the agent and to the owner.
 export const EXCLUDED = (file: string) =>
-  `${DIR}/ was not ignored by this project's git: the mod added "${DIR}/" to ${file}, which stays local. To commit the records with the project, the owner sets commit = true in ${SETTINGS}.`
+  `${DIR}/ was not ignored by this project's git: the mod added "${DIR}/" to ${file}, which stays local. To commit the records with the project, the user sets commit = true in ${SETTINGS}.`
 
 // The shift refused before anything is written: the harness would not let this history go.
 export const SHIFT_TOO_EARLY = (why: string) =>
@@ -321,7 +321,7 @@ Shift ${name} was not made — ${why}. Nothing was let go: your history is whole
 
 export const UNCONFIRMED_NOTE = (dir: string) =>
   `<${MOD} note="unconfirmed shift">
-The host did not confirm whether it let the history go. Check shift_history(action="read", id="${dir}"), ${BOARD} and the owner's latest message before continuing. Do not repeat the shift automatically.
+The host did not confirm whether it let the history go. Check shift_history(action="read", id="${dir}"), ${BOARD} and the user's latest message before continuing. Do not repeat the shift automatically.
 </${MOD}>`
 
 // A shift let go and its message not built: the agent has lost its history and got nothing back.
@@ -332,20 +332,20 @@ Shift ${name}: the history was let go, but the mod could not hand your records b
 
 // The owner's messages held back while the history was let go, after the letter: their words as they wrote them.
 export const HELD_NOTE = (texts: readonly string[]) =>
-  `<${MOD} note="from the mod: the owner wrote while you shifted">The owner sent ${texts.length === 1 ? 'this message' : `these ${texts.length} messages`} while the history was let go; the mod held ${texts.length === 1 ? 'it' : 'them'} back to reach you after your letter. ${texts.length === 1 ? 'It goes' : 'They go'} first, before "${NEXT}".</${MOD}>\n\n${texts.join('\n\n')}`
+  `<${MOD} note="from the mod: the user wrote while you shifted">The user sent ${texts.length === 1 ? 'this message' : `these ${texts.length} messages`} while the history was let go; the mod held ${texts.length === 1 ? 'it' : 'them'} back to reach you after your letter. ${texts.length === 1 ? 'It goes' : 'They go'} first, before "${NEXT}".</${MOD}>\n\n${texts.join('\n\n')}`
 
 // What the owner's row names when a failure's note went with their message.
 export const FAILURE_NOTE = 'the note that the shift failed'
 
 export function sinceLetter(text: string, newer?: boolean) {
   return newer
-    ? `${text}\n\nOther shifts completed after this letter. Check Next against the current board and the owner’s message before acting.`
+    ? `${text}\n\nOther shifts completed after this letter. Check Next against the current board and the user’s message before acting.`
     : text
 }
 
 export function retiredLetter(reason: 'expired' | 'discarded') {
   return (
-    (reason === 'expired' ? 'The waiting letter aged out of project history.' : 'The owner removed the interrupted shift.') +
-    ' Check the current board and the owner’s message before continuing.'
+    (reason === 'expired' ? 'The waiting letter aged out of project history.' : 'The user removed the interrupted shift.') +
+    ' Check the current board and the user’s message before continuing.'
   )
 }

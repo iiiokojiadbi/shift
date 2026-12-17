@@ -8,6 +8,7 @@ export const archiveFiles = [
   'publish-memory.mjs',
   'restore.mjs',
   'context.mjs',
+  'usage.mjs',
   'documents.mjs',
   'store.mjs',
   'sqlite.mjs',

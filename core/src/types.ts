@@ -42,7 +42,7 @@ export type Work = {
 export type HandedBack = {
   work: Work | null
   knowledge: Placement | null
-  // OWNER.md from the project's root, where its settings put it.
+  // USER.md from the project's root, where its settings put it.
   owner: string
   recent: Recent
   dir: string
@@ -85,7 +85,7 @@ export type PendingShift = {
   hold: string
   dir: string
   board: string
-  // OWNER.md, absolute, where the project's settings put it.
+  // USER.md, absolute, where the project's settings put it.
   owner: string
   sessionId: string
   about: string

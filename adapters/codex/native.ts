@@ -9,6 +9,7 @@ import {
   mayUseShiftTool,
   MEMORY_ONLY,
   NOT_STARTED,
+  observeUsage,
   READ_TOOL,
   SERVER_HINT,
   SHIFT_FILE,
@@ -264,6 +265,8 @@ async function serve() {
           if (name === 'shift_status' && state) {
             requireMainBinding(file, root)
             if (!project.settings.enabled) throw new Error('Shift is disabled in this project.')
+            await observeUsage(project, name)
+            requireMainBinding(file, root)
             return reply(packet.id, {
               content: [
                 {

@@ -13,7 +13,22 @@ import {
   withAddresses,
 } from './addresses'
 import { omitted } from './doc-exclusions'
-import { BOARD, BOARD_KEY, DIR, DOCS_MAX_DEPTH, GLOSSARY, KNOWLEDGE, LETTER, MOD, NAMES, OWNER, SETTINGS, SHIFT_FILE } from './layout'
+import {
+  BOARD,
+  BOARD_KEY,
+  decisionPaths,
+  DIR,
+  DOCS_MAX_DEPTH,
+  GLOSSARY,
+  KNOWLEDGE,
+  LEGACY_USER,
+  LETTER,
+  MOD,
+  NAMES,
+  OWNER,
+  SETTINGS,
+  SHIFT_FILE,
+} from './layout'
 import { annotateMap, knowledgeLinks, linkablePath, linkProblem, type LinkTarget, linkTarget } from './links'
 import {
   frontmatter,
@@ -98,6 +113,7 @@ function recordPaths({ files }: Settings) {
     LETTER,
     SETTINGS,
     OWNER,
+    LEGACY_USER,
     GLOSSARY,
     SHIFT_FILE,
     files.owner,
@@ -119,7 +135,11 @@ export function alwaysPath({ settings, working }: Project, path: string, session
     normalize(path) === path &&
     !/[\\:\0\r\n\x60]/.test(path) &&
     !path.split('/').some(part => /^\.git$/i.test(part) || (!session && /^\.shift$/i.test(part))) &&
-    !internalFile(settings, path) &&
+    (!internalFile(settings, path) ||
+      (session &&
+        path.toLowerCase() === OWNER.toLowerCase() &&
+        settings.files.owner.toLowerCase() !== path.toLowerCase() &&
+        settings.files.glossary.toLowerCase() !== path.toLowerCase())) &&
     !working?.key(path)
   )
 }
@@ -167,19 +187,21 @@ export function projectFileAccess({ settings, store, root }: Project) {
     ...files.always,
     ...(docs.shadow.length ? docs.exclude.filter(rule => !rule.includes('*')) : []),
   ])
-  const targets = resolved && Promise.all([...privatePaths].map(async path => ({ path, target: await resolved(`${root}/${path}`) })))
+  const physical = (path: string) => (path === OWNER ? (store.userPath ?? path) : path === BOARD ? (store.boardPath ?? path) : path)
+  const targets =
+    resolved && Promise.all([...privatePaths].map(async path => ({ path: physical(path), target: await resolved(`${root}/${path}`) })))
   return async (path: string, mode: 'shadow' | 'mapped' | 'source') => {
     if (!resolved) return true
     const base = await physicalRoot
     const target = await resolved(`${root}/${path}`)
     if (!target) return true // Logical records can live entirely in the archive.
-    if ((await targets)?.some(entry => entry.target === target && entry.path !== path)) return false
+    if ((await targets)?.some(entry => entry.target === target && entry.path !== physical(path))) return false
     // The archive never follows source links. Keep their original name
     // available for an unavailable result unless a private alias hides it.
     if (mode === 'source') return true
     if (!base || !target.startsWith(`${base}/`)) return false
     const actual = target.slice(base.length + 1)
-    if (actual !== path && (mode === 'shadow' || excludedDoc(settings, actual))) return false
+    if (actual !== physical(path) && (mode === 'shadow' || excludedDoc(settings, actual))) return false
     return true
   }
 }
@@ -197,10 +219,10 @@ export function workerAccess(project: Project) {
     const shadow = !!docs.shadow.length && !shared.includes(path) && dirname(path) !== KNOWLEDGE
     if (shadow && (!linkablePath(path, true) || path.split('/').some(part => /^\.(git|shift)$/i.test(part)))) return false
     if (shared.includes(path)) {
+      if (project.problem || extra.has(path.toLowerCase())) return false
       if (
         path === files.glossary &&
-        (extra.has(path.toLowerCase()) ||
-          [files.owner, files.shift, OWNER, SHIFT_FILE].some(other => other.toLowerCase() === path.toLowerCase()))
+        [...decisionPaths(files), files.shift, SHIFT_FILE].some(other => other.toLowerCase() === path.toLowerCase())
       )
         return false
       if (document || [BOARD, LETTER, SETTINGS].some(name => name.toLowerCase() === path.toLowerCase())) return false
@@ -686,7 +708,7 @@ export async function docsMentioning(project: Project, file: string | readonly s
   const { store, root, settings } = project
   const allowed = worker ? workerAccess(project) : undefined
   const dirs = docRoots(settings.docs)
-  if (dirs.length === 0) return 'The owner turned the docs off: `[docs] dirs = []`.'
+  if (dirs.length === 0) return 'The user turned the docs off: `[docs] dirs = []`.'
   const batch = typeof file !== 'string'
   const queries = new Map<string, { pattern: RegExp; skip: string | null }>()
   for (const input of batch ? file : [file]) {
@@ -958,7 +980,7 @@ export function renderMap(docs: readonly Doc[], settings: DocsSettings, missing:
   const end = [...(knowledge ? ['', '## Knowledge', '', knowledge] : []), '', MAP_END]
   if (dirs.length === 0) {
     const off =
-      'off: the owner set `[docs] dirs = []` in the settings. Native documentation. Use project tools and conventions. No document map or Shift formatting.'
+      'off: the user set `[docs] dirs = []` in the settings. Native documentation. Use project tools and conventions. No document map or Shift formatting.'
 
     return [MAP_START, '', `## Documents`, '', off, ...end].join('\n')
   }
@@ -1021,7 +1043,7 @@ export function renderMap(docs: readonly Doc[], settings: DocsSettings, missing:
 // SHIFT.md with its map block replaced, or added at the end; a new file starts with a heading and a line on what it is.
 export function withMap(shift: string | null, map: string): string {
   if (shift === null) {
-    return `# Shift\n\nHow this project keeps its knowledge. The rules are written on the owner's word; the map below is the mod's.\n\n${map}\n`
+    return `# Shift\n\nHow this project keeps its knowledge. The rules are written on the user's word; the map below is the mod's.\n\n${map}\n`
   }
   const lines = shift.split('\n')
   const { start, end } = mapBounds(lines)
@@ -1340,7 +1362,7 @@ export function pinnedOver(docs: readonly Doc[], settings: DocsSettings): string
 
   return size <= settings.maxPinned
     ? null
-    : `Pinned: ${size} characters, over \`[docs] max_pinned = ${settings.maxPinned}\` in the settings — every block still shows in the full map. Unpin what is not needed in every task, or tell the owner to raise the limit.`
+    : `Pinned: ${size} characters, over \`[docs] max_pinned = ${settings.maxPinned}\` in the settings — every block still shows in the full map. Unpin what is not needed in every task, or tell the user to raise the limit.`
 }
 
 // What the map shows of a document.

@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs'
 import { rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { parseArgs } from 'node:util'
@@ -18,6 +19,7 @@ import {
   workspaceSettings,
 } from '../project.mjs'
 import { openWorkspace, serve } from '../server/lifecycle.mjs'
+import { runtime } from '../storage/backup.mjs'
 import { projects } from '../storage/catalog.mjs'
 import { backupCommand, restoreBackup } from './backup.mjs'
 import { caseCommand } from './cases.mjs'
@@ -26,6 +28,8 @@ import { ideaCommand } from './ideas.mjs'
 import { readInput } from './input.mjs'
 import { itemCommand } from './items.mjs'
 import { output, receipt } from './output.mjs'
+
+const { countUsage, usageReport } = await import(new URL('usage.mjs', runtime))
 
 // A leading Markdown bullet is not a short option. Keep "--" and all other CLI parsing intact.
 function markdownArgs(args) {
@@ -77,12 +81,17 @@ export async function execute() {
     },
   })
   const [group, ...rest] = positionals
-  if (!group || group === 'help') return help(rest.join(' '))
+  const showHelp = key => {
+    const text = help(key)
+    countUsage(null, 'sft help')
+    return text
+  }
+  if (!group || group === 'help') return showHelp(rest.join(' '))
   if (group === 'serve' && !rest.length && !values.help) return serve()
   const subgroup = group === 'docs' || group === 'backup' || group === 'case' || group === 'idea'
   const key = subgroup && rest.length ? `${group} ${rest.shift()}` : group
   if (values.help || key === 'docs' || key === 'backup' || key === 'case' || key === 'idea' || !Object.hasOwn(commands, key))
-    return help(key)
+    return showHelp(key)
   const allowed = ['project', 'json', ...optionsFor(key)]
   for (const name of Object.keys(values)) {
     if (!allowed.includes(name)) throw Error(`Option --${name} is unavailable for ${key}. See sft ${key} --help.`)
@@ -108,18 +117,36 @@ export async function execute() {
   if (values.project !== undefined && !values.project.trim()) throw Error('Expected a nonempty path after --project.')
   if (key === 'backup restore') {
     if (values.project !== undefined) throw Error('Supply the target folder directly')
-    return output(await restoreBackup(rest), values.json)
+    try {
+      return output(await restoreBackup(rest), values.json)
+    } finally {
+      countUsage(existsSync(rest[1]) ? rest[1] : null, 'sft backup restore')
+    }
   }
-  if (key === 'projects' && !values.project) return output(await projects(), values.json)
+  if (key === 'projects' && !values.project) {
+    countUsage(null, 'sft projects')
+    return output(await projects(), values.json)
+  }
   let selection
-  if (key === 'docs confirm' || key === 'source') {
+  if (key === 'docs confirm' || key === 'source' || key === 'idea save') {
     if (!values.from) throw Error('Supply --from FILE or --from -.')
     selection = JSON.parse(await readInput(values.from))
+  }
+  if (key === 'usage') {
+    const scope = values.project ? await workspaceProject(values.project) : null
+    if (values.project && !scope) throw Error('Select a started Shift project with --project PATH.')
+    const rows = usageReport(scope?.root)
+    if (values.json) return output(rows, true)
+    return [
+      'Calls  Items  Operation',
+      ...rows.map(row => String(row.calls).padStart(5) + '  ' + String(row.items).padStart(5) + '  ' + row.name),
+    ].join('\n')
   }
   const project = await workspaceProject(values.project ?? process.cwd())
   const root = project?.root
   if (!root && (values.project || !['web', 'projects', 'settings'].includes(key)))
     throw Error('Select a started Shift project with --project PATH.')
+  countUsage(root, 'sft ' + key, key === 'sources' ? Math.max(1, rest.length) : Array.isArray(selection) ? selection.length : 1)
   if (group === 'backup') {
     const data = await backupCommand(project, key, rest, values)
     if (['backup sync', 'backup enable'].includes(key) && data.state.endsWith('-error')) process.exitCode = 1
@@ -273,7 +300,7 @@ export async function execute() {
   } else if (subgroup) {
     const item = key === 'case item' || key === 'idea item'
     if (item) result = await itemCommand(root, group, rest, values)
-    else if (group === 'idea') result = await ideaCommand(root, key, rest[0], values)
+    else if (group === 'idea') result = await ideaCommand(root, key, rest[0], values, selection)
     else result = await caseCommand(root, key, rest, values)
     const reading = key.endsWith(' list') || key.endsWith(' show') || (item && result.items)
     if (!values.json && !reading && key !== 'case prefix') return receipt(result)

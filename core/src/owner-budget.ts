@@ -58,7 +58,7 @@ export async function ownerBudget(project: Project, text: string, details = fals
 
 export function budgetNotice(before: OwnerTotals | undefined, after: OwnerTotals) {
   if (!before || (budgetLevel(after.main) <= budgetLevel(before.main) && budgetLevel(after.worker) <= budgetLevel(before.worker))) return ''
-  return `OWNER · main ${after.main} · worker ${after.worker} tokens. Review duplicates and expired rules. Keep independent rules separate.`
+  return `USER · main ${after.main} · worker ${after.worker} tokens. Review duplicates and expired rules. Keep independent rules separate.`
 }
 
 // Observation checkpoints need only the two totals. Even at one token per

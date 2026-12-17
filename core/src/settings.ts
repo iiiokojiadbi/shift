@@ -1,4 +1,4 @@
-import { DOCS_MAX_DEPTH, DOCS_PINNED_MAX_CHARS, GLOSSARY, OWNER, SETTINGS, SHIFT_FILE } from './layout'
+import { DOCS_MAX_DEPTH, DOCS_PINNED_MAX_CHARS, GLOSSARY, LEGACY_USER, OWNER, SETTINGS, SHIFT_FILE } from './layout'
 import { quote } from './markdown'
 import { CONTEXT_HOSTS, type ContextHost, MOD_HOST } from './observed-context'
 import { isInside, normalize } from './paths'
@@ -107,7 +107,7 @@ export const SETTING_KEYS: readonly Key[] = [
     kind: 'placement',
     at: ['knowledge'],
     about:
-      'Choose "local" for private knowledge, "project" for project docs, or "split" for both. Unset keeps knowledge local until the owner chooses.',
+      'Choose "local" for private knowledge, "project" for project docs, or "split" for both. Unset keeps knowledge local until the user chooses.',
   },
   {
     key: 'commit',
@@ -156,7 +156,7 @@ export const SETTING_KEYS: readonly Key[] = [
     since: '0.3.0',
     kind: 'path',
     at: ['files', 'owner'],
-    about: 'Project-relative path to the owner Markdown file. Unset uses the project record store.',
+    about: 'Project-relative path to the user Markdown file. Unset uses the project record store.',
   },
   {
     key: 'files.glossary',
@@ -265,6 +265,8 @@ const OLD_DOCS_HELP = new Set([
 const GENERATED_HELP = new Set(
   [
     SCHEMA_HELP,
+    'Choose "local" for private knowledge, "project" for project docs, or "split" for both. Unset keeps knowledge local until the owner chooses.',
+    'Project-relative path to the owner Markdown file. Unset uses the project record store.',
     'List of individual project-relative documents to omit from the map, tocs and checks. [] excludes none.',
     'List of project-relative directories or individual Markdown files to map and maintain. [] selects Native (use existing docs as written). A nonempty list selects Managed.',
     ...SETTING_KEYS.map(key => key.about),
@@ -486,6 +488,12 @@ export function settingsDocument(text: string, upgrade: boolean, sources?: strin
     }
     sections.set(table, kept)
   }
+  // A configured project file must not become the shared decisions file after an upgrade.
+  if (
+    !set.has('files.owner') &&
+    [settings.files.glossary, ...settings.files.always].some(path => path.toLowerCase() === OWNER.toLowerCase())
+  )
+    settings.files.owner = LEGACY_USER
   if (settings.docs.shadow.length && settings.docs.dirs.length)
     return `${SETTINGS}: Shadow Docs requires [docs] dirs = [] to disable Managed documentation.`
   if (!Number.isSafeInteger(historyWindow(settings))) return `${SETTINGS}: history.full + history.brief must be a safe whole number.`
@@ -512,6 +520,10 @@ export function settingsDocument(text: string, upgrade: boolean, sources?: strin
     const annotated: Row[] = []
     for (const row of rows) {
       if (GENERATED_HELP.has(row.raw) || (table === 'docs' && OLD_DOCS_HELP.has(row.raw))) continue
+      if (table === 'files' && row.raw === '# owner = ".shift/OWNER.md"') {
+        row.raw = `# owner = ${EXAMPLES['files.owner']}`
+        changed = true
+      }
       const name = exampleName(row)
       const key = table ? `${table}.${name}` : name
       const about = key === 'schema_version' ? SCHEMA_HELP : SETTING_KEYS.find(setting => setting.key === key)?.about
@@ -604,7 +616,7 @@ export function settingValue(settings: Settings, key: string): string | null {
 // The tables the keys live in: a header naming anything else is a mistake.
 const TABLES = new Set(SETTING_KEYS.flatMap(({ key }) => (key.includes('.') ? [key.slice(0, key.indexOf('.'))] : [])))
 
-// Paths as the mod writes them, from the root: `./OWNER.md` is `OWNER.md`, `.` the root itself (no file or folder),
+// Paths as the mod writes them, from the root: `./USER.md` is `USER.md`, `.` the root itself (no file or folder),
 // a path that climbs out left as given for the check to refuse.
 const PATH_KINDS = new Set<string>(['path', 'files', 'docs'])
 

@@ -15,7 +15,21 @@ import {
   workerAccess,
 } from './docs'
 import { renderHistory } from './history'
-import { ABOUT_MAX, BOARD, BOARD_KEY, DIR, GUIDE_TOOL, HOLD, KNOWLEDGE, LETTER, LETTER_SECTIONS, NAMES, SETTINGS } from './layout'
+import {
+  ABOUT_MAX,
+  BOARD,
+  BOARD_KEY,
+  DIR,
+  GUIDE_TOOL,
+  HOLD,
+  KNOWLEDGE,
+  LEGACY_USER,
+  LETTER,
+  LETTER_SECTIONS,
+  NAMES,
+  OWNER,
+  SETTINGS,
+} from './layout'
 import { formatK, frontmatter, openingParagraph, sections, textFingerprint } from './markdown'
 import { budgetNotice, ownerSnapshot, type OwnerTotals } from './owner-budget'
 import { basename, dirname, join, resolvePath } from './paths'
@@ -94,6 +108,10 @@ export async function changedRecords(
   if (seen && Object.hasOwn(seen, `${DIR}/${BOARD_KEY}`) && !Object.hasOwn(seen, BOARD)) {
     seen = { ...seen, [BOARD]: seen[`${DIR}/${BOARD_KEY}`] ?? '' }
     delete seen[`${DIR}/${BOARD_KEY}`]
+  }
+  if (seen && project.settings.files.owner === OWNER && Object.hasOwn(seen, LEGACY_USER) && !Object.hasOwn(seen, OWNER)) {
+    seen = { ...seen, [OWNER]: seen[LEGACY_USER] ?? '' }
+    delete seen[LEGACY_USER]
   }
   const check = contentCheck(seen)
   const now: Seen = Object.create(null)
@@ -422,7 +440,7 @@ export async function settleShift(project: Project, letGo: LetGo, back?: HandedB
   const note = { context: waitContext(shift.letter, handed), dir: shift.dir, files }
   // Publish the waiting outcome only once a harness with durable thread history has parked the letter.
   await letGo.parkWait?.(note)
-  await outcome(OUTCOME.waiting(shrank, 'waiting for the owner'))
+  await outcome(OUTCOME.waiting(shrank, 'waiting for the user'))
 
   return { after: 'wait', note, row: WAITING(name, shrank) }
 }
@@ -448,7 +466,7 @@ export function takeShadowSnapshot(files: SessionFile[]) {
   return snapshot
 }
 
-// What comes into every session: SHIFT.md with a fresh map of the docs, OWNER.md, GLOSSARY.md, with
+// What comes into every session: SHIFT.md with a fresh map of the docs, USER.md, GLOSSARY.md, with
 // paths from the project's root; none when the mod is off here. `refresh: false` reads them as they are, writing nothing.
 export async function sessionFiles(
   project: Project,

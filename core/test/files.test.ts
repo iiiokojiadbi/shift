@@ -76,7 +76,7 @@ test('a folder with nothing to list is named as missing or empty; with no SHIFT.
 
   await refreshDocs(await withDocs(store, docsOf([])))
   const off = store.files.get(`${R}/SHIFT.md`) ?? ''
-  expect(off).toContain('## Documents\n\noff: the owner set `[docs] dirs = []`')
+  expect(off).toContain('## Documents\n\noff: the user set `[docs] dirs = []`')
   expect(off).not.toContain('notes/n.md')
 
   const bare = memoryStore()
@@ -84,15 +84,15 @@ test('a folder with nothing to list is named as missing or empty; with no SHIFT.
   expect(bare.files.size).toBe(0)
 })
 
-test('every session gets SHIFT.md, OWNER.md, GLOSSARY.md and configured files, at the places the settings give', async () => {
+test('every session gets SHIFT.md, USER.md, GLOSSARY.md and configured files, at the places the settings give', async () => {
   const store = memoryStore({
-    [`${R}/settings.toml`]: '[files]\nowner = "OWNER.md"\nalways = ["OWNER.md", "always.md"]\n[docs]\ndirs = ["notes"]',
-    [`${ROOT}/OWNER.md`]: '# Owner decisions\n\nnone',
+    [`${R}/settings.toml`]: '[files]\nowner = "USER.md"\nalways = ["USER.md", "always.md"]\n[docs]\ndirs = ["notes"]',
+    [`${ROOT}/USER.md`]: '# Owner decisions\n\nnone',
     [`${ROOT}/always.md`]: 'none',
     [`${ROOT}/notes/n.md`]: '---\ndescription: N\n---',
   })
   const block = renderSessionFiles(await sessionFiles(await at(store))) ?? ''
-  expect(block.split('<file path="OWNER.md">')).toHaveLength(2)
+  expect(block.split('<file path="USER.md">')).toHaveLength(2)
   expect(block).toContain('<file path="always.md">')
   expect(block).toContain('`notes/n.md` — N')
   expect(await sessionFiles(await at(memoryStore({ [`${R}/settings.toml`]: 'enabled = false', [`${ROOT}/always.md`]: 'none' })))).toEqual(
@@ -110,7 +110,7 @@ test('older boards still shift and knowledge refusals stay actionable', async ()
   const base = {
     [`${R}/letter.md`]: LETTER,
     [`${R}/BOARD.md`]: BOARD,
-    [`${R}/OWNER.md`]: '# Owner decisions\n\nnone',
+    [`${R}/USER.md`]: '# Owner decisions\n\nnone',
   }
   const deny = async (extra: Record<string, string>) => {
     const result = await acceptShift(await at(memoryStore({ ...base, ...extra })), call)
@@ -127,7 +127,7 @@ test('saving a native shift uses only its own board and the configured owner fil
     memoryStore({
       [`${R}/letter.md`]: LETTER,
       [`${R}/BOARD.md`]: BOARD,
-      [`${R}/OWNER.md`]: current,
+      [`${R}/USER.md`]: current,
       [`${R}/owner.md`]: 'unrelated lowercase file',
       [`${ROOT}/.infinity-shift/board.md`]: 'unrelated folder',
     }),
@@ -139,7 +139,7 @@ test('saving a native shift uses only its own board and the configured owner fil
   })
   if ('deny' in result) throw new Error(result.deny)
   const saved = await readSaved(project, result.shift.dir)
-  expect(saved.files['OWNER.md']).toBe(current)
+  expect(saved.files['USER.md']).toBe(current)
   expect(saved.files['BOARD.md']).toBe(BOARD)
   expect(Object.values(saved.files)).not.toContain('unrelated lowercase file')
   expect(await project.store.read(`${R}/owner.md`)).toBe('unrelated lowercase file')

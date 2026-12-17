@@ -21,9 +21,12 @@ async function setup(t) {
   const base = join(tmpdir(), 'shift')
   mkdirSync(base, { recursive: true })
   const parent = mkdtempSync(join(base, 'private-versions-'))
+  const workspace = process.env.SHIFT_WORKSPACE_HOME
+  delete process.env.SHIFT_WORKSPACE_HOME
   const old = process.env.XDG_STATE_HOME
   process.env.XDG_STATE_HOME = join(parent, 'state')
   t.after(() => {
+    if (workspace !== undefined) process.env.SHIFT_WORKSPACE_HOME = workspace
     if (old === undefined) delete process.env.XDG_STATE_HOME
     else process.env.XDG_STATE_HOME = old
     rmSync(parent, { recursive: true, force: true })
@@ -817,4 +820,20 @@ test('sources reject duplicate bindings, handle patterns, and use LF for JavaScr
   renameSync(join(root, 'code.js'), join(root, 'other.js'))
   symlinkSync('other.js', join(root, 'code.js'))
   assert.equal(status(), 'unavailable')
+})
+
+test('backup commands read and revert USER.md across legacy storage keys', async t => {
+  const { root, run } = await setup(t)
+  const request = call(root)
+  const put = (text, revision = '') => request({ action: 'working-write', changes: { 'OWNER.md': { text, revision } } })
+  await put('none')
+  const backup = (...args) => run(root, 'backup', ...args)
+  backup('enable')
+  const initial = backup('sync')
+  const before = backup('read', 'USER.md')
+  assert.deepEqual(before, backup('read', 'OWNER.md'))
+  assert.equal(before.name, 'USER.md')
+  await put('- Test\n  Permanent', before.revision)
+  backup('revert', initial.commit, 'USER.md', '--revision', backup('read', 'USER.md').revision)
+  assert.equal(backup('read', 'USER.md').text, 'none')
 })

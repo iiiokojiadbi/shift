@@ -57,7 +57,7 @@ The pre-commit hook formats staged files, builds once and runs the applicable ch
 
   The OMP tests simulate terminal, worker and noninteractive launches. For the [terminal probe](adapters.md#oh-my-pi-omp), load the staged package in an isolated TUI with local fixture responses. Test both `wait` and `continue`, a queued message with an image, an unsent draft, Escape and an independent `/compact`. Compare the requests, branch entries and archive receipts. Expect a stable system prefix until replacement and a fresh block afterward.
 
-- **Codex** — `bun run test:codex` starts an isolated installed CLI with a loopback fixture model. It checks the actual model inputs, the wait and continue transitions, owner input arriving during a shift and the saved outcome without host text. The resume test restarts the App Server each turn, reopens the same thread by ID and compares the saved input prefix, instructions, tools and cache key. On Linux it also checks that a direct `codex exec` receives no Shift tools, doctrine or letter. The integration cases skip when the CLI is absent. Set `SHIFT_TEST_TARBALL` to an absolute path to exercise its installed manifest, hooks and MCP code.
+- **Codex** — `bun run test:codex` starts an isolated installed CLI with a loopback fixture model. It checks the actual model inputs, the wait and continue transitions, user input arriving during a shift and the saved outcome without host text. The resume test restarts the App Server each turn, reopens the same thread by ID and compares the saved input prefix, instructions, tools and cache key. On Linux it also checks that a direct `codex exec` receives no Shift tools, doctrine or letter. The integration cases skip when the CLI is absent. Set `SHIFT_TEST_TARBALL` to an absolute path to exercise its installed manifest, hooks and MCP code.
 
 ## Installing for development
 
@@ -86,4 +86,4 @@ For local marketplace installs, run `bun run build` and register the absolute pa
 
 ## Release
 
-The maintainer keeps the release procedure in the local Shift runbook **Releases**. A fresh clone includes the [catalog design](architecture.md#marketplace-catalogs) and the [release checks](../scripts/release-npm.ts). It does not include private runbooks. Obtain the procedure and publication approval from the owner before publishing.
+The maintainer keeps the release procedure in the local Shift runbook **Releases**. A fresh clone includes the [catalog design](architecture.md#marketplace-catalogs) and the [release checks](../scripts/release-npm.ts). It does not include private runbooks. Obtain the procedure and publication approval from the maintainer before publishing.

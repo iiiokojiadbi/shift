@@ -21,14 +21,14 @@ export function resultHeader(label: string, index: number, count: number) {
   return `--- [${index + 1}/${count}] ${label.replace(/[\r\n\u2028\u2029]+/g, ' ')} ---`
 }
 
-export const REVIEW_SCOPE = 'affected documentation, section summaries, owner decisions and knowledge'
+export const REVIEW_SCOPE = 'affected documentation, section summaries, user decisions and knowledge'
 export const REVIEW_DESCRIPTION = `Review ${REVIEW_SCOPE}. Check for missed procedures and pitfalls or hard-won explanations of mechanisms verified this stretch. Use updated if you added or revised any of these during the stretch, otherwise no_changes_needed. The letter alone does not count.`
 
 export const TOOL_DESCRIPTION = `Shift the main session after reviewing records and writing the letter. For the format use ${GUIDE_TOOL}(section="letter"). After acceptance end the turn with one line for continue or your full answer for wait.`
 
 export const GUIDE_SECTIONS = [
   'board',
-  'owner',
+  'user',
   'glossary',
   'knowledge',
   'mechanism',
@@ -122,7 +122,7 @@ export const TOOL_SCHEMA = {
     after: {
       type: 'string',
       enum: [...AFTER],
-      description: 'continue — you go on right after the shift; wait — you wait for the owner.',
+      description: 'continue — you go on right after the shift; wait — you wait for the user.',
     },
     review: { type: 'string', enum: [...SHIFT_REVIEWS], description: REVIEW_DESCRIPTION },
     about: {
@@ -137,7 +137,7 @@ export const TOOL_SCHEMA = {
 export type ToolText = { label: string; description: string; schema: Record<string, unknown> }
 
 export const START_DESCRIPTION =
-  'Initialize Shift in this project when the owner explicitly asks to start using it. Do not call it otherwise.'
+  'Initialize Shift in this project when the user explicitly asks to start using it. Do not call it otherwise.'
 
 const textField = { type: 'string' }
 const flag = { type: 'boolean' }
@@ -245,7 +245,7 @@ export const TOOL_TEXTS: Record<string, ToolText> = {
           description:
             'Mapped document instead of name. For Shadow hints inspect the path, then annotate with its revision and replacement. Omit section for description. Use a unique section and lines for a virtual passage or pin.',
         },
-        name: { type: 'string', description: 'BOARD.md, letter.md, OWNER.md, GLOSSARY.md, SHIFT.md or knowledge/<name>.md' },
+        name: { type: 'string', description: 'BOARD.md, letter.md, USER.md, GLOSSARY.md, SHIFT.md or knowledge/<name>.md' },
         revision: {
           type: 'string',
           description:

@@ -26,3 +26,12 @@ export async function observeContext(
     // Observation failures must leave the host's output intact.
   }
 }
+
+// Never pass tool input, session identities or results to the usage store.
+export async function observeUsage({ root, store }: Project, label: string, items = 1) {
+  try {
+    await store.archive?.(root, JSON.stringify({ action: 'usage-count', label, items }))
+  } catch {
+    // Usage is best effort, including when an older runtime handles the call.
+  }
+}

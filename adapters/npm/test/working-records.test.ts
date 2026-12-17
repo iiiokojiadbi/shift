@@ -27,7 +27,7 @@ import { saveSources, sourceReports } from '../../../core/src/sources'
 import { BOARD, LETTER, TRAPS } from '../../../core/test/data'
 import { nodeStore } from '../store'
 import { historyRuntime } from './native-history'
-import { cleanup, scratch } from './scratch'
+import { cleanup, isolateWorkspace, scratch } from './scratch'
 
 let native: Awaited<ReturnType<typeof historyRuntime>>
 const gitEnv: Record<string, string> = {}
@@ -39,6 +39,7 @@ beforeAll(async () => {
     gitEnv[key] = value
     delete process.env[key]
   }
+  await isolateWorkspace()
   native = await historyRuntime()
 }, 60000)
 afterAll(async () => {
@@ -175,19 +176,19 @@ test('a fresh archive initializes the board and shared language rule together an
   expect(first).toContain(rule)
   const records = await (await project(root)).working?.all()
   expect(records?.['BOARD.md']).toBeDefined()
-  expect(records?.['OWNER.md']?.text).toContain(rule)
+  expect(records?.['USER.md']?.text).toContain(rule)
   expect((await readWorkerContext(await project(root)))?.text).toContain(rule)
-  await applyText(root, 'OWNER.md', 'none')
+  await applyText(root, 'USER.md', 'none')
   expect(await begin(root)).not.toContain(rule)
-  expect((await (await project(root)).working?.all())?.['OWNER.md']?.text).toBe('none')
-  expect(await readdir(join(root, '.shift'))).not.toContain('OWNER.md')
+  expect((await (await project(root)).working?.all())?.['USER.md']?.text).toBe('none')
+  expect(await readdir(join(root, '.shift'))).not.toContain('USER.md')
 })
 test('fresh records survive a shift with the task workspace offline and no loose Markdown', async () => {
   const root = await scratch('working-records')
   await begin(root)
   await applyText(root, 'BOARD.md', BOARD)
   await applyText(root, 'letter.md', LETTER)
-  await applyText(root, 'OWNER.md', 'none')
+  await applyText(root, 'USER.md', 'none')
   await writeFile(join(root, '.shift/beads'), 'offline')
   const p = await project(root)
   const accepted = await acceptShift(p, {
@@ -682,18 +683,18 @@ test('OWNER writes return a single role budget notice and preserve full delivery
   const root = await scratch('owner-budget')
   await begin(root)
   const save = async (n: number) => {
-    const name = 'OWNER.md'
+    const name = 'USER.md'
     const revision = (await (await project(root)).working?.all())?.[name]?.revision
     const replacement = Array.from({ length: n }, (_, i) => `- OwnerOnlyRule ${i}${' word'.repeat(30)}\n  Permanent main`).join('\n')
     return edit(root, { action: 'replace', name, revision, lines: 'all', replacement })
   }
-  expect(await save(90)).toContain('OWNER · main')
+  expect(await save(90)).toContain('USER · main')
   expect(await save(91)).not.toContain('tokens')
-  expect(await save(150)).toContain('OWNER · main')
+  expect(await save(150)).toContain('USER · main')
   expect((await readWorkerContext(await project(root)))?.text).not.toContain('OwnerOnlyRule')
-  expect((await sessionFiles(await project(root))).find(f => f.path.endsWith('OWNER.md'))?.text).toContain('OwnerOnlyRule 149')
+  expect((await sessionFiles(await project(root))).find(f => f.path.endsWith('USER.md'))?.text).toContain('OwnerOnlyRule 149')
   expect(await save(80)).not.toContain('tokens')
-  expect(await save(150)).toContain('OWNER · main')
+  expect(await save(150)).toContain('USER · main')
 }, 15000)
 
 test('notices identify only a single observed internal change after filtering each role', async () => {
@@ -704,10 +705,10 @@ test('notices identify only a single observed internal change after filtering ea
   let worker = (await readWorkerContext(await read()))?.watch
   async function save(rule: string, via: 'Web' | 'CLI' | 'Main', secret = 'Private') {
     const current = (await project(root)).working
-    const revision = (await current?.all())?.['OWNER.md']?.revision
+    const revision = (await current?.all())?.['USER.md']?.revision
     if (!current || !revision) throw Error('Missing internal rules')
     await current.put(
-      { 'OWNER.md': { revision, text: `# Owner\n\n## Shared\n\n- ${rule}\n  Permanent\n\n## Hidden\n\n- ${secret}\n  Permanent main` } },
+      { 'USER.md': { revision, text: `# Owner\n\n## Shared\n\n- ${rule}\n  Permanent\n\n## Hidden\n\n- ${secret}\n  Permanent main` } },
       undefined,
       via,
     )
@@ -794,11 +795,11 @@ test('standalone workers edit only shared records and mapped documents at their 
   for (const action of ['import', 'checkout', 'discard', 'drafts', 'apply', 'delete', 'inspect', 'confirm'])
     await expect(run({ action, name })).rejects.toThrow()
   await expect(run({ action: 'list' })).rejects.toThrow()
-  for (const target of ['OWNER.md', 'BOARD.md', 'board.md', 'letter.md', 'SHIFT.md', 'knowledge/../OWNER.md']) {
+  for (const target of ['USER.md', 'BOARD.md', 'board.md', 'letter.md', 'SHIFT.md', 'knowledge/../USER.md']) {
     await expect(run({ ...create, name: target })).rejects.toThrow('Workers can')
     await expect(run({ action: 'read', reads: [{ name }, { name: target }] })).rejects.toThrow('Workers can')
   }
-  for (const target of ['docs/private.md', '.shift/BOARD.md', 'docs/../.shift/OWNER.md']) {
+  for (const target of ['docs/private.md', '.shift/BOARD.md', 'docs/../.shift/USER.md']) {
     await expect(run({ ...change, path: target })).rejects.toThrow('Workers can')
     await expect(run({ reads: [{ path }, { path: target }] }, read)).rejects.toThrow()
   }
@@ -1959,7 +1960,7 @@ test('Shadow targets inspect selectively and commit all hints of a file in one r
   const tool = TOOLS.find(t => t.name === 'shift_record')!
   const run = (targets: unknown[]) =>
     tool.run({ action: 'annotate', targets }, { role: 'worker', editShared: true, project: () => project(root) })
-  expect(await run([file, { ...manual, path: '.shift/OWNER.md' }])).toHaveProperty('deny')
+  expect(await run([file, { ...manual, path: '.shift/USER.md' }])).toHaveProperty('deny')
   expect((await inspect({ path }))[0].revision).toBe(first.revision)
   const invalid = await annotate({ ...file, hints: [description, setup, { ...setup, section: 'Guide → Setup' }] }, manual)
   expect(invalid).toContain('1 updated, 1 failed')
@@ -2137,4 +2138,121 @@ test('navigation preserves read splits for write receipts and checks a denied re
   }
   for (const { path, revision } of await inspect()) expect(output).toContain(path + ' ' + revision)
   expect(checks).toBe(1)
+})
+
+test('USER.md reuses the stored decisions, drafts and revision without exposing main rules to workers', async () => {
+  const root = await scratch('user-alias')
+  await mkdir(join(root, '.shift'))
+  const text = '- Personal\n  Permanent main\n- Shared\n  Permanent'
+  const old = native.query<Record<string, { revision: string }>>(root, {
+    action: 'working-write',
+    changes: { 'OWNER.md': { revision: '', text } },
+  })
+  const revision = old['OWNER.md']?.revision
+  expect(await edit(root, { action: 'list' })).toBe('USER.md ' + revision)
+  for (const name of ['OWNER.md', 'USER.md']) {
+    expect(await edit(root, { action: 'read', name })).toBe(revision + '\n' + text)
+  }
+  const worker = (await readWorkerContext(await project(root)))?.text
+  expect(worker).toContain('Shared')
+  expect(worker).not.toContain('Personal')
+  const draft = JSON.parse(await edit(root, { action: 'checkout', name: 'OWNER.md' }))
+  await writeFile(draft.path, 'none')
+  await edit(root, { action: 'apply', name: 'USER.md', revision })
+  const stored = native.query<Record<string, { text: string }>>(root, { action: 'working-list' })
+  expect(Object.keys(stored)).toEqual(['OWNER.md'])
+  expect(stored['OWNER.md']?.text).toBe('none')
+})
+
+test('loose decisions import from the legacy name and stay at their original path', async () => {
+  const root = await scratch('user-import')
+  const legacy = join(root, '.shift/OWNER.md')
+  await mkdir(join(root, '.shift'))
+  await writeFile(legacy, 'none')
+  expect(await sessionFiles(await project(root))).toContainEqual({ path: '.shift/USER.md', text: 'none' })
+  expect(await edit(root, { action: 'import' })).toContain('USER.md')
+  await applyText(root, 'USER.md', '- Private\n  Permanent main')
+  expect(await readFile(legacy, 'utf8')).toBe('none')
+  expect(await readdir(join(root, '.shift'))).not.toContain('USER.md')
+  expect(await edit(root, { action: 'read', name: 'USER.md' })).toContain('Private')
+})
+
+test('worker access checks the actual loose decisions file, including private link targets', async () => {
+  const root = await scratch('user-link')
+  const loose = join(root, '.shift/OWNER.md')
+  await mkdir(join(root, '.shift'))
+  await writeFile(loose, '- Shared\n  Permanent')
+  expect((await readWorkerContext(await project(root)))?.text).toContain('Shared')
+  await rm(loose)
+  await writeFile(join(root, '.shift/letter.md'), 'Private letter content')
+  await symlink('letter.md', loose)
+  const p = await project(root)
+  expect((await readWorkerContext(p))?.text ?? '').not.toContain('Private letter content')
+  await expect(readMapped(p, '.shift/USER.md', undefined, 'worker')).rejects.toThrow()
+})
+
+test('a preexisting private USER.md extra stays separate from archived decisions', async () => {
+  const root = await scratch('private-extra')
+  await mkdir(join(root, '.shift'))
+  await writeFile(join(root, '.shift/USER.md'), 'Personal notes')
+  await writeFile(join(root, '.shift/settings.toml'), '[files]\nalways = [".shift/USER.md"]')
+  const text = '- Shared rule\n  Permanent\n- Main rule\n  Permanent main'
+  native.query(root, { action: 'working-write', changes: { 'OWNER.md': { revision: '', text } } })
+  const p = await project(root)
+  const files = await sessionFiles(p)
+  expect(files).toContainEqual({ path: '.shift/USER.md', text: 'Personal notes' })
+  expect(files.find(file => file.path === '.shift/OWNER.md')?.text).toContain('Main rule')
+  const worker = (await readWorkerContext(p))?.text
+  expect(worker).toContain('Shared rule')
+  expect(worker).not.toContain('Main rule')
+  expect(worker).not.toContain('Personal notes')
+  await expect(readMapped(p, '.shift/USER.md', undefined, 'worker')).rejects.toThrow()
+  expect(await readMapped(p, '.shift/OWNER.md', undefined, 'worker')).toContain('Shared rule')
+  expect(await edit(root, { action: 'read', name: 'USER.md' })).toContain(text)
+  expect(await edit(root, { action: 'import' })).toContain('No new')
+  const { seen } = await changedRecords(p, null, 'other')
+  const saved = (await p.working!.all())['USER.md']!
+  await p.working!.put({ 'USER.md': { revision: saved.revision, text: text.replace('Shared rule', 'Amended rule') } }, '', 'CLI')
+  const next = await changedRecords(await project(root), seen, 'other')
+  expect(next.body).toContain('.shift/OWNER.md')
+  expect(next.body).not.toContain('.shift/USER.md')
+  const settings = join(root, '.shift/settings.toml')
+  await writeFile(settings, 'enabled = 2\n[files]\nalways = [".shift/USER.md"]')
+  const broken = await project(root)
+  expect(broken.problem).toBeTruthy()
+  expect((await readWorkerContext(broken))?.text ?? '').not.toContain('Personal notes')
+  await expect(readMapped(broken, '.shift/USER.md', undefined, 'worker')).rejects.toThrow()
+  await writeFile(settings, '[files]\nglossary = ".shift/USER.md"')
+  await writeFile(join(root, '.shift/USER.md'), 'Project terms')
+  const terms = await project(root)
+  expect(await sessionFiles(terms)).toContainEqual({ path: '.shift/USER.md', text: 'Project terms' })
+  const shared = (await readWorkerContext(terms))?.text
+  expect(shared).toContain('Amended rule')
+  expect(shared).toContain('Project terms')
+  expect(shared).not.toContain('Main rule')
+  await writeFile(join(root, 'rules.md'), '- External rule\n  Permanent')
+  await writeFile(settings, '[files]\nowner = "rules.md"\nglossary = ".shift/USER.md"')
+  const configured = (await readWorkerContext(await project(root)))?.text
+  expect(configured).toContain('External rule')
+  expect(configured).toContain('Project terms')
+  await writeFile(settings, '[files]\nalways = [".shift/user.md"]')
+  await writeFile(join(root, '.shift/user.md'), 'Private lowercase')
+  const lower = await project(root)
+  expect(await sessionFiles(lower)).toContainEqual({ path: '.shift/user.md', text: 'Private lowercase' })
+  expect((await readWorkerContext(lower))?.text).not.toContain('Private lowercase')
+})
+
+test('only the exact pending hint can be cleared after a heading disappears', async () => {
+  const { root, path, write, annotate } = await addressing('hint-rename')
+  await write('# Guide\n## Old\nBody')
+  await annotate('Old')
+  await write('# Guide\n## New\nBody')
+  const inspect = async () => JSON.parse(await edit(root, { action: 'inspect', path }))
+  const { revision, sections } = await inspect()
+  expect(sections[0].title).toBe('Guide → Old')
+  const clear = { action: 'annotate', path, revision, replacement: '', section: 'Guide → Old' }
+  await expect(edit(root, { ...clear, section: 'Old' })).rejects.toThrow()
+  await expect(edit(root, { ...clear, replacement: 'New hint' })).rejects.toThrow()
+  await edit(root, clear)
+  expect((await inspect()).counts.review).toBe(0)
 })

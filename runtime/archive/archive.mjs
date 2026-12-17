@@ -166,6 +166,11 @@ async function taskCounts(dir) {
 }
 
 export async function archiveCall(path, raw) {
+  if (raw?.action === 'usage-count') {
+    const { countUsage } = await import('./usage.mjs')
+    countUsage(dirname(dirname(path)), raw.label, raw.items)
+    return null
+  }
   // Count the assembled map and its candidates in one process, without opening a database.
   if (raw?.action === 'startup-map' || raw?.action === 'count-tokens') {
     const { tokens, startupMap } = await import('./tokens.mjs')

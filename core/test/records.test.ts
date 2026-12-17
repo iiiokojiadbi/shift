@@ -56,13 +56,13 @@ test('the board is a state, not a diary', () => {
   expect(check({ ...WORK, board: boardWith(['- tests go first, 2026-10-23']) })).toContain('date')
   const long = boardWith(Array.from({ length: 200 }, (_, i) => `- decision ${i}`))
   expect(check({ ...WORK, board: long })).toContain('diary')
-  expect(check({ ...WORK, board: `${BOARD}\n## Owner decisions\nnone` })).toContain('live in .shift/OWNER.md')
+  expect(check({ ...WORK, board: `${BOARD}\n## Owner decisions\nnone` })).toContain('live in .shift/USER.md')
   expect(check({ ...WORK, board: '## Goal\n- First outcome\n- Second outcome\n## Current focus\nVerifying both.' })).toBeNull()
   expect(check({ ...WORK, board: '## Goal\nOne outcome\n## Current focus\nReviewing results.' })).toBeNull()
 })
 
-test("the owner's decisions are a code of rules beside the board", () => {
-  expect(check({ ...WORK, owner: null })).toContain('No .shift/OWNER.md')
+test("the user's decisions are a code of rules beside the board", () => {
+  expect(check({ ...WORK, owner: null })).toContain('No .shift/USER.md')
   expect(check({ ...WORK, owner: ' ' })).toContain('"none"')
   expect(check({ ...WORK, owner: `${OWNER} (19.10.2026)` })).toContain('rewrites the older line')
   const long = Array.from({ length: 160 }, (_, i) => `- rule ${i}\n  Permanent`).join('\n')
@@ -103,7 +103,7 @@ test('the knowledge map shows topic summaries and separates sibling files', () =
 })
 
 test('the summarizer gets the hold and is told not to plan', () => {
-  const text = compactInstructions({ hold: 'goal: ship the mod', board: '/b.md', owner: '/OWNER.md', dir: '/d' })
+  const text = compactInstructions({ hold: 'goal: ship the mod', board: '/b.md', owner: '/USER.md', dir: '/d' })
   expect(text).toContain('goal: ship the mod')
   expect(text).toContain('Do not write next steps')
   expect(text).not.toContain('working on now')
@@ -126,7 +126,7 @@ test('the effective limit sets the soft and final milestones, once each per stre
   const final = step(420_000)
   expect(final).toContain('420K of 500K used')
   expect(final).toContain(SHIFT_CHECKLIST)
-  expect(SHIFT_CHECKLIST).toContain('owner decisions and knowledge')
+  expect(SHIFT_CHECKLIST).toContain('user decisions and knowledge')
   expect(SHIFT_NOW('Keep the tests')).toContain(SHIFT_CHECKLIST)
   expect(SHIFT_NOW('Keep the tests')).toContain('Keep the tests')
   for (const item of [...LETTER_SECTIONS, `${ABOUT_MAX} characters`, 'no_changes_needed', 'updated'])
@@ -230,7 +230,7 @@ test('recent shifts: descriptions oldest first, a pointer to the earlier ones, n
 test('about.md is read back by one reader: the base of a fill under 1K too, only from a shift of this session that let go', () => {
   const about = (result: string, tokens: string) =>
     `---\ndescription: d\nafter: wait\nresult: ${result}\ntokens: ${tokens}\nsession: s1\n---\n`
-  expect(shiftFill(about(OUTCOME.waiting('2K → 950', 'waiting for the owner'), '2K → 950'), 's1')).toBe(950)
+  expect(shiftFill(about(OUTCOME.waiting('2K → 950', 'waiting for the user'), '2K → 950'), 's1')).toBe(950)
   expect(shiftFill(about(OUTCOME.continuing('300K → 20K'), '300K → 20K'), 's1')).toBe(20_000)
   expect(shiftFill(about(OUTCOME.continuing('300K → 20K'), '300K → 20K'), 's2')).toBeNull()
   expect(shiftFill(about(OUTCOME.unsettled('disk'), '300K → 20K'), 's1')).toBeNull()
@@ -261,12 +261,12 @@ test('literal replacement uses one Markdown section and rejects ambiguous matche
   expect(() => replacePassage(source, 'absent', 'done', 'Next')).toThrow('one exact match')
 })
 
-test('owner decisions carry an explicit duration and optional task references', () => {
-  for (const line of ['Permanent', 'Until the owner approves access', '[tasks trial-1, trial-2.1] · Until both trials finish']) {
+test('user decisions carry an explicit duration and optional task references', () => {
+  for (const line of ['Permanent', 'Until the user approves access', '[tasks trial-1, trial-2.1] · Until both trials finish']) {
     expect(checkOwner(`## Access\n- Keep the preview private.\n  ${line}`)).toBeNull()
   }
   for (const heading of ['Case — Preview', 'Дело — Закрытый просмотр']) {
-    expect(checkOwner(`## ${heading}\n- Keep the preview private.\n  Until the owner approves access`)).toBeNull()
+    expect(checkOwner(`## ${heading}\n- Keep the preview private.\n  Until the user approves access`)).toBeNull()
   }
   const legacy = '- Keep the preview private.'
   expect(checkOwner(legacy, { allowLegacy: true })).toBeNull()

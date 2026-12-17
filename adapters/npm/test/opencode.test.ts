@@ -298,7 +298,7 @@ test('the shift tool refuses an invalid review before creating a pending archive
   await mkdir(join(root, '.shift'))
   await writeFile(join(root, '.shift/board.md'), BOARD)
   await writeFile(join(root, '.shift/letter.md'), LETTER)
-  await writeFile(join(root, '.shift/OWNER.md'), OWNER)
+  await writeFile(join(root, '.shift/USER.md'), OWNER)
   const host = await setup(root, new Map())
   try {
     const tool = host.tools.get('shift')
@@ -320,7 +320,7 @@ test('an interruption during acceptance cannot queue a status turn', async () =>
   await mkdir(join(root, '.shift'))
   await writeFile(join(root, '.shift/board.md'), BOARD)
   await writeFile(join(root, '.shift/letter.md'), LETTER)
-  await writeFile(join(root, '.shift/OWNER.md'), OWNER)
+  await writeFile(join(root, '.shift/USER.md'), OWNER)
   const host = await setup(root, new Map())
   const archive = nodeStore.archive
   try {
@@ -344,7 +344,7 @@ test.each(['manual', 'foreign first', 'closed'])('the active shift needs its own
   await mkdir(join(root, '.shift'))
   await writeFile(join(root, '.shift/board.md'), BOARD)
   await writeFile(join(root, '.shift/letter.md'), LETTER)
-  await writeFile(join(root, '.shift/OWNER.md'), OWNER)
+  await writeFile(join(root, '.shift/USER.md'), OWNER)
   const started = Promise.withResolvers<void>()
   const reply = Promise.withResolvers<void>()
   const host = await setup(root, new Map(), 0, {
@@ -385,7 +385,7 @@ test.each(['manual', 'foreign first', 'closed'])('the active shift needs its own
   }
 })
 
-test('a restarted plugin ignores former folder receipts and passes each owner message through', async () => {
+test('a restarted plugin ignores former folder receipts and passes each user message through', async () => {
   const root = await scratch('opencode-restart')
   const begun = await setup(root, new Map())
   await begun.tools.get('shift_start')?.execute({}, { sessionID: 'writer' })
@@ -748,7 +748,7 @@ test('context progress counts to the buffered limit on a session with a known wi
   }
 })
 
-test('only the first owner input can offer another chat’s letter, even across a context reset and reload', async () => {
+test('only the first user input can offer another chat’s letter, even across a context reset and reload', async () => {
   const root = await scratch('missed-restore')
   const storage = new Map<string, unknown>()
   let host = await setup(root, storage)
@@ -796,16 +796,16 @@ test('a cancelled worker prompt leaves the notice for a retry or the active tool
     }
     replaceInitialOwner(root, 'Second')
     const change = await run('one')
-    expect(change).toContain('OWNER.md')
+    expect(change).toContain('USER.md')
     expect(change).not.toContain('Second')
     await host.enqueue('child', 'one', change)
     await host.notify('session.inbox.cancelled', 'child', { inboxID: 'one' })
     const call = { sessionID: 'child', tool: 'read', input: {}, status: 'completed', result: { content: 'ok' } }
     await host.send('execute.after', call)
-    expect(JSON.stringify(call.result)).toContain('OWNER.md')
+    expect(JSON.stringify(call.result)).toContain('USER.md')
     expect(await run('two')).toBe('go')
     replaceInitialOwner(root, 'Third')
-    expect(await run('three')).toContain('OWNER.md')
+    expect(await run('three')).toContain('USER.md')
     history.set('child', [ownerMessage('four', await run('four'))])
     expect(await run('five')).toBe('go')
     expect(await host.context('child')).toBe(before)

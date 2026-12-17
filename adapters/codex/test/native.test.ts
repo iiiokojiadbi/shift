@@ -194,7 +194,7 @@ trust_level = "trusted"
           const deadline = Date.now() + 6000
           let waiting = false
           while (!waiting && Date.now() < deadline) {
-            waiting = archive.latest(root)?.about.includes('waiting for the owner') ?? false
+            waiting = archive.latest(root)?.about.includes('waiting for the user') ?? false
             if (!waiting) await Bun.sleep(25)
           }
           expect(waiting).toBe(true)
@@ -207,7 +207,7 @@ trust_level = "trusted"
             throw new Error(`Received ${requests.length} model requests: ${requests[1]?.slice(-1100)}; ${notices.join('\n').slice(-900)}`)
           }),
         ])
-        expect(requests[0]).toContain('The owner asks you to shift now')
+        expect(requests[0]).toContain('The user asks you to shift now')
         expect(requests[0]).not.toContain('Estimated text tokens (4 characters per token).')
         expect(requests.join('')).not.toContain('to see your cases or sft web to open the Shift board')
         expect(requests[0]?.split('Acceptance marker').length).toBe(2)
@@ -313,7 +313,7 @@ test.skipIf(!Bun.which('codex'))(
       await mkdir(join(root, '.shift'))
       const body = `Unique restored letter body. ${'Long fixture line. '.repeat(3000)}End of restored letter.`
       archive.seed(root, LETTER.replace('fixing tests', body), BOARD)
-      const owner = join(root, '.shift/OWNER.md')
+      const owner = join(root, '.shift/USER.md')
       await writeFile(owner, 'Session fixture marker.')
       const doc = join(root, 'docs/behavior.md')
       await mkdir(join(root, 'docs'))
@@ -408,7 +408,7 @@ trust_level = "trusted"
         expect(JSON.stringify(after.input).split('Session fixture marker.')).toHaveLength(2)
       }
       const appended = JSON.stringify(changed.input.slice(resumed.input.length))
-      expect(appended).toContain('OWNER.md` changed outside your tools')
+      expect(appended).toContain('USER.md` changed outside your tools')
       expect(appended.split('Verification (changed)')).toHaveLength(2)
       expect(appended).not.toContain('Stable neighbor')
       expect(appended).not.toContain('Project procedures')

@@ -30,7 +30,7 @@ export function recordKey(name, session) {
 }
 
 function revisionConflict(name) {
-  const label = name === 'board.md' ? 'BOARD.md' : name
+  const label = name === 'board.md' ? 'BOARD.md' : name === 'OWNER.md' ? 'USER.md' : name
   return new Error(`${label} changed. Reread the whole record, review the changes and reapply only the edits still needed.`)
 }
 

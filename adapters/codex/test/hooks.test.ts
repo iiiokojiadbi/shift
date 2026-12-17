@@ -31,7 +31,7 @@ async function fixture(fresh = false) {
   await mkdir(join(root, 'docs'))
   await writeFile(transcript, '')
   await writeFile(join(root, '.shift/BOARD.md'), BOARD)
-  await writeFile(join(root, '.shift/OWNER.md'), 'Unrelated decision marker.')
+  await writeFile(join(root, '.shift/USER.md'), 'Unrelated decision marker.')
   await writeFile(join(root, '.shift/settings.toml'), '[files]\nalways = ["details.txt"]\n[docs]\ndirs = ["docs", "later"]\ntoc = true\n')
   await writeFile(join(root, 'details.txt'), 'Initial details.')
   const doc = join(root, 'docs/example.md')
@@ -188,12 +188,12 @@ test('a session served by the hooks keeps its reading for the shift it settles',
 test('display commands preserve pending notes and only match a complete leading command', async () => {
   const { root, hook, rawHook } = await fixture()
   await hook('SessionStart')
-  await appendFile(join(root, '.shift/OWNER.md'), '\nNew decision.')
+  await appendFile(join(root, '.shift/USER.md'), '\nNew decision.')
   const submit = (prompt: string) => rawHook('UserPromptSubmit', { prompt })
   expect(await submit('//shift-tasks extra')).toEqual({ continue: false, stopReason: 'Usage: //shift-tasks' })
   expect((await submit('/shift-tasks')).continue).toBe(false)
   const next = await hook('UserPromptSubmit', { prompt: 'Please explain //unshift.' })
-  expect(next).toContain('OWNER.md` changed outside')
+  expect(next).toContain('USER.md` changed outside')
   expect(next).not.toContain('No shifts in this project')
   expect(await submit('//shift_sizes/file')).toEqual({})
   expect(await submit('///shift')).toEqual({})
@@ -245,10 +245,10 @@ test('installed hooks send targeted changes and actionable diagnostics once', as
   await hook('PreToolUse')
   await appendFile(doc, '\n## Verify\nSee [missing](gone.md).\n')
   await writeFile(
-    join(root, '.shift/OWNER.md'),
+    join(root, '.shift/USER.md'),
     '- Unrelated decision marker.\n  Permanent\n- A decision made during the tool.\n  Permanent\n',
   )
-  expect(await hook('PostToolUse')).toContain('OWNER.md` changed')
+  expect(await hook('PostToolUse')).toContain('USER.md` changed')
   const update = await hook('UserPromptSubmit')
   expect(update).toContain('Verify')
   expect(update).toContain('gone.md')
@@ -459,32 +459,32 @@ async function recordPatch(transcript: string, path: string, unified_diff: strin
 test('a completed nested patch is recognized while another edit in the same interval is reported', async () => {
   const { root, transcript, hook } = await fixture()
   await hook('SessionStart')
-  const path = join(root, '.shift/OWNER.md')
+  const path = join(root, '.shift/USER.md')
   await writeFile(path, 'Changed by nested patch.\n')
   await recordPatch(transcript, path, '@@ -1 +1 @@\n-Unrelated decision marker.\n\\ No newline at end of file\n+Changed by nested patch.\n')
   await appendFile(join(root, '.shift/BOARD.md'), '\nExternal decision.\n')
   const note = await hook('PreToolUse')
   expect(note).toContain('BOARD.md` changed outside')
-  expect(note).not.toContain('OWNER.md` changed outside')
+  expect(note).not.toContain('USER.md` changed outside')
   await hook('PostToolUse')
   await appendFile(path, 'External update.\n')
-  expect(await hook('UserPromptSubmit')).toContain('OWNER.md` changed outside')
+  expect(await hook('UserPromptSubmit')).toContain('USER.md` changed outside')
   const guide = { tool_name: 'mcp__shift__shift_guide' }
   await hook('PreToolUse', guide)
   await appendFile(path, 'Another external update.\n')
-  expect(await hook('PostToolUse', guide)).toContain('OWNER.md` changed outside')
+  expect(await hook('PostToolUse', guide)).toContain('USER.md` changed outside')
   expect(await hook('UserPromptSubmit')).toBe('')
 })
 
 test('a completed patch cannot claim another writer’s change elsewhere in the same file', async () => {
   const { root, transcript, hook } = await fixture()
-  const path = join(root, '.shift/OWNER.md')
+  const path = join(root, '.shift/USER.md')
   await writeFile(path, 'Original decision.\nAnother decision.\n')
   await hook('SessionStart')
   await hook('PreToolUse')
   await writeFile(path, 'Patched decision.\nExternal decision.\n')
   await recordPatch(transcript, path, '@@ -1 +1 @@\n-Original decision.\n+Patched decision.\n')
-  expect(await hook('PostToolUse')).toContain('OWNER.md` changed outside')
+  expect(await hook('PostToolUse')).toContain('USER.md` changed outside')
   expect(await hook('UserPromptSubmit')).toBe('')
 })
 
@@ -752,7 +752,7 @@ test('one MCP connection follows the hook project for import, edit and knowledge
   const loose = join(other, '.shift', name)
   await mkdir(join(other, '.shift/knowledge'), { recursive: true })
   await writeFile(join(other, '.shift/BOARD.md'), BOARD)
-  await writeFile(join(other, '.shift/OWNER.md'), '- Existing owner rule.')
+  await writeFile(join(other, '.shift/USER.md'), '- Existing owner rule.')
   await writeFile(loose, '---\nkind: glossary\n---')
   await hook('SessionStart')
   const child = spawn('bun', [join(archive.plugin, 'runtime.js'), 'mcp'], {
@@ -886,11 +886,11 @@ test('subagent hooks cannot restore the main letter or initiate a shift', async 
   )
 })
 
-test('a worker launch survives hook restart and direct calls leave the neighbouring main receipt intact', async () => {
+async function workerFixture() {
   const { rawHook, home, root } = await fixture(true)
   await writeFile(join(root, '.shift/workspace-id'), '3ae6434e-2939-48f5-bc7d-f64660177371')
   await writeFile(
-    join(root, '.shift/OWNER.md'),
+    join(root, '.shift/USER.md'),
     '- Unrelated decision\n  Permanent\n- Lead rule\n  Permanent main\n- Helper rule\n  Permanent worker',
   )
   const mainBlock = (await rawHook('SessionStart')).hookSpecificOutput?.additionalContext
@@ -906,9 +906,14 @@ test('a worker launch survives hook restart and direct calls leave the neighbour
     archive.query(root, { action: 'working-write', changes: { 'SHIFT.md': { revision: current['SHIFT.md']?.revision ?? '', text } } })
   }
   await writeFile(join(root, '.shift/GLOSSARY.md'), 'Shared term.')
+  await bindRole(dir, worker, root, 'worker')
+  return { rawHook, home, root, saved, original, worker, writeMap }
+}
+
+test('a worker launch survives hook restart without changing the neighbouring main receipt', async () => {
+  const { rawHook, root, saved, original, worker, writeMap } = await workerFixture()
   writeMap('# Map\n\n## Documents\nOriginal map.\n')
   const settings = await readFile(join(root, '.shift/settings.toml'))
-  await bindRole(dir, worker, root, 'worker')
   expect(await rawHook('SessionStart', { session_id: 'worker' })).toMatchObject({
     hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: expect.stringContaining('Original map.') },
   })
@@ -945,7 +950,13 @@ test('a worker launch survives hook restart and direct calls leave the neighbour
     expect(await observe()).toEqual({})
   }
   expect(await readFile(saved)).toEqual(original)
+})
 
+async function directWorkerCalls() {
+  const { rawHook, home, root, saved, original, writeMap } = await workerFixture()
+  writeMap('# Map\n\n## Documents\nReplacement map.\n')
+  await rawHook('SessionStart', { session_id: 'worker' })
+  await rawHook('SubagentStart', { agent_id: 'child' })
   const call = (name: string, args: object = {}, threadId = 'scope', sessionId?: string) => ({
     id: 1,
     method: 'tools/call',
@@ -962,19 +973,29 @@ test('a worker launch survives hook restart and direct calls leave the neighbour
     if (code) throw new Error(errors)
     return JSON.parse(output).result
   }
+  return { call, mcp, rawHook, home, root, saved, original }
+}
+
+test('direct worker calls leave the main receipt intact and count native status once', async () => {
+  const { call, mcp, root, saved, original } = await directWorkerCalls()
   for (const after of ['wait', 'continue']) {
     const refused = await mcp(call('shift', { letter: '.shift/letter.md', after, review: 'updated' }))
     expect(refused.isError).toBe(true)
     expect(refused.content[0].text).toContain('level 1')
   }
   expect((await mcp(call('shift_status'))).content[0].text).toContain('App Server')
+  const counts = execFileSync('bun', [join(archive.plugin, 'workspace/cli.mjs'), 'usage', '--project', '.', '--json'], {
+    cwd: root,
+    encoding: 'utf8',
+  })
+  expect(JSON.parse(counts)).toContainEqual({ name: 'shift_status', calls: 1, items: 1 })
   const listing = await mcp({ id: 1, method: 'tools/list' })
   expect(listing.tools.map((tool: { name: string }) => tool.name)).toContain('shift_start')
   expect(await mcp(call('shift_setup', { section: 'tasks' }, 'worker'))).toMatchObject({ isError: true })
   expect((await mcp(call('doc_outline', { path: 'docs/example.md' }, 'worker'))).content[0].text).toContain('A fixture')
   const reply = await mcp(call('shift_read', { path: '.shift/SHIFT.md', section: 'Documents' }, 'child', 'scope'))
   expect(reply.content[0].text).toBe('## Documents\nReplacement map.')
-  expect(await mcp(call('shift_read', { path: '.shift/OWNER.md' }, 'child', 'scope'))).toMatchObject({ isError: true })
+  expect(await mcp(call('shift_read', { path: '.shift/USER.md' }, 'child', 'scope'))).toMatchObject({ isError: true })
   expect(await mcp(call('shift_read', { path: '.shift/SHIFT.md' }, 'child', 'different-session'))).toMatchObject({ isError: true })
   expect(await mcp(call('shift_record', { action: 'import' }, 'child', 'scope'))).toMatchObject({ isError: true })
   const [snapshot] = archive.query<{ id: string }[]>(root, { action: 'context-list', kind: 'prepared', session: 'child' })
@@ -993,6 +1014,11 @@ test('a worker launch survives hook restart and direct calls leave the neighbour
     text: reply.content[0].text,
   })
 
+  expect(await readFile(saved)).toEqual(original)
+})
+
+test('direct calls with a daemon preserve worker restrictions and independent notices', async () => {
+  const { call, mcp, rawHook, home, root, saved, original } = await directWorkerCalls()
   await mkdir(join(home, 'app-server-control'))
   let daemonReply: 'absent' | 'unloaded' | 'denied' = 'absent'
   const server = Bun.serve({
@@ -1345,7 +1371,7 @@ test('a project started mid-turn discovers memory-only support before the first 
   await hook('UserPromptSubmit', { prompt: 'Start' })
   await mkdir(join(root, '.shift'), { recursive: true })
   await writeFile(join(root, '.shift/BOARD.md'), BOARD)
-  await writeFile(join(root, '.shift/OWNER.md'), 'none')
+  await writeFile(join(root, '.shift/USER.md'), 'none')
   for (const total_tokens of [60000, 206137]) {
     const info = { model_context_window: 258400, last_token_usage: { total_tokens } }
     await appendFile(transcript, JSON.stringify({ payload: { type: 'token_count', info } }) + '\n')
@@ -1363,7 +1389,7 @@ test('child hooks restore shared records once per completed replacement without 
   await appendFile(transcript, '{"kind":"compacted"}\n{"type":"compac')
   expect(await hook('UserPromptSubmit', child)).toBe('')
   await appendFile(transcript, 'ted"}\n')
-  await writeFile(join(root, '.shift/OWNER.md'), '- New worker rule\n  Permanent worker\n- Private rule\n  Permanent main')
+  await writeFile(join(root, '.shift/USER.md'), '- New worker rule\n  Permanent worker\n- Private rule\n  Permanent main')
   expect(await hook('UserPromptSubmit', { ...child, session_id: 'other' })).toBe('')
   const results = await Promise.all(['UserPromptSubmit', 'PreToolUse'].map(event => hook(event, child)))
   expect(results.filter(Boolean)).toHaveLength(1)
@@ -1392,9 +1418,9 @@ test('worker resume appends a notice only when the transcript retained the origi
   const row = JSON.parse('{"type":"response_item","payload":{"type":"message","role":"developer","content":[]}}')
   row.payload.content.push({ text: first })
   await appendFile(transcript, JSON.stringify(row) + '\n')
-  await writeFile(join(root, '.shift/OWNER.md'), 'Updated decision marker.')
+  await writeFile(join(root, '.shift/USER.md'), 'Updated decision marker.')
   const change = await start('resume')
-  expect(change).toContain('~ .shift/OWNER.md')
+  expect(change).toContain('~ .shift/USER.md')
   expect(change).not.toContain('Updated decision marker.')
   expect(change).not.toContain('worker instructions')
   expect(await hook('UserPromptSubmit', { session_id: session, prompt: 'next' })).toBe('')
@@ -1406,7 +1432,7 @@ test('client ceilings and fork evidence apply before giving a thread its first b
   const { root, home, transcript } = await fixture(true)
   const dir = join(home, 'roles')
   const fileFor = (id: string) => join(dir, 'session-' + createHash('sha256').update(id).digest('hex') + '.json')
-  await writeFile(join(root, '.shift/OWNER.md'), '- Private marker\n  Permanent main\n- Shared marker\n  Permanent worker')
+  await writeFile(join(root, '.shift/USER.md'), '- Private marker\n  Permanent main\n- Shared marker\n  Permanent worker')
   const start = (id: string, profile = 'auto', source = 'startup', event = 'SessionStart') =>
     runHook({ hook_event_name: event, session_id: id, cwd: root, transcript_path: transcript, source }, dir, fileFor(id), {
       clients: async () => '[clients]\ncodex = "' + profile + '"',

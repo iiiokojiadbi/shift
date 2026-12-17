@@ -80,18 +80,7 @@ declare module 'claude-code' {
     mcp__shift__shift: { letter: string; after: ShiftAfter; review: ShiftReview; about?: string }
     mcp__shift__shift_start: { language?: 'ru' | 'en'; sources?: string[] }
     mcp__shift__shift_guide: {
-      section?:
-        | 'board'
-        | 'owner'
-        | 'glossary'
-        | 'knowledge'
-        | 'mechanism'
-        | 'docs'
-        | 'editing'
-        | 'letter'
-        | 'flow'
-        | 'records'
-        | 'migration'
+      section?: 'board' | 'user' | 'glossary' | 'knowledge' | 'mechanism' | 'docs' | 'editing' | 'letter' | 'flow' | 'records' | 'migration'
     }
     mcp__shift__shift_sizes: { role?: 'main' | 'worker'; details?: boolean }
     mcp__shift__shift_record: {
@@ -162,7 +151,7 @@ declare module 'claude-code' {
       started: boolean
       // The doctrine for the system prompt with the tools this project shows, set at the session's start.
       doctrine: string | null
-      // SHIFT.md, OWNER.md, GLOSSARY.md as one block, read at the session's start and after each shift.
+      // SHIFT.md, USER.md, GLOSSARY.md as one block, read at the session's start and after each shift.
       files: string | null
       // The session the block was read for: a resume or a /clear in the same process starts no session, so a new id
       // is what tells the block to be read again.

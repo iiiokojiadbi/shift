@@ -501,7 +501,7 @@ test('a superseded section cannot replace the current view or report a stale err
 
 test('language keeps the current document mounted without fetching it again', async t => {
   const { page, url, cwd } = await workspace(t)
-  await writeFile(join(cwd, '.shift/OWNER.md'), '## Rules\n\nA decision')
+  await writeFile(join(cwd, '.shift/USER.md'), '## Rules\n\nA decision')
   await page.goto(url)
   await page.locator('[data-page=decisions]').click()
   assert.equal(await page.getByRole('button', { name: 'Исходник', exact: true }).count(), 0)
@@ -732,7 +732,7 @@ test('all cases nests visible children with their epic across sorting, filters a
 test('SHIFT lists current records, keeps the map interactive and leaves OWNER in Decisions', async t => {
   const { page, cwd, url, run } = await workspace(t)
   const put = (name, text) => writeFile(join(cwd, '.shift', name), text)
-  await put('OWNER.md', '## Rules\n\n- Ours\n  Permanent')
+  await put('USER.md', '## Rules\n\n- Ours\n  Permanent')
   await put('settings.toml', 'schema_version = 3\n[files]\nglossary = "terms.md"\n')
   const glossary = '# Terms\n\n## Device\nVariants: devices\nMeans: The **current** term.'
   await writeFile(join(cwd, 'terms.md'), glossary)
@@ -770,7 +770,7 @@ test('SHIFT lists current records, keeps the map interactive and leaves OWNER in
   )
   const root = new URL(url)
   const api = `${root.origin}/api/project/${root.searchParams.get('project')}/records`
-  for (const name of ['OWNER.md', 'letter.md', '../terms.md', 'knowledge/traps.md', 'settings.toml']) {
+  for (const name of ['USER.md', 'letter.md', '../terms.md', 'knowledge/traps.md', 'settings.toml']) {
     assert.equal((await fetch(`${api}?id=${encodeURIComponent(name)}`)).status, 400)
   }
   assert.equal((await fetch(`${api}?id=BOARD.md`, { method: 'POST' })).status, 405)
@@ -783,7 +783,7 @@ test('SHIFT lists current records, keeps the map interactive and leaves OWNER in
 
 test('owner navigation hides groups and keeps both directions of a legacy footnote', async t => {
   const { page, cwd, url } = await workspace(t)
-  const owner = join(cwd, '.shift/OWNER.md')
+  const owner = join(cwd, '.shift/USER.md')
   await writeFile(owner, '## [Other](docs/guide.md)\n\nText[^1]\n\n[^1]: Source')
   await page.goto(url)
   await page.locator('[data-page=decisions]').click()
@@ -1537,7 +1537,7 @@ test('visual Markdown uses English shortcuts in Russian, with a mapped section p
   await page.getByText('Section body').waitFor()
 })
 
-test('workspace Markdown saves mapped files conditionally and validates the archived owner record', async t => {
+test('workspace Markdown saves mapped files conditionally and validates the archived user record', async t => {
   const { cwd, url, run } = await workspace(t)
   const root = new URL(url)
   const api = section => `${root.origin}/api/project/${root.searchParams.get('project')}/${section}`
@@ -1572,7 +1572,7 @@ test('workspace Markdown saves mapped files conditionally and validates the arch
   const rule = '## Rules\n\n- Check before saving.\n  Permanent'
   assert.equal((await save('decisions', owner.revision, rule)).status, 200)
   assert.equal(run('decisions'), rule)
-  await assert.rejects(readFile(join(cwd, '.shift/OWNER.md')), { code: 'ENOENT' })
+  await assert.rejects(readFile(join(cwd, '.shift/USER.md')), { code: 'ENOENT' })
   assert.equal((await save('decisions', owner.revision, 'none')).status, 409)
   assert.equal((await save('history', owner.revision, 'none')).status, 405)
 })
@@ -1588,7 +1588,7 @@ async function saveRecord(page) {
   await page.locator('article:not([inert]) [name=record]').waitFor()
 }
 
-test('workspace Markdown edits a section in place, keeps drafts on conflict and saves owner rules', async t => {
+test('workspace Markdown edits a section in place, keeps drafts on conflict and saves user rules', async t => {
   const { page, url, cwd, run } = await workspace(t)
   const file = join(cwd, 'docs/guide.md')
   await mkdir(join(cwd, 'docs'))
@@ -1597,7 +1597,7 @@ test('workspace Markdown edits a section in place, keeps drafts on conflict and 
   const original = '---\ndescription: Project\n---\n\n## Rules\n<!-- shift:summary Keep this. -->\n\nStart\n\n## Elsewhere\n\nKeep.'
   await writeFile(file, original)
   await writeFile(join(cwd, '.shift/SHIFT.md'), map)
-  await writeFile(join(cwd, '.shift/OWNER.md'), '## Rules\n\n- First rule\n  Permanent\n- Next rule\n  Until tested')
+  await writeFile(join(cwd, '.shift/USER.md'), '## Rules\n\n- First rule\n  Permanent\n- Next rule\n  Until tested')
   await page.goto(url)
   const button = name => page.locator('#content').getByRole('button', { name, exact: true })
   await page.locator('[data-page=map]').click()
@@ -1795,7 +1795,7 @@ test('glossary fields look the same in SHIFT, session files, reads and retained 
 
 test('workspace Markdown shows immutable context and saved files without source controls', async t => {
   const { page, url } = await workspace(t)
-  const context = '<file path=".shift/OWNER.md">\n## Inside\n\n**Text**\n</file>'
+  const context = '<file path=".shift/USER.md">\n## Inside\n\n**Text**\n</file>'
   const snap = {
     id: 'c-1',
     at: new Date().toISOString(),
@@ -1827,7 +1827,7 @@ test('workspace Markdown shows immutable context and saved files without source 
   await controls.locator('article', { hasText: 'Follow the project rules.' }).waitFor()
   await controls.locator('article strong', { hasText: 'Text' }).waitFor()
   await controls.locator('article h1', { hasText: 'Glossary' }).waitFor()
-  assert.deepEqual(await controls.locator(':scope > h3').allTextContents(), ['Инструкция', 'OWNER.md', 'docs/terms.md'])
+  assert.deepEqual(await controls.locator(':scope > h3').allTextContents(), ['Инструкция', 'USER.md', 'docs/terms.md'])
   assert.equal(await controls.locator('article').count(), 3)
   assert.equal(await button('Изменить').count(), 0)
   assert.equal(await button('Исходник').count(), 0)
@@ -1926,7 +1926,7 @@ test('continue after a code block without Enter and send a task list comment wit
 test('a new OWNER bullet with a hard break keeps the duration of both decisions', async t => {
   const { page, run, cwd, url } = await workspace(t)
   const initial = '# Owner\n\n## Policy\n\n- Existing rule\n  Until merged'
-  await writeFile(join(cwd, '.shift/OWNER.md'), initial)
+  await writeFile(join(cwd, '.shift/USER.md'), initial)
   await page.goto(url)
   await page.locator('[data-page=temporary]').click()
   await page.locator('article li').click()
@@ -2058,7 +2058,7 @@ test('command lists scroll inside the frame and stop at the last command', async
 test('erasing decision text never demotes a group or merges its rules', async t => {
   const { page, run, cwd, url } = await workspace(t)
   const source = '# Owner\n\n## Language\n\n- One\n  Permanent main\n- Two\n  Permanent main\n\n## Deploy\n\n- Verify\n  Until done'
-  await writeFile(join(cwd, '.shift/OWNER.md'), source)
+  await writeFile(join(cwd, '.shift/USER.md'), source)
   await page.goto(url)
   const doc = page.locator('[name=record]')
   const press = key => page.keyboard.press(key)
@@ -2151,7 +2151,7 @@ test('empty case rows and idea headings keep their outer structure on repeated d
 test('owner navigation shows two pages and both block menus offer only group and rule', async t => {
   const { page, run, cwd, url } = await workspace(t)
   const initial = '# Решения\n\n## Работа с делами\n\n- Сохранить итог.\n  Permanent'
-  await writeFile(join(cwd, '.shift/OWNER.md'), initial)
+  await writeFile(join(cwd, '.shift/USER.md'), initial)
   await page.goto(url)
   const permanent = page.locator('[data-page=decisions]')
   await permanent.click()
@@ -2182,9 +2182,9 @@ test('owner navigation shows two pages and both block menus offer only group and
   assert.doesNotMatch(await page.locator('article').textContent(), /Permanent/)
 })
 
-test('owner decisions infer the duration, edit a condition and preserve a concurrent CLI change', async t => {
+test('user decisions infer the duration, edit a condition and preserve a concurrent CLI change', async t => {
   const { page, run, cwd, url } = await workspace(t)
-  await writeFile(join(cwd, '.shift/OWNER.md'), 'none')
+  await writeFile(join(cwd, '.shift/USER.md'), 'none')
   await page.goto(url)
   const editor = page.locator('[name=record]')
   const button = name => page.getByRole('button', { name, exact: true })
@@ -2231,7 +2231,7 @@ test('a grouped owner edit keeps linked tasks, formatted conditions and the othe
   const { page, cwd, url, run } = await workspace(t)
   const initial =
     '# Owner\r\n\r\n## [Deploy](docs/deploy.md)\r\n\r\n- First\r\n  [tasks CASE-5] · Permanent\r\n- **Second**\r\n  [tasks CASE-2, CASE-3] · Until `done`\r\n'
-  await writeFile(join(cwd, '.shift/OWNER.md'), initial)
+  await writeFile(join(cwd, '.shift/USER.md'), initial)
   await page.goto(url)
   await page.locator('[data-page=temporary]').click()
   await page.locator('article li').click()
@@ -2253,7 +2253,7 @@ test('a grouped owner edit keeps linked tasks, formatted conditions and the othe
 
 test('owner headings and rules keep their positions when editing starts', async t => {
   const { page, cwd, url } = await workspace(t)
-  await writeFile(join(cwd, '.shift/OWNER.md'), '## First\n\n- First rule\n  Permanent\n\n## Second\n\n- Second rule\n  Permanent')
+  await writeFile(join(cwd, '.shift/USER.md'), '## First\n\n- First rule\n  Permanent\n\n## Second\n\n- Second rule\n  Permanent')
   await page.goto(url)
   await page.locator('[data-page=decisions]').click()
   const positions = () =>
@@ -2566,7 +2566,7 @@ test('permanent group recipients expand around the current choice and cover new 
   assert.equal(await pickers.count(), 0)
 })
 
-test('the owner gutter stays in place between a group heading and an empty view', async t => {
+test('the user gutter stays in place between a group heading and an empty view', async t => {
   const { page, url, run } = await workspace(t)
   run('decisions', 'permanent', 'First', '--group', 'Group')
   await page.goto(url)
@@ -2600,7 +2600,7 @@ test('owner headings move whole groups with their recipient, conditions and ungr
   const c = '## Gamma\n\n- Five\n  Until ready\n- Six\n  Until deployed'
   const d = '## Delta\n\n- Seven\n  Until reviewed'
   const source = [prefix, a, b, c, d].join('\n\n')
-  await writeFile(join(cwd, '.shift/OWNER.md'), source)
+  await writeFile(join(cwd, '.shift/USER.md'), source)
   await page.goto(url)
   await page.locator('[data-page=decisions]').click()
   const editor = page.locator('[name=record]')
@@ -2632,7 +2632,7 @@ test('literal tags and repeated owner headings keep the original recipients and 
   const a = '## Alpha\n\n- First <path>\n  Permanent worker\n- Wait A\n  Until ready'
   const b = '## Beta <kbd>Tab</kbd>\n\n- Private <src>\n  Permanent main\n- Next\n  Permanent main\n- Wait B\n  Until ready'
   const c = '## Alpha\n\n- Last\n  Permanent\n- Wait C\n  Until checked'
-  await writeFile(join(cwd, '.shift/OWNER.md'), [a, b, c].join('\n\n'))
+  await writeFile(join(cwd, '.shift/USER.md'), [a, b, c].join('\n\n'))
   await page.goto(url)
   await page.locator('[data-page=decisions]').click()
   const editor = page.locator('[name=record]')
@@ -2669,7 +2669,7 @@ test('owner list controls follow a single rule for insert, drag, duplicate and d
   const { page, cwd, url, run } = await workspace(t)
   const long = 'A long decision '.repeat(13).trim()
   const source = `## Group\n\n- ${long}\n  Permanent main\n- Second\n  Permanent main\n- Third\n  Permanent main`
-  await writeFile(join(cwd, '.shift/OWNER.md'), source)
+  await writeFile(join(cwd, '.shift/USER.md'), source)
   await page.goto(url)
   await page.locator('[data-page=decisions]').click()
   const items = page.locator('[name=record] li')
@@ -2717,7 +2717,7 @@ test('temporary owner list controls move the condition with its rule', async t =
   const first = '- First\n  Until reviewed'
   const second = '- Second\n  Until #123 closes'
   const third = '- Third\n  Until ready'
-  await writeFile(join(cwd, '.shift/OWNER.md'), `## Group\n\n${first}\n${second}\n${third}`)
+  await writeFile(join(cwd, '.shift/USER.md'), `## Group\n\n${first}\n${second}\n${third}`)
   await page.goto(url)
   await page.locator('[data-page=temporary]').click()
   const items = page.locator('[name=record] li')
@@ -2732,7 +2732,7 @@ test('temporary owner list controls move the condition with its rule', async t =
 test('unnamed and migrated permanent groups start shared and a moved rule adopts its destination', async t => {
   const { page, cwd, run, url } = await workspace(t)
   await writeFile(
-    join(cwd, '.shift/OWNER.md'),
+    join(cwd, '.shift/USER.md'),
     '# Rules\n\n- No heading\n  Permanent\n- Same group\n  Permanent\n\n## Expiry\n\n- Temporary\n  Until done\n\n## Legacy\n\n- Old\n  Permanent\n\n## Agents\n\n- Other\n  Permanent worker',
   )
   await page.goto(url)
@@ -3059,7 +3059,7 @@ test('context size separates worker, previews and on-demand files and opens file
   await mkdir(join(cwd, 'docs'))
   await writeFile(join(cwd, 'docs/guide.md'), '## Example\n\nOnly visible on opening')
   await writeFile(join(cwd, '.shift/letter.md'), 'Private draft text')
-  await writeFile(join(cwd, '.shift/OWNER.md'), '## Rules\n\n- Main only\n  Permanent main\n')
+  await writeFile(join(cwd, '.shift/USER.md'), '## Rules\n\n- Main only\n  Permanent main\n')
   await writeFile(
     join(cwd, '.shift/SHIFT.md'),
     '# Map\n<!-- shift:docs — generated -->\n- `docs/guide.md` — Guide\n- `docs/extra.md` — Private\n<!-- /shift:docs -->\n',
@@ -3095,7 +3095,7 @@ test('context size separates worker, previews and on-demand files and opens file
   await view.getByText('Worker', { exact: true }).click()
   await view.getByText('Воркер получает общие записи без продолжения сдвига.').waitFor()
   assert.equal(await view.locator('[data-size=continuation]').count(), 0)
-  await open('OWNER.md').click()
+  await open('USER.md').click()
   await view.getByText('none', { exact: true }).waitFor()
   assert.doesNotMatch(await view.textContent(), /Main only/)
   await view.locator('.back').click()
@@ -3151,7 +3151,7 @@ test('decision tabs guard drafts before fetching and restore editing on a failed
     '- Three',
     '  Permanent worker',
   ].join('\n')
-  await writeFile(join(cwd, '.shift/OWNER.md'), source)
+  await writeFile(join(cwd, '.shift/USER.md'), source)
   await page.goto(url)
   const loaded = page.waitForResponse('**/decisions?view=edit')
   await page.locator('[data-page=decisions]').click()
@@ -3205,7 +3205,7 @@ test('OWNER budgets measure both roles and editing a mixed group preserves each 
     '## Others',
     ...Array.from({ length: 80 }, (_, i) => `- Rule ${i} ${' keep'.repeat(36)}\n  Permanent main`),
   ].join('\n')
-  await writeFile(join(cwd, '.shift/OWNER.md'), source)
+  await writeFile(join(cwd, '.shift/USER.md'), source)
   await page.goto(url)
   await page.locator('[data-page=decisions]').click()
   const editor = page.locator('[name=record]')
@@ -3251,7 +3251,7 @@ test('OWNER budgets measure both roles and editing a mixed group preserves each 
     owner.children.filter(item => item.kind === 'ownerGroup').map(item => item.path),
     ['Mixed', 'Others'],
   )
-  await page.getByRole('button', { name: 'OWNER.md', exact: true }).click()
+  await page.getByRole('button', { name: 'USER.md', exact: true }).click()
   await page.locator('[data-size=ownerGroup]').first().waitFor()
 })
 

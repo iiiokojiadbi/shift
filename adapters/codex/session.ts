@@ -34,6 +34,7 @@ import {
   NOT_STARTED,
   type Note,
   observeContext,
+  observeUsage,
   type Project,
   type Reading,
   readingPath,
@@ -268,6 +269,10 @@ export class Session {
       if (!project.started) {
         if (name !== START_TOOL) throw new Error(NOT_STARTED)
       } else if (!project.settings.enabled) throw new Error('Shift is disabled in this project.')
+      if (name === 'shift_tasks' || name === 'unshift') {
+        await observeUsage(project, name)
+        checkRole()
+      }
       if (name === 'shift_tasks') return tasksView(project)
       if (name === 'unshift') {
         const last = await resumeShift(project)

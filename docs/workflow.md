@@ -30,7 +30,7 @@ You can append a request to a shift or restore action. In the original chat a wa
 
 ### Client profiles
 
-Use the same package for the main chat and its helpers. A **Sub** session gets the shared map, glossary and decisions addressed to workers or everyone. It can receive change notices and use `shift_read`, plus `doc_outline` and `docs_mentioning` for [Managed or Shadow Docs](records.md#documentation-sources-and-modes) when the host offers tools. A native child and a session explicitly limited to `sub` have read access only. The main chat owns the board, owner decisions, letters and shifts. Only main receives shift reminders and controls compaction.
+Use the same package for the main chat and its helpers. A **Sub** session gets the shared map, glossary and decisions addressed to workers or everyone. It can receive change notices and use `shift_read`, plus `doc_outline` and `docs_mentioning` for [Managed or Shadow Docs](records.md#documentation-sources-and-modes) when the host offers tools. A native child and a session explicitly limited to `sub` have read access only. The main chat owns the board, user decisions, letters and shifts. Only main receives shift reminders and controls compaction.
 
 For a dedicated process, run `SHIFT_PROFILE=sub pi` or `SHIFT_PROFILE=sub omp`. To limit a host across projects, create `~/.shift/clients.toml` in your home directory. The keys are the [host identifiers](../core/src/observed-context.ts) in `CONTEXT_HOSTS`. Use one line per host. This example keeps pi in its usual role, limits OMP to shared knowledge and disables Shift for the shared service.
 
@@ -87,7 +87,7 @@ For example, run `hc run --bg --name reviewer codex --no-daemon` from your main 
 
 To check the relationship, run `hc get <terminal-id> --json` and inspect `parent`. A terminal ID in that field identifies the parent. A top-level terminal has `parent: null`. If the launcher already identified a worker, a failed lookup leaves it with read access only. If the lookup was needed to identify the caller, Shift withholds its tools for that launch. Check that the host can run `hc get` for the terminal, then reopen the chat.
 
-In a project with Shift enabled, a Herdr worker receives short instructions, the current map for its role (`SHIFT.md`), applicable [owner decisions](records.md#ownermd-glossarymd-shiftmd) and project terms (`GLOSSARY.md`) with its first task and again after compaction. It can open a mapped document with `shift_read`, inspect its headings with `doc_outline`, or find references with `docs_mentioning` where configured. The main chat owns the board, letters and shifts. Workers keep their role through compaction and resume.
+In a project with Shift enabled, a Herdr worker receives short instructions, the current map for its role (`SHIFT.md`), applicable [user decisions](records.md#usermd-glossarymd-shiftmd) and project terms (`GLOSSARY.md`) with its first task and again after compaction. It can open a mapped document with `shift_read`, inspect its headings with `doc_outline`, or find references with `docs_mentioning` where configured. The main chat owns the board, letters and shifts. Workers keep their role through compaction and resume.
 
 In `auto`, a live worker terminal with a parent ID verified by `hc get` receives [shared edit access](#client-profiles) unless a [named role](#named-terminal-workers) limits it to reading. Use `SHIFT_PROFILE=sub` for a read-only launch. The host controls shell and filesystem access.
 
@@ -108,14 +108,14 @@ Ask the agent to read the current map with `shift_read(path=".shift/SHIFT.md")` 
 
 - The **board** gives the stage goals and current shared focus. The current **letter** gives the agent's next step, what remains to verify and what to hold.
 - At startup and after each shift, the main agent sees one line of **task counts** in its context. For example, `Cases · To Do 3 · Hold 2 · In Progress 1 | Idea groups 4`. Each active case or epic counts once. Done and archived cards are excluded. An idea group counts once regardless of its points. The totals are a snapshot. Use `sft case list` or `sft idea list` for current details.
-- The [documentation map](#use-shadow-docs) points to project docs and local lessons. Every new main chat receives the owner decisions it needs from **OWNER.md**, along with the **glossary**. In [Decisions](workspace.md#edit-documentation-and-owner-decisions), choose `main`, `all` or `worker` for each group of permanent decisions. New groups and groups without a recipient default to `all`.
+- The [documentation map](#use-shadow-docs) points to project docs and local lessons. Every new main chat receives the user decisions it needs from **USER.md**, along with the **glossary**. In [Decisions](workspace.md#edit-documentation-and-user-decisions), choose `main`, `all` or `worker` for each group of permanent decisions. New groups and groups without a recipient default to `all`.
 - By default, the agent receives the current letter and nine earlier descriptions. It can read the full records of any retained shift by ID. Change `[history] full` and `brief` for a different window.
 
 Current internal records are Markdown in `.shift/history.db`, alongside the saved shifts. Shift keeps this directory private by default. The agent can replace a line range, an exact passage or a complete record at its current revision. A temporary Markdown draft supports longer edits. Project documentation stays in its own files. [Records and settings](records.md)
 
 ## Cases and ideas
 
-Use the Shift board for cases and ideas. Keep case decisions and verified results on the card, project rules in [OWNER.md](records.md#ownermd-glossarymd-shiftmd) and the next step in the letter. You can shift without creating a case.
+Use the Shift board for cases and ideas. Keep case decisions and verified results on the card, project rules in [USER.md](records.md#usermd-glossarymd-shiftmd) and the next step in the letter. You can shift without creating a case.
 
 ### Using the Shift board
 
@@ -128,4 +128,4 @@ Run `sft` for the command map. Use `sft idea` to capture thoughts before opening
 3. Use the returned revision to update fields. For one criterion or decision, run `sft case item --help`. Writes print short receipts by default. Keep decisions and verified results on the card. Run `sft case edit --help` for flags and examples.
 4. Carry the case ID in the letter so the agent can reopen it after a shift.
 
-See [the workspace guide](workspace.md#work-on-a-case) for epics, sources, checklists and comments. The agent uses `shift_read` for the documentation map and mapped sections, and `shift_record` for internal records such as OWNER. The browser can edit [working documents and decisions](workspace.md#edit-documentation-and-owner-decisions). The map, session context and saved shifts are read-only in the browser.
+See [the workspace guide](workspace.md#work-on-a-case) for epics, sources, checklists and comments. The agent uses `shift_read` for the documentation map and mapped sections, and `shift_record` for internal records such as USER. The browser can edit [working documents and decisions](workspace.md#edit-documentation-and-user-decisions). The map, session context and saved shifts are read-only in the browser.

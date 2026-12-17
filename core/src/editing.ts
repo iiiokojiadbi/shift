@@ -335,18 +335,18 @@ async function prepareRecord(
   if (action === 'list' && raw.name === undefined)
     return (
       Object.entries(all)
-        .filter(([n]) => w.key(`${DIR}/${n}`))
+        .filter(([n]) => w.key(w.path(n)))
         .map(([n, r]) => `${n} ${r.revision}`)
         .join('\n') || 'No current records. Use checkout to create one, or import existing internal files.'
     )
   const name = recordName(field(raw, 'name'))
-  if (w.key(`${DIR}/${name}`) !== name)
+  if (w.key(w.path(name)) !== name)
     throw new Error(
       'Unknown or file-backed record. Use a logical name such as BOARD.md or knowledge/experience-build.md. Edit configured files at their paths.',
     )
   const r = all[name] ?? { revision: '', text: '' }
   if (`${DIR}/${name}` === SHIFT_FILE && pendingMap(r.text)) throw new Error('Map import is pending. Retry at the next session start.')
-  if (!r.revision && (await w.disk.exists(`${p.root}/${DIR}/${name}`)))
+  if (!r.revision && (await w.disk.exists(`${p.root}/${w.path(name)}`)))
     throw new Error('Existing Markdown record. Use import to adopt the internal files, or edit the original file.')
   if (action === 'list') return `${name} ${r.revision || 'new'}`
   if (action === 'read') {
@@ -404,7 +404,7 @@ async function prepareRecord(
     const budget = name === NAMES.owner ? await ownerSnapshot(p, saved.text) : undefined
     const warning =
       budget && r.text !== saved.text && (budget.main || budget.worker) ? budgetNotice(await ownerSnapshot(p, r.text), budget) : ''
-    await receipt?.(p, `${DIR}/${name}`, r.revision ? r.text : null, saved.text, budget).catch(() => {})
+    await receipt?.(p, w.path(name), r.revision ? r.text : null, saved.text, budget).catch(() => {})
     const response = [`${name} ${saved.revision}`, warning].filter(Boolean)
     const path = DIR + '/' + name
     if (hasAddresses(p) && knowledgePath(path) && (await workerAccess(p)(path)))

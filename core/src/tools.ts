@@ -25,7 +25,7 @@ import {
 import { holdShift, type Loop } from './loop'
 import { sectionRange, shadowMode } from './markdown'
 import { mechanismNotice } from './mechanisms'
-import { type ContextHost, observeContext } from './observed-context'
+import { type ContextHost, observeContext, observeUsage } from './observed-context'
 import { type Project, startProject } from './project'
 import { isMechanism } from './records'
 import type { ShiftRole } from './role'
@@ -226,7 +226,9 @@ const ROWS: readonly Row[] = [
       if (raw.language !== undefined && raw.language !== 'ru' && raw.language !== 'en') return { deny: 'Expected language ru or en.' }
       // Every step reads the project again: what the owner or another chat did in between decides. An adapter that
       // still holds it as not started brings itself up to date on any success.
-      const started = await startProject(await call.project(), raw.language, raw.sources)
+      const project = await call.project()
+      await observeUsage(project, START_TOOL)
+      const started = await startProject(project, raw.language, raw.sources)
       if ('deny' in started) return started
       const word = 'noBoard' in started ? NO_BOARD : started.created ? STARTED : ALREADY_STARTED
 
@@ -240,7 +242,7 @@ const ROWS: readonly Row[] = [
   {
     name: GUIDE_TOOL,
     run: async (raw, call) => {
-      const section = GUIDE_SECTIONS.find(candidate => candidate === raw.section)
+      const section = GUIDE_SECTIONS.find(candidate => candidate === (raw.section === 'owner' ? 'user' : raw.section))
       if (raw.section !== undefined && !section) return { deny: `section must be one of ${GUIDE_SECTIONS.join(', ')}.` }
       const project = await call.project()
       const guide = guideFor(
@@ -423,6 +425,18 @@ export const TOOLS: readonly Tool[] = ROWS.map(row => {
     if (!project.settings.enabled) return { deny: DISABLED }
     if (row.docs && docRoots(project.settings.docs).length === 0) return { deny: 'No documentation is configured for Shift.' }
 
+    const properties = text.schema.properties as Record<string, { enum?: string[] }>
+    const action = raw.action ?? (row.name === HISTORY_TOOL ? 'list' : undefined)
+    const label = typeof action === 'string' && properties.action?.enum?.includes(action) ? row.name + ' ' + action : row.name
+    const batch =
+      row.name === READ_TOOL
+        ? (raw.reads ?? raw.ids)
+        : row.name === RECORD_TOOL
+          ? (raw.targets ?? raw.reads)
+          : row.name === MENTIONS_TOOL
+            ? raw.files
+            : undefined
+    await observeUsage(project, label, Array.isArray(batch) ? batch.length : 1)
     const scoped = { ...call, role, project: async () => project }
     if (row.name === RECORD_TOOL && editor) {
       try {

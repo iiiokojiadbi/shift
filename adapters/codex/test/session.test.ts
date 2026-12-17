@@ -1,13 +1,14 @@
-import { afterAll, expect, test } from 'bun:test'
+import { afterAll, beforeAll, expect, test } from 'bun:test'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { BOARD, LETTER, OWNER } from '../../../core/test/data'
 import { nodeStore } from '../../npm/store'
-import { cleanup, scratch } from '../../npm/test/scratch'
+import { cleanup, isolateWorkspace, scratch } from '../../npm/test/scratch'
 import { bindRole } from '../hooks'
 import { type Fields, fields } from '../protocol'
 import { Session } from '../session'
 
+beforeAll(isolateWorkspace)
 afterAll(cleanup)
 
 test('a scripted edit refreshes pins in the map and names only the affected sections in the notice', async () => {
@@ -65,7 +66,7 @@ test('a late RPC error cannot turn a completed replacement into a refusal', asyn
   await mkdir(records)
   await writeFile(join(records, 'BOARD.md'), BOARD)
   await writeFile(join(records, 'letter.md'), LETTER)
-  await writeFile(join(records, 'OWNER.md'), OWNER)
+  await writeFile(join(records, 'USER.md'), OWNER)
   const calls: string[] = []
   await bindRole(root, join(root, 'session'), root, 'main')
   const session = new Session(

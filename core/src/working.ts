@@ -1,4 +1,4 @@
-import { BOARD, DIR, GLOSSARY, KNOWLEDGE, LETTER, logicalRecords, OWNER, SHIFT_FILE, storageName } from './layout'
+import { BOARD, DIR, GLOSSARY, KNOWLEDGE, LEGACY_USER, LETTER, logicalRecords, NAMES, OWNER, SHIFT_FILE, storageName } from './layout'
 import type { KnowledgeLink } from './links'
 import { basename, dirname, fromRoot } from './paths'
 import type { Project } from './project'
@@ -75,13 +75,19 @@ export class WorkingRecords {
     return Object.fromEntries(Object.entries(await this.all()).map(([name, r]) => [storageName(name), r.revision]))
   }
 
+  path(name: string) {
+    return name === NAMES.owner && !this.project.set.has('files.owner') ? this.project.settings.files.owner : `${DIR}/${name}`
+  }
+
   key(path: string) {
     const p = fromRoot(this.project.root, path)
-    const matches = (configured: string) => configured === p || (p === BOARD && configured === this.disk.boardPath)
+    const matches = (configured: string) =>
+      configured === p || (p === BOARD && configured === this.disk.boardPath) || (p === OWNER && configured === this.disk.userPath)
     if (this.project.settings.commit || this.project.settings.files.always.some(matches)) return null
     for (const key of ['owner', 'glossary'] as const) {
       if (this.project.set.has(`files.${key}`) && matches(this.project.settings.files[key])) return null
     }
+    if (p === LEGACY_USER && this.path(NAMES.owner) === p) return NAMES.owner
     const key = fileKeys[p]
     if (key && (this.project.set.has(`files.${key}`) || this.project.settings.files[key] !== p)) return null
     if (
@@ -112,7 +118,10 @@ export class WorkingRecords {
 
   async importFiles() {
     const { root } = this.project
-    const paths = [...names, ...(await this.disk.list(`${root}/${KNOWLEDGE}`, 'file')).map(n => `${KNOWLEDGE}/${n}`)]
+    const paths = [
+      ...names.map(path => (path === OWNER ? this.path(NAMES.owner) : path)),
+      ...(await this.disk.list(`${root}/${KNOWLEDGE}`, 'file')).map(n => `${KNOWLEDGE}/${n}`),
+    ]
     const current = logicalRecords(await archiveCall<Current>(this.project, { action: 'working-list', session: '' }))
     const changes: Current = {}
     for (const path of paths) {
@@ -120,7 +129,7 @@ export class WorkingRecords {
       if (!name || current[name] || !(await this.disk.exists(`${root}/${path}`))) continue
       const text = await this.disk.read(`${root}/${path}`)
       if (text === null) throw new Error(`Cannot import ${path}; existing file is unreadable.`)
-      const problem = recordProblem(name, text, true) ?? (path === OWNER ? await ownerRevisionProblem(this.project, text) : null)
+      const problem = recordProblem(name, text, true) ?? (name === NAMES.owner ? await ownerRevisionProblem(this.project, text) : null)
       if (problem) throw new Error(`Cannot import ${path}: ${problem}`)
       changes[name] = { text, revision: '' }
     }
@@ -133,7 +142,7 @@ export class WorkingRecords {
     const entries = async (path: string): Promise<[string, CurrentRecord][]> => {
       const dir = fromRoot(this.project.root, path)
       if (dir !== DIR && dir !== KNOWLEDGE) return []
-      return Object.entries(await this.all()).filter(([n]) => dirname(`${DIR}/${n}`) === dir && this.key(`${DIR}/${n}`))
+      return Object.entries(await this.all()).filter(([n]) => dirname(`${DIR}/${n}`) === dir && this.key(this.path(n)))
     }
     return {
       ...disk,
@@ -157,11 +166,11 @@ export class WorkingRecords {
       list: async (path, kind) => {
         const physical = await disk.list(path, kind)
         if (kind !== 'file') return physical
-        return [...new Set([...physical, ...(await entries(path)).map(([name]) => basename(name))])].sort()
+        return [...new Set([...physical, ...(await entries(path)).map(([name]) => basename(this.path(name)))])].sort()
       },
       stamps: async path => {
         const result = await disk.stamps(path)
-        for (const [name, entry] of await entries(path)) result[basename(name)] = entry.revision
+        for (const [name, entry] of await entries(path)) result[basename(this.path(name))] = entry.revision
         return result
       },
     }

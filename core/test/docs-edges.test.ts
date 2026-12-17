@@ -13,7 +13,7 @@ import { memoryProject, memoryStore, started } from './memory'
 
 // Cases the review of the documents found: owner text lost to a marker, links checked wrongly, a write left unchecked.
 
-test('a marker named in a sentence or an example is the owner’s, never the block', () => {
+test('a marker named in a sentence or an example is the user’s, never the block', () => {
   const shift = `# Shift\nThe marker begins with \`<!-- shift:docs\`.\n\nOWNER RULE\n\n${MAP_START}\nold map\n${MAP_END}\nOWNER TAIL\n`
   const out = withMap(shift, `${MAP_START}\nnew map\n${MAP_END}`)
   expect(out).toContain('OWNER RULE')
@@ -178,7 +178,7 @@ test('settings: a key set twice, an unknown table, an empty item are refused; qu
   expect(parseSettings('enabled = false\n[enabled]')).toContain('unknown table `[enabled]`')
   expect(parseSettings('[docs]\ndirs = [,]')).toContain('line 2')
   expect(parseSettings('[docs]\ndirs = ["docs,old", "x",]')).toMatchObject({ settings: { docs: { dirs: ['docs,old', 'x'] } } })
-  expect(parseSettings('[files]\nowner = "./OWNER.md"')).toMatchObject({ settings: { files: { owner: 'OWNER.md' } } })
+  expect(parseSettings('[files]\nowner = "./USER.md"')).toMatchObject({ settings: { files: { owner: 'USER.md' } } })
   expect(parseSettings('[docs]\ndirs = ["."]')).toContain('inside the project')
 })
 
@@ -194,25 +194,25 @@ test("the map's opener is one comment; a reference may sit in angle brackets; an
 test('shift_setup writes nothing, names what is missing, and moves its paths where the settings put them', async () => {
   const doc = '---\ndescription: d\n---\n# D\n\n## One\n'
   const project = await memoryProject(
-    { [`${R}/settings.toml`]: '[docs]\ntoc = true\n[files]\nowner = "OWNER.md"', [`${ROOT}/docs/d.md`]: doc },
+    { [`${R}/settings.toml`]: '[docs]\ntoc = true\n[files]\nowner = "USER.md"', [`${ROOT}/docs/d.md`]: doc },
     ROOT,
   )
   const report = await setupReport(project, null)
   expect(await project.store.read(`${ROOT}/docs/d.md`)).toBe(doc)
   expect(report).toContain('None yet: none of')
-  expect(report).toContain('Moved by the settings: `.shift/OWNER.md` is at `OWNER.md` here.')
+  expect(report).toContain('Moved by the settings: `.shift/USER.md` is at `USER.md` here.')
 })
 
 test('shift_setup: a file tag inside a record is no file; a moved record is named under the tree', async () => {
   const owner = '# Owner decisions\n\n```\n<file path="example.md">\n```\n'
   const project = await memoryProject(
-    { [`${R}/settings.toml`]: '[files]\nowner = "rules/OWNER.md"', [`${ROOT}/rules/OWNER.md`]: owner },
+    { [`${R}/settings.toml`]: '[files]\nowner = "rules/USER.md"', [`${ROOT}/rules/USER.md`]: owner },
     ROOT,
   )
-  const loaded = `<file path="rules/OWNER.md">\n${owner.trim()}\n</file>`
+  const loaded = `<file path="rules/USER.md">\n${owner.trim()}\n</file>`
   const report = await setupReport(project, loaded)
   expect(report).toContain("This session's block matches them.")
-  expect(report).toContain('Moved by the settings: `.shift/OWNER.md` is at `rules/OWNER.md` here.')
+  expect(report).toContain('Moved by the settings: `.shift/USER.md` is at `rules/USER.md` here.')
 })
 
 test('a document a script changed gets its toc with the next prompt, once', async () => {
@@ -255,10 +255,10 @@ test('a document a script changed gets its toc with the next prompt, once', asyn
 
 test('shift_setup names a file the block held that the settings no longer load, and no example inside a record', async () => {
   const owner = '# Owner decisions\n\n```\n<file path=".shift/GLOSSARY.md">\n```\n'
-  const project = await memoryProject({ [`${R}/OWNER.md`]: owner, [`${ROOT}/extra.md`]: 'x' }, ROOT)
+  const project = await memoryProject({ [`${R}/USER.md`]: owner, [`${ROOT}/extra.md`]: 'x' }, ROOT)
   const loaded = [
     '<shift note="loaded">',
-    `<file path=".shift/OWNER.md">\n${owner.trim()}\n</file>`,
+    `<file path=".shift/USER.md">\n${owner.trim()}\n</file>`,
     '<file path="extra.md">\nx\n</file>',
     '</shift>',
   ].join('\n\n')

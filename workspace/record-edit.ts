@@ -4,7 +4,7 @@ import { lstatSync, mkdtempSync, readdirSync, realpathSync, renameSync, rmdirSyn
 import { join } from 'node:path'
 import { alwaysPath, readingPath, readMapped } from '../core/src/docs'
 import { currentHints, DOCUMENT_CONFLICT, documentVersion } from '../core/src/documents'
-import { KNOWLEDGE } from '../core/src/layout'
+import { KNOWLEDGE, OWNER } from '../core/src/layout'
 import { mechanismStatus } from '../core/src/mechanisms'
 import { ownerBudget } from '../core/src/owner-budget'
 import { basename, dirname, documentFile, isInside } from '../core/src/paths'
@@ -75,7 +75,8 @@ function destination(project: Project, section: string, id?: string) {
   if (path === files.shift || (!owner && path === files.glossary)) throw Error('Read-only record')
   // The normal reader can follow links. Writes must stay inside the registered project.
   let file = realpathSync(project.root)
-  for (const part of path.split('/')) {
+  const physical = path === OWNER ? (project.store.userPath ?? path) : path
+  for (const part of physical.split('/')) {
     file = join(file, part)
     const stats = lstatSync(file, { throwIfNoEntry: false })
     if (stats?.isSymbolicLink() || (stats && !(stats.isDirectory() || stats.isFile()))) throw Error('Linked or invalid Markdown path')
@@ -113,7 +114,7 @@ export async function editRecord(
   }
   const address = `${project.root}/${path}`
   const base = section === 'decisions' ? await project.store.read(address) : await readMapped(project, path)
-  if (base === null && (await project.store.exists(address, 'checked'))) throw Error('Unreadable owner record')
+  if (base === null && (await project.store.exists(address, 'checked'))) throw Error('Unreadable user record')
   if (base?.includes('\ufffd') || base?.includes('\0')) throw Error('Expected UTF-8 Markdown')
   const name = project.working?.key(path)
   const record = name ? (await project.working?.all())?.[name] : undefined

@@ -26,11 +26,11 @@ Use the harness's own let-go threshold as the effective limit L, falling back to
 | 258K | — | 216,720 | 41,280 |
 | 128K | — | 107,520 | 20,480 |
 
-The agent may shift before the first hint on the owner's request. Otherwise it keeps working and maintaining its records.
+The agent may shift before the first hint on the user's request. Otherwise it keeps working and maintaining its records.
 
 ## The gauge
 
-The gauge is the stretch's count: the fill it started from, the fill at the last hint, whether the last let-go was unasked, and the growth per source. The harness gives no token count per row, so every row of the main history is counted in characters by source — a tool by its name, the agent's own responses, the owner's messages, attachments and reminders — and a hint names the largest shares: "Mostly from: Bash 51%, your responses 30%". A large share of tool output no longer needed is the strongest reason to shift.
+The gauge is the stretch's count: the fill it started from, the fill at the last hint, whether the last let-go was unasked, and the growth per source. The harness gives no token count per row, so every row of the main history is counted in characters by source — a tool by its name, the agent's own responses, the user's messages, attachments and reminders — and a hint names the largest shares: "Mostly from: Bash 51%, your responses 30%". A large share of tool output no longer needed is the strongest reason to shift.
 
 The core keeps the gauge over a `GaugeKeeper` port; the adapter only stores it and reads its history. The gauge lives in the harness's memory, so a fresh process (a restart, a resumed session) restores it once, at the first look with a reading of the fill: the base from the last shift's `about.md` if that shift was this session's, the growth from the history as it is, plus whatever it counted meanwhile, and the last milestone inferred from the base and the current fill if the gauge has no saved hint.
 
@@ -42,9 +42,9 @@ At level 1 the soft reminder asks for a review of the board and working letter a
 
 Once the host confirms an automatic replacement, the agent can receive the recovery hint even before the new history has a token count. The first available count sets the new baseline. A prompt carrying the hint reserves it while tools finish. If the prompt is dropped, the next prompt retries it. A waiting letter takes precedence. Otherwise the hint directs the agent to the board, the current case and, when needed, its working letter.
 
-A hint is one of the notes `delivery.ts` hands out (`docs/architecture.md`): it goes with a tool's result — in Claude Code as the result's `context`, in pi as a text block — and between turns with the next message, in a `<shift note="a hint from the mod, …">` tag. It stays in the history: no harness offers a channel that does not, so each milestone is delivered once per stretch. Every hint is also a dim row for the owner, so the owner sees what the agent is told. No hint while a shift is pending.
+A hint is one of the notes `delivery.ts` hands out (`docs/architecture.md`): it goes with a tool's result — in Claude Code as the result's `context`, in pi as a text block — and between turns with the next message, in a `<shift note="a hint from the mod, …">` tag. It stays in the history: no harness offers a channel that does not, so each milestone is delivered once per stretch. Every hint is also a dim row for the user, so the user sees what the agent is told. No hint while a shift is pending.
 
-The final hint and the owner's `/shift` command include the same checklist. It covers the review, the letter headings and opening limit, and how to choose the next action. The soft hint stays brief. An agent choosing to shift then can request `shift_guide(section="letter")` for the format.
+The final hint and the user's `/shift` command include the same checklist. It covers the review, the letter headings and opening limit, and how to choose the next action. The soft hint stays brief. An agent choosing to shift then can request `shift_guide(section="letter")` for the format.
 
 `shift_status` answers on request: the fill against the window, where the harness lets the history go by itself, the growth since the last shift, when the next hints come and what the history grew from.
 

@@ -32,7 +32,7 @@ function project(extra: Record<string, string> = {}, ignored = true) {
     {
       [`${R}/letter.md`]: LETTER,
       [`${R}/BOARD.md`]: BOARD,
-      [`${R}/OWNER.md`]: '# Owner decisions\n\n## Work\n\n- «green first»',
+      [`${R}/USER.md`]: '# Owner decisions\n\n## Work\n\n- «green first»',
       ...extra,
     },
     ROOT,
@@ -66,15 +66,15 @@ test('a revised file-backed legacy decision must acquire a scope before its next
   const p = await project()
   await accepted(p)
   expect(await setupReport(p, null)).toContain('They pass every check')
-  await p.store.write(`${R}/OWNER.md`, '- Keep the preview private.')
+  await p.store.write(`${R}/USER.md`, '- Keep the preview private.')
   expect(await setupReport(p, null)).toContain('follow the decision with "Permanent"')
   const call = { input: INPUT, at: AT + 1, sessionId: 'another-chat' }
   expect(await acceptShift(p, call)).toEqual({ deny: expect.stringContaining('Permanent') })
-  await p.store.write(`${R}/OWNER.md`, '- Keep the preview private.\n  [tasks preview-1] · Until the owner approves access')
+  await p.store.write(`${R}/USER.md`, '- Keep the preview private.\n  [tasks preview-1] · Until the user approves access')
   expect(await acceptShift(p, call)).toHaveProperty('shift')
 })
 
-test("records the project's git does not ignore are excluded locally, unless the owner lets them be committed", async () => {
+test("records the project's git does not ignore are excluded locally, unless the user lets them be committed", async () => {
   const call = { input: INPUT, at: AT, sessionId: 's1' }
   const store = await project({ [`${ROOT}/.git/info/exclude`]: '# git ls-files --others --exclude-from=.git/info/exclude' }, false)
   const accepted = await acceptShift(store, call)
@@ -133,7 +133,7 @@ test('an accepted shift snapshots the records and leaves a pending about.md', as
   const saved = await readSaved(store, DIR)
   expect(saved.files['letter.md']).toBe(LETTER)
   expect(saved.files['BOARD.md']).toBe(BOARD)
-  expect(saved.files['OWNER.md']).toBe(store.files.get(`${R}/OWNER.md`))
+  expect(saved.files['USER.md']).toBe(store.files.get(`${R}/USER.md`))
   expect(saved.files['knowledge/traps.md']).toBe(TRAPS)
   const about = frontmatter(saved.about)
   expect(about.get('result')).toBe('pending')
@@ -150,7 +150,7 @@ test('a legacy pending shift settles and resumes without a review field', async 
     files: { 'letter.md': LETTER, 'board.md': BOARD },
     about: renderAbout({ ...meta, result: 'pending' }),
   })
-  const shift: PendingShift = { ...meta, dir, letter: LETTER, hold: 'HOLD-THIS', board: `${R}/BOARD.md`, owner: `${R}/OWNER.md` }
+  const shift: PendingShift = { ...meta, dir, letter: LETTER, hold: 'HOLD-THIS', board: `${R}/BOARD.md`, owner: `${R}/USER.md` }
   await settleShift(store, { shift, before: 100, after: 10 })
   const saved = await readSaved(store, dir)
   expect(saved.about).not.toContain('review:')
@@ -262,19 +262,19 @@ test("records changed by the agent's tools are told only when broken, by someone
   await put('BOARD.md', '## Goal\nthe mod')
   expect((await changedRecords(p, broken.seen, 'other')).body).toBeNull()
 
-  await put('OWNER.md', '# Owner decisions\n\n## Work\n\n- «green first, always»\n  Permanent')
+  await put('USER.md', '# Owner decisions\n\n## Work\n\n- «green first, always»\n  Permanent')
   const outside = (await changedRecords(p, broken.seen, 'other')).body ?? ''
-  expect(outside).toContain('`.shift/OWNER.md` changed outside your tools — Work')
+  expect(outside).toContain('`.shift/USER.md` changed outside your tools — Work')
   expect(outside).not.toContain('BOARD.md')
   expect(outside).not.toContain('refuses')
 })
 
-test('an OWNER.md the settings put in the root is looked at as one in .shift/', async () => {
-  const p = await project({ [`${R}/settings.toml`]: '[files]\nowner = "OWNER.md"', [`${ROOT}/OWNER.md`]: '# Owner decisions\n\nnone' })
+test('a USER.md the settings put in the root is looked at as one in .shift/', async () => {
+  const p = await project({ [`${R}/settings.toml`]: '[files]\nowner = "USER.md"', [`${ROOT}/USER.md`]: '# Owner decisions\n\nnone' })
   const first = await changedRecords(p, null, 'agent')
-  expect(Object.keys(first.seen)).toContain('OWNER.md')
-  await p.store.write(`${ROOT}/OWNER.md`, '# Owner decisions\n\n## Work\n\n- «green first»')
-  expect((await changedRecords(p, first.seen, 'other')).body).toContain('`OWNER.md` changed outside your tools')
+  expect(Object.keys(first.seen)).toContain('USER.md')
+  await p.store.write(`${ROOT}/USER.md`, '# Owner decisions\n\n## Work\n\n- «green first»')
+  expect((await changedRecords(p, first.seen, 'other')).body).toContain('`USER.md` changed outside your tools')
 })
 
 test('a later failure preserves the base of the completed shift', async () => {
@@ -292,7 +292,7 @@ test('an unchanged shift is refused against the last complete archive entry of t
   await settleShift(store, { shift, before: 100, after: 10 })
   const input = { input: INPUT, sessionId: 's1', at: AT + 1 }
   expect(await acceptShift(store, input)).toMatchObject({ deny: expect.stringContaining('Nothing changed') })
-  store.files.set(`${R}/OWNER.md`, 'none')
+  store.files.set(`${R}/USER.md`, 'none')
   expect(await acceptShift(store, input)).toHaveProperty('shift')
 })
 
@@ -347,7 +347,7 @@ test('a loose board and its old checkpoint keep a single identity across the ren
 })
 
 test('large owner records stay valid and notify only when a role crosses a budget upwards', async () => {
-  const path = `${R}/OWNER.md`
+  const path = `${R}/USER.md`
   const p = await project({ [path]: 'none' })
   const archive = p.store.archive
   if (!archive) throw Error('Missing test archive')

@@ -11,7 +11,7 @@ const tool = (name: string) => TOOLS.find(t => t.name === name)!
 const fixture = async () =>
   memoryProject(
     started({
-      [R + '/OWNER.md']: '- Hidden\n  Permanent main\n- Shared\n  Permanent worker',
+      [R + '/USER.md']: '- Hidden\n  Permanent main\n- Shared\n  Permanent worker',
       [R + '/BOARD.md']: BOARD,
       [R + '/letter.md']: LETTER,
       [R + '/GLOSSARY.md']: 'Glossary marker',

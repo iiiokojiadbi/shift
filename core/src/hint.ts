@@ -32,7 +32,7 @@ export const FRESH_GAUGE: Gauge = { base: null, hinted: null, unassisted: false,
 // Where a row of the history came from, as hints name it.
 export const SOURCES = {
   responses: 'your responses',
-  owner: "the owner's messages",
+  owner: "the user's messages",
   attachments: 'attachments and reminders',
   tools: 'tool results',
 } as const

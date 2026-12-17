@@ -52,7 +52,7 @@ export const DIR = '.shift'
 export const NAMES = {
   board: 'BOARD.md',
   letter: 'letter.md',
-  owner: 'OWNER.md',
+  owner: 'USER.md',
   glossary: 'GLOSSARY.md',
   shift: 'SHIFT.md',
   settings: 'settings.toml',
@@ -62,11 +62,13 @@ export const NAMES = {
 
 // Keep the original storage key for existing revisions, draft hashes and snapshot identities.
 export const BOARD_KEY = 'board.md'
-export const recordName = (name: string) => (name === BOARD_KEY ? NAMES.board : name)
-export const storageName = (name: string) => (name === NAMES.board ? BOARD_KEY : name)
+export const USER_KEY = 'OWNER.md'
+export const LEGACY_USER = `${DIR}/${USER_KEY}`
+export const recordName = (name: string) => (name === BOARD_KEY ? NAMES.board : name === USER_KEY ? NAMES.owner : name)
+export const storageName = (name: string) => (name === NAMES.board ? BOARD_KEY : name === NAMES.owner ? USER_KEY : name)
 
 export function logicalRecords<T>(records: Record<string, T>): Record<string, T> {
-  if (!Object.hasOwn(records, BOARD_KEY)) return records
+  if (!Object.hasOwn(records, BOARD_KEY) && !Object.hasOwn(records, USER_KEY)) return records
   return Object.fromEntries(Object.entries(records).map(([name, value]) => [recordName(name), value]))
 }
 
@@ -81,7 +83,12 @@ export const GLOSSARY = `${DIR}/${NAMES.glossary}`
 
 export const OWNER = `${DIR}/${NAMES.owner}`
 
-// A text written with the default places of OWNER.md, GLOSSARY.md and SHIFT.md, at the places the project's settings
+// A project predating USER.md may have explicitly assigned that path to its glossary.
+export function decisionPaths({ owner, glossary }: { owner: string; glossary: string }) {
+  return glossary.toLowerCase() === OWNER.toLowerCase() ? [owner, LEGACY_USER] : [owner, OWNER, LEGACY_USER]
+}
+
+// A text written with the default places of USER.md, GLOSSARY.md and SHIFT.md, at the places the project's settings
 // give instead: every text names its files once, by the defaults, and is moved here.
 // One pass, so a moved path is never moved again, whatever it looks like.
 export function atPlaces(text: string, files: { owner: string; glossary: string; shift: string }): string {

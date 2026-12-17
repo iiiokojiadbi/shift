@@ -93,13 +93,14 @@ export function checkWritten(path: string, work: Work, project: Pick<Project, 's
 }
 
 function checkSettings(project: Pick<Project, 'problem'>): string | null {
-  return project.problem === null ? null : `${project.problem} The file is the owner's: tell them, and do not shift until it is fixed.`
+  return project.problem === null ? null : `${project.problem} The file is the user's: tell them, and do not shift until it is fixed.`
 }
 
 export function checkBoard(board: string): string | null {
   const headings = sections(board)
-  if (headings.has(OWNER_SECTION)) {
-    return `The board has an "## ${OWNER_SECTION}" section. Decisions every new main chat needs live in ${OWNER}. Move case-specific decisions to their Shift cards. Then remove the section from the board and call again.`
+  const misplaced = headings.has('User decisions') ? 'User decisions' : OWNER_SECTION
+  if (headings.has(misplaced)) {
+    return `The board has an "## ${misplaced}" section. Decisions every new main chat needs live in ${OWNER}. Move case-specific decisions to their Shift cards. Then remove the section from the board and call again.`
   }
   // Existing boards stay usable until their next editorial revision.
   const legacy = headings.has('Decisions') && headings.has('Dead ends')
@@ -155,9 +156,9 @@ export function ownerForSession(text: string, role: 'main' | 'worker', compact =
 }
 
 export function checkOwner(owner: string | null, { allowLegacy = false } = {}): string | null {
-  if (owner === null) return `No ${OWNER}: create it with the owner's decisions every new main chat needs to know, or "none".`
+  if (owner === null) return `No ${OWNER}: create it with the user's decisions every new main chat needs to know, or "none".`
   if (owner.trim() === '') return `${OWNER} is empty. No decisions yet — write "none".`
-  const general = dated(OWNER, owner, "The owner's decisions have no dates: a newer word rewrites the older line.")
+  const general = dated(OWNER, owner, "The user's decisions have no dates: a newer word rewrites the older line.")
   if (general) return general
 
   const lines = owner.split('\n').map(line => line.trim())

@@ -11,7 +11,7 @@ export const commands = {
   'backup sync': ['', 'Drain queued changes and retry a configured push', 0, 0, 'backup sync'],
   'backup remote': [
     'PRIVATE-REPO',
-    'Connect an owner-approved private repository for automatic pushes',
+    'Connect a user-approved private repository for automatic pushes',
     1,
     1,
     'backup remote /path/to/private.git',
@@ -35,6 +35,7 @@ export const commands = {
   ],
   'backup disable': ['', 'Stop backups and retain the local repository', 0, 0, 'backup disable'],
   web: ['[enable|disable] [--no-open]', 'Open the workspace or enable/disable automatic startup', 0, 1, 'web enable'],
+  usage: ['', 'Local calls and requested items across projects. Use --project PATH for one project.', 0, 0, 'usage --json'],
   settings: ['', 'Show project settings or global defaults', 0, 0, 'settings --json'],
   projects: ['', 'List registered Shift projects', 0, 0, 'projects --json'],
   'case prefix': ['[PREFIX]', 'Read or set the project prefix for new cards', 0, 1, 'case prefix SHIFT'],
@@ -181,7 +182,7 @@ export function optionsFor(key) {
   return []
 }
 const sections = [
-  ['WORKSPACE', ['projects', 'settings', 'web']],
+  ['WORKSPACE', ['projects', 'settings', 'web', 'usage']],
   [
     'CASES AND EPICS',
     [
@@ -364,7 +365,7 @@ const examples = {
   ],
   decisions: [
     'sft decisions permanent --group Storage --recipient main',
-    'Read and revise the working OWNER.md with shift_record, or edit its configured file.',
+    'Read and revise the working USER.md with shift_record, or edit its configured file.',
   ],
   document: ['In an agent session use shift_read for mapped files and shift_record for internal records.'],
 }

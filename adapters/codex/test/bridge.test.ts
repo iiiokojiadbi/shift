@@ -46,7 +46,7 @@ test('the source launcher binds a worker before sending a turn and carries its r
   await mkdir(join(root, '.shift'))
   await writeFile(join(root, '.shift/board.md'), '## Goal\nWork.')
   await writeFile(join(root, '.shift/SHIFT.md'), '# Worker map')
-  await writeFile(join(root, '.shift/OWNER.md'), '# Shared decisions')
+  await writeFile(join(root, '.shift/USER.md'), '# Shared decisions')
   await writeFile(join(root, '.shift/GLOSSARY.md'), '# Shared term')
   const before = { CODEX_HOME: process.env.CODEX_HOME, HC_TERMINAL_ID: process.env.HC_TERMINAL_ID, HC_PARENT: process.env.HC_PARENT }
   Object.assign(process.env, { CODEX_HOME: home, HC_TERMINAL_ID: 't3', HC_PARENT: 't1' })

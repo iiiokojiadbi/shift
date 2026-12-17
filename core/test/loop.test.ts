@@ -30,7 +30,7 @@ async function setUp(after: 'continue' | 'wait' = 'continue') {
     {
       [`${R}/letter.md`]: LETTER,
       [`${R}/BOARD.md`]: BOARD,
-      [`${R}/OWNER.md`]: 'none',
+      [`${R}/USER.md`]: 'none',
     },
     ROOT,
   )
@@ -97,7 +97,7 @@ test('an aborted turn lets nothing go; a failed let-go is told as an error; both
   expect(waiting.kept.state.note).toMatchObject({ files: ['the note that the shift failed'] })
 })
 
-test('a failure note that cannot start the next turn waits for the owner instead', async () => {
+test('a failure note that cannot start the next turn waits for the user instead', async () => {
   const { project, loop, kept } = await setUp()
   const stuck: LetGoHarness = {
     ...harness(async () => ({ outcome: 'refused', reason: 'busy' })),
@@ -128,7 +128,7 @@ test('a failure after the let-go is told and written as let go but not settled',
   expect(frontmatter((await readSaved(broken.project, broken.dir)).about).get('result')).toBe('let go, not settled: Error: disk')
 })
 
-test('continue starts the next turn; on wait the note waits for the owner', async () => {
+test('continue starts the next turn; on wait the note waits for the user', async () => {
   const prompts: string[] = []
   const going = await setUp()
   await afterTurn(going.project, going.loop, harness(completed, prompts), false)
@@ -229,9 +229,9 @@ test('durable wait delivery is acknowledged before the waiting outcome is publis
     false,
   )
   expect(observed).toHaveLength(1)
-  expect(observed[0]).not.toContain('waiting for the owner')
+  expect(observed[0]).not.toContain('waiting for the user')
   expect(letters).toEqual([expect.stringContaining('HOLD-THIS')])
-  expect(await about()).toContain('waiting for the owner')
+  expect(await about()).toContain('waiting for the user')
   expect(kept.state.note).toBeNull()
 })
 
@@ -266,7 +266,7 @@ test('two ends of one turn let go once; a fill that cannot be read does not stop
   expect(frontmatter((await readSaved(project, dir)).about).get('result')).toStartWith('shifted (')
 })
 
-test('the owner speaking while a wait shift lets go gets the letter right after their message', async () => {
+test('the user speaking while a wait shift lets go gets the letter right after their message', async () => {
   const { project, loop, kept } = await setUp('wait')
   const prompts: string[] = []
   const during: LetGoHarness['letGo'] = async instructions => {
@@ -285,7 +285,7 @@ test('the owner speaking while a wait shift lets go gets the letter right after 
   expect(quiet.kept.state.letting).toBeNull()
 })
 
-test('the owner speaking after the turn ends and before the let-go is heard too', async () => {
+test('the user speaking after the turn ends and before the let-go is heard too', async () => {
   const { project, loop, kept } = await setUp('wait')
   // The shift is accepted and its turn over, not yet claimed: the owner's message finds no letter.
   expect(await waitingNote(loop)).toBeNull()
@@ -296,7 +296,7 @@ test('the owner speaking after the turn ends and before the let-go is heard too'
   expect(kept.state).toMatchObject({ note: null, letting: null })
 })
 
-test("the owner's message held during a shift goes after the letter in one prompt, never before it", async () => {
+test("the user's message held during a shift goes after the letter in one prompt, never before it", async () => {
   // No shift under way: the message goes as it is.
   const idle = await setUp()
   idle.kept.state = { ...FRESH_LOOP }
@@ -326,7 +326,7 @@ test("the owner's message held during a shift goes after the letter in one promp
     expect(sent).toHaveLength(1)
     const { prompt } = sent[0] ?? { prompt: '' }
     expect(prompt.indexOf('<letter shift=')).toBeGreaterThanOrEqual(0)
-    expect(prompt.indexOf('the owner wrote while you shifted')).toBeGreaterThan(prompt.indexOf('<letter shift='))
+    expect(prompt.indexOf('the user wrote while you shifted')).toBeGreaterThan(prompt.indexOf('<letter shift='))
     expect(prompt).toEndWith('FIRST\n\nSECOND')
     expect(sent[0]?.attachments).toEqual(['IMAGE'])
     expect(kept.state).toMatchObject({ note: null, letting: null })
@@ -335,7 +335,7 @@ test("the owner's message held during a shift goes after the letter in one promp
   }
 })
 
-test("the owner's held message is never lost: a turn that does not start keeps it with the letter, a shift not made sends it", async () => {
+test("the user's held message is never lost: a turn that does not start keeps it with the letter, a shift not made sends it", async () => {
   const failing = await setUp()
   await holdOwner(failing.loop, { text: 'KEEP ME', attachments: ['IMAGE'] })
   await afterTurn(
@@ -362,7 +362,7 @@ test("the owner's held message is never lost: a turn that does not start keeps i
   expect(aborted.kept.state).toMatchObject({ note: null, letting: null })
 })
 
-test("the owner's message kept in a harness's hook until the shift is over takes the shift's message as a note", async () => {
+test("the user's message kept in a harness's hook until the shift is over takes the shift's message as a note", async () => {
   for (const after of ['continue', 'wait'] as const) {
     const { project, loop, kept } = await setUp(after)
     const prompts: string[] = []
@@ -418,11 +418,11 @@ test("a harness's reason reaches the agent in the mod's words, a path as it is",
   expect(ourWords('wrote summary.md, the summary failed')).toBe('wrote summary.md, the digest failed')
 })
 
-test("the owner's /shift takes a letter still waiting; an older letter does not hide the owner from a newer shift", async () => {
+test("the user's /shift takes a letter still waiting; an older letter does not hide the user from a newer shift", async () => {
   const waiting = await setUp('wait')
   await afterTurn(waiting.project, waiting.loop, harness(completed), false)
   const now = await shiftNow(waiting.loop, 'please')
-  expect(now.text).toMatch(/<letter shift=[\s\S]*The owner asks you to shift now/)
+  expect(now.text).toMatch(/<letter shift=[\s\S]*The user asks you to shift now/)
   await now.delivered()
   expect(waiting.kept.state.note).toBeNull()
   expect((await shiftNow(waiting.loop, '')).text).not.toContain('<letter shift=')
@@ -439,7 +439,7 @@ test("the owner's /shift takes a letter still waiting; an older letter does not 
   expect(prompts[0]).toContain('<letter shift=')
 })
 
-test('a stale host receipt preserves only held owner input alongside the current archive letter', async () => {
+test('a stale host receipt preserves only held user input alongside the current archive letter', async () => {
   const waiting = await setUp('wait')
   const project = { ...waiting.project, actor: 's' }
   await afterTurn(project, waiting.loop, harness(completed), false)
@@ -447,7 +447,7 @@ test('a stale host receipt preserves only held owner input alongside the current
     dir: '.shift/shifts/old',
     files: [],
     context: 'obsolete letter',
-    held: [{ text: 'owner message', attachments: ['image'] }],
+    held: [{ text: 'user message', attachments: ['image'] }],
   }
   waiting.kept.state.note = stale
   let failClear = true
@@ -464,7 +464,7 @@ test('a stale host receipt preserves only held owner input alongside the current
   expect(offer?.dir).toBe(waiting.dir)
   expect(offer?.context).toContain('HOLD-THIS')
   expect(offer?.context).not.toContain('obsolete letter')
-  expect(offer?.context.match(/owner message/g)).toHaveLength(1)
+  expect(offer?.context.match(/user message/g)).toHaveLength(1)
   expect(offer?.attachments).toEqual(['image'])
   if (!offer) throw Error('Expected a waiting letter')
   await expect(offer.delivered()).rejects.toThrow('host storage failure')
@@ -477,14 +477,14 @@ test('a stale host receipt preserves only held owner input alongside the current
 
   waiting.kept.state.note = stale
   const ownerOnly = await waitingNote(waiting.loop, project)
-  expect(ownerOnly?.context).toContain('owner message')
+  expect(ownerOnly?.context).toContain('user message')
   expect(ownerOnly?.context).not.toContain('obsolete letter')
   expect(ownerOnly?.attachments).toEqual(['image'])
   await ownerOnly?.delivered()
   expect(await waitingNote(waiting.loop, project)).toBeNull()
 })
 
-test('an invalid pending receipt admits the owner to the current wait without starting another turn', async () => {
+test('an invalid pending receipt admits the user to the current wait without starting another turn', async () => {
   const { loop, project, kept } = await setUp('wait')
   const pending = kept.state.pending
   if (!pending) throw Error('Expected an accepted shift')
@@ -493,12 +493,12 @@ test('an invalid pending receipt admits the owner to the current wait without st
   kept.state = {
     ...kept.state,
     pending: { ...pending, dir: '.shift/shifts/old' },
-    letting: { heard: true, held: [{ text: 'earlier owner input', attachments: ['image'] }] },
+    letting: { heard: true, held: [{ text: 'earlier user input', attachments: ['image'] }] },
   }
-  expect(await holdOwner(loop, { text: 'next owner input' })).toBe(false)
+  expect(await holdOwner(loop, { text: 'next user input' })).toBe(false)
   const offer = await waitingNote(loop, project)
   expect(offer?.context).toContain('HOLD-THIS')
-  expect(offer?.context.split('earlier owner input')).toHaveLength(2)
+  expect(offer?.context.split('earlier user input')).toHaveLength(2)
   expect(offer?.attachments).toEqual(['image'])
   await offer?.delivered()
   await afterTurn(
@@ -512,7 +512,7 @@ test('an invalid pending receipt admits the owner to the current wait without st
   expect(await waitingNote(loop, project)).toBeNull()
 })
 
-test('a discarded or unverifiable pending shift leaves history and held owner input intact', async () => {
+test('a discarded or unverifiable pending shift leaves history and held user input intact', async () => {
   for (const removed of [true, false]) {
     const { loop, project } = await setUp()
     await holdOwner(loop, { text: 'Held input', attachments: ['image'] })
@@ -748,7 +748,7 @@ test('a restart during enqueue restores held input and a late transport error ca
   expect(recovered?.attachments).toEqual(['file'])
 })
 
-test('a completed send cannot release owner input held for the next shift', async () => {
+test('a completed send cannot release user input held for the next shift', async () => {
   const { project, loop, kept } = await setUp()
   const pending = kept.state.pending!
   let calls = 0

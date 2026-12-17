@@ -19,7 +19,7 @@ beforeAll(async () => {
 afterAll(cleanup)
 
 // An isolated real app server with deterministic model responses. Inspect the actual model inputs.
-for (const scenario of ['continue', 'continue with steering', 'wait', 'wait with owner input'])
+for (const scenario of ['continue', 'continue with steering', 'wait', 'wait with user input'])
   test.skipIf(!Bun.which('codex'))(
     `app server returns the map and letter on ${scenario}`,
     async () => {
@@ -31,7 +31,7 @@ for (const scenario of ['continue', 'continue with steering', 'wait', 'wait with
       await Promise.all([mkdir(records, { recursive: true }), mkdir(home), mkdir(join(project, 'docs'), { recursive: true })])
       await Promise.all([
         writeFile(join(records, 'letter.md'), LETTER),
-        writeFile(join(records, 'OWNER.md'), 'none'),
+        writeFile(join(records, 'USER.md'), 'none'),
         writeFile(join(records, 'board.md'), BOARD),
         writeFile(join(records, 'SHIFT.md'), '# Shift\n\nKeep lessons here.\n'),
         writeFile(join(records, 'settings.toml'), '[docs]\ndirs = ["docs"]\n'),
@@ -137,7 +137,7 @@ trust_level = "trusted"
         let owner: ReturnType<typeof rpc.call> | undefined
         if (scenario === 'continue with steering')
           owner = rpc.call('turn/steer', { ...ownerInput, expectedTurnId: fields(initial.turn).id })
-        if (scenario === 'wait with owner input') owner = rpc.call('turn/start', ownerInput)
+        if (scenario === 'wait with user input') owner = rpc.call('turn/start', ownerInput)
         release.resolve()
         if (scenario === 'wait') {
           const until = Date.now() + 3000

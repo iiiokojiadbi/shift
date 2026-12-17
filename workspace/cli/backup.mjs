@@ -1,5 +1,5 @@
 import { join } from 'node:path'
-import { protectBackup, recordProblem } from '../project.mjs'
+import { protectBackup, recordName, recordProblem, storageName } from '../project.mjs'
 import { backup, runtime } from '../storage/backup.mjs'
 
 export async function restoreBackup([source, target, id]) {
@@ -9,7 +9,7 @@ export async function restoreBackup([source, target, id]) {
 }
 export async function backupCommand(project, key, args, values) {
   const dir = join(project.root, '.shift')
-  const [id, name] = args
+  const [id, requested] = args
   switch (key) {
     case 'backup status':
       return backup.report(dir)
@@ -31,14 +31,17 @@ export async function backupCommand(project, key, args, values) {
     case 'backup sync':
       return backup.sync(dir)
     case 'backup read': {
-      const current = (await project.working?.all())?.[id]
-      if (!current || !project.working.key(`.shift/${id}`) || id === 'letter.md') throw Error('Expected an internal project record')
-      return { name: id, revision: current.revision, text: current.text }
+      const label = recordName(id)
+      const current = (await project.working?.all())?.[label]
+      if (!current || !project.working.key(project.working.path(label)) || label === 'letter.md')
+        throw Error('Expected an internal project record')
+      return { name: label, revision: current.revision, text: current.text }
     }
     case 'backup revert': {
-      const text = backup.previous(dir, id, name)
+      const name = recordName(requested)
+      const text = backup.previous(dir, id, name === 'USER.md' ? storageName(name) : name)
       const current = (await project.working?.all())?.[name]
-      if (!current || !project.working.key(`.shift/${name}`)) throw Error('Expected an existing internal record')
+      if (!current || !project.working.key(project.working.path(name))) throw Error('Expected an existing internal record')
       if (!values.revision || current.revision !== values.revision)
         throw Error('Revision conflict. Reread the whole record and review the change.')
       const error = recordProblem(name, text)

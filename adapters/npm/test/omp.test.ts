@@ -16,7 +16,7 @@ async function project(title: string) {
   await mkdir(join(root, '.shift'))
   await mkdir(join(root, 'docs'))
   await writeFile(join(root, '.shift/BOARD.md'), BOARD)
-  await writeFile(join(root, '.shift/OWNER.md'), '## Group\n- Main secret\n  Permanent main\n- Worker rule\n  Permanent worker\n')
+  await writeFile(join(root, '.shift/USER.md'), '## Group\n- Main secret\n  Permanent main\n- Worker rule\n  Permanent worker\n')
   await writeFile(join(root, '.shift/settings.toml'), '[docs]\ndirs=["docs"]\n')
   await writeFile(join(root, 'docs/example.md'), '---\ndescription: Learn more\n---\n## ' + title + '\n')
   return root
@@ -165,15 +165,15 @@ test('both roles keep the session block across retries and resume, then refresh 
     await h.emit('session_start')
     const initial = await h.prompt()
     await accept()
-    await writeFile(join(root, '.shift/OWNER.md'), '## Group\n- Changed rule\n  Permanent')
+    await writeFile(join(root, '.shift/USER.md'), '## Group\n- Changed rule\n  Permanent')
     await h.emit('session_start')
     expect(await h.prompt()).toBe(initial)
-    expect(await h.note()).toContain('OWNER.md')
-    expect(await h.note()).toContain('OWNER.md')
+    expect(await h.note()).toContain('USER.md')
+    expect(await h.note()).toContain('USER.md')
     await accept()
     await h.emit('session_tree')
     expect(await h.prompt()).toBe(initial)
-    expect(await h.note()).not.toContain('OWNER.md')
+    expect(await h.note()).not.toContain('USER.md')
     await h.emit('session_clear')
     expect(await h.prompt()).toContain('Changed rule')
   }
@@ -184,13 +184,13 @@ test('revived tasks keep earlier inputs and append worker changes at the origina
   await h.emit('session_start')
   await h.prompt()
   await h.emit('context', { messages: [] })
-  await writeFile(join(h.ctx.cwd, '.shift/OWNER.md'), 'New body')
+  await writeFile(join(h.ctx.cwd, '.shift/USER.md'), 'New body')
   await h.emit('session_start')
   await h.emit('before_agent_start', { systemPrompt: [], reason: 'revive' })
   const messages = [{ role: 'user', content: 'go' }]
   const run = async () => (await h.emit('context', { messages })) as { messages: unknown[] }
   const seen = await run()
-  expect(JSON.stringify(seen.messages.at(-1))).toContain('OWNER.md')
+  expect(JSON.stringify(seen.messages.at(-1))).toContain('USER.md')
   expect(JSON.stringify(seen)).not.toContain('New body')
   messages.push({ role: 'assistant', content: 'done' })
   expect((await run()).messages.slice(0, seen.messages.length)).toEqual(seen.messages)
@@ -292,7 +292,7 @@ test('continue wakes only after the terminal flush, with one accepted shift and 
   await h.end()
   await h.parked()
   expect(h.sent).toHaveLength(0)
-  await writeFile(join(h.ctx.cwd, '.shift/OWNER.md'), '- New owner rule\n  Permanent\n')
+  await writeFile(join(h.ctx.cwd, '.shift/USER.md'), '- New owner rule\n  Permanent\n')
   release()
   await until(() => h.sent.length > 0)
   expect(h.sent[0]).not.toContain('HOLD-THIS')
@@ -305,7 +305,7 @@ test('continue wakes only after the terminal flush, with one accepted shift and 
   expect(h.sent).toHaveLength(1)
 })
 
-test('owner input during replacement gets the letter even when the terminal waits for prompt preparation', async () => {
+test('user input during replacement gets the letter even when the terminal waits for prompt preparation', async () => {
   const h = await terminal()
   const run = h.ctx.compact!
   let message = ''

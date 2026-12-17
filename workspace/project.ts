@@ -9,7 +9,7 @@ import { nodeStore } from '../adapters/npm/store'
 import { presentedMap, shadowIndex, workerAccess } from '../core/src/docs'
 import { checkGlossary } from '../core/src/glossary'
 import { join as recordPath, loadProject, type Project, readMapped } from '../core/src/index'
-import { BOARD, GLOSSARY, LETTER, NAMES, OWNER, recordName, SETTINGS } from '../core/src/layout'
+import { BOARD, decisionPaths, GLOSSARY, LETTER, NAMES, recordName, SETTINGS } from '../core/src/layout'
 import { keepRecordsOut } from '../core/src/privacy'
 import { visibleMap } from '../core/src/project'
 import { ownerForSession } from '../core/src/records'
@@ -18,6 +18,7 @@ import { parseSettings, projectGlossarySettings } from '../core/src/settings'
 import { contextSizes } from '../core/src/sizes'
 import { workspaceSettings } from './settings'
 
+export { recordName, storageName } from '../core/src/layout'
 export { parseIdeaChanges } from './idea-input'
 export { changeLink, linkView } from './knowledge-links'
 export { statusValues } from './options'
@@ -121,7 +122,7 @@ function currentRecords(project: Project) {
 async function currentText(project: Project, path: string) {
   const { root, working } = project
   const visible = (text: string) => (path === project.settings.files.shift ? visibleMap(project, text) : text)
-  const privatePaths = [LETTER, OWNER, project.settings.files.owner]
+  const privatePaths = [LETTER, ...decisionPaths(project.settings.files)]
   if (privatePaths.some(name => resolve(root, name) === resolve(root, path))) return null
   const glossary = path === project.settings.files.glossary && path !== GLOSSARY
   const key = working?.key(path)
