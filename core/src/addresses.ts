@@ -6,6 +6,7 @@ import type { Project } from './project'
 import { archiveCall } from './saved'
 import { hintPrint, type ShadowShape, shadowShape } from './shadow'
 
+export class StaleAddressSource extends Error {}
 export const unavailableID = 'Address unavailable. Refresh the map or doc_outline.'
 export type AddressSource = { shape: ShadowShape; hints?: ShadowHints; stamp?: string; topics?: string[] }
 export function addressSource(path: string, text: string, hints?: ShadowHints): AddressSource {
@@ -197,13 +198,14 @@ export async function withAddresses<T>(
       if (knowledgePath(path)) {
         const key = p.working?.key(path)
         const saved = key ? (await p.working?.all())?.[key] : undefined
-        if (saved && textFingerprint(saved.text) !== source.shape.hash) throw Error(unavailableID)
+        if (saved && textFingerprint(saved.text) !== source.shape.hash) throw new StaleAddressSource(unavailableID)
         rows.push({ ...row, record: saved?.revision, diskHash: saved ? undefined : source.shape.hash })
       } else rows.push({ ...row, stamp: source.stamp })
     }
     if (rows.length) {
       const status = await archiveCall<string>(p, { action: 'address-save', revision: view.revision, rows })
       if (status === 'retry') continue
+      if (status === 'stale') throw new StaleAddressSource(unavailableID)
       if (status !== 'saved') break
     }
     if ('error' in result) throw result.error
@@ -220,22 +222,34 @@ export async function observeAddressSource(project: Project, path: string, text:
   await withAddresses(project, new Map([[path, source]]), () => {}).catch(() => {})
 }
 
-export async function addressTargets(project: Project, ids: unknown): Promise<Target[]> {
+export async function addressTargets(project: Project, ids: unknown, partial = false): Promise<Target[]> {
   if (!hasAddresses(project) || !Array.isArray(ids) || !ids.length) throw Error(unavailableID)
-  const numbers = ids.map(id => {
-    if (typeof id !== 'string' || !/^[1-9]\d*(?:[a-z]+(?:[1-9]\d*)?)?$/.test(id)) throw Error(unavailableID)
-    return parseInt(id, 10)
-  })
+  const valid: string[] = []
+  for (const id of ids) {
+    if (typeof id === 'string' && /^[1-9]\d*(?:[a-z]+(?:[1-9]\d*)?)?$/.test(id) && Number.isSafeInteger(parseInt(id, 10))) valid.push(id)
+    else if (!partial) throw Error(unavailableID)
+  }
+  if (!valid.length) return []
+  const numbers = [...new Set(valid.map(id => parseInt(id, 10)))]
   const { rows } = await archiveCall<Registry>(project, { action: 'address-view', numbers })
   const byNumber = new Map(rows.map(row => [row.number, row]))
-  return ids.map((id: string, i) => {
-    const row = byNumber.get(numbers[i]!)
-    if (!row || row.deleted) throw Error(unavailableID)
-    if (String(row.number) === id) return { path: row.path, id }
-    const hit = row.slots.find((slot, index) => slot && slot.retired === undefined && row.number + suffix(index, slot) === id)
-    if (!hit) throw Error(unavailableID)
-    return { path: row.path, title: hit.title, virtual: hit.virtual, id }
-  })
+  const targets: Target[] = []
+  for (const id of valid) {
+    const row = byNumber.get(parseInt(id, 10))
+    if (row && !row.deleted) {
+      if (String(row.number) === id) {
+        targets.push({ path: row.path, id })
+        continue
+      }
+      const hit = row.slots.find((slot, index) => slot && slot.retired === undefined && row.number + suffix(index, slot) === id)
+      if (hit) {
+        targets.push({ path: row.path, title: hit.title, virtual: hit.virtual, id })
+        continue
+      }
+    }
+    if (!partial) throw Error(unavailableID)
+  }
+  return targets
 }
 
 export function knowledgePath(path: string) {
@@ -297,7 +311,13 @@ export async function addAddresses(p: Project, lines: string[], notices: Notice[
       if (addition && after) after.addressVersion = addition.version
       if (addition?.text) lines[index] += '\n  ' + addition.text
     })
-  } catch {
+  } catch (error) {
+    // A competing edit to one document must not suppress the other
+    // receipts or leave unrelated retirements unobserved.
+    if (error instanceof StaleAddressSource && notices.length > 1 && notices.every(n => n.direct || n.index < 0)) {
+      for (const notice of notices) await addAddresses(p, lines, [notice])
+      return
+    }
     // A successful source write must not be reported as a failed edit.
     for (const { index } of notices) if (index >= 0) lines[index] += '\n  Refresh doc_outline for current addresses.'
   }

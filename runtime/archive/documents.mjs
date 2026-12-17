@@ -478,7 +478,8 @@ export function shadowOperation(history, store, r) {
       hints,
       positions,
       stamp: source.stamp + '#' + record.revision,
-      previous: record.versions.filter(row => row !== current).map(previousHints),
+      ...(hints.reviews?.some(row => !row.title) ? { previousDescription: saved.previousDescription ?? saved.description } : {}),
+      ...(r.details ? { previous: record.versions.filter(row => row !== current).map(previousHints) } : {}),
     }
   if (r.revision !== revision) throw Error('Revision conflict: reread the document and inspect its annotations again.')
   function publish(updated) {
@@ -510,39 +511,52 @@ export function shadowOperation(history, store, r) {
     else updated.selection = { tree, names: r.selection }
     return publish(updated)
   }
-  if (/[\r\n\0]/.test(r.section + r.text)) throw Error('Use one line per navigation hint.')
-  const value = r.text.trim()
-  if (/<!--\s*\/?shift:docs/.test(value)) throw Error('Reserved map marker in navigation hint.')
-  const title = r.section
-  const pin = r.action === 'shadow-pin'
-  if (pin && (!title || !r.lines || r.lines === 'remove')) throw Error('Pin a named range of lines.')
   const next = retainedHints(saved, hints)
-  if (!title) {
-    if (r.lines) throw Error('Supply a virtual section title with lines.')
-    next.description = value
-  } else {
-    if (!title.trim() || title.trim() !== title || (r.lines && /<!--|\\$/.test(title))) throw Error('Invalid section title.')
-    if (hints.reviews?.some(row => !row.title)) Object.assign(next, pendingDescription(saved))
-    const old = next.sections.find(row => row.title === title)
-    next.sections = next.sections.filter(row => row !== old)
-    if (r.lines === 'remove') {
-      if (!old?.virtual || value) throw Error('Remove an existing virtual section with an empty replacement.')
+  const seen = new Set()
+  for (const { section: title, lines = '', text: summary } of r.hints ?? [r]) {
+    if (
+      typeof title !== 'string' ||
+      typeof lines !== 'string' ||
+      typeof summary !== 'string' ||
+      !title.isWellFormed() ||
+      !summary.isWellFormed() ||
+      /[\r\n\0]/.test(title + summary)
+    )
+      throw Error('Use one line per navigation hint.')
+    if (seen.has(title)) throw Error('Edit each hint only once.')
+    seen.add(title)
+    const value = summary.trim()
+    if (/<!--\s*\/?shift:docs/.test(value)) throw Error('Reserved map marker in navigation hint.')
+    const pin = r.action === 'shadow-pin'
+    if (pin && (!title || !lines || lines === 'remove')) throw Error('Pin a named range of lines.')
+    if (!title) {
+      if (lines) throw Error('Supply a virtual section title with lines.')
+      next.description = value
     } else {
-      if (old?.virtual && !r.lines) throw Error('Supply the current lines for a virtual section, or "remove".')
-      if (value || r.lines) {
-        const anchor = anchors().capture(title, r.lines)
-        const active = hints.sections.find(row => row.title === title && row.first === anchor.first && row.after === anchor.after)
-        next.sections.push({
-          title,
-          summary: value,
-          source: digest,
-          anchor,
-          ...(r.lines ? { virtual: true, binding: active?.binding ?? randomUUID() } : {}),
-          ...(pin ? { pin: true } : {}),
-        })
+      if (!title.trim() || title.trim() !== title || (lines && /<!--|\\$/.test(title))) throw Error('Invalid section title.')
+      const old = next.sections.find(row => row.title === title)
+      next.sections = next.sections.filter(row => row !== old)
+      if (lines === 'remove') {
+        if (!old?.virtual || value) throw Error('Remove an existing virtual section with an empty replacement.')
+      } else {
+        if (old?.virtual && !lines) throw Error('Supply the current lines for a virtual section, or "remove".')
+        if (value || lines) {
+          const anchor = anchors().capture(title, lines)
+          const active = hints.sections.find(row => row.title === title && row.first === anchor.first && row.after === anchor.after)
+          next.sections.push({
+            title,
+            summary: value,
+            source: digest,
+            anchor,
+            ...(lines ? { virtual: true, binding: active?.binding ?? randomUUID() } : {}),
+            ...(pin ? { pin: true } : {}),
+          })
+        }
       }
     }
   }
+  if (!seen.has('') && hints.reviews?.some(row => !row.title)) Object.assign(next, pendingDescription(saved))
+  if (r.hints && sourceAt(root, source, record).revision !== revision) throw Error('Document changed. Reread and inspect again.')
   const versions = record.versions.filter(row => row !== current)
   versions.unshift({ digest, tree, hints: next })
   const updated = { ...record, revision: randomUUID(), versions }

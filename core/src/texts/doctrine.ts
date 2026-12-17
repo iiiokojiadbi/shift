@@ -91,7 +91,7 @@ In \`${KNOWLEDGE}/\` use one file per subject, frontmatter kind and about. No da
 - experience-<subject>.md: symptom and remedy. Each ### entry needs ${KINDS.experience.join(' and ')}. Preserve legacy formats.
 - mechanism-<subject>.md: explain hard-to-trace code. Refine the same record as you learn more. See shift_guide(section="mechanism"). Keep it self-contained. No links to docs or section hints.
 
-For runbook and experience use ## topics with shift:summary hints. Use sft link --help for links to mapped documents or from experience to a runbook. Correct stale knowledge on use. For a claim that depends on code, use sft source --help to bind its section to the relevant declarations or files. Explain how you checked it. Use sft sources PATH to see what depends on a file.`
+For runbook and experience use ## topics with shift:summary hints. Use sft link --help for links to mapped documents or from experience to a runbook. Correct stale knowledge on use. For a claim that depends on code, use sft source --help to bind its section to the relevant declarations or files. Explain how you checked it. Use sft sources PATH... to find dependents.`
 
 const MECHANISM_RULES = `Save yourself a second investigation. Read the existing mechanism first. If a step is unclear or you verify an exception, refine it in place and recheck it. Write a new one in your own words only for a distinct, hard-to-trace behavior that lacks a clear explanation.
 
@@ -116,6 +116,8 @@ Shift checks files during use, without a background watcher. The startup map sta
 
 ${ADDRESS_ADVICE} Use ${OUTLINE_TOOL}(path="./") to browse folders or ${OUTLINE_TOOL}(path="docs/auth.md") for headings and line numbers. Read by path and a unique title or heading path such as Users → Refresh. Use paths in shared links because short addresses belong to this working tree.
 
+Use ${READ_TOOL}(reads=[{id:"125b"},{path:"docs/auth.md",numbered:true}]) to mix addresses and paths. Set partial=true to keep successful reads if another fails.
+
 ### Check changed documents
 
 With the workspace CLI, run sft docs check for local links, heading paths and fences. Inspect stale contents lists with sft shadow-toc. Review the preview before applying a revision. Use sft docs review --json to find pending hints. Read the changed sources first. Use sft docs confirm --from FILE only for the entries you verified. Reread conflicts before retrying.
@@ -131,6 +133,8 @@ Suppose you had to search a long manual to learn why a renewed session fails. He
 - For an unheaded passage, read ${READ_TOOL}(path="docs/auth.md", numbered=true). Use annotate with a unique section="Retry rules", lines="7-12" and a short replacement. This creates a virtual section without changing the file. Plain text has no automatic headings. Use line edits for plain text and MDX.
 - For a changelog with many identical headings, choose a few unique paths or virtual titles with ${RECORD_TOOL}(action="selective", path="docs/changes.md", revision=…, sections=["Upgrade steps"]). Inspect that file first. The startup map reports how many sections are hidden. Use action="automatic" with path and revision to reset.
 - For a rule needed on every task, use ${RECORD_TOOL}(action="pin", path="docs/auth.md", revision=…, section="Token safety", lines="7-8"). Choose a unique title and current lines. Shift quotes the verified source. Pins survive selection but the startup budget still applies.
+
+For several documents, use ${RECORD_TOOL}(action="inspect", targets=[{path:"docs/auth.md",sections:["Users → Refresh"]},…]). Inspect reports pending hints and requested sections. A single inspect with details=true includes earlier versions. Save several hints together with action="annotate", targets=[{path,revision,hints:[{replacement:"…"},{section:"Users → Refresh",replacement:"…"}]},…]. Each file saves once. Check every result and reread conflicts.
 
 ### Review a Managed migration
 
@@ -211,9 +215,11 @@ export const GRAPH_LAYOUT = `Default internal Markdown records live in .shift/hi
 
 function editingRules(managed: boolean) {
   const mapped = managed ? ` For existing mapped documents use ${READ_TOOL}(path, numbered=true).` : ''
-  return `Read stored records with ${RECORD_TOOL}(action="read", name="BOARD.md", numbered=true).${mapped} Select topics with section or sections. Batch files with reads. Use the same name or path and its revision in ${RECORD_TOOL}(action="replace", revision=…, lines="7-12", replacement=…). Count absolute lines from 1, including blanks, excluding the revision header. Both ends count. Use "7" for one line or "all" for the whole text.
+  return `Read stored records with ${RECORD_TOOL}(action="read", name="BOARD.md", numbered=true).${mapped} Select topics with section or sections. Batch files with reads. Use that revision in ${RECORD_TOOL}(action="replace", revision=…, lines="7-12", replacement=…). Count lines from 1 including blanks and both endpoints. Exclude the revision header. Use "7" for one line or "all" for the whole text.
 
 ${LINE_ADVICE} Reusing old numbers with a new revision can overwrite or duplicate text. If you insert two lines above line 12, the old line 12 is now 14. For one save, put disjoint ranges from the same original text in edits. Alternatively, edit unique leaf sections with replacement or append. Internal records accept a unique find. Use revision="new" for a missing record. After a conflict reread the whole item and reassess.
+
+Batch replace with targets=[{name,revision,edits},{path,revision,lines,replacement}]. Group edits per target. Check each result.
 
 For a draft use checkout, edit the returned file, then apply with its revision. Recover with drafts or remove with discard. Import validates all candidate records before adopting them together. To retire current knowledge, move any loose original first, then delete at its revision. Edit file-backed records directly.`
 }

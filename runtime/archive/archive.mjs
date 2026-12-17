@@ -24,6 +24,7 @@ const writeActions = new Set([
   'working-delete',
   'mechanism-confirm',
   'shadow-write',
+  'shadow-annotate',
   'shadow-confirm',
   'shadow-pin',
   'shadow-select',
@@ -216,6 +217,41 @@ export async function archiveCall(path, raw) {
     const inspected = prepareMechanism(path, r, raw.sources)
     if (inspected) return inspected
   }
+  // Amortize the runtime launch. Reads share one snapshot, while each
+  // annotation still checks its revision inside its own writer transaction.
+  if ((r.action === 'shadow-inspect' || r.action === 'shadow-annotate') && raw.targets !== undefined) {
+    const targets = raw.targets
+    if (
+      !Array.isArray(targets) ||
+      !targets.length ||
+      targets.some(row => typeof row?.file !== 'string') ||
+      new Set(targets.map(row => row.file)).size !== targets.length
+    )
+      throw Error('Supply one target per file.')
+    if (r.action === 'shadow-inspect')
+      return onArchive(path, r, true, store =>
+        targets.map(({ file }) => {
+          try {
+            return shadowOperation(path, store, { ...r, file })
+          } catch {
+            return { error: 'Choose a visible Shadow Docs path.' }
+          }
+        }),
+      )
+    const writes = targets.map(({ file, revision, hints }) => {
+      if (typeof revision !== 'string' || !Array.isArray(hints) || !hints.length) throw Error('Supply navigation hints and a revision.')
+      return { ...r, file, revision, hints }
+    })
+    const results = []
+    for (const write of writes) {
+      try {
+        results.push(await onArchive(path, r, true, store => shadowOperation(path, store, write)))
+      } catch (error) {
+        results.push({ error: error.message })
+      }
+    }
+    return results
+  }
   if (r.action === 'shadow-review' || r.action === 'shadow-confirm') {
     if (!Array.isArray(raw.paths) || !raw.paths.every(file => typeof file === 'string')) throw Error('Invalid document selection')
     if (r.action === 'shadow-review')
@@ -259,7 +295,21 @@ export async function archiveCall(path, raw) {
   const cleanup = r.action === 'shadow-clean' || r.action === 'shadow-clean-preview'
   const shadow =
     cleanup ||
-    ['shadow-list', 'shadow-inspect', 'shadow-write', 'shadow-pin', 'shadow-select', 'shadow-import', 'shadow-preview'].includes(r.action)
+    [
+      'shadow-list',
+      'shadow-inspect',
+      'shadow-write',
+      'shadow-annotate',
+      'shadow-pin',
+      'shadow-select',
+      'shadow-import',
+      'shadow-preview',
+    ].includes(r.action)
+  if (r.action === 'shadow-inspect') r.details = raw.details !== false
+  if (r.action === 'shadow-annotate') {
+    if (!Array.isArray(raw.hints) || !raw.hints.length) throw Error('Supply navigation hints.')
+    r.hints = raw.hints
+  }
   if (r.action === 'shadow-select') {
     if (raw.selection !== null && (!Array.isArray(raw.selection) || !raw.selection.every(name => typeof name === 'string' && name.trim())))
       throw Error('Expected section titles')

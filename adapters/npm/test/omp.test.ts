@@ -550,6 +550,21 @@ test('named OMP terminals can edit shared records without a launcher and retain 
   }
 })
 
+test('OMP removes intent from record targets but preserves conflicting fields', async () => {
+  const root = await project('Example')
+  await writeFile(join(root, '.shift/settings.toml'), '[docs]\ndirs=[]\nshadow=["docs"]\n')
+  const h = host(root)
+  await h.emit('session_start')
+  const path = 'docs/example.md'
+  const batch = { i: 'inspect documents', action: 'inspect', targets: [{ path }] }
+  const result = JSON.stringify(await h.execute('shift_record', batch))
+  const revision = result.match(/a-[a-f0-9]+/)?.[0]
+  expect(revision).toBeDefined()
+  await expect(h.execute('shift_record', { ...batch, path })).rejects.toThrow('only action, targets')
+  const change = { i: 'describe documents', action: 'annotate', targets: [{ path, revision, hints: [{ replacement: 'Learn more' }] }] }
+  expect(JSON.stringify(await h.execute('shift_record', change))).toContain('1 updated')
+})
+
 test('OMP accepts empty placeholders or a repeated first read but rejects conflicting requests', async () => {
   const h = host(await project('Example'), 'print', 'sub')
   await h.emit('session_start')

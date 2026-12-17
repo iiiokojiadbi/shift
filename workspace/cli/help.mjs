@@ -132,7 +132,13 @@ export const commands = {
     'shadow-cleanup',
   ],
   map: ['', 'Read the documentation map', 0, 0, 'map'],
-  sources: ['[PATH]', 'Check selected sources by record, case:ID or project source path', 0, 1, 'sources src/auth.ts'],
+  sources: [
+    '[PATH...]',
+    'Check claims once across records, case:ID and project source paths',
+    0,
+    Infinity,
+    'sources src/auth.ts package.json',
+  ],
   source: ['--from FILE [--revision REV]', 'Preview a source binding and confirm after verification', 0, 0, 'source --from -'],
   links: ['[PATH]', 'List knowledge links and unresolved headings', 0, 1, 'links .shift/knowledge/runbook-releases.md'],
   link: [

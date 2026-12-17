@@ -149,6 +149,66 @@ async function readOne(project: Project, call: KnowledgeCall, raw: Record<string
   return { path: resolved, text: result, ...(raw.section === undefined ? {} : { heading: raw.section }) }
 }
 
+type ReadBlock = Awaited<ReturnType<typeof readOne>> & { label?: string }
+
+async function readAddresses(project: Project, ids: string[], partial: boolean) {
+  const targets = await addressTargets(project, [...new Set(ids)], partial)
+  const rows = await addressedReads(project, targets, partial)
+  const blocks = new Map<string, ReadBlock>()
+  for (const { id, label, fullText, ...block } of rows) {
+    if (isMechanism(block.path)) block.text = (await mechanismNotice(project, block.path, fullText)) + block.text
+    block.text = (await sourceNotice(project, block.path, fullText)) + block.text
+    blocks.set(id, { label, ...block })
+  }
+  return blocks
+}
+
+async function readDocuments(project: Project, call: KnowledgeCall, raw: Record<string, unknown>) {
+  const strict = raw.ids !== undefined
+  if (strict && Object.keys(raw).some(key => key !== 'ids' && raw[key] !== undefined)) throw Error('Supply ids alone.')
+  if (raw.partial !== undefined && raw.reads === undefined) throw Error('Use partial only with reads.')
+  const requests = readBatch(raw, 'path')
+  if (strict && (!Array.isArray(raw.ids) || !raw.ids.length || raw.ids.some(id => typeof id !== 'string'))) throw Error(unavailableID)
+  const batch: Record<string, unknown>[] | undefined = Array.isArray(raw.ids) ? raw.ids.map(id => ({ id })) : requests
+  const ids = batch?.flatMap(row => (typeof row.id === 'string' ? [row.id] : [])) ?? []
+  const partial = raw.partial === true
+  const addressed = ids.length
+    ? await readAddresses(project, ids, partial).catch(() => {
+        if (!partial) throw Error(unavailableID)
+        return new Map<string, ReadBlock>()
+      })
+    : new Map<string, ReadBlock>()
+  const rows: (ReadBlock | string)[] = []
+  for (const row of batch ?? [raw]) {
+    try {
+      if (typeof row.id === 'string' && batch) {
+        const block = addressed.get(row.id)
+        if (!block) throw Error(unavailableID)
+        rows.push(block)
+      } else rows.push(await readOne(project, call, row))
+    } catch (error) {
+      if (!partial) throw error
+      rows.push(`ERROR [${rows.length + 1}] ${String(error)}`)
+    }
+  }
+  const results = []
+  for (const row of rows) {
+    if (typeof row === 'string') {
+      results.push(row)
+      continue
+    }
+    const { label, ...block } = row
+    if (call.host)
+      await observeContext(project, call.host, call.subagent ? call.childSession : project.actor, 'shift-read', {
+        kind: 'read',
+        role: call.role === 'worker' || call.subagent ? 'worker' : 'main',
+        ...block,
+      })
+    results.push(batch ? `${label ?? block.path}\n${block.text}` : block.text)
+  }
+  return results.join('\n\n')
+}
+
 type Row = { name: string; writes?: boolean; docs?: boolean; needsShift?: Tool['needsShift'] } & (
   | { knowledge: true; run: Tool['run'] }
   | { knowledge?: false; run: (raw: Record<string, unknown>, call: ToolCall) => Promise<ToolDone> }
@@ -249,36 +309,7 @@ const ROWS: readonly Row[] = [
     run: async (raw, call) => {
       try {
         const project = await call.project()
-        if (raw.ids !== undefined) {
-          if (Object.keys(raw).some(key => key !== 'ids' && raw[key] !== undefined)) return { deny: 'Supply ids alone.' }
-          const rows = await addressedReads(project, await addressTargets(project, raw.ids)).catch(() => null)
-          if (!rows) throw Error(unavailableID)
-          const results: string[] = []
-          for (const { label, fullText, ...block } of rows) {
-            if (isMechanism(block.path)) block.text = (await mechanismNotice(project, block.path, fullText)) + block.text
-            block.text = (await sourceNotice(project, block.path, fullText)) + block.text
-            if (call.host)
-              await observeContext(project, call.host, call.subagent ? call.childSession : project.actor, 'shift-read', {
-                kind: 'read',
-                role: call.role === 'worker' || call.subagent ? 'worker' : 'main',
-                ...block,
-              })
-            results.push(label + '\n' + block.text)
-          }
-          return { result: results.join('\n\n') }
-        }
-        const requests = readBatch(raw, 'path')
-        const blocks = []
-        for (const request of requests ?? [raw]) blocks.push(await readOne(project, call, request))
-        if (call.host)
-          for (const block of blocks) {
-            await observeContext(project, call.host, call.subagent ? call.childSession : project.actor, 'shift-read', {
-              kind: 'read',
-              role: call.role === 'worker' || call.subagent ? 'worker' : 'main',
-              ...block,
-            })
-          }
-        return { result: requests ? blocks.map(block => `${block.path}\n${block.text}`).join('\n\n') : (blocks[0]?.text ?? '') }
+        return { result: await readDocuments(project, call, raw) }
       } catch (error) {
         return { deny: String(error) }
       }

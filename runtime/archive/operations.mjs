@@ -40,6 +40,7 @@ export function mayCreate(r) {
     r.action === 'mechanism-confirm' ||
     r.action === 'link-add' ||
     r.action === 'shadow-write' ||
+    r.action === 'shadow-annotate' ||
     r.action === 'shadow-pin' ||
     r.action === 'shadow-select' ||
     r.action === 'shadow-import' ||

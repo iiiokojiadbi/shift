@@ -65,14 +65,20 @@ export async function hasSourceProof(p: Project, path: string) {
   return (await index(p)).some(entry => entry.path === path && !entry.section)
 }
 
-export async function sourceReports(p: Project, path?: string, cli = false, expectedText?: string): Promise<SourceReport[]> {
+export async function sourceReports(
+  p: Project,
+  path?: string | ReadonlySet<string>,
+  cli = false,
+  expectedText?: string,
+): Promise<SourceReport[]> {
   const entries = await index(p)
   if (!entries.length) return []
   const visible = claimAccess(p)
   const allowed = sourceAccess(p)
+  const paths = typeof path === 'string' ? new Set([path]) : path
   const selected = []
   for (const entry of entries) {
-    if (path && entry.path !== path && !(cli && entry.sources.some(s => s.path === path))) continue
+    if (paths?.size && !paths.has(entry.path) && !(cli && entry.sources.some(s => paths.has(s.path)))) continue
     if (entry.path.startsWith('case:') ? !cli : !(await visible(entry.path))) continue
     if (!(await allowed(entry.sources))) continue
     selected.push({ id: entry.id, revision: entry.revision, internal: await recordKey(p, entry.path) })

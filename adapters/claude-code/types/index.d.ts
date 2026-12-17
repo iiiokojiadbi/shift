@@ -96,6 +96,19 @@ declare module 'claude-code' {
     mcp__shift__shift_sizes: { role?: 'main' | 'worker'; details?: boolean }
     mcp__shift__shift_record: {
       action: string
+      details?: boolean
+      targets?: Array<{
+        name?: string
+        path?: string
+        revision?: string
+        sections?: string[]
+        hints?: Array<{ section?: string; lines?: string; replacement: string }>
+        edits?: Array<{ lines: string; replacement: string } | { section: string; replacement?: string; append?: string }>
+        lines?: string
+        find?: string
+        section?: string
+        replacement?: string
+      }>
       name?: string
       path?: string
       revision?: string
@@ -121,7 +134,7 @@ declare module 'claude-code' {
     mcp__shift__shift_read:
       | { path: string; section?: string; numbered?: boolean }
       | { ids: string[] }
-      | { reads: Array<{ path: string; section?: string; numbered?: boolean }> }
+      | { reads: Array<{ id: string } | { path: string; section?: string; numbered?: boolean }>; partial?: boolean }
     mcp__shift__doc_outline: { path?: string; id?: string; section?: string; filter?: string; page?: number }
     mcp__shift__docs_mentioning: { file: string } | { files: string[] }
   }

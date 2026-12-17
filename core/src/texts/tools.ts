@@ -135,18 +135,34 @@ export type ToolText = { label: string; description: string; schema: Record<stri
 export const START_DESCRIPTION =
   'Initialize Shift in this project when the owner explicitly asks to start using it. Do not call it otherwise.'
 
-function readsSchema(key: 'name' | 'path') {
+const textField = { type: 'string' }
+const flag = { type: 'boolean' }
+const sectionList = { type: 'array', items: textField }
+
+function entries(properties: Record<string, unknown>, required?: string[]) {
   return {
     type: 'array',
     minItems: 1,
-    description: 'For a batch pass only reads, without top-level path, name, section or numbered. Keep action=read for records.',
-    items: {
-      type: 'object',
-      required: [key],
-      properties: { [key]: { type: 'string' }, section: { type: 'string' }, numbered: { type: 'boolean' } },
-      additionalProperties: false,
-    },
+    items: { type: 'object', ...(required ? { required } : {}), properties, additionalProperties: false },
   }
+}
+
+const readFields = { section: textField, numbered: flag }
+const hintFields = { section: textField, lines: textField, replacement: textField }
+const edits = entries({ ...hintFields, append: textField })
+const targets = {
+  ...entries({
+    path: textField,
+    name: textField,
+    revision: textField,
+    sections: sectionList,
+    hints: entries(hintFields, ['replacement']),
+    edits,
+    find: textField,
+    ...hintFields,
+  }),
+  description:
+    'Use targets alone with one action. Inspect paths with optional sections. Annotate each path with hints (omit section for description). Replace each name or path as for a single edit. One revision per write target. Check individual results.',
 }
 
 export const TOOL_TEXTS: Record<string, ToolText> = {
@@ -186,7 +202,11 @@ export const TOOL_TEXTS: Record<string, ToolText> = {
         path: { type: 'string' },
         section: { type: 'string' },
         numbered: { type: 'boolean' },
-        reads: readsSchema('path'),
+        reads: {
+          ...entries({ id: textField, path: textField, ...readFields }),
+          description: 'Mix id alone or path with optional section and numbered. No top-level selectors.',
+        },
+        partial: { ...flag, description: 'With reads, return successful blocks and errors in order.' },
       },
     },
   },
@@ -219,7 +239,7 @@ export const TOOL_TEXTS: Record<string, ToolText> = {
         path: {
           type: 'string',
           description:
-            'Editable mapped document, instead of name. Use replace for source edits. In Shadow Docs inspect the path, then annotate with its revision and replacement. Omit section for the description, or name a heading for a summary. To create or rebind a virtual section, supply a unique section title and lines. Use action pin with the same revision, section and lines to show that passage in the map. A summary is optional for pin.',
+            'Mapped document instead of name. For Shadow hints inspect the path, then annotate with its revision and replacement. Omit section for description. Use a unique section and lines for a virtual passage or pin.',
         },
         name: { type: 'string', description: 'BOARD.md, letter.md, OWNER.md, GLOSSARY.md, SHIFT.md or knowledge/<name>.md' },
         revision: {
@@ -236,28 +256,21 @@ export const TOOL_TEXTS: Record<string, ToolText> = {
         find: { type: 'string' },
         replacement: { type: 'string', description: 'New Markdown, or a one-line hint for annotate. Empty clears the selection or hint.' },
         section: { type: 'string' },
-        reads: readsSchema('name'),
+        reads: {
+          ...entries({ name: textField, ...readFields }, ['name']),
+          description: 'With action read only, omit top-level selectors.',
+        },
         sections: {
-          type: 'array',
-          items: { type: 'string' },
-          description: 'For selective, list the heading paths to show at startup. Pins stay visible. Use automatic to clear the selection.',
+          ...sectionList,
+          description: 'Read or inspect named sections. For selective, choose startup sections. Pins remain visible.',
         },
+        details: { ...flag, description: 'Single document inspect only. Include all sections and earlier hint versions.' },
         edits: {
-          type: 'array',
-          minItems: 1,
+          ...edits,
           description:
-            'Atomic edits. Use disjoint line ranges from the same original text with replacement, or unique leaf sections with replacement or append.',
-          items: {
-            type: 'object',
-            properties: {
-              lines: { type: 'string' },
-              section: { type: 'string' },
-              replacement: { type: 'string' },
-              append: { type: 'string' },
-            },
-            additionalProperties: false,
-          },
+            'Atomic edits. Use disjoint original line ranges with replacement or unique leaf sections with replacement or append.',
         },
+        targets,
       },
       required: ['action'],
     },

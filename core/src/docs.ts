@@ -7,6 +7,7 @@ import {
   hasAddresses,
   knowledgePath,
   observeAddressSource,
+  StaleAddressSource,
   type Target,
   unavailableID,
   withAddresses,
@@ -1389,21 +1390,31 @@ function exactRange(source: LiveSource, target: Target) {
   throw Error(unavailableID)
 }
 
-export async function addressedReads(project: Project, targets: Target[]) {
+export async function addressedReads(project: Project, targets: Target[], partial = false) {
   const sources = new Map<string, LiveSource>()
   for (const path of new Set(targets.map(row => row.path))) {
     const source = await liveAddressSource(project, path).catch(() => null)
     if (source) sources.set(path, source)
   }
-  const valid = await withAddresses(project, sources, files => targets.every(target => files.get(target.path)?.matches(target)))
-  if (!valid) throw Error(unavailableID)
-  return targets.map(target => {
+  const resolve = (group: Map<string, LiveSource>) =>
+    withAddresses(project, group, files => targets.filter(target => files.get(target.path)?.matches(target)))
+  const valid = await resolve(sources).catch(async error => {
+    if (!partial || sources.size < 2 || !(error instanceof StaleAddressSource)) throw error
+    // A stale file can invalidate the whole registry proposal. Recheck each
+    // original snapshot independently, without rereading a newer target.
+    const matches: Target[] = []
+    for (const entry of sources) matches.push(...(await resolve(new Map([entry])).catch(() => [])))
+    return matches
+  })
+  if (!partial && valid.length !== targets.length) throw Error(unavailableID)
+  return valid.map(target => {
     const { path, title, id } = target
     const source = sources.get(path)!
     const lines = source.text.split('\n')
     const { first, after } = title ? exactRange(source, target) : { first: 0, after: undefined }
     const label = [id + ' ' + path, title, `lines ${first + 1}-${after ?? source.shape.lines}`].filter(Boolean).join(' — ')
     return {
+      id,
       label,
       path,
       fullText: source.text,

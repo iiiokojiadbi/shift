@@ -9,6 +9,7 @@ import { mechanismNotice, verifyMechanism } from './mechanisms'
 import { budgetNotice, ownerSnapshot } from './owner-budget'
 import { keepRecordsOut } from './privacy'
 import type { Project } from './project'
+import { inspectOptions, type PreparedRecord, recordBatch, RevisionConflict, validateEdits } from './record-batch'
 import { isMechanism, recordProblem } from './records'
 import { archiveCall } from './saved'
 import { reviewWatch, shadowPrint } from './shadow'
@@ -75,17 +76,24 @@ export function numberedText(text: string, section?: string, shadow: HeadingMode
 export function readBatch(raw: Record<string, unknown>, key: 'path' | 'name'): Record<string, unknown>[] | undefined {
   if (raw.reads === undefined) return
   if (
-    Object.keys(raw).some(k => raw[k] !== undefined && k !== 'reads' && !(key === 'name' && k === 'action')) ||
+    Object.keys(raw).some(k => raw[k] !== undefined && k !== 'reads' && k !== (key === 'name' ? 'action' : 'partial')) ||
+    (raw.partial !== undefined && typeof raw.partial !== 'boolean') ||
     !Array.isArray(raw.reads) ||
     !raw.reads.length
   )
     throw Error('Supply reads alone as a nonempty array. Put each file, section and numbered flag inside reads.')
   return raw.reads.map(row => {
+    if (key === 'path' && row?.id !== undefined) {
+      if (typeof row.id !== 'string' || !row.id.trim() || Object.keys(row).some(k => k !== 'id' && row[k] !== undefined))
+        throw Error('Supply id alone in a read.')
+      return row
+    }
     if (
       !row ||
       typeof row !== 'object' ||
       typeof row[key] !== 'string' ||
       !row[key].trim() ||
+      (row.section !== undefined && (typeof row.section !== 'string' || !row.section.trim())) ||
       Object.keys(row).some(k => row[k] !== undefined && ![key, 'section', 'numbered'].includes(k)) ||
       (row.numbered !== undefined && typeof row.numbered !== 'boolean')
     )
@@ -121,35 +129,21 @@ function readSelection(text: string, raw: Record<string, unknown>) {
 
 // Locate all bodies in the same source. Leave headings, summaries and boundary whitespace in place.
 export function editBatch(text: string, edits: unknown, shadow: HeadingMode = false) {
-  if (!Array.isArray(edits) || !edits.length) throw Error('Supply a nonempty edits array.')
+  validateEdits(edits)
   const rows = recordLines(text)
   if (edits.some(edit => edit?.lines !== undefined)) {
     const ranges = edits
       .map(edit => {
-        if (!edit || typeof edit !== 'object' || Object.keys(edit).some(k => k !== 'lines' && k !== 'replacement'))
-          throw Error('Use only line ranges with replacement in a line batch.')
         return lineChange(rows, field(edit, 'lines'), field(edit, 'replacement'))
       })
       .sort((a, b) => b.start - a.start)
-    let before = rows.length
-    for (const { start, end, value } of ranges) {
-      if (end > before) throw Error('Batch ranges overlap.')
-      rows.splice(start, end - start, value)
-      before = start
-    }
+    for (const { start, end, value } of ranges) rows.splice(start, end - start, value)
     return rows.join('')
   }
   if (shadow === 'txt' || shadow === 'mdx') throw Error('Use line ranges to edit plain text or MDX.')
   const outline = headings(text, shadow)
   const changes = edits
     .map(edit => {
-      if (
-        !edit ||
-        typeof edit !== 'object' ||
-        Object.keys(edit).some(k => !['section', 'replacement', 'append'].includes(k)) ||
-        (edit.replacement === undefined) === (edit.append === undefined)
-      )
-        throw Error('Each edit needs a section and either replacement or append.')
       const { first, after = rows.length } = sectionRange(text, field(edit, 'section'), shadow)
       if (outline.some(h => h.line > first + 1 && h.line <= after)) throw Error('Choose a nested section or use lines to edit a parent.')
       const append = edit.append !== undefined
@@ -205,34 +199,49 @@ async function editDocument(p: Project, raw: Record<string, unknown>, receipt?: 
     throw Error('Use path with replace, revision and either lines with replacement or edits.')
   const revision = field(raw, 'revision')
   const current = await documentVersion(p, path, undefined, hasAddresses(p))
-  if (current.revision !== revision) throw Error(DOCUMENT_CONFLICT)
+  if (current.revision !== revision) throw new RevisionConflict(DOCUMENT_CONFLICT)
   let text = replacementText(current.text, raw, p.settings.docs.shadow.length ? shadowMode(path) : false)
   if (raw.lines !== 'all' && current.text.startsWith('\uFEFF') && !text.startsWith('\uFEFF')) text = '\uFEFF' + text
-  const saved = await documentVersion(p, path, { revision, text })
-  const after: AddressWatch = {}
-  const result = [`${path} ${saved.revision}`]
-  if (hasAddresses(p)) {
-    const row = await shadowIndex(p, [path])
-      .then(entries => entries[path])
-      .catch(() => undefined)
-    if (row?.text === saved.text)
-      await addAddresses(p, result, [
-        {
-          index: 0,
-          direct: true,
-          after,
-          path,
-          source: { ...addressSource(path, saved.text, row.hints), stamp: row.stamp },
-          before: { ...shadowPrint(addressSource(path, current.text).shape), ...reviewWatch(current.hints) },
-        },
-      ])
-    else result.push('Refresh doc_outline for current addresses.')
+  return async () => {
+    const saved = await documentVersion(p, path, { revision, text })
+    const after: AddressWatch = {}
+    const result = [`${path} ${saved.revision}`]
+    if (hasAddresses(p)) {
+      const row = await shadowIndex(p, [path])
+        .then(entries => entries[path])
+        .catch(() => undefined)
+      if (row?.text === saved.text)
+        await addAddresses(p, result, [
+          {
+            index: 0,
+            direct: true,
+            after,
+            path,
+            source: { ...addressSource(path, saved.text, row.hints), stamp: row.stamp },
+            before: { ...shadowPrint(addressSource(path, current.text).shape), ...reviewWatch(current.hints) },
+          },
+        ])
+      else result.push('Refresh doc_outline for current addresses.')
+    }
+    await receipt?.(p, path, current.text, saved.text, undefined, hasAddresses(p) ? after : undefined).catch(() => {})
+    return result.join('\n')
   }
-  await receipt?.(p, path, current.text, saved.text, undefined, hasAddresses(p) ? after : undefined).catch(() => {})
-  return result.join('\n')
 }
 
 export async function editRecord(p: Project, raw: Record<string, unknown>, receipt?: Receipt, worker = false): Promise<string> {
+  if (raw.targets !== undefined) return recordBatch(p, raw, receipt, item => prepareRecord(p, item, receipt, worker))
+  const result = await prepareRecord(p, raw, receipt, worker)
+  return typeof result === 'function' ? result() : result
+}
+
+async function prepareRecord(
+  p: Project,
+  raw: Record<string, unknown>,
+  receipt: Receipt | undefined,
+  worker: boolean,
+): Promise<PreparedRecord> {
+  if (raw.details !== undefined && !(raw.action === 'inspect' && raw.path !== undefined))
+    throw Error('Use details with a document inspection.')
   if (raw.reads !== undefined) {
     if (raw.action !== 'read') throw Error('Use reads only with read.')
     const results = []
@@ -252,7 +261,7 @@ export async function editRecord(p: Project, raw: Record<string, unknown>, recei
     return shadowRecord(
       p,
       field(raw, 'path'),
-      { revision: field(raw, 'revision'), selection: Array.isArray(sections) ? sections : null, replacement: '' },
+      { revision: field(raw, 'revision'), selection: Array.isArray(sections) ? sections : null, hints: [] },
       receipt,
     )
   }
@@ -265,7 +274,7 @@ export async function editRecord(p: Project, raw: Record<string, unknown>, recei
       raw.edits !== undefined ||
       (raw.lines !== undefined && ((!pin && raw.action !== 'annotate') || !raw.section || !raw.lines)) ||
       raw.find !== undefined ||
-      raw.sections !== undefined
+      (raw.sections !== undefined && raw.action !== 'inspect')
     )
       throw Error('Use a document path alone for inspect, or with revision, replacement and optional section for annotate.')
     return shadowRecord(
@@ -275,12 +284,17 @@ export async function editRecord(p: Project, raw: Record<string, unknown>, recei
         ? undefined
         : {
             revision: field(raw, 'revision'),
-            lines: raw.lines === undefined ? undefined : field(raw, 'lines'),
             pin,
-            replacement: pin && raw.replacement === undefined ? '' : field(raw, 'replacement'),
-            section: raw.section === undefined ? undefined : field(raw, 'section'),
+            hints: [
+              {
+                lines: raw.lines === undefined ? undefined : field(raw, 'lines'),
+                replacement: pin && raw.replacement === undefined ? '' : field(raw, 'replacement'),
+                section: raw.section === undefined ? undefined : field(raw, 'section'),
+              },
+            ],
           },
       receipt,
+      inspectOptions(raw),
     )
   }
   if (worker) {
@@ -371,7 +385,7 @@ export async function editRecord(p: Project, raw: Record<string, unknown>, recei
     next = await draft<string>('read', revision)
   } else {
     if (!version || revision !== r.revision)
-      throw new Error('Record changed. Read the whole record, review the changes and reapply only the edits still needed.')
+      throw new RevisionConflict('Record changed. Read the whole record, review the changes and reapply only the edits still needed.')
     next = replacementText(r.text, raw)
   }
   const bad = recordProblem(name, next)
@@ -379,28 +393,30 @@ export async function editRecord(p: Project, raw: Record<string, unknown>, recei
   // A crash after committing an apply can leave its draft. Identical text is
   // already saved, so the same request can finish cleaning up without a write.
   const expected = action === 'apply' && r.text === next && r.revision ? r.revision : revision
-  const written = await w.put({ [name]: { text: next, revision: expected } }, undefined, worker ? 'Worker' : 'Main')
-  const saved = written[name]
-  if (!saved) throw new Error('Missing record after write.')
-  const budget = name === NAMES.owner ? await ownerSnapshot(p, saved.text) : undefined
-  const warning =
-    budget && r.text !== saved.text && (budget.main || budget.worker) ? budgetNotice(await ownerSnapshot(p, r.text), budget) : ''
-  await receipt?.(p, `${DIR}/${name}`, r.revision ? r.text : null, saved.text, budget).catch(() => {})
-  const response = [`${name} ${saved.revision}`, warning].filter(Boolean)
-  const path = DIR + '/' + name
-  if (hasAddresses(p) && knowledgePath(path) && (await workerAccess(p)(path)))
-    await addAddresses(p, response, [
-      { index: 0, direct: true, path, source: addressSource(path, saved.text), before: shadowPrint(addressSource(path, r.text).shape) },
-    ])
-  const result = response.join('\n')
-  if (action === 'apply') {
-    try {
-      await draft('remove', revision, next)
-    } catch (error) {
-      return `${result}\nThe record was saved. Check remaining drafts before editing again. ${String(error)}`
+  return async () => {
+    const written = await w.put({ [name]: { text: next, revision: expected } }, undefined, worker ? 'Worker' : 'Main')
+    const saved = written[name]
+    if (!saved) throw new Error('Missing record after write.')
+    const budget = name === NAMES.owner ? await ownerSnapshot(p, saved.text) : undefined
+    const warning =
+      budget && r.text !== saved.text && (budget.main || budget.worker) ? budgetNotice(await ownerSnapshot(p, r.text), budget) : ''
+    await receipt?.(p, `${DIR}/${name}`, r.revision ? r.text : null, saved.text, budget).catch(() => {})
+    const response = [`${name} ${saved.revision}`, warning].filter(Boolean)
+    const path = DIR + '/' + name
+    if (hasAddresses(p) && knowledgePath(path) && (await workerAccess(p)(path)))
+      await addAddresses(p, response, [
+        { index: 0, direct: true, path, source: addressSource(path, saved.text), before: shadowPrint(addressSource(path, r.text).shape) },
+      ])
+    const result = response.join('\n')
+    if (action === 'apply') {
+      try {
+        await draft('remove', revision, next)
+      } catch (error) {
+        return `${result}\nThe record was saved. Check remaining drafts before editing again. ${String(error)}`
+      }
     }
+    return result
   }
-  return result
 }
 
 // Use the same revision fence as editable documents, without applying document
@@ -427,18 +443,20 @@ async function editProjectGlossary(p: Project, raw: Record<string, unknown>, rec
       ? 'Record missing. Use replace with lines="all" and revision="new" to create it.'
       : `${revision}\n${readSelection(current.text, raw)}`
   if (raw.action !== 'replace') throw Error('Use read or replace for a project glossary.')
-  if (raw.revision !== revision) throw Error(DOCUMENT_CONFLICT)
+  if (raw.revision !== revision) throw new RevisionConflict(DOCUMENT_CONFLICT)
   const text = replacementText(current.text ?? '', raw)
   const problem = recordProblem(NAMES.glossary, text)
   if (problem) throw Error(problem)
-  const result = await archiveCall<{ revision: string } | null>(p, {
-    action: 'document-write',
-    file,
-    revision,
-    text,
-    create: current.text === null,
-  })
-  if (!result) throw Error(DOCUMENT_CONFLICT)
-  await receipt?.(p, file, current.text, text).catch(() => {})
-  return `${NAMES.glossary} ${result.revision}`
+  return async () => {
+    const result = await archiveCall<{ revision: string } | null>(p, {
+      action: 'document-write',
+      file,
+      revision,
+      text,
+      create: current.text === null,
+    })
+    if (!result) throw new RevisionConflict(DOCUMENT_CONFLICT)
+    await receipt?.(p, file, current.text, text).catch(() => {})
+    return `${NAMES.glossary} ${result.revision}`
+  }
 }

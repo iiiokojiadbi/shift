@@ -684,6 +684,8 @@ test('selected sources explain individual claims, follow moved passages and surv
   assert.throws(() => save(draft, revision))
   assert.equal(report().state, 'match')
   assert.equal(report().reason, draft.reason)
+  assert.deepEqual(run(root, 'sources', 'unrelated.ts', file, 'src.ts', 'package.json', 'src.ts'), [report()])
+  assert.deepEqual(run(root, 'sources', 'unrelated.ts', 'example.txt'), [report()])
   put('package.json', '{"version":2,"omp":{"extensions":["./main.ts"]}}')
   put('src.ts', '\n' + code.replace('version = 1', 'version = 2'))
   put('example.txt', 'New\nBefore\nRun this command\nAfter')

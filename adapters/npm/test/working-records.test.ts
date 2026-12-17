@@ -808,7 +808,7 @@ test('Shadow Docs keeps Git clean and fences private annotations by source, revi
     await writeFile(join(dir, '.shift/settings.toml'), config)
   }
   const map = async (dir = root) => (await sessionFiles(await project(dir))).find(row => row.path === '.shift/SHIFT.md')?.text
-  const inspect = async (dir = root) => JSON.parse(await edit(dir, { action: 'inspect', path }))
+  const inspect = async (dir = root) => JSON.parse(await edit(dir, { action: 'inspect', path, details: true }))
   const annotate = (revision: string, replacement: string, section?: string) =>
     edit(root, { action: 'annotate', path, section, revision, replacement })
   const worker = async (name: string, raw: Record<string, unknown>, editable = true) => {
@@ -911,7 +911,7 @@ test('Shadow Docs projects private hints without Git and notifies each reader on
   const rules = join(root, '.shift/SHIFT.md')
   await writeFile(rules, 'Rules\n')
   await writeFile(file, source)
-  const inspect = async () => JSON.parse(await edit(root, { action: 'inspect', path }))
+  const inspect = async () => JSON.parse(await edit(root, { action: 'inspect', path, details: true }))
   const annotate = (revision: string, replacement: string) =>
     edit(root, { action: 'annotate', path, section: 'Tokens', revision, replacement })
   const { revision } = await inspect()
@@ -1002,7 +1002,7 @@ test('Shadow Docs virtual sections read the same numbered range for main, editab
   await begin(root)
   await writeFile(join(root, '.shift/settings.toml'), '[docs]\ndirs = []\nshadow = ["manual.md"]\n')
   await writeFile(file, source)
-  const inspect = async () => JSON.parse(await edit(root, { action: 'inspect', path }))
+  const inspect = async () => JSON.parse(await edit(root, { action: 'inspect', path, details: true }))
   const call = async (name: string, raw: Record<string, unknown>, editable = false) =>
     registerSub(await project(root, 'child'), editable).run(
       TOOLS.find(row => row.name === name)!,
@@ -1134,7 +1134,7 @@ test('Shadow Docs keeps review candidates separate from reads and notifies each 
   const section = 'Procedure'
   await writeFile(file, source)
   await writeFile(join(root, '.shift/settings.toml'), '[docs]\ndirs = []\nshadow = ["manual.txt"]\n')
-  const inspect = async () => JSON.parse(await edit(root, { action: 'inspect', path }))
+  const inspect = async () => JSON.parse(await edit(root, { action: 'inspect', path, details: true }))
   const annotate = async (changes: Record<string, unknown>) =>
     edit(root, { action: 'annotate', path, revision: (await inspect()).revision, ...changes })
   await annotate({ replacement: 'Report help' })
@@ -1203,7 +1203,7 @@ test('Shadow Docs reads, annotates and edits MDX and literal replacement charact
   await writeFile(join(root, path), source)
   await writeFile(join(root, '.shift/settings.toml'), '[docs]\ndirs = []\nshadow = ["page.mdx"]')
   const p = await project(root)
-  const inspect = async () => JSON.parse(await edit(root, { action: 'inspect', path }))
+  const inspect = async () => JSON.parse(await edit(root, { action: 'inspect', path, details: true }))
   await edit(root, { action: 'annotate', path, revision: (await inspect()).revision, section: 'Intro', replacement: 'See example' })
   expect((await readWorkerContext(p))?.text).toMatch(/  - [a-z]+ Title\n    - [a-z]+ Intro/)
   const result = await TOOLS.find(row => row.name === 'shift_read')!.run(
@@ -1240,7 +1240,7 @@ test('a Shadow pin quotes only verified source lines across roles, moves, review
   await writeFile(join(root, '.shift/settings.toml'), '[docs]\ndirs = []\nshadow = ["manual.md"]\nmax_pinned = 5\n')
   await writeFile(file, source)
   const p = await project(root)
-  const inspect = async () => JSON.parse(await edit(root, { action: 'inspect', path }))
+  const inspect = async () => JSON.parse(await edit(root, { action: 'inspect', path, details: true }))
   const request = { action: 'pin', path, section, lines: '2-5', revision: (await inspect()).revision }
   const tool = TOOLS.find(row => row.name === 'shift_record')!
   const child = await project(root, 'child')
@@ -1313,7 +1313,7 @@ test('Short addresses span Shadow Docs and knowledge, survive folding and reject
     )
   const read = (...ids: string[]) => tool('shift_read', { ids })
   const outline = (id: string) => tool('doc_outline', { id })
-  const inspect = async () => JSON.parse(await edit(root, { action: 'inspect', path }))
+  const inspect = async () => JSON.parse(await edit(root, { action: 'inspect', path, details: true }))
   const revision = (await inspect()).revision
   const select = { action: 'selective', path, revision, sections: ['Start'] }
   await expect(edit(root, { ...select, sections: ['Fixes'] })).rejects.toThrow('ambiguous')
@@ -1335,6 +1335,14 @@ test('Short addresses span Shadow Docs and knowledge, survive folding and reject
   expect(await read('1a', '2a')).toMatchObject({
     result: expect.stringMatching(/Start here[\s\S]+2a .shift\/knowledge\/traps-demo.md[\s\S]+pattern matched twice/),
   })
+  const reads = [{ id: '1a' }, { path, section: 'Secrets', numbered: true }, { id: '1a1' }, { id: '2a' }]
+  expect(await tool('shift_read', { reads })).toHaveProperty('deny')
+  expect(await tool('shift_read', { reads, partial: true })).toMatchObject({
+    result: expect.stringMatching(/Start here[\s\S]*5 \| Visible text[\s\S]*ERROR \[3\].*Address unavailable[\s\S]*pattern matched twice/),
+  })
+  for (const invalid of [{ id: '1a', path }, { id: '1a', section: 'Start' }, { id: '1a', numbered: true }, {}])
+    expect(await tool('shift_read', { reads: [{ path }, invalid], partial: true })).toHaveProperty('deny')
+  expect(await tool('shift_read', { ids: ['1a'], partial: true })).toHaveProperty('deny')
   expect(await read('1a', '1a1')).toHaveProperty('deny')
   expect(await tool('shift_read', { ids: ['1a'], path })).toHaveProperty('deny')
   await rm(join(root, '.shift/documents.db'), { force: true })
@@ -1363,7 +1371,7 @@ test('Short addresses accompany edits and navigation receipts without acknowledg
   const files = await sessionFiles(p)
   let map = await initialMap(p, files)
   const worker = (await readWorkerContext(p))!
-  const inspect = async () => JSON.parse(await edit(root, { action: 'inspect', path }))
+  const inspect = async () => JSON.parse(await edit(root, { action: 'inspect', path, details: true }))
   const tool = TOOLS.find(t => t.name === 'shift_record')!
   const change = await tool.run(
     { action: 'annotate', path, section: 'Start', revision: (await inspect()).revision, replacement: 'First step' },
@@ -1841,3 +1849,264 @@ test('source bindings for runbook and experience topics stay outside the map and
     expect(result.result).not.toContain(reason)
   }
 }, 15000)
+
+test('record targets prepare changes before saving and isolate stale revisions', async () => {
+  const root = await scratch('record-targets')
+  await begin(root)
+  await applyText(root, 'BOARD.md', BOARD)
+  const revision = (await edit(root, { action: 'list', name: 'BOARD.md' })).split(' ')[1]!
+  const board = { name: 'BOARD.md', revision, find: 'none', replacement: 'Test changes' }
+  const knowledge = { name: 'knowledge/traps-demo.md', revision: 'new', lines: 'all', replacement: TRAPS }
+  const replace = (...targets: unknown[]) => edit(root, { action: 'replace', targets })
+  await expect(replace(board, { ...board, name: 'board.md' })).rejects.toThrow('one target')
+  await expect(replace(board, { ...knowledge, action: 'delete' })).rejects.toThrow()
+  await expect(replace(board, { ...knowledge, replacement: 'not a valid record' })).rejects.toThrow()
+  expect(await edit(root, { action: 'list', name: 'BOARD.md' })).toContain(revision)
+  const path = 'docs/example.md'
+  await mkdir(join(root, 'docs'))
+  await writeFile(join(root, path), '# Example\nWelcome\n')
+  await writeFile(join(root, '.shift/settings.toml'), '[docs]\ndirs=[]\nshadow=["docs"]\n')
+  const read = await TOOLS.find(t => t.name === 'shift_read')!.run(
+    { path, numbered: true },
+    main(() => project(root)),
+  )
+  if ('deny' in read) throw Error(read.deny)
+  const doc = { path, revision: read.result.split('\n')[0], edits: [{ lines: '2', replacement: 'Updated' }] }
+  const received: string[] = []
+  const tool = TOOLS.find(t => t.name === 'shift_record')!
+  const refused = await tool.run(
+    { action: 'replace', targets: [doc, board] },
+    { role: 'worker', editShared: true, project: () => project(root) },
+  )
+  expect(refused).toHaveProperty('deny')
+  expect(await readFile(join(root, path), 'utf8')).toContain('Welcome')
+  const result = await tool.run(
+    { action: 'replace', targets: [board, doc] },
+    {
+      ...main(() => project(root)),
+      receipt: async (_project, file) => {
+        received.push(file)
+      },
+    },
+  )
+  expect(result).toMatchObject({ result: expect.stringMatching(/2 updated, 0 failed\nBOARD.md r-.*\ndocs\/example.md d-/) })
+  expect(received).toEqual(['.shift/BOARD.md', path])
+  expect(await readFile(join(root, path), 'utf8')).toContain('Updated')
+  for (const invalid of [
+    { name: board.name, revision },
+    { ...board, lines: '1' },
+    { ...doc, edits: [{ lines: '1' }] },
+    { ...doc, edits: [{ lines: '2-1', replacement: '' }] },
+    { ...doc, edits: [{ section: 'Example', append: 'x', replacement: 'y' }] },
+  ])
+    await expect(replace(knowledge, invalid)).rejects.toThrow()
+  const retry = await replace(doc, knowledge, board)
+  expect(retry).toContain('1 updated, 2 failed')
+  expect(retry).toMatch(/ERROR \[1\].*Revision conflict[\s\S]*knowledge\/traps-demo.md r-[\s\S]*ERROR \[3\].*changed/)
+  expect(await edit(root, { action: 'read', name: 'BOARD.md' })).toContain('Test changes')
+}, 15000)
+
+test('Shadow targets inspect selectively and commit all hints of a file in one revision', async () => {
+  const root = await scratch('navigation-targets')
+  await begin(root)
+  const path = 'guide.md',
+    other = 'manual.txt'
+  const body = '# Guide\n## Setup\nCheck the config file before starting up.\n## FAQ\nRead more.'
+  await writeFile(join(root, path), body)
+  await writeFile(join(root, other), 'A long passage on how to recover the settings.')
+  await writeFile(join(root, '.shift/settings.toml'), '[docs]\ndirs=[]\nshadow=["guide.md","manual.txt"]\n')
+  const inspect = async (...targets: unknown[]) => JSON.parse(await edit(root, { action: 'inspect', targets }))
+  const annotate = (...targets: unknown[]) => edit(root, { action: 'annotate', targets })
+  const [first, missing, second] = await inspect({ path }, { path: 'unmapped.md' }, { path: other })
+  expect(missing.error).toContain('visible')
+  expect(first.counts.headings).toBe(3)
+  expect(first.sections).toEqual([])
+  const description = { replacement: 'Installation guide' }
+  const setup = { section: 'Setup', replacement: 'Check the configuration' }
+  const faq = { section: 'FAQ', replacement: 'Find answers' }
+  const file = { path, revision: first.revision, hints: [description, setup, faq] }
+  const passage = { section: 'Recovery', lines: '1', replacement: 'Restore settings' }
+  const manual = { path: other, revision: second.revision, hints: [passage] }
+  await expect(annotate(file, { ...manual, hints: [passage, passage] })).rejects.toThrow('only once')
+  const tool = TOOLS.find(t => t.name === 'shift_record')!
+  const run = (targets: unknown[]) =>
+    tool.run({ action: 'annotate', targets }, { role: 'worker', editShared: true, project: () => project(root) })
+  expect(await run([file, { ...manual, path: '.shift/OWNER.md' }])).toHaveProperty('deny')
+  expect((await inspect({ path }))[0].revision).toBe(first.revision)
+  const invalid = await annotate({ ...file, hints: [description, setup, { ...setup, section: 'Guide → Setup' }] }, manual)
+  expect(invalid).toContain('1 updated, 1 failed')
+  expect((await inspect({ path }))[0].revision).toBe(first.revision)
+  const received: string[] = []
+  const saved = await tool.run(
+    { action: 'annotate', targets: [manual, file] },
+    {
+      role: 'worker',
+      editShared: true,
+      project: () => project(root),
+      workerReceipt: async (_project, file) => {
+        received.push(file)
+      },
+    },
+  )
+  expect(saved).toMatchObject({
+    result: expect.stringMatching(/1 updated, 1 failed[\s\S]*ERROR \[1\][\s\S]*guide.md a-[\s\S]*Guide → Setup.*Guide → FAQ/),
+  })
+  expect(received).toEqual([path])
+  const [current, virtual] = await inspect({ path, sections: ['Setup', 'Gone'] }, { path: other, sections: ['Recovery'] })
+  expect(current.description).toBe(description.replacement)
+  expect(current.counts.hints).toBe(2)
+  expect(current.sections).toEqual([
+    expect.objectContaining({ title: 'Guide → Setup', summary: setup.replacement }),
+    expect.objectContaining({ title: 'Gone', error: expect.any(String) }),
+  ])
+  expect(virtual.sections[0]).toMatchObject({ title: 'Recovery', lines: '1', state: 'verified' })
+  expect(await readFile(join(root, path), 'utf8')).toBe(body)
+  const p = await project(root)
+  let prints = await initialMap(p, await sessionFiles(p))
+  let worker = await readWorkerContext(p)
+  const observe = async () => {
+    const current = await currentMap(await project(root), prints)
+    prints = current.prints
+    worker = await readWorkerContext(await project(root), worker?.watch)
+    return [current.note, worker?.notice]
+  }
+  await writeFile(join(root, path), body.replace('config', 'settings'))
+  for (const notice of await observe()) expect(notice).toContain('needs review')
+  const review = JSON.parse(await edit(root, { action: 'inspect', path }))
+  expect(review.unverified).toBeUndefined()
+  expect(review.previousDescription).toBe(description.replacement)
+  expect(review.sections).toEqual([
+    expect.objectContaining({
+      title: 'Guide → Setup',
+      state: 'review',
+      reason: 'changed',
+      candidate: '2-3',
+      unverified: setup.replacement,
+    }),
+  ])
+  const details = JSON.parse(await edit(root, { action: 'inspect', path, details: true }))
+  expect(details.unverified[0].description).toBe(description.replacement)
+  expect(details.sections.length).toBe(3)
+  const revised = { path, revision: review.revision, hints: [{ replacement: 'Revised' }, setup] }
+  expect(await annotate(revised)).toContain('1 updated')
+  for (const notice of await observe()) {
+    expect(notice).toContain('File description — verified')
+    expect(notice).toContain('Guide → Setup — verified')
+  }
+  expect(await observe()).toEqual(['', ''])
+  expect((await inspect({ path }))[0]).toMatchObject({ description: 'Revised', sections: [], counts: { review: 0 } })
+}, 30000)
+
+test('partial reads isolate a stale address save and observe only delivered files', async () => {
+  const root = await scratch('partial-addresses')
+  await begin(root)
+  await mkdir(join(root, 'docs'))
+  await writeFile(join(root, 'docs/a.md'), '# A\nStable')
+  await writeFile(join(root, 'docs/b.md'), '# B\nOriginal')
+  await writeFile(join(root, '.shift/workspace-id'), '3ae6434e-2939-48f5-bc7d-f64660177371')
+  await sessionFiles(await project(root))
+  await writeFile(join(root, 'docs/b.md'), '# Renamed\nNew')
+  const p = await project(root)
+  let changed = false
+  const observed: string[] = []
+  p.store.archive = async (dir, input) => {
+    const request = JSON.parse(input)
+    if (request.action === 'address-save' && !changed) {
+      changed = true
+      await writeFile(join(root, 'docs/b.md'), '# Another change')
+    }
+    if (request.action === 'context-put') observed.push(request.path)
+    return native.run(dir, input)
+  }
+  const read = TOOLS.find(t => t.name === 'shift_read')!
+  const result = await read.run({ reads: [{ id: '1a' }, { id: '2' }], partial: true }, { ...main(async () => p), host: 'pi' })
+  expect(changed).toBe(true)
+  expect(result).toMatchObject({ result: expect.stringMatching(/Stable[\s\S]*ERROR \[2\].*Address unavailable/) })
+  expect(observed).toEqual(['docs/a.md'])
+})
+
+test('grouped navigation checks each file again under its own write lock', async () => {
+  const root = await scratch('grouped-navigation')
+  await begin(root)
+  await mkdir(join(root, 'docs'))
+  const targets = ['a', 'b', 'c'].map(name => ({ path: 'docs/' + name + '.md' }))
+  for (const { path } of targets) await writeFile(join(root, path), '# Title\nOriginal')
+  const p = await project(root)
+  const calls: string[] = []
+  p.store.archive = async (dir, input) => {
+    const { action } = JSON.parse(input)
+    if (action.startsWith('shadow-') || action.startsWith('address-')) calls.push(action)
+    if (action === 'shadow-annotate') await writeFile(join(root, 'docs/b.md'), '# Other')
+    return native.run(dir, input)
+  }
+  const tool = TOOLS.find(t => t.name === 'shift_record')!
+  const run = async (action: string, targets: unknown[]) => {
+    const done = await tool.run(
+      { action, targets },
+      main(async () => p),
+    )
+    if ('deny' in done) throw Error(done.deny)
+    return done.result
+  }
+  const before = JSON.parse(await run('inspect', targets))
+  const result = await run(
+    'annotate',
+    before.map(({ path, revision }: { path: string; revision: string }) => ({ path, revision, hints: [{ replacement: 'Checked' }] })),
+  )
+  expect(result).toMatch(/^2 updated, 1 failed[\s\S]*a.md a-[\s\S]*ERROR \[2\].*b.md.*Revision conflict[\s\S]*c.md a-/)
+  expect(calls).toEqual(['shadow-inspect', 'address-view', 'shadow-inspect', 'shadow-annotate', 'address-view', 'address-save'])
+  const after = JSON.parse(await run('inspect', targets))
+  expect(after.map((row: { description: string }) => row.description)).toEqual(['Checked', '', 'Checked'])
+})
+
+test('navigation preserves read splits for write receipts and checks a denied registry once', async () => {
+  const root = await scratch('bounded-navigation')
+  await begin(root)
+  await mkdir(join(root, 'docs'))
+  const targets = ['a', 'b', 'c', 'd'].map(name => ({ path: 'docs/' + name + '.md' }))
+  for (const { path } of targets) await writeFile(join(root, path), '# Title\nBody')
+  const p = await project(root)
+  const tool = TOOLS.find(t => t.name === 'shift_record')!
+  const received: string[] = []
+  const run = async (action: string, targets: unknown[]) => {
+    const done = await tool.run(
+      { action, targets },
+      {
+        ...main(async () => p),
+        receipt: async (_p, file) => {
+          received.push(file)
+        },
+      },
+    )
+    if ('deny' in done) throw Error(done.deny)
+    return done.result
+  }
+  const inspect = async () => JSON.parse(await run('inspect', targets)) as { path: string; revision: string }[]
+  const first = await inspect()
+  const initial = first.map(({ path, revision }) => ({ path, revision, hints: [{ section: 'Title', replacement: 'x'.repeat(4096) }] }))
+  expect(await run('annotate', initial)).toContain('4 updated')
+  received.length = 0
+  const writes: number[] = []
+  const archive = p.store.archive
+  p.store.archive = async (dir, input) => {
+    const request = JSON.parse(input)
+    const result = native.run(dir, input)
+    if (request.action === 'shadow-annotate') writes.push(request.targets?.length ?? 1)
+    if (request.action.startsWith('shadow-') && result.length > 12000) throw Error('Output limit')
+    return result
+  }
+  const changes = (await inspect()).map(({ path, revision }) => ({ path, revision, hints: [{ replacement: 'Revised' }] }))
+  const output = await run('annotate', changes)
+  expect(writes).toEqual([2, 2])
+  expect(output).toContain('4 updated, 0 failed')
+  expect(received).toEqual(targets.map(t => t.path))
+  // Inspect the four saved revisions as a single group without the artificial output cap.
+  p.store.archive = archive
+  let checks = 0
+  p.store.git = async () => {
+    checks++
+    return { code: 1, stdout: '', stderr: '' }
+  }
+  for (const { path, revision } of await inspect()) expect(output).toContain(path + ' ' + revision)
+  expect(checks).toBe(1)
+})

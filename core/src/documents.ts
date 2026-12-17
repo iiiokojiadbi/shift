@@ -1,4 +1,4 @@
-import { addAddresses, addressSource, type AddressWatch, hasAddresses, observeAddressSource } from './addresses'
+import { addAddresses, type AddressNotices, addressSource, type AddressWatch, hasAddresses, observeAddressSource } from './addresses'
 import type { Receipt } from './delivery'
 import { excludedDoc, isDoc, SHADOW_PATH_ERROR, withToc, workerAccess } from './docs'
 import { KNOWLEDGE } from './layout'
@@ -65,74 +65,218 @@ export async function documentVersion(
 
 type Bounds = { first: number; after: number }
 type Position = Partial<Bounds> & { title: string; virtual?: boolean; location: string; state: string; candidate?: Bounds }
-type Inspection = { stamp: string; text: string; revision: string; hints: ShadowHints; positions: Position[]; previous: ShadowHints[] }
+type Inspection = {
+  stamp: string
+  text: string
+  revision: string
+  hints: ShadowHints
+  positions: Position[]
+  previous?: ShadowHints[]
+  previousDescription?: string
+}
 
 export async function currentHints(project: Project, file: string, text: string) {
-  const row = await archiveCall<Inspection>(project, { action: 'shadow-inspect', file })
+  const row = await archiveCall<Inspection>(project, { action: 'shadow-inspect', details: false, file })
   return row.text === text ? row.hints : undefined
+}
+
+export type HintEdit = { section?: string; lines?: string; replacement: string }
+type NavigationChange = {
+  revision: string
+  selection?: string[] | null
+  pin?: boolean
+  hints: HintEdit[]
+}
+
+type InspectOptions = { sections?: string[]; details?: boolean }
+type ShadowTarget = { label: string; inspect?: InspectOptions; change?: NavigationChange }
+type Saved = { revision: string; previous: string; stamp: string; hints: ShadowHints }
+
+function navigationRequest(file: string, { text, revision, hints }: Inspection, change: NavigationChange) {
+  if (change.revision !== revision) throw Error(DOCUMENT_CONFLICT)
+  const mode = shadowMode(file)
+  const outline = shadowHeadings(text, mode)
+  const edits = change.hints.map(({ section, lines, replacement }) => {
+    if (section !== undefined && !section.trim()) throw Error('Name a section.')
+    return {
+      section: section === undefined ? '' : lines ? section : shadowHeading(text, section, mode, outline).address,
+      lines,
+      text: replacement,
+    }
+  })
+  const selection = change.selection?.map(name =>
+    hints.sections.some(row => row.first !== undefined && row.title === name) ? name : shadowHeading(text, name, mode, outline).address,
+  )
+  const request = {
+    action: change.selection !== undefined ? 'shadow-select' : change.pin ? 'shadow-pin' : 'shadow-annotate',
+    selection: selection ? [...new Set(selection)] : null,
+    file,
+    revision,
+    ...(change.pin ? edits[0] : change.selection === undefined ? { hints: edits } : {}),
+  }
+
+  return { request, focus: selection ?? edits.map(edit => edit.section).filter(Boolean) }
 }
 
 export async function shadowRecord(
   project: Project,
-  path: string,
-  change?: {
-    revision: string
-    selection?: string[] | null | undefined
-    pin?: boolean
-    section?: string | undefined
-    lines?: string | undefined
-    replacement: string
-  },
+  label: string,
+  change?: NavigationChange,
   receipt?: Receipt,
+  inspect: InspectOptions = {},
 ) {
-  const file = documentPath(project, path)
-  if (!project.settings.docs.shadow.length || !(await workerAccess(project)(file))) throw Error(SHADOW_PATH_ERROR)
-  const { text, revision, hints, positions, previous, stamp } = await archiveCall<Inspection>(project, {
-    action: 'shadow-inspect',
-    file,
-  }).catch(async error => {
-    await observeAddressSource(project, file, null)
-    throw error
-  })
-  if (!change || revision !== change.revision) await observeAddressSource(project, file, text, hints, stamp)
-  if (change) {
-    if (change.revision !== revision) throw Error(DOCUMENT_CONFLICT)
-    if (change.section !== undefined && !change.section.trim()) throw Error('Name a section.')
-    const section =
-      change.section === undefined ? '' : change.lines ? change.section : shadowHeading(text, change.section, shadowMode(path)).address
+  const [result] = await shadowRecords(project, [{ label, change, inspect }], receipt)
+  if (result instanceof Error) throw result
+  return result!
+}
+
+type Failure = { error: string }
+type IndexedTarget = ShadowTarget & { index: number }
+type InspectionGroup = { group: IndexedTarget[]; rows: (Inspection | Failure)[] }
+
+// Keep a split imposed by the transport for the matching writes as well.
+// Only reads may be retried. A lost write response can follow a commit.
+async function* inspections(project: Project, group: IndexedTarget[]): AsyncGenerator<InspectionGroup> {
+  if (group.length === 1) {
+    const { label: file, inspect } = group[0]!
+    const row = await archiveCall<Inspection>(project, { action: 'shadow-inspect', file, details: inspect?.details === true }).catch(
+      error => ({ error: String(error) }),
+    )
+    yield { group, rows: [row] }
+    return
+  }
+  let rows: InspectionGroup['rows']
+  try {
+    rows = await archiveCall(project, { action: 'shadow-inspect', targets: group.map(t => ({ file: t.label })) })
+  } catch {
+    const mid = Math.floor(group.length / 2)
+    yield* inspections(project, group.slice(0, mid))
+    yield* inspections(project, group.slice(mid))
+    return
+  }
+  yield { group, rows }
+}
+
+type NavigationWrite = ReturnType<typeof navigationRequest> & { index: number; row: Inspection }
+
+async function saveNavigation(project: Project, writes: NavigationWrite[]): Promise<(Saved | Failure)[]> {
+  // The reply includes retained hints plus the new edits. Leave headroom
+  // for UTF-8 expansion and generated anchor metadata in the 64 MiB pipe.
+  const updates: (Saved | Failure)[] = []
+  let batch: NavigationWrite[] = []
+  let size = 0
+  async function flush() {
+    const request = batch.length === 1 ? batch[0]!.request : { action: 'shadow-annotate', targets: batch.map(w => w.request) }
+    try {
+      const saved = await archiveCall<Saved | (Saved | Failure)[]>(project, request)
+      updates.push(...(Array.isArray(saved) ? saved : [saved]))
+    } catch (error) {
+      const message = batch.length === 1 ? String(error) : 'Cannot verify the save. Inspect before retrying. ' + String(error)
+      for (const _ of batch) updates.push({ error: message })
+    }
+    batch = []
+    size = 0
+  }
+  for (const write of writes) {
+    const estimate = JSON.stringify(write.row.hints).length + JSON.stringify(write.request).length
+    if (batch.length && size + estimate > 8 * 1024 * 1024) await flush()
+    batch.push(write)
+    size += estimate
+  }
+  await flush()
+  return updates
+}
+
+export async function shadowRecords(project: Project, targets: ShadowTarget[], receipt?: Receipt) {
+  const results: (string | Error)[] = []
+  const visible: IndexedTarget[] = []
+  const allowed = workerAccess(project)
+  for (const [index, target] of targets.entries()) {
+    try {
+      const file = documentPath(project, target.label)
+      if (!project.settings.docs.shadow.length || !(await allowed(file))) throw Error(SHADOW_PATH_ERROR)
+      visible.push({ ...target, index })
+    } catch (error) {
+      if (target.change) throw error
+      results[index] = error as Error
+    }
+  }
+  if (targets[0]?.change) {
     const kept = await keepRecordsOut(project, 'history')
     if ('deny' in kept) throw Error(kept.deny)
-    const selection = change.selection?.map(name =>
-      hints.sections.some(row => row.first !== undefined && row.title === name)
-        ? name
-        : shadowHeading(text, name, shadowMode(path)).address,
-    )
-    const saved = await archiveCall<{ revision: string; previous: string; stamp: string; hints: ShadowHints }>(project, {
-      action: change.selection !== undefined ? 'shadow-select' : change.pin ? 'shadow-pin' : 'shadow-write',
-      selection: selection ? [...new Set(selection)] : null,
-      file,
-      revision,
-      section,
-      lines: change.lines,
-      text: change.replacement,
-    })
-    const lines = [`${path} ${saved.revision}`]
-    if (saved.stamp) {
-      const source = { ...addressSource(file, text, saved.hints), stamp: saved.stamp }
-      const before = { ...shadowPrint(source.shape), ...reviewWatch(hints) }
-      const after: AddressWatch = {}
-      await addAddresses(project, lines, [
-        { index: 0, direct: true, path: file, source, before, after, focus: selection ?? (section ? [section] : []) },
-      ])
-      await receipt?.(project, file, text, text, undefined, {
-        ...after,
-        previous: textFingerprint(saved.previous),
-        next: textFingerprint(saved.stamp.split('#')[1]!),
-        hints: saved.hints,
-      }).catch(() => {})
-    }
-    return lines.join('')
   }
+  // Bound the number of complete sources retained for receipts and address reconciliation.
+  const size = 32
+  for (let start = 0; start < visible.length; start += size) {
+    for await (const { group, rows } of inspections(project, visible.slice(start, start + size))) {
+      const notices: AddressNotices = []
+      const writes: NavigationWrite[] = []
+      const lines: string[] = []
+      for (const [i, { label: path, index, change, inspect }] of group.entries()) {
+        const row = rows[i]!
+        if ('error' in row) {
+          results[index] = Error(row.error)
+          notices.push({ index: -1, path, source: null, before: {} })
+          continue
+        }
+        try {
+          if (change) {
+            writes.push({ index, row, ...navigationRequest(path, row, change) })
+            continue
+          }
+          results[index] = inspectionReport(path, row, inspect)
+        } catch (error) {
+          results[index] = error as Error
+        }
+        notices.push({ index: -1, path, source: { ...addressSource(path, row.text, row.hints), stamp: row.stamp }, before: {} })
+      }
+      if (!writes.length) {
+        await addAddresses(project, lines, notices)
+        continue
+      }
+      const updates = await saveNavigation(project, writes)
+      const receipts = []
+      for (const [i, write] of writes.entries()) {
+        const {
+          index,
+          row,
+          request: { file: path },
+          focus,
+        } = write
+        const update = updates[i]!
+        if ('error' in update) {
+          results[index] = Error(update.error)
+          notices.push({ index: -1, path, source: { ...addressSource(path, row.text, row.hints), stamp: row.stamp }, before: {} })
+          continue
+        }
+        lines[index] = path + ' ' + update.revision
+        const source = { ...addressSource(path, row.text, update.hints), stamp: update.stamp }
+        const before = { ...shadowPrint(source.shape), ...reviewWatch(row.hints) }
+        const after: AddressWatch = {}
+        notices.push({ index, direct: true, path, source, before, after, focus })
+        receipts.push({ index, path, text: row.text, update, after })
+      }
+      await addAddresses(project, lines, notices)
+      for (const { index, path, text, update, after } of receipts) {
+        results[index] = lines[index]!
+        await receipt?.(project, path, text, text, undefined, {
+          ...after,
+          previous: textFingerprint(update.previous),
+          next: textFingerprint(update.stamp.split('#')[1]!),
+          hints: update.hints,
+        }).catch(() => {})
+      }
+    }
+  }
+  return results
+}
+
+function inspectionReport(
+  path: string,
+  { text, revision, hints, positions, previous, previousDescription }: Inspection,
+  options: InspectOptions = {},
+) {
+  const reviews = new Map(hints.reviews?.map(row => [row.title, row]))
   const byTitle = new Map(hints.sections.map(row => [row.title, row.summary]))
   const lines = (bounds: Bounds) => String(bounds.first + 1) + (bounds.after === bounds.first + 1 ? '' : '-' + bounds.after)
   const positionsByTitle = new Map(positions.map(row => [row.title, row]))
@@ -142,20 +286,40 @@ export async function shadowRecord(
     const { first, after, candidate, ...rest } = pos
     return {
       ...rest,
+      reason: reviews.get(title)?.reason,
       summary: byTitle.get(title) ?? '',
       ...(first !== undefined && after !== undefined ? { lines: lines({ first, after }) } : {}),
       ...(candidate ? { candidate: lines(candidate) } : {}),
     }
   }
-  const titles = new Set(shadowHeadings(text, shadowMode(path)).map(({ address }) => address))
-  const sections = [...titles].map(report).concat(positions.filter(p => !titles.has(p.title)).map(p => report(p.title)))
+  const headings = shadowHeadings(text, shadowMode(path))
+  const titles = new Set(options.details ? headings.map(h => h.address) : [])
+  for (const row of positions) if (options.details || row.state === 'review') titles.add(row.title)
+  const missing = []
+  for (const name of options.sections ?? []) {
+    if (positionsByTitle.get(name)?.virtual || reviews.has(name)) titles.add(name)
+    else {
+      try {
+        titles.add(shadowHeading(text, name, shadowMode(path), headings).address)
+      } catch {
+        missing.push({ title: name, error: 'Missing or ambiguous section.' })
+      }
+    }
+  }
   return JSON.stringify({
     path,
     revision,
     description: hints.description,
+    ...(reviews.has('') ? { descriptionState: 'review', previousDescription } : {}),
+    counts: {
+      headings: headings.length,
+      virtual: positions.filter(p => p.virtual).length,
+      hints: hints.sections.filter(row => row.summary).length,
+      pins: hints.sections.filter(row => row.pin).length,
+      review: reviews.size,
+    },
     ...(hints.selection ? { selective: hints.selection } : {}),
-    ...(hints.reviews?.some(row => !row.title) ? { descriptionState: 'review' } : {}),
-    sections,
-    ...(previous.length ? { unverified: previous } : {}),
+    sections: [...Array.from(titles, report), ...missing],
+    ...(options.details && previous?.length ? { unverified: previous } : {}),
   })
 }

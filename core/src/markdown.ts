@@ -194,8 +194,7 @@ export function shadowHeadings(text: string, mode: HeadingMode = true) {
   return shadowBoundaries(text, mode).filter(h => h.address)
 }
 
-export function shadowHeading(text: string, title: string, mode: HeadingMode = true) {
-  const outline = shadowHeadings(text, mode)
+export function shadowHeading(text: string, title: string, mode: HeadingMode = true, outline = shadowHeadings(text, mode)) {
   const matches = outline.filter(h => h.chain.some((_, i) => h.chain.slice(i).join(' → ') === title))
   if (matches.length !== 1 || outline.some(h => h !== matches[0] && h.address === matches[0]?.address))
     throw Error('Section missing or ambiguous. Use a unique heading path from doc_outline or read the whole file.')

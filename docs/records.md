@@ -59,7 +59,21 @@ For an existing mapped project document, the main session can call `shift_read(p
 
 Use `shift_record(action="read", name="BOARD.md", numbered=true)` to see the revision and numbered Markdown. Line 1 starts after the revision header. Blank lines count. A final newline adds no extra row. Plain `read` keeps the original text. A successful `replace` returns the name and saved revision on the first line. An OWNER edit can add a [budget reminder](#ownermd-glossarymd-shiftmd) below it. Reuse the revision while the text is known. To check one version use `list` with `name`. Read a complete topic with `section` or pass `sections` for several headings in one internal record. Each includes nested headings, once, in source order. Read the full owner record before editing, and reread the entire item after any revision conflict.
 
-For multiple files, pass `reads` instead of the single selection. Each entry takes a `path` for `shift_read` or a `name` for `shift_record(action="read")`, optionally with `section` and `numbered`. Access checks apply to every entry. The pi and OMP adapters tolerate empty single-file fields or a duplicate of the first read. A conflicting path, section or numbering request still fails.
+For multiple files, pass `reads` instead of a single selection. Each entry takes a `name` for `shift_record(action="read")` or a `path` for `shift_read`, optionally with `section` and `numbered`. In `shift_read` an entry can also contain a [short address](#short-addresses) alone. For example, `shift_read(reads=[{id:"125b"},{path:"docs/auth.md",numbered:true}])` returns the topic followed by the numbered document. By default a failed read rejects the batch. With `partial=true` on `shift_read(reads=…)`, successful blocks and errors appear in request order. Errors identify the one-based request number. Malformed requests still fail as a whole. Access checks apply to every entry. The pi and OMP adapters tolerate empty single-file fields or a duplicate of the first read.
+
+To replace several records or mapped files, put one entry per target in `shift_record(action="replace", targets=[…])`. Each entry accepts the same revision and edit fields as a single replacement. For example, the following request combines a change to the board with two changes to a document.
+
+```json
+{
+  "action": "replace",
+  "targets": [
+    {"name":"BOARD.md","revision":"r-…","find":"Check links","replacement":"Verify the guide"},
+    {"path":"docs/auth.md","revision":"d-…","edits":[{"lines":"4","replacement":"# Access"},{"lines":"9","replacement":"Run the check."}]}
+  ]
+}
+```
+
+Use only `action` and `targets` at the top level. Shift checks the request structure and access before writing. Each target saves all its changes together. A revision conflict leaves that target unchanged and allows other targets to finish. Check the totals and individual results, reread conflicting items and retry only outstanding changes. The same rules apply to [private hint batches](#private-hints-and-virtual-sections).
 
 Use `replace` with one revision and `edits` to change several parts of the same record or mapped document in one save. Each entry supplies either an original line range and `replacement`, or a unique leaf `section` with `replacement` for its body or `append` for new lines. Use one addressing method throughout. Overlapping ranges and repeated headings fail the whole edit. Use lines for structural changes.
 
@@ -274,7 +288,7 @@ The map stays inside `.shift` in every project. Its logical name is `.shift/SHIF
 
 ## Check knowledge against project sources
 
-Use `sft sources PATH` before editing code to find claims that rely on it. Pass a record path instead to see what supports that record. Omit the path for all visible bindings. Add `--json` for individual results. Each row gives the last verification time and recorded reason when available, the state of the claim and the current location and state of each source. A match means the selected evidence still agrees with the last check. Undeclared dependencies and behavior still need judgment.
+Use `sft sources src/auth.ts package.json` before editing code to find claims that rely on either file. Supply one or more paths. A claim appears once even when several paths match. Pass a record path instead to see what supports that record. Omit the path for all visible bindings. Add `--json` for individual results. Each row gives the last verification time and recorded reason when available, the state of the claim and the current location and state of each source. A match means the selected evidence still agrees with the last check. Undeclared dependencies and behavior still need judgment.
 
 For example, the extension loader can depend on one manifest key and one function. A package version bump leaves both selections intact. After reading the claim, prepare this JSON outside the checkout.
 
@@ -373,7 +387,7 @@ This keeps `docs/guide.md` and `docs/api/guide.md` while skipping their German c
 
 ### Short addresses
 
-The agent map groups files by directory. In Shadow Docs a decimal number identifies a document or local knowledge file in this worktree. Append the lowercase code beside a heading, at any depth. For example, `shift_read(ids=["125b", "127c"])` reads two sections in order. Use `doc_outline(id="125")` for the file or `doc_outline(id="125b")` for a subtree. An unavailable address rejects the entire batch. When Git exclusions do not protect the private registry, the map falls back to paths and keeps selective navigation. Refresh the outline or use the existing path forms. Keep paths in shared documentation.
+The agent map groups files by directory. In Shadow Docs a decimal number identifies a document or local knowledge file in this worktree. Append the lowercase code beside a heading, at any depth. For example, `shift_read(ids=["125b", "127c"])` reads two sections in order. Use `doc_outline(id="125")` for the file or `doc_outline(id="125b")` for a subtree. An unavailable address rejects the entire `ids` batch. For partial results use [mixed reads](#layout). When Git exclusions do not protect the private registry, the map falls back to paths and keeps selective navigation. Refresh the outline or use the existing path forms. Keep paths in shared documentation.
 
 Shift stores issued addresses in private history. Inserting a heading or changing body text preserves the other addresses. Each address requires a unique target and current access. A confirmed removal retires its address. Replacing a section with another of the same name between observations can look like a body edit. File numbers never transfer. A section code can be reused within its file after two more structural changes. Copy any generation suffix in full. An old `125b` cannot open `125b2`. A write returns the revision on the first line and affected addresses below. Other readers receive updates at their next observation.
 
@@ -399,6 +413,27 @@ Before spending the reserve, Shift can reduce entries to paths alone. It drops s
 When you work on a large or folded document, explain what it contains and when to open it. Check hints marked for review against the source. Add summaries where they improve navigation. If unrelated topics are hard to find together, suggest separate pages and check links. Keep a single reference or generated file intact and use private navigation. Read-only helpers report gaps to the main session. Missing hints never block a shift.
 
 The main agent and workers with edit access can save optional private hints. Use `shift_record(action="inspect", path="documentation/backend/auth.md")` to see the navigation revision. Call `shift_record(action="annotate", path=…, revision=…, replacement=…)` to describe the file. Add `section="Users → Refresh"` to update just that summary. An empty replacement removes the selected hint. Reread the document and inspect again after a conflict.
+
+Inspection returns the current description, revision, counts and hints awaiting review. Pass `sections` to include particular headings or virtual sections. For the full list and earlier versions, use `details=true` on a single document. Only the current checked hints belong in the map.
+
+Inspect several documents with `shift_record(action="inspect", targets=[{path:"docs/auth.md",sections:["Users → Refresh"]},{path:"docs/recovery.txt"}])`. Each result gives a navigation revision or a file error. Read the source before updating hints. Save a description and several hints with one revision per file.
+
+```json
+{
+  "action": "annotate",
+  "targets": [
+    {"path":"docs/auth.md","revision":"a-…","hints":[
+      {"replacement":"Check session renewal."},
+      {"section":"Users → Refresh","replacement":"Find token expiry rules."}
+    ]},
+    {"path":"docs/recovery.txt","revision":"a-…","hints":[
+      {"section":"Retry","lines":"7-12","replacement":"Check recovery limits."}
+    ]}
+  ]
+}
+```
+
+Use each section and description once per file. A failed hint leaves that file's entire selection unchanged. Other files can still succeed. Check the [individual results](#layout). Keep pinning, startup selection and mechanism checks separate.
 
 To name a passage in plain text, read the file with `numbered=true`, inspect its annotations for the navigation revision and pass a unique title and inclusive lines. For example, use `shift_record(action="annotate", path="documentation/manual.txt", revision=…, section="Token renewal", lines="7-12", replacement="Check before changing expiry.")`. The same title works in the map, outline, web reader and `shift_read`. Use the current lines and an empty replacement to keep just the title. Use `lines="remove"` and an empty replacement to delete the virtual section. For a source edit, use the [document revision](#layout) from a numbered read. If the edit moves lines, refresh the numbers before another edit or annotation.
 

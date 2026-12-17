@@ -136,7 +136,7 @@ export async function execute() {
   }
   if (key === 'source') return output(await saveSources(project, selection, values.revision), values.json)
   if (key === 'sources') {
-    const rows = await sourceInventory(project, rest[0])
+    const rows = await sourceInventory(project, rest)
     if (values.json) return output(rows, true)
     return (
       rows

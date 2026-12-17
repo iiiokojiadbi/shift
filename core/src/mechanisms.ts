@@ -96,8 +96,9 @@ export async function verifyMechanism(project: Project, raw: Record<string, unkn
 
 // Include older mechanisms in explicit reverse lookups without creating
 // bindings, inventing a verification reason or changing their baselines.
-export async function sourceInventory(project: Project, query?: string) {
-  const rows = await sourceReports(project, query, true)
+export async function sourceInventory(project: Project, query: string | string[] = []) {
+  const paths = new Set(typeof query === 'string' ? [query] : query)
+  const rows = await sourceReports(project, paths, true)
   if (project.problem || !project.settings.enabled) return rows
   const visible = workerAccess(project)
   const allowed = sourceAccess(project)
@@ -107,7 +108,7 @@ export async function sourceInventory(project: Project, query?: string) {
     const text = await project.store.read(project.root + '/' + path)
     if (!text || checkKnowledge({ name, text })) continue
     const files = mechanismSources(text)
-    if (query && query !== path && !files.includes(query)) continue
+    if (paths.size && !paths.has(path) && !files.some(file => paths.has(file))) continue
     if (!(await allowed(files.map(path => ({ path }))))) continue
     const status = await mechanismStatus(project, path, text)
     const verified = status.state === 'match' || status.state === 'check'
