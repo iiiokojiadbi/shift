@@ -24,7 +24,7 @@ import {
 } from '../layout'
 import type { Placement, Settings } from '../settings'
 import type { SupportLevel } from '../types'
-import { ADDRESS_ADVICE, knowledgePlacement, MEMORY_ONLY, NAVIGATION_ADVICE, SHADOW_OVERVIEW, WAIT_ONLY } from './prompts'
+import { ADDRESS_ADVICE, knowledgePlacement, MAIN_SHIFT, MEMORY_ONLY, NAVIGATION_ADVICE, SHADOW_OVERVIEW, WAIT_ONLY } from './prompts'
 import { type GUIDE_SECTIONS, LINE_ADVICE, REVIEW_DESCRIPTION, REVIEW_SCOPE } from './tools'
 import { UPGRADE_GUIDE } from './upgrade-guide'
 
@@ -59,7 +59,7 @@ const REVIEW_OWNER =
   'Before a shift or when a decision changes, review affected rules only. Revise in place. Remove rules once their conditions are clearly met. Ask about ambiguity only if it affects your next action.'
 const TASK_TRACKING =
   'Track cases and ideas in Shift with the sft CLI. Check cases.language with sft settings --json. Find work with sft case list, read sft case show ID --json, then update the card with its current revision and record the verified result. Use sft idea for thoughts before committing to work. For one list item use sft case item or sft idea item. Writes return a short receipt. Request --json only when you need the full result. Run sft for the command map and sft case edit --help for flags and examples.'
-const OWNER_PLACEMENT = `\`${OWNER}\` holds project-wide user rules. Keep decisions and evidence specific to a case on its Shift card.`
+const OWNER_PLACEMENT = `\`${OWNER}\` holds project-wide user rules. Record what the user requires. Omit explanations of Shift defaults. Keep case decisions and evidence on the card.`
 const OWNER_FORMAT =
   'Read the full record before editing. The session copy is filtered. Follow each bullet with Permanent (all) or Until <observable outcome>. For targeted groups repeat Permanent main or Permanent worker per rule. Keep older mixed recipients unless explicitly changed. Optionally prefix that line with [tasks ID, ID] · to link cards.'
 const CLOSE_CASE = `When closing a case, preserve any lasting project rule in \`${OWNER}\` and useful knowledge according to the project's documentation rules. Remove expired rules and empty groups without separate approval.`
@@ -146,7 +146,7 @@ After editing the source, inspect again. A file description needs review when th
 
 Confirm by annotating or pinning the checked passage again. An empty replacement clears a description or summary. For a removed heading, use its exact title from review. To delete a virtual section, use annotate with its title, lines="remove" and an empty replacement. For source edits use the revision from ${READ_TOOL}(path, numbered=true). ${LINE_ADVICE}`
 
-const NATIVE_DOCS = `Native documentation. Find, read and update project docs using project tools and conventions. Update affected guidance alongside the code. Leave existing structure intact. Shift does not map these docs or require metadata, section hints or a table of contents. Use shift_read for local knowledge. Keep shared requirements accessible without Shift.`
+const NATIVE_DOCS = `Native documentation. Update docs alongside code using project tools, structure and conventions. Shift requires no document markup. Keep shared requirements accessible without Shift. Use shift_read for local knowledge.`
 
 const GLOSSARY_RULES = `\`${GLOSSARY}\` holds the project's own words, one article each — names, codes, abbreviations, terms that mean something particular here:
 
@@ -181,17 +181,17 @@ export function doctrineBody(tools: readonly string[], knowledge: Placement = 'l
       : `Keep working until a hint unless the user requests a shift. A soft hint allows a shift at a stage boundary. At the final hint shift now. Review ${REVIEW_SCOPE}. Update records, finish the letter and call ${TOOL} with review. For the format use ${GUIDE_TOOL}(section="letter").${level === 2 ? ' ' + WAIT_ONLY : ''}`
   return `# Shift
 
-Your records are your project memory. After a shift, use your letter to pick up where you left off.
+Your records are your project memory. ${level === 1 ? '' : MAIN_SHIFT + ' '}Workers and built-in subagents get a filtered map and limited Shift tools where available, including after resume or context restoration. Built-in subagents have read-only Shift access.
 
-Read \`${BOARD}\` at startup or create it. Keep current goals and focus only. Remove finished work and save results on the case when tracked. On return check Next against the board. Update your short working letter as next steps or risks change.
+Read or create \`${BOARD}\` at startup. Keep only current goals and focus there. Update your short working letter as next steps or risks change. Resume from the letter and check Next against the board.
 
-Follow \`${SHIFT_FILE}\`. ${knowledgePlacement(knowledge)} Open relevant sections and linked ↳ topics with ${READ_TOOL} before acting. ${docs} Check and fix stale guidance. Record verified reusable procedures and non-obvious pitfalls as you discover them. In runbooks and experience keep \`<!-- shift:summary When to open this section. -->\` under ## headings. Save mechanisms so your next stretch can skip retracing complex code. Refine existing explanations in place when needed. See shift_guide(section="mechanism").
+Follow \`${SHIFT_FILE}\`. ${knowledgePlacement(knowledge)} Open relevant sections and linked ↳ topics with ${READ_TOOL} before acting. ${docs} Check and fix stale guidance. Record verified reusable procedures and non-obvious pitfalls as you discover them. In runbooks and experience keep \`<!-- shift:summary When to open this section. -->\` under ## headings. Save mechanisms to skip retracing complex code. Refine existing explanations in place. See shift_guide(section="mechanism").
 
-Track cases and ideas with sft. Check cases.language with sft settings --json. Run sft case list, then sft case show ID --json. Save decisions and results at that revision. Run sft for commands or sft case edit --help for examples.
+Track cases and ideas with sft. Check cases.language with sft settings --json. Run sft case list, then sft case show ID --json. Save decisions and results at that revision. See sft case edit --help.
 
-\`${OWNER}\` holds project-wide user rules. Read it in full before editing. This copy is filtered. Keep independent rules separate even when reviewing token cost. Revise rules in place and remove expired rules when decisions change or cases close. Keep terms in \`${GLOSSARY}\`.
+\`${OWNER}\` holds project-wide user rules. Read it in full before editing. This copy is filtered. Keep independent rules separate. When decisions change or cases close, revise in place and remove expired rules. Keep terms in \`${GLOSSARY}\`.
 
-Use ${RECORD_TOOL} for internal records, configured paths for files. After any revision conflict reread the whole item and reassess the edit. Never just substitute a newer revision. For unfamiliar edits see ${GUIDE_TOOL}(section="board") or select user, glossary, knowledge, docs or editing.
+Use ${RECORD_TOOL} for internal records, configured paths for files. On conflict reread the whole item and reassess before retrying. For unfamiliar edits see ${GUIDE_TOOL}(section="board") or select user, glossary, knowledge, docs or editing.
 
 ${action}`
 }

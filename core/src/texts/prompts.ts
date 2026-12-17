@@ -91,6 +91,8 @@ export const ADDRESS_ADVICE =
 export const NAVIGATION_ADVICE =
   'If a passage took work to find, leave a hint while you have it open. Describe large or folded files. For repetitive logs or archives, use shift_record(action="selective", path, revision, sections) to show useful entry points at startup. Use automatic to reset. Pin only short rules needed on every task with shift_record(action="pin", path, revision, section, lines). Check hints marked for review against the current source.'
 
+export const MAIN_SHIFT = 'Only the main chat can shift.'
+
 export function renderWorkerContext(records: readonly SessionFile[], managed: boolean | 'shadow' = true, tools = true, editShared = false) {
   const changes =
     tools && editShared
@@ -103,7 +105,7 @@ export function renderWorkerContext(records: readonly SessionFile[], managed: bo
             NAVIGATION_ADVICE
           : '') +
         ' Reread after conflicts. Report changes and any remaining work to the main session.'
-      : 'Report results, conflicts, verified procedures and pitfalls, and needed record changes to the main session. Flag mechanisms worth explaining or clarifying so the next stretch can skip retracing code. Only the main session manages Shift records and makes shifts.'
+      : 'Your Shift access is read-only. Report results, conflicts, verified procedures and pitfalls, and needed record changes to the main session. Flag mechanisms worth explaining or clarifying so the next stretch can skip retracing code.'
   const docs =
     managed === 'shadow'
       ? SHADOW_OVERVIEW +
@@ -113,6 +115,7 @@ export function renderWorkerContext(records: readonly SessionFile[], managed: bo
         ? 'Follow the project style and use the map for managed docs.'
         : 'Native docs: use project tools and conventions without adding Shift markup.'
   const doctrine = `<${MOD} note="worker instructions">
+${MAIN_SHIFT} After resume or context restoration, follow your current worker permissions.
 Follow the user's decisions and use the project glossary. ${docs}${tools ? ' Open relevant knowledge and linked ↳ topics with shift_read when available.' : ''} ${changes}
 </${MOD}>`
   const files = records.length ? records.map(each => fileBlock(each.path, each.text)).join('\n\n') : null

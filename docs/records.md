@@ -200,6 +200,8 @@ Use `shift_record(action="read", name="USER.md")` and `shift_guide(section="user
 
   USER has no line limit. Review its token cost at 3,000 and 5,000 tokens per role. Each total includes the file framing and every rule delivered to that role. An upward crossing for either role gives the main agent one short reminder in the write result or the existing change notice. A drop below a threshold allows another reminder on the next crossing. Opening a large record or resuming a session does not trigger reminders. If the local tokenizer is unavailable, reports label their estimates and automatic reminders stay quiet. Size never blocks a save or shift, truncates a rule or changes recipients. Older clients still enforce 150 lines. Update all clients before growing the record beyond that limit.
 
+  Keep the requirement the user chose. For example, if the user requires a second review before publishing, record that rule. Shift already explains [who can make a shift and what workers can access](workflow.md#client-profiles). Omit that explanation from USER.md.
+
   Keep decisions about an individual case on its Shift card. Use temporary user rules for project-wide constraints with an observable end condition.
 
   When closing a case, preserve any lasting project rule in USER.md and useful knowledge according to the documentation rules. Remove expired rules and empty groups without separate approval. If a legacy case section still contains an active decision, keep it until the decision is recorded on the card or its condition expires.

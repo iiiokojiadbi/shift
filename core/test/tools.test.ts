@@ -309,6 +309,21 @@ test('the main session and guides name the effective knowledge placement before 
   }
 })
 
+test('role instructions explain Shift access without any project decisions', async () => {
+  const project = await memoryProject({ [`${R}/BOARD.md`]: 'Current work' })
+  for (const options of [{ tools: false }, { tools: true }, { tools: true, editShared: true }]) {
+    const { doctrine } = (await readWorkerContext(project, undefined, options))!.observation
+    expect(doctrine).toContain('Only the main chat can shift.')
+    expect(doctrine).toContain('After resume or context restoration')
+    expect(doctrine.includes('read-only')).toBe(!options.editShared)
+    expect(doctrine.includes('shift_record')).toBe(!!options.editShared)
+    expect(doctrine.includes('shift_read')).toBe(options.tools)
+  }
+  const guide = await tool('shift_guide').run({ section: 'user' }, callOn(project))
+  if ('deny' in guide) throw Error(guide.deny)
+  expect(guide.result).toContain('Record what the user requires. Omit explanations of Shift defaults.')
+})
+
 test('Shadow Docs explains the map at startup and teaches navigation on demand', async () => {
   const project = await memoryProject(started({ [`${R}/settings.toml`]: '[docs]\ndirs = []\nshadow = ["docs"]' }))
   const { doctrine } = sessionDoctrine(project.settings)
@@ -383,7 +398,7 @@ test('the standing instructions route to small topics without repeating the cata
   expect(doctrine).toContain('short working letter')
   expect(doctrine).toContain('Record verified reusable procedures and non-obvious pitfalls as you discover them')
   expect(doctrine).toContain('user decisions and knowledge')
-  expect(doctrine).not.toMatch(/\bworkers?\b/i)
+  expect(doctrine).not.toContain('worker instructions')
   expect(doctrine).not.toContain('## Tools')
   expect(doctrine).toContain('docs_mentioning')
   expect(doctrine).toContain('shift:summary')
@@ -782,6 +797,9 @@ test('support levels restrict shifts at registration and execution while retaini
   for (const level of [1, 2, 3] as const) {
     const call = callOn(project, { level })
     const start = await startSession(project, false, false, level)
+    expect(start.doctrine.includes('Only the main chat can shift.')).toBe(level !== 1)
+    expect(start.doctrine).toContain('Workers and built-in subagents get a filtered map and limited Shift tools')
+    expect(start.doctrine).toContain('after resume or context restoration')
     const shift = start.tools.find(t => t.name === 'shift')
     expect(start.tools.some(t => t.name === 'shift_record')).toBe(true)
     expect(!!shift).toBe(level !== 1)
