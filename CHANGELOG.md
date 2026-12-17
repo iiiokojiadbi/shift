@@ -2,6 +2,16 @@
 
 The adapters share the project's version number. Newest first.
 
+## 0.67.0
+
+### Added
+
+- Shadow Docs now warns when a file exceeds `max_lines` or a verified private description exceeds `max_description`. Set `toc = true` to check existing contents lists without rewriting files. Filter warnings in the [workspace](docs/workspace.md#read-the-context).
+- Run [`sft docs check`](docs/records.md#check-documents-and-contents-lists) for a read-only audit of local links, images, fragments, code fences and ambiguous heading paths.
+- Preview updates to existing contents lists in imported Markdown with `sft shadow-toc`, or preview their removal with `sft shadow-cleanup --toc`. Apply the reviewed plan with `--revision REV`. Shift preserves verified hints where possible and leaves uncertain ones for review.
+- [Review and confirm hints in batches](docs/records.md#confirm-several-hints) with `sft docs review --json` and `sft docs confirm --from FILE`. A conflict in one file leaves the other selections unaffected.
+- Readable project files outside `.shift/` listed in `[files] always` now have a separate group in the main map and [workspace](docs/workspace.md#edit-documentation-and-owner-decisions). They stay private to the main agent and owner and do not count against the documentation budget.
+
 ## 0.66.0
 
 ### Added
