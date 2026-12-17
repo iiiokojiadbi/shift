@@ -9,6 +9,7 @@ export const readActions = new Set([
   'links-list',
   'shadow-list',
   'shadow-inspect',
+  'shadow-review',
   'shadow-preview',
   'shadow-clean-preview',
   'working-list',

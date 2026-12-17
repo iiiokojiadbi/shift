@@ -1,4 +1,4 @@
-import { mapBounds, mapParts, readMapped, type ShadowIndex, shadowPresentation } from './docs'
+import { alwaysPath, mapBounds, mapParts, readMapped, shadowChecks, type ShadowIndex, shadowPresentation } from './docs'
 import { handBack, sessionFiles, takeShadowSnapshot, taskCounts } from './flows'
 import { BOARD, KNOWLEDGE, KNOWLEDGE_GROUPS, knowledgeGroup, LETTER, NAMES } from './layout'
 import { ownerGroups, textCounts } from './owner-budget'
@@ -53,7 +53,7 @@ type Source = {
   remainder?: Kind
 }
 export type SizeRow = Pick<Source, 'kind' | 'path' | 'target'> & TextSize & { children?: SizeRow[] }
-type DocumentRow = {
+type DocumentRow = ReturnType<typeof shadowChecks> & {
   path: string
   available: boolean
   folded: boolean
@@ -76,13 +76,14 @@ type DocumentsReport = {
   rows: DocumentRow[]
 }
 
-function documentsReport(snapshot: ShadowIndex, limit: number): DocumentsReport | undefined {
+function documentsReport(snapshot: ShadowIndex, docs: Project['settings']['docs']): DocumentsReport | undefined {
   const presentation = shadowPresentation.get(snapshot)
   if (!presentation) return
   const { plan } = presentation
   const folded = new Set(plan.folded)
   const overflow = new Set(plan.overflow)
-  const rows = Object.entries(snapshot).map(([path, { shape, hints, sizes }]) => ({
+  const rows = Object.entries(snapshot).map(([path, { shape, hints, sizes, stamp }]) => ({
+    ...shadowChecks({ shape, hints, stamp }, docs),
     path,
     available: !!shape,
     folded: folded.has(path),
@@ -95,7 +96,7 @@ function documentsReport(snapshot: ShadowIndex, limit: number): DocumentsReport 
     sizes,
   }))
   return {
-    limit,
+    limit: docs.startupTokens,
     reserve: PATH_RESERVE,
     reserveUsed: plan.reserveUsed,
     overflow: overflow.size,
@@ -167,7 +168,7 @@ async function measure(
 export async function contextSizes(project: Project, { level, role = 'main', details = true }: Options = {}): Promise<SizeTree> {
   const files = await sessionFiles(project, { refresh: false, role })
   const shadow = takeShadowSnapshot(files)
-  const documents = shadow ? documentsReport(shadow, project.settings.docs.startupTokens) : undefined
+  const documents = shadow ? documentsReport(shadow, project.settings.docs) : undefined
   const worker =
     role === 'worker'
       ? renderWorkerContext(files, project.settings.docs.shadow.length ? 'shadow' : project.settings.docs.dirs.length > 0)
@@ -186,6 +187,7 @@ export async function contextSizes(project: Project, { level, role = 'main', det
     const file = rows.find(row => row.path === path)
     if (!file) continue
     if (target) file.target = target
+    else if (role === 'main' && alwaysPath(project, path)) file.target = 'document'
     if (path === paths.owner && details) {
       const groups = ownerGroups(text).filter(group => group.text)
       if (groups.length) {

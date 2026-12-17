@@ -9,6 +9,7 @@ import { type HeadingMode, sectionRange, shadowMode } from '../../../core/src/ma
 import type { MechanismStatus } from '../../../core/src/mechanisms'
 import { budgetLevel, type OwnerBudget } from '../../../core/src/owner-budget'
 import { decisionPage, type Duration, groupCosts, permanentRecipients, type Recipient, saveDecisionPage } from '../../decisions'
+import { slug } from '../../heading-slug'
 import { checkDecisionBlocks, ownerError } from '../composer/owner'
 import { Visual } from '../composer/visual'
 import { date, t } from '../i18n'
@@ -29,6 +30,7 @@ interface Reader {
     path: string
     owner?: Duration
     budget?: OwnerBudget
+    sourceFile?: boolean
     generatedToc?: boolean
     shadow?: boolean
     hints?: ShadowHints
@@ -43,13 +45,6 @@ interface Reader {
   openCase?: (id: string) => Promise<void>
 }
 
-function slug(value: string) {
-  return value
-    .trim()
-    .toLowerCase()
-    .replace(/[^\p{L}\p{N}_ -]/gu, '')
-    .replaceAll(' ', '-')
-}
 function article(props: Reader) {
   const node = document.createElement('article')
   node.className = styles.article || ''
@@ -185,6 +180,12 @@ function checkLabel(check: MechanismStatus) {
 function TextView(props: Reader) {
   const edit = props.edit
   const related = props.related
+  if (!edit && props.path && !props.path.endsWith('.md'))
+    return (
+      <article class={styles.article}>
+        <pre>{props.text}</pre>
+      </article>
+    )
   if (!edit)
     return related ? (
       <>
@@ -195,7 +196,7 @@ function TextView(props: Reader) {
       article(props)
     )
   const owner = edit.owner
-  const mode = !!edit.shadow && shadowMode(props.path ?? '')
+  const mode = !!(edit.shadow || edit.sourceFile) && shadowMode(props.path ?? '')
   const sourceEditor = mode === 'txt' || mode === 'mdx'
   let ownerEditor: Editor | undefined
   let original = props.text

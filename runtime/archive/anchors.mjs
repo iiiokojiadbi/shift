@@ -2,6 +2,7 @@
 // match as the source of a section read or as evidence for a navigation hint.
 import { createHash } from 'node:crypto'
 import { codeBlocks, frontmatter, managedSections, pinned, shadowBoundaries } from '../../core/src/markdown.ts'
+import { shadowToc } from '../../core/src/shadow.ts'
 
 export { parseSettings, shadowSettings } from '../../core/src/settings.ts'
 export { documentFile } from '../../core/src/paths.ts'
@@ -284,9 +285,30 @@ function removable(text, rows) {
   return rows.filter(row => comments.get(row.line) === row.commentLine)
 }
 
+// A pair inside an HTML example or a nested block cannot authorize a rewrite.
+export function editableToc(text, remove) {
+  const plan = shadowToc(text)
+  if (!plan || plan.state === 'manual') return plan
+  const { markdownSource } = require('../../workspace/markdown-source.ts')
+  const blocks = markdownSource.parse(text).children
+  const standalone = at =>
+    blocks.some(node => node.type === 'html' && node.position.start.line === at + 1 && node.position.end.line === at + 1)
+  if (!standalone(plan.first) || !standalone(plan.end)) return { state: 'manual' }
+  if (remove) {
+    // Removing the separators can merge adjacent paragraphs, change reference
+    // definitions or join two lists. Only positions may change outside the block.
+    const rows = text.split(/(?<=\n)/)
+    rows.splice(plan.first, plan.end - plan.first + 1)
+    const outside = blocks.filter(node => node.position.end.line <= plan.first || node.position.start.line > plan.end + 1)
+    const structure = nodes => JSON.stringify(nodes, (key, value) => (key === 'position' ? undefined : value))
+    if (structure(outside) !== structure(markdownSource.parse(rows.join('')).children)) return { state: 'manual' }
+  }
+  return plan
+}
+
 export function managedNavigation(text, clean = false) {
   const source = clean ? text.replace(/^\uFEFF/, '') : text
-  const meta = frontmatter(source)
+  const meta = frontmatter(source.replace(/^\uFEFF/, ''))
   const archived = meta.get('archived') === 'true'
   const headings = new Map(shadowBoundaries(source).map(h => [h.line, h.address]))
   const rows = archived ? [] : managedSections(source).filter(row => row.summary)

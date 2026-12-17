@@ -1,16 +1,48 @@
 // The archive and the in-memory store produce the same compact projection.
 // Keep unnamed boundaries for change detection, but never offer them as links.
 import {
+  codeBlocks,
   frontmatter,
   type HeadingMode,
+  headings,
   lineCount,
   pinned,
   reviewLabel,
   shadowBoundaries,
   type ShadowHints,
   textFingerprint,
+  TOC_END,
+  TOC_START,
   withoutToc,
 } from './markdown'
+
+// Only an existing pair of standalone markers can be maintained in Shadow Docs.
+// Preserve the delimiters and use their line ending for generated rows.
+export function shadowToc(text: string, mode: HeadingMode = true) {
+  if (mode === 'txt' || !text.includes('toc -->')) return
+  const lines = text.split('\n')
+  const { inside, code, unclosed } = codeBlocks(lines, mode)
+  const marks = lines.flatMap((line, i) => (!inside.has(i) && !code?.has(i) && [TOC_START, TOC_END].includes(line.trim()) ? [i] : []))
+  if (!marks.length) return
+  const [first = -1, end = -1] = marks
+  const before = lines.slice(first + 1, end).map(line => line.replace(/\r$/, ''))
+  // A bullet can define a reference used outside the contents list.
+  const unsafeRow = (line: string) => !/^(?:  )?- \S.*$/.test(line) || line.includes('<!--') || line.includes(']:')
+  const unsafe =
+    unclosed ||
+    marks.length !== 2 ||
+    /\r(?!\n)/.test(text) ||
+    lines[first]?.trimEnd() !== TOC_START ||
+    lines[end]?.trimEnd() !== TOC_END ||
+    before.some(unsafeRow)
+  if (unsafe) return { state: 'manual' as const }
+  const rows = headings(text, mode)
+    .filter(h => h.level === 2 || h.level === 3)
+    .map(h => (h.level === 3 ? '  - ' : '- ') + h.title + (h.note ? ' - ' + h.note : ''))
+  if (rows.some(unsafeRow)) return { state: 'manual' as const }
+  const state = before.length === rows.length && before.every((row, i) => row === rows[i]) ? 'current' : 'stale'
+  return { state, first, end, before, rows } as const
+}
 
 type Boundary = [address: string, line: number, body: number, alias?: string]
 
@@ -38,6 +70,7 @@ export function shadowShape(text: string, managed = false, mode: HeadingMode = t
     return row
   })
   return {
+    toc: shadowToc(text, mode)?.state ?? null,
     lines: lineCount(text),
     hash: textFingerprint(text),
     ...(managedBody === text ? {} : { managedHash: textFingerprint(managedBody) }),

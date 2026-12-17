@@ -200,10 +200,12 @@ export async function observeMap(
     ? ((files && takeShadowSnapshot(files)) ?? (await shadowMapIndex(project)))
     : undefined
   if (snapshot) stamps = await docStamps(project, snapshot)
+  // Always is a main-only presentation group. Compare the same unadorned
+  // Managed map at delivery and at later tool boundaries.
   let source =
     (snapshot
       ? (shadowPresentation.get(snapshot)?.source ?? (await mapForObservation(project, snapshot)))
-      : files
+      : files && !project.settings.files.always.length
         ? files.find(file => file.path === path)?.text
         : await mapForObservation(project)) ?? ''
   const mode = mapMode(project)

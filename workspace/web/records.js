@@ -14,11 +14,12 @@ export function mapLinks(text) {
     if (i <= start || i >= end) return { line }
     if (line.trimEnd() === '## Knowledge') knowledge = true
     if (line.trimEnd() === '## Documents') knowledge = false
-    const file = /^- `([^`]+)`/.exec(line)
+    const always = line.startsWith('* ')
+    const file = /^[-*] `([^`]+)`/.exec(line)
     if (file) path = file[1]
     else if (line.trim() && !line.startsWith(' ')) path = null
     const section = path && /^ {2}- (.+?)\\?$/.exec(line.trimEnd())?.[1]
-    return file || section ? { line, path, section, knowledge } : { line }
+    return file || section ? { line, path, section, knowledge, ...(always ? { always } : {}) } : { line }
   })
 }
 

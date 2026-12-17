@@ -118,6 +118,9 @@ async function readOne(project: Project, call: KnowledgeCall, raw: Record<string
         (await mechanismNotice(project, resolved, text)) +
         (section ? text.split('\n').slice(section.first, section.after).join('\n').trimEnd() : text)
     }
+  } else if (raw.numbered === true && !call.subagent && call.role === 'main' && project.settings.files.always.includes(path)) {
+    const source = await mappedSource(project, path, 'main')
+    result = numberedText(source.text, raw.section, source.shadow)
   } else if (raw.numbered === true && resolved === project.settings.files.glossary) {
     const role = !call.subagent && call.role === 'main' ? 'main' : 'worker'
     result = numberedText(await readMapped(project, path, undefined, role), raw.section)

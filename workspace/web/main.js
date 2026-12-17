@@ -173,6 +173,7 @@ function markPage() {
 let glossaryPath,
   records = [],
   knowledge = [],
+  always = [],
   docs = [],
   caseCount = 0
 function clearPreview() {
@@ -296,6 +297,15 @@ function sidebar() {
   })
   const groups = []
   if (entries.length) groups.push(group('shift', () => 'SHIFT', 'layers', entries))
+  if (always.length)
+    groups.push(
+      group(
+        'always',
+        () => t('alwaysFiles') + ' (' + always.length + ')',
+        'folder',
+        always.map(({ path }) => button(path, () => open.document(path), 'file')),
+      ),
+    )
   if (links.length) groups.push(group('documentation', () => `${t('documentation')} (${docs.length})`, 'folder', links))
   if (knowledge.length) {
     const categories = []
@@ -417,6 +427,7 @@ async function overview(projects = api('projects')) {
   resetView()
   selected = undefined
   docs = []
+  always = []
   knowledge = []
   caseCount = 0
   known = items
@@ -487,7 +498,8 @@ function readIndex(data) {
   const paths = new Set(records.map(item => item.path))
   const files = mapLinks(map || '').filter(item => item.path && !item.section && !paths.has(item.path))
   knowledge = files.filter(item => item.knowledge)
-  docs = files.filter(item => !item.knowledge)
+  always = files.filter(item => item.always)
+  docs = files.filter(item => !item.knowledge && !item.always)
 }
 function index(key, data) {
   if (key === 'map') readIndex(data)
@@ -608,7 +620,7 @@ function render(key, section, data, etag) {
           return detail(
             'sizes',
             `decisions?view=${data.role}`,
-            text => reader(content, { text, follow: followReference }),
+            text => reader(content, { text, follow: sizeReference }),
             `${path} · ${data.role}`,
           )
         if (target === 'document') return sizeDocument(path)
@@ -619,7 +631,7 @@ function render(key, section, data, etag) {
         return detail(
           'sizes',
           map ? `map?view=${data.role}` : sectionPath(key),
-          text => renderRecords(content, key, text, { ...open, document: sizeDocument }, reader),
+          text => renderRecords(content, key, text, { ...open, document: sizeDocument, reference: sizeReference }, reader),
           map ? `${file.name} · ${data.role}` : file.name,
         )
       },
@@ -656,7 +668,7 @@ async function detail(key, path, render, label) {
   let data
   try {
     data =
-      key === 'map' || (key === 'sizes' && path.startsWith('document?'))
+      key === 'map' || (key === 'sizes' && path.startsWith('document?') && !path.includes('&view=worker'))
         ? (await recordRequest(endpoint(path))).data
         : await api(endpoint(path))
   } catch (error) {
@@ -695,6 +707,7 @@ function workingCopy(data, path, key) {
       budget: data.budget,
       generatedToc: data.generatedToc,
       shadow: data.shadow,
+      sourceFile: data.sourceFile,
       hints: data.hints,
       path: endpoint(path ? `document?id=${encodeURIComponent(path)}` : 'decisions'),
       owner: path ? undefined : key === 'temporary' ? 'temporary' : 'permanent',
@@ -703,6 +716,11 @@ function workingCopy(data, path, key) {
       },
     },
   }
+}
+async function sizeReference(href) {
+  if (sizeRole !== 'worker') return followReference(href)
+  const [kind, raw, heading] = href.split('/')
+  if (kind === '#doc') return sizeDocument(decodeURIComponent(raw), heading && decodeURIComponent(heading))
 }
 function sizeDocument(path, section, anchor) {
   return open.document(path, section, anchor, 'sizes')
@@ -714,16 +732,20 @@ function readDocument(data, path, section, anchor) {
     path,
     section,
     anchor,
-    follow: followReference,
+    follow: page === 'sizes' ? sizeReference : followReference,
     openDocument: (file, hash) => navigate(file, undefined, hash),
     mechanism: data.mechanism,
-    related: isMechanism(path) ? undefined : { path, section, endpoint: endpoint('links'), open: navigate },
+    related:
+      (page === 'sizes' && sizeRole === 'worker') || isMechanism(path) || always.some(row => row.path === path)
+        ? undefined
+        : { path, section, endpoint: endpoint('links'), open: navigate },
   })
 }
 const open = {
   reference: followReference,
   document(path, section, anchor, back = 'map') {
     const query = new URLSearchParams({ id: path })
+    if (back === 'sizes' && sizeRole === 'worker') query.set('view', 'worker')
     if (section) query.set('heading', section)
     return detail(back, `document?${query}`, data => readDocument(data, path, section, anchor), section || path)
   },

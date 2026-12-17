@@ -49,6 +49,9 @@ function documentBudget(report: NonNullable<SizeTree['documents']>, navigation: 
     sizeFolded: rows.filter(row => row.folded),
     sizeDescribed: rows.filter(row => row.description),
     sizeSummarized: rows.filter(row => row.summaries),
+    sizeOver: rows.filter(row => row.longFile || row.longDescription),
+    sizeToc: rows.filter(row => row.toc),
+    sizeMissingDescription: rows.filter(row => row.missingDescription),
     sizeReview: rows.filter(row => row.reviews),
     sizeUnavailable: rows.filter(row => !row.available),
     sizeEmpty: rows.filter(row => row.available && !row.description && !row.headings && !row.virtual),
@@ -115,6 +118,10 @@ function documentBudget(report: NonNullable<SizeTree['documents']>, navigation: 
                   >
                     {row.path}
                   </Button>
+                  <div>
+                    {t('sizeLines', { lines: row.lines, chars: row.descriptionLength })}{' '}
+                    {row.longFile || row.longDescription ? t('sizeOver') : ''} {row.toc ? t('sizeToc') : ''}
+                  </div>
                   <div>
                     {t('sizeTopics', { headings: row.headings, virtual: row.virtual, summaries: row.summaries, reviews: row.reviews })}
                   </div>

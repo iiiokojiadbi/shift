@@ -40,7 +40,7 @@ import type { Project } from './project'
 import { isMechanism, knowledgeMap, ownerForSession } from './records'
 import { archiveCall } from './saved'
 import { docRoots, type DocsSettings, type Settings } from './settings'
-import { type DocumentSizes, outlineRows, shadowSections, type ShadowShape, shadowShape, shadowTarget } from './shadow'
+import { characterCount, type DocumentSizes, outlineRows, shadowSections, type ShadowShape, shadowShape, shadowTarget } from './shadow'
 import { fitDocuments, type MapItem, type StartupMap } from './startup-map'
 import { readKnowledge, type Store } from './store'
 import type { KnowledgeFile } from './types'
@@ -110,9 +110,47 @@ function internalFile(settings: Settings, path: string) {
   return recordPaths(settings).some(file => file.toLowerCase() === path.toLowerCase()) || /^\.shift\/(drafts|sessions)\//i.test(path)
 }
 
+// Extras are main-only working files. They have no map addresses or annotations.
+export function alwaysPath({ settings, working }: Project, path: string, session = false) {
+  return (
+    settings.files.always.includes(path) &&
+    isInside(path) &&
+    normalize(path) === path &&
+    !/[\\:\0\r\n\x60]/.test(path) &&
+    !path.split('/').some(part => /^\.git$/i.test(part) || (!session && /^\.shift$/i.test(part))) &&
+    !internalFile(settings, path) &&
+    !working?.key(path)
+  )
+}
+
+export async function alwaysFiles(project: Project, only?: string, session = false) {
+  const paths = [...new Set(project.settings.files.always)].filter(
+    path => (only === undefined || only === path) && alwaysPath(project, path, session),
+  )
+  const files = new Map<string, string>()
+  if (!paths.length) return files
+  if (project.store.nativeRecords) {
+    const entries = await archiveCall<Record<string, string>>(project, { action: 'always-list', paths })
+    for (const path of paths) if (Object.hasOwn(entries, path)) files.set(path, entries[path]!)
+  } else
+    for (const path of paths) {
+      const file = project.root + '/' + path
+      const real = project.store.realPath
+      if (real && (await real(file)) !== (await real(project.root)) + '/' + path) continue
+      const text = await project.store.read(file)
+      if (text !== null) files.set(path, text)
+    }
+  return files
+}
+
 export function excludedDoc(settings: Settings, path: string, directory = false): boolean {
   path = normalize(path) ?? path
-  return dirname(path) === KNOWLEDGE || internalFile(settings, path) || omitted(settings.docs.exclude, path, directory)
+  return (
+    dirname(path) === KNOWLEDGE ||
+    internalFile(settings, path) ||
+    settings.files.always.some(file => file.toLowerCase() === path.toLowerCase()) ||
+    omitted(settings.docs.exclude, path, directory)
+  )
 }
 
 // A mapped directory can overlap private files. Check both the configured
@@ -175,12 +213,15 @@ export async function workerMap(text: string, allowed: ReturnType<typeof workerA
   const lines = text.split('\n')
   const { start, end } = mapBounds(lines)
   if (end < 0) return text
-  let hidden = false
+  let hidden = false,
+    always = false
   const kept = lines.slice(0, start + 1)
   // Drop empty folder headings and knowledge groups left by hidden records.
   let knowledgeStart = -1
   let groupStart = -1
   for (const line of lines.slice(start + 1, end)) {
+    if (line.startsWith('## ')) always = line.trimEnd() === '## Always'
+    if (always) continue
     if (line.trim() && !line.startsWith(' ')) {
       const key = /^- `([^`]+)`/.exec(line)?.[1]
       hidden = !!key && !(await allowed(key))
@@ -248,6 +289,37 @@ export async function brokenLinks(store: Store, root: string, path: string, text
   return missing
 }
 
+export function shadowChecks({ shape, hints }: ShadowEntry, docs: DocsSettings) {
+  const lines = shape?.lines ?? 0
+  const descriptionLength = characterCount(hints?.description ?? '')
+  const longFile = docs.maxLines !== null && lines > docs.maxLines
+  const longDescription = docs.maxDescription !== null && descriptionLength > docs.maxDescription
+  const toc = docs.toc && shape?.toc !== 'current' ? shape?.toc : undefined
+  const missingDescription = !!shape && !hints?.description && !hints?.reviews?.some(row => !row.title)
+  return { lines, descriptionLength, longFile, longDescription, toc, missingDescription }
+}
+
+function shadowRemarks(index: ShadowIndex, docs: DocsSettings, overview = false) {
+  const issues: string[] = []
+  let missing = 0,
+    review = 0
+  for (const [path, entry] of Object.entries(index)) {
+    const { lines, descriptionLength, longFile, longDescription, toc, missingDescription } = shadowChecks(entry, docs)
+    if (missingDescription) missing++
+    review += entry.hints?.reviews?.length ?? 0
+    const reasons = []
+    if (longFile) reasons.push(lines + ' lines, over max_lines = ' + docs.maxLines + ' — consider splitting by topic')
+    if (longDescription) reasons.push(descriptionLength + ' description characters, over max_description = ' + docs.maxDescription)
+    if (toc) reasons.push(toc === 'stale' ? 'stale toc — preview with sft shadow-toc' : 'check toc markers and contents manually')
+    if (reasons.length) issues.push('- ' + path + ' — ' + reasons.join(', '))
+  }
+  const shown = issues.slice(0, REPORT_DOCS)
+  if (issues.length > shown.length) shown.push('- ' + (issues.length - shown.length) + ' more documents with warnings. Run sft docs check.')
+  if (overview && missing) shown.push('Without a file description — ' + missing + '.')
+  if (overview && review) shown.push('Hints needing review — ' + review + '. Run sft docs review.')
+  return shown
+}
+
 // After the agent wrote a file: a document puts the map in step at once; the file itself is settled by `settleDocs`
 // once the run is over. The file's path from the root, or null when the docs do not follow it.
 export async function followWrite(project: Project, file: string): Promise<string | null> {
@@ -282,6 +354,13 @@ export async function settleDocs(project: Project, paths: readonly string[]): Pr
     }
 
     return skipped
+  }
+  if (!project.problem && settings.enabled && docs.shadow.length) {
+    const lines =
+      paths.length && (docs.toc || docs.maxLines || docs.maxDescription)
+        ? shadowRemarks(await shadowMapIndex(project, [...new Set(paths)]), docs)
+        : []
+    return { lines, write }
   }
   if (project.problem || !settings.enabled || docs.dirs.length === 0) return { lines: [], write }
   const remarked: string[] = []
@@ -335,7 +414,11 @@ export async function docsReport(project: Project, scope: 'shift' | 'setup' | 'm
   const shadow = !!docs.shadow.length
   const offNote = 'Off: `[docs] dirs = []`, the mod leaves the documents alone.'
   if (!settings.enabled) return docsOff && scope === 'setup' ? offNote : null
-  if ((docsOff || shadow) && scope === 'shift') return null
+  if ((docsOff || (shadow && !docs.toc && !docs.maxDescription && !docs.maxLines)) && scope === 'shift') return null
+  const index = shadow && scope !== 'migration' ? await shadowMapIndex(project).catch(() => null) : {}
+  if (!index) return 'Shadow Docs checks unavailable. Retry with sft docs check.'
+  const checks = shadowRemarks(index, docs, scope === 'setup')
+  if (shadow && scope === 'shift') return checks.join('\n') || null
   const rootFiles = docsOff || shadow ? [] : (await store.list(root, 'file')).filter(name => name.endsWith('.md'))
   const paths = new Set([...(await docPaths(store, root, docs.dirs, docs.maxDepth, docs.exclude)), ...rootFiles])
   const undescribed: string[] = []
@@ -344,7 +427,7 @@ export async function docsReport(project: Project, scope: 'shift' | 'setup' | 'm
   const links = scope === 'setup' ? await knowledgeLinks(project) : []
   const targets: LinkTarget[] = []
   if (shadow && links.length) {
-    for (const [path, { shape }] of Object.entries(await shadowMapIndex(project))) {
+    for (const [path, { shape }] of Object.entries(index)) {
       if (shape && !shape.archived && links.some(link => link.document === path)) targets.push(shadowTarget(path, shape))
     }
   }
@@ -394,6 +477,7 @@ export async function docsReport(project: Project, scope: 'shift' | 'setup' | 'm
       : null
   }
   const report = [
+    ...checks,
     ...(docsOff ? [offNote] : []),
     ...(pins === null ? [] : [`- ${pins}`]),
     ...(undescribed.length === 0
@@ -535,6 +619,12 @@ export function readingPath(input: string, dirs: readonly string[], maxDepth = D
 }
 
 export async function mappedSource(project: Project, input: string, role?: 'main' | 'worker') {
+  const requested = input.replace(/^\.\//, '')
+  if (role !== 'worker' && alwaysPath(project, requested)) {
+    const text = (await alwaysFiles(project, requested)).get(requested)
+    if (text === undefined) throw Error('Unavailable project file.')
+    return { text, shadow: documentFile(requested, true) ? shadowMode(requested) : ('txt' as const), hints: undefined }
+  }
   const path = readingPath(input, docRoots(project.settings.docs), project.settings.docs.maxDepth)
   const map = path === project.settings.files.shift
   const allowed = role === 'worker' ? workerAccess(project) : undefined
@@ -558,7 +648,8 @@ export async function mappedSource(project: Project, input: string, role?: 'main
   const shadow = doc && project.settings.docs.shadow.length ? await shadowIndex(project, [path]) : undefined
   const source = shadow
     ? (shadow[path]?.text ?? null)
-    : ((await project.store.read(`${project.root}/${path}`)) ?? (map && project.settings.docs.shadow.length ? '' : null))
+    : ((await project.store.read(`${project.root}/${path}`)) ??
+      (map && (project.settings.docs.shadow.length || (!allowed && project.settings.files.always.length)) ? '' : null))
   if (shadow || knowledge) await observeAddressSource(project, path, source, shadow?.[path]?.hints, shadow?.[path]?.stamp)
   if (source === null) throw new Error(shadow ? SHADOW_PATH_ERROR : `No file at ${path}.`)
   const text = map
@@ -600,8 +691,16 @@ export async function docsMentioning(project: Project, file: string | readonly s
     ? Object.keys(shadow)
     : await docCandidates(store, root, dirs, settings.docs.maxDepth, { exclude: settings.docs.exclude })
   for (const path of candidates) {
-    if (excludedDoc(settings, path) || (allowed && !(await allowed(path)))) continue
-    const body = shadow ? shadow[path]?.text : await store.read(`${root}/${path}`)
+    if (
+      (excludedDoc(settings, path) && !(settings.docs.dirs.length && !worker && alwaysPath(project, path))) ||
+      (allowed && !(await allowed(path)))
+    )
+      continue
+    const body = shadow
+      ? shadow[path]?.text
+      : alwaysPath(project, path)
+        ? (await alwaysFiles(project, path)).get(path)
+        : await store.read(`${root}/${path}`)
     if (!body) continue
     for (const { pattern, skip } of queries.values()) {
       if (path === skip || !pattern.test(body)) continue
@@ -760,8 +859,8 @@ export async function shadowIndex(project: Project, selection?: string[], mode: 
 }
 type ShadowEntry = AddressWatch & { stamp: string; text?: string; hints?: ShadowHints; shape?: ShadowShape; sizes?: DocumentSizes }
 
-export async function shadowMapIndex(project: Project) {
-  const snapshot = await shadowIndex(project, undefined, 'map')
+export async function shadowMapIndex(project: Project, selection?: string[]) {
+  const snapshot = await shadowIndex(project, selection, 'map')
   for (const [path, row] of Object.entries(snapshot)) {
     if (!row.shape && row.text !== undefined) row.shape = shadowShape(row.text, row.hints?.managed, shadowMode(path))
   }
@@ -1046,15 +1145,15 @@ async function projectDocuments(
 
 // Stored Managed entries can predate a rule change, even after a refresh
 // if the map could not be published. Keep knowledge independent of the rules.
-function managedFilter({ dirs, exclude }: DocsSettings) {
-  if (!dirs.length || !exclude.length) return undefined
-  return async (path: string) => dirname(path) === KNOWLEDGE || !omitted(exclude, path.replace(/\/$/, ''), path.endsWith('/'))
+function managedFilter(settings: Settings) {
+  if (!settings.docs.dirs.length || (!settings.docs.exclude.length && !settings.files.always.length)) return undefined
+  return async (path: string) => dirname(path) === KNOWLEDGE || !excludedDoc(settings, path.replace(/\/$/, ''), path.endsWith('/'))
 }
 
 export async function mapForObservation(project: Project, snapshot?: ShadowIndex) {
   const raw = await project.store.read(`${project.root}/${project.settings.files.shift}`)
-  if (project.settings.docs.shadow.length) return presentedMap(project, raw ?? '', undefined, false, snapshot)
-  const allowed = managedFilter(project.settings.docs)
+  if (project.settings.docs.shadow.length) return presentedMap(project, raw ?? '', undefined, false, snapshot, false, new Map())
+  const allowed = managedFilter(project.settings)
   return raw && allowed ? workerMap(raw, allowed) : raw
 }
 
@@ -1065,6 +1164,7 @@ export async function presentedMap(
   session = false,
   snapshot?: ShadowIndex,
   agent = false,
+  extras?: Map<string, string>,
 ) {
   let knowledgeFiles: KnowledgeFile[] = []
   const targets: LinkTarget[] = []
@@ -1090,10 +1190,19 @@ export async function presentedMap(
       raw = [...lines.slice(0, start), renderMap([], project.settings.docs, [], knowledge), ...lines.slice(end + 1)].join('\n')
     }
   }
-  allowed ??= managedFilter(project.settings.docs)
+  const worker = !!allowed
+  allowed ??= managedFilter(project.settings)
   const text = allowed ? await workerMap(raw, allowed) : raw
   const source = await addMapLinks(project, text, targets, allowed)
-  return (session || agent) && snapshot ? startupDocuments(project, source, snapshot, knowledgeFiles, session) : source
+  let result = (session || agent) && snapshot ? await startupDocuments(project, source, snapshot, knowledgeFiles, session) : source
+  if (worker || !project.settings.files.always.length) return result
+  const files = extras ? [...extras.keys()].filter(path => alwaysPath(project, path)) : [...(await alwaysFiles(project)).keys()]
+  if (!files.length) return result
+  if (mapBounds(result.split('\n')).end < 0) result = withMap(result || null, renderMap([], project.settings.docs, []))
+  const lines = result.split('\n')
+  const { start } = mapBounds(lines)
+  lines.splice(start + 1, 0, '', '## Always', '', ...files.map(file => '* \x60' + file + '\x60'))
+  return lines.join('\n')
 }
 
 async function addMapLinks(project: Project, text: string, targets: LinkTarget[], allowed?: ReturnType<typeof workerAccess>) {

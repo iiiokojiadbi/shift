@@ -44,18 +44,20 @@ test('Shadow Docs maps a plain worktree without imposing project markup', async 
   expect(map).not.toContain('shift:summary')
   expect(map).toContain('Users → Refresh')
   expect(map).toContain('Devices → Refresh')
-  expect(map).not.toMatch(/Fake|no description|Not a pin|extra.md|excluded.md/)
+  expect(map).not.toMatch(/Fake|no description|Not a pin|excluded.md/)
   expect(await readMapped(p, 'documentation/plain.md')).toBe('Plain text')
   expect(await readMapped(p, path, 'Devices → Refresh')).toBe('### Refresh\nSecond\n#### Errors\nExpired')
   expect(await docOutline(p, path, true)).toContain('Users → Refresh')
   for (const name of ['Refresh', 'Duplicate']) await expect(readMapped(p, path, name)).rejects.toThrow('ambiguous')
   expect(await docsMentioning(p, ['auth.ts'])).toBe(path)
   expect(Object.keys(await docStamps(p)).sort()).toEqual([path, 'documentation/plain.md'])
-  expect(await docsReport(p)).toBeNull()
-  expect((await docsReport(p, 'setup')) ?? '').not.toMatch(/missing|description|summary/i)
+  expect(map).toContain('## Always')
+  expect(map).toContain('documentation/extra.md')
+  expect(await docsReport(p)).toContain('max_lines = 1')
+  expect((await docsReport(p, 'setup')) ?? '').toContain('Without a file description — 2')
   await followWrite(p, '/p/' + path)
   const settled = await settleDocs(p, [path])
-  expect(settled.lines).toEqual([])
+  expect(settled.lines.join('')).toContain('max_lines = 1')
   await settled.write()
   expect(p.files.get('/p/' + path)).toBe(auth)
   expect(sessionDoctrine(p.settings).doctrine).toContain('Shadow Docs')
@@ -96,7 +98,7 @@ test('Shadow startup keeps its complete observation when folders overflow', asyn
   const startup = files.find(row => row.path === '.shift/SHIFT.md')!.text
   expect(startup).toContain('Outside the startup budget')
   expect(startup).toContain('documentation/ — ')
-  expect(startup).not.toMatch(/service-299.md|extra.md|excluded.md/)
+  expect(startup).not.toMatch(/service-299.md|excluded.md/)
   const main = await initialMap(p, files)
   const worker = await workerMemory(p)
   expect(Object.keys(main.documents!)).toHaveLength(302)
@@ -277,11 +279,13 @@ test('only Shadow roots discover MDX and TXT and use the same syntax for reads a
   for (const role of ['main', 'worker'] as const) {
     const map = await readMapped(p, '.shift/SHIFT.md', undefined, role)
     expect(map).toContain('Individual')
-    expect(map).not.toMatch(/Metadata|Inside|Code|Not a title|excluded|private.mdx|other.rst/)
+    expect(map).not.toMatch(/Metadata|Inside|Code|Not a title|excluded|other.rst/)
     expect(await docOutline(p, 'docs/one.mdx')).toContain('14  Real')
     expect(await readMapped(p, 'docs/one.mdx', 'Real', role)).toBe(mdx.slice(mdx.indexOf('## Real')))
     await expect(readMapped(p, 'docs/notes.txt', 'Not a title', role)).rejects.toThrow('missing')
-    for (const name of ['docs/excluded.txt', 'docs/private.mdx', 'docs/other.rst', 'outside.txt']) {
+    expect(map.includes('private.mdx')).toBe(role === 'main')
+    if (role === 'main') expect(await readMapped(p, 'docs/private.mdx', undefined, role)).toBe('Secret')
+    for (const name of ['docs/excluded.txt', ...(role === 'worker' ? ['docs/private.mdx'] : []), 'docs/other.rst', 'outside.txt']) {
       await expect(readMapped(p, name, undefined, role)).rejects.toThrow('Choose a visible Shadow Docs path.')
       await expect(docOutline(p, name, role === 'worker')).rejects.toThrow('Choose a visible Shadow Docs path.')
     }
@@ -704,4 +708,26 @@ test('folded addressed headings keep the ancestors that distinguish equal local 
   expect(plan.text).not.toContain('Other')
   expect(plan.text).toContain('  - c Devices\n    - d Refresh')
   expect(plan.tokens).toBeLessThanOrEqual(400)
+})
+
+test('Shadow warnings use strict limits and never write or require a contents list', async () => {
+  const { shadowChecks } = await import('../src/docs')
+  const { shadowShape } = await import('../src/shadow')
+  const p = await fixture()
+  const docs = p.settings.docs
+  docs.maxLines = 200
+  docs.maxDescription = 2
+  const entry = { stamp: 'test', shape: shadowShape('line\n'.repeat(200)), hints: { description: '文🧭', sections: [] } }
+  expect(shadowChecks(entry, docs)).toMatchObject({ longFile: false, longDescription: false, missingDescription: false })
+  entry.hints.description += '!'
+  expect(shadowChecks(entry, docs).longDescription).toBe(true)
+  p.files.set('/p/' + path, 'line\n'.repeat(201))
+  expect((await settleDocs(p, [path])).lines[0]).toContain('201 lines')
+  const stale = '# Title\n<!-- toc -->\n- Old\n<!-- /toc -->\n## New'
+  p.files.set('/p/' + path, stale)
+  expect(await docsReport(p)).toContain('stale toc')
+  await (await settleDocs(p, [path])).write()
+  expect(p.files.get('/p/' + path)).toBe(stale)
+  docs.toc = false
+  expect(await docsReport(p)).toBeNull()
 })

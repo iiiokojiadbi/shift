@@ -21,6 +21,7 @@ import {
   anchorIndex,
   characterCount,
   documentFile,
+  editableToc,
   managedNavigation,
   outlineText,
   parseSettings,
@@ -229,7 +230,7 @@ function navigation(root, record, source) {
       continue
     }
     const { verified: located, ...match } =
-      row.source === source.digest
+      row.anchor && row.source === source.digest
         ? { verified: true, location: 'exact', first: row.anchor.first, after: row.anchor.after }
         : anchors().locate(row)
     const verified = located && !row.pending
@@ -275,7 +276,7 @@ function cacheForMap(history) {
 // an access time on hits or stamp a failed read as clean.
 const tick = 2000
 // Includes file and outline sizes measured with o200k_base. Bump when either representation changes.
-const indexVersion = 10
+const indexVersion = 12
 
 // Keep large outlines off SQLite overflow pages as far as possible. A scan
 // looks up adjacent keys repeatedly, even when none of the Markdown changed.
@@ -451,6 +452,25 @@ export function shadowOperation(history, store, r) {
   const snapshot = sourceAt(root, source, record)
   const { text, digest, revision, current } = snapshot
   const { tree, saved, hints, positions, anchors } = navigation(root, record, snapshot)
+  if (r.action === 'shadow-review') {
+    if (!hints.reviews?.length) return null
+    const prior = new Map(saved.sections.map(row => [row.title, row]))
+    return {
+      path,
+      revision,
+      pending: hints.reviews.map(({ title, reason, virtual, candidate }) => {
+        const row = prior.get(title)
+        return {
+          title,
+          reason,
+          virtual,
+          pin: row?.pin,
+          previous: title ? row?.summary : (saved.previousDescription ?? saved.description),
+          candidate: candidate && String(candidate.first + 1) + '-' + candidate.after,
+        }
+      }),
+    }
+  }
   if (r.action === 'shadow-inspect')
     return {
       text,
@@ -471,6 +491,19 @@ export function shadowOperation(history, store, r) {
       hints: next,
     }
   }
+  if (r.action === 'shadow-confirm') {
+    const { selection } = r
+    const next = confirmHints(selection, hints, saved, anchors, digest)
+    const latest = sourceAt(root, source, record)
+    if (latest.revision !== revision) throw Error('Document changed during confirmation.')
+    checkSettings(root, r.expected?.settings ?? null, 'Settings changed. Review the current document selection.')
+    const result = publish({
+      ...record,
+      revision: randomUUID(),
+      versions: [{ tree, digest, hints: next }, ...record.versions.filter(row => row !== current)],
+    })
+    return { path, revision: result.revision, remaining: result.hints.reviews?.length ?? 0 }
+  }
   if (r.action === 'shadow-select') {
     const updated = { ...record, revision: randomUUID() }
     if (r.selection === null) delete updated.selection
@@ -483,13 +516,13 @@ export function shadowOperation(history, store, r) {
   const title = r.section
   const pin = r.action === 'shadow-pin'
   if (pin && (!title || !r.lines || r.lines === 'remove')) throw Error('Pin a named range of lines.')
-  const next = { description: hints.description, sections: saved.sections.filter(row => row.anchor || current) }
+  const next = retainedHints(saved, hints)
   if (!title) {
     if (r.lines) throw Error('Supply a virtual section title with lines.')
     next.description = value
   } else {
     if (!title.trim() || title.trim() !== title || (r.lines && /<!--|\\$/.test(title))) throw Error('Invalid section title.')
-    if (hints.reviews?.some(row => !row.title)) next.descriptionPending = true
+    if (hints.reviews?.some(row => !row.title)) Object.assign(next, pendingDescription(saved))
     const old = next.sections.find(row => row.title === title)
     next.sections = next.sections.filter(row => row !== old)
     if (r.lines === 'remove') {
@@ -516,6 +549,67 @@ export function shadowOperation(history, store, r) {
   return publish(updated)
 }
 
+// Legacy hints without anchors are verified only on their original text.
+// Saving a sibling must not make the new digest proof of a match.
+function retainedHints(saved, hints) {
+  const pending = new Set(hints.reviews?.map(row => row.title))
+  return {
+    description: hints.description,
+    sections: saved.sections.map(row => (!row.anchor && pending.has(row.title) ? { ...row, pending: true } : row)),
+  }
+}
+
+function pendingDescription(saved) {
+  return { descriptionPending: true, previousDescription: saved.previousDescription ?? saved.description }
+}
+
+// Validate the entire selection before replacing one version. Unselected
+// hints retain their old anchors and any pending description stays private.
+function confirmHints(selection, hints, saved, anchors, digest) {
+  const pending = new Map(hints.reviews?.map(row => [row.title, row]))
+  function checked(text) {
+    if (typeof text !== 'string' || !text.isWellFormed() || /[\r\n\0]|<!--\s*\/?shift:docs/.test(text))
+      throw Error('Expected a one-line hint.')
+    return text.trim()
+  }
+  const { sections = [], description } = selection
+  if (
+    !Array.isArray(sections) ||
+    (!sections.length && description === undefined) ||
+    Object.keys(selection).some(key => !['path', 'revision', 'description', 'sections'].includes(key))
+  )
+    throw Error('Select a pending description or sections.')
+  const next = retainedHints(saved, hints)
+  if (description !== undefined) {
+    if (!pending.has('')) throw Error('Description is not pending.')
+    next.description = checked(description)
+  } else if (pending.has('')) Object.assign(next, pendingDescription(saved))
+  for (const item of sections) {
+    const title = item?.title
+    const review = pending.get(title)
+    if (!title || !review || review.reason === 'ambiguous' || Object.keys(item).some(key => !['title', 'summary', 'lines'].includes(key)))
+      throw Error('Choose unique pending sections.')
+    pending.delete(title)
+    const index = next.sections.findIndex(row => row.title === title)
+    const old = next.sections[index]
+    if (old.virtual ? typeof item.lines !== 'string' || !item.lines : item.lines !== undefined)
+      throw Error('Supply current lines only for a virtual section.')
+    if (!old.virtual && !anchors().unique(title)) throw Error('The full heading path changed. Inspect and annotate the current section.')
+    const anchor = anchors().capture(title, item.lines)
+    const summary = checked(item.summary)
+    if (!summary && !old.pin && !old.virtual) throw Error('Supply a summary for the section.')
+    next.sections[index] = {
+      title,
+      summary,
+      anchor,
+      source: digest,
+      ...(old.virtual ? { virtual: true, binding: randomUUID() } : {}),
+      ...(old.pin ? { pin: true } : {}),
+    }
+  }
+  return next
+}
+
 const markerID = ({ title, summary }) => contentID(JSON.stringify([title, summary]))
 
 function importedRecord(root, record, snapshot, report) {
@@ -524,7 +618,7 @@ function importedRecord(root, record, snapshot, report) {
   const { saved, anchors } = navigation(root, record, snapshot)
   const next = {
     description: saved.descriptionPending ? '' : saved.description || description,
-    ...(saved.descriptionPending ? { descriptionPending: true } : {}),
+    ...(saved.descriptionPending ? pendingDescription(saved) : {}),
     sections: [...saved.sections],
   }
   const conflicts = []
@@ -613,9 +707,9 @@ export function knowledgeContents(history, path) {
 const cleanupConflict = 'Revision conflict. Preview Shadow Docs cleanup again.'
 const settingsPath = '.shift/settings.toml'
 
-function checkSettings(root, expected) {
+function checkSettings(root, expected, conflict = cleanupConflict) {
   const file = physical(root, settingsPath, false)
-  if (!file || contents(file) !== expected) throw Error(cleanupConflict)
+  if (!file || contents(file) !== expected) throw Error(conflict)
   return file
 }
 
@@ -648,18 +742,32 @@ function withoutSummaries(text, lines) {
 
 // Recapture only verified locations. A passage spanning a deleted line needs
 // human review, as does any hint whose target was already in doubt.
-function cleanedRecord(root, record, source, report) {
+function cleanedRecord(root, record, source, report, tocMode) {
   const { tree, saved, hints, positions, anchors: original } = navigation(root, record, source)
   // Legacy imports kept no marker receipts. Only matching saved hints
   // demonstrate that the advice made it out of the public document.
   const known = new Set(record.markers?.[tree] ?? saved.sections.filter(row => !row.virtual && row.anchor).map(markerID))
-  const lines = report.sections.filter(row => known.has(markerID(row)) && original().unique(row.title)).map(row => row.line)
+  const plan = tocMode && !report.archived ? editableToc(source.text, tocMode === 'remove') : undefined
+  let replacement = ''
+  let lines = []
+  if (tocMode) {
+    report.tocState = report.archived ? 'archived' : (plan?.state ?? 'absent')
+    if (plan && plan.state !== 'manual' && (tocMode === 'remove' || plan.state === 'stale')) {
+      const rows = source.text.split(/(?<=\n)/)
+      const first = plan.first + (tocMode === 'remove' ? 0 : 1)
+      const after = plan.end + (tocMode === 'remove' ? 1 : 0)
+      const newline = rows[plan.first].endsWith('\r\n') ? '\r\n' : '\n'
+      replacement = tocMode === 'remove' ? '' : plan.rows.map(title => title + newline).join('')
+      report.edit = { first, after, before: rows.slice(first, after).join(''), replacement }
+      lines = rows.slice(first, after).map((_, i) => first + i + 1)
+    }
+  } else lines = report.sections.filter(row => known.has(markerID(row)) && original().unique(row.title)).map(row => row.line)
   report.lines = lines
-  if (!lines.length) {
+  if (!lines.length && !report.edit) {
     report.review = hints.reviews?.map(row => row.title || 'File description') ?? []
     return record
   }
-  const target = sourceText(root, withoutSummaries(source.text, lines), record)
+  const target = sourceText(root, applyCleanup(source.text, lines, report.edit), record)
   const anchors = anchorIndex(target.text)
   const matches = new Map(positions.map(row => [row.title, row]))
   const shift = at => {
@@ -670,7 +778,7 @@ function cleanedRecord(root, record, source, report) {
       if (lines[mid] <= at) lo = mid + 1
       else hi = mid
     }
-    return at - lo
+    return at - lo + (report.edit && at >= report.edit.after ? (replacement.match(/\n/g)?.length ?? 0) : 0)
   }
   const sections = saved.sections.map(row => {
     const match = matches.get(row.title)
@@ -678,6 +786,7 @@ function cleanedRecord(root, record, source, report) {
     if (!match || match.state === 'review') return pending
     const first = shift(match.first)
     const after = shift(match.after)
+    if (row.virtual && report.edit && match.first < report.edit.after && match.after > report.edit.first) return pending
     if (row.virtual && after - first !== match.after - match.first) return pending
     try {
       const anchor = anchors.capture(row.title, row.virtual ? `${first + 1}-${after}` : undefined)
@@ -688,7 +797,7 @@ function cleanedRecord(root, record, source, report) {
     }
   })
   const descriptionPending = hints.reviews?.some(row => !row.title)
-  const next = { description: hints.description, ...(descriptionPending ? { descriptionPending: true } : {}), sections }
+  const next = { description: hints.description, ...(descriptionPending ? pendingDescription(saved) : {}), sections }
   report.rebased = sections.filter(row => !row.pending).length
   report.review = sections.filter(row => row.pending).map(row => row.title)
   if (descriptionPending) report.review.unshift('File description')
@@ -704,13 +813,20 @@ function cleanedRecord(root, record, source, report) {
     versions.unshift({
       tree,
       digest: source.digest,
-      hints: { ...saved, description: hints.description, ...(descriptionPending ? { descriptionPending: true } : {}) },
+      hints: { ...retainedHints(saved, hints), ...(descriptionPending ? pendingDescription(saved) : {}) },
     })
   versions.unshift({ tree, digest: target.digest, hints: next })
   return { ...record, versions, revision: randomUUID() }
 }
 
+function applyCleanup(text, lines, edit) {
+  if (!edit) return withoutSummaries(text, lines)
+  const rows = text.split(/(?<=\n)/)
+  return rows.slice(0, edit.first).join('') + edit.replacement + rows.slice(edit.after).join('')
+}
+
 function prepareCleanup(root, store, request) {
+  const tocMode = request.state === 'update' || request.state === 'remove' ? request.state : undefined
   const before = request.expected?.settings ?? null
   checkSettings(root, before)
   const switching = request.state === 'switch'
@@ -734,22 +850,35 @@ function prepareCleanup(root, store, request) {
       record = importedRecord(root, original, source, report)
       if (record !== original) imported++
     } else report.status = 'not imported'
-    if (record.managed?.includes(tree)) record = cleanedRecord(root, record, sourceText(root, source.text, record), report)
+    if (record.managed?.includes(tree)) record = cleanedRecord(root, record, sourceText(root, source.text, record), report, tocMode)
     const removed = new Set(report.lines)
     report.retained = report.markers.filter(line => !removed.has(line))
     delete report.markers
     if (record !== original) changes.push(record)
-    files.push({ path, digest: source.digest, revision: original.revision, prepared: record.revision, lines: report.lines })
+    files.push({
+      path,
+      digest: source.digest,
+      revision: original.revision,
+      prepared: record.revision,
+      lines: report.lines,
+      edit: report.edit,
+    })
   }
   const revision = contentID(
-    JSON.stringify([before, settings, files.map(({ path, digest, revision, lines }) => [path, digest, revision, lines])]),
+    JSON.stringify([
+      request.state,
+      before,
+      settings,
+      files.map(({ path, digest, revision, lines, edit }) => [path, digest, revision, lines, edit]),
+    ]),
   )
   const result = {
     switching,
     roots,
     imported,
     documents,
-    comments: documents.reduce((n, row) => n + row.lines.length, 0),
+    ...(tocMode ? { tocMode, blocks: documents.filter(row => row.edit).length } : {}),
+    comments: tocMode ? 0 : documents.reduce((n, row) => n + row.lines.length, 0),
     review: documents.reduce((n, row) => n + row.review.length, 0),
   }
   if (request.action === 'shadow-clean-preview') return { ...result, revision }
@@ -770,16 +899,16 @@ export function publishCleanup(history, store, { before, settings, root, files, 
   }
   const path = checkSettings(root, before)
   if (result.switching && replaceFile(root, settingsPath, path, before, settings, false, false)) throw Error(cleanupConflict)
-  if (!result.comments) return result
+  if (!result.comments && !result.blocks) return result
   const db = openStore(join(dirname(history), 'documents.db'))
   try {
-    for (const { path: file, digest, lines } of files) {
-      if (!lines.length) continue
+    for (const { path: file, digest, lines, edit } of files) {
+      if (!lines.length && !edit) continue
       db.transactionSync(() => {
         checkSettings(root, settings)
         const current = document(db, root, { action: 'document-read', file, shadow: true })
         if (current.text === null || contentID(root + '\0' + current.text) !== digest) throw Error(cleanupConflict)
-        const text = withoutSummaries(current.text, lines)
+        const text = applyCleanup(current.text, lines, edit)
         if (!document(db, root, { action: 'document-write', file, revision: current.revision, text })) throw Error(cleanupConflict)
       })
     }

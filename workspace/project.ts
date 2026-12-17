@@ -39,10 +39,10 @@ const disk = {
     return (await proc).stdout
   },
 }
-export async function shadowImport(project: Project, revision?: string, cleanup?: 'switch' | 'imported') {
+export async function shadowImport(project: Project, revision?: string, cleanup?: 'switch' | 'imported' | 'update' | 'remove') {
   const { docs } = project.settings
   if (!docs.shadow.length && !docs.dirs.length) throw Error('Documentation mapping is off.')
-  if (cleanup === 'imported' && !docs.shadow.length) throw Error('Use shadow-cleanup only in Shadow Docs.')
+  if (cleanup && cleanup !== 'switch' && !docs.shadow.length) throw Error('Use shadow-cleanup only in Shadow Docs.')
   if (cleanup === 'switch' && !docs.dirs.length) throw Error('Already using Shadow Docs. Preview with sft shadow-cleanup.')
   const preview = docs.shadow.length
     ? project
@@ -70,6 +70,22 @@ export async function shadowImport(project: Project, revision?: string, cleanup?
     })
   return archiveCall(project, { action: revision ? 'shadow-import' : 'shadow-preview', paths, revision })
 }
+
+export async function docsReview(project: Project, selection?: unknown) {
+  if (!project.settings.docs.shadow.length) throw Error('Select Shadow Docs first.')
+  const paths = Object.keys(await shadowIndex(project, undefined, 'stamps')).sort()
+  if (selection !== undefined) {
+    const kept = await keepRecordsOut(project, 'history')
+    if ('deny' in kept) throw Error(kept.deny)
+  }
+  return archiveCall(project, {
+    action: selection === undefined ? 'shadow-review' : 'shadow-confirm',
+    paths,
+    selection,
+    expected: { settings: project.settingsText ?? undefined },
+  })
+}
+export { checkDocs } from './docs-check'
 
 export async function protectBackup(root: string) {
   const project = await loadProject(disk, root)
@@ -130,7 +146,9 @@ async function currentText(project: Project, path: string) {
       await file.close()
     }
   } catch {
-    return path === project.settings.files.shift && project.settings.docs.shadow.length ? '' : null
+    return path === project.settings.files.shift && (project.settings.docs.shadow.length || project.settings.files.always.length)
+      ? ''
+      : null
   }
 }
 
@@ -171,7 +189,7 @@ export function discardShift(project: Project, id: string, revision: string) {
   return archiveCall(project, { action: 'discard', id, revision })
 }
 
-export async function projectView(project: Project, section: string, key?: string, heading?: string) {
+export async function projectView(project: Project, section: string, key?: string, heading?: string, role?: 'worker') {
   const { root } = project
   if (section === 'sizes') return contextSizes(project, { role: key === 'worker' ? 'worker' : 'main' })
   if (section === 'settings') return workspaceSettings(root)
@@ -179,7 +197,7 @@ export async function projectView(project: Project, section: string, key?: strin
     return key
       ? readSaved(project, key, undefined, 'cleanup')
       : (await savedEntries(project)).map(({ id, state, about }) => ({ id, state, about }))
-  if (section === 'document' && key) return readMapped(project, key, heading)
+  if (section === 'document' && key) return readMapped(project, key, heading, role)
   if (section === 'contexts')
     return JSON.parse(
       await disk.archive(root, JSON.stringify(key ? { action: 'context-read', id: key } : { action: 'context-list', limit: 100 })),

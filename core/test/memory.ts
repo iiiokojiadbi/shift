@@ -25,6 +25,9 @@ export function memoryStore(seed: Record<string, string> = {}, ignored = true): 
       const path = `${root}/.shift/history.db`
       const raw = files.get(path)
       const state = raw ? JSON.parse(raw) : emptyArchive()
+      const request = JSON.parse(stdin)
+      if (request.action === 'always-list')
+        return JSON.stringify(Object.fromEntries(request.paths.map((file: string) => [file, files.get(root + '/' + file)])))
       const result = archiveFixture(state, stdin)
       if (state.entries.length || Object.keys(state.working ?? {}).length) files.set(path, JSON.stringify(state))
       return result

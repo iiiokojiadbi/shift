@@ -318,7 +318,12 @@ test('private knowledge hints are projected only after both map entries pass the
     p.settings.files.always = [hidden]
     expect((await readWorkerContext(p))?.text).not.toContain(hint)
     expect(await readMapped(p, '.shift/SHIFT.md', undefined, 'worker')).not.toContain(hint)
-    expect(await readMapped(p, '.shift/SHIFT.md')).toContain(hint)
+    const mainMap = await readMapped(p, '.shift/SHIFT.md')
+    if (hidden === file) expect(mainMap).toContain(hint)
+    else {
+      expect(mainMap).toContain('## Always')
+      expect(mainMap).not.toContain(hint)
+    }
   }
   p.settings.files.always = []
   store.files.set(`${ROOT}/${file}`, '# Traps\n## Verify\n### Verify')

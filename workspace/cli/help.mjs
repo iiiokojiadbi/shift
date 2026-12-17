@@ -114,9 +114,19 @@ export const commands = {
     0,
     'shadow-import',
   ],
+  'shadow-toc': ['[--revision REV]', 'Preview or update existing contents lists in imported Markdown', 0, 0, 'shadow-toc'],
+  'docs check': ['', 'Audit visible Shadow Docs, local links, heading paths and code fences', 0, 0, 'docs check'],
+  'docs review': ['', 'List pending Shadow Docs hints with candidates and navigation revisions', 0, 0, 'docs review --json'],
+  'docs confirm': [
+    '--from FILE',
+    'Confirm selected hints after reading the changed files. Each file commits separately.',
+    0,
+    0,
+    'docs confirm --from -',
+  ],
   'shadow-cleanup': [
-    '[--revision REV]',
-    'Preview or remove recognized shift:summary lines from previously imported Markdown in Shadow Docs',
+    '[--toc] [--revision REV]',
+    'Preview or remove recognized shift:summary lines or contents lists (--toc) from imported Markdown',
     0,
     0,
     'shadow-cleanup',
@@ -138,8 +148,10 @@ export const commands = {
 export const fields = ['title', 'description', 'source', 'criteria', 'decision', 'summary', 'status', 'kind', 'parent']
 export function optionsFor(key) {
   if (key === 'backup enable') return ['history', 'letters']
+  if (key === 'docs confirm') return ['from']
+  if (key === 'shadow-cleanup') return ['toc', 'revision']
   if (key === 'shadow-import') return ['clean', 'revision']
-  if (key === 'backup revert' || key === 'shadow-cleanup' || key === 'glossary-export') return ['revision']
+  if (key === 'backup revert' || key === 'shadow-toc' || key === 'glossary-export') return ['revision']
   if (key === 'case item') return ['revision', 'check', 'uncheck', 'delete']
   if (key === 'idea item') return ['revision', 'delete']
   if (key === 'case comment') return ['reply', 'revision', 'from']
@@ -188,16 +200,19 @@ const sections = [
       'map',
       'shadow-import',
       'shadow-cleanup',
+      'shadow-toc',
       'document',
       'links',
       'link',
       'unlink',
     ],
   ],
+  ['SHADOW DOCS', ['docs check', 'docs review', 'docs confirm']],
   ['PRIVATE BACKUPS', Object.keys(commands).filter(key => key.startsWith('backup '))],
   ['SESSION RECORDS', ['contexts', 'history']],
 ]
 const hints = {
+  toc: '       Remove existing contents lists only. Preview first.',
   clean: '       Switch Managed roots and remove recognized shift:summary lines. Preview first.',
   history: ' Include retained completed shifts. Letters require --letters.',
   letters: ' Include working letters and any letters in saved shifts.',
@@ -234,7 +249,7 @@ const hints = {
 }
 
 export function help(key = '') {
-  if (!key || key === 'backup' || key === 'case' || key === 'idea') {
+  if (!key || key === 'docs' || key === 'backup' || key === 'case' || key === 'idea') {
     const lines = []
     for (const [title, names] of sections) {
       if (key && !names[0].startsWith(`${key} `)) continue
@@ -289,7 +304,16 @@ const examples = {
     'sft shadow-import --clean --revision REV',
     'After switching, preview any remaining changes with sft shadow-cleanup.',
   ],
-  'shadow-cleanup': ['sft shadow-cleanup --revision REV', 'Review other markup separately. After interruption, preview again.'],
+  'docs confirm': [
+    'Read the current sources and sft docs review --json. Select pending entries only. Virtual sections require current lines.',
+    '[{"path":"docs/a.md","revision":"a-...","description":"When to read this","sections":[{"title":"A → B","summary":"Check this first"}]}]',
+  ],
+  'shadow-toc': ['sft shadow-toc --revision REV'],
+  'shadow-cleanup': [
+    'sft shadow-cleanup --toc --revision REV',
+    'sft shadow-cleanup --revision REV',
+    'Review other markup separately. After interruption, preview again.',
+  ],
   link: [
     'Use the paths from sft map and exact, unique ## headings. Omit SECTION for the entire target.',
     'Connect experience to a runbook, or either kind to a mapped document.',

@@ -2,6 +2,7 @@ import { OUTCOME, readAbout, renderAbout, shiftFill } from './about'
 import { addAddresses, type AddressNotices, addressSource, hasAddresses, knowledgePath } from './addresses'
 import { contentCheck, describeChange, type OutlinePrint, outlinePrint, workerChanges, type WorkerWatch } from './changes'
 import {
+  alwaysFiles,
   docsReport,
   excludedDoc,
   isDoc,
@@ -517,17 +518,17 @@ async function sharedRecords(
 ): Promise<SessionFile[]> {
   const { store, root, settings } = project
   const { shift, owner, glossary } = settings.files
-  const extras = role === 'main' ? settings.files.always : []
-  const paths = [...new Set([shift, owner, glossary, ...extras])]
+  const extras = role === 'main' ? await alwaysFiles(project, undefined, true) : new Map<string, string>()
+  const paths = [...new Set([shift, owner, glossary, ...extras.keys()])]
   const loaded = await Promise.all(
     paths.map(async path => {
       if (allowed && !(await allowed(path, false))) return { path, text: null }
-      const text = await store.read(`${root}/${path}`)
+      const text = extras.get(path) ?? (await store.read(`${root}/${path}`))
       // A restored worker keeps its delivered files. Its watch compares only
       // the rules outside the map and the individual document fingerprints.
       if (path === shift && snapshot && reuseFiles) return { path, text: withMap(text || null, '') }
-      if (path === shift && (text !== null || settings.docs.shadow.length))
-        return { path, text: await presentedMap(project, text ?? '', allowed, true, snapshot) }
+      if (path === shift && (text !== null || settings.docs.shadow.length || extras.size))
+        return { path, text: await presentedMap(project, text ?? '', allowed, true, snapshot, false, extras) }
       return { path, text: path === owner && text !== null ? ownerForSession(text, role) : text }
     }),
   )

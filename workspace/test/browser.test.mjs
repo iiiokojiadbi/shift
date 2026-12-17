@@ -3332,3 +3332,53 @@ test('Shadow Docs edits MDX source and TXT ranges without interpreting syntax', 
     }
   }
 })
+
+test('Always opens in the sidebar and Shadow warnings filter only mapped sources', async t => {
+  const { page, cwd, url } = await workspace(t)
+  await writeFile(join(cwd, 'extra.txt'), '# Plain\nDo not parse')
+  await writeFile(join(cwd, 'data.xml'), '<Card>Private text</Card>')
+  await writeFile(join(cwd, 'source.mdx'), '<Card>Visible text</Card>')
+  await writeFile(
+    join(cwd, 'page.md'),
+    '# Title\n<!-- toc -->\n- Old\n<!-- /toc -->\n## Current\n[secret](#doc/extra.txt) [source](#doc/source.mdx)',
+  )
+  await writeFile(
+    join(cwd, '.shift/settings.toml'),
+    'commit=true\n[files]\nalways=["extra.txt","data.xml"]\n[docs]\ndirs=[]\nshadow=["extra.txt","page.md","source.mdx"]\ntoc=true\nmax_lines=4',
+  )
+  await page.goto(url)
+  const root = new URL(url)
+  const api = root.origin + '/api/project/' + root.searchParams.get('project') + '/'
+  assert.equal((await fetch(api + 'document?id=extra.txt&view=worker')).status, 400)
+  for (const endpoint of ['map?view=worker', 'sizes?id=worker'])
+    assert.doesNotMatch(await (await fetch(api + endpoint)).text(), /extra.txt|Do not parse/)
+  await page.locator('#project-topics').getByRole('button', { name: 'data.xml', exact: true }).click({ timeout: 5000 })
+  assert.equal(await page.locator('article pre').textContent({ timeout: 5000 }), '<Card>Private text</Card>')
+  const item = page.locator('#project-topics').getByRole('button', { name: 'extra.txt', exact: true })
+  await item.click({ timeout: 5000 })
+  const field = page.locator('article textarea')
+  assert.equal(await field.inputValue({ timeout: 5000 }), '# Plain\nDo not parse')
+  await field.fill('Keep me')
+  const response = page.waitForResponse(r => r.url().includes('/document?') && r.request().method() !== 'GET')
+  await field.press('Control+Enter')
+  assert.ok((await response).ok())
+  assert.equal(await readFile(join(cwd, 'extra.txt'), 'utf8'), 'Keep me')
+  await page.locator('[data-page=sizes]').click()
+  for (const key of ['sizeOver', 'sizeToc', 'sizeMissingDescription']) {
+    await page.locator('[data-filter=' + key + ']').click()
+    const list = await page.locator('[data-budget] ul').innerText()
+    assert.match(list, /page.md/)
+    assert.doesNotMatch(list, /extra.txt/)
+  }
+  const view = page.locator('#content')
+  await view.getByText('Worker', { exact: true }).click()
+  await view.locator('[data-filter=sizeToc]').click()
+  await view.locator('[data-budget] ul').getByText('page.md', { exact: true }).click()
+  const denied = page.waitForResponse(r => r.url().includes('document?id=extra.txt&view=worker'), { timeout: 5000 })
+  await view.getByText('secret', { exact: true }).click({ timeout: 5000 })
+  assert.equal((await denied).status(), 400)
+  assert.doesNotMatch(await view.textContent(), /Keep me/)
+  await view.getByText('source', { exact: true }).click({ timeout: 5000 })
+  assert.equal(await view.locator('article pre').textContent({ timeout: 5000 }), '<Card>Visible text</Card>')
+  assert.equal(await view.locator('textarea,[contenteditable=true]').count(), 0)
+})

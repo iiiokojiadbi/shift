@@ -17,6 +17,7 @@
 - Settings
   - Documentation sources and modes
   - Shadow Docs
+  - Check documents and contents lists
   - MDX and plain text
   - Exclude translations and other copies
   - Short addresses
@@ -25,6 +26,7 @@
   - Browse folded files and folders
   - Private hints and virtual sections
   - Review a changed hint
+  - Confirm several hints
   - Pin a passage
   - Move from Managed to Shadow Docs
   - Settings upgrades and defaults
@@ -302,7 +304,17 @@ Shift builds the map from visible files in the working tree and headings when ne
 
 Follow the [walkthrough](workflow.md#use-shadow-docs) to find an exclusion rule and leave a shortcut for the next shift. Keep shared facts in the document. Use private hints to explain when to open it. The main agent can call `shift_guide(section="docs")` for examples.
 
-Keep Managed roots empty when Shadow Docs is active. Directory depth and [path exclusions](#exclude-translations-and-other-copies) apply to both modes. Shift skips private records, main-only extras and linked files. It leaves tables of contents alone and requires no frontmatter or summary comments. Open a document with `shift_read`. Use `doc_outline` for heading paths and line numbers. For Markdown and MDX, Shift recognizes ATX headings (`#` through `######`) outside fenced code and leading frontmatter. An unnamed heading marks a boundary and has no address. A unique title or a path such as `Users → Refresh` selects a section. For indistinguishable siblings, open their parent or the file.
+Keep Managed roots empty when Shadow Docs is active. Directory depth and [path exclusions](#exclude-translations-and-other-copies) apply to both modes. Shift skips private records, main-only extras and linked files. It requires no frontmatter or summary comments. [Document checks](#check-documents-and-contents-lists) leave source files unchanged. Open a document with `shift_read`. Use `doc_outline` for heading paths and line numbers. For Markdown and MDX, Shift recognizes ATX headings (`#` through `######`) outside fenced code and leading frontmatter. An unnamed heading marks a boundary and has no address. A unique title or a path such as `Users → Refresh` selects a section. For indistinguishable siblings, open their parent or the file.
+
+Files in `[files] always` load in full for main. The separate **Always** group lists readable project files once, outside the Documents budget. Open a listed file with `shift_read(path=…)` or in the [workspace](workspace.md#edit-documentation-and-owner-decisions). Private notes such as `.shift/local-notes.md` can still load for main but stay out of this group. These files have no document addresses or private section hints. Worker and Sub sessions cannot open them.
+
+### Check documents and contents lists
+
+Set optional limits under the existing `[docs]` table. For example, `max_lines = 200` warns at 201 lines, counting the contents list and ignoring trailing blank lines. `max_description = 160` warns above 160 characters in the current private description. Omit either key to disable that check. Missing descriptions and hints awaiting review appear separately in `shift_setup`. Warnings after edits and at a shift never block work.
+
+In Shadow Docs, `toc = true` checks existing contents lists against the document's `##` and `###` headings. It never adds or updates a list automatically. Leave it unset or false to skip routine checks. Run `sft docs check` for a read-only audit, including contents lists, local Markdown links and images, fragments in mapped Markdown and MDX, unclosed code fences and ambiguous full heading paths. The audit skips examples in code and treats TXT as plain text. Add `--json` for paths and line numbers. Check custom anchors and site-specific routes in the project's own renderer.
+
+For [imported Markdown](#move-from-managed-to-shadow-docs), preview `sft shadow-toc` to update a list or `sft shadow-cleanup --toc` to remove it. Examine the proposed lines, especially any hand-written bullets between `<!-- toc -->` and `<!-- /toc -->`. Apply only the reviewed operation with the same command and `--revision REV`. Both commands leave summary comments in place. They skip archives, missing lists and malformed blocks. Removal also skips a list if joining its neighbors would change how Markdown parses the rest of the page. They rebind verified hints and descriptions while keeping existing doubts and affected virtual ranges for review. After an interruption or conflict, preview again.
 
 ### MDX and plain text
 
@@ -358,13 +370,23 @@ After a source edit, run `shift_record(action="inspect", path=…)` again. A fil
 
 Inspection reports the location (`exact`, `moved`, `changed`, `ambiguous` or `missing`) and hint state (`verified`, `empty` or `review`). Exact passages can survive line shifts and CRLF changes when their context and referenced definitions still match. A changed value, negation or link destination needs review. Each recipient gets a notice when a hint enters or leaves review. Open `doc_outline` for the reason and any candidate lines. A `candidate` only suggests where to look. A virtual section under review cannot be read by name. Use `shift_read(path=…, numbered=true)` without a section to check the current text. A real heading remains readable when its summary needs review. After checking the source, use the current navigation revision to [annotate](#private-hints-and-virtual-sections) or [pin](#pin-a-passage) the passage again. Ambiguous or missing passages never redirect a read. Returning to a previously annotated version restores its hints in the same tree. A restore elsewhere requires review. Identical text can have a different purpose on another branch.
 
+### Confirm several hints
+
+Run `sft docs review --json` for pending entries with prior text, reasons, candidate lines when available and a navigation revision per file. An empty title denotes the description. Read the current sources and select only entries you verified. Pass a JSON array to `sft docs confirm --from FILE` or pipe it with `--from -`. Use one object per file.
+
+```json
+[{"path":"docs/auth.md","revision":"a-...","description":"Check session renewal.","sections":[{"title":"Users → Refresh","summary":"Check token expiry."}]}]
+```
+
+Use the exact title. For virtual sections and pins, include current inclusive `"lines":"7-12"` and a `summary` string, possibly empty. A pin stays pinned. Resolve ambiguous matches separately. Omitted entries stay pending. Shift checks the settings, source and annotations again and saves each file's selection together without editing the source. A conflict leaves that selection unchanged and returns a nonzero exit status. Check `confirmed` and `conflicts`, reread the affected files and submit only outstanding work.
+
 ### Pin a passage
 
 Read the source with `shift_read(path=…, numbered=true)`. Get the navigation revision from `shift_record(action="inspect", path=…)`. Use `shift_record(action="pin", path="documentation/manual.md", revision=…, section="Recovery rule", lines="7-8")` with a unique virtual title. The map shows the verified lines from the working tree. Pin only short rules needed on every task. The startup map keeps pins ahead of other hints and reports if even the paths and pins cannot fit together. Read the full map for omitted pins. The `max_pinned` setting warns about their combined length without removing them. Shift keeps the anchor private and leaves the file untouched. An optional `replacement` supplies a short outline hint. Check the location with `doc_outline` or `inspect`. If the passage changes or becomes ambiguous, check the source and pin it again. To keep the virtual section without pinning it, use `annotate` with its current lines and a summary. To delete it, use `annotate` with `lines="remove"` and an empty replacement.
 
 ### Move from Managed to Shadow Docs
 
-Try the migration on an isolated copy first. Keep Managed if you need automatic tables of contents, document checks or private documentation roots such as `.shift/docs`. Check the Managed roots in `.shift/settings.toml` before using `--clean`. Create the file first if missing. Back up the checkout and private records together. Pause other editors during the switch.
+Try the migration on an isolated copy first. Keep Managed if you need automatic tables of contents or private documentation roots such as `.shift/docs`. Check the Managed roots in `.shift/settings.toml` before using `--clean`. Create the file first if missing. Back up the checkout and private records together. Pause other editors during the switch.
 
 | Goal | Preview | Apply the reviewed plan |
 |---|---|---|

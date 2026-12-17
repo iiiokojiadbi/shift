@@ -796,7 +796,7 @@ test('Shadow Docs keeps Git clean and fences private annotations by source, revi
   const other = await scratch('shadow-other')
   git('worktree', 'add', '--detach', '-q', other, 'HEAD')
   const config =
-    'schema_version = 3\n[files]\nalways = ["documentation/private.md"]\n[docs]\ndirs = []\nshadow = ["documentation"]\nexclude = ["documentation/hidden.md"]\ntoc = true\n'
+    'schema_version = 3\n[files]\nalways = ["documentation/private.md", ".shift/local-notes.md"]\n[docs]\ndirs = []\nshadow = ["documentation"]\nexclude = ["documentation/hidden.md"]\ntoc = true\n'
   const state = () => [git('status', '--porcelain'), git('ls-files', '--stage'), git('diff')]
   const before = state()
   for (const dir of [root, other]) {
@@ -819,7 +819,14 @@ test('Shadow Docs keeps Git clean and fences private annotations by source, revi
   protectedRead.store.read = async name => (name === file ? 'Unverified replacement' : original(name))
   expect(await readMapped(protectedRead, path, undefined, 'worker')).toBe(source)
   await rm(join(root, 'constructor'))
-  expect(await map()).not.toMatch(/hidden.md|private.md/)
+  expect(await map()).not.toContain('hidden.md')
+  expect(await map()).toContain('documentation/private.md')
+  await writeFile(join(root, '.shift/local-notes.md'), 'Private note')
+  const extras = await sessionFiles(await project(root))
+  expect(extras.find(row => row.path === '.shift/local-notes.md')?.text).toBe('Private note')
+  expect(await map()).not.toContain('local-notes.md')
+  expect((await readWorkerContext(await project(root)))?.text).not.toContain('Private note')
+  expect((await readWorkerContext(await project(root)))?.text).not.toContain('private.md')
   expect(await worker('shift_read', { path, numbered: true, section: 'Devices → Refresh' })).toMatchObject({
     result: expect.stringContaining('6 | ### Refresh'),
   })
@@ -879,7 +886,7 @@ test('Shadow Docs keeps Git clean and fences private annotations by source, revi
           numbered,
           main(() => project(root)),
         ),
-      ).toEqual(denied)
+      ).toEqual(name === 'private' ? { result: '1 | ## Private' } : denied)
       expect(await worker('shift_record', { action: 'inspect', path: target })).toHaveProperty('deny')
     }
   }

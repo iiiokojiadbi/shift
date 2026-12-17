@@ -22,6 +22,7 @@ const writeActions = new Set([
   'working-delete',
   'mechanism-confirm',
   'shadow-write',
+  'shadow-confirm',
   'shadow-pin',
   'shadow-select',
   'shadow-import',
@@ -171,6 +172,18 @@ export async function archiveCall(path, raw) {
   if (raw?.action === 'backup-status') return raw.retry ? retryIfNeeded(dirname(path)) : report(dirname(path))
   if (raw?.action === 'task-counts') return taskCounts(dirname(path))
   if (raw?.action === 'glossary-free') return !lstatSync(join(dirname(dirname(path)), 'GLOSSARY.md'), { throwIfNoEntry: false })
+  if (raw?.action === 'always-list') {
+    const files = Object.create(null)
+    for (const file of raw.paths) {
+      try {
+        const text = glossaryText(path, file)
+        if (text !== null) files[file] = text
+      } catch {
+        /* An unavailable extra does not suppress the rest of the session. */
+      }
+    }
+    return files
+  }
   if (raw?.action === 'glossary-read') return glossaryText(path, raw.file)
   if (raw?.action === 'document-read' && raw.navigation === true)
     return withAnnotations(path, [raw.file], ([record]) => documentCall(path, raw, record))
@@ -187,6 +200,46 @@ export async function archiveCall(path, raw) {
     privateDirectory(dirname(path), false)
     const inspected = prepareMechanism(path, r, raw.sources)
     if (inspected) return inspected
+  }
+  if (r.action === 'shadow-review' || r.action === 'shadow-confirm') {
+    if (!Array.isArray(raw.paths) || !raw.paths.every(file => typeof file === 'string')) throw Error('Invalid document selection')
+    if (r.action === 'shadow-review')
+      return onArchive(path, r, true, store => {
+        const documents = [],
+          unavailable = []
+        for (const file of raw.paths) {
+          try {
+            const row = shadowOperation(path, store, { ...r, file })
+            if (row) documents.push(row)
+          } catch {
+            unavailable.push(file)
+          }
+        }
+        return { documents, unavailable }
+      })
+    const allowed = new Set(raw.paths)
+    const batch = raw.selection
+    if (
+      !Array.isArray(batch) ||
+      !batch.length ||
+      batch.some(row => typeof row?.path !== 'string') ||
+      new Set(batch.map(row => row.path)).size !== batch.length
+    )
+      throw Error('Supply one selection per file.')
+    const confirmed = [],
+      conflicts = []
+    for (const selection of batch) {
+      const file = selection.path
+      try {
+        if (!allowed.has(file)) throw Error('Choose a visible Shadow Docs path.')
+        confirmed.push(
+          await onArchive(path, r, true, store => shadowOperation(path, store, { ...r, file, selection, revision: selection.revision })),
+        )
+      } catch (error) {
+        conflicts.push({ path: file, reason: error.message })
+      }
+    }
+    return { confirmed, conflicts }
   }
   const cleanup = r.action === 'shadow-clean' || r.action === 'shadow-clean-preview'
   const shadow =

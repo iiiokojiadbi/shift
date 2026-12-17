@@ -2,14 +2,16 @@
 import { createHash } from 'node:crypto'
 import { lstatSync, mkdtempSync, readdirSync, realpathSync, renameSync, rmdirSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { readingPath, readMapped } from '../core/src/docs'
-import { currentHints, documentVersion } from '../core/src/documents'
+import { alwaysPath, readingPath, readMapped } from '../core/src/docs'
+import { currentHints, DOCUMENT_CONFLICT, documentVersion } from '../core/src/documents'
 import { KNOWLEDGE } from '../core/src/layout'
 import { mechanismStatus } from '../core/src/mechanisms'
 import { ownerBudget } from '../core/src/owner-budget'
 import { basename, dirname, documentFile, isInside } from '../core/src/paths'
+import { keepRecordsOut } from '../core/src/privacy'
 import type { Project } from '../core/src/project'
 import { checkKnowledge, checkOwner, isMechanism } from '../core/src/records'
+import { archiveCall } from '../core/src/saved'
 import { docRoots } from '../core/src/settings'
 
 const conflict = 'Revision conflict: Markdown changed. Reread the whole document and reapply only the edits still needed.'
@@ -59,12 +61,13 @@ function claim(file: string) {
 
 function destination(project: Project, section: string, id?: string) {
   const { docs, files } = project.settings
-  const path = section === 'decisions' ? files.owner : readingPath(id || '', docRoots(docs), docs.maxDepth)
+  const path =
+    section === 'decisions' ? files.owner : id && alwaysPath(project, id) ? id : readingPath(id || '', docRoots(docs), docs.maxDepth)
   if (
     !isInside(path) ||
     /[\\:\0]/.test(path) ||
     path.split('/').some(name => !name || name === '.') ||
-    !documentFile(path, !!docs.shadow.length && path !== files.owner && dirname(path) !== KNOWLEDGE)
+    !documentFile(path, alwaysPath(project, path) || (!!docs.shadow.length && path !== files.owner && dirname(path) !== KNOWLEDGE))
   )
     throw Error('Invalid Markdown path')
   const owner = path === files.owner
@@ -89,6 +92,18 @@ export async function editRecord(
 ) {
   const { path, file, owner, knowledge } = destination(project, section, id)
   if (!owner && !knowledge) {
+    if (alwaysPath(project, path)) {
+      const kept = await keepRecordsOut(project, true)
+      if ('deny' in kept) throw Error(kept.deny)
+      const row = await archiveCall<{ revision: string; text: string } | null>(
+        project,
+        change
+          ? { action: 'document-write', file: path, revision: change.revision, text: change.text }
+          : { action: 'document-read', file: path, shadow: true },
+      )
+      if (row?.text == null) throw Error(DOCUMENT_CONFLICT)
+      return { revision: row.revision, text: row.text, generatedToc: false, shadow: false, sourceFile: true }
+    }
     const saved = await documentVersion(project, path, change, report && !!project.settings.docs.shadow.length)
     if (project.settings.docs.shadow.length) {
       const hints = report && change ? await currentHints(project, path, saved.text).catch(() => undefined) : saved.hints

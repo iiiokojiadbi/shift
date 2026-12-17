@@ -35,7 +35,8 @@ export function fenced(lines: readonly string[], throughEnd = false): Set<number
 // as a JSX comment in a Markdown example cannot hide the next heading.
 export function codeBlocks(lines: readonly string[], mode: HeadingMode) {
   const inside = new Set<number>()
-  if (mode === 'txt') return { inside, code: undefined }
+  let unclosed: number | undefined
+  if (mode === 'txt') return { inside, code: undefined, unclosed }
   const front =
     lines[0]?.replace(/^\uFEFF/, '').trimEnd() === '---' ? lines.findIndex((line, index) => index > 0 && line.trimEnd() === '---') : -1
   for (let index = 0; index <= front; index++) inside.add(index)
@@ -46,13 +47,14 @@ export function codeBlocks(lines: readonly string[], mode: HeadingMode) {
     const closer = new RegExp(`^ {0,3}${mark.startsWith('`') ? '`' : '~'}{${mark.length},}\\s*$`)
     let close = at + 1
     while (close < lines.length && !closer.test(lines[close] ?? '')) close++
+    if (close === lines.length) unclosed = at + 1
     if (close === lines.length && !mode) return false
     for (let index = at; index <= close; index++) inside.add(index)
     return true
   }
-  if (mode === 'mdx') return { inside, code: mdxCode(lines, skip) }
+  if (mode === 'mdx') return { inside, code: mdxCode(lines, skip), unclosed }
   for (let at = front + 1; at < lines.length; at++) skip(at)
-  return { inside, code: undefined }
+  return { inside, code: undefined, unclosed }
 }
 
 // The first line at or after `from` outside code fences that `matches`; -1 when there is none. A marker the mod

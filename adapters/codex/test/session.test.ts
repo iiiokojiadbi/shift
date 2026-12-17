@@ -141,13 +141,14 @@ for (const source of ['launcher', 'hook'])
       false,
       source === 'launcher' ? () => (restricted ? 'worker' : 'main') : undefined,
     )
-    const read = nodeStore.read
+    const archive = nodeStore.archive!
     try {
       const call = () => session.tool('shift_read', { path: 'docs/private.md' }, 'turn')
       expect(await call()).toContain('Main only')
-      nodeStore.read = async name => {
-        const text = await read(name)
-        if (name === path) {
+      nodeStore.archive = async (dir, request) => {
+        const text = await archive(dir, request)
+        if (dir === root && JSON.parse(request).action === 'always-list') {
+          expect(JSON.parse(text)['docs/private.md']).toBe('Main only')
           await bindRole(home, file, root, 'worker')
           restricted = true
         }
@@ -156,7 +157,7 @@ for (const source of ['launcher', 'hook'])
       await expect(call()).rejects.toThrow('Only the main')
       expect(restricted).toBe(true)
     } finally {
-      nodeStore.read = read
+      nodeStore.archive = archive
       session.close()
     }
   })

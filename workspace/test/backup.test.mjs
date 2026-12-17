@@ -463,3 +463,187 @@ test('Shadow Docs cleanup preserves private edits, deletions, pins and pending r
   assert.equal((await read()).revision, current.revision)
   assert.equal(current.text, edited.slice(0, -added.length).replaceAll(/<!-- shift:summary .* -->\n/g, '') + added)
 })
+
+test('Shadow Docs audits links, fragments and ambiguous paths only in visible sources', async t => {
+  const { root, dir, run } = await setup(t)
+  mkdirSync(join(root, 'docs'))
+  writeFileSync(join(dir, 'settings.toml'), '[docs]\ndirs=[]\nshadow=["docs"]\nexclude=["docs/hidden.md"]')
+  writeFileSync(join(root, 'docs/hidden.md'), '[link](ignored.md)')
+  writeFileSync(join(root, 'docs/log.txt'), '# Text\n[link](ignored.md)\n~~~')
+  writeFileSync(join(root, 'docs/target.mdx'), '# First\n## Topic\n# Other\n## Topic\n{/*\n[link](ignored.md)\n*/}')
+  writeFileSync(
+    join(root, 'docs/guide.md'),
+    '# A\n## B\n## B\n[test](target.mdx#topic-1) [bad](target.mdx#lost)\n\n[ref]: missing.md\n\n~~~\n[test](ignored.md)',
+  )
+  const result = run(root, 'docs', 'check')
+  assert.equal(result.documents, 3)
+  assert.deepEqual(result.issues.map(row => row.line).sort(), [3, 4, 6, 8])
+  assert.match(JSON.stringify(result), /A → B/)
+  writeFileSync(join(root, 'docs/guide.md'), '~~~md\nexample\n    ~~~')
+  assert.deepEqual(run(root, 'docs', 'check').issues, [{ path: 'docs/guide.md', line: 1, reason: 'Unclosed code fence' }])
+  writeFileSync(join(root, 'docs/guide.md'), '- ~~~md\n  [test](ignored.md)\n  ~~~\n\n[test](after-list.md)')
+  assert.deepEqual(run(root, 'docs', 'check').issues, [{ path: 'docs/guide.md', line: 5, reason: 'Missing local target — after-list.md' }])
+  assert.equal(existsSync(join(dir, 'documents.db')), false)
+})
+
+test('Shadow Docs contents previews isolate updates and removals and rebind only verified hints', async t => {
+  const { root, dir, run } = await setup(t)
+  const file = 'guide.md',
+    path = join(root, file)
+  const original =
+    '\uFEFF---\r\ndescription: Read first\r\n---\r\n# Guide\r\n<!-- toc -->\r\n- Old\r\n<!-- /toc -->\r\n## Intro\n<!-- shift:summary Use first -->\n### Next\nDetails'
+  writeFileSync(path, original)
+  writeFileSync(join(dir, 'settings.toml'), '[docs]\ndirs=["guide.md"]')
+  run(root, 'shadow-import', '--revision', run(root, 'shadow-import').revision)
+  writeFileSync(join(dir, 'settings.toml'), '[docs]\ndirs=[]\nshadow=["guide.md"]\ntoc=true')
+  const req = call(root)
+  const inspect = () => req({ action: 'shadow-inspect', file })
+  await req({ action: 'shadow-pin', file, section: 'Detail', text: '', lines: '11', revision: (await inspect()).revision })
+  const preview = run(root, 'shadow-toc')
+  assert.equal(preview.blocks, 1)
+  assert.equal(preview.documents[0].edit.before, '- Old\r\n')
+  assert.equal(readFileSync(path, 'utf8'), original)
+  assert.throws(() => run(root, 'shadow-cleanup', '--toc', '--revision', preview.revision), /Revision conflict/)
+  run(root, 'shadow-toc', '--revision', preview.revision)
+  const updated = original.replace('- Old', '- Intro\r\n  - Next')
+  assert.equal(readFileSync(path, 'utf8'), updated)
+  assert.equal((await inspect()).hints.description, 'Read first')
+  assert.equal((await inspect()).hints.sections.find(row => row.pin).first, 11)
+  assert.equal(run(root, 'shadow-toc').blocks, 0)
+  const remove = run(root, 'shadow-cleanup', '--toc')
+  writeFileSync(path, updated + '!')
+  assert.throws(() => run(root, 'shadow-cleanup', '--toc', '--revision', remove.revision), /Revision conflict/)
+  writeFileSync(path, updated)
+  run(root, 'shadow-cleanup', '--toc', '--revision', remove.revision)
+  assert.equal(readFileSync(path, 'utf8'), original.replace('<!-- toc -->\r\n- Old\r\n<!-- /toc -->\r\n', ''))
+  const { hints } = await inspect()
+  assert.equal(hints.description, 'Read first')
+  assert.equal(hints.sections.find(row => row.pin).first, 7)
+  assert.equal(hints.reviews, undefined)
+  const dependent = 'Intro\n<!-- toc -->\n- Topic\n<!-- /toc -->\n[ref]: old.md\n\n## Topic\n[See][ref]\n\n[ref]: new.md'
+  writeFileSync(path, dependent)
+  assert.equal(run(root, 'shadow-cleanup', '--toc').blocks, 0)
+  assert.equal(readFileSync(path, 'utf8'), dependent)
+  for (const unsafe of [
+    '<!-- toc -->\nKeep me\n<!-- /toc -->',
+    '<!-- toc -->\n- [ref]: old.md\n<!-- /toc -->\n## Topic\n[See][ref]\n\n[ref]: new.md',
+    '<!-- toc -->\n- Missing',
+    '~~~\n<!-- toc -->\n- Old\n<!-- /toc -->\n~~~',
+    '<!-- toc -->\n- Old\n<!-- /toc -->\n~~~',
+  ]) {
+    writeFileSync(path, unsafe + '\n## New')
+    assert.equal(run(root, 'shadow-toc').blocks, 0)
+    assert.equal(run(root, 'shadow-cleanup', '--toc').blocks, 0)
+  }
+})
+
+test('Shadow Docs review confirms selected pending entries per file with one navigation revision', async t => {
+  const { root, dir, run, parent } = await setup(t)
+  mkdirSync(join(root, 'docs'))
+  writeFileSync(join(dir, 'settings.toml'), '[docs]\ndirs=[]\nshadow=["docs"]')
+  const req = call(root)
+  const file = 'docs/a.md'
+  const other = 'docs/b.md'
+  const inspect = () => req({ action: 'shadow-inspect', file })
+  for (const path of [file, other]) {
+    writeFileSync(join(root, path), '## Topic\nOld text')
+    await req({
+      action: 'shadow-write',
+      file: path,
+      text: 'Old description',
+      revision: (await req({ action: 'shadow-inspect', file: path })).revision,
+    })
+  }
+  await req({ action: 'shadow-write', file, section: 'Topic', text: 'Old section', revision: (await inspect()).revision })
+  await req({ action: 'shadow-pin', file, section: 'Passage', lines: '2', text: '', revision: (await inspect()).revision })
+  for (const path of [file, other]) writeFileSync(join(root, path), '## Topic\nNew text')
+  const review = () => run(root, 'docs', 'review').documents
+  const initial = review()
+  assert.equal(initial.length, 2)
+  const a = initial.find(row => row.path === file)
+  const b = initial.find(row => row.path === other)
+  assert.equal(a.pending.length, 3)
+  const input = join(parent, 'selection.json')
+  const apply = rows => {
+    writeFileSync(input, JSON.stringify(rows))
+    return run(root, 'docs', 'confirm', '--from', input)
+  }
+  const settings = readFileSync(join(dir, 'settings.toml'), 'utf8')
+  writeFileSync(join(dir, 'settings.toml'), settings + '\nexclude=["docs/a.md"]')
+  const changed = await req({
+    action: 'shadow-confirm',
+    paths: [file],
+    expected: { settings },
+    selection: [{ path: file, revision: a.revision, description: 'Stale' }],
+  })
+  assert.match(changed.conflicts[0].reason, /Settings changed/)
+  assert.equal((await inspect()).revision, a.revision)
+  writeFileSync(join(dir, 'settings.toml'), settings)
+  const section = { title: 'Topic', summary: 'Now current' }
+  const pin = { title: 'Passage', summary: '' }
+  assert.throws(() => apply([{ path: file, revision: a.revision, sections: [section, pin] }]))
+  assert.equal((await inspect()).revision, a.revision)
+  writeFileSync(join(root, other), 'More changes')
+  const result = await req({
+    action: 'shadow-confirm',
+    expected: { settings: readFileSync(join(dir, 'settings.toml'), 'utf8') },
+    paths: [file, other],
+    selection: [
+      { path: file, revision: a.revision, sections: [section, { ...pin, lines: '2' }] },
+      { path: other, revision: b.revision, description: 'New' },
+    ],
+  })
+  assert.equal(result.confirmed.length, 1)
+  assert.equal(result.conflicts[0].path, other)
+  assert.equal((await inspect()).hints.sections.find(row => row.pin).first, 1)
+  const left = review().find(row => row.path === file)
+  assert.equal(left.pending.length, 1)
+  assert.equal(left.pending[0].previous, 'Old description')
+  assert.equal((await inspect()).hints.description, '')
+  assert.equal(apply([{ path: file, revision: left.revision, description: 'Checked' }]).confirmed[0].remaining, 0)
+  assert.equal((await inspect()).hints.description, 'Checked')
+  assert.equal(readFileSync(join(root, file), 'utf8'), '## Topic\nNew text')
+})
+
+test('98 imported files keep verified hints after removing contents lists and confirm independently', async t => {
+  const { root, dir, run } = await setup(t)
+  mkdirSync(join(root, 'docs'))
+  const paths = Array.from({ length: 98 }, (_, i) => 'docs/doc-' + i + '.md')
+  const source =
+    '---\ndescription: Read first\n---\n# Book\n<!-- toc -->\n- Start\n<!-- /toc -->\n## Start\n<!-- shift:summary Check setup -->\nText\n'
+  for (const path of paths) writeFileSync(join(root, path), source)
+  run(root, 'shadow-import', '--revision', run(root, 'shadow-import').revision)
+  writeFileSync(join(dir, 'settings.toml'), '[docs]\ndirs=[]\nshadow=["docs"]')
+  const preview = run(root, 'shadow-cleanup', '--toc')
+  assert.equal(preview.blocks, 98)
+  assert.equal(run(root, 'shadow-cleanup', '--toc', '--revision', preview.revision).review, 0)
+  assert.deepEqual(run(root, 'docs', 'review').documents, [])
+  for (const path of paths) {
+    const file = join(root, path)
+    const text = readFileSync(file, 'utf8')
+    assert.equal(text, source.replace('<!-- toc -->\n- Start\n<!-- /toc -->\n', ''))
+    writeFileSync(file, text + 'More\n')
+  }
+  const batch = run(root, 'docs', 'review').documents.map(({ path, revision }) => ({
+    path,
+    revision,
+    description: 'Checked',
+    sections: [{ title: 'Book → Start', summary: 'Checked setup' }],
+  }))
+  assert.equal(batch.length, 98)
+  writeFileSync(join(root, paths[12]), 'External change')
+  const result = execFileSync.bind(null, process.execPath, [cli, 'docs', 'confirm', '--from', '-', '--json'], {
+    cwd: root,
+    encoding: 'utf8',
+    stdio: 'pipe',
+    input: JSON.stringify(batch),
+  })
+  assert.throws(result, error => {
+    const { confirmed, conflicts } = JSON.parse(error.stdout)
+    assert.equal(confirmed.length, 97)
+    assert.equal(conflicts.length, 1)
+    assert.equal(conflicts[0].path, paths[12])
+    return error.status === 1
+  })
+  assert.equal(run(root, 'docs', 'review').documents.length, 1)
+})

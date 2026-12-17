@@ -4,7 +4,9 @@ import { parseArgs } from 'node:util'
 import {
   addDecision,
   changeLink,
+  checkDocs,
   decisionPage,
+  docsReview,
   editRecord,
   exportGlossary,
   linkView,
@@ -48,7 +50,7 @@ export async function execute() {
       revision: { type: 'string' },
       'no-open': { type: 'boolean' },
       ...Object.fromEntries(
-        ['history', 'letters', 'archive', 'open', 'clear-points', 'check', 'uncheck', 'delete', 'clean'].map(name => [
+        ['history', 'letters', 'archive', 'open', 'clear-points', 'check', 'uncheck', 'delete', 'clean', 'toc'].map(name => [
           name,
           { type: 'boolean' },
         ]),
@@ -75,9 +77,10 @@ export async function execute() {
   const [group, ...rest] = positionals
   if (!group || group === 'help') return help(rest.join(' '))
   if (group === 'serve' && !rest.length && !values.help) return serve()
-  const subgroup = group === 'backup' || group === 'case' || group === 'idea'
+  const subgroup = group === 'docs' || group === 'backup' || group === 'case' || group === 'idea'
   const key = subgroup && rest.length ? `${group} ${rest.shift()}` : group
-  if (values.help || key === 'backup' || key === 'case' || key === 'idea' || !Object.hasOwn(commands, key)) return help(key)
+  if (values.help || key === 'docs' || key === 'backup' || key === 'case' || key === 'idea' || !Object.hasOwn(commands, key))
+    return help(key)
   const allowed = ['project', 'json', ...optionsFor(key)]
   for (const name of Object.keys(values)) {
     if (!allowed.includes(name)) throw Error(`Option --${name} is unavailable for ${key}. See sft ${key} --help.`)
@@ -106,6 +109,11 @@ export async function execute() {
     return output(await restoreBackup(rest), values.json)
   }
   if (key === 'projects' && !values.project) return output(await projects(), values.json)
+  let selection
+  if (key === 'docs confirm') {
+    if (!values.from) throw Error('Supply --from FILE or --from -.')
+    selection = JSON.parse(await readInput(values.from))
+  }
   const project = await workspaceProject(values.project ?? process.cwd())
   const root = project?.root
   if (!root && (values.project || !['web', 'projects', 'settings'].includes(key)))
@@ -116,10 +124,56 @@ export async function execute() {
     return output(data, values.json)
   }
   if (key === 'glossary-export') return output(await exportGlossary(project, values.revision), values.json)
-  if (key === 'shadow-import' || key === 'shadow-cleanup') {
-    const mode = key === 'shadow-cleanup' ? 'imported' : values.clean ? 'switch' : undefined
+  if (key === 'docs check') {
+    const result = await checkDocs(project)
+    if (values.json) return output(result, true)
+    return [
+      result.documents + ' documents, ' + result.issues.length + ' warnings',
+      ...result.issues.map(row => row.path + ':' + row.line + ' — ' + row.reason),
+    ].join('\n')
+  }
+  if (key === 'docs review') return output(await docsReview(project), values.json)
+  if (key === 'docs confirm') {
+    const result = await docsReview(project, selection)
+    if (result.conflicts.length) process.exitCode = 1
+    return output(result, values.json)
+  }
+  if (key === 'shadow-import' || key === 'shadow-cleanup' || key === 'shadow-toc') {
+    const mode =
+      key === 'shadow-toc' ? 'update' : values.toc ? 'remove' : key === 'shadow-cleanup' ? 'imported' : values.clean ? 'switch' : undefined
     const result = await shadowImport(project, values.revision, mode)
     if (values.json || !mode) return output(result, values.json)
+    if (result.tocMode) {
+      const apply = 'sft ' + key + (values.toc ? ' --toc' : '') + ' --revision ' + result.revision
+      return [
+        result.revision ? 'Preview' : 'Applied',
+        result.tocMode + ' — ' + result.blocks + ' contents lists, ' + result.review + ' hints needing review',
+        ...result.documents.flatMap(row =>
+          row.edit
+            ? [
+                row.path + ' — ' + (row.conflicts?.join(', ') ?? row.tocState) + ' at line ' + (row.edit.first + 1),
+                ...row.edit.before
+                  .split(/\r?\n/)
+                  .filter(Boolean)
+                  .map(line => '- ' + line),
+                ...row.edit.replacement
+                  .split(/\r?\n/)
+                  .filter(Boolean)
+                  .map(line => '+ ' + line),
+              ]
+            : row.toc && row.tocState !== 'current'
+              ? [row.path + ' — ' + (row.tocState ?? row.status)]
+              : [],
+        ),
+        result.documents.some(row => row.conflicts)
+          ? 'Resolve conflicts and preview again.'
+          : result.revision && result.blocks
+            ? apply
+            : '',
+      ]
+        .filter(Boolean)
+        .join('\n')
+    }
     const conflicts = result.documents.filter(row => row.conflicts)
     return [
       result.revision ? 'Preview' : 'Applied',

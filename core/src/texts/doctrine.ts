@@ -116,6 +116,10 @@ Shift checks files during use, without a background watcher. The startup map sta
 
 ${ADDRESS_ADVICE} Use ${OUTLINE_TOOL}(path="./") to browse folders or ${OUTLINE_TOOL}(path="docs/auth.md") for headings and line numbers. Read by path and a unique title or heading path such as Users → Refresh. Use paths in shared links because short addresses belong to this working tree.
 
+### Check changed documents
+
+With the workspace CLI, run sft docs check for local links, heading paths and fences. Inspect stale contents lists with sft shadow-toc. Review the preview before applying a revision. Use sft docs review --json to find pending hints. Read the changed sources first. Use sft docs confirm --from FILE only for the entries you verified. Reread conflicts before retrying.
+
 ### Leave a useful route for the next shift
 
 Update the document when behavior changes. Check related pages with ${MENTIONS_TOOL}(files=[...]) and verify links. If independent topics are hard to find together, propose separate pages. Keep generated files and unified references intact.

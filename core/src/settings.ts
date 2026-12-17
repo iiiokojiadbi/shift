@@ -214,7 +214,7 @@ export const SETTING_KEYS: readonly Key[] = [
     since: '0.5.0',
     kind: 'flag',
     at: ['docs', 'toc'],
-    about: 'true maintains a table of contents below each document title. false leaves the document as written.',
+    about: 'true checks existing contents lists in Shadow Docs and maintains them in Managed. false disables both.',
   },
   {
     key: 'docs.max_description',
@@ -258,6 +258,7 @@ const EXAMPLES: Record<string, string> = {
 
 const SCHEMA_HELP = 'Settings format version, maintained by Shift during migration.'
 const OLD_DOCS_HELP = new Set([
+  '# Shift: true maintains a table of contents below each document title. false leaves the document as written.',
   '# Shift: List of project-relative directories or individual Markdown files to map and maintain. [] disables project documentation.',
   '# Shift: Combined character budget for pinned blocks (integer >= 1). Excess produces a remark. All pins still appear.',
 ])

@@ -424,3 +424,57 @@ test('Shadow clean import needs a settings file and preserves a private descript
   assert.deepEqual(current.hints.reviews, [{ title: '', reason: 'file changed' }])
   assert.equal(current.hints.sections.length, 2)
 })
+
+test('Confirming a description cannot verify an unselected legacy hint without an anchor', async t => {
+  const { root, path, call } = fixture(t)
+  const file = 'guide.md'
+  const settings = '[docs]\ndirs=[]\nshadow=["guide.md"]'
+  const expected = { settings }
+  writeFileSync(join(root, '.shift/settings.toml'), settings)
+  const prefix = '# Guide\n<!-- toc -->\n- Topic\n<!-- /toc -->\n## Topic\n'
+  writeFileSync(path, prefix + 'Old')
+  const inspect = () => call({ action: 'shadow-inspect' })
+  await call({ action: 'shadow-write', revision: (await inspect()).revision, text: 'Guide' })
+  const db = openStore(join(root, '.shift/history.db'))
+  try {
+    db.transactionSync(() => {
+      const key = 'shadow:' + contentID(file)
+      const record = db.get(key)
+      record.managed = [contentID(root)]
+      record.versions[0].hints.sections.push({ title: 'Topic', summary: 'Legacy' })
+      db.putSync(key, record)
+    })
+  } finally {
+    db.close()
+  }
+  assert.equal((await inspect()).hints.sections[0].summary, 'Legacy')
+  writeFileSync(path, prefix + 'Changed')
+  const options = { paths: [file], state: 'remove', expected }
+  const preview = await call({ ...options, action: 'shadow-clean-preview' })
+  assert.equal(preview.blocks, 1)
+  await call({ ...options, action: 'shadow-clean', revision: preview.revision })
+  assert.equal((await inspect()).hints.reviews.length, 2)
+  writeFileSync(path, prefix + 'Changed')
+  assert.equal((await inspect()).hints.reviews.length, 2)
+  writeFileSync(path, prefix + 'Further edits')
+  const { revision } = (await call({ action: 'shadow-review', paths: [file] })).documents[0]
+  const mismatch = await call({
+    action: 'shadow-confirm',
+    expected,
+    paths: [file],
+    selection: [{ path: file, revision, description: 'Checked', sections: [{ title: 'Topic', summary: 'Wrong path' }] }],
+  })
+  assert.match(mismatch.conflicts[0].reason, /full heading path/)
+  assert.equal((await inspect()).revision, revision)
+  assert.equal((await inspect()).hints.reviews.length, 2)
+  const result = await call({
+    action: 'shadow-confirm',
+    expected,
+    paths: [file],
+    selection: [{ path: file, revision, description: 'Checked' }],
+  })
+  assert.equal(result.confirmed[0].remaining, 1)
+  const { hints } = await inspect()
+  assert.deepEqual(hints.sections, [])
+  assert.equal(hints.reviews[0].title, 'Topic')
+})

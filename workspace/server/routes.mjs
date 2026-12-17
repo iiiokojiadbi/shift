@@ -81,6 +81,8 @@ export function routes({ catalog, port, origin }) {
           }
         }
         const view = url.searchParams.get('view')
+        if (section === 'document' && view === 'worker')
+          return send(200, await projectView(current, section, id, url.searchParams.get('heading') || undefined, 'worker'))
         if ((section === 'map' || section === 'decisions') && (view === 'main' || view === 'worker'))
           return send(200, await sessionPreview(current, section, view))
         if (section === 'links') return send(200, await linkView(current, url.searchParams.get('view') === 'choices'))
@@ -111,6 +113,7 @@ export function routes({ catalog, port, origin }) {
         }
         return send(200, data)
       }
+      if (url.searchParams.get('view') === 'worker') return send(405, { error: 'Read-only preview' })
       if (req.method !== 'POST' || (!editable && !['cases', 'ideas', 'links'].includes(section) && !(section === 'history' && id)))
         return send(405, { error: 'Unsupported method' })
       if (req.headers['content-type']?.split(';')[0].trim().toLowerCase() !== 'application/json')
