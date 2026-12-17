@@ -198,6 +198,12 @@ test('display commands preserve pending notes and only match a complete leading 
   expect(await submit('//shift_sizes/file')).toEqual({})
   expect(await submit('///shift')).toEqual({})
   expect(await submit('$shift:tasks extra')).toEqual({ continue: false, stopReason: 'Usage: $shift:tasks' })
+})
+
+test('unshift accepts both command forms and ignores similar prompts', async () => {
+  const { root, hook, rawHook } = await fixture()
+  await hook('SessionStart')
+  const submit = (prompt: string) => rawHook('UserPromptSubmit', { prompt })
   for (const prompt of [
     '$shift:sizes',
     '//shift_sizes',
@@ -214,7 +220,7 @@ test('display commands preserve pending notes and only match a complete leading 
   expect(await submit('//shift')).toEqual({ continue: false, stopReason: 'Shift is disabled in this project.' })
 })
 
-test('installed hooks send targeted changes and actionable diagnostics once', async () => {
+test('installed hooks report a new folder and separate document and always changes once', async () => {
   const { root, doc, hook } = await fixture()
   const initial = await hook('SessionStart')
   expect(initial).toContain('Unrelated decision marker')
@@ -228,6 +234,14 @@ test('installed hooks send targeted changes and actionable diagnostics once', as
   expect(await hook('PostToolUse')).toContain('details.txt` changed')
   expect(await hook('UserPromptSubmit')).toContain('Setup (changed)')
   expect(await hook('UserPromptSubmit')).toBe('')
+  await appendFile(join(root, 'details.txt'), ' External update.')
+  expect(await hook('PreToolUse')).toContain('details.txt')
+  expect(await hook('PostToolUse')).toBe('')
+})
+
+test('installed hooks send targeted changes and actionable diagnostics once', async () => {
+  const { root, doc, hook } = await fixture()
+  await hook('SessionStart')
   await hook('PreToolUse')
   await appendFile(doc, '\n## Verify\nSee [missing](gone.md).\n')
   await writeFile(
@@ -240,9 +254,11 @@ test('installed hooks send targeted changes and actionable diagnostics once', as
   expect(update).toContain('gone.md')
   expect(update).not.toContain('Unrelated decision marker')
   expect(await hook('UserPromptSubmit')).toBe('')
-  await appendFile(join(root, 'details.txt'), ' External update.')
-  expect(await hook('PreToolUse')).toContain('details.txt')
-  expect(await hook('PostToolUse')).toBe('')
+})
+
+test('installed hooks report board updates and settings problems once', async () => {
+  const { root, hook } = await fixture()
+  await hook('SessionStart')
   await appendFile(join(root, '.shift/BOARD.md'), '\nAdditional information.\n')
   expect(await hook('UserPromptSubmit')).toContain('BOARD.md')
   expect(await hook('UserPromptSubmit')).toBe('')
