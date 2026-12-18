@@ -132,7 +132,13 @@ function ruleOptions(editor: Editor, row: Row): Option[] {
   ]
 }
 
-export function gutter(editor: Editor, root: HTMLElement, menu: ReturnType<typeof popup>, open: (index: number, rect: DOMRect) => void) {
+export function gutter(
+  editor: Editor,
+  root: HTMLElement,
+  menu: ReturnType<typeof popup>,
+  { record, owner, locked }: { record: boolean; owner: boolean; locked: () => boolean },
+  open: (index: number, rect: DOMRect) => void,
+) {
   const doc = editor.view.dom
   const rail = document.createElement('div')
   rail.className = 'md-rail'
@@ -150,8 +156,7 @@ export function gutter(editor: Editor, root: HTMLElement, menu: ReturnType<typeo
   const plus = button('addBlock', 'plus')
   const grip = button('blockActions', 'grip')
   root.append(rail)
-  const firstMovable = doc.getAttribute('name') === 'record' && isMetadata(editor.state.doc.firstChild) ? 1 : 0
-  const owner = !!root.dataset.owner
+  const firstMovable = record && isMetadata(editor.state.doc.firstChild) ? 1 : 0
   let rows = rowsOf(editor.state.doc, owner)
   function element(index: number) {
     const row = rows[index]
@@ -164,7 +169,7 @@ export function gutter(editor: Editor, root: HTMLElement, menu: ReturnType<typeo
     if (!anchor) return
     // Both owner views start on the same grid, even when one opens on an empty paragraph.
     const center =
-      root.dataset.owner && anchor === doc.firstElementChild
+      owner && anchor === doc.firstElementChild
         ? Number.parseFloat(getComputedStyle(doc).lineHeight) / 2
         : lineCenter(anchor) - root.getBoundingClientRect().top
     rail.style.top = `${center}px`
@@ -174,7 +179,7 @@ export function gutter(editor: Editor, root: HTMLElement, menu: ReturnType<typeo
     if (!block || (!force && block === anchor)) return
     anchor = block
     active = index < 0 ? rows.length - 1 : index
-    plus.hidden = doc.getAttribute('name') === 'record' && block.hasAttribute('data-source-block')
+    plus.hidden = record && block.hasAttribute('data-source-block')
     grip.hidden = index < 0 || plus.hidden
     align()
   }
@@ -210,6 +215,7 @@ export function gutter(editor: Editor, root: HTMLElement, menu: ReturnType<typeo
   editor.on('selectionUpdate', current)
   editor.on('update', current)
   plus.onclick = () => {
+    if (locked()) return
     const row = rows[active]
     if (!row) return
     const rect = plus.getBoundingClientRect()
@@ -282,7 +288,7 @@ export function gutter(editor: Editor, root: HTMLElement, menu: ReturnType<typeo
     guide.clear()
   }
   grip.onpointerdown = e => {
-    if (e.button !== 0 || !e.isPrimary || root.closest('fieldset:disabled')) return
+    if (e.button !== 0 || !e.isPrimary || locked()) return
     drag = { start: e.clientY }
     grip.setPointerCapture(e.pointerId)
   }
@@ -306,16 +312,20 @@ export function gutter(editor: Editor, root: HTMLElement, menu: ReturnType<typeo
     if (!drag) return
     const { target } = drag
     clear()
+    if (locked()) return
     if (target === undefined) actions()
     else if (target !== active) modify(active, target)
   }
   grip.onlostpointercapture = clear
   grip.onclick = e => {
-    if (e.detail === 0) actions()
+    if (e.detail === 0 && !locked()) actions()
   }
   return () => {
     clear()
     resize.disconnect()
+    editor.off('selectionUpdate', current)
+    editor.off('update', current)
     root.removeEventListener('pointermove', follow)
+    rail.remove()
   }
 }

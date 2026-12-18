@@ -106,7 +106,10 @@ export function preview(source: string) {
   return Array.from(content.childNodes)
 }
 
+export type SourceBlock = Pick<ReturnType<typeof markdownBlocks>[number], 'start' | 'end'>
+
 interface LoadOptions {
+  record: boolean
   prepare?: (node: Block) => Block
   generatedToc?: boolean
   decisions?: {
@@ -117,10 +120,10 @@ interface LoadOptions {
 }
 
 // Only rewrite modified blocks. ProseMirror reuses untouched nodes across transactions.
-export function loadDocument(editor: Editor, source: string, { prepare, generatedToc, decisions }: LoadOptions) {
+export function loadDocument(editor: Editor, source: string, { record, prepare, generatedToc, decisions }: LoadOptions) {
   const eol = source.includes('\r\n') ? '\r\n' : '\n'
   const parts = decisions?.parts ?? markdownBlocks(source, generatedToc)
-  const rendered = !decisions && editor.view.dom.getAttribute('name') === 'record' ? noteBlocks(source) : undefined
+  const rendered = !decisions && record ? noteBlocks(source) : undefined
   const original = parts.map(({ start, end, protectedSource }, index) => {
     const raw = source.slice(start, end)
     const before = source.slice(parts[index - 1]?.end ?? 0, start)
@@ -139,7 +142,7 @@ export function loadDocument(editor: Editor, source: string, { prepare, generate
   editor.view.dispatch(editor.state.tr.replaceWith(0, editor.state.doc.content.size, initial.content).setMeta('addToHistory', false))
   // contentEditable=false protects the inside of an atom, but Backspace or a
   // range replacement can still remove the atom itself from a project file.
-  if (editor.view.dom.getAttribute('name') === 'record') {
+  if (record) {
     const metadata = isMetadata(initial.firstChild) ? initial.firstChild : null
     const protectedNodes = nodes.filter(node => node.type.name === 'sourceBlock')
     if (protectedNodes.length)
@@ -158,7 +161,7 @@ export function loadDocument(editor: Editor, source: string, { prepare, generate
   const write = decisions?.write ?? encode
   const cached = new WeakMap<Block, string>()
   for (const part of original) cached.set(part.node, part.raw)
-  return (doc: Block) => {
+  function serialize(doc: Block) {
     if (doc.eq(initial)) return source
     const blocks = doc.content.content
     if (blocks.length === 1 && blocks[0]?.type.name === 'paragraph' && !blocks[0].content.size) return ''
@@ -180,6 +183,7 @@ export function loadDocument(editor: Editor, source: string, { prepare, generate
         .join('') + trailing
     )
   }
+  return { serialize, parts }
 }
 
 export function paste(editor: Editor, event: ClipboardEvent, single = false) {

@@ -1439,6 +1439,41 @@ test('visual Markdown selection formats text and links to another case using its
   await page.locator('[data-slot=dialog-title]', { hasText: 'Target' }).waitFor()
 })
 
+test('document and list editors respect the same form locks and dispose their menus', async t => {
+  const { page, run, url } = await workspace(t)
+  const row = run('case', 'create', 'Input rules')
+  await page.goto(url)
+  await page.locator('.card').click()
+  await page.locator('[name=description][contenteditable=true]').waitFor()
+  assert.equal(await page.locator('.md-popup:popover-open').count(), 0)
+  for (const name of ['description', 'criteria']) {
+    const field = page.locator(`[name=${name}][contenteditable=true]`)
+    await field.locator('p').first().click()
+    await field.evaluate(el => {
+      const group = el.closest('fieldset')
+      const paste = text => {
+        const data = new DataTransfer()
+        data.setData('text/plain', text)
+        el.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }))
+      }
+      for (const attr of ['disabled', 'inert']) {
+        group.setAttribute(attr, '')
+        paste('Blocked\nSecond')
+        group.removeAttribute(attr)
+      }
+      paste('Allowed')
+    })
+    await field.getByText('Allowed', { exact: true }).first().waitFor()
+    assert.doesNotMatch(await field.innerText(), /Blocked|Second/)
+  }
+  await page.getByRole('button', { name: 'Сохранить', exact: true }).click()
+  await page.getByRole('dialog').waitFor({ state: 'hidden' })
+  assert.equal(await page.locator('.md-popup, .md-rail').count(), 0)
+  const saved = run('case', 'show', row.id)
+  assert.equal(saved.description, 'Allowed')
+  assert.equal(saved.criteria, '- [ ] Allowed')
+})
+
 test('visual Markdown pastes a table, edits a cell and keeps raw HTML inert', async t => {
   const { page, run, url } = await workspace(t)
   const row = run('case', 'create', 'Grid')

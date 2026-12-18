@@ -5,7 +5,13 @@ import { blockCommands, gutter } from './blocks'
 import { popup } from './popup'
 import { referenceOptions } from './references'
 
-export function commands(editor: Editor, root: HTMLElement, mode: 'document' | 'owner' | 'list' = 'document') {
+export type EditorMode = 'document' | 'owner' | 'list'
+
+export function commands(
+  editor: Editor,
+  root: HTMLElement,
+  { mode, record, locked }: { mode: EditorMode; record: boolean; locked: () => boolean },
+) {
   const menu = popup(root)
   const listItem = mode === 'list'
   const options = (index: number, range?: { from: number; to: number }) => {
@@ -16,7 +22,9 @@ export function commands(editor: Editor, root: HTMLElement, mode: 'document' | '
         .map(item => ({ ...item, label: t(item.command === 'h2' ? 'ownerGroup' : 'ownerRule') }))
     return [...blocks, ...referenceOptions(editor, menu, index, range)]
   }
-  const dispose = listItem ? undefined : gutter(editor, root, menu, (index, at) => menu.show(at, options(index), 'search'))
+  const dispose = listItem
+    ? undefined
+    : gutter(editor, root, menu, { owner: mode === 'owner', record, locked }, (index, at) => menu.show(at, options(index), 'search'))
   function suggest() {
     const { selection } = editor.state
     const { $from } = selection
@@ -61,11 +69,12 @@ export function commands(editor: Editor, root: HTMLElement, mode: 'document' | '
     )
   }
   editor.on('selectionUpdate', selection)
-  editor.view.dom.addEventListener('mouseup', () =>
+  function mouseup() {
     requestAnimationFrame(() => {
-      if (!editor.isDestroyed && !editor.state.selection.empty) selection()
-    }),
-  )
+      if (!editor.isDestroyed && !locked() && !editor.state.selection.empty) selection()
+    })
+  }
+  editor.view.dom.addEventListener('mouseup', mouseup)
   if (!listItem) editor.on('update', suggest)
   function keydown(e: KeyboardEvent) {
     if (!menu.visible()) return
@@ -74,6 +83,9 @@ export function commands(editor: Editor, root: HTMLElement, mode: 'document' | '
   root.addEventListener('keydown', keydown, true)
   return () => {
     dispose?.()
+    editor.off('selectionUpdate', selection)
+    editor.off('update', suggest)
+    editor.view.dom.removeEventListener('mouseup', mouseup)
     root.removeEventListener('keydown', keydown, true)
     menu.destroy()
   }

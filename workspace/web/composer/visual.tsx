@@ -1,16 +1,15 @@
+import type { Editor } from '@tiptap/core'
+import { TextSelection } from '@tiptap/pm/state'
+import { onSettled } from 'solid-js'
 import type { OwnerTotals } from '../../../core/src/owner-budget'
 import type { Duration, Recipient } from '../../decisions'
 import { t } from '../i18n'
-import { commands } from './commands'
-import { recipientEditor, recipients } from './recipient'
-import './controls.css'
-import { Editor } from '@tiptap/core'
-import { TextSelection } from '@tiptap/pm/state'
-import { onSettled } from 'solid-js'
 import { decisionDocument } from './decision-document'
-import { extensions, loadDocument, paste } from './document'
+import { extensions, loadDocument, type SourceBlock } from './document'
+import { mountEditor } from './editor'
 import { type EditFocus, findCaret } from './inline'
 import { ownerRules, protectDecisionEdge } from './owner'
+import { recipientEditor, recipients } from './recipient'
 import styles from './visual.module.css'
 
 export interface VisualProps {
@@ -20,7 +19,7 @@ export interface VisualProps {
   initialRecipients?: readonly Recipient[][]
   groupCosts?: readonly (OwnerTotals | undefined)[]
   recipientsChanged?: (value: (Recipient | null)[]) => void
-  ready?: (editor: Editor) => void
+  ready?: (editor: Editor, blocks: SourceBlock[]) => void
   focus?: EditFocus
   name: string
   value: string
@@ -34,43 +33,34 @@ export function Visual(props: VisualProps) {
   const appendable = props.owner || props.name === 'description' || props.name === 'summary' || props.name === 'comment'
   const hint = () => t(props.owner ? 'ownerNewRule' : 'blockHint')
   onSettled(() => {
-    const locked = () => !!root.closest('fieldset:disabled, [inert]')
     const record = props.name === 'record'
     const blocks = extensions(undefined, record)
-    const editor: Editor = new Editor({
-      element: root,
+    const { editor, locked, connect } = mountEditor(root, {
+      name: props.name,
+      label: props.label,
+      mode: props.owner ? 'owner' : 'document',
+      record,
       extensions: props.owner ? [...blocks, recipients] : blocks,
-      injectCSS: false,
-      editorProps: {
-        attributes: { name: props.name, 'aria-label': props.label, role: 'textbox', 'aria-multiline': 'true' },
-        editable: () => !locked(),
-        handleDOMEvents: {
-          // Leave native link clicks and text selection inside read-only blocks to the browser.
-          mousedown: (_, event) => record && !!(event.target as Element).closest('[data-source-block]'),
-          beforeinput: (view, event) => !!props.owner && protectDecisionEdge(view.state.selection, event),
-          paste: (_, event): boolean => !locked() && paste(editor, event),
-          drop: (_, event) => {
-            event.preventDefault()
-            return true
-          },
-        },
-        handleKeyDown: (view, event) => {
-          if (props.owner && protectDecisionEdge(view.state.selection, event)) return true
-          const { doc } = editor.state
-          const plain = doc.childCount === 1 && (doc.firstChild?.type.name === 'paragraph' || doc.firstChild?.type.name === 'heading')
-          if (plain || event.key !== 'Enter' || event.ctrlKey || event.metaKey) props.onKeyDown?.(event)
-          return event.defaultPrevented
-        },
+      // Keep links and text selection native inside protected blocks.
+      mouseDown: (_, event) => record && !!(event.target as Element).closest('[data-source-block]'),
+      beforeInput: (view, event) => !!props.owner && protectDecisionEdge(view.state.selection, event),
+      keyDown: (view, event) => {
+        if (props.owner && protectDecisionEdge(view.state.selection, event)) return true
+        const { doc } = view.state
+        const plain = doc.childCount === 1 && (doc.firstChild?.type.name === 'paragraph' || doc.firstChild?.type.name === 'heading')
+        if (plain || event.key !== 'Enter' || event.ctrlKey || event.metaKey) props.onKeyDown?.(event)
+        return event.defaultPrevented
       },
     })
     const audience = props.owner ? recipientEditor(editor, props.initialRecipients, props.groupCosts) : undefined
-    const serialize = loadDocument(editor, props.value, {
+    const { serialize, parts } = loadDocument(editor, props.value, {
+      record,
       prepare: audience?.load,
       generatedToc: props.generatedToc,
       decisions: props.owner ? decisionDocument(editor.schema, props.value, props.initialRecipients?.flat()) : undefined,
     })
     if (props.owner === 'temporary') ownerRules(editor)
-    props.ready?.(editor)
+    props.ready?.(editor, parts)
     let pending: typeof editor.state.doc | undefined
     editor.on('update', ({ editor }) => {
       const doc = editor.state.doc
@@ -79,7 +69,7 @@ export function Visual(props: VisualProps) {
       if (audience && props.owner === 'permanent') props.recipientsChanged?.(audience.read(doc))
       props.change(value)
     })
-    const cleanup = commands(editor, root, props.owner ? 'owner' : 'document')
+    const cleanup = connect()
     const focus = props.focus
     if ((props.name === 'comment' && props.value) || focus) {
       let pos = editor.state.doc.content.size - 1
@@ -114,7 +104,6 @@ export function Visual(props: VisualProps) {
     return () => {
       append.remove()
       cleanup()
-      editor.destroy()
     }
   })
   return (

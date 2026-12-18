@@ -1,4 +1,4 @@
-import { Editor, Extension } from '@tiptap/core'
+import { Extension } from '@tiptap/core'
 import { TaskItem } from '@tiptap/extension-list'
 import { closeHistory, isHistoryTransaction } from '@tiptap/pm/history'
 import type { Node as Block } from '@tiptap/pm/model'
@@ -6,9 +6,9 @@ import { Plugin, TextSelection } from '@tiptap/pm/state'
 import { Decoration, DecorationSet } from '@tiptap/pm/view'
 import { onSettled } from 'solid-js'
 import { caseList, type ListField, type ListItem } from '../case-list'
-import { commands } from './composer/commands'
-import { decode, encode, extensions, paste } from './composer/document'
+import { decode, encode, extensions } from './composer/document'
 import { dropLine } from './composer/drop-line'
+import { mountEditor } from './composer/editor'
 import { t } from './i18n'
 import { markdownBlocks } from './markdown'
 import { icon } from './ui'
@@ -110,11 +110,10 @@ function mount(root: HTMLElement, props: ListProps, label: string) {
   const listName = checks ? 'taskList' : 'bulletList'
   const { initial, serialize } = caseList(field, source)
   let nextId = initial.length
-  const locked = () => !!root.closest('fieldset:disabled')
-  const editor: Editor = new Editor({
-    element: root,
-    injectCSS: false,
-    enableInputRules: false,
+  const { editor, locked, connect } = mountEditor(root, {
+    mode: 'list',
+    name: field,
+    label,
     extensions: [
       ...extensions(checks ? criterion : undefined),
       Extension.create({
@@ -127,32 +126,20 @@ function mount(root: HTMLElement, props: ListProps, label: string) {
         ],
       }),
     ],
-    editorProps: {
-      attributes: { name: field, role: 'textbox', 'aria-label': label, 'aria-multiline': 'true' },
-      editable: () => !locked(),
-      handleDOMEvents: {
-        // A non-editable checkbox before an empty paragraph can leave Chromium
-        // without a caret until the next frame, swallowing immediate input.
-        mousedown(view, event) {
-          if (locked() || event.button !== 0 || !(event.target instanceof Element)) return false
-          const entry = event.target.closest('li[data-placeholder]')
-          const paragraph = entry?.querySelector('p')
-          if (!paragraph) return false
-          event.preventDefault()
-          view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, view.posAtDOM(paragraph, 0))))
-          view.focus()
-          return true
-        },
-        drop: (_, event) => {
-          event.preventDefault()
-          return true
-        },
-        beforeinput: (_, event) => event.inputType === 'insertText' && multiline(event, event.data),
-        paste: (_, event): boolean =>
-          multiline(event, event.clipboardData?.getData('text/plain')) || (!locked() && paste(editor, event, true)),
-      },
-      handleKeyDown: (_, event) => keydown(event),
+    // Place the caret before Chromium can defer focus behind the disabled checkbox.
+    mouseDown(view, event) {
+      if (event.button !== 0 || !(event.target instanceof Element)) return false
+      const entry = event.target.closest('li[data-placeholder]')
+      const paragraph = entry?.querySelector('p')
+      if (!paragraph) return false
+      event.preventDefault()
+      view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, view.posAtDOM(paragraph, 0))))
+      view.focus()
+      return true
     },
+    beforeInput: (_, event) => event.inputType === 'insertText' && multiline(event, event.data),
+    multiline: (event, text) => multiline(event, text),
+    keyDown: (_, event) => keydown(event),
   })
   const { schema, view } = editor
   const originals = new Map<number, Block>()
@@ -341,11 +328,7 @@ function mount(root: HTMLElement, props: ListProps, label: string) {
       ),
     )
   })
-  const cleanup = commands(editor, root, 'list')
-  return () => {
-    cleanup()
-    editor.destroy()
-  }
+  return connect()
 }
 
 export function CaseList(props: ListProps) {
