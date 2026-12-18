@@ -12,7 +12,9 @@
 
 Install the shared npm package globally to expose `sft`. Run `sft web` from a project using Shift or pass `--project PATH`. Outside a project the command opens the global catalog. The catalog records the project UUID in `.shift/workspace-id`. After moving a project, run the command in its new location to reconnect the same ID. Use `--no-open` when a graphical browser is unavailable. Run `sft projects --json` for registered locations.
 
-Select Projects at the top of the sidebar to open another registered project in the same window. The catalog uses the full window and keeps open project tabs in the header. Returning to a project restores the sidebar. On desktop, collapsing the sidebar keeps the icons visible. Hover over an icon or focus it with Tab to see its group over the current view. A document folder shows just that folder and its files. Select an item directly from the preview or press Escape to dismiss it. Previewing a folded section leaves it folded. On small screens, open the menu from the header.
+Select Projects at the top of the sidebar to open another registered project in the same window. The catalog uses the full window and keeps open project tabs in the header. Returning to a project restores the sidebar.
+
+You can open or close the sidebar without scrolling back to the top. On small screens, use the menu button in the pinned header. On desktop, use the arrow on the edge of the sidebar. The icons stay visible when the sidebar is collapsed. Hover over an icon or focus it with Tab to see its group over the current view. A document folder shows just that folder and its files. Select an item directly from the preview or press Escape to dismiss it. Previewing a folded section leaves it folded.
 
 The project tabs remember the last section you visited. The sidebar marks the active section. When you switch projects, the current view stays available while the next one loads. Finish or discard card edits before switching projects.
 

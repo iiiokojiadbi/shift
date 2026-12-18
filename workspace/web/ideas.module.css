@@ -12,7 +12,7 @@
   padding: 6px 0;
   background: var(--bg);
   position: sticky;
-  top: 0;
+  top: var(--sticky-header, 0px);
   z-index: 2;
 }
 .tools > input {

@@ -160,6 +160,61 @@ test('the sidebar opens projects and leaves browser shortcuts alone', async t =>
   assert.ok(await language.evaluate(node => node === document.activeElement))
 })
 
+test('the sidebar toggle stays reachable while scrolling documents and ideas', async t => {
+  const { page, cwd, url, run } = await workspace(t)
+  await writeFile(join(cwd, 'guide.md'), '# Guide\n\n' + 'Paragraph\n\n'.repeat(60))
+  await writeFile(join(cwd, '.shift/settings.toml'), 'commit=true\n[docs]\ndirs=[]\nshadow=["guide.md"]')
+  const db = join(cwd, '.shift/history.db')
+  const { revision } = await archiveCall(db, { action: 'shadow-inspect', file: 'guide.md' })
+  await archiveCall(db, { action: 'shadow-write', file: 'guide.md', revision, section: 'Guide', text: 'Note' })
+  await page.goto(url)
+  await page.locator('[data-page=map]').click()
+  await page.locator('article').getByRole('button', { name: 'guide.md', exact: true }).click()
+  const notes = page.locator('[data-annotated] [aria-expanded]')
+  await notes.waitFor()
+  const toggle = page.locator('#collapse button')
+  // A locator click would scroll an offscreen button back into view.
+  const reachable = async control => {
+    const box = await control.boundingBox()
+    const { width, height } = page.viewportSize()
+    assert.ok(box && box.x >= 0 && box.x + box.width <= width && box.y >= 0 && box.y + box.height <= height)
+    const point = { x: box.x + box.width / 2, y: box.y + box.height / 2 }
+    assert.ok(await control.evaluate((node, p) => node.contains(document.elementFromPoint(p.x, p.y)), point))
+    return { ...point, width: box.width, height: box.height }
+  }
+  for (const width of [1280, 801, 800, 320]) {
+    await page.setViewportSize({ width, height: 640 })
+    await page.evaluate(() => scrollTo(0, 600))
+    for (const expanded of [width > 800, width <= 800]) {
+      assert.equal(await toggle.getAttribute('aria-expanded'), String(expanded))
+      if (width > 800 || !expanded) await reachable(notes)
+      const button = await reachable(toggle)
+      if (width <= 800) {
+        assert.ok(button.width >= 44 && button.height >= 44)
+        assert.equal(await toggle.getAttribute('data-icon'), expanded ? 'close' : 'menu')
+      }
+      await page.mouse.click(button.x, button.y)
+      assert.equal(await toggle.getAttribute('aria-expanded'), String(!expanded))
+      assert.ok(await page.evaluate(() => scrollY > 300))
+    }
+  }
+
+  // With a second project open the tabs wrap onto another line on phones.
+  const other = join(cwd, 'other')
+  await mkdir(join(other, '.shift'), { recursive: true })
+  await writeFile(join(other, '.shift/board.md'), '# Other')
+  run('idea', 'create', 'Group', '--project', other, ...Array.from({ length: 40 }, (_, i) => ['--point', 'Point ' + i]).flat())
+  await page.goto(run('web', '--project', other, '--no-open').url)
+  await page.locator('#open-projects button').waitFor()
+  await toggle.click()
+  await page.locator('[data-page=ideas]').click()
+  await page.locator('[data-idea]').waitFor()
+  await page.evaluate(() => scrollTo(0, 600))
+  assert.ok(await page.evaluate(() => scrollY > 300))
+  await reachable(toggle)
+  await reachable(page.locator('[name=ideaSearch]'))
+})
+
 test('collapsed navigation previews the nearest group over the board without moving it', async t => {
   const { page, url, cwd } = await workspace(t)
   await writeFile(join(cwd, '.shift/SHIFT.md'), '# Map\n<!-- shift:docs — generated -->\n- `docs/guide.md` — Guide\n<!-- /shift:docs -->\n')

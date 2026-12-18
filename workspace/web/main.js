@@ -98,7 +98,7 @@ function updateMenu() {
   toggle.setAttribute('aria-expanded', String(!closed))
   toggle.title = closed ? t('expand') : t('collapse')
   toggle.setAttribute('aria-label', toggle.title)
-  const symbol = narrow.matches ? 'menu' : closed ? 'right' : 'left'
+  const symbol = narrow.matches ? (closed ? 'menu' : 'close') : closed ? 'right' : 'left'
   if (toggle.dataset.icon !== symbol) {
     toggle.dataset.icon = symbol
     toggle.replaceChildren(icon(symbol))

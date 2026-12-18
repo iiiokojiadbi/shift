@@ -228,8 +228,9 @@ header {
   color: var(--sub);
 }
 #collapse {
-  position: absolute;
-  left: -13px;
+  position: fixed;
+  top: 18px;
+  left: calc(var(--sidebar-width) - 13px);
   z-index: 5;
 }
 .tool {
@@ -704,12 +705,15 @@ pre {
 @media (max-width: 800px) {
   :root {
     --rail: min(320px, 85vw);
+    --sticky-header: 48px;
+    scroll-padding-top: var(--sticky-header);
   }
   aside {
     display: none;
   }
   body.expanded aside {
     display: flex;
+    top: var(--sticky-header);
     box-shadow: 0 0 0 100vw #0003;
   }
   #shell {
@@ -717,17 +721,23 @@ pre {
   }
   #collapse {
     position: static;
-  }
-  body.expanded #collapse {
-    position: fixed;
-    left: calc(var(--rail) + 6px);
+    margin-left: -6px;
   }
   #collapse .tool {
-    width: 32px;
-    min-height: 32px;
+    width: 44px;
+    min-height: 44px;
+    border: 0;
+    border-radius: 0;
+    color: var(--ink);
+  }
+  #collapse .tool:hover {
+    background: var(--ui-muted);
   }
   header {
-    height: 60px;
+    position: sticky;
+    top: 0;
+    z-index: 5;
+    height: var(--sticky-header);
     padding: 0 12px;
   }
   #open-projects {
@@ -748,13 +758,12 @@ pre {
   }
 }
 @media (max-width: 540px) {
+  :root:has(#open-projects:not(:empty)) {
+    --sticky-header: 88px;
+  }
   header {
     gap: 4px;
-  }
-  header:has(#open-projects:not(:empty)) {
     flex-wrap: wrap;
-    height: auto;
-    padding-block: 10px;
   }
   header h1 {
     flex: 1 1 0;

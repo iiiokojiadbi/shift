@@ -123,7 +123,7 @@
 .reader:has(.draft) .mode {
   position: sticky;
   z-index: 2;
-  top: 0;
+  top: var(--sticky-header, 0px);
   background: var(--bg);
   padding-block: 8px;
   box-shadow: 0 1px var(--line);
