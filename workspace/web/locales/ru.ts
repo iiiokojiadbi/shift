@@ -1,4 +1,11 @@
 export default {
+  codeMoved: 'Строки сместились',
+  codeMap: 'Карта кода',
+  codeLinks: 'Точки входа в код',
+  codeSearch: 'Поиск по файлу, символу или теме',
+  codeEmpty: 'Нет выбранных точек входа.',
+  codeReview: 'Проверьте привязку',
+  codeRecord: 'Открыть запись',
   backup: 'Версии памяти',
   backupOff: 'Локальное резервирование выключено. Для настройки вызовите sft backup --help.',
   backupPending: 'Копирование ожидает запуска',

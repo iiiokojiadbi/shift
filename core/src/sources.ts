@@ -7,15 +7,16 @@ import type { Project } from './project'
 import { isMechanism, mechanismSources } from './records'
 import { archiveCall, hasArchive } from './saved'
 
-type Target = { path: string; section?: string; lines?: string; symbol?: string; pointer?: string }
+type Target = { path: string; section?: string; lines?: string; symbol?: string; pointer?: string; focus?: boolean }
 type Binding = { path: string; section?: string; sources: Target[]; reason: string }
 export type SourceEntry = Omit<Binding, 'reason'> & { id: string; revision: string }
 export type SourceReport = Omit<Binding, 'sources'> & {
   id: string
   at: string
   state: 'match' | 'review' | 'unverified'
-  owner: { state: string }
-  sources: (Target & { state: string; currentLines?: string })[]
+  owner: { state: string; currentLines?: string }
+  sources: (Target & { state: string; currentLines?: string; point?: string })[]
+  excerpt?: { point: string; snippet: string; explanation: string }
 }
 
 function claimAccess(p: Project) {
@@ -65,11 +66,16 @@ export async function hasSourceProof(p: Project, path: string) {
   return (await index(p)).some(entry => entry.path === path && !entry.section)
 }
 
+function navigationOwner(p: Project, path: string, section?: string) {
+  return !path.startsWith('case:') && path !== p.settings.files.glossary && (!!section || isMechanism(path))
+}
+
 export async function sourceReports(
   p: Project,
   path?: string | ReadonlySet<string>,
   cli = false,
   expectedText?: string,
+  navigation?: { point?: string },
 ): Promise<SourceReport[]> {
   const entries = await index(p)
   if (!entries.length) return []
@@ -78,12 +84,15 @@ export async function sourceReports(
   const paths = typeof path === 'string' ? new Set([path]) : path
   const selected = []
   for (const entry of entries) {
+    if (navigation && (!navigationOwner(p, entry.path, entry.section) || !entry.sources.some(s => s.focus))) continue
     if (paths?.size && !paths.has(entry.path) && !(cli && entry.sources.some(s => paths.has(s.path)))) continue
-    if (entry.path.startsWith('case:') ? !cli : !(await visible(entry.path))) continue
+    if (entry.path.startsWith('case:') ? !cli || !!navigation : !(await visible(entry.path))) continue
     if (!(await allowed(entry.sources))) continue
     selected.push({ id: entry.id, revision: entry.revision, internal: await recordKey(p, entry.path) })
   }
-  return selected.length ? archiveCall(p, { action: 'source-report', selected, expectedText, settings: p.settingsText }) : []
+  return selected.length
+    ? archiveCall(p, { action: 'source-report', selected, expectedText, point: navigation?.point, settings: p.settingsText })
+    : []
 }
 
 export async function saveSources(p: Project, binding: Binding, revision?: string) {
@@ -96,6 +105,8 @@ export async function saveSources(p: Project, binding: Binding, revision?: strin
     (!/^case:[A-Z][A-Z0-9]*-[1-9]\d*$/.test(path) && !(await claimAccess(p)(path)))
   )
     throw Error('Choose a visible record and project sources.')
+  if (sources.some(s => s.focus) && !navigationOwner(p, path, section))
+    throw Error('Choose a mechanism or a section of knowledge or documentation for code navigation.')
   let mechanism
   if (sources.length && isMechanism(path) && !section) {
     mechanism = await p.store.read(p.root + '/' + path)
@@ -121,13 +132,60 @@ export function sourceLabel(row: SourceReport) {
   return row.path + (row.section ? ' → ' + row.section : '')
 }
 
-export async function sourceNotice(p: Project, path: string, expectedText?: string) {
+export type ReadRange = { first: number; after?: number }
+
+export function codePoints(rows: SourceReport[], range?: ReadRange, paths?: ReadonlySet<string>) {
+  return rows.flatMap(row => {
+    const bounds = row.owner.currentLines?.split('-')
+    const first = Number(bounds?.[0]) - 1
+    const after = Number(bounds?.at(-1))
+    if (range && row.section && !(first >= range.first && after <= (range.after ?? Infinity))) return []
+    const seen = new Set<string>()
+    return row.sources.flatMap(source => {
+      if (!source.focus || !source.point || (paths?.size && !paths.has(row.path) && !paths.has(source.path))) return []
+      const selection = source.symbol ?? source.pointer ?? source.section
+      const key = JSON.stringify([source.path, source.symbol, source.pointer, source.section, source.lines])
+      if (seen.has(key)) return []
+      seen.add(key)
+      const lines = row.state === 'match' ? source.currentLines : undefined
+      return [
+        {
+          path: row.path,
+          section: row.section,
+          first: row.section && Number.isFinite(first) ? first : undefined,
+          after: row.section && Number.isFinite(after) ? after : undefined,
+          file: source.path,
+          selection,
+          lines,
+          moved: !!lines && source.state === 'moved',
+          point: lines ? source.point : undefined,
+          state: row.state,
+          ...(source.point === row.excerpt?.point && { excerpt: row.excerpt }),
+        },
+      ]
+    })
+  })
+}
+
+export async function codeMap(p: Project, paths: string[] = [], point?: string, expectedText?: string) {
+  const filter = new Set(paths)
+  const rows = await sourceReports(p, filter, expectedText === undefined, expectedText, { point })
+  return codePoints(rows, undefined, filter)
+}
+
+export async function sourceNotice(p: Project, path: string, expectedText?: string, range?: ReadRange) {
   try {
-    if (isMechanism(path) && !(await index(p)).some(entry => entry.path === path && entry.section)) return ''
-    const rows = (await sourceReports(p, path, false, expectedText)).filter(
-      row => row.state !== 'match' && (row.section || !isMechanism(row.path)),
+    if (isMechanism(path) && !(await index(p)).some(entry => entry.path === path && (entry.section || entry.sources.some(s => s.focus))))
+      return ''
+    const rows = await sourceReports(p, path, false, expectedText)
+    const review = rows.filter(row => row.state !== 'match' && (row.section || !isMechanism(row.path)))
+    const notice = review.length ? '[Recheck sources for ' + review.map(sourceLabel).join(', ') + '.]\n\n' : ''
+    if (path === p.settings.files.glossary) return notice
+    const links = codePoints(rows, range).map(
+      ({ file, selection, lines, section }) =>
+        (section ? section + ' → ' : '') + file + (lines ? ' L' + lines : ' (recheck)') + (selection ? ' ' + selection : ''),
     )
-    return rows.length ? '[Recheck sources for ' + rows.map(sourceLabel).join(', ') + '.]\n\n' : ''
+    return notice + (links.length ? '[Shadow Code]\n' + links.join('\n') + '\n\n' : '')
   } catch {
     return '[Source check unavailable.]\n\n'
   }

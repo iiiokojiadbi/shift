@@ -16,6 +16,7 @@ import { ownerForSession } from '../core/src/records'
 import { archiveCall, isSaved, readSaved, savedEntries } from '../core/src/saved'
 import { parseSettings, projectGlossarySettings } from '../core/src/settings'
 import { contextSizes } from '../core/src/sizes'
+import { codeMap } from '../core/src/sources'
 import { mapLabels, mapLinks } from './navigation'
 import { workspaceSettings } from './settings'
 
@@ -88,6 +89,7 @@ export async function docsReview(project: Project, selection?: unknown) {
   })
 }
 export { sourceInventory } from '../core/src/mechanisms'
+export { codeMap }
 export { saveSources } from '../core/src/sources'
 export { checkDocs } from './docs-check'
 
@@ -212,6 +214,12 @@ export function discardShift(project: Project, id: string, revision: string) {
 
 export async function projectView(project: Project, section: string, key?: string, heading?: string, role?: 'worker') {
   const { root } = project
+  if (section === 'code') {
+    if (!key) return codeMap(project)
+    if (!/^[a-f0-9]{64}$/.test(key)) return null
+    const points = await codeMap(project, [], key)
+    return points.find(row => row.point === key && row.excerpt) ?? null
+  }
   if (section === 'sizes') return contextSizes(project, { role: key === 'worker' ? 'worker' : 'main' })
   if (section === 'settings') return workspaceSettings(root)
   if (section === 'history')

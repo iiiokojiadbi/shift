@@ -17,6 +17,7 @@ import { date, t } from '../i18n'
 import { fragment } from '../markdown'
 import { api, icon, run } from '../ui'
 import { Annotations, type Canvas, type Notes } from './annotations'
+import { CodeLinks, type CodePoint } from './code'
 import { Action, Confirmation } from './controls'
 import { Related, type RelatedView } from './related'
 import styles from './reader.module.css'
@@ -25,6 +26,8 @@ interface Reader {
   text: string
   navigation?: HTMLElement
   mechanism?: MechanismStatus
+  code?: CodePoint[]
+  codeEndpoint?: string
   presentation?: string
   related?: RelatedView
   mapTargets?: (() => Promise<void>)[]
@@ -227,6 +230,7 @@ function TextView(props: Reader) {
         {owner === 'permanent' && article(props)}
       </>
     )
+  const [points, setPoints] = createSignal(props.code)
   const [base, setBase] = createSignal(initial)
   const display = (text: string) => (sourceEditor ? fieldText(text) : text)
   const [value, setValue] = createSignal(display(initial))
@@ -322,6 +326,7 @@ function TextView(props: Reader) {
       const result = await api(edit.path, { action: 'replace', input: { text, revision } })
       setBudget(result.budget)
       setCheck(result.mechanism)
+      setPoints(result.code)
       revision = result.revision
       original = result.text
       if (part) part = currentSection(result.hints)
@@ -504,6 +509,20 @@ function TextView(props: Reader) {
               }
             </Show>
           </article>
+          <Show keyed when={points()}>
+            {rows => (
+              <CodeLinks
+                rows={rows.filter(
+                  row =>
+                    !part ||
+                    !row.section ||
+                    (row.first !== undefined && row.first >= part.first && row.after !== undefined && row.after <= part.after),
+                )}
+                endpoint={props.codeEndpoint!}
+                paused={paused()}
+              />
+            )}
+          </Show>
           {related && (
             <Show keyed when={generation()}>
               {_key => <Related view={part ? related : { ...related, section: undefined }} ready={ready} />}

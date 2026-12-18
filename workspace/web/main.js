@@ -7,6 +7,7 @@ import './layout.css'
 import { defaults, languages } from '../options'
 import { renderBackup } from './backup'
 import { renderBoard } from './board'
+import { renderCodeMap } from './components/code'
 import { languageSwitch } from './components/navigation'
 import { reader } from './components/reader'
 import { startDraft } from './draft'
@@ -336,6 +337,7 @@ function sidebar() {
   }
   topics.replaceChildren(
     ...groups,
+    tab('code', 'codeMap', 'code'),
     group('decisions', () => t('decisions'), 'shield', [
       tab('decisions', 'ownerPermanent', 'check'),
       tab('temporary', 'ownerTemporary', 'history'),
@@ -650,6 +652,8 @@ function render(key, section, data, etag) {
       },
       canOpen: row => (row.target === 'record' ? records.some(record => record.path === row.path) : !!row.target),
     })
+  } else if (key === 'code') {
+    dispose = renderCodeMap(content, data, endpoint('code'), path => open.document(path, undefined, undefined, 'code'))
   } else if (key === 'ideas') {
     if (!data) {
       content.append(el('p', () => t('oldServer')))
@@ -681,7 +685,7 @@ async function detail(key, path, render, label) {
   let data
   try {
     data =
-      key === 'map' || (key === 'sizes' && path.startsWith('document?') && !path.includes('&view=worker'))
+      key === 'map' || ((key === 'sizes' || key === 'code') && path.startsWith('document?') && !path.includes('&view=worker'))
         ? (await recordRequest(endpoint(path))).data
         : await api(endpoint(path))
   } catch (error) {
@@ -755,6 +759,8 @@ function readDocument(data, path, section, anchor, bar) {
     follow: page === 'sizes' ? sizeReference : followReference,
     openDocument: (file, hash) => navigate(file, undefined, hash),
     mechanism: data.mechanism,
+    code: data.code,
+    codeEndpoint: endpoint('code'),
     related:
       (page === 'sizes' && sizeRole === 'worker') || isMechanism(path) || always.some(row => row.path === path)
         ? undefined

@@ -668,7 +668,7 @@ test('selected sources explain individual claims, follow moved passages and surv
     reason: 'Ran the declared command.',
     sources: [
       { path: 'package.json', pointer: '/omp/extensions' },
-      { path: 'src.ts', symbol: 'run' },
+      { path: 'src.ts', symbol: 'run', focus: true },
       { path: 'example.txt', lines: '2' },
     ],
   }
@@ -679,6 +679,12 @@ test('selected sources explain individual claims, follow moved passages and surv
   const report = () => run(root, 'sources', 'src.ts')[0]
   const preview = save(draft)
   assert.equal(preview.sources[1].currentLines, '2')
+  assert.equal(preview.sources[1].focus, true)
+  assert.throws(() => save({ ...draft, sources: [{ path: 'src.ts', focus: true }] }))
+  assert.throws(() => save({ ...draft, sources: Array(4).fill(draft.sources[1]) }))
+  assert.throws(() => save({ ...draft, sources: [{ ...draft.sources[1], focus: 'yes' }] }))
+  assert.throws(() => save({ ...draft, section: '' }))
+  assert.throws(() => save({ ...draft, sources: draft.sources.map(s => ({ ...s, focus: false })) }, preview.revision))
   assert.equal(report(), undefined)
   put('src.ts', code + '\n')
   assert.throws(() => save(draft, preview.revision))
@@ -687,6 +693,16 @@ test('selected sources explain individual claims, follow moved passages and surv
   assert.throws(() => save(draft, revision))
   assert.equal(report().state, 'match')
   assert.equal(report().reason, draft.reason)
+  const points = (...paths) => run(root, 'sources', '--focus', ...paths)
+  assert.equal(points().length, 1)
+  assert.equal(points(file)[0].file, 'src.ts')
+  assert.equal(points('src.ts')[0].lines, '2')
+  assert.deepEqual(points('package.json'), [])
+  assert.equal(points()[0].excerpt, undefined)
+  put('.shift/settings.toml', '[files]\nglossary="docs/guide.md"\n[docs]\ndirs=[]\nshadow=["docs"]\n')
+  assert.deepEqual(points(), [])
+  assert.equal(report().state, 'match')
+  put('.shift/settings.toml', '[docs]\ndirs=[]\nshadow=["docs"]\n')
   assert.deepEqual(run(root, 'sources', 'unrelated.ts', file, 'src.ts', 'package.json', 'src.ts'), [report()])
   assert.deepEqual(run(root, 'sources', 'unrelated.ts', 'example.txt'), [report()])
   put('package.json', '{"version":2,"omp":{"extensions":["./main.ts"]}}')
@@ -729,7 +745,10 @@ test('selected sources explain individual claims, follow moved passages and surv
   run(root, 'backup', 'restore', repo, target)
   mkdirSync(join(target, 'docs'))
   for (const p of [file, 'src.ts', 'package.json', 'example.txt']) writeFileSync(join(target, p), readFileSync(join(root, p)))
-  assert.equal(run(target, 'sources', file)[0].state, 'unverified')
+  const restored = run(target, 'sources', file)[0]
+  assert.equal(restored.state, 'unverified')
+  assert.equal(restored.sources[1].focus, true)
+  assert.equal(run(target, 'sources', '--focus')[0].point, undefined)
   const remove = { path: file, section: draft.section, sources: [] }
   save(remove, save(remove).revision)
   assert.equal(report(), undefined)

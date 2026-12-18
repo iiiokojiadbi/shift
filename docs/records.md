@@ -305,7 +305,7 @@ For example, the extension loader can depend on one manifest key and one functio
   "reason": "Started a clean profile and checked that the selected entry registered the expected tools.",
   "sources": [
     { "path": "package.json", "pointer": "/omp/extensions" },
-    { "path": "src/loader.ts", "symbol": "registerTools" }
+    { "path": "src/loader.ts", "symbol": "registerTools", "focus": true }
   ]
 }
 ```
@@ -314,6 +314,10 @@ For example, the extension loader can depend on one manifest key and one functio
 2. Check the current claim against every source and perform the verification described in the reason. Record what you actually checked. Keep secrets out of the reason.
 3. Repeat the same input with `--revision REV` from the preview. A conflict requires a fresh preview and review. Saving replaces the entire source list for this claim. To remove it, preview and apply the same path and section with `"sources": []`.
 4. Recheck with `sft sources src/loader.ts`. For a changed source, verify the affected claim, correct it if needed and repeat the preview and confirmation. Reading never confirms.
+
+**Shadow Code starting points.** Choose up to three precise selections per binding with `"focus": true`. Leave this out unless a future reader would benefit from starting there. Use a mechanism or a section of a runbook, experience record or mapped document as the explanation. Keep the other dependencies in the same binding. Every dependency still participates in verification.
+
+An explicit `shift_read` of the record or a containing topic includes the selected locations above the text. Numbered reads stay clean for editing. Use `sft sources --focus` for the [code map](workspace.md#read-the-context) or add paths to narrow it. The map comes from these bindings alone. Opening or editing source files triggers no navigation messages. Removing a selection or binding also removes its starting point.
 
 **Claims.** Use the path of a mapped document, a local knowledge file or the configured glossary. Omit `section` for the whole file or use an exact full heading path, including the top heading. Each topic or term can have its own evidence. A whole mechanism must cover every entry point. Its selected sources replace whole-file checks while that binding exists. Section checks supplement the mechanism's own verification. The report also lists older mechanisms by their whole-file entry points. See their Verification section for the original check. For a case, use e.g. `"path": "case:CASE-5", "section": "decision"`. Supported fields are `title`, `description`, `criteria`, `decision` and `summary`. Check them through the CLI. Moving or archiving a case keeps its ID.
 

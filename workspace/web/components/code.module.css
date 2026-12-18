@@ -1,0 +1,111 @@
+.search {
+  width: 100%;
+}
+.links {
+  margin: 20px 0;
+  border-block-start: 1px solid var(--line);
+}
+.links > strong {
+  display: block;
+  margin-block: 14px 6px;
+}
+.links .point {
+  width: 100%;
+  height: auto;
+  min-height: 44px;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 12px;
+  align-items: center;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: start;
+  padding: 10px;
+  border: none;
+  border-radius: 0;
+  border-bottom: 1px solid var(--line);
+  background: transparent;
+}
+.point:hover:enabled {
+  background: var(--pale);
+}
+.point small, .note small {
+  display: block;
+  font-weight: normal;
+  color: var(--sub);
+}
+.dialog {
+  width: min(72rem, calc(100% - 2rem));
+  max-height: calc(100dvh - 2rem);
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+.dialog [data-slot="dialog-title"] {
+  flex: 1;
+  min-width: 0;
+}
+.place {
+  display: block;
+  color: var(--sub);
+  font-weight: normal;
+  margin-top: 3px;
+}
+.pair {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(16rem, 32%);
+  gap: 20px;
+  align-items: start;
+  min-height: 0;
+}
+.pair > pre {
+  display: flex;
+  background:
+    linear-gradient(to left, var(--pale) 50%, transparent) right / 32px 100% no-repeat local,
+    linear-gradient(to left, color-mix(in srgb, var(--ink) 18%, transparent), transparent) right / 16px 100% no-repeat scroll var(--pale);
+  overscroll-behavior-x: contain;
+  margin: 0;
+  padding: 14px;
+  gap: 16px;
+  font: 14px/1.6 monospace;
+  white-space: pre;
+  tab-size: 2;
+  border-inline-start: 3px solid var(--accent);
+}
+.pair > pre, .note {
+  overflow: auto;
+  max-height: 70dvh;
+  min-width: 0;
+}
+.pair > pre span {
+  color: var(--sub);
+  text-align: end;
+  user-select: none;
+}
+.pair > pre code {
+  font: inherit;
+  white-space: pre;
+}
+.note {
+  line-height: 1.55;
+}
+.note :is(h1, h2, h3) {
+  font-size: 1rem;
+  white-space: normal;
+  margin: 8px 0;
+}
+@media (max-width: 760px) {
+  .dialog .close {
+    min-width: 44px;
+    min-height: 44px;
+  }
+  .pair {
+    display: flex;
+    flex-direction: column-reverse;
+    align-items: stretch;
+    gap: 10px;
+    min-height: auto;
+  }
+  .pair > pre, .note {
+    max-height: 34dvh;
+  }
+}

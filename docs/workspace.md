@@ -218,6 +218,10 @@ Open **SHIFT** in the sidebar to read the current project records. Only readable
 
 **Mechanisms** contain standalone explanations of code in every documentation mode. Open one to compare its selected files with the last verification. The status shows changed or unavailable paths and any recorded Git context. Saving an edit leaves the explanation unverified until the agent [checks it again](records.md#knowledge-and-where-it-goes). Mechanisms have no links panel.
 
+**Code map** lists [selected starting points](records.md#check-knowledge-against-project-sources). Search by file, symbol or topic. Open a point to read the selected source beside its explanation, then choose **Open record** to visit the full record. The record also lists its own starting points below the text. Closing a preview there returns you to the same place. On a phone the explanation appears above the code. Scroll the code horizontally to read long lines.
+
+The preview checks the binding again when you open it. A verified move shows the current lines. If the explanation or any dependency needs review, Shift withholds the excerpt and line numbers. Source text stays in the working tree.
+
 For runbook and experience links, the first path supplies a topic. The second path is where its hint appears in the map. Use exact, unique `##` headings. Shadow Docs saves the full heading path, such as `Auth → Users`. Adding that path again for an existing, unambiguous short link preserves the link ID. Omit the last argument to suggest the topic for the whole target. From a runbook you can connect an experience topic to a step or connect a procedure to documentation. Each link is visible from both ends in the workspace.
 
 ```sh

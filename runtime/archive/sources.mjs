@@ -19,7 +19,9 @@ function selector(target) {
   const { path, lines, section, symbol, pointer } = target
   if (!plain(path) || /[\\:]/.test(path) || path.split('/').some(part => !part || /^\.(?:\.|git|shift)?$/i.test(part)))
     throw Error('Use a project-relative source outside .git and .shift.')
-  const keys = Object.keys(target).filter(k => k !== 'path')
+  const keys = Object.keys(target).filter(k => k !== 'path' && k !== 'focus')
+  if (target.focus !== undefined && (typeof target.focus !== 'boolean' || (target.focus && !keys.length)))
+    throw Error('Set focus to true only on a precise selection.')
   if (keys.length > 1 || keys.some(k => !['lines', 'section', 'symbol', 'pointer'].includes(k) || !plain(target[k])))
     throw Error('Select a file or one of lines, section, symbol or pointer.')
   if (pointer && (!pointer.startsWith('/') || /~(?![01])/.test(pointer))) throw Error('Expected a JSON Pointer such as /omp/extensions.')
@@ -33,15 +35,16 @@ function selector(target) {
 // out of ordinary archive operations, including sessions with no bindings.
 function measurements() {
   const indexes = new Map()
-  return function measure(text, target, prior) {
+  return function measure(text, target, prior, capture) {
     const { path, lines, section, symbol, pointer } = target
     if (!indexes.has(path)) indexes.set(path, {})
     const file = indexes.get(path)
     const code = () => (file.code ??= require('./selectors.mjs').codeSelector(text, path))
     if (pointer || symbol) {
-      const { first, after, value } = pointer
+      const { first, after, value, snippet } = pointer
         ? (file.json ??= require('./selectors.mjs').jsonSelector(text))(pointer)
         : code().symbol(symbol)
+      capture?.(snippet ?? value)
       return { hash: contentID(value), lines: lineLabel(first, after) }
     }
     if (!section && !lines) return { hash: contentID(text) }
@@ -55,14 +58,15 @@ function measurements() {
     }
     const context = lines && /\.[cm]?[jt]sx?$/.test(path) ? contentID(code().context(hit.first, hit.after)) : undefined
     if (prior && context !== prior.context) return { problem: 'context changed' }
+    if (capture) capture(text.split('\n').slice(hit.first, hit.after).join('\n'))
     return { anchor, context, lines: lineLabel(hit.first + 1, hit.after + 1) }
   }
 }
 
-function compare(measure, text, target, prior) {
+function compare(measure, text, target, prior, capture) {
   if (text == null) return { state: 'unavailable' }
   try {
-    const current = measure(text, target, prior)
+    const current = measure(text, target, prior, capture)
     const state = current.problem ?? (current.hash !== prior.hash ? 'changed' : current.lines !== prior.lines ? 'moved' : 'match')
     return { state, ...(current.lines && { currentLines: current.lines }) }
   } catch {
@@ -134,11 +138,35 @@ export function sourceReport(db, store, request) {
       /* unavailable case */
     }
     if (request.expectedText !== undefined && request.expectedText !== subject?.text) throw Error(conflict)
-    const owner = compare(measure, subject?.text, claim(path, section), proof.owner)
-    const targets = sources.map((target, i) => ({ ...target, ...compare(measure, read(target.path), target, proof.targets[i]) }))
+    // Use the same bytes for comparison and display. Never persist an excerpt
+    // or resolve a browser-supplied path or line range.
+    let explanation, snippet
+    const owner = compare(
+      measure,
+      subject?.text,
+      claim(path, section),
+      proof.owner,
+      request.point && section
+        ? text => {
+            explanation = text
+          }
+        : undefined,
+    )
+    const targets = sources.map((target, i) => {
+      const point = target.focus ? hash([item.revision, i]) : undefined
+      const capture =
+        point && request.point === point
+          ? text => {
+              snippet = text
+            }
+          : undefined
+      return { ...target, point, ...compare(measure, read(target.path), target, proof.targets[i], capture) }
+    })
     const local = tree === contentID(realpathSync(dirname(dirname(db))))
     const state = !local ? 'unverified' : isCurrent(owner) && targets.every(isCurrent) ? 'match' : 'review'
-    result.push({ id: item.id, path, section, state, owner, sources: targets, reason, at })
+    const excerpt =
+      state === 'match' && snippet !== undefined ? { point: request.point, snippet, explanation: explanation ?? subject.text } : undefined
+    result.push({ id: item.id, path, section, state, owner, sources: targets, reason, at, excerpt })
   }
   if (result.length !== selected.size) throw Error(conflict)
   return result
@@ -152,6 +180,7 @@ export function prepareSource(db, store, request) {
   const root = realpathSync(dirname(dirname(db)))
   if (!plain(path) || typeof section !== 'string' || (section && !plain(section)) || !Array.isArray(sources))
     throw Error('Supply a record path, optional section and sources.')
+  if (sources.filter(s => s.focus).length > 3) throw Error('Choose at most three starting points per claim.')
   const id = hash([path, section])
   const previous = store?.proof(key)?.find(row => row.id === id)
   const remove = sources.length === 0

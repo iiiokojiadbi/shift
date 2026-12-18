@@ -1,4 +1,11 @@
 export default {
+  codeMoved: 'Moved',
+  codeMap: 'Code map',
+  codeLinks: 'Starting points',
+  codeSearch: 'Search by file, symbol or topic',
+  codeEmpty: 'No selected starting points.',
+  codeReview: 'Check the binding again',
+  codeRecord: 'Open record',
   backup: 'Memory versions',
   backupOff: 'Local backups are off. Run sft backup --help to get started.',
   backupPending: 'Backup pending',

@@ -78,7 +78,7 @@ export function codeSelector(text, path) {
     symbol(name) {
       const node = declarations.get(name)
       if (!node) throw Error('Missing or ambiguous declaration')
-      return { ...location(text, node), value: JSON.stringify([imports, slice(node)]) }
+      return { ...location(text, node), snippet: slice(node), value: JSON.stringify([imports, slice(node)]) }
     },
     context(first, after) {
       const overlaps = node => node.start < (starts[after] ?? text.length) && node.end > starts[first]

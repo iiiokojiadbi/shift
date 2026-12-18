@@ -6,6 +6,7 @@ import {
   addDecision,
   changeLink,
   checkDocs,
+  codeMap,
   decisionPage,
   docsReview,
   editRecord,
@@ -57,7 +58,7 @@ export async function execute() {
       revision: { type: 'string' },
       'no-open': { type: 'boolean' },
       ...Object.fromEntries(
-        ['history', 'letters', 'archive', 'open', 'clear-points', 'check', 'uncheck', 'delete', 'clean', 'toc'].map(name => [
+        ['focus', 'history', 'letters', 'archive', 'open', 'clear-points', 'check', 'uncheck', 'delete', 'clean', 'toc'].map(name => [
           name,
           { type: 'boolean' },
         ]),
@@ -164,6 +165,17 @@ export async function execute() {
   }
   if (key === 'source') return output(await saveSources(project, selection, values.revision), values.json)
   if (key === 'sources') {
+    if (values.focus) {
+      const links = await codeMap(project, rest)
+      if (values.json) return output(links, true)
+      return (
+        links
+          .map(({ file, selection, lines, path, section }) =>
+            [path, section, file, selection, lines ? 'L' + lines : 'review'].filter(Boolean).join(' → '),
+          )
+          .join('\n') || 'No selected starting points.'
+      )
+    }
     const rows = await sourceInventory(project, rest)
     if (values.json) return output(rows, true)
     return (
@@ -175,6 +187,7 @@ export async function execute() {
             ...row.sources.map(
               s =>
                 '  ' +
+                (s.focus ? '* ' : '') +
                 s.path +
                 ' ' +
                 (s.symbol ?? s.pointer ?? s.section ?? '') +

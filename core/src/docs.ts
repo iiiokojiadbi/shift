@@ -1440,6 +1440,7 @@ export async function addressedReads(project: Project, targets: Target[], partia
       label,
       path,
       fullText: source.text,
+      range: title ? { first, after } : undefined,
       text: title ? lines.slice(first, after).join('\n').trimEnd() : source.text,
       ...(title ? { heading: title } : {}),
     }

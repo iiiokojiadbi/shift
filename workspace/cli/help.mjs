@@ -134,7 +134,7 @@ export const commands = {
   ],
   map: ['', 'Read the documentation map', 0, 0, 'map'],
   sources: [
-    '[PATH...]',
+    '[PATH...] [--focus]',
     'Check claims once across records, case:ID and project source paths',
     0,
     Infinity,
@@ -157,6 +157,7 @@ export const commands = {
 export const fields = ['title', 'description', 'source', 'criteria', 'decision', 'summary', 'status', 'kind', 'parent']
 export function optionsFor(key) {
   if (key === 'backup enable') return ['history', 'letters']
+  if (key === 'sources') return ['focus']
   if (key === 'source') return ['from', 'revision']
   if (key === 'docs confirm') return ['from']
   if (key === 'shadow-cleanup') return ['toc', 'revision']
@@ -224,6 +225,7 @@ const sections = [
   ['SESSION RECORDS', ['contexts', 'history']],
 ]
 const hints = {
+  focus: '       Show only selected Shadow Code starting points.',
   toc: '       Remove existing contents lists only. Preview first.',
   clean: '       Switch Managed roots and remove recognized shift:summary lines. Preview first.',
   history: ' Include retained completed shifts. Letters require --letters.',
@@ -315,6 +317,7 @@ const examples = {
   source: [
     '{"path":"docs/setup.md","section":"Setup → Install","reason":"Checked the entry point.","sources":[{"path":"package.json","pointer":"/omp/extensions"}]}',
     'Select one of pointer, symbol, section or lines per source. Omit for the entire file. Use sources: [] to remove a binding.',
+    'Mark up to three precise selections with "focus":true for navigation from a mechanism or a knowledge or document section.',
     'Read the record and its sources, verify the claim and repeat with --revision REV.',
   ],
   'shadow-import': [

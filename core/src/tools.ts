@@ -35,7 +35,7 @@ import { docRoots } from './settings'
 import type { Settings } from './settings'
 import { migrationReport, setupReport } from './setup'
 import { sizeReport } from './sizes'
-import { sourceNotice } from './sources'
+import { type ReadRange, sourceNotice } from './sources'
 import { doctrine, doctrineBody, guideFor } from './texts/doctrine'
 import {
   ALREADY_STARTED,
@@ -110,16 +110,17 @@ async function readOne(project: Project, call: KnowledgeCall, raw: Record<string
 
   let result: string
   let fullText: string | undefined
+  let range: ReadRange | undefined
   const resolved = readingPath(path, docRoots(project.settings.docs), project.settings.docs.maxDepth)
   if (isMechanism(resolved)) {
     const text = await readMapped(project, path, undefined, !call.subagent && call.role === 'main' ? 'main' : 'worker')
     fullText = text
     if (raw.numbered) result = numberedText(text, raw.section)
     else {
-      const section = raw.section === undefined ? undefined : sectionRange(text, raw.section)
+      range = raw.section === undefined ? undefined : sectionRange(text, raw.section)
       result =
         (await mechanismNotice(project, resolved, text)) +
-        (section ? text.split('\n').slice(section.first, section.after).join('\n').trimEnd() : text)
+        (range ? text.split('\n').slice(range.first, range.after).join('\n').trimEnd() : text)
     }
   } else if (raw.numbered === true && !call.subagent && call.role === 'main' && project.settings.files.always.includes(path)) {
     const source = await mappedSource(project, path, 'main')
@@ -142,10 +143,10 @@ async function readOne(project: Project, call: KnowledgeCall, raw: Record<string
   } else {
     const source = await mappedSource(project, path, !call.subagent && call.role === 'main' ? 'main' : 'worker')
     fullText = source.text
-    const range = raw.section === undefined ? undefined : sectionRange(source.text, raw.section, source.shadow, source.hints)
+    range = raw.section === undefined ? undefined : sectionRange(source.text, raw.section, source.shadow, source.hints)
     result = range ? source.text.split('\n').slice(range.first, range.after).join('\n').trimEnd() : source.text
   }
-  if (!raw.numbered) result = (await sourceNotice(project, resolved, fullText)) + result
+  if (!raw.numbered) result = (await sourceNotice(project, resolved, fullText, range)) + result
   return { path: resolved, text: result, ...(raw.section === undefined ? {} : { heading: raw.section }) }
 }
 
@@ -155,9 +156,9 @@ async function readAddresses(project: Project, ids: string[], partial: boolean) 
   const targets = await addressTargets(project, [...new Set(ids)], partial)
   const rows = await addressedReads(project, targets, partial)
   const blocks = new Map<string, ReadBlock>()
-  for (const { id, label, fullText, ...block } of rows) {
+  for (const { id, label, fullText, range, ...block } of rows) {
     if (isMechanism(block.path)) block.text = (await mechanismNotice(project, block.path, fullText)) + block.text
-    block.text = (await sourceNotice(project, block.path, fullText)) + block.text
+    block.text = (await sourceNotice(project, block.path, fullText, range)) + block.text
     blocks.set(id, { label, ...block })
   }
   return blocks

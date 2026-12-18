@@ -1769,6 +1769,61 @@ test('Short addresses distinguish a literal arrow from the separator between hea
   await expect(read('1c')).rejects.toThrow('unavailable')
 }, 15000)
 
+test('Shadow Code only accompanies explicit reads of the selected topic, including short addresses', async () => {
+  const { root, write, read, map, path, annotate } = await addressing('source-reader')
+  await write('# Guide\n## Start\nStart here\n## Details\nSearch here')
+  await writeFile(join(root, 'src.ts'), 'export function run() { return true }')
+  const source = { path: 'src.ts', symbol: 'run', focus: true }
+  const draft = { path, section: 'Guide → Start', reason: 'Checked run.', sources: [source, source] }
+  const preview = await saveSources(await project(root), draft)
+  await saveSources(await project(root), draft, preview.revision)
+  expect(await map()).not.toContain('src.ts')
+  expect(await read('1b', '1c')).toContain('Guide → Start → src.ts L1 run')
+  expect(await read('1c')).not.toContain('src.ts')
+  await annotate('Header only', '1-2')
+  const result = await registerSub(await project(root, 'reader')).run(
+    TOOLS.find(t => t.name === 'shift_read')!,
+    {
+      reads: [
+        { path, section: 'Start' },
+        { path, section: 'Header only' },
+        { path, section: 'Details' },
+        { path, numbered: true },
+      ],
+    },
+  )
+  if ('deny' in result) throw Error(result.deny)
+  expect(result.result.match(/src\.ts/g)).toHaveLength(1)
+  await writeFile(join(root, 'src.ts'), '\nexport function run() { return true }')
+  expect(await read('1b')).toContain('src.ts L2 run')
+  await writeFile(join(root, 'src.ts'), 'export function run() { return false }')
+  expect(await read('1b')).toContain('src.ts (recheck)')
+  const remove = { ...draft, sources: [] }
+  await saveSources(await project(root), remove, (await saveSources(await project(root), remove)).revision)
+  expect(await read('1b')).not.toContain('src.ts')
+}, 15000)
+
+test('mechanism inspection preserves the selected entry point and verifies the other dependencies', async () => {
+  const root = await scratch('source-focus')
+  await begin(root)
+  const path = '.shift/' + mechanismName
+  await writeFile(join(root, 'src.ts'), 'export function deliver() { return true }')
+  await writeFile(join(root, 'other.txt'), 'one')
+  await edit(root, { action: 'replace', name: mechanismName, revision: 'new', lines: 'all', replacement: mechanism })
+  const draft = { path, reason: 'Checked retry.', sources: [{ path: 'other.txt' }, { path: 'src.ts', symbol: 'deliver', focus: true }] }
+  const preview = await saveSources(await project(root), draft)
+  await saveSources(await project(root), draft, preview.revision)
+  const inspect = () => edit(root, { action: 'inspect', name: mechanismName })
+  const [revision, json] = (await inspect()).split('\n')
+  expect(JSON.parse(json!).sources).toEqual(draft.sources)
+  await edit(root, { action: 'confirm', name: mechanismName, revision })
+  expect((await sourceReports(await project(root)))[0]?.sources.map(s => !!s.focus)).toEqual([false, true])
+  expect(await readMechanism(root, {}, true)).toContain('[Shadow Code]\nsrc.ts L1 deliver')
+  expect(await readMechanism(root, { numbered: true })).not.toContain('Shadow Code')
+  await writeFile(join(root, 'other.txt'), 'two')
+  expect(await readMechanism(root)).toContain('Changed: other.txt')
+}, 15000)
+
 test('source bindings narrow mechanism checks, verify explicitly and notify each reader once', async () => {
   const root = await scratch('source-notices')
   await begin(root)
