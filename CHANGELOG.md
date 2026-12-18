@@ -2,6 +2,22 @@
 
 The adapters share the project's version number. Newest first.
 
+## 0.71.0
+
+### Upgrade note
+
+[Update the plugins and workspace CLI](docs/install.md#upgrade-an-existing-project), then restart the clients and the local workspace server. Registered projects capture startup context for new shifts. Earlier shifts keep their archives, but Shift cannot reconstruct a missing startup snapshot.
+
+### Added
+
+- With [Shadow Code](docs/records.md#check-knowledge-against-project-sources), choose up to three starting points in a source binding. Agents see them when they read the linked mechanism, runbook, experience entry or documentation section. All bound sources still count toward verification.
+- Open the [Code map](docs/workspace.md#read-the-context) or run `sft sources --focus` to find selected locations. The workspace shows a verified code fragment beside its explanation. If a source changes, it asks for a check before showing the fragment again.
+- Every role receives a [short glossary of Shift terms](docs/concept.md#how-the-model-sees-it) with its instructions. The main agent can reopen the glossary and its work cycle with `shift_guide(section="terms")`.
+
+### Fixed
+
+- [Shifts](docs/workspace.md#read-the-context) now shows the instructions, records and continuation prepared for the selected shift. Previously, the view also showed full knowledge files that the agent might have received only as links. The view identifies missing parts and shows the letter receipt separately. The full [archive](docs/records.md#saved-shifts) remains available through `sft history ID` and `shift_history`.
+
 ## 0.70.0
 
 ### Added
