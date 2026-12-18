@@ -80,7 +80,19 @@ declare module 'claude-code' {
     mcp__shift__shift: { letter: string; after: ShiftAfter; review: ShiftReview; about?: string }
     mcp__shift__shift_start: { language?: 'ru' | 'en'; sources?: string[] }
     mcp__shift__shift_guide: {
-      section?: 'board' | 'user' | 'glossary' | 'knowledge' | 'mechanism' | 'docs' | 'editing' | 'letter' | 'flow' | 'records' | 'migration'
+      section?:
+        | 'terms'
+        | 'board'
+        | 'user'
+        | 'glossary'
+        | 'knowledge'
+        | 'mechanism'
+        | 'docs'
+        | 'editing'
+        | 'letter'
+        | 'flow'
+        | 'records'
+        | 'migration'
     }
     mcp__shift__shift_sizes: { role?: 'main' | 'worker'; details?: boolean }
     mcp__shift__shift_record: {

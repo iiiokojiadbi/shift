@@ -22,14 +22,13 @@ import {
 } from '../layout'
 import type { Placement, Settings } from '../settings'
 import type { HandedBack, HistoryEntry, PendingShift, Recent, SessionFile, ShiftAfter, SupportLevel, Work } from '../types'
+import { MAIN_SHIFT, MEMORY_ONLY, shiftTerms } from './terms'
 import { LINE_ADVICE, REVIEW_SCOPE } from './tools'
 
-// The `note=` of each kind of note the mod tells the agent, so it tells the note from what the note came with.
-export const MEMORY_ONLY =
-  'Shift level 1. Maintain project knowledge, the board and your working letter. The host controls history replacement. Do not call shift.'
+export { MAIN_SHIFT, MEMORY_ONLY, SHADOW_OVERVIEW, WAIT_ONLY } from './terms'
+
 export const SERVER_HINT =
   'For level 3, start the shared App Server with `codex app-server daemon start`, then reopen the terminal without options that force embedded mode (e.g. --no-daemon, --profile or --strict-config).'
-export const WAIT_ONLY = 'Shift level 2: use after="wait" only. The next user message resumes the work.'
 export const UPGRADE_NOTE =
   'Before other work, run shift_setup(section="migration") and shift_guide(section="migration"). Reconcile any waiting letter with the board. Complete the safe migration steps now. Once verified, write a fresh letter preserving the original request and shift with review, even before a hint.'
 
@@ -84,14 +83,10 @@ export function knowledgePlacement(knowledge: Placement | null, owner = OWNER): 
   return 'Knowledge placement: local. Keep knowledge in Shift.'
 }
 
-export const SHADOW_OVERVIEW =
-  'Shadow Docs: Shift builds the map from selected files and their headings. Private hints stay in this working tree across shifts. Explain when to open a section so the next reader can skip the search. Follow project conventions without adding Shift markup or editing the generated map.'
 export const ADDRESS_ADVICE =
   'Combine the file number with a section code at any depth. Use shift_read(ids=["125b","127c"]) or doc_outline(id="125"). Copy any trailing generation digits. If unavailable, refresh the outline or use paths.'
 export const NAVIGATION_ADVICE =
   'If a passage took work to find, leave a hint while you have it open. Describe large or folded files. For repetitive logs or archives, use shift_record(action="selective", path, revision, sections) to show useful entry points at startup. Use automatic to reset. Pin only short rules needed on every task with shift_record(action="pin", path, revision, section, lines). Check hints marked for review against the current source.'
-
-export const MAIN_SHIFT = 'Only the main chat can shift.'
 
 export function renderWorkerContext(records: readonly SessionFile[], managed: boolean | 'shadow' = true, tools = true, editShared = false) {
   const changes =
@@ -108,7 +103,7 @@ export function renderWorkerContext(records: readonly SessionFile[], managed: bo
       : 'Your Shift access is read-only. Report results, conflicts, verified procedures and pitfalls, and needed record changes to the main session. Flag mechanisms worth explaining or clarifying so the next stretch can skip retracing code.'
   const docs =
     managed === 'shadow'
-      ? SHADOW_OVERVIEW +
+      ? 'Follow project conventions without adding Shift markup or editing the generated map.' +
         (tools ? ' ' + ADDRESS_ADVICE : '') +
         (tools && editShared ? '' : ' Report missing descriptions and stale navigation to the main session.')
       : managed
@@ -116,7 +111,10 @@ export function renderWorkerContext(records: readonly SessionFile[], managed: bo
         : 'Native docs: use project tools and conventions without adding Shift markup.'
   const doctrine = `<${MOD} note="worker instructions">
 ${MAIN_SHIFT} After resume or context restoration, follow your current worker permissions.
-Follow the user's decisions and use the project glossary. ${docs}${tools ? ' Open relevant knowledge and linked ↳ topics with shift_read when available.' : ''} ${changes}
+
+${shiftTerms(managed === 'shadow')}
+
+Follow the user's decisions. Use the project glossary for local vocabulary and agreed meanings. ${docs}${tools ? ' Open relevant knowledge and linked ↳ topics with shift_read when available.' : ''} ${changes}
 </${MOD}>`
   const files = records.length ? records.map(each => fileBlock(each.path, each.text)).join('\n\n') : null
   const observation = { role: 'worker' as const, doctrine, files }

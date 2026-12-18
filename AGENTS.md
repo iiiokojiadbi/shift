@@ -1,5 +1,6 @@
 # Shift repository guide
 
+- Product rules
 - Documentation
 - Where changes go
 - Checks and releases
@@ -7,6 +8,16 @@
 Shift helps agents reuse what they learn about a project. Check the map before investigating. As you work, maintain the annotations, procedures and explanations another agent could use. Read-only helpers report findings to the main chat. Only the main chat keeps the next step in its working letter.
 
 Agents handle routine upkeep. The [local workspace](docs/workspace.md) is optional. Its case board uses a separate SQLite database. See [how Shift works](docs/concept.md) and the [installation overview](README.md#install).
+
+## Product rules
+
+- Teach agents how to use Shift through the [built-in instructions](core/src/texts/terms.ts). Test them in a project without local terms or decisions. Keep the user's project vocabulary and rules in their own records.
+- Leave authentication, subscriptions and model requests to the host. Never proxy those requests or collect credentials. Use supported host interfaces and test each affected host without modifying it.
+- Target interactive terminals. Disable Shift for a launch only on positive evidence of a noninteractive mode. Preserve the [documented exceptions](docs/adapters.md#slots), including the shared service that supports all launch modes. Keep the input field free for the user. Show results, errors and brief hints in the conversation. Keep slow record checks off the path to the next turn.
+- Preserve the [three support levels](README.md#support-levels). Where a shift requires a shared App Server, fall back to level 1 without a matching thread and explain how to reach level 3.
+- Apply [role limits](docs/workflow.md#client-profiles) only to Shift. In `auto`, grant shared edits only to a standalone worker verified by Herdr or by a configured worker name at launch. Require Herdr when a launch name cannot distinguish a worker from a built-in task. Recheck access on resume. Keep native children and explicit `sub` sessions read-only.
+- Limit worker edits to shared knowledge, the project glossary and editable mapped documents. Reserve the board and user decisions for main to edit. Deliver letters, history and shift reminders only to main.
+- Keep shifts and their records usable without the case database, CLI or web workspace. Preserve case IDs through renaming, status changes, archiving and migration so existing links keep working.
 
 ## Documentation
 
@@ -50,7 +61,7 @@ This project keeps internal Markdown and saved shifts in `.shift/history.db` and
 
 ## Checks and releases
 
-- Before committing code that inserts, substitutes, reorders or replaces agent input, run the [prompt cache checks](docs/architecture.md#prompt-cache-checks) on every affected host and role. Include tool definitions, hooks and history restoration. Report what stayed fixed and what changed in the outgoing requests. Resolve any unexplained change to the existing prefix before merging.
+- Keep delivered text fixed within a history. Append a notice when a record changes. Before committing code that inserts, substitutes, reorders or replaces agent input, run the [prompt cache checks](docs/architecture.md#prompt-cache-checks) on every affected host and role. Include tool definitions, hooks and history restoration. Report what stayed fixed and what changed in the outgoing requests. Resolve any unexplained change to the existing prefix before merging.
 - Run `bun run check`, `bun run typecheck` and `bun run test` before committing. Run `bun run validate` when `adapters/claude-code/` changes. Fix lint findings at their source.
 - Put temporary files and reviewer probes under `/tmp/shift/`. Tests clean up their own files.
 - Include the `Co-authored-by: Codex <noreply@openai.com>` trailer in commits.

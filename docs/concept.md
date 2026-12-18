@@ -18,6 +18,8 @@ Consider an agent checking a backup before a migration. A comparison reports mis
 - **What to do.** A [runbook](records.md#knowledge-and-where-it-goes) gives the comparison steps and the expected result. A linked experience entry describes the false alarm and how to recognize it. If a difficult code path explains the behavior, a mechanism can capture its entry points and a repeatable check.
 - **When to check again.** The agent can [bind a claim to selected sources](records.md#check-knowledge-against-project-sources), such as the comparison function. Shift can flag a changed selection. The agent runs the check again and revises the explanation if necessary. Unchanged sources alone cannot prove that the procedure still works.
 
+**Shadow Docs** helps an agent find the relevant passage in a document. **Shadow Code** helps it recover the explanation behind a behavior. In the backup example, a mechanism record explains how the comparison handles links and how to verify it. An optional source binding tells the next agent when to revisit the explanation. The agent still has to judge whether it holds.
+
 The map makes these entries available to agents with access to the same working tree. They can open a relevant section without loading every past investigation or seeing the original conversation. [Helpers](workflow.md#client-profiles) can use this knowledge even when they cannot shift. A read-only helper reports findings to the main agent. A worker with edit access can update shared knowledge directly.
 
 Recording a finding while the evidence is at hand should take less work than reconstructing it later. Refine the closest existing entry. Keep details available on demand while delivering every active user rule to its recipients.
@@ -39,6 +41,8 @@ The [support level](../README.md#support-levels) determines how far the loop goe
 The digest carries reasoning, the letter gives the next step and the board sets the shared focus. When the letter names a card, the agent can reopen it with `sft case show ID --json`. [Project records and retention](records.md)
 
 ## How the model sees it
+
+Every role receives a short [built-in glossary](../core/src/texts/terms.ts) with its instructions. It explains a shift, a stretch of work, the board, the letter and Hold, Shadow Docs and Shadow Code. The main chat also gets the work cycle for its support level. It can reopen the definitions and cycle together with `shift_guide(section="terms")`. Helpers get their own permissions directly, even without tools or a project glossary.
 
 - **Give instructions when needed.** The main prompt asks the agent to reuse verified findings and record how to check them. It explains how to resume from the letter and gives the [active knowledge placement](records.md#knowledge-and-where-it-goes), the work rules and the timing of a shift. The host supplies tool descriptions. Before unfamiliar edits the agent requests a [short guide section](records.md) for that operation. A final hint or an explicit shift command includes the letter checklist. Each role gets its [Shift permissions](workflow.md#client-profiles) directly in the instructions. Workers can follow them without the guide or a project rule in USER.md.
 - **Use "shift" in Shift's instructions.** Harness terms such as "compaction" can prompt a model to write a summary instead of calling the tool. The adapters translate harness outcomes for the agent.

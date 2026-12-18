@@ -309,6 +309,62 @@ test('the main session and guides name the effective knowledge placement before 
   }
 })
 
+test('a fresh project supplies Shift terms once to every role without writing a project glossary', async () => {
+  const store = memoryStore()
+  const first = await tool('shift_start').run({}, callOn(await loadProject(store, ROOT)))
+  if ('deny' in first) throw Error(first.deny)
+  const project = await loadProject(store, ROOT)
+  const main = await startSession(project)
+  const terms = main.doctrine.split('## Shift terms\n')[1]?.split('\n\n')[0]
+  if (!terms) throw Error('Missing Shift terms')
+  for (const cue of [
+    'fresh context',
+    'stretch',
+    'letter',
+    'Hold',
+    'Shadow Docs',
+    'navigation hints',
+    'Shadow Code',
+    'mechanism records',
+    'optional source bindings',
+  ])
+    expect(terms.toLowerCase()).toContain(cue.toLowerCase())
+  for (const text of [first.result, main.doctrine, main.doctrineBody]) {
+    expect(text.split(terms)).toHaveLength(2)
+    expect(text).toContain('shift_guide(section="terms")')
+  }
+  for (const options of [{ tools: false }, { tools: true }, { tools: true, editShared: true }]) {
+    const helper = (await readWorkerContext(project, undefined, options))!
+    expect(helper.text.split(terms)).toHaveLength(2)
+    expect(helper.text).not.toMatch(/shift_guide|call shift with|after="|final hint|letter\.md/)
+  }
+  expect(await store.read(`${ROOT}/GLOSSARY.md`)).toBeNull()
+  expect((await sessionFiles(project)).some(file => file.path.endsWith('GLOSSARY.md'))).toBe(false)
+})
+
+test('the terms guide matches the current documentation mode and shift level', async () => {
+  for (const docs of ['dirs = ["docs"]', 'dirs = []', 'dirs = []\nshadow = ["docs"]']) {
+    const project = await memoryProject(started({ [`${R}/settings.toml`]: `knowledge = "split"\n[docs]\n${docs}` }))
+    const shadow = !!project.settings.docs.shadow.length
+    for (const level of [1, 2, 3] as const) {
+      const { doctrine } = sessionDoctrine(project.settings, level)
+      if (!shadow) expect(countTokens(doctrine)).toBeLessThanOrEqual(500)
+      const call = callOn(project, { level })
+      const terms = await tool('shift_guide').run({ section: 'terms' }, call)
+      const full = await tool('shift_guide').run({}, call)
+      if ('deny' in terms || 'deny' in full) throw Error('Guide unavailable')
+      expect(countTokens(terms.result)).toBeLessThanOrEqual(300)
+      expect(full.result.split(terms.result)).toHaveLength(2)
+      expect(terms.result.includes('builds the map from selected files')).toBe(shadow)
+      expect(terms.result.includes('Do not call shift')).toBe(level === 1)
+      expect(terms.result.includes('no_changes_needed')).toBe(level > 1)
+      expect(terms.result.includes('after="wait" only')).toBe(level === 2)
+      expect(terms.result.includes('"continue"')).toBe(level === 3)
+      for (const heading of LETTER_SECTIONS) expect(terms.result).toContain(heading)
+    }
+  }
+})
+
 test('role instructions explain Shift access without any project decisions', async () => {
   const project = await memoryProject({ [`${R}/BOARD.md`]: 'Current work' })
   for (const options of [{ tools: false }, { tools: true }, { tools: true, editShared: true }]) {
@@ -410,6 +466,7 @@ test('the standing instructions route to small topics without repeating the cata
     expect(text).not.toMatch(/once per project|before your first shift/i)
   }
   const topics = {
+    terms: 'Shadow Code',
     board: 'Current focus',
     user: 'Permanent worker',
     glossary: 'Variants:',
@@ -799,7 +856,7 @@ test('every main level maintains project knowledge even when shifts are restrict
     const start = await startSession(project, false, false, level)
     expect(start.doctrine).toContain('Maintain project knowledge as you work')
     expect(start.doctrine.includes('Only the main chat can shift.')).toBe(level !== 1)
-    expect(start.doctrine).toContain('Workers and built-in subagents get a filtered map and limited Shift tools')
+    expect(start.doctrine).toContain('Workers and built-in subagents get a filtered map and limited Shift tools where available')
     expect(start.doctrine).toContain('after resume or context restoration')
     const shift = start.tools.find(t => t.name === 'shift')
     expect(start.tools.some(t => t.name === 'shift_record')).toBe(true)

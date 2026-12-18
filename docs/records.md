@@ -35,7 +35,7 @@
 
 A record describes current state. Its sections, line limit and date check keep it usable between shifts. Earlier versions remain readable in retained snapshots.
 
-The main session receives the work rules at startup. Before writing an unfamiliar record, ask for one topic, for example `shift_guide(section="user")`. Other short sections cover `board`, `glossary`, `knowledge`, `mechanism`, `docs`, `editing` (revisions and drafts) and `letter`. Ordinary reads return the requested content without a guide.
+The main session receives the work rules at startup. Use `shift_guide(section="terms")` to review [Shift vocabulary and the current work cycle](concept.md#how-the-model-sees-it). Use `shift_guide(section="glossary")` to write a term specific to the project. Other short sections cover `board`, `user`, `knowledge`, `mechanism`, `docs`, `editing` (revisions and drafts) and `letter`. Ordinary reads return the requested content without a guide.
 
 For more detail, `records` covers record formats and documentation, `flow` covers the shift procedure, refusals and history, and `migration` contains the upgrade instructions below. Calling `shift_guide` without a section still returns the entire guide.
 
@@ -205,7 +205,7 @@ Use `shift_record(action="read", name="USER.md")` and `shift_guide(section="user
   When closing a case, preserve any lasting project rule in USER.md and useful knowledge according to the documentation rules. Remove expired rules and empty groups without separate approval. If a legacy case section still contains an active decision, keep it until the decision is recorded on the card or its condition expires.
 
   Before a shift and when a decision changes, review only the affected user rules. Revise the existing rule in place when the user changes it. A card closing fulfills an expiry condition when the rule names that closure. Keep an ambiguous rule in effect and ask the user when its meaning or expiry affects the next action. Remove exact duplicates when revising the record. An existing free-form record can still shift while it matches the most recent snapshot. Setup and shift check this condition. Convert the whole record on edit.
-- **GLOSSARY.md** — one article per term: `## <term>`, then `Variants`, `Means` (what it is, not what it does), `Avoid` (words not to use for it, so one thing has one name), `Where`, and `Unconfirmed` while an inferred meaning is not checked with the user. The format follows a glossary kept as a model prompt in another project, with `Avoid` from a domain-modeling practice.
+- **GLOSSARY.md** holds project vocabulary and meanings agreed with the user. Shift supplies its own terminology in the instructions and leaves existing entries alone. Give each term a `## <term>` heading and a one-line `Means` definition. Add `Variants` for other spellings, `Avoid` for misleading names and `Where` for scope. Use `Unconfirmed` until the user verifies an inferred meaning.
 - **SHIFT.md** contains the user's rules for keeping knowledge and a map. Read the current map with `shift_read(path=".shift/SHIFT.md")`. In [Shadow Docs](#shadow-docs), Shift builds it at read time, including when the project has no map record. The rules remain separate from the generated entries.
 
 In Managed mode, Shift refreshes the map at main session start, at a shift and after a document write. Directory scans stop at a link back to an ancestor. Explicitly listed files and separate directory aliases keep their configured paths. Every active document keeps its description and sections regardless of map size. Mark an archived reference with `archived: true` in its frontmatter and describe when to consult it. Its map entry shows its path, archive status, description and any explicit pins. Its full outline remains available through `doc_outline`. Generated tables of contents and checks of changed documents wait until the next prompt so related files can be edited in any order.
@@ -246,6 +246,8 @@ Documentation explains how the project works. Its mapped paths come from `[docs]
 | Runbooks | `knowledge/runbook-<subject>.md` | When to act, steps, expected results and recovery where relevant |
 | Experience | `knowledge/experience-<subject>.md` | A symptom or lesson, why it matters, what to do and any limits or evidence |
 | Mechanisms | `knowledge/mechanism-<subject>.md` | How code behaves, the entry points that matter and how to test the explanation |
+
+**Shadow Code** covers mechanism records and the [source bindings](#check-knowledge-against-project-sources) that connect claims to code. A mechanism works on its own. With the optional CLI, use `sft source` to bind a claim and `sft sources PATH` to find claims affected by an edit. Verify the behavior before confirming the record.
 
 For runbooks and experience, use one file per subject within a group. Set frontmatter `kind` to `runbook` or `experience`, describe its scope in `about` and add a summary under each `##` topic. The topic itself can describe a complete procedure. For individual `###` tasks include a command block or `**Steps.**`, then `**Shows.**` with the expected outcome. An experience entry at `###` needs `**Why.**` and `**Do.**`. Keep project facts in documentation and terms in the glossary. Promote recurring checks to the procedure and remove duplicate advice.
 

@@ -20,12 +20,12 @@ import {
   RECORD_TOOL,
   SETUP_TOOL,
   SHIFT_FILE,
-  TOOL,
 } from '../layout'
 import type { Placement, Settings } from '../settings'
 import type { SupportLevel } from '../types'
-import { ADDRESS_ADVICE, knowledgePlacement, MAIN_SHIFT, MEMORY_ONLY, NAVIGATION_ADVICE, SHADOW_OVERVIEW, WAIT_ONLY } from './prompts'
-import { type GUIDE_SECTIONS, LINE_ADVICE, REVIEW_DESCRIPTION, REVIEW_SCOPE } from './tools'
+import { ADDRESS_ADVICE, knowledgePlacement } from './prompts'
+import { MAIN_SHIFT, MEMORY_ONLY, SHADOW_OVERVIEW, shiftCycle, shiftTerms, termsGuide, WAIT_ONLY } from './terms'
+import { type GUIDE_SECTIONS, LINE_ADVICE, REVIEW_DESCRIPTION } from './tools'
 import { UPGRADE_GUIDE } from './upgrade-guide'
 
 // A list of sections in their order, each with what goes in it: a section without its text does not compile.
@@ -104,7 +104,7 @@ Saving never confirms. Call shift_record(action="inspect", name=...) on the save
 
 Use shift_read for warnings. Check sft sources PATH for evidence and dependents. Use sft source --help to bind selected code or settings. Copy the returned inspection token exactly. Matching sources cannot prove behavior unchanged.`
 
-const SHADOW_START = `${SHADOW_OVERVIEW} ${ADDRESS_ADVICE} Open folded files or folders with ${OUTLINE_TOOL}. Update affected docs with the code. Use line edits for MDX and plain text. For private hints, ${RECORD_TOOL}(action="inspect", path), then annotate with its revision and a one-line replacement. Add section for a heading or a unique title and numbered lines for a passage. ${NAVIGATION_ADVICE} See ${GUIDE_TOOL}(section="docs") for examples.`
+const SHADOW_START = `Update docs with code. Follow project conventions without adding Shift markup or editing the generated map. ${ADDRESS_ADVICE} Open folded topics with ${OUTLINE_TOOL}. Use line edits for MDX and plain text. Leave hints for hard-to-find passages. Describe large or folded files. Use ${RECORD_TOOL}(action="inspect", path), then annotate at that revision with a one-line replacement. Supply a section or a unique title and numbered lines for a passage. Recheck flagged hints against the source. Use action="selective" for long logs, automatic to reset and action="pin" for rules needed on every task. See ${GUIDE_TOOL}(section="docs").`
 
 const SHADOW_DOCS = `## How Shadow Docs works
 
@@ -146,20 +146,20 @@ After editing the source, inspect again. A file description needs review when th
 
 Confirm by annotating or pinning the checked passage again. An empty replacement clears a description or summary. For a removed heading, use its exact title from review. To delete a virtual section, use annotate with its title, lines="remove" and an empty replacement. For source edits use the revision from ${READ_TOOL}(path, numbered=true). ${LINE_ADVICE}`
 
-const NATIVE_DOCS = `Native documentation. Update docs alongside code using project tools, structure and conventions. Shift requires no document markup. Keep shared requirements accessible without Shift. Use shift_read for local knowledge.`
+const NATIVE_DOCS = 'Native documentation. Follow project conventions. Update shared docs with code. Keep them usable without Shift.'
 
-const GLOSSARY_RULES = `\`${GLOSSARY}\` holds the project's own words, one article each — names, codes, abbreviations, terms that mean something particular here:
+const GLOSSARY_RULES = `Use \`${GLOSSARY}\` for project vocabulary and meanings agreed with the user. Leave built-in Shift terms in ${GUIDE_TOOL}(section="terms"). Skip general programming terms.
 
 \`\`\`
-## Stretch
-Variants: stretches
-Means: the work between two shifts.
-Avoid: session
-Where: the user says «отрезок».
-Unconfirmed: is a stretch ever longer than a session?
+## Depot
+Variants: depots
+Means: a warehouse that accepts returns.
+Avoid: store
+Where: returns reports
+Unconfirmed: Do temporary collection points count?
 \`\`\`
 
-Each field is one line. \`Means\` says what the thing is, not what it does, in one or two sentences; \`Avoid\` — words not to use for it, so one thing has one name; \`Variants\` and \`Where\` as needed. Labels are in English; the term and its meaning in the language the term lives in. Write an article as a term settles in the talk, not at a shift. A meaning you inferred and did not check with the user carries \`Unconfirmed: <what to ask>\` — ask, then drop the line. Only this project's words; no general programming terms.`
+Write an article when a term comes up. Use one line per field. Means defines the term in one or two sentences. Add Variants for other spellings, Avoid for misleading names and Where for scope. Use English labels and the term's own language for its meaning. Flag an inferred meaning with Unconfirmed, ask the user and remove that line once confirmed.`
 
 const SHIFT_RULES = `\`${SHIFT_FILE}\` is how this project keeps its knowledge: rules written on the user's word — where each kind of knowledge goes, how the documents are kept — and a map of the documents the mod writes between its markers. The map lists each document the settings name — a folder of them, or one such as \`AGENTS.md\` — with its \`description:\` (frontmatter: what is in the file and when to open it) and its \`##\` sections. With \`archived: true\` in its frontmatter, the entry shows its path, archive status, description and pins. Use \`${OUTLINE_TOOL}\` for its sections. A document without a description shows as such — give it one. A folder or a document of the settings with nothing to list is named in the map as \`no such folder\`, \`no documents\` or \`no such file\`: the project has no docs there, do not go searching. With \`[docs] dirs = []\` project documentation is off. Local knowledge topics remain in the map and can be read with \`${READ_TOOL}\`.
 
@@ -170,30 +170,28 @@ A \`> [!IMPORTANT]\` block in one of those documents is pinned: the map shows it
 Those documents the mod keeps as you write them. After an Edit or a Write the map follows at once; with \`[docs] toc = true\` each document carries a toc between \`${TOC_START}\` and \`${TOC_END}\` under its \`# \` title, written by the mod from its \`##\` and \`###\` and the \`> \` line under a heading — never edit it by hand. The rest waits until the run is over, so a set of documents can be written in any order: with the next message the mod writes the tocs of the files you wrote — by any tool, a script's change is found by its file's stamp — and checks them, in one note — the tocs it wrote, so read such a file again before editing it, and the remarks: no description, a description or a file over the limits the settings set, a link to a document that is not there. The documents with remarks also come after a shift. Use \`${SETUP_TOOL}\` to list missing map summaries.`
 
 export function doctrineBody(tools: readonly string[], knowledge: Placement = 'local', level: SupportLevel = 3, shadow = false): string {
+  const managed = !shadow && tools.includes(MENTIONS_TOOL)
   const docs = shadow
     ? SHADOW_START
-    : tools.includes(MENTIONS_TOOL)
-      ? `Managed docs: update mapped documents with the code. Pass all changed paths to ${MENTIONS_TOOL} in one files array. Maintain shift:summary under each new or revised ## in mapped docs.`
+    : managed
+      ? `Managed docs change with code. Pass changed paths together to ${MENTIONS_TOOL}.`
       : NATIVE_DOCS
-  const action =
-    level === 1
-      ? MEMORY_ONLY
-      : `Keep working until a hint unless the user requests a shift. A soft hint allows a shift at a stage boundary. At the final hint shift now. Review ${REVIEW_SCOPE}. Update records, finish the letter and call ${TOOL} with review. For the format use ${GUIDE_TOOL}(section="letter").${level === 2 ? ' ' + WAIT_ONLY : ''}`
   return `# Shift
 
-Maintain project knowledge as you work. Reuse verified findings and record how to check them. ${level === 1 ? '' : MAIN_SHIFT + ' '}Workers and built-in subagents get a filtered map and limited Shift tools where available, including after resume or context restoration. Built-in subagents have read-only Shift access.
+Maintain project knowledge as you work. Reuse verified findings and record how to check them. ${level === 1 ? '' : MAIN_SHIFT + ' '}Workers and built-in subagents get a filtered map and limited Shift tools where available, including after resume or context restoration. Subagents are read-only in Shift.
 
-Read or create \`${BOARD}\` at startup. Keep only current goals and focus there. Update your short working letter as next steps or risks change. Resume from the letter and check Next against the board.
+${shiftTerms(shadow)}
 
-Follow \`${SHIFT_FILE}\`. ${knowledgePlacement(knowledge)} Open relevant sections and linked ↳ topics with ${READ_TOOL} before acting. ${docs} Check and fix stale guidance. Record verified reusable procedures and non-obvious pitfalls as you discover them. In runbooks and experience keep \`<!-- shift:summary When to open this section. -->\` under ## headings. Save mechanisms to skip retracing complex code. Refine existing explanations in place. See shift_guide(section="mechanism").
+Read or create ${BOARD} at startup. Maintain a short working letter. On return check Next against the board.
+${shiftCycle(level)}
 
-For Shift cases and ideas use sft. Check cases.language with sft settings --json. Run sft case list, then sft case show ID --json. Save decisions and results at that revision. See sft case edit --help.
+Follow the ${SHIFT_FILE} map. ${knowledgePlacement(knowledge)} Open relevant sections and ↳ links with ${READ_TOOL} before acting. ${docs}
+Record verified reusable procedures and non-obvious pitfalls as you discover them. Under ## in ${managed ? 'managed docs, ' : ''}runbooks and experience add \`<!-- shift:summary When to open. -->\`. Save mechanisms to skip retracing code. Refine existing explanations in place.
 
-\`${OWNER}\` holds project-wide user rules. Read it in full before editing. This copy is filtered. Keep independent rules separate. When decisions change or cases close, revise in place and remove expired rules. Keep terms in \`${GLOSSARY}\`.
+\`${OWNER}\` holds project-wide user rules. This copy is filtered. Read it in full before editing. Remove expired rules. ${GLOSSARY} holds project terms.
+Edit internal records with ${RECORD_TOOL}. On conflict reread the whole item. See ${GUIDE_TOOL}(section="terms").
 
-Use ${RECORD_TOOL} for internal records, configured paths for files. On conflict reread the whole item and reassess before retrying. For unfamiliar edits see ${GUIDE_TOOL}(section="board") or select user, glossary, knowledge, docs or editing.
-
-${action}`
+Optional cases and ideas: check cases.language (sft settings --json). Run sft case list then sft case show ID --json. Save decisions and results at that revision (sft case edit --help).`
 }
 
 // In a tag that names the mod: the agent tells this section from the owner's own instructions.
@@ -282,9 +280,10 @@ ${letterRules(level)} After acceptance end the turn with ${level === 2 ? 'your c
 List saved shifts with shift_history. For an older page, pass the oldest listed ID as before. Use its stable IDs to read a record, compare any pair, export or delete a completed entry. Search saved records locally with action="search" and query. The history window retains [history] full + brief shifts. Completed shifts supply the earlier descriptions and full letters, in that order. Continue from the current letter, delivered last. Read any retained letter by ID. An explicit wait expires after a full window of later completions. Pending shifts remain protected. For a missed restore use action="take" once with the offered ID. Check Next against the current board and the user's request. The original chat keeps its wait.`
 }
 export const GUIDE_FLOW = flow(3)
-export const GUIDE = `${GUIDE_FLOW.trimEnd()}\n\n${GUIDE_RECORDS}\n\n${UPGRADE_GUIDE}`
+export const GUIDE = `${termsGuide(3, false)}\n\n${GUIDE_FLOW.trimEnd()}\n\n${GUIDE_RECORDS}\n\n${UPGRADE_GUIDE}`
 
 export const GUIDES: Record<(typeof GUIDE_SECTIONS)[number], string> = {
+  terms: termsGuide(3, false),
   board: BOARD_RULES,
   user: OWNER_RULES,
   glossary: GLOSSARY_RULES,
@@ -308,9 +307,11 @@ export function guideFor(
   const migration = UPGRADE_GUIDE
   if (section === 'migration') return migration
   const place = (text: string) => (files ? atPlaces(text, files) : text)
+  if (section === 'terms') return termsGuide(level, managed === 'shadow')
   if (section === 'letter') return place(letterRules(level))
   if (section === 'flow') return place(flow(level))
-  if (!section) return [place(flow(level).trimEnd()), place(recordGuide(managed)), migration].join('\n\n')
+  if (!section)
+    return [termsGuide(level, managed === 'shadow'), place(flow(level).trimEnd()), place(recordGuide(managed)), migration].join('\n\n')
   if (managed === 'shadow') {
     if (section === 'docs') return place(SHADOW_DOCS)
     if (section === 'records') return place(recordGuide(managed))

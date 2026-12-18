@@ -27,6 +27,7 @@ export const REVIEW_DESCRIPTION = `Review ${REVIEW_SCOPE}. Check for missed proc
 export const TOOL_DESCRIPTION = `Shift the main session after reviewing records and writing the letter. For the format use ${GUIDE_TOOL}(section="letter"). After acceptance end the turn with one line for continue or your full answer for wait.`
 
 export const GUIDE_SECTIONS = [
+  'terms',
   'board',
   'user',
   'glossary',
@@ -40,7 +41,7 @@ export const GUIDE_SECTIONS = [
   'migration',
 ] as const
 export const GUIDE_DESCRIPTION =
-  'Request one topic before writing. Use docs for the current documentation mode and navigation examples, editing for revisions and line ranges, mechanism to save and verify how code works, letter for a shift, flow for refusals and history, records for the detailed reference or migration for upgrades.'
+  'Use terms for Shift concepts and the work cycle, glossary for project vocabulary, docs for the current documentation mode and navigation examples, editing for revisions and line ranges, mechanism to save and verify how code works, letter for a shift, flow for refusals and history, records for the detailed reference or migration for upgrades.'
 
 export const LINE_ADVICE = 'After a save that moves lines, reread with numbered=true before using line numbers again.'
 
