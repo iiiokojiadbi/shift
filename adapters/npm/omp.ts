@@ -35,7 +35,7 @@ import {
   renderSessionFiles,
   RESUME_COMMAND,
   RESUME_DESCRIPTION,
-  RESUME_GO,
+  resumeGo,
   resumeWithInput,
   sessionDoctrine,
   sessionFiles,
@@ -389,7 +389,7 @@ export default function shift(omp: OmpPort) {
           if (!branch.current) return
           ctx.ui.notify(saved.text, 'info')
           if (!saved.prompt) return
-          text = [RESUME_GO, args.trim()].filter(Boolean).join('\n')
+          text = [resumeGo(saved.restored), args.trim()].filter(Boolean).join('\n')
           resume = { text, saved }
         }
         if (!ctx.isIdle() || branch.busy || ctx.hasPendingMessages()) {

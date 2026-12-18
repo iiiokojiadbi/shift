@@ -46,6 +46,7 @@ function request(raw) {
     'file',
     'compare',
     'session',
+    'letterSession',
     'query',
     'topic',
     'document',

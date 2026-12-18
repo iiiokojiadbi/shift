@@ -301,6 +301,8 @@ test('continue wakes only after the terminal flush, with one accepted shift and 
   expect(seen.systemPrompt.join('')).toContain('New owner rule')
   expect(seen.message?.content).toContain('Shift done')
   const entry = await h.record()
+  expect(h.sent[0]).toContain(entry.id)
+  expect(h.sent[0]).toContain('report the missing letter')
   const start = JSON.parse(
     await nodeStore.archive!(h.ctx.cwd, JSON.stringify({ action: 'context-start', shift: entry.id, initial: entry.initial })),
   )
@@ -459,7 +461,10 @@ test('manual restore clears a rewound copy only after the transcript records its
   h.entries.splice(cut)
   await h.emit('session_tree')
   let text = ''
+  const id = (await h.record()).id
   const second = host(h.ctx.cwd, 'tui', 'main', async prompt => {
+    expect(prompt).toContain(id)
+    expect(prompt).toContain('owner words')
     const message = (await second.prepare(prompt))!.message!
     text = message.content
     second.entries.push({ ...JSON.parse('{"type":"custom_message"}'), ...message })

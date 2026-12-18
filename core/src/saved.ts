@@ -1,4 +1,4 @@
-import { BOARD, BOARD_KEY, DIR, logicalRecords, NAMES, recordName, storageName } from './layout'
+import { BOARD, BOARD_KEY, DIR, LETTER, logicalRecords, NAMES, recordName, storageName } from './layout'
 import type { Project } from './project'
 import { historyWindow } from './settings'
 import type { Work } from './types'
@@ -24,21 +24,32 @@ export async function archiveCall<T>(p: Project, request: Record<string, unknown
   if (!p.store.archive) throw new Error('This adapter has no bundled history runtime.')
   return JSON.parse(await p.store.archive(p.root, JSON.stringify(request)))
 }
-export async function savedEntries(
+export async function savedEntries(p: Project): Promise<SavedEntry[]> {
+  return (await hasArchive(p)) ? archiveCall(p, { action: 'list' }) : []
+}
+
+type Earlier = { entries: SavedEntry[]; letterChanged?: boolean }
+
+export async function savedBefore(
   p: Project,
-  selection?: { current?: string | undefined; preview: boolean; session?: string | undefined; letters: number },
-): Promise<SavedEntry[]> {
-  if (!(await hasArchive(p))) return []
-  if (!selection) return archiveCall(p, { action: 'list' })
-  const { current, preview, session, letters } = selection
+  current: string | undefined,
+  session: string | undefined,
+  preview: boolean,
+  letters: number,
+): Promise<Earlier> {
+  if (!(await hasArchive(p))) return { entries: [] }
   const before = current === NEXT_SAVED ? undefined : current
-  return archiveCall(p, {
+  const result = await archiveCall<Earlier | SavedEntry[]>(p, {
     action: 'list',
     before,
     letters,
     completedOnly: true,
+    // The private letter can span several delivery queues on the same branch.
+    letterSession: before && p.working?.key(LETTER) === NAMES.letter ? p.working.session : undefined,
     ...(preview && current ? { id: before, upcoming: current === NEXT_SAVED, session, ...retention(p) } : {}),
   })
+  // Older runtimes only return the list.
+  return Array.isArray(result) ? { entries: result } : result
 }
 // Delivery may finish while an edited or newer settings file is unreadable.
 export function retention(project: Project) {
@@ -94,7 +105,7 @@ export async function historyAction(p: Project, raw: Record<string, unknown>): P
       `<letter shift="${id}">`,
       letter,
       '</letter>',
-      "This letter is from another chat. Check Next against the current board and the user's request before acting.",
+      "This letter is from another chat. Check Next against the current board, actual results and the user's latest request. Skip completed steps.",
     ].join('\n')
   }
   if (raw.action === 'delete') {

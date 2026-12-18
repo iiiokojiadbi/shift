@@ -75,7 +75,7 @@ export type Reading = {
 
 export type HistoryEntry = { name: string; about: string | null; letter?: string }
 // The last shifts' about.md, oldest first, and how many shifts the project has in all.
-export type Recent = { entries: HistoryEntry[]; total: number }
+export type Recent = { entries: HistoryEntry[]; total: number; letterChanged?: boolean }
 
 // A shift accepted and waiting for the turn to end: what the let-go and the message after it need.
 export type PendingShift = {

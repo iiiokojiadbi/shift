@@ -20,7 +20,7 @@ import {
   UNCONFIRMED_NOTE,
   UNSETTLED_NOTE,
   waitContext,
-  WAKE,
+  wakeFor,
 } from './texts/prompts'
 import { DELIVERED, NOT_CONTINUED } from './texts/rows'
 import type { PendingShift, Settled, WaitNote } from './types'
@@ -263,7 +263,7 @@ async function letGoShift(project: Project, loop: Loop, harness: LetGoHarness, s
   // A message the harness carried is in the history already: the turn starts from one line, never the whole message
   // told twice. A note kept for a turn that did not start carries that line too.
   if (carried) await rememberStart(harness, shift.dir, settled.prompt, shift.initial)
-  const text = carried ? WAKE : settled.prompt
+  const text = carried ? wakeFor(shift.dir) : settled.prompt
   const confirm = !carried && isSaved(shift.dir) ? () => confirmDelivery(loop, project, shift.dir) : undefined
   await finish(loop, harness, text, carried ? { ...settled.note, context: text } : settled.note, confirm, shift.initial)
 }

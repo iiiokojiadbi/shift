@@ -64,7 +64,7 @@ import {
 import { projectAt } from '../npm/store'
 import { recentEdits } from './edits'
 import { freshSample, type Sample, sample } from './gauge'
-import { queuedShift, readHandover, readyHandover, replacedSince, wakeInput } from './handover'
+import { queuedShift, readHandover, readyHandover, replacedSince } from './handover'
 import { mapAtTool, mapHash, type MapPrints, observeMap } from './map'
 import { stateFile } from './profile'
 import { contextBody, type Fields, fields } from './protocol'
@@ -690,7 +690,7 @@ export async function runHook(
     const submit = input.hook_event_name === 'UserPromptSubmit'
     const transcript = typeof input.transcript_path === 'string' ? input.transcript_path : undefined
     const queued = queuedShift(prompt)
-    const wake = row && (prompt === wakeInput(row.dir, project.root) || prompt === wakeInput(row.dir))
+    const wake = queued && row && queued.dir === row.dir && queued.matches(project.root)
     if (queued && !wake) {
       saveCheckpoint(db, state)
       db.exec('COMMIT')
@@ -717,11 +717,11 @@ export async function runHook(
     }
     // The server queue admits a wake only to a new idle turn. The owner may
     // already have continued in a different turn while this wake was queued.
-    const redundantWake = wake && row?.phase === 'delivered'
-    if (redundantWake) {
+    if (wake && row.phase !== 'ready') {
       saveCheckpoint(db, state)
       db.exec('COMMIT')
-      return { continue: false, stopReason: 'The shift already continued with the user.' }
+      const stopReason = row.phase === 'delivered' ? 'The shift already continued with the user.' : 'The shift letter is not ready.'
+      return { continue: false, stopReason }
     }
     let handover = submit && row?.phase === 'ready' ? row : null
     let ready: Awaited<ReturnType<typeof deliveryStatus>>['saved']

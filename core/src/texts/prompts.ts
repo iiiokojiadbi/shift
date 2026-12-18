@@ -178,12 +178,19 @@ export function renderRecent(recent: Recent): string {
         ]
       : []),
     ...(recent.entries.some(entry => entry.letter !== undefined)
-      ? ['Earlier letters describe past work. Continue from the current letter below.']
+      ? ['Earlier letters describe past work. The letter for this shift follows below.']
       : []),
     '<shifts>',
     ...lines,
     '</shifts>',
   ].join('\n')
+}
+
+function checkNext(changed = false) {
+  const check = changed
+    ? `Your working letter changed after this snapshot. Read it now with ${RECORD_TOOL}(action="read", name="${NAMES.letter}").`
+    : `If work has moved on or the branch changed, check this branch's working letter if available. Use ${RECORD_TOOL}(action="read", name="${NAMES.letter}") for an internal record or read ${LETTER} directly for a file.`
+  return `${check} Check "${NEXT}" against the current board and actual results. The user's latest request takes priority. Skip completed steps.`
 }
 
 // Everything a shift hands back, in one tag that names the mod: the agent sees at once what came from where.
@@ -196,14 +203,14 @@ function shiftMessage(opening: string, letter: string, back: HandedBack, closing
     `<${MOD} id="${dir}">`,
     opening,
     '',
-    'Your current board follows. The session files were read again after this shift.',
+    'The board and project records below reflect the state when Shift prepared this message.',
     '',
     renderWork(work, back.knowledge, back.owner),
     '',
     renderRecent(recent),
     '',
     ...(remarks === null ? [] : ['Documents with remarks from the mod — fix them as the work passes by them:', '', remarks, '']),
-    'Your letter to yourself, written right before the shift:',
+    'Your letter as saved when Shift accepted this shift:',
     '',
     `<letter shift="${dir}">`,
     letter.trim(),
@@ -211,41 +218,40 @@ function shiftMessage(opening: string, letter: string, back: HandedBack, closing
     '',
     `Read saved records with shift_history using ID ${dir}.`,
     ...closing,
+    checkNext(recent.letterChanged),
     `</${MOD}>`,
   ].join('\n')
 }
 
 export function continuePrompt(letter: string, back: HandedBack): string {
-  return shiftMessage('Shift done. You continue from where you stopped.', letter, back, [`Continue from "${NEXT}".`])
+  return shiftMessage('Shift done. Resume only unfinished work.', letter, back)
 }
 
-// The turn after a let-go whose message the harness already put into the replacement history: the letter, the board
-// and the other records are above this line, so only the turn has to be started, never the message told twice.
-export const WAKE = `The shift is done and your letter is above. Continue from "${NEXT}".`
-export const OMP_WAKE = 'Resume the work from the Shift letter accompanying this turn.'
+// A wake can reach the agent even if the hook supplying the letter did not run.
+export function wakeFor(id: string) {
+  return `Resume only if the letter's shift ID matches ${id}. Otherwise stop automatic work and report the missing letter. Never substitute another shift or infer "${NEXT}".`
+}
 
 export function waitContext(letter: string, back: HandedBack): string {
-  return shiftMessage("You shifted and waited for the user; the user's message comes with this one.", letter, back, [])
+  return shiftMessage("You shifted and waited for the user. The user's message comes with this one.", letter, back)
 }
 
 export function resumePrompt(letter: string, back: HandedBack, outcome: string | null = null): string {
   return shiftMessage(
-    `You pick up the work from the last shift: this is a new session, you have no history of the previous one, only the records.${
-      outcome === null
-        ? ''
-        : ` That shift did not finish — "${outcome}": its letter was written when it was accepted, the records below are as they are now; where they differ, the records are the later state.`
+    `Restored the saved letter for ${back.dir}.${
+      outcome === null ? '' : ` That shift did not finish (${outcome}). Check the current records before relying on the saved letter.`
     }`,
     letter,
     back,
-    [
-      `Past shifts — ${HISTORY_TOOL}; archived cases — sft case list --archive; how a shift works — ${GUIDE_TOOL}(section="flow").`,
-      `Check "${NEXT}" against what is on disk now and continue from the first step not done; the user's accompanying request takes priority.`,
-    ],
+    [`Past shifts — ${HISTORY_TOOL}; archived cases — sft case list --archive; how a shift works — ${GUIDE_TOOL}(section="flow").`],
   )
 }
 
-// What starts the turn after /unshift when the owner wrote nothing with it: the letter is already in the history.
-export const RESUME_GO = `<${MOD} note="from the mod after /${RESUME_COMMAND}">Pick up from the shift above: continue from "${NEXT}".</${MOD}>`
+// A restore may return only a retirement notice or held user input.
+export function resumeGo(id?: string) {
+  const instruction = id ? wakeFor(id) : 'No letter was restored. Follow the latest user request. Do not resume an earlier shift.'
+  return `<${MOD} note="from the mod after /${RESUME_COMMAND}">${instruction}</${MOD}>`
+}
 
 const CHECK_RECORDS = `Check the board and ${REVIEW_SCOPE}. Update records. Write ${LETTER} with ## headings (${LETTER_SECTIONS.join(', ')}). Open with 2–3 sentences on results (up to ${ABOUT_MAX} characters). In Next include the case ID if applicable, next action and completion check. Use "none" for empty sections.`
 export const SHIFT_CHECKLIST = `${CHECK_RECORDS} Call \`${TOOL}\` with \`review\` (updated or no_changes_needed) and \`after\` (continue independently or wait for the user).`
@@ -262,12 +268,12 @@ export const SHIFT_NOW = (words: string, level: 2 | 3 = 3) =>
 // How the turn ends once a shift is accepted. The owner reads the turn's last message, not the letter or the records:
 // with `wait` it is the answer they come back to.
 const TURN_END: Record<ShiftAfter, string> = {
-  continue: 'End the turn with one line and do nothing more',
-  wait: 'End the turn with your answer to the user, whole — what you did and found, what you ask them to decide — and do nothing more: it is all the user reads before you wait, they see neither your records nor this call',
+  continue: 'Send a one-line final answer now.',
+  wait: 'Send your complete final answer to the user now, including results and any decisions you need from them. They only see that answer.',
 }
 
 export const ACCEPTED = (dir: string, after: ShiftAfter) =>
-  `Shift accepted, read its records with shift_history ID ${dir}. ${TURN_END[after]}. After the turn the stretch's history is let go, and you continue from the letter${after === 'wait' ? " with the user's next message" : ''}.`
+  `Shift accepted (${dir}). ${TURN_END[after]} No progress messages, tool calls or further work this turn. The host replaces history only after your final answer.`
 
 // A project that never started Shift: said only to an agent that called a tool it was not shown, and to an owner
 // who typed one of its commands.
@@ -322,18 +328,18 @@ Shift ${name} was not made — ${why}. Nothing was let go: your history is whole
 
 export const UNCONFIRMED_NOTE = (dir: string) =>
   `<${MOD} note="unconfirmed shift">
-The host did not confirm whether it let the history go. Check shift_history(action="read", id="${dir}"), ${BOARD} and the user's latest message before continuing. Do not repeat the shift automatically.
+The host did not confirm whether it let the history go. Read ${HISTORY_TOOL}(action="read", id="${dir}") and ${BOARD}. Do not repeat the shift automatically. ${checkNext()}
 </${MOD}>`
 
 // A shift let go and its message not built: the agent has lost its history and got nothing back.
 export const UNSETTLED_NOTE = (name: string, why: string, dir: string) =>
   `<${MOD} note="from the mod: the history was let go, the records were not handed back">
-Shift ${name}: the history was let go, but the mod could not hand your records back — ${why}. Read the letter of this shift, shift_history(action="read", id="${dir}") — the one it accepted, whatever ${LETTER} holds now — then ${BOARD}, and continue from "${NEXT}".
+Shift ${name}: the history was let go, but the mod could not hand your records back — ${why}. Read ${HISTORY_TOOL}(action="read", id="${dir}") and ${BOARD}. ${wakeFor(dir)} ${checkNext()}
 </${MOD}>`
 
 // The owner's messages held back while the history was let go, after the letter: their words as they wrote them.
 export const HELD_NOTE = (texts: readonly string[]) =>
-  `<${MOD} note="from the mod: the user wrote while you shifted">The user sent ${texts.length === 1 ? 'this message' : `these ${texts.length} messages`} while the history was let go; the mod held ${texts.length === 1 ? 'it' : 'them'} back to reach you after your letter. ${texts.length === 1 ? 'It goes' : 'They go'} first, before "${NEXT}".</${MOD}>\n\n${texts.join('\n\n')}`
+  `<${MOD} note="from the mod: the user wrote while you shifted">The user sent ${texts.length === 1 ? 'this message' : `these ${texts.length} messages`} while the history was let go; the mod held ${texts.length === 1 ? 'it' : 'them'} back to reach you after your letter. Follow the user's latest request first.</${MOD}>\n\n${texts.join('\n\n')}`
 
 // What the owner's row names when a failure's note went with their message.
 export const FAILURE_NOTE = 'the note that the shift failed'
@@ -347,6 +353,6 @@ export function sinceLetter(text: string, newer?: boolean) {
 export function retiredLetter(reason: 'expired' | 'discarded') {
   return (
     (reason === 'expired' ? 'The waiting letter aged out of project history.' : 'The user removed the interrupted shift.') +
-    ' Check the current board and the user’s message before continuing.'
+    ' Do not act on an earlier letter. Check the board and the user’s latest request.'
   )
 }

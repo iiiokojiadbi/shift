@@ -838,6 +838,64 @@ test('one MCP connection follows the hook project for import, edit and knowledge
   }
 })
 
+function previousWake(id: string, root?: string) {
+  const scope = root ? `\n${createHash('sha256').update(root).digest('hex')}` : ''
+  return `<external_shift>\nThe shift is done and your letter is above. Continue from "Next".\n${id}${scope}\n</external_shift>`
+}
+
+test('a late wake keeps the accepted letter and flags edits to the working letter until delivery', async () => {
+  const { root, home, hook, rawHook, transcript } = await fixture()
+  const session = 'scope'
+  const file = 'letter.md'
+  const save = (text: string, revision = '') =>
+    archive.query<Record<string, { revision: string }>>(root, {
+      action: 'working-write',
+      session,
+      changes: { [file]: { text, revision } },
+    })[file]!.revision
+  const revision = save(LETTER)
+  const about = '---\nafter: continue\nresult: shifted\n---'
+  const id = archive.query<string>(root, {
+    action: 'begin',
+    key: 'late',
+    session,
+    file,
+    about,
+    files: { [file]: LETTER, 'board.md': BOARD },
+    expected: { [file]: revision },
+  })
+  archive.query(root, { action: 'finish', id, session, about, wait: true, state: 'complete', limit: 10 })
+  save('New private letter', revision)
+  await hook('SessionStart')
+  const hash = createHash('sha256').update(session).digest('hex')
+  prepareHandover(join(home, 'plugins/data/shift-sessions', `session-${hash}.json`), root, id, 0)
+  const prompt = wakeInput(id, root)
+  expect(prompt).toContain('report the missing letter')
+  expect(prompt).not.toContain('Continue from "Next"')
+  expect((await rawHook('UserPromptSubmit', { prompt })).continue).toBe(false)
+  await hook('SessionStart', { source: 'compact' })
+  const received = await hook('UserPromptSubmit', { prompt, turn_id: 'first' })
+  expect(received).toContain(LETTER.trim())
+  expect(received).toContain('working letter changed after this snapshot')
+  expect(received).toContain('shift_record(action="read", name="letter.md")')
+  expect(received).not.toContain('New private letter')
+  const saved = () => archive.query<{ receipt?: unknown; files: Record<string, string> }>(root, { action: 'read', id })
+  expect(saved().files[file]).toBe(LETTER)
+  expect(saved().receipt).toBeUndefined()
+  await appendFile(
+    transcript,
+    `{"type":"response_item","payload":{"type":"message","role":"developer","content":[{"text":${JSON.stringify(received)}}]}}\n`,
+  )
+  for (const wake of [prompt, previousWake(id, root), previousWake(id), wakeInput(id)])
+    expect((await rawHook('UserPromptSubmit', { prompt: wake })).continue).toBe(false)
+  expect(saved().receipt).toMatchObject({ session })
+  expect(await hook('UserPromptSubmit', { prompt: 'Next turn' })).not.toContain(LETTER.trim())
+  const manual = await hook('UserPromptSubmit', { prompt: '/unshift' })
+  expect(manual).toContain('working letter changed after this snapshot')
+  expect(manual).toContain(LETTER.trim())
+  expect(manual).not.toContain('New private letter')
+}, 15000)
+
 test('a queued transition belongs to its project across a root switch with matching archive IDs', async () => {
   const { root, home, hook, rawHook } = await fixture()
   const other = await fixture()
@@ -850,8 +908,10 @@ test('a queued transition belongs to its project across a root switch with match
     await hook('SessionStart', { cwd, source: 'compact' })
   }
   const prompt = wakeInput(id, root)
-  expect((await rawHook('UserPromptSubmit', { cwd: other.root, prompt })).continue).toBe(false)
-  expect(await hook('UserPromptSubmit', { cwd: root, prompt })).toContain(LETTER.trim())
+  const legacy = previousWake(id, root)
+  for (const queued of [prompt, legacy])
+    expect((await rawHook('UserPromptSubmit', { cwd: other.root, prompt: queued })).continue).toBe(false)
+  expect(await hook('UserPromptSubmit', { cwd: root, prompt: legacy })).toContain(LETTER.trim())
   expect(await hook('UserPromptSubmit', { cwd: other.root, prompt: 'Resume here' })).toContain('second project')
 })
 

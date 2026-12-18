@@ -145,8 +145,9 @@ declare module 'claude-code' {
     shift: {
       // The shift accepted this turn, the letter waiting for the owner, a let-go in flight: one atom, changed whole.
       loop: LoopState
-      // true from a bare /unshift until its own prompt goes, or the owner's message comes first and makes it needless.
-      resumeKick: boolean
+      // A bare /unshift queues the restored shift ID or true for a notice without a letter.
+      // Sending the prompt or receiving the owner's message clears it to false.
+      resumeKick: boolean | string
       starting: { session: string; start: { id: string; initial?: string | undefined; continuation?: string } } | null
       gauge: Gauge
       // Session awaiting an automatic compact_boundary after classic.PostCompact.

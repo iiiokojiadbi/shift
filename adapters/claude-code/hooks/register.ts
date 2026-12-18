@@ -32,7 +32,7 @@ import {
   registerSub,
   RESUME_COMMAND,
   RESUME_DESCRIPTION,
-  RESUME_GO,
+  resumeGo,
   resumeWithInput,
   runEnded,
   sessionDoctrine,
@@ -72,7 +72,7 @@ const files = atom({ plugin: 'shift', key: 'files' } as const, null)
 const filesSession = atom({ plugin: 'shift', key: 'filesSession' } as const, null)
 const gauge = atom({ plugin: 'shift', key: 'gauge' } as const, FRESH_GAUGE)
 const autoBoundary = atom({ plugin: 'shift', key: 'autoBoundary' } as const, null as string | null)
-const resumeKick = atom({ plugin: 'shift', key: 'resumeKick' } as const, false)
+const resumeKick = atom({ plugin: 'shift', key: 'resumeKick' } as const, false as boolean | string)
 const looks = atom({ plugin: 'shift', key: 'looks' } as const, FRESH_LOOKS)
 // The message a let-go puts into the compaction's replacement history, with the instructions its /compact was asked
 // with, and what that compaction gave back before the message.
@@ -542,7 +542,7 @@ export const register: Register = on => {
     await resumed.delivered()
     if (words !== '') $.clock.after(100, () => void $.prompt.submit({ text: words, asUser: true }))
     else {
-      await update($, resumeKick, () => true)
+      await update($, resumeKick, () => resumed.restored ?? true)
       $.clock.after(100, () => void kick($))
     }
 
@@ -769,9 +769,13 @@ async function submitShift($: EngineInterface, now: Awaited<ReturnType<typeof sh
 
 // The turn after a bare /unshift, unless the owner's own message already started one.
 async function kick($: EngineInterface): Promise<void> {
-  if (!(await read($, resumeKick))) return
-  await update($, resumeKick, () => false)
-  await $.prompt.submit({ text: RESUME_GO })
+  let pending: boolean | string | undefined
+  await update($, resumeKick, current => {
+    pending = current
+    return false
+  })
+  if (!pending) return
+  await $.prompt.submit({ text: resumeGo(typeof pending === 'string' ? pending : undefined) })
 }
 
 // The notes to the agent over the plugin's state: the looks at the records in their atom, the loop and the gauge.

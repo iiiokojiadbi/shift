@@ -418,7 +418,13 @@ function list(store, r) {
     entries.push(publicEntry(entry, files))
   }
   if (latest) entries[latest.index].files ??= letter(latest.entry)
-  return entries.reverse()
+  entries.reverse()
+  if (!r.letterSession || !r.before) return entries
+  // Compare with the accepted snapshot, even while its receipt is pending.
+  // Neither another branch nor a shared fallback establishes a change.
+  const source = store.shifts.get(r.before)?.letterSource
+  const current = source && privateLetter(store, r.letterSession)
+  return { entries, letterChanged: !!current && current.channel === source.channel && current.digest !== source.digest }
 }
 
 function page(store, r) {

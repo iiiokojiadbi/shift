@@ -4,7 +4,7 @@ import { Database } from 'bun:sqlite'
 import { createHash } from 'node:crypto'
 import { createReadStream } from 'node:fs'
 import { createInterface } from 'node:readline'
-import { type DeliveryPhase, isSaved, WAKE } from '../../core/src'
+import { type DeliveryPhase, isSaved, wakeFor } from '../../core/src'
 import { contextBody, shiftContext } from './protocol'
 
 export type Handover = { root: string; dir: string; offset: number | null; phase: DeliveryPhase }
@@ -36,14 +36,24 @@ export function readyHandover(db: Database, row: Pick<Handover, 'root' | 'dir'>)
   db.query("UPDATE handover SET phase = 'ready' WHERE root = ? AND dir = ? AND phase = 'prepared'").run(row.root, row.dir)
 }
 
-export function wakeInput(dir: string, root?: string) {
+const wake = wakeFor('the shift ID below')
+// A wake queued before an upgrade must still pass scope and duplicate checks.
+const legacyWake = 'The shift is done and your letter is above. Continue from "Next".'
+
+export function wakeInput(dir: string, root?: string, message = wake) {
   const scope = root ? `\n${createHash('sha256').update(root).digest('hex')}` : ''
-  return shiftContext(`${WAKE}\n${dir}${scope}`)
+  return shiftContext(`${message}\n${dir}${scope}`)
 }
 
 export function queuedShift(prompt: string) {
-  const [message, dir] = contextBody(prompt).split('\n')
-  return message === WAKE && dir && isSaved(dir) && contextBody(prompt) !== prompt ? dir : null
+  const body = contextBody(prompt)
+  if (body === prompt) return null
+  const [message, dir] = body.split('\n')
+  if ((message !== wake && message !== legacyWake) || !dir || !isSaved(dir)) return null
+  return {
+    dir,
+    matches: (root: string) => prompt === wakeInput(dir, root, message) || prompt === wakeInput(dir, undefined, message),
+  }
 }
 
 // A client may restart after replacing history but before the MCP process

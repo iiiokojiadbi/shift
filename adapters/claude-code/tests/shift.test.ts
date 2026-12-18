@@ -358,7 +358,8 @@ test('continue: the message rides in the compaction history, and one line starts
   // whole message told twice.
   expect(submitted).toHaveLength(1)
   expect(submitted[0]).not.toContain('<letter shift=')
-  expect(submitted[0]).toContain('Continue from "Next"')
+  expect(submitted[0]).toContain('report the missing letter')
+  expect(submitted[0]).toContain(ID)
   expect(replaced.messages?.[0]).toMatchObject({ text: 'SUMMARY' })
   expect(archive.entries[0]?.files['summary.md']).toBeUndefined()
   expect(archive.entries[0]?.about).toContain('continuing')
@@ -957,7 +958,9 @@ test('/unshift hands the last saved letter and current board to a fresh session'
   expect(run.context?.[0]).toContain('## Goal')
   expect(run.context?.[0]).not.toContain('.shift/tasks/')
   await clock.advance(200)
-  expect(submitted).toEqual([expect.stringContaining('Pick up from the shift above')])
+  expect(submitted).toEqual([expect.stringContaining('report the missing letter')])
+  expect(submitted[0]).toContain(ID)
+  expect(run.context?.[0]).toContain('Skip completed steps')
 
   // The owner's words typed with the command go after the letter, as their own.
   const typed = await unshift('  look at the parser first ')
@@ -970,6 +973,15 @@ test('/unshift hands the last saved letter and current board to a fresh session'
   await $.prompt.submit({ text: 'and the docs', origin: { kind: 'composer' } } as never)
   await clock.advance(200)
   expect(submitted.slice(-2)).toEqual(['look at the parser first', 'and the docs'])
+
+  // Two restores before either timer fires must wake only the newest letter.
+  const before = submitted.length
+  await unshift('')
+  const newest = 's-0000000000000002'
+  archive.entries.push({ ...archive.entries[0]!, id: newest })
+  await unshift('')
+  await clock.advance(200)
+  expect(submitted.slice(before)).toEqual([expect.stringContaining(newest)])
 })
 
 test('/shift starts a turn of its own with the ask to shift and the words typed after it', async ($, on) => {

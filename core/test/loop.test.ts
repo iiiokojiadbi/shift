@@ -19,7 +19,7 @@ import {
 } from '../src/loop'
 import { frontmatter } from '../src/markdown'
 import { readSaved } from '../src/saved'
-import { ourWords, WAKE } from '../src/texts/prompts'
+import { ourWords, wakeFor } from '../src/texts/prompts'
 import type { Gauge } from '../src/types'
 import { BOARD, LETTER, R, ROOT } from './fixtures'
 import { memoryProject } from './memory'
@@ -51,6 +51,8 @@ async function setUp(after: 'continue' | 'wait' = 'continue') {
   if ('deny' in accepted) throw new Error(accepted.deny)
   await holdShift(loop, accepted.shift)
 
+  expect(accepted.result).toContain(after === 'continue' ? 'one-line final answer now' : 'complete final answer to the user now')
+  expect(accepted.result).toContain('No progress messages, tool calls or further work this turn')
   return { project, loop, kept, rows, dir: accepted.shift.dir }
 }
 
@@ -190,10 +192,13 @@ test('a harness that carries the message starts the turn with one line, never th
 
   // The message is built before the let-go and taken by the harness.
   expect(carries).toHaveLength(1)
-  expect(carries[0]).toContain('Shift done. You continue from where you stopped.')
+  expect(carries[0]).toContain('Shift done.')
+  expect(carries[0]).toContain('Skip completed steps')
   expect(carries[0]).toContain('<letter shift=')
   // The turn starts from one line: the letter is in the history already.
-  expect(prompts).toEqual([WAKE])
+  expect(prompts).toEqual([wakeFor(dir)])
+  expect(prompts[0]).toContain(dir)
+  expect(prompts[0]).toContain('report the missing letter')
   expect(kept.state.note).toBeNull()
   expect(rows.at(-1)).toEqual(['info', expect.stringContaining('continuing from the letter')])
   expect(frontmatter((await readSaved(project, dir)).about).get('result')).toBe('shifted (300K → 20K), continuing')
@@ -208,7 +213,7 @@ test('a wake line that does not start the turn waits as the note, never the whol
   }
   await afterTurn(project, loop, stuck, false)
   const note = await waitingNote(loop)
-  expect(note?.context).toBe(WAKE)
+  expect(note?.context).toBe(wakeFor(note!.dir))
 })
 
 test('durable wait delivery is acknowledged before the waiting outcome is published', async () => {
@@ -379,6 +384,8 @@ test("the user's message kept in a harness's hook until the shift is over takes 
     expect(kept.state.letting).toBeNull()
     const note = await waitingNote(loop)
     expect(note?.context).toContain(after === 'continue' ? 'Shift done' : '<letter shift=')
+    expect(note?.context).toContain('current board and actual results')
+    expect(note?.context).toContain("user's latest request takes priority")
   }
 
   // No shift under way: the message goes at once, as it is. A hook that gives up lets the shift's message go on its own.

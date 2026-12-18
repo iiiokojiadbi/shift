@@ -203,6 +203,29 @@ test('fresh records survive a shift with the task workspace offline and no loose
   expect(await readdir(join(root, '.shift/drafts'))).toEqual([])
   expect(await edit(root, { action: 'read', name: 'letter.md' }, 'other')).toContain('Record missing')
 }, 15_000)
+test.each([false, true])('manual restore keeps an unimported letter readable with commit = %p', async commit => {
+  const root = await scratch('file-letter')
+  const dir = join(root, '.shift')
+  await mkdir(dir)
+  await writeFile(join(dir, 'settings.toml'), `commit = ${commit}\n[docs]\ndirs = []\n`)
+  await writeFile(join(dir, 'BOARD.md'), BOARD)
+  await writeFile(join(dir, 'USER.md'), 'none')
+  await writeFile(join(dir, 'letter.md'), LETTER)
+  const p = await project(root)
+  const accepted = await acceptShift(p, {
+    input: { letter: '.shift/letter.md', after: 'wait', review: 'no_changes_needed' },
+    sessionId: 'first',
+    at: 1,
+  })
+  if ('deny' in accepted) throw new Error(accepted.deny)
+  await settleShift(p, { shift: accepted.shift, before: 100, after: 1 })
+  await writeFile(join(dir, 'letter.md'), 'Later file contents')
+  const { prompt } = await resumeShift(await project(root))
+  expect(prompt).toContain('read .shift/letter.md directly')
+  expect(prompt).toContain(LETTER.trim())
+  expect(prompt).not.toContain('Later file contents')
+  expect(prompt).not.toContain('working letter changed after this snapshot')
+})
 test('line edits use the observed revision, return a receipt and validate the complete record', async () => {
   const root = await scratch('working-lines')
   await begin(root)

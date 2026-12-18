@@ -1,6 +1,6 @@
 import { BOARD, BOARD_KEY, DIR, KNOWLEDGE, LEGACY_USER, NAMES, OWNER, USER_KEY } from './layout'
 import type { Project } from './project'
-import { savedEntries } from './saved'
+import { savedBefore } from './saved'
 import { historyWindow } from './settings'
 import type { KnowledgeFile, Recent, Work } from './types'
 
@@ -98,8 +98,9 @@ export async function lastShifts(
   preview = true,
   letters = 0,
 ): Promise<Recent> {
-  const saved = await savedEntries(project, { current, session, preview, letters })
+  const { entries: saved, letterChanged } = await savedBefore(project, current, session, preview, letters)
   return {
+    ...(letterChanged && { letterChanged }),
     total: saved.length,
     entries: saved.slice(Math.max(0, saved.length - count)).map(e => ({
       name: e.id,

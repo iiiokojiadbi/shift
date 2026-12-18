@@ -12,10 +12,10 @@ import {
   type Loop,
   type LoopState,
   NOT_CONTINUED,
-  OMP_WAKE,
   type Project,
   type Replacement,
   type WaitNote,
+  wakeFor,
 } from '../../core/src/index'
 import type { Context, OmpPort } from './omp'
 import { projectAt } from './store'
@@ -365,7 +365,7 @@ export class OmpTurn implements Loop {
       return
     // A hidden nextTurn message skips system prompt preparation on idle OMP.
     // Send only the trigger here. The regular prompt hook supplies the letter.
-    void this.omp.sendUserMessage!(OMP_WAKE, { attribution: 'agent', deliverAs: 'aside' }).catch((err: unknown) =>
+    void this.omp.sendUserMessage!(wakeFor(pending.dir), { attribution: 'agent', deliverAs: 'aside' }).catch((err: unknown) =>
       this.tell(NOT_CONTINUED(String(err)), 'warning'),
     )
   }
