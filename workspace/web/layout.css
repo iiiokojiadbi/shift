@@ -84,7 +84,7 @@ aside {
   position: fixed;
   inset: 0 auto 0 0;
   width: var(--rail);
-  background: var(--panel);
+  background: color-mix(in srgb, var(--pale) 68%, var(--bg));
   border-right: 1px solid var(--line);
   display: flex;
   flex-direction: column;
@@ -110,7 +110,7 @@ header {
   flex: 1;
 }
 #nav {
-  padding: 16px;
+  padding: 12px;
   color: var(--ink);
 }
 #sidebar :is(button, h3) {
@@ -125,7 +125,7 @@ header {
   border-radius: var(--ui-radius);
 }
 #nav :is(button, h3) {
-  margin-bottom: 4px;
+  margin-bottom: 2px;
 }
 :where(#sidebar) svg {
   position: absolute;
@@ -137,10 +137,8 @@ header {
 }
 :where(#nav) h3,
 #nav .tree-head {
-  text-transform: uppercase;
-  letter-spacing: 0.02em;
   font-weight: 600;
-  font-size: 11px;
+  font-size: 13px;
   color: var(--sub);
 }
 #nav [aria-current="true"] {
@@ -152,6 +150,7 @@ header {
   color: var(--sub);
 }
 #nav [aria-current="true"] > svg:first-child,
+#nav [aria-expanded="false"]:has(+ .nav-items [aria-current="true"]),
 #projects svg {
   color: var(--accent);
 }
@@ -170,7 +169,7 @@ header {
 #nav .tree {
   margin-top: 8px;
   border-top: 1px solid var(--line);
-  padding: 16px 0 4px;
+  padding: 8px 0 0;
 }
 #nav [aria-expanded] {
   padding-right: 40px;
@@ -185,11 +184,19 @@ header {
 #nav [aria-expanded="false"] + .nav-items {
   display: none;
 }
-:where(#nav .folder + .nav-items) button {
-  --icon-start: 40px;
+/* The compact rail needs the icons as anchors for its group previews. */
+#nav:not([data-compact]) :is(h3, #project-topics button) {
+  padding-inline-start: 12px;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
-:where(#nav .nav-group .nav-group) svg {
-  color: var(--mute);
+#nav:not([data-compact]) :is(h3, #project-topics button) > svg:first-child {
+  display: none;
+}
+#nav:not([data-compact]) .nav-items {
+  margin-inline-start: 12px;
+  border-inline-start: 1px solid var(--line);
+  padding-inline-start: 4px;
 }
 #shell {
   --sidebar-width: var(--rail);
@@ -284,6 +291,8 @@ main {
 }
 .filter-actions {
   display: flex;
+  flex-wrap: wrap;
+  min-width: 0;
   align-items: center;
   gap: inherit;
   flex: 1 1 auto;
@@ -297,8 +306,30 @@ main {
 .filters .new-case {
   margin-left: auto;
 }
+.filters [data-slot="segmented-control"] {
+  max-width: 100%;
+  flex-wrap: wrap;
+}
+.filters [data-slot="segmented-control-item"] {
+  flex: 1 1 auto;
+  min-height: 1.75rem;
+}
+.filters [data-slot="select-trigger"],
+.filters [data-slot="button"] {
+  min-height: 2rem;
+}
+.filters button {
+  max-width: 100%;
+  height: auto;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 .filters [data-slot="select-trigger"] {
-  min-width: 9rem;
+  min-width: min(9rem, 100%);
+}
+[data-slot="select-content"] {
+  max-width: calc(100% - 16px);
+  overflow-wrap: anywhere;
 }
 .board {
   display: grid;
@@ -312,9 +343,9 @@ main {
   display: grid;
   grid-template-rows: auto minmax(0, 1fr);
   padding: 12px;
-  border-radius: 12px;
-  border: 1px solid var(--line);
-  background: color-mix(in srgb, var(--ui-muted) 68%, var(--bg));
+  border-radius: var(--ui-radius);
+  border: 1px solid transparent;
+  background: color-mix(in srgb, var(--pale) 75%, var(--bg));
 }
 .cards {
   overflow-y: auto;
@@ -324,7 +355,6 @@ main {
   outline-offset: -2px;
 }
 .column.drop {
-  background: color-mix(in srgb, var(--drop-indicator) 7%, var(--panel));
   border-color: var(--drop-indicator);
   box-shadow: inset 0 0 0 1px var(--drop-indicator);
 }
@@ -352,25 +382,6 @@ main {
   color: var(--sub);
   background: none;
 }
-.column h3::before {
-  content: "";
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  border: 1.5px solid var(--ui-input);
-}
-[data-status="Hold"] h3::before {
-  border-style: dashed;
-  border-color: var(--warning);
-}
-[data-status="In Progress"] h3::before {
-  border-color: var(--info);
-  background: linear-gradient(90deg, var(--info) 50%, transparent 50%);
-}
-[data-status="Done"] h3::before {
-  border-color: var(--accent);
-  background: var(--accent);
-}
 .empty {
   text-align: center;
   color: var(--mute);
@@ -379,30 +390,33 @@ main {
 }
 .card {
   background: var(--panel);
-  margin-top: 10px;
+  color: var(--ink);
+  margin-top: 8px;
   border: 1px solid var(--line);
-  border-radius: 9px;
-  box-shadow: var(--sheet-shadow);
+  border-radius: 6px;
   display: block;
   width: 100%;
-  padding: 11px 12px;
+  padding: 12px;
   cursor: grab;
+}
+.card:disabled {
+  cursor: progress;
+  border-style: dashed;
 }
 .card:active {
   cursor: grabbing;
 }
 .card:hover {
   border-color: var(--ui-input);
-  background: var(--panel);
-  box-shadow: 0 3px 10px #14353410;
 }
 .card strong {
   display: -webkit-box;
-  -webkit-line-clamp: 2;
+  -webkit-line-clamp: 3;
   -webkit-box-orient: vertical;
   overflow: hidden;
   overflow-wrap: anywhere;
-  margin-top: 5px;
+  margin-top: 4px;
+  font-weight: 600;
   line-height: 1.4;
 }
 .meta,
@@ -419,9 +433,7 @@ main {
   height: 14px;
 }
 .meta.details {
-  margin-top: 9px;
-  padding-top: 6px;
-  border-top: 1px solid var(--line);
+  margin-top: 8px;
   flex-wrap: wrap;
 }
 .meta.details span {
@@ -439,10 +451,6 @@ main {
 }
 .criteria-track > span {
   background: var(--accent);
-}
-.criteria-track + .details {
-  border-top: none;
-  padding-top: 0;
 }
 .entry {
   width: 100%;
@@ -489,6 +497,8 @@ main {
   min-width: 0;
 }
 .meta {
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
   flex-wrap: wrap;
 }
 .entry .tag,
@@ -753,8 +763,7 @@ pre {
     font-size: 20px;
   }
   .filters [data-slot="select-trigger"] {
-    flex: 1;
-    min-width: 130px;
+    flex: 1 1 auto;
   }
 }
 @media (max-width: 540px) {
@@ -780,6 +789,9 @@ pre {
   .column {
     min-height: 102px;
     max-height: max(180px, 65dvh);
+  }
+  .card strong {
+    -webkit-line-clamp: 2;
   }
   .filters {
     margin-bottom: 12px;
@@ -827,6 +839,11 @@ pre {
 }
 
 @media (max-width: 410px) {
+  .filter-actions .reset {
+    padding-inline: 8px;
+    min-width: 44px;
+    justify-content: center;
+  }
   .filter-actions:has(.new-case) .reset span {
     display: none;
   }

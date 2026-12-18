@@ -108,6 +108,9 @@ test('moving a case and refreshing external edits keep the board, filters and un
   })
   await page.locator('.card', { hasText: first.title }).dragTo(target)
   await target.getByText(first.title).waitFor()
+  assert.equal(await page.locator('.column.drop').count(), 0)
+  assert.equal(await target.locator('.count').innerText(), '2')
+  assert.equal(await page.locator('[data-status="To Do"] .count').innerText(), '0')
   await checkMounted()
   const moved = run('case', 'show', first.id)
   assert.equal(moved.status, 'Done')
@@ -115,6 +118,24 @@ test('moving a case and refreshing external edits keep the board, filters and un
   await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
   await target.getByText('CLI change').waitFor()
   await checkMounted()
+})
+
+test('moving a case with the keyboard updates both columns after save', async t => {
+  const { page, run, url } = await workspace(t)
+  run('case', 'create', 'Keyboard move')
+  await page.goto(url)
+  const counts = () => page.locator('.column .count').allTextContents()
+  await page.locator('.card').press('Enter')
+  const status = page.getByRole('combobox', { name: 'Статус' })
+  await status.press('Enter')
+  await page.getByRole('listbox').waitFor()
+  await page.keyboard.press('End')
+  await page.keyboard.press('Enter')
+  await status.getByText('Готово').waitFor()
+  assert.deepEqual(await counts(), ['0', '1', '0', '0'])
+  await page.getByRole('button', { name: 'Сохранить', exact: true }).press('Enter')
+  await page.locator('[data-status=Done] .card').waitFor()
+  assert.deepEqual(await counts(), ['0', '0', '0', '1'])
 })
 
 test('the sidebar opens projects and leaves browser shortcuts alone', async t => {
@@ -184,7 +205,11 @@ test('the sidebar toggle stays reachable while scrolling documents and ideas', a
   }
   for (const width of [1280, 801, 800, 320]) {
     await page.setViewportSize({ width, height: 640 })
-    await page.evaluate(() => scrollTo(0, 600))
+    // The media query change reaches the menu on the next rendering update.
+    await page.evaluate(async () => {
+      await new Promise(requestAnimationFrame)
+      scrollTo(0, 600)
+    })
     for (const expanded of [width > 800, width <= 800]) {
       assert.equal(await toggle.getAttribute('aria-expanded'), String(expanded))
       if (width > 800 || !expanded) await reachable(notes)
@@ -330,11 +355,19 @@ test('a folded section can preview a folder and open a file without changing the
   assert.ok(await intro.isHidden())
   await file.click()
   await page.getByText('Opened from the folder').waitFor()
+  assert.equal(await file.getAttribute('aria-current'), 'true')
+  assert.equal(await page.locator('#nav [aria-current=true]').count(), 1)
   await page.locator('#collapse button').click()
   assert.ok(await folder.isHidden())
   await docs.click()
   assert.ok(await folder.isVisible())
   assert.ok(await file.isHidden())
+  const accent = await folder.evaluate(el => getComputedStyle(el).color)
+  await folder.click()
+  assert.ok(await file.isVisible())
+  assert.equal(await file.getAttribute('aria-current'), 'true')
+  assert.equal(await file.evaluate(el => getComputedStyle(el).color), accent)
+  assert.notEqual(await folder.evaluate(el => getComputedStyle(el).color), accent)
 })
 
 test('the catalog replaces project navigation and preserves the compact menu on return', async t => {
@@ -891,6 +924,10 @@ nodeTest(
     const move = holdResponse('POST')
     await page.locator('.card').dragTo(page.locator('[data-status=Done]'))
     await move.ready
+    const pending = page.locator('.card[aria-busy=true]')
+    await pending.waitFor()
+    assert.equal(await pending.getAttribute('draggable'), 'false')
+    assert.deepEqual(await page.locator('.column .count').allTextContents(), ['0', '1', '0', '0'])
     await page.getByRole('button', { name: 'Новое дело' }).click()
     await page.getByRole('textbox', { name: 'Название', exact: true }).fill('Second')
     const afterCreate = holdResponse('GET')
@@ -2850,6 +2887,50 @@ test('unnamed and migrated permanent groups start shared and a moved rule adopts
   assert.match(run('decisions'), /Other\n {2}Permanent main\n- Old\n {2}Permanent main\n- Added\n {2}Permanent main/)
 })
 
+test('board filters reflow at 320px with larger browser fonts in both languages', async t => {
+  const { page, run, url } = await workspace(t)
+  run('case', 'create', 'Finished', '--status', 'Done')
+  await page.setViewportSize({ width: 320, height: 720 })
+  await page.goto(url)
+  const cdp = await page.context().newCDPSession(page)
+  const filters = page.locator('.filters')
+  const check = async () => {
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+    const bad = await page.locator('.filters button, [role=option]').evaluateAll(nodes =>
+      nodes
+        .filter(node => {
+          const box = node.getBoundingClientRect()
+          return (
+            box.left < 0 || box.right > innerWidth || node.scrollWidth > node.clientWidth + 1 || node.scrollHeight > node.clientHeight + 1
+          )
+        })
+        .map(node => node.textContent),
+    )
+    assert.deepEqual(bad, [])
+  }
+  for (const standard of [16, 32]) {
+    await cdp.send('Page.setFontSizes', { fontSizes: { standard } })
+    for (const language of ['ru', 'en']) {
+      await page.locator('button[lang=' + language + ']').click()
+      await check()
+      await filters.getByRole('radio').first().press('ArrowRight')
+      await filters.locator('.reset').waitFor()
+      for (const select of await filters.getByRole('combobox').all()) {
+        await select.press('Enter')
+        await page.getByRole('listbox').waitFor()
+        await check()
+        await page.keyboard.press('ArrowDown')
+        await page.keyboard.press('Enter')
+        await page.getByRole('listbox').waitFor({ state: 'hidden' })
+        await check()
+      }
+      assert.equal(await filters.getByRole('combobox').last().innerText(), language === 'ru' ? 'По обновлению' : 'Recently updated')
+      await filters.locator('.reset').press('Enter')
+      await page.locator('.card').waitFor()
+    }
+  }
+})
+
 test('reset filters shares the second row with new case', async t => {
   const { page, url, run } = await workspace(t)
   run('case', 'create', 'Open')
@@ -3430,12 +3511,21 @@ test('Shadow Docs edits MDX source and TXT ranges without interpreting syntax', 
   await writeFile(join(cwd, '.shift/settings.toml'), 'commit = true\n[docs]\ndirs = []\nshadow = ["page.mdx", "manual.txt"]')
   const call = request => archiveCall(join(cwd, '.shift/history.db'), { file: 'manual.txt', ...request })
   const { revision } = await call({ action: 'shadow-inspect' })
-  await call({ action: 'shadow-write', revision, section: 'Instructions', lines: '2', text: 'See body' })
+  const note = 'See body and compare the literal text in the second line with the original manual.'
+  await call({ action: 'shadow-write', revision, section: 'Instructions', lines: '2', text: note })
   await page.goto(url)
   await page.locator('[data-page=map]').click()
   await page.locator('article').getByRole('button', { name: 'manual.txt', exact: true }).click()
-  await page.locator('[data-shadow-hints]').getByText('See body').click()
+  await page.setViewportSize({ width: 320, height: 640 })
+  await page.locator('[data-annotated][data-narrow] [aria-expanded=false]').click()
+  const preview = page.locator('[data-shadow-hints]').getByText(note)
+  await preview.waitFor()
+  assert.ok(
+    await preview.evaluate(el => el.scrollWidth === el.clientWidth && el.offsetHeight > parseFloat(getComputedStyle(el).lineHeight)),
+  )
+  await preview.click()
   assert.equal(await page.locator('article textarea').evaluate(el => el.value.slice(el.selectionStart, el.selectionEnd)), '  Body  ')
+  await page.setViewportSize({ width: 1280, height: 720 })
   for (const [file, title, expected, before, after] of [
     ['page.mdx', 'Example', mdx, '1 + 2', '2 + 3'],
     ['manual.txt', 'Instructions', txt, 'Body', 'Details'],
@@ -3446,7 +3536,7 @@ test('Shadow Docs edits MDX source and TXT ranges without interpreting syntax', 
     const field = page.locator('article textarea')
     const value = await field.inputValue()
     if (file.endsWith('.txt')) {
-      await page.locator('[data-shadow-hints]').getByText('See body').click()
+      await page.locator('[data-shadow-hints]').getByText(note).click()
       assert.equal(await field.evaluate(el => el.value.slice(el.selectionStart, el.selectionEnd)), value)
     }
     assert.ok(value.includes(before))
@@ -3648,6 +3738,119 @@ test('Shadow Docs margin follows source blocks both ways, pauses for drafts and 
   assert.equal(await readFile(join(cwd, file), 'utf8'), original.replace('Second', 'Second update'))
 })
 
+test('annotation lists and markers each take one Tab stop and restore keyboard focus', async t => {
+  const { page, cwd, url } = await workspace(t)
+  const file = 'notes.md'
+  const summary = 'Long guidance including ' + 'an/unbroken/path/'.repeat(12)
+  const source = '## Start\n\nFirst paragraph\n\n## Old\n\nWas here\n\n## Last\n\nRemember this line'
+  await writeFile(join(cwd, file), source)
+  await writeFile(join(cwd, '.shift/settings.toml'), 'commit=true\n[docs]\ndirs=[]\nshadow=["notes.md"]')
+  const call = request => archiveCall(join(cwd, '.shift/history.db'), { file, ...request })
+  const { revision } = await call({ action: 'shadow-inspect' })
+  await call({
+    action: 'shadow-annotate',
+    revision,
+    hints: [
+      { section: 'Start', text: summary },
+      { section: 'Old', text: 'Check this' },
+    ],
+  })
+  await writeFile(join(cwd, file), source.replace('Was here', 'Updated'))
+  const updated = await call({ action: 'shadow-inspect' })
+  await call({ action: 'shadow-pin', section: 'Remember', lines: '11', text: '', revision: updated.revision })
+  await page.goto(url)
+  await page.locator('[data-page=map]').click()
+  await page.locator('article').getByRole('button', { name: file, exact: true }).click()
+  const notes = page.locator('[data-shadow-hints]')
+  const cards = notes.locator('button[aria-pressed]')
+  const markers = page.locator('article button[aria-pressed]')
+  const focused = locator => locator.evaluate(el => el === document.activeElement && el.tabIndex === 0)
+  const stops = async () => {
+    for (const group of [cards, markers]) assert.equal(await group.evaluateAll(nodes => nodes.filter(el => el.tabIndex === 0).length), 1)
+  }
+  const preview = notes.getByText(summary)
+  await preview.waitFor()
+  assert.ok(await preview.evaluate(el => el.scrollWidth > el.clientWidth))
+  assert.ok(await cards.nth(1).isDisabled())
+  assert.match(await cards.last().innerText(), /Закреплено/)
+  await stops()
+  await markers.first().press('Enter')
+  await notes.locator('[aria-pressed=true]:focus').waitFor()
+  assert.ok(await preview.evaluate(el => el.scrollWidth === el.clientWidth && el.offsetHeight > 40))
+  await page.keyboard.press('ArrowDown')
+  assert.ok(await focused(cards.nth(1)))
+  await page.keyboard.press('Enter')
+  assert.equal(await markers.first().getAttribute('aria-pressed'), 'true')
+  await page.keyboard.press('ArrowDown')
+  assert.ok(await focused(cards.last()))
+  await page.keyboard.press('Escape')
+  await notes.waitFor({ state: 'hidden' })
+  assert.ok(await focused(markers.first()))
+  await page.keyboard.press('ArrowDown')
+  assert.ok(await focused(markers.last()))
+  await page.keyboard.press('Enter')
+  await notes.locator('[data-pin]:focus').waitFor()
+  await stops()
+  await page.keyboard.press('Home')
+  assert.ok(await focused(cards.first()))
+  await page.keyboard.press('Enter')
+  await cards.first().getByText(summary).waitFor()
+  assert.equal(await markers.first().getAttribute('aria-pressed'), 'true')
+  await page.setViewportSize({ width: 320, height: 568 })
+  await notes.waitFor({ state: 'hidden' })
+  const toggle = page.locator('[data-annotated] [aria-expanded]')
+  await toggle.press('Enter')
+  await notes.locator('button[aria-pressed]:focus').waitFor()
+  await page.keyboard.press('End')
+  assert.ok(await focused(cards.last()))
+  assert.ok(await notes.evaluate(el => el.scrollWidth === el.clientWidth))
+  await page.keyboard.press('Escape')
+  assert.ok(await toggle.evaluate(el => el === document.activeElement))
+  await markers.last().press('Enter')
+  await notes.locator('[data-pin]:focus').waitFor()
+  const sheet = await notes.boundingBox()
+  const last = await cards.last().boundingBox()
+  // The focused card must stay above the sheet's bottom fade.
+  assert.ok(Math.round(sheet.y + sheet.height - last.y - last.height) >= 24)
+  const mark = await markers.last().boundingBox()
+  assert.ok(mark.y + mark.height < sheet.y)
+  assert.ok(mark.y > (await toggle.boundingBox()).y + (await toggle.boundingBox()).height)
+  await page.keyboard.press('Escape')
+  assert.ok(await focused(markers.last()))
+})
+
+test('Escape keeps the focused marker visible after long paragraphs reflow', async t => {
+  const { page, cwd, url } = await workspace(t)
+  const file = 'guide.md'
+  const paragraph = 'A paragraph of text that wraps as the page width changes. '.repeat(120)
+  await writeFile(join(cwd, file), paragraph + '\n\n## Middle\n\n' + paragraph)
+  await writeFile(join(cwd, '.shift/settings.toml'), 'commit=true\n[docs]\ndirs=[]\nshadow=["guide.md"]')
+  const db = join(cwd, '.shift/history.db')
+  const { revision } = await archiveCall(db, { action: 'shadow-inspect', file })
+  await archiveCall(db, { action: 'shadow-write', file, revision, section: 'Middle', text: 'Check the passage' })
+  await page.setViewportSize({ width: 1190, height: 640 })
+  await page.goto(url)
+  await page.locator('[data-page=map]').click()
+  await page.locator('article').getByRole('button', { name: file, exact: true }).click()
+  const marker = page.locator('article button[aria-pressed]')
+  await page.locator('[data-shadow-hints]').waitFor()
+  await marker.evaluate(el => el.scrollIntoView({ block: 'center' }))
+  await marker.press('Enter')
+  await page.locator('[data-shadow-hints] button[aria-pressed=true]:focus').waitFor()
+  await page.keyboard.press('Escape')
+  await page.locator('[data-shadow-hints]').waitFor({ state: 'hidden' })
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+  assert.ok(await marker.evaluate(el => el === document.activeElement))
+  const visible = async () => {
+    const box = await marker.boundingBox()
+    assert.ok(box.y >= 48 && box.y + box.height <= 640, JSON.stringify(box))
+  }
+  await visible()
+  await page.keyboard.press('Enter')
+  await page.locator('[data-shadow-hints] button[aria-pressed=true]:focus').waitFor()
+  await visible()
+})
+
 test('a long margin follows the reading position and both kinds of table scroll on a phone', async t => {
   const { page, cwd, url } = await workspace(t)
   const file = 'guide.md'
@@ -3663,7 +3866,12 @@ test('a long margin follows the reading position and both kinds of table scroll 
   await page.goto(url)
   await page.locator('[data-page=map]').click()
   await page.locator('article').getByRole('button', { name: file, exact: true }).click()
-  const marker = page.locator('article button[aria-pressed]').nth(20)
+  const markers = page.locator('article button[aria-pressed]')
+  const marker = markers.nth(20)
+  const leading = markers.first()
+  await leading.click()
+  const top = await page.locator('[data-shadow-hints] button[aria-pressed=true]').boundingBox()
+  assert.ok(Math.abs(top.y + top.height / 2 - (await leading.boundingBox()).y - 12) < 70)
   await marker.evaluate(el => el.scrollIntoView({ block: 'center' }))
   await marker.click()
   const selected = page.locator('[data-shadow-hints] button[aria-pressed=true]')

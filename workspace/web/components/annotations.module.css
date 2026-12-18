@@ -13,10 +13,8 @@
   min-width: 0;
   max-height: calc(100dvh - 74px);
   overflow-wrap: anywhere;
-  border-radius: 12px;
-  background: var(--panel);
-  border: 1px solid var(--line);
-  box-shadow: var(--sheet-shadow);
+  background: transparent;
+  border: 0;
   overflow: hidden;
 }
 [data-narrow] .panel {
@@ -27,6 +25,7 @@
   max-width: 34rem;
   max-height: min(56dvh, 30rem);
   z-index: 3;
+  background: var(--panel);
   border-radius: 16px;
   box-shadow: var(--ui-shadow);
 }
@@ -73,21 +72,36 @@
 .list {
   min-height: 0;
   overflow: auto;
+  overflow-anchor: none;
   scrollbar-width: thin;
   overscroll-behavior: contain;
-  padding: 8px;
+  padding: 0 0 4px;
+}
+[data-narrow] .list {
+  --fade: 24px;
+  mask-image: linear-gradient(black calc(100% - var(--fade)), transparent);
+  padding-bottom: var(--fade);
+  scroll-padding-bottom: var(--fade);
+}
+.list::before {
+  content: "";
+  display: block;
+  height: var(--before-notes, 0px);
+}
+.list::after {
+  content: "";
+  display: block;
+  height: var(--after-notes, 0px);
 }
 .description, .note, .paused {
   font-size: 13px;
   line-height: 1.5;
-  padding: 10px 12px;
+  padding: 12px;
   color: var(--sub);
   text-align: start;
 }
 .description {
-  border-radius: 8px;
-  background: var(--bg);
-  margin-bottom: 6px;
+  padding-block: 8px 16px;
 }
 .description small {
   font-weight: 600;
@@ -98,31 +112,36 @@
   width: 100%;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 4px;
-  border-radius: 8px;
+  gap: 2px;
+  border-radius: 0;
+  border-top: 1px solid var(--line);
 }
-.note + .note {
-  margin-top: 3px;
+.note:focus-visible {
+  outline-offset: -2px;
 }
-.note:disabled {
+.note[aria-disabled="true"] {
   cursor: default;
 }
-.note > small {
-  margin-left: 24px;
+/* On the sheet the first tap takes the reader straight to the text. */
+[data-annotated]:not([data-narrow]) .note:not([aria-pressed="true"], [aria-disabled="true"]) > :is(small, span:last-child) {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
-.note > span:last-child {
-  padding-left: 24px;
+.note:hover:not([aria-disabled="true"]) {
+  background: var(--pale);
 }
-.note:hover:not(:disabled) {
-  background: var(--bg);
-}
-.note[aria-pressed="true"]:not(:disabled) {
+.note[aria-pressed="true"]:not([aria-disabled="true"]) {
   background: var(--active);
   box-shadow: inset 3px 0 var(--accent);
 }
 .title {
   color: var(--ink);
   line-height: 1.45;
+}
+.title strong {
+  min-width: 0;
+  font-weight: 600;
 }
 .title svg {
   color: var(--sub);
@@ -135,17 +154,14 @@
   font-variant-numeric: tabular-nums;
   font-weight: 500;
   white-space: nowrap;
+  flex: none;
   margin-inline-start: auto;
 }
 .paused {
   background: var(--pale);
 }
-.panel [data-review] {
-  background: color-mix(in srgb, var(--warning) 9%, var(--panel));
+.panel [data-review] :is(svg, small), .description[data-review] {
   color: var(--warning);
-}
-.panel [data-review] :is(svg, small) {
-  color: inherit;
 }
 .note[data-review] {
   border-inline-start: 2px dashed var(--warning);
@@ -183,6 +199,7 @@
   background: var(--active);
   opacity: 0.7;
   border-radius: 6px;
+  scroll-margin-block: 56px 12px;
 }
 .marks button:is(:hover, :focus-visible, [aria-pressed="true"]) {
   opacity: 1;

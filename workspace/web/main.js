@@ -95,6 +95,7 @@ const toggle = tool(
 function updateMenu() {
   clearPreview()
   const closed = narrow.matches ? !document.body.classList.contains('expanded') : document.body.classList.contains('collapsed')
+  nav.toggleAttribute('data-compact', !narrow.matches && closed)
   toggle.setAttribute('aria-expanded', String(!closed))
   toggle.title = closed ? t('expand') : t('collapse')
   toggle.setAttribute('aria-label', toggle.title)
@@ -166,9 +167,11 @@ function frame() {
   }
   sidebar()
 }
-function markPage() {
-  const active = nav.querySelectorAll('[data-page]')
-  for (const tab of active) tab.setAttribute('aria-current', String(tab.dataset.page === page))
+function markPage(path) {
+  const file = path && Array.from(nav.querySelectorAll('[data-document]')).find(tab => tab.dataset.document === path)
+  for (const tab of nav.querySelectorAll('[data-page], [data-document]')) {
+    tab.setAttribute('aria-current', String(file ? tab === file : tab.dataset.page === page))
+  }
 }
 let glossaryPath,
   records = [],
@@ -269,14 +272,18 @@ function sidebar() {
     translateLabels(nav)
     markPage()
   }
+  function file(path, label) {
+    const row = button(label, () => open.document(path), 'file')
+    row.dataset.document = path
+    row.title = path
+    return row
+  }
   const folders = new Map()
   for (const { path } of docs) {
     const at = path.lastIndexOf('/'),
       dir = path.slice(0, at + 1)
     if (!folders.has(dir)) folders.set(dir, [])
-    const b = button(path.slice(at + 1), () => open.document(path), 'file')
-    b.title = path
-    folders.get(dir).push(b)
+    folders.get(dir).push(file(path, path.slice(at + 1)))
   }
   const links = []
   for (const [folder, items] of folders) {
@@ -296,14 +303,14 @@ function sidebar() {
     return item
   })
   const groups = []
-  if (entries.length) groups.push(group('shift', () => 'SHIFT', 'layers', entries))
+  if (entries.length) groups.push(group('shift', () => 'Shift', 'layers', entries))
   if (always.length)
     groups.push(
       group(
         'always',
         () => t('alwaysFiles') + ' (' + always.length + ')',
         'folder',
-        always.map(({ path }) => button(path, () => open.document(path), 'file')),
+        always.map(({ path }) => file(path, path)),
       ),
     )
   if (links.length) groups.push(group('documentation', () => `${t('documentation')} (${docs.length})`, 'folder', links))
@@ -314,9 +321,7 @@ function sidebar() {
       if (!files.length) continue
       const buttons = files.map(({ path, line }) => {
         const title = line.split(' — ')[1]?.trim() || path.split('/').pop()
-        const row = button(title, () => open.document(path), 'file')
-        row.title = path
-        return row
+        return file(path, title)
       })
       categories.push(group(`knowledge/${kind}`, () => t(kind), 'folder', buttons, true))
     }
@@ -726,6 +731,7 @@ function sizeDocument(path, section, anchor) {
   return open.document(path, section, anchor, 'sizes')
 }
 function readDocument(data, path, section, anchor) {
+  if (page === 'map') markPage(path)
   const navigate = page === 'sizes' ? sizeDocument : open.document
   return reader(content, {
     ...workingCopy(data, path),

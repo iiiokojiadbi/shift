@@ -248,6 +248,7 @@ function TextView(props: Reader) {
   const [narrow, setNarrow] = createSignal(true)
   const [expanded, setExpanded] = createSignal<boolean>()
   const visible = () => expanded() ?? !narrow()
+  let notesToggle!: HTMLButtonElement
   let frame!: HTMLDivElement
   onSettled(() => {
     if (!edit.shadow) return
@@ -370,6 +371,9 @@ function TextView(props: Reader) {
         <Show keyed when={notes()}>
           {current => (
             <button
+              ref={el => {
+                notesToggle = el
+              }}
               class={styles.toggle}
               type="button"
               aria-expanded={visible() ? 'true' : 'false'}
@@ -412,6 +416,7 @@ function TextView(props: Reader) {
           {current => (
             <Annotations
               notes={current}
+              opener={() => notesToggle}
               canvas={canvas()}
               field={() => field}
               dirty={paused()}

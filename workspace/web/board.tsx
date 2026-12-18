@@ -71,6 +71,20 @@ function Board(props: BoardProps) {
     )
   }
   let dragging: Card | undefined
+  const [moving, setMoving] = createSignal(new Set<Card>())
+  async function move(row: Card, status: string) {
+    if (moving().has(row) || !props.data.includes(row) || row.status === status) return
+    setMoving(current => new Set(current).add(row))
+    try {
+      await props.move(row, status)
+    } finally {
+      setMoving(current => {
+        const next = new Set(current)
+        next.delete(row)
+        return next
+      })
+    }
+  }
   function column(status: string) {
     const items = createMemo(() => rows().filter(row => row.status === status))
     return (
@@ -90,7 +104,7 @@ function Board(props: BoardProps) {
           e.preventDefault()
           e.currentTarget.classList.remove('drop')
           const row = dragging
-          if (row && props.data.includes(row) && row.status !== status) void run(() => props.move(row, status))
+          if (row) void run(() => move(row, status))
         }}
       >
         <h3>
@@ -104,7 +118,9 @@ function Board(props: BoardProps) {
                 type="button"
                 class="card"
                 title={row.title}
-                draggable="true"
+                draggable={moving().has(row) ? 'false' : 'true'}
+                disabled={moving().has(row)}
+                aria-busy={moving().has(row) ? 'true' : undefined}
                 onClick={() => open(row.id)}
                 onDragStart={e => {
                   if (!e.dataTransfer) return
@@ -118,7 +134,10 @@ function Board(props: BoardProps) {
                 }}
               >
                 <span class="meta">
-                  <span>{reference(row)}</span>
+                  <span>
+                    {reference(row)}
+                    {moving().has(row) && ' ' + t('moving')}
+                  </span>
                   {row.total > 0 && (
                     <span class="progress">
                       {icon(row.done === row.total ? 'check' : 'tasks')}

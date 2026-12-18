@@ -16,7 +16,7 @@ Select Projects at the top of the sidebar to open another registered project in 
 
 You can open or close the sidebar without scrolling back to the top. On small screens, use the menu button in the pinned header. On desktop, use the arrow on the edge of the sidebar. The icons stay visible when the sidebar is collapsed. Hover over an icon or focus it with Tab to see its group over the current view. A document folder shows just that folder and its files. Select an item directly from the preview or press Escape to dismiss it. Previewing a folded section leaves it folded.
 
-The project tabs remember the last section you visited. The sidebar marks the active section. When you switch projects, the current view stays available while the next one loads. Finish or discard card edits before switching projects.
+The project tabs remember the last section you visited. In the expanded sidebar, indentation groups files under their folders. Opening a document from the map marks its file in the sidebar. If the folder is closed, its name changes color until you open it. When you switch projects, the current view stays available while the next one loads. Finish or discard card edits before switching projects.
 
 The default catalog address is `http://127.0.0.1:42583/`. The project URL includes its ID in `?project=...`. Bookmark either address and reopen it while the server is running. The terminal prints the same URL it opens in the browser. With `--json`, use the `url` field.
 
@@ -97,7 +97,9 @@ Run `sft` without arguments for a command map, `sft case` or `sft idea` for a gr
 | Saved shifts | `shift_history` |
 | Session context and Activity log | `sft contexts --kind prepared` and `sft contexts --kind read`. Open either with `sft contexts ID`. |
 
-Open the board to drag a case between columns, or use its status selector on a small screen. If a case has acceptance criteria, its card shows the completed count and a progress bar. Each column scrolls its cards independently, keeping the status and count visible. On phones the columns stack vertically. The card moves when the server confirms the change. Filters, other cards and the scroll position stay in place. The board, list and archive share one filter bar. The list and archive also offer a status filter. Sort by ID, last update or title. Older cases have no update timestamp until their next edit.
+Drag a case to another column. The card shows **Moving…** while the server handles the request. Once confirmed, the card changes columns and both counts update together. To move a case with the keyboard, focus the card, press Enter, choose **Status** and save. You can use the same selector on a phone.
+
+Each column scrolls independently, keeping its status and count visible. Cards with acceptance criteria show the completed count and a progress bar. On phones the columns stack vertically. The board, list and archive share a filter bar that wraps as text grows. The list and archive also offer a status filter. Sort by ID, last update or title. Older cases have no update timestamp until their next edit.
 
 All cases groups each visible epic with its matching cases. The selected order applies at the top level and within each group. When the epic is archived or a filter hides it, its matching cases appear at the top level with the parent ID. The board and archive keep their flat layout.
 
@@ -172,7 +174,9 @@ Save writes the existing mapped document, or the working user or knowledge recor
 
 Choose **Annotations** to show or hide the private notes for the open text. On wide screens they appear beside the canvas. On a small screen, tap a margin icon to bring up the notes from the bottom. Open the whole file for its description and any notes that lost their target. A section view only includes notes within its lines.
 
-Select a note to find the heading or passage. The editor highlights the Markdown blocks that contain it. Use the line numbers for the exact range in the original file. In MDX and TXT the editor selects the source text. In Markdown, click a margin icon to find the corresponding note. A pin marks a passage quoted in the agent context. These controls stay outside the saved text.
+The side panel shows a short preview until you select a note. The bottom sheet shows each note in full so you can read it before tapping it. Selecting a note takes you to its heading or passage. The editor highlights the Markdown blocks that contain it. Use the line numbers for the exact range in the original file. In MDX and TXT the editor selects the source text. A pin marks a passage quoted in the agent context. These controls stay outside the saved text.
+
+In Markdown, choose a margin icon to bring the full note alongside the passage. On a phone the passage scrolls above the notes. Tab enters the note list and the margin icons once each. Use the up and down arrows to browse, Home or End to reach either end and Enter to select. Press Escape in the notes to close them and return to the margin icon or **Annotations** button.
 
 While editing, you can read the saved notes. Navigation pauses until you save or discard the draft. Check the warnings after saving. A dashed line in the Markdown margin marks a possible location to [review a changed hint](records.md#review-a-changed-hint). You can compare the suggested lines with the text. Shift keeps navigation to that passage disabled until you verify it.
 

@@ -22,7 +22,6 @@
   --pale: var(--ui-muted);
   --active: #ddf1eb;
   --note-tint: #116b631a;
-  --info: #3f6fc4;
   --accent: var(--ui-primary);
   --warning: #985609;
   --drop-indicator: #2563eb;
@@ -48,6 +47,6 @@ body {
   --ui-ring: #55bda9;
   --active: #1e433f;
   --note-tint: #77dcc624;
-  --info: #7ea6e8;
+  --drop-indicator: #8db7ff;
   --warning: #f3b963;
 }
