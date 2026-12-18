@@ -34,6 +34,7 @@ const paths = {
   ideas: 'M9 18h6 M10 21h4 M9 15C9 13 5.5 12 5.5 8.5a6.5 6.5 0 1 1 13 0C18.5 12 15 13 15 15z',
   layers: 'M12 3L2 8l10 5 10-5z M2 12l10 5 10-5 M2 16l10 5 10-5',
   book: 'M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14',
+  instructions: 'M5 3h14v18H5z M9 3v18 M12 8h4 M12 12h3',
   runbook: 'M3 6l2 2 4-5M12 6h9M3 16l2 2 4-5M12 16h9',
   experience: 'M2 9l10-5 10 5-10 5zM6 11v6q6 5 12 0v-6M22 9v7',
   mechanism:

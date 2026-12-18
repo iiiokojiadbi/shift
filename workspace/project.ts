@@ -17,6 +17,10 @@ import { archiveCall, isSaved, readSaved, savedEntries } from '../core/src/saved
 import { parseSettings, projectGlossarySettings } from '../core/src/settings'
 import { contextSizes } from '../core/src/sizes'
 import { codeMap } from '../core/src/sources'
+import { renderWorkerContext } from '../core/src/texts/prompts'
+import { GUIDE_SECTIONS } from '../core/src/texts/tools'
+import { guideText, sessionDoctrine } from '../core/src/tools'
+import type { SupportLevel } from '../core/src/types'
 import { mapLabels, mapLinks } from './navigation'
 import { workspaceSettings } from './settings'
 
@@ -207,6 +211,22 @@ export async function sessionPreview(project: Project, section: 'map' | 'decisio
   return map ? presentedMap(project, text, allowed, true) : ownerForSession(text, role)
 }
 
+// A preview uses only the current settings. It never starts a session or reads its records.
+export function instructionPreview({ settings }: Project) {
+  const mode = settings.docs.shadow.length ? 'shadow' : settings.docs.dirs.length > 0
+  const worker = (tools: boolean, edit: boolean) => renderWorkerContext([], mode, tools, edit).observation.doctrine
+  const levels = (text: (level: SupportLevel) => string) => ({ 1: text(1), 2: text(2), 3: text(3) })
+  return {
+    main: levels(level => sessionDoctrine(settings, level).doctrine),
+    worker: { read: worker(true, false), edit: worker(true, true), context: worker(false, false) },
+    guides: GUIDE_SECTIONS.map(section => {
+      const texts = levels(level => guideText(settings, section, level))
+      // Most sections, including the upgrade guide, are identical across levels.
+      return { section, text: texts[1] === texts[2] && texts[2] === texts[3] ? texts[3] : texts }
+    }),
+  }
+}
+
 export function discardShift(project: Project, id: string, revision: string) {
   if (!isSaved(id) || !revision || typeof revision !== 'string') throw Error('Invalid shift ID')
   return archiveCall(project, { action: 'discard', id, revision })
@@ -225,6 +245,7 @@ export async function shiftView(project: Project, id: string, letterOnly: boolea
 
 export async function projectView(project: Project, section: string, key?: string, heading?: string, role?: 'worker') {
   const { root } = project
+  if (section === 'instructions') return instructionPreview(project)
   if (section === 'code') {
     if (!key) return codeMap(project)
     if (!/^[a-f0-9]{64}$/.test(key)) return null

@@ -52,7 +52,7 @@ export function routes({ catalog, port, origin }) {
       if (req.method === 'GET' && url.pathname === '/api/projects') return send(200, await projects())
       if (req.method === 'GET' && url.pathname === '/api/settings') return send(200, workspaceSettings())
       const match =
-        /^\/api\/project\/([a-f0-9-]+)\/(settings|cases|ideas|links|decisions|map|records|document|code|history|contexts|sizes|backup)$/.exec(
+        /^\/api\/project\/([a-f0-9-]+)\/(settings|cases|ideas|links|decisions|map|records|instructions|document|code|history|contexts|sizes|backup)$/.exec(
           url.pathname,
         )
       const project = match && (await registeredProject(match[1]))

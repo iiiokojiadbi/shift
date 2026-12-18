@@ -8,6 +8,7 @@ import { defaults, languages } from '../options'
 import { renderBackup } from './backup'
 import { renderBoard } from './board'
 import { renderCodeMap } from './components/code'
+import { renderInstructions } from './components/instructions'
 import { languageSwitch } from './components/navigation'
 import { reader } from './components/reader'
 import { startDraft } from './draft'
@@ -314,8 +315,7 @@ function sidebar() {
     })
     return item
   })
-  const groups = []
-  if (entries.length) groups.push(group('shift', () => 'Shift', 'layers', entries))
+  const groups = [group('shift', () => 'Shift', 'layers', [tab('instructions', 'instructions', 'instructions'), ...entries])]
   if (always.length)
     groups.push(
       group(
@@ -544,7 +544,8 @@ async function viewRequest(path, key) {
   try {
     return await request(path)
   } catch (error) {
-    if ((key === 'backup' || key === 'ideas' || recordTabs.has(key)) && error.status === 404) return { data: null }
+    if ((key === 'backup' || key === 'ideas' || key === 'instructions' || recordTabs.has(key)) && error.status === 404)
+      return { data: null }
     throw error
   }
 }
@@ -652,6 +653,9 @@ function render(key, section, data, etag) {
       },
       canOpen: row => (row.target === 'record' ? records.some(record => record.path === row.path) : !!row.target),
     })
+  } else if (key === 'instructions') {
+    if (data) dispose = renderInstructions(content, data)
+    else content.append(el('p', () => t('oldServer')))
   } else if (key === 'code') {
     dispose = renderCodeMap(content, data, endpoint('code'), path => open.document(path, undefined, undefined, 'code'))
   } else if (key === 'ideas') {

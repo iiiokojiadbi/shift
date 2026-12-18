@@ -39,7 +39,7 @@ With [Shadow Docs](docs/records.md#settings), map only `docs/`. The host supplie
 | Release preparation, changelog, publishing and catalogs | The **Releases** runbook in Shift and [Marketplace catalogs](docs/architecture.md#marketplace-catalogs) |
 | Design evidence and superseded proposals | [Research](docs/research.md) and [archive](docs/archive/) |
 
-This project keeps internal Markdown and saved shifts in `.shift/history.db` and reusable agent lessons in local knowledge. The private map in `.shift/SHIFT.md` identifies the project's task tracker. Keep `.shift/` out of Git.
+This project keeps internal Markdown and saved shifts in `.shift/history.db` and reusable agent lessons in local knowledge. The user decisions in `.shift/USER.md` identify the project's task tracker. Keep `.shift/` out of Git.
 
 ## Where changes go
 

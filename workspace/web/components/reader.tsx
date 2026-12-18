@@ -51,10 +51,10 @@ interface Reader {
   openCase?: (id: string) => Promise<void>
 }
 
-function article(props: Reader) {
+export function article(props: Reader, kind?: 'instructions') {
   const node = document.createElement('article')
   node.className = styles.article || ''
-  node.append(fragment(props.presentation ?? props.text, props.caseIds ?? !!props.openCase))
+  node.append(fragment(props.presentation ?? props.text, props.caseIds ?? !!props.openCase, kind))
   navigation(node, props)
   return node
 }

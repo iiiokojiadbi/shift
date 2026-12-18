@@ -122,7 +122,7 @@ function snapshotReaders(content, reader, glossaryPaths) {
   }
 }
 
-function unwrap(text) {
+export function unwrap(text) {
   return text.replace(/^<shift note="[^"\n]+">\r?\n([\s\S]*)\r?\n<\/shift>\s*$/, '$1')
 }
 

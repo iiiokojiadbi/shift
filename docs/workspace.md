@@ -212,7 +212,11 @@ The browser validates [user decisions](records.md#usermd-glossarymd-shiftmd) and
 
 ## Read the context
 
-Open **SHIFT** in the sidebar to read the current project records. Only readable records appear. File-backed entries must resolve to readable `.md` or `.markdown` files inside the project. Links to the working letter or user decisions are excluded. `SHIFT.md` opens the interactive map, `GLOSSARY.md` defines project terms and `BOARD.md` holds the agent’s goals and current focus. The working letter stays with the agent. These views are read-only. **Decisions** remains the place to read and edit user rules. **Documentation** lists mapped documents.
+Open **Shift → Instructions** to preview the built-in text for the current project settings. **At startup** shows the main agent’s instructions at the selected [support level](../README.md#support-levels) or a worker’s instructions with read access, shared edits or no tools. **On request** shows the sections the main agent can ask for through `shift_guide`. Use **Source text** to see the original text, including any message wrapper.
+
+The selectors change only the preview. For the block prepared for a particular session, open **Session context**. For the start after a particular shift, open **Shifts**.
+
+The **Shift** group also lists readable project records. File-backed entries must resolve to readable `.md` or `.markdown` files inside the project. Links to the working letter or user decisions are excluded. `SHIFT.md` opens the interactive map, `GLOSSARY.md` defines project terms and `BOARD.md` holds the agent’s goals and current focus. The working letter stays with the agent. These views are read-only. **Decisions** remains the place to read and edit user rules. **Documentation** lists mapped documents.
 
 **Runbooks**, **Experience** and **Mechanisms** open independently in the sidebar. Each section has its own icon and file count. Empty sections stay hidden. Open **Runbooks** for procedures or **Experience** for lessons, traps and observations. From either side, follow a link, add a connection or remove it without editing the text.
 

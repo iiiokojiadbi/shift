@@ -1,12 +1,17 @@
 import { expect, test } from 'bun:test'
 import { visit } from 'unist-util-visit'
 import { renderMap } from '../../core/src/docs'
+import { readWorkerContext } from '../../core/src/flows'
 import { DEFAULT_SETTINGS } from '../../core/src/settings'
 import { shadowSections, shadowShape } from '../../core/src/shadow'
+import { GUIDE_SECTIONS } from '../../core/src/texts/tools'
+import { sessionDoctrine, TOOLS } from '../../core/src/tools'
+import { memoryProject, started } from '../../core/test/memory'
 import { caseList } from '../case-list'
 import { criteria } from '../criteria.mjs'
 import { addDecision, decisionPage, saveDecisionPage } from '../decisions'
 import { hintTree, mapLabels, marginNotes, noteOffsets } from '../navigation'
+import { instructionPreview } from '../project'
 import { changedFields, startDraft } from '../web/draft'
 import en from '../web/locales/en'
 import ru from '../web/locales/ru'
@@ -19,6 +24,45 @@ test('the board and case editor use the same checkbox states and preserve line p
     { index: 2, text: 'Second', prefix: '- ', done: true },
     { index: 3, text: 'Third', prefix: '', done: false },
   ])
+})
+
+test('instruction previews match startup and every requested guide section without reading records or logging tool use', async () => {
+  const guide = TOOLS.find(tool => tool.name === 'shift_guide')!
+  for (const docs of ['dirs = ["docs"]', 'dirs = []', 'dirs = []\nshadow = ["docs"]']) {
+    const project = await memoryProject(
+      started({
+        '/p/.shift/settings.toml': `schema_version = 3\nknowledge = "split"\n[files]\nowner = "rules.md"\n[docs]\n${docs}`,
+        '/p/rules.md': 'Private decision',
+      }),
+    )
+    expect(project.problem).toBeNull()
+    const before = new Map(project.files)
+    const preview = instructionPreview(project)
+    expect(project.files).toEqual(before)
+    expect(JSON.stringify(preview)).not.toContain('Private decision')
+    expect(preview.guides.map(row => row.section)).toEqual([...GUIDE_SECTIONS])
+    for (const level of [1, 2, 3] as const) {
+      expect(preview.main[level]).toEqual(sessionDoctrine(project.settings, level).doctrine)
+      expect(preview.main[level]).toContain('rules.md')
+      for (const { section, text } of preview.guides) {
+        const reply = await guide.run(
+          { section },
+          {
+            project: async () => project,
+            role: 'main',
+            level,
+            loaded: async () => null,
+            status: async () => '',
+          },
+        )
+        expect(reply).toEqual({ result: typeof text === 'string' ? text : text[level] })
+      }
+    }
+    for (const access of ['context', 'read', 'edit'] as const) {
+      const worker = await readWorkerContext(project, undefined, { tools: access !== 'context', editShared: access === 'edit' })
+      expect(preview.worker[access]).toEqual(worker?.observation.doctrine)
+    }
+  }
 })
 
 test('prepared context separates whole files and preserves examples inside them', () => {

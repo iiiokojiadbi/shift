@@ -58,6 +58,14 @@ export function mayUseShiftTool(name: string, role: ShiftRole, editShared = fals
   return role === 'main' || (role === 'worker' && (WORKER_TOOLS.has(name) || (editShared && name === RECORD_TOOL)))
 }
 
+// The workspace can preview the same reply without recording a tool invocation.
+export function guideText(settings: Settings, section: (typeof GUIDE_SECTIONS)[number] | undefined, level: SupportLevel = 3) {
+  const guide = guideFor(section, settings.docs.shadow.length ? 'shadow' : settings.docs.dirs.length > 0, settings.files, level)
+  const showPlacement = !section || section === 'knowledge' || section === 'records'
+  const prefix = showPlacement ? `${knowledgePlacement(settings.knowledge, settings.files.owner)}\n\n` : ''
+  return prefix + guide.trimEnd()
+}
+
 // The mod's tools as one table: an adapter registers every row the project shows and hands each call to its `run`.
 // A new tool is a name in layout, its texts and a row here; no adapter changes.
 
@@ -246,15 +254,7 @@ const ROWS: readonly Row[] = [
       const section = GUIDE_SECTIONS.find(candidate => candidate === (raw.section === 'owner' ? 'user' : raw.section))
       if (raw.section !== undefined && !section) return { deny: `section must be one of ${GUIDE_SECTIONS.join(', ')}.` }
       const project = await call.project()
-      const guide = guideFor(
-        section,
-        project.settings.docs.shadow.length ? 'shadow' : project.settings.docs.dirs.length > 0,
-        project.settings.files,
-        call.level,
-      )
-      const showPlacement = !section || section === 'knowledge' || section === 'records'
-      const prefix = showPlacement ? `${knowledgePlacement(project.settings.knowledge, project.settings.files.owner)}\n\n` : ''
-      return { result: prefix + guide.trimEnd() }
+      return { result: guideText(project.settings, section, call.level) }
     },
   },
   {

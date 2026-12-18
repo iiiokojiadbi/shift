@@ -8,9 +8,12 @@ import { markdownSource } from '../markdown-source'
 
 // Only the sanitizer prefixes IDs, keeping the generated footnote links and targets in sync.
 const processor = markdownSource().use(rehype, { clobberPrefix: '' }).use(sanitize)
+// Built-in templates use angle brackets for placeholders such as runbook-<subject>.md.
+const instructions = processor().data('micromarkExtensions', [{ disable: { null: ['htmlFlow', 'htmlText'] } }])
 
-export function markdown(text: string, linkCases: boolean | string[] = false) {
-  const safe = processor.runSync(processor.parse(text))
+export function markdown(text: string, linkCases: boolean | string[] = false, kind?: 'instructions') {
+  const parser = kind === 'instructions' ? instructions : processor
+  const safe = parser.runSync(parser.parse(text))
   if (linkCases) {
     const ids = Array.isArray(linkCases) ? new Set(linkCases) : undefined
     findAndReplace(
@@ -77,8 +80,8 @@ export function noteBlocks(text: string) {
   return blocks
 }
 
-export function fragment(text: string, linkCases: boolean | string[] = false) {
-  const tree = markdown(text, linkCases)
+export function fragment(text: string, linkCases: boolean | string[] = false, kind?: 'instructions') {
+  const tree = markdown(text, linkCases, kind)
   return tree.children.length ? toDom(tree, { fragment: true }) : document.createDocumentFragment()
 }
 
