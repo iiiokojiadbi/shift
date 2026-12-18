@@ -108,13 +108,41 @@
   font-size: 12px;
   margin-bottom: 5px;
 }
+.note, .group {
+  --indent: calc(min(3, var(--depth)) * 14px);
+  position: relative;
+  padding-inline-start: calc(12px + var(--indent));
+  border-top: 1px solid var(--line);
+}
+.group {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--sub);
+  padding-block: 12px 8px;
+}
+.note::before, .group::before {
+  content: "";
+  position: absolute;
+  inset-block: -1px 0;
+  inset-inline-start: var(--indent);
+  width: min(1px, var(--indent));
+  background: var(--border);
+  pointer-events: none;
+}
+.context {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  clip-path: inset(50%);
+  overflow: hidden;
+  white-space: nowrap;
+}
 .note {
   width: 100%;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 2px;
   border-radius: 0;
-  border-top: 1px solid var(--line);
 }
 .note:focus-visible {
   outline-offset: -2px;
@@ -123,7 +151,7 @@
   cursor: default;
 }
 /* On the sheet the first tap takes the reader straight to the text. */
-[data-annotated]:not([data-narrow]) .note:not([aria-pressed="true"], [aria-disabled="true"]) > :is(small, span:last-child) {
+[data-annotated]:not([data-narrow]) .note:not([aria-pressed="true"], [aria-disabled="true"]) > span:last-child {
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
@@ -165,7 +193,7 @@
 }
 .note[data-review] {
   border-inline-start: 2px dashed var(--warning);
-  padding-inline-start: 10px;
+  padding-inline-start: calc(10px + var(--indent));
 }
 .marks {
   position: absolute;

@@ -127,7 +127,6 @@ export function Annotations(props: PanelProps) {
   let panel!: HTMLDialogElement
   let origin: HTMLButtonElement | undefined
   let layoutMarkers: (() => void) | undefined
-  const roots = new Set(rows.map(row => row.parents[0]).filter(Boolean))
   createEffect(
     () => (props.visible ? (props.narrow ? 'sheet' : 'side') : 'closed'),
     view => {
@@ -480,15 +479,23 @@ export function Annotations(props: PanelProps) {
             {fileReview ? t('noteFileReview') : description}
           </div>
         )}
-        {rows.map((row, i) => {
-          const { label, parents, hint, review, first, after } = row
+        {rows.flatMap((row, i) => {
+          const { label, parents, hint, review, first, after, depth, headings } = row
           const range = review?.candidate
-          const context = parents.slice(roots.size === 1 ? 1 : 0)
+          const context = parents.join(' / ')
           const canJump = !!offset(row)
-          return (
+          // Keep all cards in one keyboard list, including across group headings.
+          return [
+            ...headings.map((heading, j) => (
+              <div class={styles.group} style={{ '--depth': depth - headings.length + j }}>
+                {heading}
+              </div>
+            )),
             <button
               type="button"
               class={styles.note}
+              title={context || undefined}
+              style={{ '--depth': depth }}
               data-review={!!review || undefined}
               data-pin={hint?.pin || undefined}
               ref={el => {
@@ -500,7 +507,7 @@ export function Annotations(props: PanelProps) {
               aria-pressed={current() === i ? 'true' : 'false'}
               onClick={() => jump(i)}
             >
-              {context.length > 0 && <small>{context.join(' / ')}</small>}
+              {context && <span class={styles.context}>{context}</span>}
               <span class={styles.title}>
                 {review ? icon('alert') : hint?.pin ? icon('pin') : hint?.first !== undefined ? icon('quote') : null}
                 <strong>{label}</strong>
@@ -516,8 +523,8 @@ export function Annotations(props: PanelProps) {
                   {hint?.summary || (!hint?.pin && t('notePassage'))}
                 </span>
               )}
-            </button>
-          )
+            </button>,
+          ]
         })}
       </div>
     </dialog>

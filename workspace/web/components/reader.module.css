@@ -217,7 +217,8 @@
   color: var(--accent);
   background: var(--active);
 }
-.toggle span {
+.toggle small {
+  color: inherit;
   font-size: 11px;
   text-align: center;
   padding-inline: 4px;

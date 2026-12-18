@@ -106,7 +106,7 @@
   transform: translateY(-50%);
   height: 3px;
   border-radius: 2px;
-  color: var(--drop-indicator);
+  color: var(--accent);
   background: currentColor;
   box-shadow: 0 0 0 1px var(--panel);
 }

@@ -29,7 +29,7 @@ export function Action(props: ActionProps) {
       onClick={() => run(props.action)}
     >
       {props.symbol && icon(props.symbol)}
-      {!props.compact && <span>{props.label}</span>}
+      {!props.compact && <span class="control-label">{props.label}</span>}
     </Button>
   )
 }
@@ -57,7 +57,7 @@ export function Choice(props: ChoiceProps) {
       <SelectContent>
         {items().map(item => (
           <SelectItem value={item.value}>
-            {item.label}
+            <span class="control-label">{item.label}</span>
             <SelectItemIndicator>{icon('check')}</SelectItemIndicator>
           </SelectItem>
         ))}
@@ -77,7 +77,11 @@ export function Segments(props: ChoiceProps) {
     >
       <SegmentedControlIndicator />
       <For each={Object.keys(props.options)}>
-        {value => <SegmentedControlItem value={value}>{props.options[value]}</SegmentedControlItem>}
+        {value => (
+          <SegmentedControlItem value={value}>
+            <span class="control-label">{props.options[value]}</span>
+          </SegmentedControlItem>
+        )}
       </For>
     </SegmentedControl>
   )
@@ -178,9 +182,11 @@ export function Confirmation(props: {
         <DialogTitle>{props.title}</DialogTitle>
         <p>{props.message}</p>
         <div>
-          <Button onClick={props.cancel}>{props.cancelLabel}</Button>
+          <Button onClick={props.cancel}>
+            <span class="control-label">{props.cancelLabel}</span>
+          </Button>
           <Button data-variant="solid" onClick={props.accept}>
-            {props.acceptLabel}
+            <span class="control-label">{props.acceptLabel}</span>
           </Button>
         </div>
       </DialogContent>

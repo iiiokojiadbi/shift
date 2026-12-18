@@ -24,7 +24,6 @@
   --note-tint: #116b631a;
   --accent: var(--ui-primary);
   --warning: #985609;
-  --drop-indicator: #2563eb;
   --rail: 272px;
   --sheet-shadow: 0 1px 2px #14353408, 0 4px 12px #14353404;
   color: var(--ink);
@@ -47,6 +46,5 @@ body {
   --ui-ring: #55bda9;
   --active: #1e433f;
   --note-tint: #77dcc624;
-  --drop-indicator: #8db7ff;
   --warning: #f3b963;
 }

@@ -379,7 +379,7 @@ function TextView(props: Reader) {
               aria-expanded={visible() ? 'true' : 'false'}
               onClick={() => setExpanded(!visible())}
             >
-              {icon('layers')} {t('notes')} <span>{current.count}</span>
+              {icon('layers')} <span class="control-label">{t('notes')}</span> <small>{current.count}</small>
               {current.fileReview || current.rows.some(row => row.review) ? icon('alert') : null}
             </button>
           )}

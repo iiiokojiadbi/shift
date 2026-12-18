@@ -221,16 +221,19 @@ nav.addEventListener('keydown', event => {
   const parent = folded?.parentElement.closest('[aria-expanded="false"] + .nav-items')
   if (folded) (parent || folded).previousElementSibling.focus()
 })
-function group(key, caption, symbol, children, folder = typeof caption === 'string') {
+function group(key, caption, symbol, children) {
+  const folder = typeof caption === 'string'
+  const category = KNOWLEDGE_GROUPS.includes(key)
   const box = el('div', '', 'nav-group')
-  let expanded = expandedGroups.get(key) ?? !folder
+  let expanded = expandedGroups.get(key) ?? !(folder || category)
   const head = button(caption, toggleGroup, symbol, folder ? 'folder' : 'tree-head')
   function toggleGroup() {
     expanded = !expanded
     expandedGroups.set(key, expanded)
     head.setAttribute('aria-expanded', String(expanded))
   }
-  if (folder && typeof caption === 'string') head.title = caption
+  if (folder) head.title = caption
+  if (category) head.classList.add('category')
   head.append(icon('right'))
   head.setAttribute('aria-expanded', String(expanded))
   const items = el('div', '', 'nav-items')
@@ -314,18 +317,14 @@ function sidebar() {
       ),
     )
   if (links.length) groups.push(group('documentation', () => `${t('documentation')} (${docs.length})`, 'folder', links))
-  if (knowledge.length) {
-    const categories = []
-    for (const kind of KNOWLEDGE_GROUPS) {
-      const files = knowledge.filter(({ path }) => knowledgeGroup(path.split('/').pop()) === kind)
-      if (!files.length) continue
-      const buttons = files.map(({ path, line }) => {
-        const title = line.split(' — ')[1]?.trim() || path.split('/').pop()
-        return file(path, title)
-      })
-      categories.push(group(`knowledge/${kind}`, () => t(kind), 'folder', buttons, true))
-    }
-    groups.push(group('knowledge', () => `${t('knowledge')} (${knowledge.length})`, 'book', categories))
+  for (const kind of KNOWLEDGE_GROUPS) {
+    const files = knowledge.filter(({ path }) => knowledgeGroup(path.split('/').pop()) === kind)
+    if (!files.length) continue
+    const buttons = files.map(({ path, line }) => {
+      const title = line.split(' — ')[1]?.trim() || path.split('/').pop()
+      return file(path, title)
+    })
+    groups.push(group(kind, () => `${t(kind)} (${files.length})`, kind, buttons))
   }
   topics.replaceChildren(
     ...groups,

@@ -28,6 +28,18 @@ pre {
 :where(button:not([data-slot])):focus-visible {
   outline: 2px solid var(--ui-ring);
 }
+/* Fields also have a one-pixel border in the focus color. */
+:where([data-slot="input"], [data-slot="textarea"], [data-slot="select-trigger"]):focus-visible {
+  outline-width: 1px;
+}
+/* Center capitals on the icon while preserving the original line height. */
+@supports (text-box: trim-both cap alphabetic) {
+  .control-label,
+  [data-slot="select-value"] {
+    text-box: trim-both cap alphabetic;
+    padding-block: calc((1lh - 1cap) / 2);
+  }
+}
 svg {
   width: 16px;
   height: 16px;
@@ -184,19 +196,22 @@ header {
 #nav [aria-expanded="false"] + .nav-items {
   display: none;
 }
-/* The compact rail needs the icons as anchors for its group previews. */
-#nav:not([data-compact]) :is(h3, #project-topics button) {
+/* Keep the three category icons visible in both sidebar layouts. */
+#nav:not([data-compact]) :is(h3, #project-topics button:not(.category)) {
   padding-inline-start: 12px;
   white-space: normal;
   overflow-wrap: anywhere;
 }
-#nav:not([data-compact]) :is(h3, #project-topics button) > svg:first-child {
+#nav:not([data-compact]) :is(h3, #project-topics button:not(.category)) > svg:first-child {
   display: none;
 }
 #nav:not([data-compact]) .nav-items {
   margin-inline-start: 12px;
   border-inline-start: 1px solid var(--line);
   padding-inline-start: 4px;
+}
+#nav:not([data-compact]) .category + .nav-items {
+  margin-inline-start: 36px;
 }
 #shell {
   --sidebar-width: var(--rail);
@@ -283,11 +298,12 @@ main {
   overflow-wrap: anywhere;
 }
 .filters {
+  --below-filters: 16px;
   display: flex;
   align-items: center;
   gap: 10px;
   flex-wrap: wrap;
-  margin-bottom: 16px;
+  margin-bottom: var(--below-filters);
 }
 .filter-actions {
   display: flex;
@@ -299,9 +315,6 @@ main {
 }
 .filter-actions:not(:has(button)) {
   display: none;
-}
-#content:not(:has(> .board)) .filter-actions {
-  flex-basis: 100%;
 }
 .filters .new-case {
   margin-left: auto;
@@ -355,8 +368,10 @@ main {
   outline-offset: -2px;
 }
 .column.drop {
-  border-color: var(--drop-indicator);
-  box-shadow: inset 0 0 0 1px var(--drop-indicator);
+  background: color-mix(in srgb, var(--accent) 8%, var(--active));
+}
+.column.drop h3 {
+  color: var(--accent);
 }
 .column h3 {
   display: flex;
@@ -535,13 +550,36 @@ pre {
     14px / 1.65 ui-monospace,
     monospace;
 }
+/* Measure the usable workspace after the sidebar, padding and scrollbar. */
+main {
+  container-type: inline-size;
+}
 /* Center on the viewport while there is room on both sides of the text. */
 .reading,
 #content:has(> .filters):not(:has(> .board)) {
-  --center-space: calc(100% - var(--sidebar-width));
+  --center-space: calc(100cqi - var(--sidebar-width));
   --page-width: clamp(40rem, var(--center-space), 48rem);
+  --page-start: max(0px, (var(--center-space) - var(--page-width)) / 2);
+  --workspace-width: calc(100cqi - var(--page-start));
+  --action-gap: 20px;
   max-width: var(--page-width);
-  margin-inline-start: max(0px, (var(--center-space) - var(--page-width)) / 2);
+  margin-inline-start: var(--page-start);
+}
+/* Filters may continue into the margin. Keep the rows themselves centered. */
+#content:not(:has(> .board)) > .filters {
+  width: var(--workspace-width);
+  position: relative;
+}
+@media (min-width: 1120px) and (min-width: 70rem) {
+  #content:not(:has(> .board)) > .filters .new-case {
+    position: absolute;
+    inset-inline-start: calc(var(--page-width) + var(--action-gap));
+    top: calc(100% + var(--below-filters));
+    max-width: calc(100% - var(--page-width) - var(--action-gap));
+  }
+  #content:not(:has(> .board)) > .filters .filter-actions {
+    display: contents;
+  }
 }
 .reading > strong + small {
   display: block;
@@ -649,6 +687,13 @@ pre {
     position: relative;
     width: 272px;
     z-index: 1;
+    border-radius: var(--ui-radius);
+  }
+  .collapsed #nav .preview button:focus-visible {
+    outline-offset: -2px;
+  }
+  .collapsed #nav .preview:has(> .category) {
+    width: var(--flyout);
   }
   .collapsed #nav .preview > [aria-expanded] svg:last-child {
     transform: rotate(90deg);
@@ -664,6 +709,7 @@ pre {
     overflow-y: auto;
     overscroll-behavior: contain;
     padding: 4px;
+    border-radius: var(--ui-radius);
   }
   .collapsed #nav .nav-items > :last-child {
     margin-bottom: 0;
@@ -794,7 +840,7 @@ pre {
     -webkit-line-clamp: 2;
   }
   .filters {
-    margin-bottom: 12px;
+    --below-filters: 12px;
   }
   .filters [data-slot="segmented-control"] {
     width: 100%;

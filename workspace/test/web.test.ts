@@ -322,6 +322,54 @@ test('a knowledge link after a single backslash heading keeps that target and it
   ])
 })
 
+test('note cards introduce their own branches and missing parents appear once per branch', () => {
+  const text = '# Guide\n## Settings\n### Read\nText\n### Save\n## Other\n### Settings\n#### Read\n#### Save'
+  const hints = {
+    description: '',
+    sections: [
+      { title: 'Guide → Settings', summary: 'Start' },
+      { title: 'Guide → Settings → Read', summary: 'Open' },
+      { title: 'A → B', first: 3, after: 4, summary: 'Passage' },
+      { title: 'Guide → Settings → Save', summary: 'Commit' },
+      { title: 'Guide → Other → Settings → Read', summary: 'Other read' },
+    ],
+    reviews: [
+      { title: 'Guide → Other → Settings → Save', reason: 'changed' },
+      { title: 'Missing → Save', reason: 'missing' },
+    ],
+  }
+  const rows = marginNotes(text, true, hints)
+  expect(rows.map(r => [r.label, r.depth, r.headings])).toEqual([
+    ['Settings', 0, []],
+    ['Read', 1, []],
+    ['A → B', 0, []],
+    ['Save', 1, ['Settings']],
+    ['Read', 2, ['Other', 'Settings']],
+    ['Save', 2, []],
+    ['Missing → Save', 0, []],
+  ])
+  const excerpt = marginNotes(text, true, hints, { first: 2, after: 5 })
+  expect(excerpt.map(row => row.headings)).toEqual([['Settings'], [], ['Settings']])
+  expect(excerpt[0]!.parents).toEqual(['Guide', 'Settings'])
+})
+
+test('a single annotated branch is not necessarily the file title', () => {
+  const hints = {
+    description: '',
+    sections: [
+      { title: 'Settings → Read', summary: 'Open' },
+      { title: 'Settings → Save', summary: 'Commit' },
+    ],
+  }
+  for (const text of ['## Settings\n### Read\n### Save\n## Other', '# Settings\n## Read\n## Save\n# Other']) {
+    const rows = marginNotes(text, true, hints)
+    expect(rows.map(row => [row.depth, row.headings])).toEqual([
+      [1, ['Settings']],
+      [1, []],
+    ])
+  }
+})
+
 test('margin notes use exact file lines, including excerpt offsets, repeated titles, pins and ambiguous reviews', () => {
   const source = ['# A', '## Repeat', 'Intro', '# B', '## Repeat', 'Start', 'End', '## Same', '## Same'].join('\r\n')
   const hints = {

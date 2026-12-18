@@ -68,6 +68,7 @@ export function mapLabels(text: string, snapshot: ShadowIndex) {
 
 export interface HintNode {
   label: string
+  fileTitle?: boolean
   line?: number
   hint?: ShadowSection
   review?: ShadowReview
@@ -83,6 +84,9 @@ export function hintTree(text: string, mode: HeadingMode, hints: ShadowHints) {
   for (const hint of hints.sections) pending.set(hint.title, { label: hint.title, hint, children: [] })
   for (const review of hints.reviews ?? []) if (review.title) pending.set(review.title, { label: review.title, review, children: [] })
   const headings = shadowHeadings(text, mode)
+  // Identify the document title before filtering out branches without notes.
+  const first = headings[0]
+  const titleLine = first?.level === 1 && headings.findLast(h => h.level === 1) === first ? first.line : undefined
   const seen = new Set<string>()
   const duplicates = new Set<string>()
   for (const { address } of headings) {
@@ -95,6 +99,7 @@ export function hintTree(text: string, mode: HeadingMode, hints: ShadowHints) {
     const node: HintNode = real ? item : { label: title, children: [] }
     node.label = title
     if (real) node.line = line - 1
+    else if (line === titleLine) node.fileTitle = true
     stack.length = chain.length - 1
     stack.push(node)
     if (!real) continue
@@ -111,6 +116,8 @@ export function hintTree(text: string, mode: HeadingMode, hints: ShadowHints) {
 export interface MarginNote {
   label: string
   parents: string[]
+  depth: number
+  headings: string[]
   hint?: ShadowSection
   review?: ShadowReview
   first?: number
@@ -119,21 +126,28 @@ export interface MarginNote {
 
 // Keep file coordinates even for an excerpt. A candidate is never a jump target.
 export function marginNotes(text: string, mode: HeadingMode, hints: ShadowHints, part?: { first: number; after?: number }) {
-  const rows: MarginNote[] = []
-  function collect(nodes: HintNode[], parents: string[]) {
+  const rows: { node: HintNode; parents: HintNode[]; first?: number; after?: number }[] = []
+  function collect(nodes: HintNode[], parents: HintNode[]) {
     for (const node of nodes) {
-      const { label, hint, review } = node
-      const first = hint?.first ?? node.line
-      const after = hint?.after ?? (first === undefined ? undefined : first + 1)
-      if (hint || review) {
-        const inView = first !== undefined && first >= (part?.first ?? 0) && (after ?? Infinity) <= (part?.after ?? Infinity)
-        if (!part || inView) rows.push({ label, parents, hint, review, first, after })
-      }
-      collect(node.children, [...parents, label])
+      const first = node.hint?.first ?? node.line
+      const after = node.hint?.after ?? (first === undefined ? undefined : first + 1)
+      const inView = !part || (first !== undefined && first >= part.first && (after ?? Infinity) <= (part.after ?? Infinity))
+      if ((node.hint || node.review) && inView) rows.push({ node, parents, first, after })
+      collect(node.children, [...parents, node])
     }
   }
   collect(hintTree(text, mode, hints), [])
-  return rows.sort((a, b) => (a.first ?? Infinity) - (b.first ?? Infinity))
+  rows.sort((a, b) => (a.first ?? Infinity) - (b.first ?? Infinity))
+  // Only a contiguous run of cards can share a heading. An inserted passage
+  // breaks the run, and an excerpt can omit a parent's own card.
+  let previous: HintNode[] = []
+  return rows.map(({ node, parents, first, after }): MarginNote => {
+    const branch = parents.filter(parent => !parent.fileTitle)
+    const headings = branch.filter((parent, i) => parent !== previous[i]).map(parent => parent.label)
+    previous = [...branch, node]
+    const { label, hint, review } = node
+    return { label, parents: parents.map(parent => parent.label), depth: branch.length, headings, hint, review, first, after }
+  })
 }
 
 // Markdown parsing and heading discovery use different grammars. Match source

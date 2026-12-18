@@ -138,6 +138,37 @@ test('moving a case with the keyboard updates both columns after save', async t 
   assert.deepEqual(await counts(), ['0', '0', '0', '1'])
 })
 
+test('a drag tints the destination without a frame and clears it on cancel', async t => {
+  const { page, url, run } = await workspace(t)
+  run('case', 'create', 'Keep here')
+  await page.goto(url)
+  const target = page.locator('[data-status=Done]')
+  const colors = () =>
+    target.evaluate(el => {
+      const style = getComputedStyle(el)
+      return [style.backgroundColor, getComputedStyle(el.querySelector('h3')).color, style.borderColor, style.boxShadow]
+    })
+  for (const dark of [false, true]) {
+    if (dark) await page.locator('#theme button').last().click()
+    const before = await colors()
+    await page.locator('.card').hover()
+    const box = await target.boundingBox()
+    await page.mouse.down()
+    await page.mouse.move(box.x + box.width / 2, box.y + 60, { steps: 14 })
+    await page.mouse.move(box.x + box.width / 2, box.y + 70)
+    await page.locator('.column.drop').waitFor()
+    const during = await colors()
+    assert.notEqual(during[0], before[0])
+    assert.notEqual(during[1], before[1])
+    assert.deepEqual(during.slice(2), before.slice(2))
+    await page.keyboard.press('Escape')
+    await page.mouse.up()
+    await page.locator('.column.drop').waitFor({ state: 'hidden' })
+    assert.deepEqual(await colors(), before)
+    assert.equal(await target.locator('.card').count(), 0)
+  }
+})
+
 test('the sidebar opens projects and leaves browser shortcuts alone', async t => {
   const { page, url } = await workspace(t)
   await page.goto(url)
@@ -279,6 +310,11 @@ test('collapsed navigation previews the nearest group over the board without mov
   await page.mouse.move(500, 20)
   await reveal(folder)
   assert.ok(await file.isVisible())
+  const corners = await folder.evaluate(el =>
+    [el, el.parentElement, el.nextElementSibling].map(node => getComputedStyle(node).borderRadius),
+  )
+  assert.notEqual(corners[0], '0px')
+  assert.deepEqual(corners, [corners[0], corners[0], corners[0]])
   const siblings = page.locator('.tree-head').last()
   const nextIcon = await siblings.locator('svg').first().boundingBox()
   assert.ok((await file.boundingBox()).x > nextIcon.x + nextIcon.width)
@@ -1379,6 +1415,59 @@ test('long titles and criteria wrap in place, checks do not duplicate text, and 
   const saved = run('case', 'show', item.id)
   assert.equal(saved.criteria, `- [x] **${text}**\nSecond`)
   assert.equal(saved.title, 'Revised')
+})
+
+test('idea search shares the first heading row on wide screens and keeps drafts reachable', async t => {
+  const { page, run, url } = await workspace(t)
+  run('idea', 'create', 'Planning', ...Array.from({ length: 40 }, (_, i) => ['--point', 'Note ' + i]).flat())
+  await page.goto(url)
+  await page.locator('[data-page=ideas]').click()
+  const search = page.locator('[name=ideaSearch]')
+  const heading = page.locator('[data-idea] h2').first()
+  for (const width of [1406, 1280, 1024, 320]) {
+    await page.setViewportSize({ width, height: 640 })
+    const title = await heading.boundingBox()
+    const field = await search.boundingBox()
+    if (width >= 1280) {
+      assert.ok(field.x > title.x + title.width)
+      assert.ok(Math.abs(title.y - field.y) < 2)
+    } else assert.ok(field.y + field.height < title.y)
+    assert.ok(field.x + field.width <= width)
+  }
+  await page.setViewportSize({ width: 1406, height: 640 })
+  await page.locator('[name=idea]').click()
+  await page.keyboard.type('Draft')
+  const save = page.getByRole('button', { name: 'Сохранить', exact: true })
+  await save.waitFor()
+  assert.ok(await page.evaluate(() => scrollY > 100))
+  for (const item of [search, save]) {
+    const box = await item.boundingBox()
+    assert.ok(box.x > (await heading.boundingBox()).x + (await heading.boundingBox()).width)
+    assert.ok(box.y >= 0 && box.y + box.height < 640)
+  }
+  await search.fill('Note 28')
+  await page.getByText('Note 28', { exact: true }).waitFor()
+  assert.ok(await page.locator('[name=idea]').getByText('Draft').isVisible())
+})
+
+test('the project prefix and idea search keep a thin visible focus ring in both themes', async t => {
+  const { page, url } = await workspace(t)
+  await page.goto(url)
+  await page.locator('[data-page=ideas]').click()
+  for (const dark of [false, true]) {
+    if (dark) await page.locator('#theme button').last().click()
+    for (const name of ['ideaSearch', 'prefix']) {
+      if (name === 'prefix') await page.locator('#project-settings').press('Enter')
+      const input = page.locator('input[name=' + name + ']')
+      await input.focus()
+      const ring = await input.evaluate(el => {
+        const style = getComputedStyle(el)
+        return [style.outlineWidth, style.outlineStyle, style.borderTopWidth, style.outlineColor === style.borderTopColor]
+      })
+      assert.deepEqual(ring, ['1px', 'solid', '1px', true])
+      if (name === 'prefix') await page.keyboard.press('Escape')
+    }
+  }
 })
 
 test('project prefixes, multiple sources and epic membership work from either side of the board', async t => {
@@ -2887,6 +2976,37 @@ test('unnamed and migrated permanent groups start shared and a moved rule adopts
   assert.match(run('decisions'), /Other\n {2}Permanent main\n- Old\n {2}Permanent main\n- Added\n {2}Permanent main/)
 })
 
+test('capital letters and icons share the vertical center of toolbar buttons', async t => {
+  const { page, url } = await workspace(t)
+  await page.setViewportSize({ width: 1440, height: 800 })
+  await page.goto(url)
+  await page.locator('[data-page=list]').click()
+  await page.locator('.new-case').waitFor()
+  for (const language of ['ru', 'en']) {
+    await page.locator('button[lang=' + language + ']').click()
+    const offCenter = await page.locator('.filters button').evaluateAll(buttons => {
+      const center = el => {
+        const rect = el.getBoundingClientRect()
+        return rect.top + rect.height / 2
+      }
+      return buttons
+        .filter(button => {
+          // Measure the font's capital height from the actual baseline.
+          const probe = document.createElement('span')
+          probe.style.cssText = 'display:inline-block;width:0;height:1cap;vertical-align:baseline'
+          button.querySelector('span').append(probe)
+          const middle = center(button)
+          const offset = Math.abs(center(probe) - middle)
+          probe.remove()
+          const icon = button.querySelector('svg')
+          return offset > 0.5 || (icon && Math.abs(center(icon) - middle) > 0.5)
+        })
+        .map(button => button.textContent)
+    })
+    assert.deepEqual(offCenter, [])
+  }
+})
+
 test('board filters reflow at 320px with larger browser fonts in both languages', async t => {
   const { page, run, url } = await workspace(t)
   run('case', 'create', 'Finished', '--status', 'Done')
@@ -2931,10 +3051,10 @@ test('board filters reflow at 320px with larger browser fonts in both languages'
   }
 })
 
-test('reset filters shares the second row with new case', async t => {
+test('filters can use the right margin while new case starts next to the first row', async t => {
   const { page, url, run } = await workspace(t)
   run('case', 'create', 'Open')
-  run('case', 'create', 'Finished', '--status', 'Done')
+  const done = run('case', 'create', 'Finished', '--status', 'Done')
   await page.setViewportSize({ width: 1600, height: 800 })
   await page.goto(url)
   await page.locator('[data-page=list]').click()
@@ -2945,7 +3065,23 @@ test('reset filters shares the second row with new case', async t => {
   await page.locator('.filters').getByText('Незавершенные').click()
   await reset.waitFor()
   assert.deepEqual(await create.boundingBox(), before)
-  for (const width of [1600, 1024, 390, 320]) {
+  const checkReset = async () => {
+    const status = await page.locator('.filters [role=combobox]').last().boundingBox()
+    const clear = await reset.boundingBox()
+    const canvas = await page.locator('#content').boundingBox()
+    assert.equal(clear.y, status.y)
+    assert.ok(clear.x > status.x + status.width && clear.x + clear.width > canvas.x + canvas.width)
+    assert.ok(clear.x + clear.width <= page.viewportSize().width)
+  }
+  for (const width of [1600, 1406, 1280, 1120]) {
+    await page.setViewportSize({ width, height: 790 })
+    const row = await page.locator('.case-row').first().boundingBox()
+    const button = await create.boundingBox()
+    assert.equal(button.y, row.y)
+    assert.ok(button.x > row.x + row.width && button.x + button.width <= width)
+    if (width >= 1280) await checkReset()
+  }
+  for (const width of [1024, 390, 320]) {
     await page.setViewportSize({ width, height: 790 })
     const left = await reset.boundingBox()
     const right = await create.boundingBox()
@@ -2957,6 +3093,71 @@ test('reset filters shares the second row with new case', async t => {
   await reset.click()
   await reset.waitFor({ state: 'hidden' })
   assert.equal(await page.locator('.case-row').count(), 2)
+  await page.setViewportSize({ width: 1406, height: 790 })
+  run('case', 'archive', done.id, '--revision', String(done.revision))
+  await page.locator('[data-page=archive]').click()
+  await create.waitFor({ state: 'hidden' })
+  await page.locator('.filters').getByText('Незавершенные').click()
+  await reset.waitFor()
+  await checkReset()
+  await reset.click()
+  await page.locator('.case-row').getByText('Finished').waitFor()
+})
+
+test('runbooks, experience and mechanisms have independent sidebar icons and previews', async t => {
+  const { cwd, page, url } = await workspace(t)
+  const map = ['# Map', '<!-- shift:docs — generated -->', '## Knowledge']
+  await mkdir(join(cwd, '.shift/knowledge'))
+  for (const [kind, title] of [
+    ['runbook', 'Deploy'],
+    ['experience', 'Timeouts'],
+    ['mechanism', 'Queue'],
+  ]) {
+    const path = `.shift/knowledge/${kind}-example.md`
+    await writeFile(join(cwd, path), '# ' + title)
+    map.push(`- \`${path}\` — ${title}`)
+  }
+  await writeFile(join(cwd, '.shift/SHIFT.md'), [...map, '<!-- /shift:docs -->', ''].join('\n'))
+  await page.goto(url)
+  const groups = page.locator('#nav .tree-head.category')
+  const icons = async () => {
+    const paths = await groups.locator('svg:first-child:visible path').evaluateAll(nodes => nodes.map(node => node.getAttribute('d')))
+    assert.equal(new Set(paths).size, 3)
+    assert.ok(paths.every(Boolean))
+  }
+  await groups.last().waitFor()
+  assert.equal(
+    await page
+      .locator('#nav')
+      .getByText(/^Знания/)
+      .count(),
+    0,
+  )
+  assert.deepEqual(await groups.allTextContents(), ['Процедуры (1)', 'Опыт (1)', 'Механизмы (1)'])
+  await icons()
+  await groups.first().click()
+  await groups.last().click()
+  await page.locator('button[lang=en]').click()
+  assert.deepEqual(await groups.allTextContents(), ['Runbooks (1)', 'Experience (1)', 'Mechanisms (1)'])
+  const file = title => page.locator('#nav').getByRole('button', { name: title, exact: true })
+  assert.ok(await file('Deploy').isVisible())
+  assert.ok(await file('Queue').isVisible())
+  assert.ok(await file('Timeouts').isHidden())
+  await page.locator('#theme button').last().click()
+  await page.locator('#collapse button').click()
+  await icons()
+  await file('Deploy').focus()
+  await page.keyboard.press('Tab')
+  await file('Timeouts').waitFor()
+  await page.keyboard.press('Tab')
+  assert.ok(await file('Timeouts').evaluate(node => node === document.activeElement))
+  await page.keyboard.press('Escape')
+  assert.ok(await groups.nth(1).evaluate(node => node === document.activeElement))
+  await page.setViewportSize({ width: 320, height: 640 })
+  await page.locator('#collapse button').click()
+  await icons()
+  await groups.nth(1).click()
+  await file('Timeouts').waitFor()
 })
 
 test('knowledge has its own navigation and links to a document section without editing Markdown', async t => {
@@ -2987,9 +3188,10 @@ test('knowledge has its own navigation and links to a document section without e
   await writeFile(join(cwd, file), '# Traps\n\n## Verify\n\nLocal detail')
   await page.goto(url)
   const button = name => page.getByRole('button', { name, exact: true })
-  await page.locator('#nav .tree-head', { hasText: 'Знания (1)' }).waitFor()
+  await page.locator('#nav .tree-head', { hasText: 'Опыт (1)' }).waitFor()
+  assert.equal(await page.locator('#nav .category').count(), 1)
   await page.locator('#nav .tree-head', { hasText: 'Документация (1)' }).waitFor()
-  await button('Опыт').click()
+  await button('Опыт (1)').click()
   await button('Traps').click()
   await button('Добавить связь').click()
   await page.locator('[aria-label="Секция"]').click()
@@ -3054,7 +3256,7 @@ test('a runbook links to experience and to a mapped private document from the sa
   await writeFile(join(cwd, doc), '# Build\n## Packaging\nPackaging details.')
   await page.goto(url)
   const button = name => page.getByRole('button', { name, exact: true })
-  await button('Процедуры').click()
+  await button('Процедуры (1)').click()
   await button('Build steps').click()
   const connect = async (target, heading) => {
     await button('Добавить связь').click()
@@ -3091,7 +3293,7 @@ test('a runbook links to experience and to a mapped private document from the sa
     await page.locator(`[aria-label="${field}"]`).click()
     await page.getByRole('option', { name, exact: true }).click()
   }
-  await button('Опыт').click()
+  await button('Опыт (1)').click()
   await button('Checks').click()
   await button('Добавить связь').click()
   await pick('Файл', 'runbook-build.md')
@@ -3142,7 +3344,7 @@ test('a standalone mechanism is visible in Native without a links panel or manag
   const open = async () => {
     await page.goto(url)
     const button = name => page.getByRole('button', { name, exact: true })
-    if (!(await button('Retries').isVisible())) await button('Механизмы').click()
+    if (!(await button('Retries').isVisible())) await button('Механизмы (1)').click()
     await button('Retries').click()
     await page.getByText('Wait for confirmation.').waitFor()
     assert.equal(await button('Добавить связь').count(), 0)
@@ -3445,6 +3647,49 @@ test('memory versions show local status and open an individual commit as plain t
   await page.getByText('Update ideas').click()
   await page.locator('pre').filter({ hasText: '<b>Versioned idea</b>' }).waitFor()
   assert.equal(await page.locator('pre b').count(), 0)
+})
+
+test('nested notes share a heading and keep keyboard navigation across branches', async t => {
+  const { page, cwd, url } = await workspace(t)
+  const file = 'guide.md'
+  await writeFile(join(cwd, file), '# Guide\n## Settings\n### Read\nOpen\n### Save\nWrite\n## Other\n### Read\nInspect')
+  await writeFile(join(cwd, '.shift/settings.toml'), 'commit = true\n[docs]\ndirs = []\nshadow = ["guide.md"]')
+  const call = request => archiveCall(join(cwd, '.shift/history.db'), { file, ...request })
+  const { revision } = await call({ action: 'shadow-inspect' })
+  await call({
+    action: 'shadow-annotate',
+    revision,
+    hints: [
+      { section: 'Guide → Settings', text: 'Start here' },
+      { section: 'Guide → Settings → Read', text: 'Read details' },
+      { section: 'Guide → Settings → Save', text: 'Save details' },
+      { section: 'Guide → Other → Read', text: 'Inspect details' },
+    ],
+  })
+  await page.goto(url)
+  await page.locator('[data-page=map]').click()
+  await page.locator('article').getByRole('button', { name: file, exact: true }).click()
+  const panel = page.locator('[data-shadow-hints]')
+  const cards = panel.locator('button[aria-pressed]')
+  const titles = cards.locator('strong')
+  await titles.last().waitFor()
+  assert.deepEqual(await titles.allTextContents(), ['Settings', 'Read', 'Save', 'Read'])
+  const settings = await titles.first().boundingBox()
+  const child = await titles.nth(1).boundingBox()
+  assert.ok(child.x > settings.x)
+  assert.equal((await titles.nth(2).boundingBox()).x, child.x)
+  assert.equal(await panel.getByText('Settings', { exact: true }).count(), 1)
+  await panel.getByText('Other', { exact: true }).waitFor()
+  await panel.getByRole('button', { name: /Settings Read/ }).click()
+  await page.locator('article button[aria-pressed=true][aria-label*="Settings / Read"]').waitFor()
+  await page.keyboard.press('ArrowDown')
+  await page.keyboard.press('ArrowDown')
+  assert.ok(await cards.last().evaluate(el => el === document.activeElement))
+  await page.keyboard.press('Enter')
+  await page.locator('article button[aria-pressed=true][aria-label*="Other / Read"]').waitFor()
+  assert.equal(await panel.locator('button[tabindex="0"]').count(), 1)
+  await page.keyboard.press('ArrowUp')
+  assert.ok(await cards.nth(2).evaluate(el => el === document.activeElement))
 })
 
 test('Shadow Docs opens a unique heading path and keeps private hints outside the document', async t => {

@@ -85,7 +85,9 @@ function documentBudget(report: NonNullable<SizeTree['documents']>, navigation: 
               aria-pressed={active() === key ? 'true' : 'false'}
               onClick={() => setActive(active() === key ? null : key)}
             >
-              {t(key)} · {number(filters[key].length)}
+              <span class="control-label">
+                {t(key)} · {number(filters[key].length)}
+              </span>
             </Button>
           )}
         </For>
