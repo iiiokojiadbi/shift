@@ -2,6 +2,12 @@
 
 The adapters share the project's version number. Newest first.
 
+## 0.72.0
+
+### Added
+
+- Open [Shift → Instructions](docs/workspace.md#read-the-context) in the workspace to compare the built-in startup instructions for the main agent and workers using your project settings. **On request** shows the 12 guide sections the main agent can request separately. **Source text** shows the exact wording and any message wrapper. These controls change only the preview.
+
 ## 0.71.0
 
 ### Upgrade note

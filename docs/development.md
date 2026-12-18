@@ -122,3 +122,9 @@ For local marketplace installs, run `bun run build` and register the absolute pa
 ## Release
 
 The maintainer keeps the release procedure in the local Shift runbook **Releases**. A fresh clone includes the [catalog design](architecture.md#marketplace-catalogs) and the [release checks](../scripts/release-npm.ts). It does not include private runbooks. Obtain the procedure and publication approval from the maintainer before publishing.
+
+For an approved release, stage the complete change and run `bun run release:npm --publish --staged` in a terminal. This runs the full checks once. At the first pause, commit and push from another terminal with the usual hooks. Enter `ready` after the push. The script compares the committed tree with the checked index and requires the commit at the tip of `origin/main`.
+
+At the second pause, verify the printed tarball on the target hosts. Keep a copy for comparison with the registry download. Enter its SHA-256 only after the probes pass. The script checks the commit and the package bytes again before publishing. A failed check stops publication. After upload, verify delivery and start the updated clients. Repeat functional tests only for a new candidate or to investigate a failure.
+
+For a standalone dry run, use `bun run release:npm`. It runs its own checks and discards the package. It is optional before the staged workflow.
