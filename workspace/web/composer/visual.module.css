@@ -256,3 +256,69 @@
     text-align: center;
   }
 }
+
+.canvas :is([role="textbox"], [data-static]) {
+  caret-color: var(--accent);
+}
+.canvas :is([role="textbox"], [data-static]) ::selection {
+  background: color-mix(in srgb, var(--accent) 22%, transparent);
+}
+.canvas :is([role="textbox"], [data-static]) > * + :is(h1, h2, h3) {
+  margin-top: 1.1em;
+}
+.canvas [name="record"] h1 {
+  font-size: 1.85em;
+  letter-spacing: -0.035em;
+}
+.canvas [name="record"] h2 {
+  letter-spacing: -0.02em;
+}
+.canvas :is([role="textbox"], [data-static]) a {
+  color: var(--accent);
+}
+.canvas :not(pre) > code {
+  font-size: 0.9em;
+  padding: 0.1em 0.28em;
+}
+.canvas :is(ul, ol) > li::marker {
+  color: var(--sub);
+}
+.canvas :is(ul, ol) > li > p {
+  margin: 0;
+}
+.canvas input[type="checkbox"] {
+  accent-color: var(--accent);
+}
+
+/* Editable tables have a tableWrapper. A protected table lives in a source block. */
+.canvas :global(.tableWrapper),
+.canvas [data-source-block]:has(table) {
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: thin;
+  --table-bg: var(--panel);
+  background-image:
+    linear-gradient(to left, var(--table-bg) 50%, transparent),
+    linear-gradient(to left, color-mix(in srgb, var(--ink) 18%, transparent), transparent);
+  background-position: right center;
+  background-repeat: no-repeat;
+  background-size: 32px 100%, 16px 100%;
+  background-attachment: local, scroll;
+}
+.canvas [data-source-block]:has(table) {
+  --table-bg: var(--pale);
+}
+.canvas :is(:global(.tableWrapper), [data-source-block]) table {
+  table-layout: auto;
+  width: auto;
+  min-width: 100% !important;
+}
+.canvas :is(:global(.tableWrapper), [data-source-block]) :is(td, th) {
+  min-width: 9rem;
+  max-width: 22rem;
+  overflow-wrap: normal;
+  vertical-align: top;
+}
+.canvas :is(td, th) code {
+  white-space: nowrap;
+}

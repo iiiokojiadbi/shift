@@ -11,6 +11,7 @@ pre {
 }
 :where(button:not([data-slot])) {
   cursor: pointer;
+  border-radius: var(--ui-radius);
   font: inherit;
   color: inherit;
   border: 0;
@@ -83,7 +84,7 @@ aside {
   position: fixed;
   inset: 0 auto 0 0;
   width: var(--rail);
-  background: var(--bg);
+  background: var(--panel);
   border-right: 1px solid var(--line);
   display: flex;
   flex-direction: column;
@@ -137,14 +138,34 @@ header {
 :where(#nav) h3,
 #nav .tree-head {
   text-transform: uppercase;
-  letter-spacing: 0.035em;
+  letter-spacing: 0.02em;
   font-weight: 600;
   font-size: 11px;
   color: var(--sub);
 }
 #nav [aria-current="true"] {
   background: var(--active);
-  color: var(--ink);
+  color: var(--accent);
+  font-weight: 600;
+}
+#nav button > svg:first-child {
+  color: var(--sub);
+}
+#nav [aria-current="true"] > svg:first-child,
+#projects svg {
+  color: var(--accent);
+}
+#projects button {
+  font-size: 14px;
+}
+#projects svg {
+  width: 18px;
+  height: 18px;
+}
+#project-name {
+  font-weight: 650;
+  font-size: 17px;
+  letter-spacing: -0.02em;
 }
 #nav .tree {
   margin-top: 8px;
@@ -290,8 +311,9 @@ main {
   display: grid;
   grid-template-rows: auto minmax(0, 1fr);
   padding: 12px;
+  border-radius: 12px;
   border: 1px solid var(--line);
-  background: color-mix(in srgb, var(--ui-muted) 48%, var(--bg));
+  background: color-mix(in srgb, var(--ui-muted) 68%, var(--bg));
 }
 .cards {
   overflow-y: auto;
@@ -338,14 +360,15 @@ main {
 }
 [data-status="Hold"] h3::before {
   border-style: dashed;
+  border-color: var(--warning);
 }
 [data-status="In Progress"] h3::before {
-  border-color: var(--ink);
-  background: linear-gradient(90deg, var(--ink) 50%, transparent 50%);
+  border-color: var(--info);
+  background: linear-gradient(90deg, var(--info) 50%, transparent 50%);
 }
 [data-status="Done"] h3::before {
-  border-color: var(--ink);
-  background: var(--ink);
+  border-color: var(--accent);
+  background: var(--accent);
 }
 .empty {
   text-align: center;
@@ -357,7 +380,8 @@ main {
   background: var(--panel);
   margin-top: 10px;
   border: 1px solid var(--line);
-
+  border-radius: 9px;
+  box-shadow: var(--sheet-shadow);
   display: block;
   width: 100%;
   padding: 11px 12px;
@@ -368,7 +392,8 @@ main {
 }
 .card:hover {
   border-color: var(--ui-input);
-  background: var(--bg);
+  background: var(--panel);
+  box-shadow: 0 3px 10px #14353410;
 }
 .card strong {
   display: -webkit-box;
@@ -400,6 +425,23 @@ main {
 }
 .meta.details span {
   font-size: 11px;
+}
+.criteria-track,
+.criteria-track > span {
+  display: block;
+  border-radius: 2px;
+  height: 3px;
+  background: var(--line);
+}
+.criteria-track {
+  margin-top: 10px;
+}
+.criteria-track > span {
+  background: var(--accent);
+}
+.criteria-track + .details {
+  border-top: none;
+  padding-top: 0;
 }
 .entry {
   width: 100%;

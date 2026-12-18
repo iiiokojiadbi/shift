@@ -127,6 +127,11 @@ function Board(props: BoardProps) {
                   )}
                 </span>
                 <strong>{row.title}</strong>
+                {row.total > 0 && (
+                  <span class="criteria-track" aria-hidden="true">
+                    <span style={{ width: `${(100 * row.done) / row.total}%` }} />
+                  </span>
+                )}
                 {(row.updatedAt || row.commentCount > 0) && (
                   <span class="meta details">
                     {row.updatedAt && <span>{date(row.updatedAt)}</span>}

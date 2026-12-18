@@ -95,7 +95,7 @@ Run `sft` without arguments for a command map, `sft case` or `sft idea` for a gr
 | Saved shifts | `shift_history` |
 | Session context and Activity log | `sft contexts --kind prepared` and `sft contexts --kind read`. Open either with `sft contexts ID`. |
 
-Open the board to drag a case between columns, or use its status selector on a small screen. Each column scrolls its cards independently, keeping the status and count visible. On phones the columns stack vertically. The card moves when the server confirms the change. Filters, other cards and the scroll position stay in place. The board, list and archive share one filter bar. The list and archive also offer a status filter. Sort by ID, last update or title. Older cases have no update timestamp until their next edit.
+Open the board to drag a case between columns, or use its status selector on a small screen. If a case has acceptance criteria, its card shows the completed count and a progress bar. Each column scrolls its cards independently, keeping the status and count visible. On phones the columns stack vertically. The card moves when the server confirms the change. Filters, other cards and the scroll position stay in place. The board, list and archive share one filter bar. The list and archive also offer a status filter. Sort by ID, last update or title. Older cases have no update timestamp until their next edit.
 
 All cases groups each visible epic with its matching cases. The selected order applies at the top level and within each group. When the epic is archived or a filter hides it, its matching cases appear at the top level with the parent ID. The board and archive keep their flat layout.
 

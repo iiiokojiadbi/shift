@@ -1,6 +1,18 @@
 :root {
   color-scheme: light;
-  --bg: var(--ui-background);
+  --ui-background: #fff;
+  --ui-foreground: #202c32;
+  --ui-muted: #edf2f2;
+  --ui-muted-foreground: #596a72;
+  --ui-border: #dce4e5;
+  --ui-input: #acbdc1;
+  --ui-primary: #116b63;
+  --ui-primary-foreground: #fff;
+  --ui-ring: #21867d;
+  --ui-ring-border: var(--ui-ring);
+  --ui-radius: 8px;
+  --ui-font-sans: "Inter", "Segoe UI", system-ui, sans-serif;
+  --bg: #f6f8f8;
   --panel: var(--ui-background);
   --ink: var(--ui-foreground);
   --sub: var(--ui-muted-foreground);
@@ -8,10 +20,14 @@
   --line: var(--ui-border);
   --border: var(--ui-input);
   --pale: var(--ui-muted);
-  --active: var(--ui-muted);
+  --active: #ddf1eb;
+  --note-tint: #116b631a;
+  --info: #3f6fc4;
   --accent: var(--ui-primary);
+  --warning: #985609;
   --drop-indicator: #2563eb;
   --rail: 272px;
+  --sheet-shadow: 0 1px 2px #14353408, 0 4px 12px #14353404;
   color: var(--ink);
   background: var(--bg);
 }
@@ -20,4 +36,18 @@ body {
 }
 :root[data-theme="dark"] {
   color-scheme: dark;
+  --bg: #12191e;
+  --ui-background: #192328;
+  --ui-foreground: #e3eced;
+  --ui-muted: #233137;
+  --ui-muted-foreground: #a2b6bd;
+  --ui-border: #324248;
+  --ui-input: #586e77;
+  --ui-primary: #77dcc6;
+  --ui-primary-foreground: #0d302b;
+  --ui-ring: #55bda9;
+  --active: #1e433f;
+  --note-tint: #77dcc624;
+  --info: #7ea6e8;
+  --warning: #f3b963;
 }
