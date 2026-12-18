@@ -210,9 +210,6 @@ header {
   border-inline-start: 1px solid var(--line);
   padding-inline-start: 4px;
 }
-#nav:not([data-compact]) .category + .nav-items {
-  margin-inline-start: 36px;
-}
 #shell {
   --sidebar-width: var(--rail);
   margin-left: var(--sidebar-width);

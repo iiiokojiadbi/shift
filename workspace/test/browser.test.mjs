@@ -3192,6 +3192,7 @@ test('knowledge has its own navigation and links to a document section without e
   assert.equal(await page.locator('#nav .category').count(), 1)
   await page.locator('#nav .tree-head', { hasText: 'Документация (1)' }).waitFor()
   await button('Опыт (1)').click()
+  assert.equal((await button('Traps').boundingBox()).x, (await button('docs').boundingBox()).x)
   await button('Traps').click()
   await button('Добавить связь').click()
   await page.locator('[aria-label="Секция"]').click()
