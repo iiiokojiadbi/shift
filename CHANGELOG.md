@@ -2,6 +2,22 @@
 
 The adapters share the project's version number. Newest first.
 
+## 0.70.0
+
+### Added
+
+- Open [Shadow Docs annotations](docs/workspace.md#edit-documentation-and-user-decisions) beside a document. Select a note to find its passage or use a margin marker to open the note. The text stays centered. On smaller screens, notes open in a bottom sheet.
+
+### Changed
+
+- [Context size](docs/workspace.md#read-the-context) opens immediately and shows the previous report while updating it. The bars line up across nested rows, and the token heading stays in place when the count arrives.
+- [Runbooks, Experience and Mechanisms](docs/workspace.md#read-the-context) have separate sidebar sections. The [sidebar toggle](docs/workspace.md#open-a-project) stays within reach as you scroll.
+- On wide screens, [New case](docs/workspace.md#work-on-a-case) sits beside the case list and [idea search](docs/workspace.md#capture-an-idea) sits beside the first group. Board cards show progress on acceptance criteria and display **Moving…** until the server confirms a move.
+
+### Fixed
+
+- The [theme you choose](docs/workspace.md#configure-the-workspace) applies to both the project catalog and project pages in the same browser. Reloading a dark page no longer flashes white.
+
 ## 0.69.0
 
 ### Upgrade note
