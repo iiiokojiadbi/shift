@@ -2,6 +2,17 @@
 
 The adapters share the project's version number. Newest first.
 
+## 0.72.1
+
+### Upgrade note
+
+Let any pending shift finish and check that its letter arrived before [updating the plugin](docs/install.md#upgrade-an-existing-project). If your client requests approval for changed hooks, review them and resume the same session.
+
+### Fixed
+
+- A [continuation signal](docs/concept.md#the-loop) now names the expected shift. If its letter is missing, the signal tells the agent to stop and report it. This prevents a lone signal from directing the agent to follow an earlier letter.
+- When the private working letter has changed since the shift was accepted, Shift keeps the original snapshot and asks the agent to read the updated letter. On return, the agent is instructed to check the board, actual results and your latest request before acting, and to skip completed steps.
+
 ## 0.72.0
 
 ### Added
