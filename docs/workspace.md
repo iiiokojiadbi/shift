@@ -58,7 +58,8 @@ schema_version = 1
 language = "en"
 ```
 
-- Select RU or EN in the upper-right corner of the header to change the interface language. The switch updates labels in place and keeps your current filters and document view. The browser remembers language and theme separately for each project and for the catalog, including after a reload. These choices override the configured defaults in that browser without editing either file.
+- Select RU or EN in the upper-right corner of the header to change the interface language. The switch updates labels in place and keeps your current filters and document view. The browser remembers the language separately for each project and for the catalog.
+- Choose a light or dark theme in the header. Your choice applies to the catalog and all projects in the same browser at this workspace address. The browser applies it before the page appears on reload. After an upgrade, the first project or catalog you open with a saved theme supplies the shared choice. Until you choose a theme, each view uses its configured default. Neither switch edits the settings files.
 - `cases.language` tells an agent reading `sft settings --json` which language to write in. It does not translate existing content or enforce the language of text entered by a user.
 - Include every status once when reordering columns. The IDs above correspond to the stored and CLI values `Hold`, `To Do`, `In Progress` and `Done`. Existing cards retain their status. An explicit new case status takes precedence over `default_status`.
 
@@ -166,7 +167,9 @@ Use `sft case --help` for the case commands and `sft case edit --help` for edita
 
 In Shadow Docs, the web map and `sft map` show a tree. Follow the parent headings to distinguish sections with the same name. Use `sft map --json` for the map text with full heading paths. Links keep those paths even when the web shows just the last heading. [Short addresses](records.md#short-addresses) appear in the agent context and its preview.
 
-Editable documents and Decisions open directly in the visual editor. Save and Cancel have a fixed place above the text. Selecting text and following links leave the record unchanged. Opening a section from the map keeps that section in view while editing. Save checks the full revision and preserves the surrounding text. The editor and agent share [document revisions](records.md#layout). If saving conflicts, reopen the full item and reconcile the draft with the latest text. A lock marks read-only blocks. Frontmatter stays at the top when you move other blocks. Use the project file or record tools for frontmatter, map hints and other protected blocks. When Shift generates the table of contents, edit the document headings to update its entries on save. Select Save or press Ctrl+Enter (Cmd+Enter on macOS) to write changes. Cancel asks before dropping unsaved edits.
+Editable documents and Decisions open directly in the visual editor. Cancel and Save stay on the right above the text as you scroll. A document's toolbar also shows Back and the current file or section. On narrow screens the navigation moves to its own line.
+
+Selecting text and following links leave the record unchanged. Opening a section from the map keeps that section in view while editing. Save checks the full revision and preserves the surrounding text. The editor and agent share [document revisions](records.md#layout). If saving conflicts, reopen the full item and reconcile the draft with the latest text. A lock marks read-only blocks. Frontmatter stays at the top when you move other blocks. Use the project file or record tools for frontmatter, map hints and other protected blocks. When Shift generates the table of contents, edit the document headings to update its entries on save. Select Save or press Ctrl+Enter (Cmd+Enter on macOS) to write changes. Cancel asks before dropping unsaved edits.
 
 **Always in context** lists project files loaded in full for main. Open Markdown, MDX or TXT here to edit the file with a revision check. Other text files open for reading. These files stay outside the documentation budget and the worker preview.
 
@@ -174,7 +177,7 @@ Save writes the existing mapped document, or the working user or knowledge recor
 
 [Shadow Docs](records.md#shadow-docs) leaves the project's formatting conventions intact. Open a heading path or a verified virtual section in the map to edit its current lines. For MDX and TXT, edit the source directly in the text field. JSX and plain text bypass visual Markdown formatting.
 
-Choose **Annotations** to show or hide the private notes for the open text. On wide screens they appear beside the canvas. On a small screen, tap a margin icon to bring up the notes from the bottom. Open the whole file for its description and any notes that lost their target. A section view only includes notes within its lines.
+Choose **Annotations** beside the file or section name to show or hide its private notes. The canvas keeps the same centered reading column and line breaks. Notes use the free space on the right. If the margin is too narrow, they open in a sheet from the bottom. On small screens the button stays in the action row. You can also tap a margin icon to open a note. Open the whole file for its description and any notes that lost their target. A section view only includes notes within its lines.
 
 Nested notes sit under their parent with a vertical guide. The parent’s own note introduces the group. If it has no note or falls outside the open excerpt, its heading appears above the first child. After a standalone passage interrupts a group, the heading appears again when the group resumes. Hover over a nested note to see its parent path.
 

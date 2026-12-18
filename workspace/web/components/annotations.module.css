@@ -1,7 +1,8 @@
 .panel {
-  margin: 0;
+  margin: 0 0 0 16px;
   padding: 0;
-  width: 100%;
+  width: auto;
+  justify-self: stretch;
   max-width: none;
   color: var(--ink);
   position: sticky;

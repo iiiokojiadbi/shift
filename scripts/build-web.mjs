@@ -11,7 +11,7 @@ const result = await build({
     write: false,
     target: 'es2022',
     cssCodeSplit: false,
-    rolldownOptions: { input: 'workspace/web/main.js', output: { codeSplitting: false } },
+    rolldownOptions: { input: 'workspace/web/start.js', output: { format: 'iife', codeSplitting: false } },
   },
 })
 const files = {}

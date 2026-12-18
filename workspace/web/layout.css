@@ -281,7 +281,10 @@ header {
   white-space: nowrap;
 }
 main {
+  --toolbar-height: 34px;
+  --toolbar-gap: 16px;
   padding: 24px 16px 40px;
+  container-type: inline-size;
 }
 .heading {
   display: flex;
@@ -295,12 +298,12 @@ main {
   overflow-wrap: anywhere;
 }
 .filters {
-  --below-filters: 16px;
+  min-height: var(--toolbar-height);
   display: flex;
   align-items: center;
   gap: 10px;
   flex-wrap: wrap;
-  margin-bottom: var(--below-filters);
+  margin-bottom: var(--toolbar-gap);
 }
 .filter-actions {
   display: flex;
@@ -547,9 +550,10 @@ pre {
     14px / 1.65 ui-monospace,
     monospace;
 }
-/* Measure the usable workspace after the sidebar, padding and scrollbar. */
-main {
-  container-type: inline-size;
+/* Keep the reading column and its right margin stable when notes add
+   vertical overflow. Only classic scrollbars take up space. */
+:root:has(#content.reading, #content > .filters):not(:has(#content > .board)) {
+  overflow-y: scroll;
 }
 /* Center on the viewport while there is room on both sides of the text. */
 .reading,
@@ -571,7 +575,7 @@ main {
   #content:not(:has(> .board)) > .filters .new-case {
     position: absolute;
     inset-inline-start: calc(var(--page-width) + var(--action-gap));
-    top: calc(100% + var(--below-filters));
+    top: calc(100% + var(--toolbar-gap));
     max-width: calc(100% - var(--page-width) - var(--action-gap));
   }
   #content:not(:has(> .board)) > .filters .filter-actions {
@@ -587,10 +591,12 @@ main {
   display: flex;
   align-items: center;
   gap: 12px;
-  margin-bottom: 12px;
+  min-height: var(--toolbar-height);
+  margin-bottom: var(--toolbar-gap);
 }
 .back {
   flex: none;
+  padding-inline-start: 0;
 }
 #notice:empty,
 [role="alert"]:empty {
@@ -836,8 +842,8 @@ main {
   .card strong {
     -webkit-line-clamp: 2;
   }
-  .filters {
-    --below-filters: 12px;
+  main {
+    --toolbar-gap: 12px;
   }
   .filters [data-slot="segmented-control"] {
     width: 100%;
@@ -890,10 +896,4 @@ main {
   .filter-actions:has(.new-case) .reset span {
     display: none;
   }
-}
-
-/* Annotated documents have their own margin. Keep a reading measure for the text. */
-.reading:has([data-annotated]) {
-  max-width: 65rem;
-  margin-inline: auto;
 }

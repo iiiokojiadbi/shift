@@ -126,14 +126,15 @@ export function Annotations(props: PanelProps) {
   let list!: HTMLDivElement
   let panel!: HTMLDialogElement
   let origin: HTMLButtonElement | undefined
-  let layoutMarkers: (() => void) | undefined
   createEffect(
     () => (props.visible ? (props.narrow ? 'sheet' : 'side') : 'closed'),
     view => {
+      const hadFocus = panel.contains(document.activeElement)
       if (panel.open) panel.close()
       list.style.removeProperty('--before-notes')
       list.style.removeProperty('--after-notes')
       if (view === 'closed') {
+        if (hadFocus) props.opener().focus({ preventScroll: true })
         origin = undefined
         return
       }
@@ -141,6 +142,7 @@ export function Annotations(props: PanelProps) {
       if (view === 'sheet') panel.showModal()
       if (view === 'side') panel.open = true
       if (fromToggle) {
+        origin = undefined
         const card = list.querySelector<HTMLButtonElement>('button[tabindex="0"]')
         card?.focus({ preventScroll: true })
         if (card) alignCard(cards.indexOf(card))
@@ -148,19 +150,9 @@ export function Annotations(props: PanelProps) {
       }
     },
   )
-  function toggle(show: boolean) {
-    const reflow = !props.narrow && props.visible !== show
-    props.toggle(show)
-    if (reflow) {
-      // The paper changes width. Resolve marker positions before scrolling
-      // to one, without waiting for the next ResizeObserver notification.
-      flush()
-      layoutMarkers?.()
-    }
-  }
   function close(returnTo = origin) {
     if (panel.open) panel.close()
-    toggle(false)
+    props.toggle(false)
     const target = returnTo?.isConnected ? returnTo : props.opener()
     target.focus({ preventScroll: true })
     target.scrollIntoView({ block: 'nearest' })
@@ -203,9 +195,7 @@ export function Annotations(props: PanelProps) {
   }
   function reveal(i: number, keyboard = false) {
     origin = buttons.get(i)
-    const reopening = !props.visible && !props.narrow
-    toggle(true)
-    if (reopening) origin?.scrollIntoView({ block: 'nearest' })
+    props.toggle(true)
     select(i)
     tabStop(cards[i]!)
     if (origin) tabStop(origin)
@@ -397,7 +387,6 @@ export function Annotations(props: PanelProps) {
       const observer = new ResizeObserver(layout)
       observer.observe(root)
       root.addEventListener('click', follow)
-      layoutMarkers = layout
       layout()
       observer.observe(list)
       list.addEventListener('scroll', link)
@@ -412,7 +401,6 @@ export function Annotations(props: PanelProps) {
         targets.clear()
         buttons.clear()
         setLinked(undefined)
-        layoutMarkers = undefined
         paint = undefined
       }
     },

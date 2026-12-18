@@ -422,6 +422,176 @@ test('the catalog replaces project navigation and preserves the compact menu on 
   assert.equal(await toggle.getAttribute('aria-expanded'), 'false')
 })
 
+test('the chosen theme paints before settings load and follows the user between a project and the catalog', async t => {
+  const { page, url } = await workspace(t)
+  const toggle = page.locator('#theme button').last()
+  const theme = () => page.locator('html').getAttribute('data-theme')
+  const reload = async expected => {
+    // Inspect the first frame before the application receives any settings.
+    const gate = Promise.withResolvers()
+    await page.route(
+      '**/api/projects',
+      async route => {
+        await gate.promise
+        await route.continue()
+      },
+      { times: 1 },
+    )
+    try {
+      await page.reload()
+      assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).colorScheme), expected)
+    } finally {
+      gate.resolve()
+    }
+    await toggle.waitFor()
+    assert.equal(await theme(), expected)
+  }
+  await page.goto(url)
+  await toggle.click()
+  assert.equal(await theme(), 'dark')
+  await reload('dark')
+  assert.equal(await toggle.getAttribute('aria-label'), 'Светлая тема')
+  await page.locator('#projects button').click()
+  await page.locator('.entry.project').waitFor()
+  assert.equal(await theme(), 'dark')
+  await reload('dark')
+  await toggle.click()
+  await page.locator('.entry.project').click()
+  await page.locator('.board').waitFor()
+  assert.equal(await theme(), 'light')
+  await reload('light')
+})
+
+test('configured themes stay defaults and a previous project choice carries over to the catalog', async t => {
+  const { page, url, cwd } = await workspace(t)
+  const file = join(cwd, '.shift/workspace.toml')
+  await writeFile(file, 'schema_version=1\n[ui]\ntheme="dark"')
+  await page.goto(url)
+  const theme = () => page.locator('html').getAttribute('data-theme')
+  const toggle = page.locator('#theme button').last()
+  await toggle.waitFor()
+  assert.equal(await theme(), 'dark')
+  await writeFile(file, 'schema_version=1\n[ui]\ntheme="light"')
+  await page.reload()
+  await toggle.waitFor()
+  assert.equal(await theme(), 'light')
+  await page.evaluate(() => localStorage.setItem('theme:' + new URLSearchParams(location.search).get('project'), 'dark'))
+  await page.reload()
+  await toggle.waitFor()
+  assert.equal(await theme(), 'dark')
+  await page.locator('#projects button').click()
+  await page.locator('.entry.project').waitFor()
+  assert.equal(await theme(), 'dark')
+})
+
+test('case views, decisions and document editors align their toolbars and content', async t => {
+  const { page, cwd, url, run } = await workspace(t)
+  run('case', 'create', 'Example')
+  await writeFile(join(cwd, '.shift/USER.md'), '## Access\n\n- One rule\n  Permanent')
+  await writeFile(join(cwd, '.shift/settings.toml'), 'commit=true\n[docs]\ndirs=[]\nshadow=["guide.md"]')
+  await writeFile(join(cwd, 'guide.md'), '# Guide\n\n' + 'Paragraph\n\n'.repeat(70))
+  const db = join(cwd, '.shift/history.db')
+  const { revision } = await archiveCall(db, { action: 'shadow-inspect', file: 'guide.md' })
+  await archiveCall(db, { action: 'shadow-write', file: 'guide.md', revision, section: 'Guide', text: 'Note' })
+  await page.setViewportSize({ width: 1440, height: 800 })
+  await page.goto(url)
+  const top = async selector => (await page.locator(selector).first().boundingBox()).y
+  const canvas = await top('.board')
+  const action = await top('.new-case')
+  await page.locator('[data-page=list]').click()
+  assert.equal(await top('.case-row'), canvas)
+  await page.locator('[data-page=decisions]').click()
+  const save = '#content button[data-variant=solid]'
+  await page.locator('[data-owner-budget]').waitFor()
+  assert.equal(await top('article'), canvas)
+  assert.equal(await top(save), action)
+  const paper = page.locator('article')
+  const column = async () => {
+    const { x, y, width } = await paper.boundingBox()
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+    return { x, y, width }
+  }
+  const widths = [1440, 1920, 1280]
+  const normal = new Map()
+  for (const width of widths) {
+    await page.setViewportSize({ width, height: 800 })
+    const box = await column()
+    assert.equal(box.x + box.width / 2, width / 2)
+    normal.set(width, box)
+  }
+  await page.locator('[data-page=map]').click()
+  await page.locator('article').getByRole('button', { name: 'guide.md', exact: true }).click()
+  const notes = page.locator('[data-shadow-hints]')
+  await notes.waitFor()
+  const toggle = page.locator('[data-annotated] button[aria-expanded]')
+  for (const width of widths) {
+    await page.setViewportSize({ width, height: 800 })
+    for (const collapsed of [false, true]) {
+      if (collapsed) await page.locator('#collapse button').click()
+      const chip = await toggle.boundingBox()
+      const path = await page.locator('.detail-nav small').boundingBox()
+      assert.equal(chip.y, action)
+      assert.ok(Math.abs(chip.x - path.x - path.width - 12) < 1)
+      const open = await column()
+      if (!collapsed) assert.deepEqual(open, normal.get(width))
+      assert.equal(open.x + open.width / 2, width / 2)
+      assert.equal(open.y, canvas)
+      assert.ok((await notes.boundingBox()).x >= open.x + open.width + 16)
+      const saveBox = await page.locator(save).boundingBox()
+      assert.equal(saveBox.y, action)
+      await toggle.click()
+      await notes.waitFor({ state: 'hidden' })
+      assert.deepEqual(await column(), open)
+      assert.deepEqual(await toggle.boundingBox(), chip)
+      assert.deepEqual(await page.locator(save).boundingBox(), saveBox)
+      await toggle.click()
+      await notes.waitFor()
+      assert.deepEqual(await column(), open)
+      if (collapsed) await page.locator('#collapse button').click()
+    }
+  }
+  await page.locator('.back').click()
+  await page.locator('article').getByRole('button', { name: 'guide.md', exact: true }).waitFor()
+})
+
+test('classic scrollbars keep the notes mode and the reading column stable beside a short page', async t => {
+  const { cwd, url } = await workspace(t)
+  const file = 'guide.md'
+  const hints = Array.from({ length: 12 }, (_, i) => ({ section: 'Note ' + i, text: 'Read here', lines: String(i + 1) }))
+  await writeFile(join(cwd, file), hints.map(hint => hint.section).join('\n'))
+  await writeFile(join(cwd, '.shift/settings.toml'), 'commit=true\n[docs]\ndirs=[]\nshadow=["guide.md"]')
+  const call = request => archiveCall(join(cwd, '.shift/history.db'), { file, ...request })
+  const { revision } = await call({ action: 'shadow-inspect' })
+  await call({ action: 'shadow-annotate', revision, hints })
+  // The usual headless browser hides scrollbars even for overflowing pages.
+  const classic = await chromium.launch({ executablePath, ignoreDefaultArgs: ['--hide-scrollbars'] })
+  t.after(() => classic.close())
+  const page = await classic.newPage({ viewport: { width: 1440, height: 800 } })
+  page.setDefaultTimeout(5000)
+  await page.goto(url)
+  await page.locator('[data-page=map]').click()
+  await page.locator('article').getByRole('button', { name: file, exact: true }).click()
+  const notes = page.locator('[data-shadow-hints]')
+  const paper = page.locator('article')
+  const toggle = page.locator('[data-annotated] button[aria-expanded]')
+  await notes.waitFor()
+  const open = await paper.boundingBox()
+  await toggle.click()
+  await notes.waitFor({ state: 'hidden' })
+  assert.deepEqual(await paper.boundingBox(), open)
+  await toggle.click()
+  await notes.waitFor()
+  await page.locator('#collapse button').click()
+  await page.setViewportSize({ width: 1280, height: 800 })
+  // At 1280 the margin is exactly 240px before subtracting any scrollbar.
+  const narrow = await page.evaluate(() => document.documentElement.clientWidth < innerWidth)
+  await page.locator(narrow ? '[data-annotated][data-narrow]' : '[data-annotated]:not([data-narrow])').waitFor()
+  const before = await paper.boundingBox()
+  await toggle.click()
+  assert.equal(await notes.evaluate(el => el.matches(':modal')), narrow)
+  assert.deepEqual(await paper.boundingBox(), before)
+})
+
 test('ideas, shifts, context, journal and documents share a viewport-centered reading column', async t => {
   const { page, url, cwd } = await workspace(t)
   await mkdir(join(cwd, 'docs'))
@@ -3944,7 +4114,15 @@ test('Shadow Docs margin follows source blocks both ways, pauses for drafts and 
   await page.mouse.click(120, 120)
   await notes.waitFor({ state: 'hidden' })
   await page.locator('#collapse button').click()
+  await toggle.click()
+  await notes.waitFor()
+  assert.ok(await notes.evaluate(node => node.matches(':modal')))
+  assert.ok((await notes.boundingBox()).x >= (await sidebar.boundingBox()).width)
+  await page.keyboard.press('Escape')
+  await notes.waitFor({ state: 'hidden' })
+  await page.setViewportSize({ width: 1440, height: 700 })
   await page.locator('[data-annotated]:not([data-narrow])').waitFor()
+  await notes.waitFor()
   assert.ok(
     (await notes.boundingBox()).x >= (await page.locator('article').boundingBox()).x + (await page.locator('article').boundingBox()).width,
   )
@@ -4043,9 +4221,11 @@ test('annotation lists and markers each take one Tab stop and restore keyboard f
   await cards.first().getByText(summary).waitFor()
   assert.equal(await markers.first().getAttribute('aria-pressed'), 'true')
   await page.setViewportSize({ width: 320, height: 568 })
+  await page.locator('[data-annotated][data-narrow]').waitFor()
   await notes.waitFor({ state: 'hidden' })
   const toggle = page.locator('[data-annotated] [aria-expanded]')
-  await toggle.press('Enter')
+  assert.ok(await toggle.evaluate(el => el === document.activeElement))
+  await page.keyboard.press('Enter')
   await notes.locator('button[aria-pressed]:focus').waitFor()
   await page.keyboard.press('End')
   assert.ok(await focused(cards.last()))
@@ -4065,7 +4245,7 @@ test('annotation lists and markers each take one Tab stop and restore keyboard f
   assert.ok(await focused(markers.last()))
 })
 
-test('Escape keeps the focused marker visible after long paragraphs reflow', async t => {
+test('Escape and reopening a note keep the focused marker and long paragraphs in place', async t => {
   const { page, cwd, url } = await workspace(t)
   const file = 'guide.md'
   const paragraph = 'A paragraph of text that wraps as the page width changes. '.repeat(120)
@@ -4081,6 +4261,7 @@ test('Escape keeps the focused marker visible after long paragraphs reflow', asy
   const marker = page.locator('article button[aria-pressed]')
   await page.locator('[data-shadow-hints]').waitFor()
   await marker.evaluate(el => el.scrollIntoView({ block: 'center' }))
+  const start = await marker.boundingBox()
   await marker.press('Enter')
   await page.locator('[data-shadow-hints] button[aria-pressed=true]:focus').waitFor()
   await page.keyboard.press('Escape')
@@ -4090,6 +4271,7 @@ test('Escape keeps the focused marker visible after long paragraphs reflow', asy
   const visible = async () => {
     const box = await marker.boundingBox()
     assert.ok(box.y >= 48 && box.y + box.height <= 640, JSON.stringify(box))
+    assert.deepEqual(box, start)
   }
   await visible()
   await page.keyboard.press('Enter')

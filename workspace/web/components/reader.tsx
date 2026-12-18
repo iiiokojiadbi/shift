@@ -23,6 +23,7 @@ import styles from './reader.module.css'
 
 interface Reader {
   text: string
+  navigation?: HTMLElement
   mechanism?: MechanismStatus
   presentation?: string
   related?: RelatedView
@@ -245,21 +246,24 @@ function TextView(props: Reader) {
     return { rows, first: part?.first ?? 0, after: part?.after, text: indexed, description, fileReview, count, sourceEditor }
   }
   const [notes, setNotes] = createSignal(savedNotes(edit.hints, initial))
-  const [narrow, setNarrow] = createSignal(true)
-  const [expanded, setExpanded] = createSignal<boolean>()
-  const visible = () => expanded() ?? !narrow()
+  const [panel, setPanel] = createSignal({ narrow: true, visible: false })
   let notesToggle!: HTMLButtonElement
   let frame!: HTMLDivElement
+  let spread!: HTMLDivElement
+  function updatePanel(action?: boolean | 'toggle') {
+    // Input can precede the resize notification. Measure the 16px gap and
+    // 224px list together before applying an action to the new layout.
+    const narrow = spread.clientWidth - frame.clientWidth < 240
+    const current = panel()
+    const open = narrow === current.narrow ? current.visible : !narrow
+    const visible = action === 'toggle' ? !open : (action ?? open)
+    if (narrow !== current.narrow || visible !== current.visible) setPanel({ narrow, visible })
+  }
   onSettled(() => {
     if (!edit.shadow) return
-    const observer = new ResizeObserver(entries => {
-      const small = entries[0]!.contentRect.width < 840
-      if (narrow() !== small) {
-        setExpanded(undefined)
-        setNarrow(small)
-      }
-    })
+    const observer = new ResizeObserver(() => updatePanel())
     observer.observe(frame)
+    observer.observe(spread)
     return () => observer.disconnect()
   })
   const [check, setCheck] = createSignal(props.mechanism)
@@ -364,26 +368,25 @@ function TextView(props: Reader) {
       class={styles.reader}
       data-decision-editor={owner}
       data-annotated={!!notes() || undefined}
-      data-narrow={narrow() || undefined}
-      data-show-notes={(!!notes() && visible()) || undefined}
+      data-narrow={panel().narrow || undefined}
+      data-show-notes={(!!notes() && panel().visible) || undefined}
     >
       <div class={styles.mode}>
-        <Show keyed when={notes()}>
-          {current => (
-            <button
-              ref={el => {
-                notesToggle = el
+        {props.navigation && (
+          <div class={styles.location}>
+            {props.navigation}
+            <Show keyed when={check()}>
+              {status => {
+                const label = () => (dirty() ? t('mechanismUnverified') : checkLabel(status))
+                return (
+                  <small class={styles.proof} title={label()}>
+                    {label()}
+                  </small>
+                )
               }}
-              class={styles.toggle}
-              type="button"
-              aria-expanded={visible() ? 'true' : 'false'}
-              onClick={() => setExpanded(!visible())}
-            >
-              {icon('layers')} <span class="control-label">{t('notes')}</span> <small>{current.count}</small>
-              {current.fileReview || current.rows.some(row => row.review) ? icon('alert') : null}
-            </button>
-          )}
-        </Show>
+            </Show>
+          </div>
+        )}
         <Show keyed when={owner && budget()}>
           {totals => (
             <div class={styles.budget} data-owner-budget="">
@@ -402,16 +405,36 @@ function TextView(props: Reader) {
             </div>
           )}
         </Show>
-        <Show keyed when={check()}>
-          {status => <small class={styles.proof}>{dirty() ? t('mechanismUnverified') : checkLabel(status)}</small>}
-        </Show>
         <Show when={problem()}>
           <span role="alert">{problem()}</span>
         </Show>
-        <Action label={t('cancel')} disabled={busy() || !paused()} action={() => setDiscard(true)} />
-        <Action label={t('save')} primary disabled={busy() || !dirty()} action={save} />
+        <div class={styles.actions}>
+          <Show keyed when={notes()}>
+            {current => (
+              <button
+                ref={el => {
+                  notesToggle = el
+                }}
+                class={styles.toggle}
+                type="button"
+                aria-expanded={panel().visible ? 'true' : 'false'}
+                onClick={() => updatePanel('toggle')}
+              >
+                {icon('layers')} <span class="control-label">{t('notes')}</span> <small>{current.count}</small>
+                {current.fileReview || current.rows.some(row => row.review) ? icon('alert') : null}
+              </button>
+            )}
+          </Show>
+          <Action label={t('cancel')} disabled={busy() || !paused()} action={() => setDiscard(true)} />
+          <Action label={t('save')} primary disabled={busy() || !dirty()} action={save} />
+        </div>
       </div>
-      <div class={styles.spread}>
+      <div
+        class={styles.spread}
+        ref={el => {
+          spread = el
+        }}
+      >
         <Show keyed when={notes()}>
           {current => (
             <Annotations
@@ -420,9 +443,9 @@ function TextView(props: Reader) {
               canvas={canvas()}
               field={() => field}
               dirty={paused()}
-              narrow={narrow()}
-              visible={visible()}
-              toggle={setExpanded}
+              narrow={panel().narrow}
+              visible={panel().visible}
+              toggle={updatePanel}
             />
           )}
         </Show>

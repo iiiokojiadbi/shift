@@ -75,7 +75,13 @@ function appearance(settings = defaults) {
   translateLabels($('projects'))
   nav.setAttribute('aria-label', t('sections'))
   $('open-projects').setAttribute('aria-label', t('tabs'))
-  theme((localStorage.getItem(preferenceKey('theme')) || preferences.theme) === 'dark')
+  // Adopt the first saved per-view choice when upgrading. Configured defaults
+  // stay local to their view until the user clicks the theme button.
+  const key = preferenceKey('theme')
+  const legacy = localStorage.getItem(key)
+  if (!localStorage.getItem('shift:theme') && legacy) localStorage.setItem('shift:theme', legacy)
+  sessionStorage.setItem(key, preferences.theme)
+  theme()
   settingsButton.title = t('projectSettings')
   settingsButton.setAttribute('aria-label', settingsButton.title)
   updateMenu()
@@ -110,17 +116,19 @@ const themeButton = tool(
   '',
   () => {
     const dark = document.documentElement.dataset.theme !== 'dark'
-    localStorage.setItem(preferenceKey('theme'), dark ? 'dark' : 'light')
-    theme(dark)
+    localStorage.setItem('shift:theme', dark ? 'dark' : 'light')
+    theme()
   },
   'moon',
 )
-function theme(dark) {
-  const next = dark ? 'dark' : 'light'
-  if (document.documentElement.dataset.theme !== next) {
-    document.documentElement.dataset.theme = next
-    themeButton.replaceChildren(icon(dark ? 'sun' : 'moon'))
-  }
+window.addEventListener('storage', event => {
+  if (event.key === 'shift:theme') theme()
+})
+function theme() {
+  const next = localStorage.getItem('shift:theme') || preferences?.theme || document.documentElement.dataset.theme || 'light'
+  const dark = next === 'dark'
+  document.documentElement.dataset.theme = next
+  themeButton.replaceChildren(icon(dark ? 'sun' : 'moon'))
   themeButton.title = dark ? t('light') : t('dark')
   themeButton.setAttribute('aria-label', themeButton.title)
 }
@@ -685,8 +693,8 @@ async function detail(key, path, render, label) {
   resetView()
   page = key
   markPage()
-  detailBar(key, label)
-  dispose = render(data)
+  const bar = detailBar(key, label)
+  dispose = render(data, bar)
 }
 function detailBar(key, label) {
   content.classList.add('reading')
@@ -699,8 +707,13 @@ function detailBar(key, label) {
       'back',
     ),
   )
-  if (label) bar.append(el('small', label))
+  if (label) {
+    const path = el('small', label)
+    path.title = label
+    bar.append(path)
+  }
   content.append(bar)
+  return bar
 }
 function workingCopy(data, path, key) {
   if (typeof data === 'string') return { text: data }
@@ -729,11 +742,12 @@ async function sizeReference(href) {
 function sizeDocument(path, section, anchor) {
   return open.document(path, section, anchor, 'sizes')
 }
-function readDocument(data, path, section, anchor) {
+function readDocument(data, path, section, anchor, bar) {
   if (page === 'map') markPage(path)
   const navigate = page === 'sizes' ? sizeDocument : open.document
   return reader(content, {
     ...workingCopy(data, path),
+    navigation: bar,
     path,
     section,
     anchor,
@@ -752,7 +766,7 @@ const open = {
     const query = new URLSearchParams({ id: path })
     if (back === 'sizes' && sizeRole === 'worker') query.set('view', 'worker')
     if (section) query.set('heading', section)
-    return detail(back, `document?${query}`, data => readDocument(data, path, section, anchor), section || path)
+    return detail(back, `document?${query}`, (data, bar) => readDocument(data, path, section, anchor, bar), section || path)
   },
   shift: id => {
     const path = `history?id=${encodeURIComponent(id)}`
@@ -823,7 +837,7 @@ run(async () => {
 }).finally(() => {
   // Wait for the first view's language before mounting shared controls. Keep navigation on errors.
   $('project-name').hidden = false
-  if (!currentSettings) theme(false)
+  if (!currentSettings) theme()
   $('collapse').append(toggle)
   $('theme').append(settingsButton, themeButton)
   $('projects').append(catalog)

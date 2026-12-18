@@ -72,17 +72,26 @@
   width: auto;
   min-height: auto;
 }
-.proof {
-  margin-right: auto;
-  align-self: center;
-  overflow-wrap: anywhere;
-  color: var(--sub);
+.location {
+  flex: 0 1 auto;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  column-gap: 12px;
+  align-items: center;
+  min-width: 0;
 }
-.mode {
-  gap: 6px;
-  display: flex;
-  justify-content: flex-end;
-  margin-bottom: 8px;
+.location :global(.detail-nav) {
+  display: contents;
+}
+.location small {
+  line-height: 16px;
+}
+.location:has(.proof) :global(.back) {
+  grid-row: 1 / span 2;
+}
+.proof {
+  grid-column: 2;
+  color: var(--sub);
 }
 .article button {
   display: inline;
@@ -120,37 +129,65 @@
 .draft [role="textbox"] {
   scroll-margin-top: 60px;
 }
-.reader:has(.draft) .mode {
+/* The padding separates pinned controls from the window edge on scroll. */
+.mode, .actions {
+  display: flex;
+  align-items: center;
   position: sticky;
   z-index: 2;
   top: var(--sticky-header, 0px);
   background: var(--bg);
+}
+.actions {
+  flex: 1 0 auto;
+  max-width: 100%;
+  gap: 6px;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  min-height: calc(var(--toolbar-height) + 16px);
   padding-block: 8px;
+}
+.mode {
+  gap: 12px;
+  margin-block: -8px calc(var(--toolbar-gap) - 8px);
+  box-shadow: 0 1px var(--line);
+}
+.mode:has([role="alert"]) {
+  display: contents;
+}
+.mode:has([role="alert"]) .actions {
   box-shadow: 0 1px var(--line);
 }
 .mode [role="alert"] {
-  margin-right: auto;
-  align-self: center;
+  display: block;
   color: var(--ui-destructive);
   overflow-wrap: anywhere;
 }
-@media (max-width: 640px) {
-  .mode:has([role="alert"]) {
-    flex-wrap: wrap;
+@container (width >= 40rem) {
+  /* Keep the full path and status in the title without pinning a page of text. */
+  .location small {
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
   }
-  .mode [role="alert"] {
-    width: 100%;
+  .toggle + * {
+    margin-inline-start: 12px;
   }
 }
-.mode:has(.budget) {
-  flex-wrap: wrap;
+@container (width < 40rem) {
+  /* Keep only the action row pinned on a narrow canvas. */
+  .mode {
+    display: contents;
+  }
+  .actions {
+    box-shadow: 0 1px var(--line);
+  }
 }
 .budget {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 3px 14px;
-  margin-right: auto;
   font-size: 13px;
   color: var(--sub);
   font-variant-numeric: tabular-nums;
@@ -174,35 +211,26 @@
 .spread {
   position: relative;
 }
+/* Only the notes extend into the margin. The paper always keeps the reading column. */
+.reader[data-annotated] .spread {
+  width: var(--workspace-width);
+  display: grid;
+  grid-template-columns: min(100%, var(--page-width)) minmax(0, 20rem);
+}
 /* Even the last marker in a short document can scroll above the sheet. */
 .reader[data-show-notes][data-narrow] .spread::after {
   content: "";
+  grid-column: 1;
   display: block;
   height: min(56dvh, 30rem);
 }
 .paper {
   min-width: 0;
-}
-.reader[data-annotated] .paper {
-  max-width: 44rem;
-  margin-inline: auto;
-}
-.reader[data-show-notes]:not([data-narrow]) .spread {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) clamp(16rem, 28%, 19rem);
-  gap: clamp(20px, 2vw, 34px);
-}
-.reader[data-show-notes]:not([data-narrow]) .paper {
   grid-area: 1 / 1;
-  margin-inline: 0;
 }
 .reader[data-annotated] .draft:has([name="record"]) {
   padding-inline: 8px 50px;
   font-size: 16px;
-}
-.reader[data-annotated]:is(:not([data-show-notes]), [data-narrow]) .mode {
-  max-width: 44rem;
-  margin-inline: auto;
 }
 .toggle {
   margin-inline-end: auto;
@@ -235,7 +263,7 @@
     padding-inline: 4px 46px;
     font-size: 15px;
   }
-  .mode:has(.toggle) > * {
+  .actions:has(.toggle) > * {
     padding-inline: 6px;
     font-size: 12px;
   }
