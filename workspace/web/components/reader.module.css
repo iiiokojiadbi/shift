@@ -37,7 +37,7 @@
   background: var(--active);
 }
 .article a {
-  color: var(--ink);
+  color: var(--accent);
   text-underline-offset: 3px;
 }
 .article a:not([href]) {
@@ -78,22 +78,6 @@
   overflow-wrap: anywhere;
   color: var(--sub);
 }
-.hints {
-  margin: 0.4em 0;
-  padding: 0;
-  list-style: none;
-}
-.hints .hints {
-  border-inline-start: 1px solid var(--line);
-  padding-inline-start: 1em;
-  margin-inline-start: 0.25em;
-}
-.hints li + li {
-  margin-top: 0.6em;
-}
-.hints strong {
-  color: var(--ink);
-}
 .mode {
   gap: 6px;
   display: flex;
@@ -113,7 +97,8 @@
   margin: 0;
   border: 1px solid var(--line);
   background: var(--panel);
-  padding: clamp(10px, 2vw, 24px);
+  padding: clamp(12px, 2.5vw, 32px) clamp(14px, 2.5vw, 36px) 40px clamp(6px, 1.4vw, 22px);
+  box-shadow: var(--sheet-shadow);
   font-size: 15px;
   border-radius: var(--ui-radius);
   overflow-wrap: anywhere;
@@ -139,8 +124,9 @@
   position: sticky;
   z-index: 2;
   top: 0;
-  background: var(--panel);
-  padding-block: 6px;
+  background: var(--bg);
+  padding-block: 8px;
+  box-shadow: 0 1px var(--line);
 }
 .mode [role="alert"] {
   margin-right: auto;
@@ -183,4 +169,72 @@
 .budget small {
   flex-basis: 100%;
   font-size: 12px;
+}
+
+.spread {
+  position: relative;
+}
+.paper {
+  min-width: 0;
+}
+.reader[data-annotated] .paper {
+  max-width: 44rem;
+  margin-inline: auto;
+}
+.reader[data-show-notes]:not([data-narrow]) .spread {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) clamp(16rem, 28%, 19rem);
+  gap: clamp(20px, 2vw, 34px);
+}
+.reader[data-show-notes]:not([data-narrow]) .paper {
+  grid-area: 1 / 1;
+  margin-inline: 0;
+}
+.reader[data-annotated] .draft:has([name="record"]) {
+  padding-inline: 8px 50px;
+  font-size: 16px;
+}
+.reader[data-annotated]:is(:not([data-show-notes]), [data-narrow]) .mode {
+  max-width: 44rem;
+  margin-inline: auto;
+}
+.toggle {
+  margin-inline-end: auto;
+  min-width: 0;
+  padding: 5px 9px;
+  gap: 6px;
+  font-weight: 600;
+  color: var(--sub);
+}
+.toggle[aria-expanded="true"] {
+  color: var(--accent);
+  background: var(--active);
+}
+.toggle span {
+  font-size: 11px;
+  text-align: center;
+  padding-inline: 4px;
+  line-height: 20px;
+  min-width: 20px;
+  border-radius: 6px;
+  background: var(--panel);
+}
+.toggle svg:last-child {
+  color: var(--warning);
+}
+@media (max-width: 440px) {
+  .reader[data-annotated] .draft:has([name="record"]) {
+    padding-inline: 4px 46px;
+    font-size: 15px;
+  }
+  .mode:has(.toggle) > * {
+    padding-inline: 6px;
+    font-size: 12px;
+  }
+  .toggle {
+    gap: 4px;
+  }
+  .toggle svg:first-child {
+    display: none;
+  }
 }

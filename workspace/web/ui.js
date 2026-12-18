@@ -23,6 +23,10 @@ export function el(tag, text, cls) {
   return node
 }
 const paths = {
+  pin: 'M9 3h6M10 3v6l-4 4v2h12v-2l-4-4V3M12 15v6',
+  heading: 'M10 4L6 20M18 4l-4 16M4 9h17M3 15h17',
+  quote: 'M5 6h5v6c0 4-2 6-5 7M5 6v6h5M14 6h5v6c0 4-2 6-5 7M14 6v6h5',
+  alert: 'M12 3L2 20h20L12 3zM12 9v4M12 16v.1',
   sizes: 'M4 20V10h3v10z M11 20V4h3v16z M18 20v-7h3v7z',
   openFile: 'M6 18L18 6 M7 6h11v11',
   lock: 'M6 10h12v10H6z M8 10V7a4 4 0 0 1 8 0v3 M12 14v2',

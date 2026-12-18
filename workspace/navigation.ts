@@ -68,6 +68,7 @@ export function mapLabels(text: string, snapshot: ShadowIndex) {
 
 export interface HintNode {
   label: string
+  line?: number
   hint?: ShadowSection
   review?: ShadowReview
   children: HintNode[]
@@ -88,11 +89,12 @@ export function hintTree(text: string, mode: HeadingMode, hints: ShadowHints) {
     if (seen.has(address)) duplicates.add(address)
     seen.add(address)
   }
-  for (const { address, chain, title } of headings) {
+  for (const { address, chain, title, line } of headings) {
     const item = pending.get(address)
     const real = item && item.hint?.first === undefined && !item.review?.virtual && !duplicates.has(address)
     const node: HintNode = real ? item : { label: title, children: [] }
     node.label = title
+    if (real) node.line = line - 1
     stack.length = chain.length - 1
     stack.push(node)
     if (!real) continue
@@ -104,4 +106,50 @@ export function hintTree(text: string, mode: HeadingMode, hints: ShadowHints) {
     }
   }
   return roots.concat([...pending.values()])
+}
+
+export interface MarginNote {
+  label: string
+  parents: string[]
+  hint?: ShadowSection
+  review?: ShadowReview
+  first?: number
+  after?: number
+}
+
+// Keep file coordinates even for an excerpt. A candidate is never a jump target.
+export function marginNotes(text: string, mode: HeadingMode, hints: ShadowHints, part?: { first: number; after?: number }) {
+  const rows: MarginNote[] = []
+  function collect(nodes: HintNode[], parents: string[]) {
+    for (const node of nodes) {
+      const { label, hint, review } = node
+      const first = hint?.first ?? node.line
+      const after = hint?.after ?? (first === undefined ? undefined : first + 1)
+      if (hint || review) {
+        const inView = first !== undefined && first >= (part?.first ?? 0) && (after ?? Infinity) <= (part?.after ?? Infinity)
+        if (!part || inView) rows.push({ label, parents, hint, review, first, after })
+      }
+      collect(node.children, [...parents, label])
+    }
+  }
+  collect(hintTree(text, mode, hints), [])
+  return rows.sort((a, b) => (a.first ?? Infinity) - (b.first ?? Infinity))
+}
+
+// Markdown parsing and heading discovery use different grammars. Match source
+// spans, never rendered heading text or the ordinal of an h2 in the DOM.
+export function noteOffsets(text: string, first: number, after?: number) {
+  const starts = [0]
+  for (let i = 0; i < text.length; i++) if (text[i] === '\n') starts.push(i + 1)
+  // Excerpts omit trailing whitespace. A verified range can end in those
+  // omitted lines, but must still begin in the displayed text.
+  const limit = after ?? first + starts.length
+  return (row: MarginNote, purpose: 'jump' | 'preview' = 'jump') => {
+    const range = purpose === 'preview' ? row.review?.candidate : row.hint && row
+    if (!range || range.first === undefined || range.after === undefined || range.after <= range.first) return
+    const start = starts[range.first - first]
+    if (start === undefined || range.after > limit) return
+    const end = starts[range.after - first]
+    return { start, end: end === undefined ? text.length : end - (text[end - 2] === '\r' ? 2 : 1) }
+  }
 }

@@ -1,0 +1,220 @@
+.panel {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  max-width: none;
+  color: var(--ink);
+  position: sticky;
+  grid-area: 1 / 2;
+  top: 56px;
+  align-self: start;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  max-height: calc(100dvh - 74px);
+  overflow-wrap: anywhere;
+  border-radius: 12px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  box-shadow: var(--sheet-shadow);
+  overflow: hidden;
+}
+[data-narrow] .panel {
+  position: fixed;
+  inset: auto 12px 12px calc(var(--sidebar-width) + 12px);
+  margin-inline: auto;
+  width: auto;
+  max-width: 34rem;
+  max-height: min(56dvh, 30rem);
+  z-index: 3;
+  border-radius: 16px;
+  box-shadow: var(--ui-shadow);
+}
+.panel::backdrop {
+  background: #0b151866;
+}
+.panel:not([open]),
+[data-annotated]:not([data-narrow]) .heading {
+  display: none;
+}
+.heading, .title, .description small {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.heading {
+  position: relative;
+  padding: 12px 10px 4px 18px;
+  touch-action: none;
+  user-select: none;
+  cursor: grab;
+  font-size: 14px;
+  color: var(--accent);
+  border-bottom: 1px solid var(--line);
+}
+.heading::before {
+  content: "";
+  position: absolute;
+  inset: 7px 0 auto;
+  margin: auto;
+  width: 36px;
+  height: 4px;
+  border-radius: 4px;
+  background: var(--ui-input);
+}
+.heading button {
+  min-height: 44px;
+  min-width: 44px;
+  justify-content: center;
+  color: var(--sub);
+  padding: 6px;
+  margin-left: auto;
+}
+.list {
+  min-height: 0;
+  overflow: auto;
+  scrollbar-width: thin;
+  overscroll-behavior: contain;
+  padding: 8px;
+}
+.description, .note, .paused {
+  font-size: 13px;
+  line-height: 1.5;
+  padding: 10px 12px;
+  color: var(--sub);
+  text-align: start;
+}
+.description {
+  border-radius: 8px;
+  background: var(--bg);
+  margin-bottom: 6px;
+}
+.description small {
+  font-weight: 600;
+  font-size: 12px;
+  margin-bottom: 5px;
+}
+.note {
+  width: 100%;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 4px;
+  border-radius: 8px;
+}
+.note + .note {
+  margin-top: 3px;
+}
+.note:disabled {
+  cursor: default;
+}
+.note > small {
+  margin-left: 24px;
+}
+.note > span:last-child {
+  padding-left: 24px;
+}
+.note:hover:not(:disabled) {
+  background: var(--bg);
+}
+.note[aria-pressed="true"]:not(:disabled) {
+  background: var(--active);
+  box-shadow: inset 3px 0 var(--accent);
+}
+.title {
+  color: var(--ink);
+  line-height: 1.45;
+}
+.title svg {
+  color: var(--sub);
+}
+.note:is([aria-pressed="true"], [data-pin]) .title svg {
+  color: var(--accent);
+}
+.title small {
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 500;
+  white-space: nowrap;
+  margin-inline-start: auto;
+}
+.paused {
+  background: var(--pale);
+}
+.panel [data-review] {
+  background: color-mix(in srgb, var(--warning) 9%, var(--panel));
+  color: var(--warning);
+}
+.panel [data-review] :is(svg, small) {
+  color: inherit;
+}
+.note[data-review] {
+  border-inline-start: 2px dashed var(--warning);
+  padding-inline-start: 10px;
+}
+.marks {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.marks [data-candidate] {
+  position: absolute;
+  pointer-events: auto;
+  right: -12px;
+  width: 6px;
+  border-left: 2px dashed var(--warning);
+}
+.marks [data-candidate]::before {
+  content: "";
+  position: absolute;
+  inset: 0 auto auto -4px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--warning);
+}
+.marks button {
+  pointer-events: auto;
+  position: absolute;
+  right: -36px;
+  width: 24px;
+  height: 24px;
+  padding: 4px;
+  color: var(--accent);
+  background: var(--active);
+  opacity: 0.7;
+  border-radius: 6px;
+}
+.marks button:is(:hover, :focus-visible, [aria-pressed="true"]) {
+  opacity: 1;
+}
+.marks button[aria-pressed="true"] {
+  background: var(--accent);
+  color: var(--ui-primary-foreground);
+}
+.highlight {
+  position: absolute;
+  inset-inline: 34px -4px;
+  background: var(--note-tint);
+  border-radius: 6px;
+}
+@media (pointer: coarse) {
+  .marks button::before {
+    content: "";
+    position: absolute;
+    inset: -10px;
+  }
+}
+.marks > svg {
+  position: fixed;
+  inset: 0;
+  z-index: 1;
+  width: 100%;
+  height: 100%;
+  stroke: var(--accent);
+  stroke-width: 1.5;
+  opacity: 0.74;
+}
+[data-narrow] .marks > svg,
+[data-annotated]:not([data-show-notes]) .marks > svg {
+  display: none;
+}

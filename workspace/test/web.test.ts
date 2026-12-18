@@ -6,7 +6,7 @@ import { shadowSections, shadowShape } from '../../core/src/shadow'
 import { caseList } from '../case-list'
 import { criteria } from '../criteria.mjs'
 import { addDecision, decisionPage, saveDecisionPage } from '../decisions'
-import { hintTree, mapLabels } from '../navigation'
+import { hintTree, mapLabels, marginNotes, noteOffsets } from '../navigation'
 import { changedFields, startDraft } from '../web/draft'
 import en from '../web/locales/en'
 import ru from '../web/locales/ru'
@@ -320,4 +320,51 @@ test('a knowledge link after a single backslash heading keeps that target and it
     ['\\', '  - \\'],
     ['\\ → Setup', '    - Setup'],
   ])
+})
+
+test('margin notes use exact file lines, including excerpt offsets, repeated titles, pins and ambiguous reviews', () => {
+  const source = ['# A', '## Repeat', 'Intro', '# B', '## Repeat', 'Start', 'End', '## Same', '## Same'].join('\r\n')
+  const hints = {
+    description: 'About',
+    sections: [
+      { title: 'B → Repeat', summary: 'Second' },
+      { title: 'Quote', first: 5, after: 7, pin: true, summary: '' },
+      { title: 'A → Repeat', summary: 'First' },
+    ],
+    reviews: [
+      { title: 'B → Same', reason: 'ambiguous' },
+      { title: 'Gone', reason: 'changed', virtual: true, candidate: { first: 2, after: 3 } },
+    ],
+  }
+  const rows = marginNotes(source, true, hints)
+  const locate = noteOffsets(source, 0)
+  expect(rows.map(row => [row.label, row.first])).toEqual([
+    ['Repeat', 1],
+    ['Repeat', 4],
+    ['Quote', 5],
+    ['B → Same', undefined],
+    ['Gone', undefined],
+  ])
+  expect(locate(rows[4]!)).toBeUndefined()
+  const preview = locate(rows[4]!, 'preview')!
+  expect(source.slice(preview.start, preview.end)).toBe('Intro')
+  expect(locate(rows[3]!)).toBeUndefined()
+  expect(locate(rows[3]!, 'preview')).toBeUndefined()
+  const part = marginNotes(source, true, hints, { first: 4, after: 7 })
+  expect(part.map(row => row.hint?.summary)).toEqual(['Second', ''])
+  const fragment = '## Repeat\r\nStart\r\nEnd'
+  const offsets = noteOffsets(fragment, 4)
+  expect(offsets(part[0]!)).toEqual({ start: 0, end: 9 })
+  expect(fragment.slice(offsets(part[1]!)!.start, offsets(part[1]!)!.end)).toBe('Start\r\nEnd')
+  expect(marginNotes(source, true, hints, { first: 4, after: 6 })).toHaveLength(1)
+})
+
+test('verified ranges keep a visible target when the last line is trimmed from an excerpt', () => {
+  const source = '# H\nText\n\n# K'
+  const hints = { description: '', sections: [{ title: 'Fragment', first: 1, after: 3, summary: 'Read here' }] }
+  const row = marginNotes(source, true, hints)[0]!
+  expect(noteOffsets(source, 0)(row)).toEqual({ start: 4, end: 9 })
+  expect(noteOffsets('# H\nText', 0, 3)(row)).toEqual({ start: 4, end: 8 })
+  expect(noteOffsets('Text', 1, 3)(row)).toEqual({ start: 0, end: 4 })
+  expect(noteOffsets('Text', 1, 2)(row)).toBeUndefined()
 })

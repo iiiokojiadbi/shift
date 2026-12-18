@@ -10,12 +10,13 @@ import type { MechanismStatus } from '../../../core/src/mechanisms'
 import { budgetLevel, type OwnerBudget } from '../../../core/src/owner-budget'
 import { decisionPage, type Duration, groupCosts, permanentRecipients, type Recipient, saveDecisionPage } from '../../decisions'
 import { slug } from '../../heading-slug'
-import { type HintNode, hintTree } from '../../navigation'
+import { marginNotes } from '../../navigation'
 import { checkDecisionBlocks, ownerError } from '../composer/owner'
 import { Visual } from '../composer/visual'
 import { date, t } from '../i18n'
 import { fragment } from '../markdown'
-import { api, run } from '../ui'
+import { api, icon, run } from '../ui'
+import { Annotations, type Canvas, type Notes } from './annotations'
 import { Action, Confirmation } from './controls'
 import { Related, type RelatedView } from './related'
 import styles from './reader.module.css'
@@ -159,7 +160,12 @@ function excerpt(source: string, heading: string, shadow: HeadingMode = false, h
   const lines = source.split('\n')
   const start = lines.slice(0, first).join('\n').length + (first ? 1 : 0)
   const text = lines.slice(first, after).join('\n').trimEnd()
-  return { text, replace: (value: string) => source.slice(0, start) + value + source.slice(start + text.length) }
+  return {
+    text,
+    first,
+    after: after ?? lines.length,
+    replace: (value: string) => source.slice(0, start) + value + source.slice(start + text.length),
+  }
 }
 
 function checkLabel(check: MechanismStatus) {
@@ -176,23 +182,6 @@ function checkLabel(check: MechanismStatus) {
   ]
     .filter(Boolean)
     .join(' · ')
-}
-
-function hintList(nodes: HintNode[]) {
-  if (!nodes.length) return null
-  return (
-    <ul class={styles.hints}>
-      {nodes.map(({ label, hint, review, children }) => (
-        <li>
-          <strong>{review ? t('shadowReview', { name: label }) : label}</strong>
-          {review?.candidate && ` · ${review.candidate.first + 1}–${review.candidate.after}`}
-          {hint?.first !== undefined && ` · ${hint.first + 1}–${hint.after}`}
-          {hint?.summary && <div>{hint.summary}</div>}
-          {hintList(children)}
-        </li>
-      ))}
-    </ul>
-  )
 }
 
 function TextView(props: Reader) {
@@ -219,17 +208,16 @@ function TextView(props: Reader) {
   let ownerEditor: Editor | undefined
   let original = props.text
   let revision: string | undefined = edit.revision
-  const [hints, setHints] = createSignal(edit.hints)
-  function currentSection() {
+  function currentSection(hints?: ShadowHints) {
     if (!props.section) return
     try {
-      return excerpt(original, props.section, mode, hints())
+      return excerpt(original, props.section, mode, hints)
     } catch {
       // The map can lag a renamed or duplicated heading. Keep the full file usable.
       return undefined
     }
   }
-  let part = currentSection()
+  let part = currentSection(edit.hints)
   const initial = owner ? decisionPage(original, owner) : (part?.text ?? original)
   if (initial === null)
     return (
@@ -242,6 +230,37 @@ function TextView(props: Reader) {
   const display = (text: string) => (sourceEditor ? fieldText(text) : text)
   const [value, setValue] = createSignal(display(initial))
   const [generation, reset] = createSignal(1)
+  const [canvas, setCanvas] = createSignal<Canvas>()
+  let field: HTMLTextAreaElement | undefined
+  function savedNotes(current: ShadowHints | undefined, text: string): Notes | undefined {
+    if (!current) return
+    const rows = marginNotes(original, mode, current, part)
+    const fileReview = !part && !!current.reviews?.some(item => !item.title)
+    const description = part ? '' : current.description
+    const count = rows.length + Number(!!description || fileReview)
+    if (!count) return
+    // The archive counts LF. A lone CR changes to LF in a textarea but
+    // keeps its width, so only CRLF shifts the selection offsets.
+    const indexed = sourceEditor ? text.replaceAll('\r\n', '\n') : text
+    return { rows, first: part?.first ?? 0, after: part?.after, text: indexed, description, fileReview, count, sourceEditor }
+  }
+  const [notes, setNotes] = createSignal(savedNotes(edit.hints, initial))
+  const [narrow, setNarrow] = createSignal(true)
+  const [expanded, setExpanded] = createSignal<boolean>()
+  const visible = () => expanded() ?? !narrow()
+  let frame!: HTMLDivElement
+  onSettled(() => {
+    if (!edit.shadow) return
+    const observer = new ResizeObserver(entries => {
+      const small = entries[0]!.contentRect.width < 840
+      if (narrow() !== small) {
+        setExpanded(undefined)
+        setNarrow(small)
+      }
+    })
+    observer.observe(frame)
+    return () => observer.disconnect()
+  })
   const [check, setCheck] = createSignal(props.mechanism)
   const [busy, setBusy] = createSignal(false)
   const [problem, setProblem] = createSignal('')
@@ -251,6 +270,7 @@ function TextView(props: Reader) {
   const [budget, setBudget] = createSignal(edit.budget)
   const [audience, setAudience] = createSignal<(Recipient | null)[] | undefined>(originalRecipients()?.flat())
   const dirty = () => display(base()) !== value() || audience()?.join() !== originalRecipients()?.flat().join()
+  const paused = () => dirty() || (!!notes() && !sourceEditor && !canvas())
   function ready() {
     if (busy()) return false
     if (dirty()) throw Error(t('saveBeforeLink'))
@@ -297,14 +317,14 @@ function TextView(props: Reader) {
       const result = await api(edit.path, { action: 'replace', input: { text, revision } })
       setBudget(result.budget)
       setCheck(result.mechanism)
-      setHints(result.hints)
       revision = result.revision
       original = result.text
-      if (part) part = currentSection()
+      if (part) part = currentSection(result.hints)
       const saved = owner ? decisionPage(original, owner) : (part?.text ?? original)
       const next = saved ?? value()
       setBase(next)
       restore(next)
+      setNotes(savedNotes(result.hints, next))
     } catch (error) {
       if (error instanceof Error && error.message.startsWith('Revision conflict')) throw Error(t('documentConflict'))
       if (edit.owner && error instanceof Error) {
@@ -326,6 +346,7 @@ function TextView(props: Reader) {
     setDiscard(false)
     setValue(display(text))
     setProblem('')
+    setCanvas(undefined)
     reset(n => n + 1)
   }
   function shortcut(e: KeyboardEvent) {
@@ -335,8 +356,30 @@ function TextView(props: Reader) {
     }
   }
   return (
-    <div class={styles.reader} data-decision-editor={owner}>
+    <div
+      ref={el => {
+        frame = el
+      }}
+      class={styles.reader}
+      data-decision-editor={owner}
+      data-annotated={!!notes() || undefined}
+      data-narrow={narrow() || undefined}
+      data-show-notes={(!!notes() && visible()) || undefined}
+    >
       <div class={styles.mode}>
+        <Show keyed when={notes()}>
+          {current => (
+            <button
+              class={styles.toggle}
+              type="button"
+              aria-expanded={visible() ? 'true' : 'false'}
+              onClick={() => setExpanded(!visible())}
+            >
+              {icon('layers')} {t('notes')} <span>{current.count}</span>
+              {current.fileReview || current.rows.some(row => row.review) ? icon('alert') : null}
+            </button>
+          )}
+        </Show>
         <Show keyed when={owner && budget()}>
           {totals => (
             <div class={styles.budget} data-owner-budget="">
@@ -361,63 +404,85 @@ function TextView(props: Reader) {
         <Show when={problem()}>
           <span role="alert">{problem()}</span>
         </Show>
-        <Action label={t('cancel')} disabled={busy() || !dirty()} action={() => setDiscard(true)} />
+        <Action label={t('cancel')} disabled={busy() || !paused()} action={() => setDiscard(true)} />
         <Action label={t('save')} primary disabled={busy() || !dirty()} action={save} />
       </div>
-      <Show keyed when={!dirty() && (hints()?.description || hints()?.sections.length || hints()?.reviews?.length) ? hints() : undefined}>
-        {current => (
-          <details data-shadow-hints="" class={styles.proof}>
-            <summary>{t('shadowHints')}</summary>
-            {current.description && <p>{current.description}</p>}
-            {current.reviews?.some(item => !item.title) && <p>{t('shadowReview', { name: t('shadowDescription') })}</p>}
-            {hintList(hintTree(original, mode, current))}
-          </details>
-        )}
-      </Show>
-      <article class={styles.draft} inert={busy()}>
-        <Show keyed when={generation()}>
-          {_key =>
-            sourceEditor ? (
-              <textarea
-                class={styles.source}
-                aria-label={t('document')}
-                spellcheck={false}
-                value={base()}
-                onInput={event => {
-                  setProblem('')
-                  setValue(event.currentTarget.value)
-                }}
-                onKeyDown={shortcut}
-              />
-            ) : (
-              <Visual
-                name="record"
-                owner={owner}
-                generatedToc={!!edit.generatedToc}
-                groupCosts={owner ? groupCosts(original, owner, budget()) : undefined}
-                initialRecipients={originalRecipients()}
-                recipientsChanged={setAudience}
-                ready={editor => {
-                  if (owner) ownerEditor = editor
-                  navigation(editor.view.dom, props, editor, generation() === 1)
-                }}
-                label={t('document')}
-                value={base()}
-                change={text => {
-                  setProblem('')
-                  setValue(display(text))
-                }}
-                onKeyDown={shortcut}
-              />
-            )
-          }
+      <div class={styles.spread}>
+        <Show keyed when={notes()}>
+          {current => (
+            <Annotations
+              notes={current}
+              canvas={canvas()}
+              field={() => field}
+              dirty={paused()}
+              narrow={narrow()}
+              visible={visible()}
+              toggle={setExpanded}
+            />
+          )}
         </Show>
-      </article>
-      {related && (
-        <Show keyed when={generation()}>
-          {_key => <Related view={part ? related : { ...related, section: undefined }} ready={ready} />}
-        </Show>
-      )}
+        <div class={styles.paper}>
+          <article class={styles.draft} inert={busy()}>
+            <Show keyed when={generation()}>
+              {_key =>
+                sourceEditor ? (
+                  <textarea
+                    ref={el => {
+                      field = el
+                    }}
+                    class={styles.source}
+                    aria-label={t('document')}
+                    spellcheck={false}
+                    value={base()}
+                    onInput={event => {
+                      setProblem('')
+                      setValue(event.currentTarget.value)
+                    }}
+                    onKeyDown={shortcut}
+                  />
+                ) : (
+                  <Visual
+                    name="record"
+                    owner={owner}
+                    generatedToc={!!edit.generatedToc}
+                    groupCosts={owner ? groupCosts(original, owner, budget()) : undefined}
+                    initialRecipients={originalRecipients()}
+                    recipientsChanged={setAudience}
+                    ready={(editor, blocks) => {
+                      if (edit.shadow) {
+                        // Only the source blocks carry offsets. The editor can
+                        // add a final empty paragraph that has no source span.
+                        const initial = editor.state.doc.content.content.slice(0, blocks.length)
+                        const saved = { editor, blocks }
+                        setCanvas(saved)
+                        editor.on('update', () => {
+                          const now = editor.state.doc
+                          const same = now.childCount >= initial.length && initial.every((node, i) => node.eq(now.child(i)))
+                          setCanvas(same ? saved : undefined)
+                        })
+                      }
+                      if (owner) ownerEditor = editor
+                      navigation(editor.view.dom, props, editor, generation() === 1)
+                    }}
+                    label={t('document')}
+                    value={base()}
+                    change={text => {
+                      setProblem('')
+                      setValue(display(text))
+                    }}
+                    onKeyDown={shortcut}
+                  />
+                )
+              }
+            </Show>
+          </article>
+          {related && (
+            <Show keyed when={generation()}>
+              {_key => <Related view={part ? related : { ...related, section: undefined }} ready={ready} />}
+            </Show>
+          )}
+        </div>
+      </div>
       <Show when={discard()}>
         <Confirmation
           title={t('discardTitle')}

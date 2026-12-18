@@ -822,3 +822,9 @@ pre {
     display: none;
   }
 }
+
+/* Annotated documents have their own margin. Keep a reading measure for the text. */
+.reading:has([data-annotated]) {
+  max-width: 65rem;
+  margin-inline: auto;
+}
