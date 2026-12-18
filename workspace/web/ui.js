@@ -1,3 +1,4 @@
+import { createSignal } from 'solid-js'
 import { t } from './i18n'
 export const $ = id => document.getElementById(id)
 // The plain DOM views keep their nodes (including focus and scroll) across locale changes.
@@ -105,6 +106,15 @@ export function tool(label, action, symbol) {
   b.setAttribute('aria-label', label)
   return b
 }
+// A save can finish after the user has switched to a different project.
+const writes = new Map()
+export function projectWrites(id) {
+  if (!writes.has(id)) {
+    const [count, setCount] = createSignal(0)
+    writes.set(id, { count, increment: () => setCount(value => value + 1) })
+  }
+  return writes.get(id).count
+}
 export async function api(path, data) {
   return (await request(path, data)).data
 }
@@ -124,6 +134,7 @@ export async function request(path, data, etag) {
     ])
     throw Object.assign(new Error(messages.get(result.error) || result.error), { status: res.status })
   }
+  if (data && path.startsWith('project/')) writes.get(path.split('/')[1])?.increment()
   return { data: result, etag: res.headers.get('ETag') }
 }
 export { date } from './i18n'

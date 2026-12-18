@@ -2,7 +2,6 @@
   container-type: inline-size;
   font-variant-numeric: tabular-nums;
   padding-bottom: 32px;
-  --indent: 18px;
 }
 .head {
   display: flex;
@@ -17,31 +16,65 @@
   font-size: 18px;
   font-weight: 600;
 }
+.head h2 {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: 10px;
+  line-height: 34px;
+}
 .head strong {
-  display: inline-block;
-  margin-left: 8px;
   font-size: 24px;
+  /* Reserve the count before it arrives, including room for the role switch. */
+  min-width: min(6.5em, 100cqi);
+  min-height: 1lh;
+  overflow-wrap: anywhere;
+}
+@container (width < 23rem) {
+  .head h2 {
+    font-size: 16px;
+  }
+  .head strong {
+    font-size: 20px;
+  }
 }
 .sizes p {
   color: var(--sub);
   margin: 8px 0 18px;
   line-height: 1.5;
 }
+.sizes [data-calculating]::before {
+  content: "";
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  margin-inline-end: 8px;
+  border: 2px solid var(--line);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  vertical-align: middle;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .sizes [data-calculating]::before {
+    animation: calculate 0.9s linear infinite;
+  }
+  @keyframes calculate {
+    to { transform: rotate(1turn); }
+  }
+}
 .sizes ul {
   list-style: none;
   padding: 0;
   margin: 0;
 }
-.sizes ul ul {
-  padding-inline-start: var(--indent);
-}
 .row {
+  --indent: calc(var(--depth) * 14px);
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 22cqi minmax(10ch, auto);
+  grid-template-columns: minmax(0, 1fr) 22cqi min(17em, 36cqi);
   align-items: center;
   min-height: 34px;
   gap: 10px;
-  padding-inline-end: 8px;
+  padding-inline: 8px;
 }
 .sizes > ul > li > .row,
 .outside > ul > li > .row {
@@ -52,12 +85,18 @@
 .sizes > ul > li > ul {
   margin-bottom: 10px;
 }
-.row:hover {
+.row:focus-within {
   background: var(--pale);
+}
+@media (hover: hover) {
+  .row:hover {
+    background: var(--pale);
+  }
 }
 .name {
   display: flex;
   align-items: center;
+  padding-inline-start: var(--indent);
   overflow-wrap: anywhere;
 }
 .leaf {
@@ -117,20 +156,10 @@
 }
 .count {
   text-align: end;
+  overflow-wrap: anywhere;
 }
 .outside {
   margin-top: 28px;
-}
-@media (max-width: 760px) {
-  .sizes {
-    --indent: 10px;
-  }
-  .row {
-    grid-template-columns: minmax(0, 1fr) auto;
-  }
-  .track {
-    display: none;
-  }
 }
 .budget {
   margin: 20px 0;
@@ -149,6 +178,7 @@
 }
 .stats div {
   display: grid;
+  align-content: start;
   gap: 4px;
   font-size: 13px;
   color: var(--sub);
@@ -204,18 +234,21 @@
 .matches .path:hover {
   text-decoration: underline;
 }
-@container (max-width: 600px) {
+@container (max-width: max(600px, 43em)) {
   .row {
+    --indent: calc(var(--depth) * 10px);
     grid-template-columns: minmax(0, 1fr);
     gap: 0;
     padding-block: 6px;
   }
   .track {
-    display: none;
+    grid-row: 3;
+    height: 3px;
+    margin: 5px 0 2px 24px;
   }
   .count {
     text-align: start;
-    padding-inline-start: 24px;
+    padding-inline-start: calc(var(--indent) + 24px);
     font-size: 13px;
     color: var(--sub);
   }

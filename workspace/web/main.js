@@ -15,8 +15,8 @@ import { renderIdeas } from './ideas'
 import { projectSettings } from './project-settings'
 import { mapLinks, renderContext, renderRecords, renderShift } from './records'
 import { shiftCleanup } from './shift-cleanup'
-import { renderSizes } from './sizes'
-import { $, api, button, el, icon, localize, request, run, tool, translateLabels } from './ui'
+import { renderSizes, sizeReport } from './sizes'
+import { $, api, button, el, icon, localize, projectWrites, request, run, tool, translateLabels } from './ui'
 
 const content = $('content'),
   nav = $('nav'),
@@ -438,6 +438,7 @@ async function overview(projects = api('projects')) {
   setDialog(null)
   resetView()
   selected = undefined
+  sizeReports.clear()
   docs = []
   always = []
   knowledge = []
@@ -455,9 +456,8 @@ async function overview(projects = api('projects')) {
   if (!known.length) content.append(el('p', () => t('noProjects'), 'empty'))
 }
 let sizeRole = 'main'
-const sizeBranches = new Map()
+const sizeReports = new Map()
 function sectionPath(key) {
-  if (key === 'sizes') return `sizes?id=${sizeRole}`
   if (key === 'map') return mapPath
   if (recordTabs.has(key)) return `records?id=${encodeURIComponent(storageName(key))}`
   if (key === 'temporary') return 'decisions'
@@ -488,6 +488,8 @@ async function activate(id) {
   const board = boards.includes(key) && live?.board
   if (!board) resetView()
   selected = id
+  sizeRole = 'main'
+  sizeReports.clear()
   filters = {}
   remember(key)
   readIndex(map)
@@ -534,11 +536,13 @@ async function recordRequest(path) {
   }
 }
 async function viewRequest(path, key) {
+  // The size view loads its own report once navigation has been accepted.
+  if (key === 'sizes') return {}
   if (key === 'decisions' || key === 'temporary') return recordRequest(path)
   try {
     return await request(path)
   } catch (error) {
-    if ((key === 'backup' || key === 'ideas' || key === 'sizes' || recordTabs.has(key)) && error.status === 404) return { data: null }
+    if ((key === 'backup' || key === 'ideas' || recordTabs.has(key)) && error.status === 404) return { data: null }
     throw error
   }
 }
@@ -607,12 +611,14 @@ function render(key, section, data, etag) {
         ),
       )
   } else if (key === 'sizes') {
-    if (!data) {
-      content.append(el('p', () => t('oldServer')))
-      return
-    }
-    dispose = renderSizes(content, data, {
-      branches: sizeBranches,
+    const role = sizeRole
+    const path = endpoint(`sizes?id=${role}`)
+    if (!sizeReports.has(role))
+      sizeReports.set(
+        role,
+        sizeReport(role, projectWrites(selected), () => api(path)),
+      )
+    dispose = renderSizes(content, sizeReports.get(role), {
       role: async role => {
         sizeRole = role
         await show('sizes')
@@ -629,12 +635,7 @@ function render(key, section, data, etag) {
         if (target === 'history')
           return detail('sizes', `history?id=${encodeURIComponent(path)}`, data => renderShift(content, data, edit, reader), path)
         if (target === 'decisions')
-          return detail(
-            'sizes',
-            `decisions?view=${data.role}`,
-            text => reader(content, { text, follow: sizeReference }),
-            `${path} · ${data.role}`,
-          )
+          return detail('sizes', `decisions?view=${role}`, text => reader(content, { text, follow: sizeReference }), `${path} · ${role}`)
         if (target === 'document') return sizeDocument(path)
         const file = records.find(record => record.path === path)
         if (!file) throw Error(t('recordUnavailable'))
@@ -642,9 +643,9 @@ function render(key, section, data, etag) {
         const map = key === 'map'
         return detail(
           'sizes',
-          map ? `map?view=${data.role}` : sectionPath(key),
+          map ? `map?view=${role}` : sectionPath(key),
           text => renderRecords(content, key, text, { ...open, document: sizeDocument, reference: sizeReference }, reader),
-          map ? `${file.name} · ${data.role}` : file.name,
+          map ? `${file.name} · ${role}` : file.name,
         )
       },
       canOpen: row => (row.target === 'record' ? records.some(record => record.path === row.path) : !!row.target),

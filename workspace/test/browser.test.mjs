@@ -3561,6 +3561,187 @@ test('history cleanup requires confirmation and only removes an interrupted snap
   )
 })
 
+test('context size opens before the count finishes and reuses only the active project and role', async t => {
+  const { page, url, cwd, run } = await workspace(t)
+  const other = join(cwd, 'other')
+  await mkdir(join(other, '.shift'), { recursive: true })
+  await writeFile(join(other, '.shift/board.md'), '# Other')
+  const second = run('web', '--project', other, '--no-open')
+  const first = new URL(url).searchParams.get('project')
+  const requests = []
+  const hold = Promise.withResolvers()
+  const update = Promise.withResolvers()
+  const worker = Promise.withResolvers()
+  await page.route('**/sizes?id=*', async route => {
+    const path = route.request().url()
+    const role = new URL(path).searchParams.get('id')
+    const current = path.includes('/' + first + '/')
+    const total = !current ? 444 : role === 'worker' ? 333 : requests.length ? 222 : 111
+    requests.push(path)
+    if (total === 111) await hold.promise
+    if (total === 222) await update.promise
+    if (total === 333) await worker.promise
+    await route.fulfill({ json: { role, total, method: 'estimate', included: [], outside: [] } })
+  })
+  await page.goto(url)
+  const sizes = page.locator('[data-page=sizes]')
+  const loading = page.locator('#content [role=status][data-calculating]')
+  const total = page.locator('#content h2 strong')
+  const heading = async () => {
+    const positions = []
+    for (const width of [1440, 390, 320]) {
+      await page.setViewportSize({ width, height: 800 })
+      positions.push(
+        await page.locator('#content h2').evaluate(node => {
+          const range = document.createRange()
+          range.selectNodeContents(node.firstChild)
+          const { x, y } = range.getBoundingClientRect()
+          return [x, y, node.parentElement.getBoundingClientRect().height]
+        }),
+      )
+    }
+    await page.setViewportSize({ width: 1440, height: 800 })
+    return positions
+  }
+  const away = async () => {
+    await page.locator('[data-page=cases]').click()
+    await page.locator('.board').waitFor()
+  }
+  try {
+    await sizes.click()
+    await loading.waitFor()
+    const initial = await heading()
+    assert.equal(await sizes.getAttribute('aria-current'), 'true')
+    await away()
+    await sizes.click()
+    await loading.waitFor()
+    hold.resolve()
+    await total.getByText('≈ 111').waitFor()
+    assert.deepEqual(await heading(), initial)
+    assert.equal(requests.length, 1)
+    await away()
+    await sizes.click()
+    await loading.waitFor()
+    assert.equal(await total.innerText(), '≈ 111')
+    update.resolve()
+    await total.getByText('≈ 222').waitFor()
+    await page.getByText('Worker', { exact: true }).click()
+    await loading.waitFor()
+    assert.equal(await total.textContent(), '')
+    assert.deepEqual(await heading(), initial)
+    await page.locator('#projects button').click()
+    await page.locator('.entry.project').filter({ hasText: 'other' }).click()
+    await page.locator('.board').waitFor()
+    assert.equal(page.url(), second.url)
+    await sizes.click()
+    await total.getByText('≈ 444').waitFor()
+    const finished = page.waitForResponse('**/sizes?id=worker')
+    worker.resolve()
+    await (await finished).finished()
+    assert.equal(await total.innerText(), '≈ 444')
+    assert.equal(await loading.count(), 0)
+  } finally {
+    hold.resolve()
+    update.resolve()
+    worker.resolve()
+  }
+})
+
+test('context size ignores counts started before a save for both roles', async t => {
+  const { page, url, cwd } = await workspace(t)
+  await writeFile(join(cwd, '.shift/USER.md'), '## Rules\n\n- One\n  Permanent')
+  const before = { main: Promise.withResolvers(), worker: Promise.withResolvers() }
+  const reply = (route, role, total) => route.fulfill({ json: { role, total, method: 'estimate', included: [], outside: [] } })
+  for (const role of ['main', 'worker']) {
+    const path = '**/sizes?id=' + role
+    await page.route(path, route => reply(route, role, role === 'main' ? 222 : 333))
+    await page.route(path, before[role].resolve, { times: 1 })
+  }
+  await page.goto(url)
+  const sizes = page.locator('[data-page=sizes]')
+  const total = page.locator('#content h2 strong')
+  await sizes.click()
+  const main = await before.main.promise
+  await page.getByText('Worker', { exact: true }).click()
+  const worker = await before.worker.promise
+  await page.locator('[data-page=decisions]').click()
+  await page.locator('[name=record] li').first().click()
+  await page.keyboard.press('End')
+  await page.keyboard.insertText(' updated')
+  await saveRecord(page)
+  await sizes.click()
+  await total.getByText('≈ 333').waitFor()
+  await reply(worker, 'worker', 111)
+  await page.getByText('Main', { exact: true }).click()
+  await total.getByText('≈ 222').waitFor()
+  const finished = page.waitForResponse('**/sizes?id=main')
+  await reply(main, 'main', 111)
+  await (await finished).finished()
+  assert.equal(await total.innerText(), '≈ 222')
+})
+
+test('context size keeps a pending count when a save in the previous project finishes', async t => {
+  const { page, url, cwd, run } = await workspace(t)
+  run('case', 'create', 'Move me')
+  const other = join(cwd, 'other')
+  await mkdir(join(other, '.shift'), { recursive: true })
+  await writeFile(join(other, '.shift/board.md'), '# Other')
+  run('web', '--project', other, '--no-open')
+  const moved = Promise.withResolvers()
+  const pending = Promise.withResolvers()
+  let requests = 0
+  await page.route('**/cases', moved.resolve, { times: 1 })
+  await page.route('**/sizes?id=main', route => {
+    if (++requests === 1) pending.resolve(route)
+    else return route.fulfill({ status: 500, json: { error: 'Unexpected request' } })
+  })
+  await page.goto(url)
+  await page.locator('.card').dragTo(page.locator('[data-status=Done]'))
+  const save = await moved.promise
+  const response = await save.fetch()
+  assert.equal(response.status(), 200)
+  await page.locator('#projects button').click()
+  await page.locator('.entry.project').filter({ hasText: 'other' }).click()
+  await page.locator('[data-page=sizes]').click()
+  const count = await pending.promise
+  const saved = page.waitForResponse('**/cases')
+  await save.fulfill({ response })
+  await (await saved).finished()
+  await count.fulfill({ json: { role: 'main', total: 123, method: 'estimate', included: [], outside: [] } })
+  await page.locator('#content [data-calculating]').waitFor({ state: 'hidden' })
+  assert.equal(requests, 1)
+  assert.equal(await page.locator('#content h2 strong').innerText(), '≈ 123')
+})
+
+test('context size offers a retry after a failed count and aligns bars across nested rows', async t => {
+  const { page, url } = await workspace(t)
+  await page.route('**/sizes?id=main', route => route.fulfill({ status: 500, json: { error: 'Unavailable' } }), { times: 1 })
+  await page.setViewportSize({ width: 1440, height: 800 })
+  await page.goto(url)
+  await page.locator('[data-page=sizes]').click()
+  await page.getByRole('button', { name: 'Повторить расчет' }).click()
+  const session = page.locator('[data-size=session]')
+  await session.waitFor()
+  const tracks = page.locator('[data-size] > span[aria-hidden]')
+  for (const width of [1440, 1024, 801, 640, 320]) {
+    await page.setViewportSize({ width, height: 800 })
+    const bars = await tracks.evaluateAll(nodes =>
+      nodes.map(node => {
+        const { left, right } = node.getBoundingClientRect()
+        return [left, right]
+      }),
+    )
+    assert.ok(bars.length > 2 && bars[0][1] > bars[0][0])
+    for (const bar of bars) assert.deepEqual(bar, bars[0])
+    const box = await session.boundingBox()
+    const arrow = await session.locator('[aria-expanded] svg').boundingBox()
+    const count = await session.locator('span:last-child').last().boundingBox()
+    assert.ok(arrow.x >= box.x + 8)
+    assert.ok(count.x + count.width <= box.x + box.width - 8)
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+  }
+})
+
 test('the size report distinguishes startup, overflow and full navigation and opens grouped files', async t => {
   const { page, url, cwd } = await workspace(t)
   await mkdir(join(cwd, 'docs'))

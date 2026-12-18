@@ -1,6 +1,6 @@
 import { render } from '@solidjs/web'
 import { Button } from '@ui-sdk/solid/button'
-import { createMemo, createSignal, For, Show } from 'solid-js'
+import { createEffect, createMemo, createSignal, For, Show } from 'solid-js'
 import type { SizeRow, SizeTree } from '../../core/src/sizes'
 import { Action, Segments } from './components/controls'
 import { locale, t } from './i18n'
@@ -8,10 +8,38 @@ import { icon, run } from './ui'
 import styles from './sizes.module.css'
 
 interface Navigation {
-  branches: Map<string, boolean>
   role: (role: string) => Promise<void>
   open: (row: SizeRow) => Promise<void>
   canOpen: (row: SizeRow) => boolean
+}
+
+// Keep one report per role in the active project. A return visit can reuse
+// an unfinished calculation. External edits mean a finished one needs checking.
+export function sizeReport(role: SizeTree['role'], writes: () => number, load: () => Promise<SizeTree>) {
+  const [tree, setTree] = createSignal<SizeTree>()
+  const [status, setStatus] = createSignal<'loading' | 'ready' | 'failed' | 'unsupported'>('loading')
+  let pending: number | undefined
+  async function refresh() {
+    const version = writes()
+    if (pending === version) return
+    pending = version
+    setStatus('loading')
+    try {
+      const next = await load()
+      if (version !== writes()) return
+      if (next.role !== role) throw Error('Unexpected report role')
+      // Preserve focus and filters when the displayed tree is still current.
+      if (JSON.stringify(next) !== JSON.stringify(tree())) setTree(next)
+      setStatus('ready')
+    } catch (error) {
+      if (version !== writes()) return
+      setTree(undefined)
+      setStatus(error instanceof Error && 'status' in error && error.status === 404 ? 'unsupported' : 'failed')
+    } finally {
+      if (pending === version) pending = undefined
+    }
+  }
+  return { role, tree, status, writes, refresh, branches: new Map<string, boolean>() }
 }
 
 const labels = {
@@ -142,15 +170,26 @@ function documentBudget(report: NonNullable<SizeTree['documents']>, navigation: 
   )
 }
 
-export function renderSizes(root: HTMLElement, report: SizeTree, navigation: Navigation) {
-  const worker = report.role === 'worker'
-  const estimate = report.included.some(group => group.children?.some(row => row.kind === 'estimate'))
-  function branch(row: SizeRow, parent: string, total: number) {
+export function renderSizes(root: HTMLElement, view: ReturnType<typeof sizeReport>, navigation: Navigation) {
+  const { role, tree, status, refresh, branches } = view
+  function total() {
+    const report = tree()
+    return report ? `≈ ${number(report.total)}` : ''
+  }
+  function message() {
+    const report = tree()
+    if (status() === 'unsupported') return t('oldServer')
+    if (status() === 'failed') return t('sizeFailed')
+    if (!report) return t('sizeLoading')
+    if (status() === 'loading') return t('sizeUpdating')
+    return t('sizeMethod', { method: report.method === 'estimate' ? t('sizeFallback') : report.method })
+  }
+  function branch(row: SizeRow, parent: string, total: number, depth = 0) {
     const key = `${parent}/${row.path ?? row.kind}`
-    const [expanded, setExpanded] = createSignal(navigation.branches.get(key) ?? (row.kind === 'session' || row.kind === 'continuation'))
+    const [expanded, setExpanded] = createSignal(branches.get(key) ?? (row.kind === 'session' || row.kind === 'continuation'))
     function toggle() {
       const value = !expanded()
-      navigation.branches.set(key, value)
+      branches.set(key, value)
       setExpanded(value)
     }
     const group = !!row.children?.length
@@ -161,7 +200,7 @@ export function renderSizes(root: HTMLElement, report: SizeTree, navigation: Nav
     const share = total ? Math.min(100, (row.tokens * 100) / total) : 0
     return (
       <li>
-        <div class={styles.row} data-size={row.kind}>
+        <div class={styles.row} data-size={row.kind} style={{ '--depth': depth }}>
           <div class={styles.name}>
             {group ? (
               <Button class={styles.toggle} aria-expanded={expanded() ? 'true' : 'false'} onClick={toggle}>
@@ -190,44 +229,56 @@ export function renderSizes(root: HTMLElement, report: SizeTree, navigation: Nav
         </div>
         <Show when={group && expanded()}>
           <ul>
-            <For each={row.children}>{child => branch(child, key, total)}</For>
+            <For each={row.children}>{child => branch(child, key, total, depth + 1)}</For>
           </ul>
         </Show>
       </li>
     )
   }
-  return render(
-    () => (
+  return render(() => {
+    createEffect(view.writes, () => {
+      void refresh()
+    })
+    return (
       <section class={styles.sizes}>
         <div class={styles.head}>
           <h2>
-            {t('sizeTotal')} <strong>≈ {number(report.total)}</strong>
+            {t('sizeTotal')}
+            <strong>{total()}</strong>
           </h2>
           <Segments
             label={t('sizeRole')}
-            value={report.role}
+            value={role}
             options={{ main: 'Main', worker: 'Worker' }}
             change={role => run(() => navigation.role(role))}
           />
         </div>
-        <p>{t('sizeMethod', { method: report.method === 'estimate' ? t('sizeFallback') : report.method })}</p>
-        {report.documents && documentBudget(report.documents, navigation)}
-        <ul>
-          <For each={report.included}>{row => branch(row, report.role, report.total)}</For>
-        </ul>
-        {worker && <p>{t('sizeWorkerNote')}</p>}
-        {estimate && <p>{t('sizeLetterNote')}</p>}
-        {!!report.outside.length && (
-          <div class={styles.outside}>
-            <h3>{t('sizeOutside')}</h3>
-            <p>{t('sizeOnDemand')}</p>
-            <ul>
-              <For each={report.outside}>{row => branch(row, report.role, row.tokens)}</For>
-            </ul>
-          </div>
-        )}
+        <p role="status" data-calculating={status() === 'loading' || undefined}>
+          {message()}
+        </p>
+        {status() === 'failed' && <Action label={t('sizeRetry')} action={refresh} />}
+        <Show keyed when={tree()}>
+          {report => (
+            <>
+              {report.documents && documentBudget(report.documents, navigation)}
+              <ul>
+                <For each={report.included}>{row => branch(row, role, report.total)}</For>
+              </ul>
+              {role === 'worker' && <p>{t('sizeWorkerNote')}</p>}
+              {report.included.some(group => group.children?.some(row => row.kind === 'estimate')) && <p>{t('sizeLetterNote')}</p>}
+              {!!report.outside.length && (
+                <div class={styles.outside}>
+                  <h3>{t('sizeOutside')}</h3>
+                  <p>{t('sizeOnDemand')}</p>
+                  <ul>
+                    <For each={report.outside}>{row => branch(row, role, row.tokens)}</For>
+                  </ul>
+                </div>
+              )}
+            </>
+          )}
+        </Show>
       </section>
-    ),
-    root,
-  )
+    )
+  }, root)
 }
