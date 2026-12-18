@@ -1,6 +1,7 @@
 # Development and testing
 
 - Tooling
+  - Workspace design review
 - Commands
 - Tests
 - Installing for development
@@ -13,6 +14,42 @@
 Use Bun 1.4.5 or newer. Run `bun install` to install dependencies and Git hooks (lefthook). Bun runs Vite, the scripts and the test suites. `bun fmt` formats JavaScript, TypeScript and JSON and sorts imports according to `bunfig.toml`. Oxlint runs under Bun as a development dependency. The pre-commit hook applies lint fixes and formatting to staged files. TypeScript checks each project. npm is needed for packing and publishing.
 
 For a fresh clone, run `bun run setup:types` before the first type check or commit. This opens the installed client using the current profile with the built plugin in an empty temporary project. Select a development profile first if you have another copy enabled. Exit at the interactive prompt without submitting a message. The script saves only the host API declarations, built-in tool declarations and compiler settings under the adapter's ignored `.claude-plugin/types/`. Repeat after changing the host version. Building and packing work without this step.
+
+### Workspace design review
+
+For a visual review of an existing screen, ask for **Hallmark audit** on `workspace/web`. The [project lock](../skills-lock.json) pins [Hallmark](https://github.com/Nutlope/hallmark/tree/04977e15f3dfd6ee4b74c887dac3eb52665d6c92/skills/hallmark) to a commit and a content hash. Restore the skill in this checkout and install its optional browser driver separately from Shift's dependencies.
+
+```sh
+npx --yes skills@1.11.0 install --frozen-lockfile --agent universal
+npm install --prefix .agents --no-save --package-lock=false --ignore-scripts puppeteer-core@24.43.1
+```
+
+Start in the repository root. Set `SAMPLE` to the path of a started sample project and export `CHROME_PATH` with the path to Chromium. Give this review a private directory and a separate workspace catalog. The installed CLI or a server sharing another catalog could show an older build.
+
+```sh
+mkdir -p /tmp/shift
+review=$(mktemp -d /tmp/shift/design.XXXXXX)
+```
+
+Build and serve the current checkout for each capture. Reuse the same sample and review directory for both runs.
+
+```sh
+(
+  set -e
+  root=$PWD
+  bun run build:workspace
+  unset SHIFT_WEB_PORT
+  export SHIFT_WORKSPACE_HOME="$review/state"
+  url=$(bun workspace/cli.mjs web --project "${SAMPLE:?}" --no-open)
+  cd "$review"
+  node "$root/.agents/skills/hallmark/scripts/sloplint.mjs" \
+    "$root/workspace/web" --scope app --render --url "$url" --before
+)
+```
+
+Check that the report includes a rendered page. The project URL opens the board. Open a document separately to inspect the selected passage and note side by side, then try the mobile sheet. Check the sidebar labels and board drop targets at narrow widths and with larger text. Use the [browser tests](#tests) for interactions.
+
+Verify findings against the screen. A draggable card can be taller than a toolbar button. For a follow-up comparison, reuse the directory and URL and replace `--before` with `--kept`. Open `$review/.hallmark/compare.html`. The comparison exits with code 1 for any `FAIL` or `REFLEX` finding, including missing Hallmark stamps in unchanged CSS. Keep review notes in the report and leave the stylesheets unmarked.
 
 ## Commands
 

@@ -1,6 +1,8 @@
 node_modules/
 .claude/
 .shift/
+/.agents/skills/hallmark/
+.hallmark/
 **/.claude-plugin/types/
 /dist/
 /core/src/texts/upgrade-guide.ts
