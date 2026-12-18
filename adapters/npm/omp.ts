@@ -27,6 +27,7 @@ import {
   normalizeReadInput,
   type Note,
   observeContext,
+  observeStart,
   ompAccess,
   type Project,
   type Receipt,
@@ -43,6 +44,7 @@ import {
   SHIFT_NOW_DESCRIPTION,
   type ShiftRole,
   startSession,
+  startWithCounts,
   type SupportLevel,
   taskCounts,
   TASKS_COMMAND,
@@ -486,13 +488,16 @@ export default function shift(omp: OmpPort) {
     const told = await atPrompt(courier(ctx, project), { runStarts: true, owner: !manual })
     if (manual?.prompt) told.notes.push(manual.prompt)
     const id = manual?.waiting ?? told.waiting
+    let shiftStart = manual?.start ?? told.start
     if (!fresh && (manual?.restored || (id && isSaved(id)))) {
       const counts = await taskCounts(project)
       if (counts) told.notes.unshift(counts)
+      shiftStart = startWithCounts(shiftStart, counts)
     }
     if (!branch.current || !block) return
     const { doctrine, files } = block
     await observeContext(project, 'omp', session, 'prompt', { role: 'main', doctrine, files })
+    await observeStart(project, 'omp', session, shiftStart, { doctrine, files })
     if (!branch.current) return
     const content = told.notes.join('\n\n')
     const customType = id || manual?.cached ? branch.offer(id ?? '', content, manual?.cached) : 'shift'

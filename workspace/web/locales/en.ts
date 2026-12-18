@@ -312,6 +312,12 @@ export default {
   discardShiftTitle: 'Delete {{id}}?',
   discardShiftWarning:
     'This permanently deletes the snapshot and its letter. Only do this if the original session has stopped and you no longer need to recover the shift. Current working records stay intact.',
+  shiftStart: 'What Shift prepared',
+  jumpContinuation: 'Jump to continuation',
+  shiftContinuation: 'Continuation after the shift',
+  noShiftStart: 'No exact startup snapshot is available for this shift.',
+  missingBlock: 'The prepared instructions and records are unavailable.',
+  missingContinuation: 'The continuation is unavailable.',
   delivered: 'Adapter acknowledged receipt of the letter',
   unknown: 'No receipt for this letter.',
   conflict: 'The card changed. Copy your edits and reopen it.',

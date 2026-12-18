@@ -212,6 +212,17 @@ export function discardShift(project: Project, id: string, revision: string) {
   return archiveCall(project, { action: 'discard', id, revision })
 }
 
+// The archive is for recovery. Only the adapter can say what it prepared at startup.
+export async function shiftView(project: Project, id: string, letterOnly: boolean) {
+  const entry = await readSaved(project, id, NAMES.letter, 'cleanup')
+  if (letterOnly) return { letter: entry.files[NAMES.letter] }
+  const { initial, about, state, receipt, cleanup } = entry
+  const start = initial
+    ? await archiveCall<{ continuation?: string } | null>(project, { action: 'context-start', shift: id, initial }).catch(() => null)
+    : null
+  return { id, about, state, receipt, cleanup, start }
+}
+
 export async function projectView(project: Project, section: string, key?: string, heading?: string, role?: 'worker') {
   const { root } = project
   if (section === 'code') {

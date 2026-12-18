@@ -73,7 +73,11 @@ export function archiveFixture(state: ArchiveFixture, stdin: string): string {
     }
     case 'read':
       if (!entry) throw new Error('Unknown saved shift')
-      return JSON.stringify({ ...entry, files: query.file ? { [query.file]: entry.files[query.file] } : entry.files })
+      return JSON.stringify({
+        ...entry,
+        ...(query.key === 'delivery' && { initial: 'fixture' }),
+        files: query.file ? { [query.file]: entry.files[query.file] } : entry.files,
+      })
     case 'waiting':
       return JSON.stringify(state.waiting[query.session] ?? '')
     case 'received': {

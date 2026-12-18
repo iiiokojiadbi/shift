@@ -262,6 +262,7 @@ export async function atPrompt(
   { runStarts, owner }: { runStarts: boolean; owner: boolean },
 ): Promise<{
   waiting?: string | undefined
+  start?: import('./observed-context').ShiftStart | undefined
   notes: string[]
   attachments?: readonly unknown[] | undefined
   delivered(includeLetter?: boolean): Promise<void>
@@ -280,6 +281,7 @@ export async function atPrompt(
 
   return {
     waiting: letter?.dir,
+    start: letter?.start,
     attachments: letter?.attachments,
     notes: [...notes.map(wrap), ...(letter === null ? [] : [letter.context])],
     delivered: async (includeLetter = true) => {
@@ -325,10 +327,12 @@ export async function promptRecords(
   const status = running === 0 && parkedWait ? await deliveryStatus(project, cached) : undefined
   const durableWait = status?.id || (status?.notice ? noticeId(status.notice.id) : '')
   let waiting = parkedWait && durableWait !== alreadyDelivered ? durableWait : ''
+  let initial: string | undefined
   let recovery = ''
   if (waiting && status?.notice) recovery = retiredLetter(status.notice.reason)
   else if (waiting) {
     const saved = status?.saved ?? (await readSaved(project, waiting, NAMES.letter, 'delivery'))
+    initial = saved.initial
     if (readAbout(saved.about).after === 'continue') {
       // A normal automatic continuation already carries the letter. Its caller acknowledges enqueue.
       const letter = saved.files[NAMES.letter] ?? ''
@@ -348,6 +352,7 @@ export async function promptRecords(
   return {
     notes,
     waiting,
+    initial,
     recovery,
     delivered: async () => {
       if (issue && issue !== backupIssue) await courier.updateLooks(current => ({ ...current, backupIssue: issue }))

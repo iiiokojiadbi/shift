@@ -582,6 +582,30 @@ pre {
     display: contents;
   }
 }
+.shift-prepared {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 12px;
+  margin-top: 20px;
+}
+.shift-prepared h2:not([data-slot]) {
+  font-size: 17px;
+  margin-bottom: 4px;
+}
+.shift-prepared button {
+  color: var(--accent);
+  min-height: 44px;
+  padding-inline: 0;
+}
+.shift-continuation {
+  scroll-margin-top: calc(var(--sticky-header, 0px) + 12px);
+}
+.shift-continuation + div article :is(h1, h2, h3) {
+  font-size: 1em;
+}
+.shift-receipt,
 .reading > strong + small {
   display: block;
   margin-top: 4px;

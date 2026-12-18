@@ -24,6 +24,7 @@ import {
   mayUseShiftTool,
   MOD_HOST,
   observeContext,
+  observeStart,
   OWNER_NOT_STARTED,
   ownerStarted,
   type Project,
@@ -45,6 +46,7 @@ import {
   SOURCES,
   startSession,
   STARTUP_LOOKUP_TIMEOUT,
+  startWithCounts,
   TASKS_COMMAND,
   TASKS_DESCRIPTION,
   tasksView,
@@ -57,7 +59,7 @@ import {
 import type { LetGoDone } from '../types/index'
 import { countsNote, forgetSession, loadFiles, persistMap, preparedFiles, sessionKey } from './context'
 import { projectOf } from './disk'
-import { handOver, loopOf, resumeWith } from './handover'
+import { handOver, loopOf, rememberStart, resumeWith, takeStart } from './handover'
 import { countGrowth, keeperOf, statusText } from './hint'
 import { OWNER_ORIGINS, PLUGIN } from './state'
 
@@ -393,6 +395,8 @@ export const register: Register = on => {
     if (loaded !== null) own.push({ id: `${PLUGIN}:files`, text: loaded, scope: 'session' })
     await observeContext(current, 'claude-code', current.actor, 'prompt', { role: 'main', doctrine: text, files: loaded })
 
+    const start = await takeStart($).catch(() => undefined)
+    await observeStart(current, MOD_HOST, current.actor, start, { doctrine: text, files: loaded })
     return { ...composed, sections: [...composed.sections, ...own] }
   })
 
@@ -528,11 +532,13 @@ export const register: Register = on => {
           void submitShift($, {
             text: words ? `${prompt}\n\n${words}` : prompt,
             attachments: resumed.attachments,
+            start: startWithCounts(resumed.start, counts),
             delivered: resumed.delivered,
           }),
       )
       return { text: resumed.text }
     }
+    await rememberStart($, startWithCounts(resumed.start, counts)).catch(() => {})
     await resumed.delivered()
     if (words !== '') $.clock.after(100, () => void $.prompt.submit({ text: words, asUser: true }))
     else {
@@ -551,6 +557,7 @@ export const register: Register = on => {
     if (now.dir && isSaved(now.dir)) {
       const counts = await countsNote($, run.project)
       if (counts) now.text = counts + '\n\n' + now.text
+      now.start = startWithCounts(now.start, counts)
     }
     $.clock.after(100, () => void submitShift($, now))
 
@@ -642,6 +649,7 @@ export const register: Register = on => {
     if (told.waiting && isSaved(told.waiting)) {
       const counts = await countsNote($, await projectOf($))
       if (counts) told.notes.unshift(counts)
+      told.start = startWithCounts(told.start, counts)
     }
     if (told.notes.length === 0) {
       const entered = await next(e)
@@ -660,7 +668,10 @@ export const register: Register = on => {
     // Went only if every entry entered: a hook beneath may drop the prompt or strip what it carries. A result that names
     // no context at all says nothing of it, and is taken as gone.
     const context = 'drop' in entered ? undefined : entered.context
-    if (!('drop' in entered) && (context === undefined || entries.every(entry => context.includes(entry)))) await told.delivered()
+    if (!('drop' in entered) && (context === undefined || entries.every(entry => context.includes(entry)))) {
+      await rememberStart($, told.start).catch(() => {})
+      await told.delivered()
+    }
 
     return entered
   }).catch(($, e, next) => {
@@ -750,7 +761,10 @@ async function submitShift($: EngineInterface, now: Awaited<ReturnType<typeof sh
     text: now.text,
     ...(now.attachments ? { attachments: now.attachments as NonNullable<Parameters<typeof $.prompt.submit>[0]['attachments']> } : {}),
   })
-  if (!('drop' in submitted)) await now.delivered()
+  if (!('drop' in submitted)) {
+    await rememberStart($, now.start).catch(() => {})
+    await now.delivered()
+  }
 }
 
 // The turn after a bare /unshift, unless the owner's own message already started one.

@@ -5,7 +5,7 @@ import { openStore, readStore } from './store.mjs'
 
 const hosts = ['pi', 'omp', 'opencode', 'codex', 'claude-code']
 const roles = ['main', 'worker']
-const kinds = ['prepared', 'read']
+const kinds = ['prepared', 'read', 'start']
 const historyLimit = 100
 const sessionLimit = 8
 const totalBytes = 32 * 1024 * 1024
@@ -38,6 +38,14 @@ function sameStream(previous, current) {
 }
 
 function observedContent(view, kind) {
+  if (kind === 'start') {
+    const { shift, initial, continuation, doctrine, files } = view
+    if (view.role !== 'main' || !initial || !shift) throw Error('invalid shift identity')
+    const block = typeof doctrine === 'string' && doctrine && (files === null || typeof files === 'string')
+    const message = typeof continuation === 'string' && continuation
+    if (!block && !message) throw Error('empty shift start')
+    return { metadata: { shift, initial }, body: { ...(block && { doctrine, files }), ...(message && { continuation }) } }
+  }
   if (kind === 'read') {
     const { source, path, heading, text } = view
     if (
@@ -75,11 +83,19 @@ function saveContext(db, view) {
 
   const { metadata, body } = observedContent(view, kind)
   if (typeof view.glossaryPath === 'string' && view.glossaryPath) body.glossaryPath = view.glossaryPath
+  const current = [...db.getRange(rows)].map(({ value }) => value)
+  const stream = { session, host, role, kind }
+  // Session start and prompt submission may be separate hooks. Join only
+  // explicit parts of this shift in this host session, never adjacent events.
+  const previousStart =
+    kind === 'start' && current.find(row => row.shift === metadata.shift && row.initial === metadata.initial && sameStream(row, stream))
+  if (previousStart && !body.doctrine) {
+    const previous = db.get('payload/' + previousStart.payload)
+    if (previous?.doctrine) Object.assign(body, { doctrine: previous.doctrine, files: previous.files, glossaryPath: previous.glossaryPath })
+  }
   const bytes = [...Object.values(metadata), ...Object.values(body)].reduce((sum, text) => sum + Buffer.byteLength(text ?? ''), 0)
   if (bytes > blockBytes) return null
   const payload = contentID(JSON.stringify(body))
-  const current = [...db.getRange(rows)].map(({ value }) => value)
-  const stream = { session, host, role, kind }
   if (kind === 'prepared') {
     const last = current.find(row => sameStream(row, stream))
     if ((last?.payload ?? last?.digest) === payload) return null
@@ -99,7 +115,12 @@ function saveContext(db, view) {
   let sessionCount = 1
   for (const previous of current) {
     const same = sameStream(previous, row)
-    if (retained >= historyLimit || total + previous.bytes > totalBytes || (same && sessionCount >= sessionLimit)) {
+    if (
+      previous === previousStart ||
+      retained >= historyLimit ||
+      total + previous.bytes > totalBytes ||
+      (same && sessionCount >= sessionLimit)
+    ) {
       db.removeSync(`row/${previous.id}`)
       if (!previous.payload) db.removeSync(`body/${previous.id}`)
       continue
@@ -131,6 +152,7 @@ function listContext(db, request, transaction) {
     throw new Error('invalid context filters')
   const result = []
   for (const { value } of db.getRange({ ...rows, transaction })) {
+    if (value.kind === 'start') continue
     if (session !== undefined && session !== value.session) continue
     if (host !== undefined && host !== value.host) continue
     if (role !== undefined && role !== value.role) continue
@@ -170,10 +192,18 @@ export async function contextCall(archivePath, request) {
       if (db.get('format', { transaction }) !== contextFormat) return empty(request.action)
       if (db.get('workspace', { transaction }) !== identity) return empty(request.action)
       if (request.action === 'context-list') return listContext(db, request, transaction)
+      if (request.action === 'context-start') {
+        for (const { value } of db.getRange({ ...rows, transaction })) {
+          if (value.kind !== 'start' || value.shift !== request.shift || value.initial !== request.initial) continue
+          const { host, session, at, payload } = value
+          return { host, session, at, ...db.get('payload/' + payload, { transaction }) }
+        }
+        return null
+      }
       const { id } = request
       if (typeof id !== 'string' || !/^c-[a-f0-9]{12}$/.test(id)) return null
       const row = db.get(`row/${id}`, { transaction })
-      if (!row) return null
+      if (!row || row.kind === 'start') return null
       const key = row.payload ? `payload/${row.payload}` : `body/${id}`
       return { ...publicRow(row), ...db.get(key, { transaction }) }
     })

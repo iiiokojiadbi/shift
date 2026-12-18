@@ -79,6 +79,7 @@ export type Recent = { entries: HistoryEntry[]; total: number }
 
 // A shift accepted and waiting for the turn to end: what the let-go and the message after it need.
 export type PendingShift = {
+  initial?: string
   after: ShiftAfter
   review?: ShiftReview
   letter: string

@@ -61,7 +61,7 @@ function request(raw) {
     if (typeof r[key] !== 'string') throw new Error(`${key} must be a string`)
     r[key] = r[key].toWellFormed()
   }
-  for (const key of ['deferRotation', 'completedOnly', 'upcoming', 'wait', 'expireWait']) {
+  for (const key of ['deferRotation', 'completedOnly', 'upcoming', 'wait', 'expireWait', 'withIdentity']) {
     r[key] = raw[key] ?? false
     if (typeof r[key] !== 'boolean') throw new Error(`${key} must be a boolean`)
   }
@@ -196,7 +196,14 @@ export async function archiveCall(path, raw) {
   if (raw?.action === 'document-read' && raw.navigation === true)
     return withAnnotations(path, [raw.file], ([record]) => documentCall(path, raw, record))
   if (raw?.action === 'document-read' || raw?.action === 'document-write') return documentCall(path, raw)
-  if (['context-put', 'context-list', 'context-read'].includes(raw?.action)) return contextCall(path, raw)
+  if (raw?.action === 'context-put' && raw.kind === 'start') {
+    if (!/^s-[a-f0-9]{16}$/.test(raw.shift)) return null
+    // The history can be replaced independently of the local context database.
+    const initial = await onArchive(path, { action: 'read' }, true, store => store?.shifts.get(raw.shift)?.initial)
+    if (!initial || raw.initial !== initial) return null
+    return contextCall(path, raw)
+  }
+  if (['context-put', 'context-list', 'context-read', 'context-start'].includes(raw?.action)) return contextCall(path, raw)
   if (raw?.action === 'address-view' || raw?.action === 'address-save')
     return onArchive(path, raw, true, store => addressOperation(path, store, raw))
   if (raw?.action === 'source-index') return onArchive(path, raw, true, sourceIndex)

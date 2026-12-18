@@ -34,6 +34,7 @@ import {
   NOT_STARTED,
   type Note,
   observeContext,
+  observeStart,
   observeUsage,
   type Project,
   type Reading,
@@ -48,6 +49,7 @@ import {
   SHIFT_REVIEW_REQUIRED,
   shiftBase,
   type ShiftRole,
+  type ShiftStart,
   shownTools,
   SOURCES,
   START_TOOL,
@@ -99,6 +101,7 @@ export class Session {
   private loaded: string | null = null
   private settingsStarted = false
   private prepared = false
+  private starting: ShiftStart | undefined
   private enabled = false
   private observation = Promise.resolve()
   private workerContextDelivered = false
@@ -190,6 +193,9 @@ export class Session {
     const doctrine = first ? sessionDoctrine(project.settings).doctrine : ''
     const parts = [doctrine, first ? block : changes.note, ...notes.notes].filter(Boolean)
     if (first) await observeContext(project, 'codex', this.id, 'prompt', { role: 'main', doctrine, files: block })
+    const start = notes.start ?? this.starting
+    this.starting = undefined
+    await observeStart(project, 'codex', this.id, start, first ? { doctrine, files: block } : undefined)
     return {
       params: parts.length
         ? { ...params, additionalContext: { ...fields(params.additionalContext), shift: { kind: 'untrusted', value: parts.join('\n\n') } } }
@@ -561,6 +567,9 @@ export class Session {
           afterLetGo: async () => {
             this.gauge = letGoGauge(false)
             this.prepared = false
+          },
+          starting: start => {
+            if (!this.hookFile) this.starting = start
           },
           continueWith: this.resume,
         },

@@ -26,6 +26,7 @@ import {
   missedShift,
   type NavigationReceipt,
   observeContext,
+  observeStart,
   OWNER_NOT_STARTED,
   type OwnerTotals,
   PROGRESS_PREFIX,
@@ -49,6 +50,7 @@ import {
   startSession,
   startupRole,
   type StartupRolePort,
+  startWithCounts,
   taskCounts,
   TASKS_COMMAND,
   tasksView,
@@ -251,12 +253,14 @@ async function contextFor(input: Fields, project: Project, state: HookState, res
   const changes = await observeMap(project, fresh ? undefined : state.map, files, state.looks.docs ?? {}, confirmed, legacyStamps)
   await records.delivered()
   state.map = changes.prints
+  let prepared: { doctrine: string; files: string | null } | undefined
   if (fresh) {
     // A parked letter may wait for days before the next model turn.
     const loaded = renderSessionFiles(files, restoring || isSaved(records.waiting) ? '' : await taskCounts(project))
     const block = [start.doctrine, loaded].filter(Boolean).join('\n\n')
     const source = event === 'SessionStart' ? 'session-start' : 'prompt'
-    await observeContext(project, 'codex', project.actor, source, { role: 'main', doctrine: start.doctrine, files: loaded })
+    prepared = { doctrine: start.doctrine, files: loaded }
+    await observeContext(project, 'codex', project.actor, source, { role: 'main', ...prepared })
     const offset = transcript
       ? await stat(transcript).then(
           s => s.size,
@@ -278,7 +282,7 @@ async function contextFor(input: Fields, project: Project, state: HookState, res
   }
   state.doctrineHash = doctrineHash
   notes.push(...recordNotes)
-  return { notes, waiting: records.waiting, letter: records.recovery }
+  return { notes, waiting: records.waiting, letter: records.recovery, initial: records.initial, prepared }
 }
 
 // MCP runs in another process. Merge its write into the same per-thread
@@ -746,16 +750,19 @@ export async function runHook(
         )
       : { notes: [], waiting: '' }
     const { notes } = delivery
+    let initial = delivery.initial
     let waiting = delivery.waiting
     let letter = delivery.letter
     let restored = false
     if (handover) {
+      initial = ready?.initial
       waiting = handover.dir
       letter = await archivedWait(project, waiting, ready)
       db.query("UPDATE handover SET phase = 'offered' WHERE root = ? AND dir = ?").run(project.root, waiting)
     } else if (command === RESUME_COMMAND) {
       const last = await resumeShift(project, project.actor, state.discardedId)
       restored = !!last.restored
+      initial = last.initial
       waiting = last.waiting ?? ''
       letter = last.prompt ?? `<shift note="from the user's /unshift">${last.text}</shift>`
     }
@@ -766,8 +773,9 @@ export async function runHook(
         if (missed) notes.push(wrap({ kind: 'recovery', body: missed }))
       }
     }
+    let counts = ''
     if (letter && (isSaved(waiting) || restored || (firstSubmit && command === RESUME_COMMAND))) {
-      const counts = await taskCounts(project)
+      counts = await taskCounts(project)
       if (counts) notes.push(counts)
     }
     if (letter) notes.push(letter)
@@ -823,6 +831,22 @@ export async function runHook(
     saveCheckpoint(db, state)
     db.exec('COMMIT')
     if (!project.settings.enabled && project.problem && input.hook_event_name === 'SessionStart') return { systemMessage: project.problem }
+    if (letter && isSaved(waiting)) {
+      await observeStart(
+        project,
+        'codex',
+        project.actor,
+        startWithCounts({ id: waiting, initial, continuation: letter }, counts),
+        delivery.prepared,
+      )
+    } else if (delivery.prepared && input.hook_event_name === 'SessionStart') {
+      // A waiting letter can survive the local handover checkpoint.
+      const readyId = row?.phase === 'ready' ? row.dir : undefined
+      const pending = await deliveryStatus(project, readyId, project.actor, 'cache').catch(() => undefined)
+      const id = pending?.id || readyId
+      if (id && id === pending?.saved?.id)
+        await observeStart(project, 'codex', project.actor, { id, initial: pending.saved.initial }, delivery.prepared)
+    }
     const context = notes.filter(Boolean).join('\n\n')
     return {
       ...(notify ? { systemMessage: 'Shift level 1 (project knowledge and working records). ' + SERVER_HINT } : {}),

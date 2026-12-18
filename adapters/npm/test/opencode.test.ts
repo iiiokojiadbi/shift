@@ -428,7 +428,7 @@ test('a restarted plugin ignores former folder receipts and passes each user mes
   }
 })
 
-test.each(['event', 'history', 'restart', 'receipt retry'])(
+test.each(['event', 'history', 'restart', 'receipt retry', 'restart after enqueue', 'restart before context'])(
   'a waiting letter survives lost preparation and is confirmed once by %s',
   async confirmation => {
     const root = await scratch('opencode-wait')
@@ -461,6 +461,7 @@ test.each(['event', 'history', 'restart', 'receipt retry'])(
     }
     try {
       await server.tools.get('shift_start')?.execute({}, { sessionID: 'setup' })
+      await writeFile(join(root, '.shift/workspace-id'), '3ae6434e-2939-48f5-bc7d-f64660177371')
       const letter = 'WAITING PRIVATE LETTER'
       const id = seed(letter)
       storage.set(`wait:${sessionID}`, {
@@ -499,16 +500,28 @@ test.each(['event', 'history', 'restart', 'receipt retry'])(
           nodeStore.archive = archive
         }
         await reopen()
-      } else if (confirmation === 'event') {
+      } else if (confirmation === 'event' || confirmation === 'restart after enqueue') {
         await server.enqueue(sessionID, 'accepted', enriched)
         expect(waiting()).toBe('')
+        if (confirmation === 'restart after enqueue') await reopen()
       } else {
         history.set(sessionID, [ownerMessage('accepted', enriched)])
-        if (confirmation === 'restart') await reopen()
+        if (confirmation === 'restart' || confirmation === 'restart before context') await reopen()
         expect(waiting()).toBe(id)
       }
+      const checkStart = async () => {
+        const system = await server.context(sessionID)
+        const { initial } = native.query<{ initial: string }>(root, { action: 'read', id })
+        const start = native.query<{ doctrine: string; continuation: string }>(root, { action: 'context-start', shift: id, initial })
+        expect(system).toContain(start.doctrine)
+        expect(start.continuation).toContain(letter)
+        expect(JSON.stringify(start)).not.toMatch(/owner prompt|Owner words|held.png|Plugin suffix/)
+      }
+      const contextFirst = ['history', 'restart before context', 'restart after enqueue'].includes(confirmation)
+      if (contextFirst) await checkStart()
       const next = await submit('next', 'Third owner prompt.')
       expect(next.text).toBe('Third owner prompt.')
+      if (!contextFirst) await checkStart()
       expect(next.files).toEqual([{ uri: 'file:///current.png' }])
       expect(waiting()).toBe('')
       expect(storage.has(`wait:${sessionID}`)).toBe(false)

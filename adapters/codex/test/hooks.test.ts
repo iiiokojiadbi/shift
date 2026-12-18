@@ -75,6 +75,33 @@ test('the Codex hook records only its prepared Shift context', async () => {
   expect(JSON.stringify(context)).not.toContain('Owner input')
 })
 
+test('a waiting shift joins its fresh block to the actual continuation, without archived knowledge or user input', async () => {
+  const { root, hook } = await fixture(true)
+  await writeFile(join(root, '.shift/workspace-id'), '3ae6434e-2939-48f5-bc7d-f64660177371')
+  const about = '---\nresult: shifted\nafter: wait\n---'
+  const id = archive.query<string>(root, {
+    action: 'begin',
+    key: 'waiting',
+    about,
+    files: { 'board.md': 'Old board', 'letter.md': LETTER, 'knowledge/traps.md': 'Archive only' },
+  })
+  archive.query(root, { action: 'finish', id, session: 'scope', about, state: 'complete', wait: true, limit: 10 })
+  const initial = archive.query<{ initial: string }>(root, { action: 'read', id }).initial
+  const snapshot = () =>
+    archive.query<{ doctrine: string; files: string; continuation?: string }>(root, { action: 'context-start', shift: id, initial })
+  const prepared = await hook('SessionStart', { source: 'resume' })
+  expect(snapshot().continuation).toBeUndefined()
+  await writeFile(join(root, '.shift/BOARD.md'), '## Goal\nUpdated while waiting.\n')
+  const message = await hook('UserPromptSubmit', { prompt: 'Private owner input', turn_id: 'owner' })
+  const start = snapshot()
+  expect(prepared).toContain(start.doctrine)
+  expect(prepared).toContain(start.files)
+  expect(start.continuation).toContain('Updated while waiting.')
+  expect(start.continuation).toContain(LETTER.trim())
+  expect(message).toContain(start.continuation!)
+  expect(JSON.stringify(start)).not.toMatch(/Archive only|Private owner input|Old board/)
+})
+
 test('installed shift rejects a missing or invalid review before opening a shift', async () => {
   const { root, home, rawHook } = await fixture()
   await rawHook('SessionStart')

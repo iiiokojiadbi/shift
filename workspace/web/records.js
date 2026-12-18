@@ -1,5 +1,5 @@
 import { GLOSSARY_LABELS } from '../../core/src/glossary'
-import { GLOSSARY, NAMES, recordName } from '../../core/src/layout'
+import { GLOSSARY, NAMES } from '../../core/src/layout'
 import { fenced, frontmatter } from '../../core/src/markdown'
 import { mapLinks } from '../navigation'
 import { t } from './i18n'
@@ -168,39 +168,80 @@ export function renderContext(content, snapshot, reader, glossaryPath) {
     content.append(el('h3', [displayPath(snapshot.path), snapshot.heading].filter(Boolean).join(' · ')))
     views.append(snapshot.path, snapshot.text)
   } else {
-    for (const name of ['doctrine', 'files', 'map']) {
-      const text = snapshot[name]
-      if (!text) continue
-      const { block, counts } = name === 'files' ? sessionParts(text) : { block: text }
-      const files = name === 'files' ? contextFiles(block) : []
-      if (files.length) {
-        if (counts) content.append(el('p', counts))
-        for (const file of files) {
-          content.append(el('h3', displayPath(file.path)))
-          views.append(file.path, file.text)
-        }
-      } else {
-        content.append(el('h3', () => t(name)))
-        views.append(name, text, { presentation: unwrap(text) })
-      }
-    }
+    appendPrepared(content, snapshot, views)
   }
   return views.dispose
 }
+function appendPrepared(content, snapshot, views) {
+  for (const name of ['doctrine', 'files', 'map']) {
+    const text = snapshot[name]
+    if (!text) continue
+    const { block, counts } = name === 'files' ? sessionParts(text) : { block: text }
+    const files = name === 'files' ? contextFiles(block) : []
+    if (files.length) {
+      if (counts) content.append(el('p', counts))
+      for (const file of files) {
+        content.append(el('h3', displayPath(file.path)))
+        views.append(file.path, file.text)
+      }
+    } else {
+      content.append(el('h3', () => t(name)))
+      views.append(name, text, { presentation: unwrap(text) })
+    }
+  }
+}
+
 export function renderShift(content, snap, open, reader, discard, shiftCleanup) {
-  const views = snapshotReaders(content, reader)
+  const { start } = snap
+  const views = snapshotReaders(content, reader, [start?.glossaryPath ?? GLOSSARY])
   content.append(shiftSummary(snap, true))
-  content.append(el('p', () => (snap.receipt ? `${t('delivered')} · ${snap.receipt.session} · ${date(snap.receipt.at)}` : t('unknown'))))
+  content.append(
+    el(
+      'small',
+      () => (snap.receipt ? `${t('delivered')} · ${snap.receipt.session} · ${date(snap.receipt.at)}` : t('unknown')),
+      'shift-receipt',
+    ),
+  )
   let dispose
   if (snap.cleanup && discard) {
     const root = el('div', '')
     content.append(root)
     dispose = shiftCleanup(root, snap.id, discard)
   }
-  for (const [name, text] of Object.entries(snap.files)) {
-    content.append(el('h3', displayPath(recordName(name))))
-    if (name.endsWith('.md')) views.append(name, text, name === NAMES.letter ? { openCase: open, caseIds: snap.caseIds } : {})
-    else content.append(el('pre', text))
+  if (!start) content.append(el('p', () => t('noShiftStart')))
+  else {
+    const header = el('div', '', 'shift-prepared')
+    const title = el('div')
+    title.append(
+      el('h2', () => t('shiftStart')),
+      el('small', () => [start.host, start.session, date(start.at)].join(' · ')),
+    )
+    header.append(title)
+    content.append(header)
+    if (start.doctrine) appendPrepared(content, start, views)
+    else content.append(el('p', () => t('missingBlock')))
+    if (start.continuation) {
+      const continuation = el('h3', () => t('shiftContinuation'), 'shift-continuation')
+      continuation.tabIndex = -1
+      content.append(continuation)
+      if (start.doctrine) {
+        header.append(
+          button(
+            () => t('jumpContinuation'),
+            () => {
+              continuation.focus({ preventScroll: true })
+              continuation.scrollIntoView()
+            },
+          ),
+        )
+      }
+      // Keep the board, earlier letters and current letter out of Markdown HTML blocks.
+      const presentation = start.continuation
+        .replace(/^<shift note="(Cases · [^"\n]+)"\/>$/gm, '$1')
+        .replace(/^<(?:file path|previous_letter shift|letter shift)="([^"\n]+)">$/gm, '\n**$1**\n')
+        .replace(/^<(?:shift id="s-[a-f0-9]{16}"|shifts|\/(?:file|shift|shifts|previous_letter|letter))>$/gm, '')
+      views.append(NAMES.letter, start.continuation, { presentation, openCase: open, caseIds: snap.caseIds })
+    } else content.append(el('p', () => t('missingContinuation')))
   }
   return () => {
     dispose?.()

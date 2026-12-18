@@ -274,6 +274,7 @@ test('level 2 waits after clear, retries an uncommitted offer and confirms only 
 
 test('continue wakes only after the terminal flush, with one accepted shift and a fresh block', async () => {
   const h = await terminal()
+  await writeFile(join(h.ctx.cwd, '.shift/workspace-id'), '3ae6434e-2939-48f5-bc7d-f64660177371')
   await h.prompt()
   const run = h.ctx.compact!
   let release!: () => void
@@ -299,6 +300,13 @@ test('continue wakes only after the terminal flush, with one accepted shift and 
   const seen = (await h.prepare(h.sent[0]))!
   expect(seen.systemPrompt.join('')).toContain('New owner rule')
   expect(seen.message?.content).toContain('Shift done')
+  const entry = await h.record()
+  const start = JSON.parse(
+    await nodeStore.archive!(h.ctx.cwd, JSON.stringify({ action: 'context-start', shift: entry.id, initial: entry.initial })),
+  )
+  expect(start.continuation).toContain('Shift done')
+  expect(seen.message?.content).toContain(start.continuation)
+  expect(start.files).toContain('New owner rule')
   h.commit(seen.message!)
   await h.request()
   expect((await h.record()).receipt).toBeDefined()

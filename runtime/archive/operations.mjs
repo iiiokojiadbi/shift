@@ -244,6 +244,7 @@ function deliveryEntry(store, id) {
     about: entry.about,
     state: entry.state,
     newer,
+    initial: entry.initial,
     files: { 'letter.md': readContent(store, 'letter.md', entry.files['letter.md']) },
   }
 }
@@ -543,8 +544,10 @@ export function transact(store, r) {
     case 'working-write':
     case 'working-delete':
       return workingOperation(store, r)
-    case 'begin':
-      return begin(store, r)
+    case 'begin': {
+      const id = begin(store, r)
+      return r.withIdentity && id ? { id, initial: getShift(store, id).initial } : id
+    }
     case 'finish':
       return finish(store, r)
     case 'list':

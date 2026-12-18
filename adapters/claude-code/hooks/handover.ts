@@ -1,11 +1,26 @@
 import type { EngineInterface, PromptSubmitArgs } from 'claude-code'
 import { atom, read, update } from 'claude-code'
-import { afterTurn, type ContinueWith, FRESH_LOOP, type Loop, type Project, startSession } from '../../../core/src/index'
+import { afterTurn, type ContinueWith, FRESH_LOOP, type Loop, type Project, type ShiftStart, startSession } from '../../../core/src/index'
 import type { LetGoDone } from '../types/index'
-import { loadFiles } from './context'
+import { loadFiles, sessionKey } from './context'
 import { projectOf } from './disk'
 
 // The engine lists a module's state from atoms declared in the same file, so each file declares the ones it touches.
+const starting = atom({ plugin: 'shift', key: 'starting' } as const, null as { session: string; start: ShiftStart } | null)
+
+export async function rememberStart($: EngineInterface, start?: ShiftStart) {
+  if (!start) return
+  const session = await sessionKey($)
+  await update($, starting, () => ({ session, start }))
+}
+
+export async function takeStart($: EngineInterface) {
+  const pending = await read($, starting)
+  if (!pending) return
+  await update($, starting, () => null)
+  if (pending.session === (await sessionKey($))) return pending.start
+}
+
 const loop = atom({ plugin: 'shift', key: 'loop' } as const, FRESH_LOOP)
 const doctrineText = atom({ plugin: 'shift', key: 'doctrine' } as const, null)
 // The message the compaction's replacement history takes, and its token readings: the compact hook reads
@@ -81,6 +96,7 @@ export async function handOver($: EngineInterface, aborted: boolean): Promise<vo
 
         return { outcome: 'replaced', before: done.tokensBefore, after: after ?? done.tokensAfter }
       },
+      starting: start => rememberStart($, start),
       continueWith: resumeWith($),
       // The session's files and the doctrine as the shift left them: the settings may have moved a record.
       afterLetGo: async () => refresh($, project),

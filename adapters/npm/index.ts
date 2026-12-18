@@ -61,6 +61,7 @@ import {
   MOD,
   normalizeReadInput,
   observeContext,
+  observeStart,
   OWNER_NOT_STARTED,
   ownerStarted,
   registerShift,
@@ -77,10 +78,12 @@ import {
   SHIFT_REVIEW_REQUIRED,
   shiftBase,
   shiftNow,
+  type ShiftStart,
   shownTools,
   SOURCES,
   startSession,
   startupRole,
+  startWithCounts,
   taskCounts,
   TASKS_COMMAND,
   TASKS_DESCRIPTION,
@@ -100,7 +103,13 @@ const READING: ReadonlySet<string> = new Set(['read', 'grep', 'find', 'ls'])
 const DELIVERY_ENTRY = `${MOD}:delivery`
 const LETTER_BRANCH = `${MOD}:letter-branch`
 const OFFER_ENTRY = `${MOD}:offered`
-type LetterOffer = { id: string; hash: string; cached?: string; localOnly?: boolean }
+type LetterOffer = {
+  id: string
+  hash: string
+  cached?: string
+  localOnly?: boolean
+  start?: { initial: string; length: number; hash: string }
+}
 const hashText = (text: string) => createHash('sha256').update(text).digest('hex')
 const WAIT_ENTRY = `${MOD}:wait`
 
@@ -242,14 +251,20 @@ export default function shift(pi: ExtensionAPI): void {
   const mapEntry = `${MOD}:map`
   const fileEntry = `${MOD}:map-file`
 
+  // A command can acknowledge the branch message before its first prompt is prepared.
+  let admitted: ShiftStart | undefined
   let offer: LetterOffer | null = null
-  function offerLetter(id: string | undefined, text: string, cached?: string, localOnly = false) {
+  function offerLetter(id: string | undefined, text: string, cached?: string, localOnly = false, start?: ShiftStart) {
     if (id === '' && loop.note?.held?.length) {
       id = loop.note.dir
       localOnly = true
     }
     if (id === undefined || (!localOnly && !isSaved(id) && !isNotice(id))) return false
     offer = { id, hash: hashText(text), cached, localOnly }
+    // Save only the bounds and digest of Shift's own prefix. The host retains the message across a reload.
+    if (start?.initial && start.id === id && start.continuation && text.startsWith(start.continuation)) {
+      offer.start = { initial: start.initial, length: start.continuation.length, hash: hashText(start.continuation) }
+    }
     pi.appendEntry(OFFER_ENTRY, offer)
     return true
   }
@@ -283,12 +298,17 @@ export default function shift(pi: ExtensionAPI): void {
       if (pending === offer) {
         pi.appendEntry(OFFER_ENTRY, null)
         offer = null
+        if (pending.start) {
+          const continuation = text.slice(0, pending.start.length)
+          if (hashText(continuation) === pending.start.hash) admitted = { id: pending.id, initial: pending.start.initial, continuation }
+        }
       }
       return
     }
   }
 
   function restoreBranch(ctx: ExtensionContext) {
+    admitted = undefined
     workerSession = ''
     acceptPrompt = undefined
     generation++
@@ -456,17 +476,13 @@ export default function shift(pi: ExtensionAPI): void {
       // Typed mid-run, it waits for the run to end, as Claude Code holds a command until the turn is over.
       await confirmLetter(ctx)
       const now = await shiftNow(loopOf(ctx), args.trim(), project)
-      if (now.dir && isSaved(now.dir)) now.text = await withCounts(project, now.text)
-      const queued = offerLetter(now.dir, now.text)
+      const change = now.dir && isSaved(now.dir) && mapFile !== undefined ? await taskCounts(project) : ''
+      if (change) now.text = change + '\n\n' + now.text
+      const queued = offerLetter(now.dir, now.text, undefined, false, startWithCounts(now.start, change))
       pi.sendUserMessage(withImages(now.text, now.attachments), ctx.isIdle() ? undefined : { deliverAs: 'followUp' })
       if (!queued) await now.delivered()
     },
   })
-
-  async function withCounts(project: Project, text: string) {
-    const change = mapFile === undefined ? '' : await taskCounts(project)
-    return change ? change + '\n\n' + text : text
-  }
 
   pi.registerCommand(RESUME_COMMAND, {
     description: RESUME_DESCRIPTION,
@@ -478,13 +494,20 @@ export default function shift(pi: ExtensionAPI): void {
       await confirmLetter(ctx)
       await ownerStarted(courierOf(ctx))
       const resumed = await resumeWithInput(loopOf(ctx), project)
-      if (resumed.restored && resumed.prompt) resumed.prompt = await withCounts(project, resumed.prompt)
+      const change = resumed.restored && resumed.prompt && mapFile !== undefined ? await taskCounts(project) : ''
+      if (change) resumed.prompt = change + '\n\n' + resumed.prompt
       ctx.ui.notify(resumed.text, 'info')
       if (resumed.prompt === undefined) return
       const words = args.trim()
       // Typed mid-run, both wait for the run to end.
       const busy = ctx.isIdle() ? {} : { deliverAs: 'followUp' as const }
-      const queued = offerLetter(resumed.waiting ?? resumed.cached, resumed.prompt, resumed.cached, !resumed.waiting)
+      const queued = offerLetter(
+        resumed.waiting ?? resumed.cached,
+        resumed.prompt,
+        resumed.cached,
+        !resumed.waiting,
+        startWithCounts(resumed.start, change),
+      )
       pi.sendMessage(
         { customType: MOD, content: withImages(resumed.prompt, resumed.attachments), display: true },
         { triggerTurn: words === '', ...busy },
@@ -596,9 +619,12 @@ export default function shift(pi: ExtensionAPI): void {
     const owner = event.messageType === 'user' && ownerTyped
     if (owner) ownerTyped = false
     const told = await atPrompt(courierOf(ctx, project), { runStarts: true, owner })
+    let start = told.start ?? admitted
+    admitted = undefined
     if (!fresh && told.waiting && isSaved(told.waiting)) {
       const change = await taskCounts(loadedProject)
       if (change) told.notes.unshift(change)
+      start = startWithCounts(start, change)
     }
     event.systemPromptOptions.sections[MOD] = doctrine
     if (mapFile || counts) event.systemPromptOptions.sections.shift_map = renderSessionFiles(mapFile ? [mapFile] : [], counts) ?? ''
@@ -610,6 +636,7 @@ export default function shift(pi: ExtensionAPI): void {
       ...others.map(file => ({ path: file.path, content: file.text })),
     ]
     await observeContext(loadedProject, 'pi', ctx.sessionManager.getSessionId(), 'prompt', { role: 'main', doctrine, files: loadedBlock })
+    await observeStart(loadedProject, 'pi', ctx.sessionManager.getSessionId(), start, { doctrine, files: loadedBlock })
     if (told.notes.length === 0) return told.delivered()
 
     const content = withImages(told.notes.join('\n\n'), told.attachments)
@@ -684,6 +711,13 @@ export default function shift(pi: ExtensionAPI): void {
     if (!enabled) return
     const branch = generation
     await confirmLetter(ctx)
+    if (admitted && branch === generation && mapFile !== undefined) {
+      const start = admitted
+      admitted = undefined
+      const project = await branchProject(ctx)
+      if (branch === generation)
+        await observeStart(project, 'pi', ctx.sessionManager.getSessionId(), start, { doctrine, files: loadedBlock })
+    }
     if (branch !== generation || loop.pending === null) return
     const active = loopOf(ctx)
     void branchProject(ctx)
@@ -693,6 +727,7 @@ export default function shift(pi: ExtensionAPI): void {
 
   // Any compaction starts a new stretch; one the agent did not ask for is told to it at its next look.
   pi.on('session_compact', event => {
+    admitted = undefined
     acceptPrompt = undefined
     if (role === 'worker') clearWorker()
     if (!enabled) return
@@ -740,18 +775,19 @@ export default function shift(pi: ExtensionAPI): void {
     }
   }
 
-  function resumeOn(branch: number): ContinueWith {
+  function resumeOn(branch: number, start?: ShiftStart): ContinueWith {
     return async (prompt, attachments, receipt) => {
       if (branch !== generation) throw new Error('The active branch changed.')
       // The images of the owner's held messages go with it as pi gave them.
       const content = withImages(prompt, attachments)
-      if (receipt) offerLetter(receipt.dir, prompt, undefined, receipt.localOnly)
+      if (receipt) offerLetter(receipt.dir, prompt, undefined, receipt.localOnly, start)
       pi.sendMessage({ customType: MOD, content, display: true }, { triggerTurn: true })
     }
   }
 
   // pi compacts with callbacks; the next turn starts from a custom message.
   function letGoOf(ctx: ExtensionContext, branch: number): LetGoHarness {
+    let starting: ShiftStart | undefined
     return {
       fill: async () => ctx.getContextUsage()?.tokens ?? undefined,
       letGo: instructions =>
@@ -780,7 +816,10 @@ export default function shift(pi: ExtensionAPI): void {
           })
         }),
       admission: 'queued',
-      continueWith: resumeOn(branch),
+      starting: start => {
+        if (branch === generation) starting = start
+      },
+      continueWith: (...args) => resumeOn(branch, starting)(...args),
     }
   }
 

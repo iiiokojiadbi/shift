@@ -224,6 +224,7 @@ test('a shift lets go once the run settles and continues; an aborted run lets no
     '.shift/settings.toml': 'commit = true\n',
   }
   const root = await project(records)
+  await writeFile(join(root, '.shift/workspace-id'), '3ae6434e-2939-48f5-bc7d-f64660177371')
   const going = load(root)
   await going.on('session_start')
   await expect(going.call('shift', { letter: '.shift/letter.md', after: 'continue' })).rejects.toThrow('Pass review')
@@ -243,6 +244,22 @@ test('a shift lets go once the run settles and continues; an aborted run lets no
   expect(going.sent).toHaveLength(1)
   expect(going.sent[0]).toContain('Shift done')
   expect(going.sent[0]).toEndWith('OWNER WORDS')
+  // The host recorded the continuation before the extension could acknowledge it.
+  recordContinuation(going)
+  const restored = load(root, 200_000, () => [...branch(200_000), ...structuredClone(going.saved), ...restored.saved])
+  await restored.on('session_start')
+  await restored.on('before_agent_start', { messageType: 'custom', systemPromptOptions: { sections: {}, contextFiles: [] } })
+  const entry = native.query<{ initial: string }>(root, { action: 'read', id: saved?.id })
+  const start = native.query<{ continuation: string; doctrine: string }>(root, {
+    action: 'context-start',
+    shift: saved?.id,
+    initial: entry.initial,
+  })
+  expect(start.continuation).toContain('Shift done')
+  expect(start.continuation).toContain('## Hold')
+  expect(going.sent[0]).toStartWith(start.continuation)
+  expect(JSON.stringify(start)).not.toContain('OWNER WORDS')
+  expect(start.doctrine).toContain('Shift')
   expect(going.notes.some(note => note.includes('continuing from the letter'))).toBe(true)
   // The shift is over: the owner's next input goes as it is.
   expect(await going.on('input', { text: 'next', source: 'interactive' })).toBeUndefined()
@@ -494,6 +511,9 @@ test('a queued shift command keeps its waiting letter until pi records the match
   })
   native.query(root, { action: 'finish', id, state: 'complete', about, limit: 30, session, wait: true })
   const waiting = () => native.query(root, { action: 'waiting', session })
+  await writeFile(join(root, '.shift/workspace-id'), '3ae6434e-2939-48f5-bc7d-f64660177371')
+  const { initial } = native.query<{ initial: string }>(root, { action: 'read', id })
+  const snapshot = () => native.query<{ continuation: string } | null>(root, { action: 'context-start', shift: id, initial })
   const pi = load(root)
   await pi.on('session_start')
   pi.api.sendUserMessage = () => {
@@ -501,6 +521,8 @@ test('a queued shift command keeps its waiting letter until pi records the match
   }
   await expect(Promise.resolve(pi.command('shift'))).rejects.toThrow('queue unavailable')
   expect(waiting()).toBe(id)
+  await pi.on('before_agent_start', { messageType: 'custom', systemPromptOptions: { sections: {}, contextFiles: [] } })
+  expect(snapshot()).toBeNull()
 
   let queued = ''
   pi.api.sendUserMessage = text => {
@@ -516,6 +538,8 @@ test('a queued shift command keeps its waiting letter until pi records the match
   pi.saved.push({ type: 'message', message: { role: 'user', content: queued } })
   await pi.on('agent_settled', { aborted: false })
   expect(waiting()).toBe('')
+  expect(snapshot()?.continuation).toContain('KEEP THIS LETTER')
+  expect(snapshot()?.continuation).not.toContain('Owner words after the letter.')
 })
 
 test('branch checkpoints keep a stable map for two observers, a resumed observer and a fresh stretch', async () => {
@@ -888,13 +912,18 @@ test('a rewound branch with a removed snapshot keeps just the queued user input 
   }
 })
 
-test.each(['receipt', 'held', 'late error'])('pi restores branch evidence after interruption (%s)', async scenario => {
+function recordContinuation(pi: ReturnType<typeof load>) {
+  pi.saved.push({ type: 'custom_message', customType: 'shift', content: pi.sent[0] })
+}
+
+test.each(['receipt', 'held', 'late error', 'command'])('pi restores branch evidence after interruption (%s)', async scenario => {
   const root = await project({
     '.shift/letter.md': '## Where I am\nBRANCH LETTER\n## Next\ngo\n## Unverified\nnone\n## Hold\nhold',
     '.shift/BOARD.md': '## Goal\ng\n## Current focus\nnow',
     '.shift/USER.md': 'none',
     '.shift/settings.toml': 'commit = true',
   })
+  if (scenario === 'command') await writeFile(join(root, '.shift/workspace-id'), '3ae6434e-2939-48f5-bc7d-f64660177371')
   const pi = load(root)
   await pi.on('session_start')
   expect(await pi.call('shift', { letter: '.shift/letter.md', after: 'continue', review: 'updated' })).toContain('Shift accepted')
@@ -916,7 +945,23 @@ test.each(['receipt', 'held', 'late error'])('pi restores branch evidence after 
   } else {
     await pi.on('agent_settled', { aborted: false })
     expect(pi.sent[0]).toContain('BRANCH LETTER')
-    pi.saved.push({ type: 'custom_message', customType: 'shift', content: pi.sent[0] })
+    recordContinuation(pi)
+    if (scenario === 'command') {
+      const restored = load(root, 200_000, () => [...branch(200_000), ...structuredClone(pi.saved), ...restored.saved])
+      await restored.on('session_start')
+      let request = ''
+      restored.api.sendUserMessage = text => {
+        request = text
+      }
+      await restored.command('shift', 'New owner request')
+      expect(request).not.toContain('BRANCH LETTER')
+      await restored.on('before_agent_start', { messageType: 'user', systemPromptOptions: { sections: {}, contextFiles: [] } })
+      const { initial } = native.query<{ initial: string }>(root, { action: 'read', id })
+      const start = native.query<{ continuation: string }>(root, { action: 'context-start', shift: id, initial })
+      expect(start.continuation).toContain('BRANCH LETTER')
+      expect(JSON.stringify(start)).not.toContain('New owner request')
+      return
+    }
     const archive = nodeStore.archive
     nodeStore.archive = async (path, input) => {
       if (JSON.parse(input).action === 'received') throw Error('offline')

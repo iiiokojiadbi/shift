@@ -13,6 +13,7 @@ export type Gauge = {
 }
 
 export type PendingShift = {
+  initial?: string
   after: ShiftAfter
   review?: ShiftReview
   letter: string
@@ -146,6 +147,7 @@ declare module 'claude-code' {
       loop: LoopState
       // true from a bare /unshift until its own prompt goes, or the owner's message comes first and makes it needless.
       resumeKick: boolean
+      starting: { session: string; start: { id: string; initial?: string | undefined; continuation?: string } } | null
       gauge: Gauge
       // Session awaiting an automatic compact_boundary after classic.PostCompact.
       autoBoundary: string | null

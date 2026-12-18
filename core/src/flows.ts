@@ -275,8 +275,9 @@ export async function acceptShift(project: Project, call: ShiftCall): Promise<{ 
   const about = renderAbout({ ...shift, result: OUTCOME.pending })
   const files = savedFiles(work, letter, project.settingsText)
   const previous = entries.toReversed().find(e => e.state === 'complete' && readAbout(e.about).session === call.sessionId)
-  shift.dir = await archiveCall<string>(project, {
+  const acceptedShift = await archiveCall<string | { id: string; initial: string }>(project, {
     action: 'begin',
+    withIdentity: true,
     ...(project.working ? { expected: await project.working.revisions(), session: project.working.session } : {}),
     ...(project.working?.key(input.letter) === NAMES.letter ? { file: NAMES.letter } : {}),
     key: JSON.stringify([call.sessionId, call.at]),
@@ -284,6 +285,8 @@ export async function acceptShift(project: Project, call: ShiftCall): Promise<{ 
     about,
     compare: previous?.id,
   })
+  shift.dir = typeof acceptedShift === 'string' ? acceptedShift : acceptedShift.id
+  if (typeof acceptedShift !== 'string') shift.initial = acceptedShift.initial
   if (!shift.dir) return { deny: 'Nothing changed in the records since the last shift. Record progress before shifting.' }
   const earlier = entries.find(e => e.id === shift.dir)
   if (earlier) shift.at = Date.parse(frontmatter(earlier.about).get('at') ?? '')
@@ -312,7 +315,7 @@ export async function resumeShift(
   project: Project,
   actor = project.actor,
   cached?: string,
-): Promise<{ text: string; prompt?: string; waiting?: string; restored?: string }> {
+): Promise<{ text: string; prompt?: string; waiting?: string; restored?: string; initial?: string | undefined }> {
   const status = await deliveryStatus(project, cached, actor, 'resume')
   const newest = status.resolved ? status.saved : (await savedEntries(project)).at(-1)
   const notice = status.notice
@@ -326,6 +329,7 @@ export async function resumeShift(
     const about = readAbout(saved.about)
     return {
       restored: saved.id,
+      initial: saved.initial,
       text: `Picking up shift ${saved.id}.`,
       ...(waiting ? { waiting } : receipt),
       prompt:

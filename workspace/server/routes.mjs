@@ -8,6 +8,7 @@ import {
   linkView,
   projectView,
   sessionPreview,
+  shiftView,
   workspaceProject,
   workspaceSettings,
 } from '../project.mjs'
@@ -112,14 +113,17 @@ export function routes({ catalog, port, origin }) {
           }
           return send(200, rows)
         }
+        if (section === 'history' && id) {
+          const data = await shiftView(current, id, url.searchParams.get('view') === 'letter')
+          const text = data.letter ?? data.start?.continuation ?? ''
+          const ids = [...new Set(text.match(/\b[A-Z][A-Z0-9]{0,11}-[1-9]\d*\b/g) || [])]
+          data.caseIds = ids.length ? await cases(project.root, 'references', { ids }).catch(() => []) : []
+          return send(200, data)
+        }
         const data =
           section === 'cases'
             ? await cases(project.root, id ? 'show' : 'list', { id, archived: url.searchParams.get('archive') === 'true' })
             : await projectView(current, section, id, url.searchParams.get('heading') || undefined)
-        if (section === 'history' && id && data?.files?.['letter.md']) {
-          const ids = [...new Set(data.files['letter.md'].match(/\b[A-Z][A-Z0-9]{0,11}-[1-9]\d*\b/g) || [])]
-          data.caseIds = ids.length ? await cases(project.root, 'references', { ids }).catch(() => []) : []
-        }
         return send(200, data)
       }
       if (url.searchParams.get('view') === 'worker') return send(405, { error: 'Read-only preview' })

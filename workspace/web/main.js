@@ -630,8 +630,8 @@ function render(key, section, data, etag) {
         if (target === 'letter')
           return detail(
             'sizes',
-            `history?id=${encodeURIComponent(path)}`,
-            data => reader(content, { text: data.files[NAMES.letter], caseIds: data.caseIds, openCase: edit, follow: followReference }),
+            `history?id=${encodeURIComponent(path)}&view=letter`,
+            data => reader(content, { text: data.letter, caseIds: data.caseIds, openCase: edit, follow: followReference }),
             `${path} · ${NAMES.letter}`,
           )
         if (target === 'history')

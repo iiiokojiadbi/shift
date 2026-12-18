@@ -232,6 +232,38 @@ const contextFor = (session, fields) => ({
 })
 const contextList = { action: 'context-list' }
 
+test('shift starts follow exact archive identities and never borrow another session or a later read', async t => {
+  const path = temporary(t)
+  const call = r => archiveCall(path, r)
+  writeFileSync(join(dirname(path), 'workspace-id'), workspaceID)
+  const make = async key => {
+    const shift = await call(begin(key))
+    await call(outcome(shift, { limit: 10 }))
+    const { initial } = await call({ action: 'read', id: shift })
+    return { action: 'context-start', shift, initial }
+  }
+  const one = await make('one')
+  const two = await make('two')
+  const first = contextFor('chat', { kind: 'start', shift: one.shift, initial: one.initial, source: 'shift-start', ownerInput: 'private' })
+  assert.equal(await call({ ...first, initial: two.initial }), null)
+  const partial = await call(first)
+  assert.equal(await call({ action: 'context-read', id: partial.id }), null)
+  assert.equal(await call(two), null)
+  await call({ ...first, session: 'different', files: 'Other session' })
+  await call({ ...first, host: 'omp', files: 'Other host' })
+  await call({ ...first, doctrine: undefined, files: undefined, continuation: 'First letter' })
+  await call({ ...first, shift: two.shift, initial: two.initial, continuation: 'Second letter' })
+  const later = await call(contextFor('chat', { files: 'Updated files' }))
+  assert.deepEqual(await call(contextList), [later])
+  const snapshot = await call(one)
+  assert.equal(snapshot.files, 'Prepared files')
+  assert.equal(snapshot.continuation, 'First letter')
+  assert.equal(snapshot.ownerInput, undefined)
+  assert.equal((await call(two)).continuation, 'Second letter')
+  assert.equal(await call({ ...one, initial: two.initial }), null)
+  await assert.rejects(call({ ...first, role: 'worker' }), /invalid shift identity/)
+})
+
 test('context records require a workspace identity and store only the prepared sections', async t => {
   const path = temporary(t)
   const call = r => archiveCall(path, r)

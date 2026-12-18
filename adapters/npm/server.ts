@@ -50,6 +50,7 @@ import {
   mayUseShiftTool,
   MOD,
   observeContext,
+  observeStart,
   OWNER_NOT_STARTED,
   ownerStarted,
   refreshDocs,
@@ -72,12 +73,14 @@ import {
   SHIFT_REVIEW_REQUIRED,
   shiftBase,
   shiftNow,
+  type ShiftStart,
   shownTools,
   SOURCES,
   staleLayout,
   START_TOOL,
   startSession,
   startupRole,
+  startWithCounts,
   taskCounts,
   TASKS_COMMAND,
   TASKS_DESCRIPTION,
@@ -109,7 +112,16 @@ const HOLD_LIMIT = 10 * 60_000
 
 type WorkerState = WorkerMemory & { offer?: { messageID: string; notice: string; watch?: WorkerWatch } }
 const workerKey = (id: string) => `worker-block:${id}`
-type WaitOffer = { messageID: string; waiting: string; prefix: string; length: number; digest: string; noteDigest: string | null }
+type WaitOffer = {
+  start?: ShiftStart
+  admitted?: boolean
+  messageID: string
+  waiting: string
+  prefix: string
+  length: number
+  digest: string
+  noteDigest: string | null
+}
 
 // What the plugin keeps of one session; the plugin is one per project, shared by its sessions.
 type Session = {
@@ -125,6 +137,8 @@ type Session = {
   // message once and keep their order.
   prompting: Promise<void>
   waitOffers: WaitOffer[]
+  admitted: WaitOffer | null
+  starting?: ShiftStart | undefined
   pendingNotes?: { id: string; text: string; confirm: () => Promise<void> }
   receiving: Promise<void>
   gauge: Gauge
@@ -262,7 +276,8 @@ const plugin: Definition = {
         loop: restored,
         updating: Promise.resolve(),
         prompting: Promise.resolve(),
-        waitOffers,
+        waitOffers: waitOffers.filter(offer => !offer.admitted),
+        admitted: waitOffers.find(offer => offer.admitted) ?? null,
         receiving: Promise.resolve(),
         gauge: FRESH_GAUGE,
         looks: { ...FRESH_LOOKS, ...saved?.checkpoint },
@@ -423,9 +438,29 @@ const plugin: Definition = {
       return next
     }
 
-    async function saveWaitOffers(sessionID: string, session: Session, offers: WaitOffer[]): Promise<void> {
-      await keep(waitOfferKey(sessionID), offers.length ? offers : null)
+    async function saveWaitOffers(sessionID: string, session: Session, offers: WaitOffer[], admitted = session.admitted): Promise<void> {
+      // The receipt may precede the first system block, even across a plugin restart.
+      const entries = admitted ? [...offers, admitted] : offers
+      await keep(waitOfferKey(sessionID), entries.length ? entries : null)
       session.waitOffers = offers
+      session.admitted = admitted
+    }
+
+    async function promotedOffer(sessionID: string, session: Session) {
+      const messages = await ctx.session.context({ sessionID }).catch(() => [])
+      return session.waitOffers.find(offer =>
+        messages.some(message => message.type === 'user' && matchesWaitOffer(offer, message.id, message.text)),
+      )
+    }
+
+    async function takeWaitStart(sessionID: string, session: Session) {
+      const offer = session.admitted ?? (await promotedOffer(sessionID, session))
+      if (!offer?.start) return
+      const start = offer.start
+      // Seeing the message in history identifies the prepared start. Leave the receipt to the normal prompt or inbox path.
+      delete offer.start
+      await saveWaitOffers(sessionID, session, session.waitOffers, null)
+      return start
     }
 
     async function confirmWait(sessionID: string, session: Session, offer: WaitOffer, project: Project): Promise<void> {
@@ -437,6 +472,7 @@ const plugin: Definition = {
         sessionID,
         session,
         session.waitOffers.filter(candidate => candidate.waiting !== offer.waiting || candidate.noteDigest !== offer.noteDigest),
+        offer.start ? { ...offer, admitted: true } : session.admitted,
       )
     }
 
@@ -563,14 +599,26 @@ const plugin: Definition = {
       void afterTurn(project, loop, letGoOf(sessionID), aborted).catch(error => loop.tell(String(error), 'error'))
     }
 
-    function resumeIn(sessionID: string) {
+    async function sendContinuation(input: Parameters<typeof ctx.session.synthetic>[0], start?: ShiftStart) {
+      const session = start && (await state(input.sessionID))
+      if (session) session.starting = start
+      try {
+        await ctx.session.synthetic(input)
+      } catch (error) {
+        if (session && session.starting === start) session.starting = undefined
+        throw error
+      }
+    }
+
+    function resumeIn(sessionID: string, start?: ShiftStart) {
       return async (prompt: string) => {
         if ((await sessionRole(sessionID)) !== 'main') throw Error(MAIN_SHIFT_TOOLS)
-        await ctx.session.synthetic({ sessionID, text: prompt, description: CONTINUED })
+        await sendContinuation({ sessionID, text: prompt, description: CONTINUED }, start)
       }
     }
 
     function letGoOf(sessionID: string): LetGoHarness {
+      let starting: ShiftStart | undefined
       return {
         fill: async () => (await state(sessionID)).fill,
         letGo: async instructions => {
@@ -596,7 +644,10 @@ const plugin: Definition = {
         afterLetGo: async () => {
           await ctx.session.wait({ sessionID })
         },
-        continueWith: resumeIn(sessionID),
+        starting: start => {
+          starting = start
+        },
+        continueWith: prompt => resumeIn(sessionID, starting)(prompt),
       }
     }
 
@@ -638,7 +689,16 @@ const plugin: Definition = {
       if (latest !== 'main') return restrictedContext(latest)
       event.system.push({ type: 'text', text: session.block.doctrine })
       if (session.block.files !== null) event.system.push({ type: 'text', text: session.block.files })
-      await observeContext(project, 'opencode', event.sessionID, 'prompt', { role: 'main', ...session.block })
+      let start = session.starting
+      session.starting = undefined
+      const block = session.block
+      if (session.admitted || session.waitOffers.some(offer => offer.start)) {
+        await receive(session, async () => {
+          start ??= await takeWaitStart(event.sessionID, session)
+        }).catch(() => {})
+      }
+      await observeContext(project, 'opencode', event.sessionID, 'prompt', { role: 'main', ...block })
+      await observeStart(project, 'opencode', event.sessionID, start, block)
     })
 
     // A compaction the agent asked for holds what its letter says; any other gets the summarizer's instructions.
@@ -700,10 +760,7 @@ const plugin: Definition = {
           await confirmNotes(sessionID, session)
           // The live enqueue event may have been missed on reload. The SDK exposes promoted messages through context.
           if (session.waitOffers.length) {
-            const messages = await ctx.session.context({ sessionID }).catch(() => [])
-            const offer = session.waitOffers.find(offer =>
-              messages.some(message => message.type === 'user' && matchesWaitOffer(offer, message.id, message.text)),
-            )
+            const offer = await promotedOffer(sessionID, session)
             if (offer) await confirmWait(sessionID, session, offer, await project())
           }
           const courier = courierOf(sessionID, project)
@@ -712,6 +769,7 @@ const plugin: Definition = {
           if (told.waiting && isSaved(told.waiting)) {
             const counts = await countsNote(session, await project())
             if (counts) told.notes.unshift(counts)
+            told.start = startWithCounts(told.start, counts)
           }
           if ((await sessionRole(sessionID)) !== 'main') return
           if (told.notes.length === 0) return told.delivered()
@@ -727,6 +785,8 @@ const plugin: Definition = {
             // A later hook or attachment preparation can still fail. Record the offer before returning to the host.
             const offers = session.waitOffers.filter(offer => offer.waiting === told.waiting && offer.messageID !== event.messageID)
             offers.push({
+              ...(told.start &&
+                (await (await project()).store.exists(root + '/.shift/workspace-id').catch(() => false)) && { start: told.start }),
               messageID: event.messageID,
               waiting: told.waiting,
               prefix: waitText.slice(0, 24),
@@ -737,7 +797,10 @@ const plugin: Definition = {
             await saveWaitOffers(sessionID, session, offers)
           } else if (session.waitOffers.length) await saveWaitOffers(sessionID, session, [])
           if (event.messageID) session.pendingNotes = { id: event.messageID, text, confirm: () => told.delivered(false) }
-          else await told.delivered(false)
+          else {
+            if (told.start) session.starting = told.start
+            await told.delivered(false)
+          }
         })
       })
       session.prompting = turn.catch(() => undefined)
@@ -892,9 +955,10 @@ const plugin: Definition = {
           if (now.dir && isSaved(now.dir)) {
             const counts = await countsNote(await state(sessionID), project)
             if (counts) now.text = counts + '\n\n' + now.text
+            now.start = startWithCounts(now.start, counts)
           }
           if ((await sessionRole(sessionID)) !== 'main') return
-          await ctx.session.synthetic({ sessionID, text: now.text, description: `/${SHIFT_COMMAND}`, delivery: 'queue' })
+          await sendContinuation({ sessionID, text: now.text, description: `/${SHIFT_COMMAND}`, delivery: 'queue' }, now.start)
           await now.delivered()
         },
       })
@@ -907,14 +971,16 @@ const plugin: Definition = {
           await ownerStarted(courierOf(sessionID))
           const project = await projectAt(root, sessionID)
           const resumed = await resumeWithInput(loopOf(sessionID), project)
+          let start: ShiftStart | undefined = resumed.start
           if (resumed.restored && resumed.prompt) {
             const counts = await countsNote(await state(sessionID), project)
             if (counts) resumed.prompt = counts + '\n\n' + resumed.prompt
+            start = startWithCounts(start, counts)
           }
           const words = prompt.text.trim()
           if ((await sessionRole(sessionID)) !== 'main') return
           if (resumed.prompt === undefined) return tell(sessionID, resumed.text, 'info')
-          await ctx.session.synthetic({ sessionID, text: resumed.prompt, description: resumed.text, resume: words === '' })
+          await sendContinuation({ sessionID, text: resumed.prompt, description: resumed.text, resume: words === '' }, start)
           // The newest letter went: one waiting for the owner's message is not told again.
           await resumed.delivered()
           if (words !== '') await ctx.session.prompt({ sessionID, text: words })
@@ -968,6 +1034,16 @@ const plugin: Definition = {
         if (session.compactionSeq !== undefined && event.durable.seq <= session.compactionSeq) return
         session.compactionSeq = event.durable.seq
       }
+      if (
+        event.type === 'session.inbox.cancelled' ||
+        event.type === 'session.revert.committed' ||
+        event.type === 'session.compaction.ended'
+      ) {
+        await receive(session, async () => {
+          if (session.admitted && (event.type !== 'session.inbox.cancelled' || session.admitted.messageID === data.inboxID))
+            await saveWaitOffers(data.sessionID, session, session.waitOffers, null)
+        }).catch(() => {})
+      }
       switch (event.type) {
         case 'session.inbox.enqueued': {
           const text = data.item?.type === 'user' ? data.item.payload?.text : undefined
@@ -1003,6 +1079,7 @@ const plugin: Definition = {
           session.gauge = letGoGauge(data.reason === 'auto')
           session.fill = undefined
           session.pendingNotes = undefined
+          session.starting = undefined
           session.block = undefined
           session.looks = { ...session.looks, map: undefined, mapNotes: [] }
           if (data.reason === 'manual') {
@@ -1016,6 +1093,7 @@ const plugin: Definition = {
           return
         case 'session.revert.committed':
           session.pendingNotes = undefined
+          session.starting = undefined
           session.block = undefined
           session.looks = { ...FRESH_LOOKS, ownerStarted: session.looks.ownerStarted }
           await saveContext(data.sessionID, session)

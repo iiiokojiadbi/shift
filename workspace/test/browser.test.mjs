@@ -2115,6 +2115,73 @@ test('the journal separates reads from prepared context on open, back and refres
   await page.locator('article', { hasText: 'Legacy snapshot' }).waitFor()
 })
 
+test('shift details expose the observed start only and keep references in the delivered letter', async t => {
+  const { page, cwd, run, url } = await workspace(t)
+  const { id: card } = run('case', 'create', 'From the delivered letter')
+  const call = request => archiveCall(join(cwd, '.shift/history.db'), request)
+  const files = {
+    'letter.md': 'Old letter',
+    'board.md': 'Old board',
+    'knowledge/traps-tools.md': 'Only in archive',
+    'settings.toml': 'private settings',
+  }
+  const id = await call({ action: 'begin', key: 'one', about: 'Before', files })
+  await call({ action: 'finish', id, state: 'complete', about: 'After', limit: 10, session: 'reader', wait: true })
+  const continuation = [
+    '<shift id="' + id + '">',
+    'Work continues.',
+    '',
+    '<file path=".shift/BOARD.md">',
+    '## Fresh board',
+    '</file>',
+    '',
+    '<shifts>',
+    '- Earlier description',
+    '</shifts>',
+    '',
+    '<letter shift="' + id + '">',
+    '## Next',
+    '',
+    '[Open case](#case/' + card + ')',
+    '</letter>',
+    '</shift>',
+  ].join('\n')
+  await call({
+    action: 'context-put',
+    kind: 'start',
+    shift: id,
+    initial: (await call({ action: 'read', id })).initial,
+    host: 'pi',
+    session: 'reader',
+    role: 'main',
+    source: 'shift-start',
+    doctrine: 'Prepared instructions',
+    files: '<file path=".shift/SHIFT.md">\n- knowledge/traps-tools.md\n</file>',
+    continuation,
+  })
+  await page.goto(url)
+  await page.locator('[data-page=history]').click()
+  const pending = page.waitForResponse(r => r.url().endsWith('/history?id=' + id))
+  await page.locator('.entry.shift').click()
+  const data = await (await pending).json()
+  assert.equal(data.start.continuation, continuation)
+  assert.doesNotMatch(JSON.stringify(data), /Only in archive|Old board|Old letter|private settings/)
+  const content = page.locator('#content')
+  await content.getByText('Fresh board', { exact: true }).waitFor()
+  assert.match(await content.innerText(), /Prepared instructions[\s\S]*knowledge\/traps-tools.md[\s\S]*Earlier description/)
+  await content.getByText('Что подготовил Shift').waitFor()
+  await content.getByText('Нет подтверждения доставки письма.').waitFor()
+  await content.getByRole('button', { name: 'К продолжению' }).click()
+  assert.equal(await page.evaluate(() => document.activeElement.textContent), 'Продолжение после сдвига')
+  await call({ action: 'received', id, session: 'reader', limit: 10 })
+  await page.locator('[data-page=history]').click()
+  await page.locator('.entry.shift').click()
+  await content.getByText(/Адаптер подтвердил получение письма · reader/).waitFor()
+  await content.getByText('Open case').click()
+  await page.getByRole('dialog').getByText('From the delivered letter', { exact: true }).waitFor()
+  assert.deepEqual((await call({ action: 'read', id })).files, files)
+})
+
 test('glossary fields look the same in SHIFT, session files, reads and retained shifts', async t => {
   const { page, url, cwd, run } = await workspace(t)
   const labels = ['Variants:', 'Means:', 'Avoid:', 'Where:', 'Unconfirmed:']
@@ -2149,7 +2216,7 @@ test('glossary fields look the same in SHIFT, session files, reads and retained 
     const id = new URL(route.request().url()).searchParams.get('id')
     return route.fulfill({ json: id ? rows.find(row => row.id === id) : rows })
   })
-  const shift = { id: 's-1', about: 'Saved shift', files: { 'GLOSSARY.md': glossary, 'board.md': 'Means: plain text' } }
+  const shift = { id: 's-1', about: 'Saved shift', start: { ...rows[0], doctrine: 'Instructions', continuation: 'Means: plain text' } }
   await page.route('**/history*', route => route.fulfill({ json: route.request().url().includes('?') ? shift : [shift] }))
   await page.goto(url)
   await page.locator('[data-record="GLOSSARY.md"]').click()
@@ -2175,7 +2242,7 @@ test('glossary fields look the same in SHIFT, session files, reads and retained 
   await page.locator('[data-page=history]').click()
   await page.locator('.entry.shift').click()
   await page.locator('#content article', { hasText: 'Means: plain text' }).waitFor()
-  assert.equal(await page.locator('#content h3', { hasText: /^BOARD\.md$/ }).count(), 1)
+  assert.equal(await page.locator('#content h3', { hasText: /^GLOSSARY\.md$/ }).count(), 1)
   assert.deepEqual(await fields.allTextContents(), labels)
 })
 
@@ -2198,7 +2265,7 @@ test('workspace Markdown shows immutable context and saved files without source 
   await page.route('**/history*', route =>
     route.fulfill({
       json: route.request().url().includes('?')
-        ? { about, files: { 'board.md': board, 'letter.md': '# Letter', 'settings.toml': 'schema = 3' } }
+        ? { about, start: { ...snap, continuation: [board, '# Letter'].join('\n\n') } }
         : [
             { id: 's-1', about },
             { id: 's-0', about: 'Earlier shift' },
@@ -2883,7 +2950,12 @@ test('a CLI issue number in an expiry condition keeps its whole group editable',
 test('an explicit Markdown case link in a retained letter opens the matching card', async t => {
   const { page, url, run } = await workspace(t)
   const { id } = run('case', 'create', 'From letter')
-  const snap = { id: 's-1', about: 'Snapshot', caseIds: [id], files: { 'letter.md': `[Open card](#case/${id})` } }
+  const snap = {
+    id: 's-1',
+    about: 'Snapshot',
+    caseIds: [id],
+    start: { host: 'pi', session: 's', at: new Date().toISOString(), continuation: '[Open card](#case/' + id + ')' },
+  }
   await page.route('**/history*', route => route.fulfill({ json: route.request().url().includes('?') ? snap : [snap] }))
   await page.goto(url)
   await page.locator('[data-page=history]').click()
@@ -3544,7 +3616,8 @@ test('history cleanup requires confirmation and only removes an interrupted snap
   await page.locator('[data-page=history]').click()
   const button = name => page.getByRole('button', { name, exact: true })
   await page.getByText('Completed example', { exact: true }).click()
-  await page.getByText('Another shift', { exact: true }).waitFor()
+  await page.getByText('Точный снимок старта для этого сдвига недоступен.').waitFor()
+  assert.equal(await page.getByText('Another shift', { exact: true }).count(), 0)
   assert.equal(await button('Удалить снимок').count(), 0)
   await page.locator('[data-page=history]').click()
   await page.getByText('Interrupted example', { exact: true }).click()
@@ -3854,7 +3927,7 @@ test('letter estimates open the last completion and handle archived letters expi
   const arrow = page.getByRole('button', { name: `Открыть ${latest}`, exact: true })
   await arrow.waitFor()
   await archiveCall(db, { action: 'delete', id: latest })
-  const failed = page.waitForResponse(r => r.url().endsWith(`/history?id=${latest}`))
+  const failed = page.waitForResponse(r => r.url().endsWith('/history?id=' + latest + '&view=letter'))
   await arrow.click()
   assert.deepEqual(await (await failed).json(), { error: 'Unknown shift' })
   await page

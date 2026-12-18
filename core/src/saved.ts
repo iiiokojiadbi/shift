@@ -10,6 +10,8 @@ export const isSaved = (id: string) => /^s-[a-f0-9]{16}$/.test(id)
 export const hasArchive = (p: Project) => p.store.exists(`${p.root}/${ARCHIVE_DB}`)
 
 export type SavedEntry = {
+  initial?: string
+  receipt?: { session: string; at: string }
   completion?: number
   newer?: boolean
   cleanup?: string

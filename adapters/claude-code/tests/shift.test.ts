@@ -541,6 +541,8 @@ test("the user's message while a shift is under way is held and goes after the l
 
 test("wait: the letter rides along with the user's next prompt, once", async ($, on) => {
   const files = project()
+  files.set('/proj/.shift/workspace-id', '3ae6434e-2939-48f5-bc7d-f64660177371')
+  on('prompt.compose', () => ({ sections: [] }))
   const contexts: (readonly string[] | undefined)[] = []
   const logs: string[] = []
   const archive = stubSession(on, files, logs)
@@ -574,6 +576,15 @@ test("wait: the letter rides along with the user's next prompt, once", async ($,
   expect(handed.indexOf('<file path=".shift/BOARD.md">')).toBeLessThan(handed.indexOf('<letter shift='))
   expect(handed).not.toContain(' · ABOUT')
   expect(contexts[2] ?? []).toEqual([])
+  const compose = () => $.prompt.compose({ model: 'm', promptModel: 'm', surfaces: [], tools: [], outputStyle: null, traits: [] } as never)
+  const prepared = await compose()
+  await compose()
+  const starts = archive.contexts.filter(row => row.kind === 'start')
+  expect(starts).toHaveLength(1)
+  expect(starts[0]?.shift).toBe(ID)
+  expect(starts[0]?.continuation).toContain('fixing tests')
+  expect(starts[0]?.files).toBe(prepared.sections.find(row => row.id === 'shift:files')?.text)
+  expect(JSON.stringify(starts)).not.toContain('owner speaks')
   // Rows in the transcript only: the status line under the input was noise.
   expect(logs).toEqual([
     expect.stringContaining('waiting for you, the letter goes with your next message'),

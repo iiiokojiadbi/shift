@@ -3,6 +3,7 @@ import { handBack, resumeShift, settleShift, shiftNotMade, shiftUnconfirmed, shi
 import { type GaugeKeeper, offerHint, takeHint } from './hint'
 import { NAMES } from './layout'
 import { type PromptDelivery, type Replacement, wakeIfNeeded } from './lifecycle'
+import type { ShiftStart } from './observed-context'
 import { basename } from './paths'
 import type { Project } from './project'
 import { archiveCall, deliveryStatus, isNotice, isSaved, noticeId, readSaved, retention, type SavedEntry } from './saved'
@@ -69,6 +70,8 @@ export type LetGoHarness = {
   letGo(instructions: string, carry?: string): Promise<Replacement>
   // Starts the agent's next turn with the prompt, and what the owner's held messages carried besides their text.
   continueWith?(prompt: string, attachments?: readonly unknown[], receipt?: WaitNote & { localOnly?: boolean }): Promise<void>
+  // Remember the clean message for the next prepared session block.
+  starting?(start: ShiftStart): void | Promise<void>
   // Return from continueWith proves admission by default. A queue needs a later receipt.
   admission?: 'queued' | PromptDelivery
   // What the harness refreshes once the history is let go, before the message after it.
@@ -259,9 +262,10 @@ async function letGoShift(project: Project, loop: Loop, harness: LetGoHarness, s
   await dropWaiting(loop).catch(() => undefined)
   // A message the harness carried is in the history already: the turn starts from one line, never the whole message
   // told twice. A note kept for a turn that did not start carries that line too.
+  if (carried) await rememberStart(harness, shift.dir, settled.prompt, shift.initial)
   const text = carried ? WAKE : settled.prompt
   const confirm = !carried && isSaved(shift.dir) ? () => confirmDelivery(loop, project, shift.dir) : undefined
-  await finish(loop, harness, text, carried ? { ...settled.note, context: text } : settled.note, confirm)
+  await finish(loop, harness, text, carried ? { ...settled.note, context: text } : settled.note, confirm, shift.initial)
 }
 
 // A failed shift is told to the agent, who was told it was accepted: at once when it was to continue and may go on,
@@ -287,6 +291,7 @@ async function leave(loop: Loop, harness: LetGoHarness, note: WaitNote, project?
     // retired it between settlement and admission of the held owner message.
     let fresh: WaitNote
     let confirm: (() => Promise<void>) | undefined
+    let initial: string | undefined
     try {
       const status = await deliveryStatus(project, id)
       if (status.notice) {
@@ -296,13 +301,22 @@ async function leave(loop: Loop, harness: LetGoHarness, note: WaitNote, project?
       } else if (status.removed || (status.id && status.id !== id))
         fresh = { dir: id, files: [], context: 'This letter is no longer waiting. Check the current board.' }
       else {
+        initial = status.saved?.initial
         fresh = { ...note, context: await archivedWait(project, id, status.saved) }
         confirm = () => confirmDelivery(loop, project, id)
       }
     } catch {
       fresh = { dir: id, files: [FAILURE_NOTE], context: 'Could not verify the waiting letter. Check shift_history and the current board.' }
     }
-    await finish(loop, harness, fresh.context, fresh, confirm)
+    await finish(loop, harness, fresh.context, fresh, confirm, initial)
+  }
+}
+
+async function rememberStart(harness: LetGoHarness, id: string, continuation: string, initial: string | undefined) {
+  try {
+    await harness.starting?.({ id, initial, continuation })
+  } catch {
+    // Optional observations must never interrupt delivery.
   }
 }
 
@@ -310,7 +324,14 @@ async function leave(loop: Loop, harness: LetGoHarness, note: WaitNote, project?
 // held at all. The owner's held messages go after the prompt that starts the next turn; a turn that does not start
 // keeps them with the note for the owner's next message. An owner's message waiting in the harness's hook takes the
 // prompt itself, as a note, and goes after the let-go: started apart, the prompt would follow the owner's message.
-async function finish(loop: Loop, harness: LetGoHarness, prompt: string, keep: WaitNote, delivered?: () => Promise<void>): Promise<void> {
+async function finish(
+  loop: Loop,
+  harness: LetGoHarness,
+  prompt: string,
+  keep: WaitNote,
+  delivered?: () => Promise<void>,
+  initial?: string,
+): Promise<void> {
   const taken: { held: HeldMessage[]; waits: boolean } = { held: [], waits: true }
   await loop.update(current => {
     const attempt = isNotice(keep.dir) ? keep.dir.slice(7) : keep.dir
@@ -336,6 +357,7 @@ async function finish(loop: Loop, harness: LetGoHarness, prompt: string, keep: W
     if (typeof admission === 'object' && delivered && !taken.held.length && !isNotice(keep.dir)) {
       await wakeIfNeeded(admission)
     } else {
+      if (delivered && isSaved(keep.dir)) await rememberStart(harness, keep.dir, prompt, initial)
       await harness.continueWith(text, attachmentsOf(taken.held), note)
     }
   } catch (error) {
@@ -459,7 +481,13 @@ export async function confirmDelivery(
 export async function waitingNote(
   loop: Loop,
   project?: Project,
-): Promise<{ dir: string; context: string; attachments?: readonly unknown[] | undefined; delivered: () => Promise<void> } | null> {
+): Promise<{
+  dir: string
+  start?: ShiftStart
+  context: string
+  attachments?: readonly unknown[] | undefined
+  delivered: () => Promise<void>
+} | null> {
   let state = await loop.read()
   if (state.received && project) {
     await confirmDelivery(loop, project, state.received)
@@ -493,11 +521,12 @@ export async function waitingNote(
   )
     return null
   if (stored && (stored.dir === state.sending || !sameNote(latest.note, stored))) return null
+  const saved = status.saved ?? (project && id ? await readSaved(project, id, NAMES.letter, 'delivery') : undefined)
   if (status.removed || status.notice) {
     const held = stored?.held ?? []
     const notice = status.notice
     const dir = notice ? noticeId(notice.id) : id
-    const text = notice ? retiredLetter(notice.reason) : id && project ? await archivedWait(project, id, status.saved) : ''
+    const text = notice ? retiredLetter(notice.reason) : id && project ? await archivedWait(project, id, saved) : ''
     if (dir && state.received === dir) return null
     const clear = async () => {
       await confirmDelivery(loop, project, dir, stored ? note => sameNote(note, stored) : undefined)
@@ -506,15 +535,22 @@ export async function waitingNote(
       await clear()
       return null
     }
-    return { dir, context: withHeld(text, held), attachments: attachmentsOf(held), delivered: clear }
+    return {
+      dir,
+      ...(text && isSaved(dir) && { start: { id: dir, initial: saved?.initial, continuation: text } }),
+      context: withHeld(text, held),
+      attachments: attachmentsOf(held),
+      delivered: clear,
+    }
   }
   const archived =
-    project && id && (!stored || stored.dir === id || !isSaved(stored.dir)) ? await archivedWait(project, id, status.saved) : undefined
+    project && id && (!stored || stored.dir === id || !isSaved(stored.dir)) ? await archivedWait(project, id, saved) : undefined
   const note = stored && !isSaved(stored.dir) ? await recoverOwnerInput(loop, id, archived) : stored
   if (note === null && !id) return null
   const context = archived !== undefined && (!note || note.dir === id) ? withHeld(archived, note?.held ?? []) : (note?.context ?? '')
   return {
     dir: note?.dir ?? id,
+    ...(archived && (!note || note.dir === id) && { start: { id, initial: saved?.initial, continuation: archived } }),
     context,
     attachments: attachmentsOf(note?.held ?? []),
     delivered: async () => {
@@ -551,6 +587,9 @@ export async function resumeWithInput(loop: Loop, project: Project) {
   const prompt = withHeld(resumed.prompt ?? '', held)
   return {
     ...resumed,
+    ...(resumed.waiting &&
+      resumed.prompt &&
+      isSaved(resumed.waiting) && { start: { id: resumed.waiting, initial: resumed.initial, continuation: resumed.prompt } }),
     prompt: prompt || undefined,
     attachments: attachmentsOf(held),
     cached: cached?.dir,
@@ -582,11 +621,23 @@ export async function shiftNow(
   words: string,
   project?: Project,
   level: 2 | 3 = 3,
-): Promise<{ dir?: string; text: string; attachments?: readonly unknown[] | undefined; delivered: () => Promise<void> }> {
+): Promise<{
+  dir?: string
+  start?: ShiftStart | undefined
+  text: string
+  attachments?: readonly unknown[] | undefined
+  delivered: () => Promise<void>
+}> {
   const letter = await waitingNote(loop, project)
   const ask = SHIFT_NOW(words, level)
 
   return letter === null
     ? { text: ask, delivered: async () => {} }
-    : { dir: letter.dir, text: `${letter.context}\n\n${ask}`, attachments: letter.attachments, delivered: letter.delivered }
+    : {
+        dir: letter.dir,
+        start: letter.start,
+        text: `${letter.context}\n\n${ask}`,
+        attachments: letter.attachments,
+        delivered: letter.delivered,
+      }
 }
