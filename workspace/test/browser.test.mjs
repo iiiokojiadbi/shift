@@ -3609,6 +3609,7 @@ test('a runbook links to experience and to a mapped private document from the sa
   }
   await button('Опыт (1)').click()
   await button('Checks').click()
+  await page.getByText('Check the path.', { exact: true }).waitFor()
   await button('Добавить связь').click()
   await pick('Файл', 'runbook-build.md')
   await pick('Тема знания', 'Pitfall')
