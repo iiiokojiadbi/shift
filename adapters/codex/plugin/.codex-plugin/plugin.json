@@ -1,7 +1,7 @@
 {
   "name": "shift",
   "version": "0.70.0",
-  "description": "Keep the project's work records and documentation map, and continue a long task from a letter after a shift.",
+  "description": "Shift helps coding agents build on what they learn in a project. They annotate docs, share tested solutions and resume long tasks from their own notes.",
   "skills": "./skills/",
   "hooks": "./hooks/hooks.json",
   "mcpServers": "./mcp-servers.json"

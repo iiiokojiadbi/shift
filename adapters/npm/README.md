@@ -1,27 +1,7 @@
-# Shift for pi and opencode
+# Shift
 
-Shift lets a coding agent continue long work across context resets. The agent maintains a shared board, writes itself a letter and starts a fresh stretch with the current project records. By default it also receives nine earlier descriptions and can open retained shifts by ID.
+Coding agents use Shift to annotate project documentation, save checks they have tried and explain mistakes worth avoiding. Another agent in the same working tree can find that experience through the project map. During long tasks the main agent also writes a letter to itself so it can pick up the next step after a shift.
 
-## Install
+[Install Shift](https://github.com/iiiokojiadbi/shift#install) and ask the agent to **start Shift** in the project. Give it work as usual. The agent maintains its own records. The [optional local workspace](https://github.com/iiiokojiadbi/shift/blob/main/docs/workspace.md) shows what it has learned.
 
-For pi:
-
-```sh
-pi install npm:@iiiokojiadbi/shift
-```
-
-For opencode:
-
-```sh
-opencode plugin add @iiiokojiadbi/shift
-```
-
-Install Node.js 22.12 or newer. Open a session in a project and give the agent work. Use `/shift` to ask it to shift now, `/unshift` to pick up a saved shift in a new session, or `/shift-tasks` to see how to open the Shift board.
-
-## Project files
-
-Shift creates commented settings in `.shift/settings.toml` and keeps current Markdown records and recent shifts in `.shift/history.db` by default. Project docs stay in their own files and appear by topic in the documentation map. For an older project, ask the agent to read `shift_guide(section="migration")`. [Records and upgrade guide](https://github.com/iiiokojiadbi/shift/blob/main/docs/records.md)
-
-Use `sft web` for the local case board. A global installation of the same npm package makes the CLI available to the user and agent.
-
-[Project documentation](https://github.com/iiiokojiadbi/shift) · [Changelog](https://github.com/iiiokojiadbi/shift/blob/main/CHANGELOG.md)
+The published package uses the [repository README](https://github.com/iiiokojiadbi/shift#readme). See [records and upgrades](https://github.com/iiiokojiadbi/shift/blob/main/docs/records.md) for storage and migration details.

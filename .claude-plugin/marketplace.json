@@ -5,7 +5,7 @@
     {
       "name": "shift",
       "source": { "source": "npm", "package": "@iiiokojiadbi/shift" },
-      "description": "Keep project records and continue long work from a letter after a shift. Includes an optional project task tracker."
+      "description": "Shift helps coding agents build on what they learn in a project. They annotate docs, share tested solutions and resume long tasks from their own notes."
     }
   ]
 }

@@ -26,7 +26,7 @@ import { LINE_ADVICE, REVIEW_SCOPE } from './tools'
 
 // The `note=` of each kind of note the mod tells the agent, so it tells the note from what the note came with.
 export const MEMORY_ONLY =
-  'Shift level 1: project memory only. Keep the board and working letter current as you work. The host controls history replacement. Do not call shift.'
+  'Shift level 1. Maintain project knowledge, the board and your working letter. The host controls history replacement. Do not call shift.'
 export const SERVER_HINT =
   'For level 3, start the shared App Server with `codex app-server daemon start`, then reopen the terminal without options that force embedded mode (e.g. --no-daemon, --profile or --strict-config).'
 export const WAIT_ONLY = 'Shift level 2: use after="wait" only. The next user message resumes the work.'

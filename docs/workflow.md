@@ -12,7 +12,11 @@
 
 ## Start in a project
 
-Open a session in the project and give the agent work. Shift stays out of a project until you ask for it: it writes nothing there, adds nothing to the agent's prompt and sends no reminders. Say "start Shift" and the agent starts it — commented settings in `.shift/settings.toml`, an empty board and a shared [decision language rule](records.md#starting-a-project) — then sees the documentation map and record instructions. The agent maintains its board at every [support level](../README.md#support-levels). At level 1 the host controls compaction. The final reminder asks the agent to update its working letter. At levels 2 and 3 the agent chooses when to shift.
+Open the project and ask the agent to **start Shift**. Until then Shift writes nothing there, adds nothing to the prompt and sends no reminders. The [first start](records.md#starting-a-project) creates the settings, an empty board and a shared decision about language.
+
+Give the agent a task as usual. It checks the map for relevant work, verifies what still applies and records useful findings as it goes. You can give it a project rule in the chat. The agent takes care of the records even if you never open the workspace.
+
+At every [support level](../README.md#support-levels) the main agent keeps its board and working letter current. At level 1 the host controls compaction. The final reminder asks the agent to update its letter. At levels 2 and 3 the agent chooses when to shift.
 
 The table covers full support. At level 1 the installed Codex plugin still supports restores and task reports. In OMP, use `/shift` and `/unshift` when the main terminal is idle. If a message arrives during compaction, OMP keeps its text and attachments in the native queue. Shift leaves unsent drafts alone. At reduced levels you can still use `/shift-tasks` and ask the agent to read a saved letter with `shift_history`.
 
@@ -93,14 +97,14 @@ Codex gives a built-in subagent the same worker context when it starts. After it
 
 ## Use Shadow Docs
 
-Suppose your team keeps the same manual in several languages. Ask the agent, “Which setting hides the translations from the map? Keep the files on disk.” In this project, the answer is under [Exclude translations and other copies](records.md#exclude-translations-and-other-copies). Here is how the agent can find it again after a shift.
+Suppose your team keeps the same manual in several languages. Ask the agent, “Which setting hides the translations from the map? Keep the files on disk.” In this project, the answer is under [Exclude translations and other copies](records.md#exclude-translations-and-other-copies). Here is how the agent can make that answer easier to find for the next task.
 
 1. **Find the manual.** A new project maps `docs/` by default. Shift reads the selected files and builds an outline from headings. It leaves the files and their formatting alone. To use a different folder, [choose the sources](records.md#documentation-sources-and-modes).
 2. **Open just the answer.** If the startup map has folded `docs/records.md`, the agent can call `doc_outline(path="docs/records.md")`. It reads the topic with `shift_read(path="docs/records.md", section="Exclude translations and other copies")`. If the outline shows a [short address](records.md#short-addresses) such as `125b`, the agent can use `shift_read(ids=["125b"])` instead. Keep paths in links that other people use.
-3. **Leave a shortcut.** Suppose the team’s manual calls that section “Languages”. Ask the agent to leave a [private hint](records.md#private-hints-and-virtual-sections) such as “Open this to hide duplicate translations from the startup map.” If the rule is buried in an unnamed paragraph, the agent can give those lines a virtual title. Keep the rule itself in the manual so a fresh checkout still explains it.
+3. **Leave a shortcut.** Suppose the team’s manual calls that section “Languages”. The agent can leave a [private hint](records.md#private-hints-and-virtual-sections) such as “Open this to hide duplicate translations from the startup map.” If the rule is buried in an unnamed paragraph, the agent can give those lines a virtual title. Keep the rule itself in the manual so a fresh checkout still explains it.
 4. **Check the next change.** Shift checks the working tree during use. The conversation keeps its initial map and gets notices when something changes. A moved passage can remain verified. If Shift asks for [review](records.md#review-a-changed-hint), the agent checks the current source before relying on the hint again.
 
-Ask the agent to read the current map with `shift_read(path=".shift/SHIFT.md")` or run `sft map` yourself. To see how much fits at startup, open [Context size](workspace.md#read-the-context). For a long changelog, [choose a few startup sections](records.md#selective-startup) and keep the full outline available on demand.
+Another agent in the same working tree can follow the hint from its own map, without the first chat or its letter. The agent reads the current map with `shift_read(path=".shift/SHIFT.md")`. For a long changelog, it can [select a few startup sections](records.md#selective-startup) and keep the full outline available on demand. To see the map yourself, run `sft map` or open the [workspace](workspace.md#read-the-context).
 
 ## What carries forward
 
@@ -113,7 +117,7 @@ Current internal records are Markdown in `.shift/history.db`, alongside the save
 
 ## Cases and ideas
 
-Use the Shift board for cases and ideas. Keep case decisions and verified results on the card, project rules in [USER.md](records.md#usermd-glossarymd-shiftmd) and the next step in the letter. You can shift without creating a case.
+If the project uses the optional case board, the agent keeps decisions and results on the card. It records lasting project rules in [USER.md](records.md#usermd-glossarymd-shiftmd) and its next step in the letter. A shift works without a case.
 
 ### Using the Shift board
 

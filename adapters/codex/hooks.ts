@@ -825,7 +825,7 @@ export async function runHook(
     if (!project.settings.enabled && project.problem && input.hook_event_name === 'SessionStart') return { systemMessage: project.problem }
     const context = notes.filter(Boolean).join('\n\n')
     return {
-      ...(notify ? { systemMessage: 'Shift level 1 (memory only). ' + SERVER_HINT } : {}),
+      ...(notify ? { systemMessage: 'Shift level 1 (project knowledge and working records). ' + SERVER_HINT } : {}),
       ...(context ? { hookSpecificOutput: { hookEventName: input.hook_event_name, additionalContext: context } } : {}),
     }
   } finally {

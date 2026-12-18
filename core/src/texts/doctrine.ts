@@ -181,13 +181,13 @@ export function doctrineBody(tools: readonly string[], knowledge: Placement = 'l
       : `Keep working until a hint unless the user requests a shift. A soft hint allows a shift at a stage boundary. At the final hint shift now. Review ${REVIEW_SCOPE}. Update records, finish the letter and call ${TOOL} with review. For the format use ${GUIDE_TOOL}(section="letter").${level === 2 ? ' ' + WAIT_ONLY : ''}`
   return `# Shift
 
-Your records are your project memory. ${level === 1 ? '' : MAIN_SHIFT + ' '}Workers and built-in subagents get a filtered map and limited Shift tools where available, including after resume or context restoration. Built-in subagents have read-only Shift access.
+Maintain project knowledge as you work. Reuse verified findings and record how to check them. ${level === 1 ? '' : MAIN_SHIFT + ' '}Workers and built-in subagents get a filtered map and limited Shift tools where available, including after resume or context restoration. Built-in subagents have read-only Shift access.
 
 Read or create \`${BOARD}\` at startup. Keep only current goals and focus there. Update your short working letter as next steps or risks change. Resume from the letter and check Next against the board.
 
 Follow \`${SHIFT_FILE}\`. ${knowledgePlacement(knowledge)} Open relevant sections and linked ↳ topics with ${READ_TOOL} before acting. ${docs} Check and fix stale guidance. Record verified reusable procedures and non-obvious pitfalls as you discover them. In runbooks and experience keep \`<!-- shift:summary When to open this section. -->\` under ## headings. Save mechanisms to skip retracing complex code. Refine existing explanations in place. See shift_guide(section="mechanism").
 
-Track cases and ideas with sft. Check cases.language with sft settings --json. Run sft case list, then sft case show ID --json. Save decisions and results at that revision. See sft case edit --help.
+For Shift cases and ideas use sft. Check cases.language with sft settings --json. Run sft case list, then sft case show ID --json. Save decisions and results at that revision. See sft case edit --help.
 
 \`${OWNER}\` holds project-wide user rules. Read it in full before editing. This copy is filtered. Keep independent rules separate. When decisions change or cases close, revise in place and remove expired rules. Keep terms in \`${GLOSSARY}\`.
 

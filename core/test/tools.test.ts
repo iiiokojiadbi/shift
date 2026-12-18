@@ -394,7 +394,7 @@ test('the standing instructions route to small topics without repeating the cata
   const project = await memoryProject(started())
   const { doctrine } = sessionDoctrine(project.settings)
   expect(countTokens(doctrine)).toBeLessThanOrEqual(500)
-  expect(doctrine).toContain('project memory')
+  expect(doctrine).toContain('Reuse verified findings and record how to check them')
   expect(doctrine).toContain('short working letter')
   expect(doctrine).toContain('Record verified reusable procedures and non-obvious pitfalls as you discover them')
   expect(doctrine).toContain('user decisions and knowledge')
@@ -792,11 +792,12 @@ test('size reports separate the private draft, mapped files and role-specific co
   expect((await contextSizes(agent, { details: false })).total).toBe((await contextSizes(agent)).total)
 })
 
-test('support levels restrict shifts at registration and execution while retaining project memory', async () => {
+test('every main level maintains project knowledge even when shifts are restricted', async () => {
   const project = await memoryProject(started())
   for (const level of [1, 2, 3] as const) {
     const call = callOn(project, { level })
     const start = await startSession(project, false, false, level)
+    expect(start.doctrine).toContain('Maintain project knowledge as you work')
     expect(start.doctrine.includes('Only the main chat can shift.')).toBe(level !== 1)
     expect(start.doctrine).toContain('Workers and built-in subagents get a filtered map and limited Shift tools')
     expect(start.doctrine).toContain('after resume or context restoration')

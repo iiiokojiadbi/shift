@@ -1,21 +1,23 @@
 # Shift
 
-The implementation changes frequently, and the project has no fixed development roadmap.
+**Shift helps coding agents build on what they learn in a project.**
 
 [Русский](README.ru.md) · [Install and update](docs/install.md) · [Workflow](docs/workflow.md) · [Changelog](CHANGELOG.md)
 
 [![npm](https://img.shields.io/npm/v/@iiiokojiadbi/shift)](https://www.npmjs.com/package/@iiiokojiadbi/shift)
 [![license](https://img.shields.io/npm/l/@iiiokojiadbi/shift)](LICENSE)
 
-**Persistent project memory for coding agents.** Before context runs out, your agent writes a letter to its future self. It picks up with your decisions, what it verified and what comes next.
+You give the agent a task. As it works, it [annotates the documentation](docs/workflow.md#use-shadow-docs), records how it verified a solution and explains mistakes worth avoiding. The next agent working in the same directory can find those notes through the project map, even in a new chat. The agents maintain the notes themselves.
 
-Imagine an agent halfway through a migration. Three projects passed, one still needs a rollback test, and you ruled out changing the file format. After a shift, the agent can go straight to that test. You can open the same letter in your browser and see why.
+Suppose a backup check reports missing files. The agent finds that the comparison followed broken symbolic links on both sides. It tests a way to compare the links themselves and saves the check alongside an explanation of the false alarm. The next time you ask for a migration, the agent can start with that check. If the agent [links the finding to the backup script](docs/records.md#check-knowledge-against-project-sources), Shift can flag it for review when the script changes.
+
+During a long migration, the main agent also keeps a short letter to itself. It might say “Three projects passed. Test rollback on the fourth.” After a **shift**, the agent picks up that step with fresh context. The backup check stays useful long after the migration is over.
 
 ## Support levels
 
 | Level | What the agent can do |
 |---|---|
-| **1 · Memory** | Maintain the board, decisions, knowledge and working letter. Receive context reminders. The host controls compaction. |
+| **1 · Project knowledge** | Use and update project knowledge, decisions, the board and the working letter. Receive context reminders. The host controls compaction. |
 | **2 · Shift and wait** | Everything in level 1, plus start a shift. The letter arrives with your next message (`wait`). |
 | **3 · Full support** | Everything in level 2, plus resume work automatically after a shift (`continue`). |
 
@@ -91,7 +93,7 @@ opencode plugin add @iiiokojiadbi/shift
 
 Reopen your host in the project and ask the agent to **start Shift**. Until you ask, Shift leaves the project untouched. Give the agent a task as usual. At level 1 the agent keeps records current. At level 3 it also chooses when to shift and can continue on its own or wait for you.
 
-New projects use [Shadow Docs](docs/workflow.md#use-shadow-docs) to map `docs/` without adding markup. The agent can leave private hints so it can find the same passage after a shift. You can ask the agent to [map other folders or files](docs/records.md#starting-a-project) or start without a documentation map.
+By default, [Shadow Docs](docs/workflow.md#use-shadow-docs) maps `docs/` and keeps the agent's navigation hints private to the working tree. The documents keep their own formatting. You can ask the agent to [map other folders or files](docs/records.md#starting-a-project) or start without a documentation map.
 
 To try a shift at level 3, use `$shift:shift` in Codex or `/shift` elsewhere. See [what the agent gets back](docs/workflow.md#what-carries-forward) and [how to resume](docs/workflow.md#start-in-a-project).
 
@@ -101,11 +103,15 @@ The main chat owns shifts. Workers receive the documentation map, applicable dec
 
 ## Open the optional workspace
 
+Curious what the agents have learned? The local workspace shows annotations beside the passages they refer to, procedures the agents have tested and explanations of how the code works. You can leave it closed while the agents work.
+
 ```sh
 npm install -g @iiiokojiadbi/shift
 sft web
 ```
 
-Run it inside a started project to open that project, or elsewhere to browse the catalog. Read the agent’s letters, inspect its session context and work together on ideas and cases. The server runs locally. Run `sft` for the command map. Run `sft case list` to see the same cases in your terminal.
+Run it inside a started project to open that project, or elsewhere to browse the catalog. You can also read letters, inspect session context and manage ideas and cases. Run `sft` for the command map or `sft case list` to see the same cases in your terminal.
+
+The implementation changes frequently, and the project has no fixed development roadmap.
 
 [Workspace](docs/workspace.md) · [Records and privacy](docs/records.md) · [How a shift works](docs/concept.md) · [Host behavior](docs/adapters.md) · [Contributing](AGENTS.md) · [MIT License](LICENSE)

@@ -37,7 +37,7 @@ codex plugin add shift@shift
 
 Check the installed version with `codex plugin list -m shift --json`, then reopen Codex and review changed hooks in `/hooks`. Updating the global `sft` CLI is separate.
 
-The installed plugin keeps level 1 memory with trusted hooks even when no shared App Server owns the current thread. For level 3, run `codex app-server daemon start` and reopen `codex`. Options such as `--no-daemon`, `--profile` and `--strict-config` can force embedded mode. Check the terminal startup warning and ask the agent to confirm the level with `shift_status`. A running daemon alone cannot control an embedded thread.
+With trusted hooks the agent can use and update project knowledge at level 1, even when no shared App Server owns the current thread. For level 3, run `codex app-server daemon start` and reopen `codex`. Options such as `--no-daemon`, `--profile` and `--strict-config` can force embedded mode. Check the terminal startup warning and ask the agent to confirm the level with `shift_status`. A running daemon alone cannot control an embedded thread.
 
 ### Claude Code
 

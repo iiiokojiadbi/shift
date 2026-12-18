@@ -8,6 +8,8 @@
 - Read the context
 - Check tool usage
 
+Agents maintain project knowledge while they work, even with the workspace closed. Open it when you want to see [annotations beside a passage](#edit-documentation-and-user-decisions), browse [procedures, experience and explanations](#read-the-context) or check what an agent received. Editing tools and the case board are optional.
+
 ## Open a project
 
 Install the shared npm package globally to expose `sft`. Run `sft web` from a project using Shift or pass `--project PATH`. Outside a project the command opens the global catalog. The catalog records the project UUID in `.shift/workspace-id`. After moving a project, run the command in its new location to reconnect the same ID. Use `--no-open` when a graphical browser is unavailable. Run `sft projects --json` for registered locations.

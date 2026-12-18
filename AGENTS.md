@@ -4,7 +4,9 @@
 - Where changes go
 - Checks and releases
 
-Shift lets the main project agent continue from its own records and letter after starting a fresh stretch. The optional case board has its own SQLite database. Start with the [work loop](docs/concept.md) for product behavior and the [README](README.md) for installation.
+Shift helps agents reuse what they learn about a project. Check the map before investigating. As you work, maintain the annotations, procedures and explanations another agent could use. Read-only helpers report findings to the main chat. Only the main chat keeps the next step in its working letter.
+
+Agents handle routine upkeep. The [local workspace](docs/workspace.md) is optional. Its case board uses a separate SQLite database. See [how Shift works](docs/concept.md) and the [installation overview](README.md#install).
 
 ## Documentation
 

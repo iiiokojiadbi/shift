@@ -1,23 +1,32 @@
 # How Shift works
 
+- What the next agent can use
 - The loop
 - How the model sees it
 - Out of scope
 - Open questions
 
-Long work outlives the context window, and a harness's own compaction keeps a generic summary, not the agent's thread of thought. With the shift the agent manages its own context: at a stage boundary it decides to shift, prepares its records, writes a letter to itself and says what to hold; the harness lets the stretch's history go, and right after it the agent gets its letter and board back and continues from where it stopped — or waits for the user. The agent does not change; only what is in front of it does.
+Shift helps coding agents build on what they learn about a project. A difficult investigation should make the next task easier, even if a different agent takes it on. A long task should also survive a change of context.
 
-**Shift should help an agent work on a project without making the project depend on Shift.** Someone working from a clean checkout should be able to understand, build and change the project without installing Shift or reading another person's private records. Keep shared requirements and design decisions in the project's own documentation and follow its conventions.
+The user [starts Shift](records.md#starting-a-project), sets the task and supplies any project rules. The agent decides which findings are worth keeping, writes them down and checks them again as the project changes. Routine work needs no browser or manual filing. The optional [workspace](workspace.md) shows the notes alongside the documents, the checks agents use and the work in progress.
 
-**Keeping project memory up to date should cost the agent so little that recording something now is easier than reconstructing it later.**
+## What the next agent can use
 
-**The cost of storing memory should not dictate the cost of bringing it into context.** Deliver every active user rule to its recipients. Show the cost of that delivery so people can review what belongs in the record. Keep the details of a procedure, investigation or case where an agent can open them when needed.
+Consider an agent checking a backup before a migration. A comparison reports missing files. The agent discovers that the comparison followed broken symbolic links in both directories. It tries comparing the links themselves and verifies that the copy matches. What should another agent find the next time it checks a backup?
 
-The project is narrow: only this loop. Not a transport between sessions, not orchestration. It replaced the `shift`/`unshift` skills, which did the same by hand and left the agent hard to resume when the records were loose. The rest of the design is in `docs/records.md` (what the agent keeps), `docs/hints.md` (when it is told to shift), `docs/architecture.md` (the code) and `docs/adapters.md` (each harness).
+- **Where to look.** A [private annotation](workflow.md#use-shadow-docs) on the migration guide tells the next reader when to open the backup section. The guide keeps its own format.
+- **What to do.** A [runbook](records.md#knowledge-and-where-it-goes) gives the comparison steps and the expected result. A linked experience entry describes the false alarm and how to recognize it. If a difficult code path explains the behavior, a mechanism can capture its entry points and a repeatable check.
+- **When to check again.** The agent can [bind a claim to selected sources](records.md#check-knowledge-against-project-sources), such as the comparison function. Shift can flag a changed selection. The agent runs the check again and revises the explanation if necessary. Unchanged sources alone cannot prove that the procedure still works.
 
-Shift is not in a project until the user asks for it. Until then it writes nothing there, adds nothing to the prompt and shows the agent one tool, `shift_start`. The start writes the settings, an empty board and one shared decision about language, and from then on the loop above runs. See [Starting a project](records.md#starting-a-project).
+The map makes these entries available to agents with access to the same working tree. They can open a relevant section without loading every past investigation or seeing the original conversation. [Helpers](workflow.md#client-profiles) can use this knowledge even when they cannot shift. A read-only helper reports findings to the main agent. A worker with edit access can update shared knowledge directly.
+
+Recording a finding while the evidence is at hand should take less work than reconstructing it later. Refine the closest existing entry. Keep details available on demand while delivering every active user rule to its recipients.
+
+A clean checkout should still explain how to build, use and change the project. Put shared requirements and design decisions in the project's own documentation. Keep private notes in the working tree.
 
 ## The loop
+
+The comparison procedure may help with many migrations. “Test rollback on the fourth project” belongs to this one. The main agent keeps the next step in a short letter to itself. A **shift** gives that agent fresh context, its current records and the letter. Before the shift it also reviews what it learned so that a useful finding can outlast the task.
 
 The [support level](../README.md#support-levels) determines how far the loop goes. At level 1 the agent keeps its records current and checks them again after a host reset. At level 2 it can shift and wait. Level 3 also lets it resume independently.
 
@@ -31,7 +40,7 @@ The digest carries reasoning, the letter gives the next step and the board sets 
 
 ## How the model sees it
 
-- **Give instructions when needed.** The main prompt opens with the role of project records and the letter in resuming work, then gives the [active knowledge placement](records.md#knowledge-and-where-it-goes), the work rules and the timing of a shift. The host supplies tool descriptions. Before unfamiliar edits the agent requests a [short guide section](records.md) for that operation. A final hint or an explicit shift command includes the letter checklist. Each role gets its [Shift permissions](workflow.md#client-profiles) directly in the instructions. Workers can follow them without the guide or a project rule in USER.md.
+- **Give instructions when needed.** The main prompt asks the agent to reuse verified findings and record how to check them. It explains how to resume from the letter and gives the [active knowledge placement](records.md#knowledge-and-where-it-goes), the work rules and the timing of a shift. The host supplies tool descriptions. Before unfamiliar edits the agent requests a [short guide section](records.md) for that operation. A final hint or an explicit shift command includes the letter checklist. Each role gets its [Shift permissions](workflow.md#client-profiles) directly in the instructions. Workers can follow them without the guide or a project rule in USER.md.
 - **Use "shift" in Shift's instructions.** Harness terms such as "compaction" can prompt a model to write a summary instead of calling the tool. The adapters translate harness outcomes for the agent.
 - **What came from the mod is tagged.** The doctrine is `<shift note="…">`, what a shift hands back is `<shift id="…">` with the letter in `<letter shift="…">`, each record in `<file path="…">`. The knowledge map comes in the session file `SHIFT.md`. Records carry headings and code blocks of their own, so only a tag marks where a file ends, and the agent tells the mod's text from the user's instructions at once.
 - **In what order.** A model reads the start of a context as a frame, the middle weakest, the end as what to do now. So a shift hands back the records first, then earlier descriptions and any configured historical letters oldest first, then the current letter last, right before the turn. A recent shift's line is its ID and description only: a column of past `wait` pulled the agent towards waiting.
@@ -39,9 +48,9 @@ The digest carries reasoning, the letter gives the next step and the board sets 
 
 ## Out of scope
 
-- folding an arbitrary range, restoring a folded part, a hierarchy of folds;
-- transport and communication between sessions;
-- inferring decisions or knowledge automatically. The first start supplies only the default language rule.
+- Shift does not fold and restore arbitrary ranges of conversation.
+- It does not orchestrate agents or relay messages between them.
+- It does not infer decisions or lessons automatically. The first start supplies only the default language rule.
 
 ## Open questions
 

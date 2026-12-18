@@ -314,7 +314,7 @@ test.skipIf(!Bun.which('codex'))(
       const body = `Unique restored letter body. ${'Long fixture line. '.repeat(3000)}End of restored letter.`
       archive.seed(root, LETTER.replace('fixing tests', body), BOARD)
       const owner = join(root, '.shift/USER.md')
-      await writeFile(owner, 'Session fixture marker.')
+      await writeFile(owner, '## Project\n- Session fixture marker.\n  Permanent main\n')
       const doc = join(root, 'docs/behavior.md')
       await mkdir(join(root, 'docs'))
       await writeFile(join(root, '.shift/settings.toml'), '[docs]\ndirs = ["docs"]\n')
@@ -385,13 +385,18 @@ trust_level = "trusted"
       }
       await nextTurn(false)
       await nextTurn()
-      await writeFile(owner, 'Updated fixture decision.')
+      await writeFile(owner, '## Project\n- Updated fixture decision.\n  Permanent main\n')
       await writeFile(doc, document.replace('One check.', 'Two checks.'))
       await nextTurn()
       expect(requests).toHaveLength(3)
-      const [first, resumed, changed] = requests
-      if (!first || !resumed || !changed) throw new Error('Missing model request')
+      shellWrite = true
+      await nextTurn()
+      expect(await readFile(doc, 'utf8')).toContain('## Own script heading')
+      expect(requests).toHaveLength(5)
+      const [first, resumed, changed, steady] = requests
+      if (!first || !resumed || !changed || !steady) throw new Error('Missing model request')
       const restored = JSON.stringify(first.input)
+      expect(restored).toContain('Maintain project knowledge as you work')
       expect(restored.split('Review this project.')).toHaveLength(2)
       expect(restored).toContain(body)
       expect(restored.split('Unique restored letter body')).toHaveLength(2)
@@ -400,6 +405,7 @@ trust_level = "trusted"
       for (const [before, after] of [
         [first, resumed],
         [resumed, changed],
+        [changed, steady],
       ] as const) {
         expect(after.prompt_cache_key).toBe(before.prompt_cache_key)
         expect(after.tools).toEqual(before.tools)
@@ -412,9 +418,9 @@ trust_level = "trusted"
       expect(appended.split('Verification (changed)')).toHaveLength(2)
       expect(appended).not.toContain('Stable neighbor')
       expect(appended).not.toContain('Project procedures')
-      shellWrite = true
-      await nextTurn()
-      expect(await readFile(doc, 'utf8')).toContain('## Own script heading')
+      const following = JSON.stringify(steady.input.slice(changed.input.length))
+      expect(following).not.toContain('USER.md` changed')
+      expect(following).not.toContain('Verification (changed)')
       await nextTurn()
       expect(requests).toHaveLength(6)
       const next = JSON.stringify(requests.at(-1)?.input)
