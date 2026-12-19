@@ -44,7 +44,7 @@ function layer(path: string): z.infer<typeof schema> | undefined {
     if (!result.success) throw Error(z.prettifyError(result.error))
     return result.data
   } catch (error) {
-    throw Error(`${path}: ${error instanceof Error ? error.message : error}`)
+    throw Error(`${path}: ${error instanceof Error ? error.message : String(error)}`)
   }
 }
 

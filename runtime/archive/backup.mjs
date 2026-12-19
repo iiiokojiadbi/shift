@@ -99,7 +99,7 @@ async function readSection(config, name, repo) {
     }
     return { files, gap: queue.gap }
   } finally {
-    await db.close()
+    db.close()
   }
 }
 async function clearGap(config, name, id) {
@@ -110,7 +110,7 @@ async function clearGap(config, name, id) {
       if (current?.gap === id) db.removeSync(queueKey)
     })
   } finally {
-    await db.close()
+    db.close()
   }
 }
 export async function sync(dir, { automatic = false, scheduled = false } = {}) {
@@ -294,7 +294,7 @@ export async function queuedChanges(dir) {
         if (queue.gap) result.overflow = true
       }
     } finally {
-      await db.close()
+      db.close()
     }
   }
   return result

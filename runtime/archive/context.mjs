@@ -208,6 +208,6 @@ export async function contextCall(archivePath, request) {
       return { ...publicRow(row), ...db.get(key, { transaction }) }
     })
   } finally {
-    await db.close()
+    db.close()
   }
 }

@@ -1,24 +1,24 @@
+import { afterAll, beforeAll, onTestFinished, test } from 'bun:test'
 import assert from 'node:assert/strict'
 import { execFile, execFileSync, spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { link, mkdir, mkdtemp, readdir, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import test, { after, before } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { workspaceEndpoint } from '../server/lifecycle.mjs'
 
 let originalState, isolatedState
-before(async () => {
+beforeAll(async () => {
   originalState = process.env.SHIFT_WORKSPACE_HOME
   const base = join(tmpdir(), 'shift')
   await mkdir(base, { recursive: true })
   isolatedState = await mkdtemp(join(base, 'cli-state-'))
   process.env.SHIFT_WORKSPACE_HOME = isolatedState
 })
-after(async () => {
+afterAll(async () => {
   if (originalState === undefined) delete process.env.SHIFT_WORKSPACE_HOME
   else process.env.SHIFT_WORKSPACE_HOME = originalState
   await rm(isolatedState, { recursive: true, force: true })
@@ -36,12 +36,12 @@ test('command help exposes accepted options outside a project', async () => {
   await assert.rejects(run('case', 'comment', 'CASE-1', 'comment', '--title', 'ignored'), /Option --title is unavailable/)
 })
 
-test('working records omit directories, private aliases and links outside the project', async t => {
+test('working records omit directories, private aliases and links outside the project', async () => {
   const { projectView, workspaceProject } = await import('../project.mjs')
   const base = join(tmpdir(), 'shift')
   await mkdir(base, { recursive: true })
   const dir = await mkdtemp(join(base, 'record-alias-'))
-  t.after(() => rm(dir, { recursive: true, force: true }))
+  onTestFinished(() => rm(dir, { recursive: true, force: true }))
   const root = join(dir, 'project')
   const letter = join(root, '.shift/letter.md')
   await mkdir(join(root, '.shift'), { recursive: true })
@@ -80,12 +80,12 @@ test('working records omit directories, private aliases and links outside the pr
   assert.equal(await projectView(project, 'records', 'GLOSSARY.md'), 'Common terms')
 })
 
-test('the current map keeps an unfinished import private until the settings select it', async t => {
+test('the current map keeps an unfinished import private until the settings select it', async () => {
   const { projectView, workspaceProject } = await import('../project.mjs')
   const base = join(tmpdir(), 'shift')
   await mkdir(base, { recursive: true })
   const root = await mkdtemp(join(base, 'pending-map-'))
-  t.after(() => rm(root, { recursive: true, force: true }))
+  onTestFinished(() => rm(root, { recursive: true, force: true }))
   const settings = join(root, '.shift/settings.toml')
   await mkdir(join(root, '.shift'))
   await writeFile(join(root, '.shift/SHIFT.md'), '<!-- shift:map-import 1985668915 "old.md" -->\nStaged only\n')
@@ -99,13 +99,13 @@ test('the current map keeps an unfinished import private until the settings sele
   assert.equal(await projectView(ready, 'map'), 'Staged only\n')
 })
 
-test('cases retire the old shift field without changing a revision on read', async t => {
+test('cases retire the old shift field without changing a revision on read', async () => {
   const { cases } = await import('../storage/cases.mjs')
   const { transact } = await import('../storage/transactions.mjs')
   const base = join(tmpdir(), 'shift')
   await mkdir(base, { recursive: true })
   const root = await mkdtemp(join(base, 'case-legacy-'))
-  t.after(() => rm(root, { recursive: true, force: true }))
+  onTestFinished(() => rm(root, { recursive: true, force: true }))
   await mkdir(join(root, '.shift'))
   const card = await cases(root, 'create', { title: 'Legacy' })
   assert.ok(!('shiftId' in card))
@@ -120,11 +120,11 @@ test('cases retire the old shift field without changing a revision on read', asy
   assert.ok(!('shiftId' in (await transact(store, db => db.get(key)))))
 })
 
-test('CLI and browser share cases, revisions and a single project catalog', async t => {
+test('CLI and browser share cases, revisions and a single project catalog', async () => {
   const base = join(tmpdir(), 'shift')
   await mkdir(base, { recursive: true })
   const dir = await mkdtemp(join(base, 'workspace-'))
-  t.after(() => rm(dir, { recursive: true, force: true }))
+  onTestFinished(() => rm(dir, { recursive: true, force: true }))
   const state = join(dir, 'state'),
     env = { ...process.env, HOME: join(dir, 'home'), USERPROFILE: join(dir, 'home'), SHIFT_WORKSPACE_HOME: state, SHIFT_WEB_PORT: '' }
   const p = join(dir, 'one'),
@@ -153,7 +153,7 @@ test('CLI and browser share cases, revisions and a single project catalog', asyn
   // Start a controllable server before the two independent CLI clients connect.
   const server = spawn(process.execPath, [cli, 'serve'], { cwd: dir, env, stdio: 'ignore' })
   const ended = once(server, 'exit')
-  t.after(async () => {
+  onTestFinished(async () => {
     server.kill()
     await ended
   })
@@ -259,11 +259,11 @@ test('CLI and browser share cases, revisions and a single project catalog', asyn
   assert.equal((await run(moved, 'case', 'show', read.id)).title, 'Новое название')
 })
 
-test('versioned workspace settings merge by field without starting a project or rewriting either file', async t => {
+test('versioned workspace settings merge by field without starting a project or rewriting either file', async () => {
   const base = join(tmpdir(), 'shift')
   await mkdir(base, { recursive: true })
   const home = await mkdtemp(join(base, 'settings-'))
-  t.after(() => rm(home, { recursive: true, force: true }))
+  onTestFinished(() => rm(home, { recursive: true, force: true }))
   const root = join(home, 'project'),
     env = { ...process.env, HOME: home, USERPROFILE: home }
   const run = async (cwd, ...args) => JSON.parse((await exec(process.execPath, [cli, ...args, '--json'], { cwd, env })).stdout)
@@ -316,10 +316,10 @@ test('versioned workspace settings merge by field without starting a project or 
   assert.equal(await readFile(globalPath, 'utf8'), global)
 })
 
-test('epic membership and comment edits are checked against the current transaction', async t => {
+test('epic membership and comment edits are checked against the current transaction', async () => {
   const { cases } = await import('../storage/cases.mjs')
   const dir = await mkdtemp(join(tmpdir(), 'shift', 'cases-'))
-  t.after(() => rm(dir, { recursive: true, force: true }))
+  onTestFinished(() => rm(dir, { recursive: true, force: true }))
   await mkdir(join(dir, '.shift'))
   const write = (action, input) => cases(dir, action, input)
   const epic = await write('create', { title: 'Plan', kind: 'epic' })
@@ -341,12 +341,12 @@ test('epic membership and comment edits are checked against the current transact
   assert.equal((await write('update', { id: epic.id, revision: 2, kind: 'case' })).kind, 'case')
 })
 
-test('a session counts active cards and idea groups without creating stores or touching history', async t => {
+test('a session counts active cards and idea groups without creating stores or touching history', async () => {
   const { archiveCall } = await import('../../runtime/archive/archive.mjs')
   const { ideas } = await import('../storage/ideas.mjs')
   const { cases } = await import('../storage/cases.mjs')
   const root = await mkdtemp(join(tmpdir(), 'shift', 'task-counts-'))
-  t.after(() => rm(root, { recursive: true, force: true }))
+  onTestFinished(() => rm(root, { recursive: true, force: true }))
   const dir = join(root, '.shift')
   await mkdir(dir)
   const counts = () => archiveCall(join(dir, 'history.db'), { action: 'task-counts' })
@@ -370,11 +370,11 @@ test('a session counts active cards and idea groups without creating stores or t
   await assert.rejects(counts(), /Invalid task store/)
 })
 
-test('ideas are private to the project, detect stale writes and never advance the case sequence or ETag', async t => {
+test('ideas are private to the project, detect stale writes and never advance the case sequence or ETag', async () => {
   const { ideas } = await import('../storage/ideas.mjs')
   const { cases } = await import('../storage/cases.mjs')
   const root = await mkdtemp(join(tmpdir(), 'shift', 'ideas-'))
-  t.after(() => rm(root, { recursive: true, force: true }))
+  onTestFinished(() => rm(root, { recursive: true, force: true }))
   await mkdir(join(root, '.shift'))
   const board = await cases(root, 'board')
   const idea = await ideas(root, 'create', { text: 'Think', points: ['Point'] })
@@ -394,10 +394,10 @@ test('ideas are private to the project, detect stale writes and never advance th
   assert.equal((await cases(root, 'create', { title: 'Task' })).id, 'CASE-1')
 })
 
-test('the CLI manages card sources, epic links, comment revisions and per-project prefixes', async t => {
+test('the CLI manages card sources, epic links, comment revisions and per-project prefixes', async () => {
   const { cases } = await import('../storage/cases.mjs')
   const root = await mkdtemp(join(tmpdir(), 'shift', 'features-'))
-  t.after(() => rm(root, { recursive: true, force: true }))
+  onTestFinished(() => rm(root, { recursive: true, force: true }))
   await mkdir(join(root, '.shift'))
   await writeFile(join(root, '.shift/board.md'), '# Project')
   const run = async (...args) =>
@@ -442,11 +442,11 @@ test('the CLI manages card sources, epic links, comment revisions and per-projec
   assert.equal((await run('show', first.id)).comments.length, 0)
 })
 
-test('a CLI writer cannot replace a loose record while another process is publishing it', async t => {
+test('a CLI writer cannot replace a loose record while another process is publishing it', async () => {
   const { workspaceProject, editRecord } = await import('../project.mjs')
   await mkdir(join(tmpdir(), 'shift'), { recursive: true })
   const dir = await mkdtemp(join(tmpdir(), 'shift', 'owner-write-'))
-  t.after(() => rm(dir, { recursive: true, force: true }))
+  onTestFinished(() => rm(dir, { recursive: true, force: true }))
   await mkdir(join(dir, '.shift'))
   await writeFile(join(dir, '.shift/USER.md'), 'none')
   const project = await workspaceProject(dir)
@@ -470,10 +470,10 @@ test('a CLI writer cannot replace a loose record while another process is publis
   assert.doesNotMatch(current.text, /Second/)
 })
 
-test('loose record editing recovers after a process exits while holding the file lock', async t => {
+test('loose record editing recovers after a process exits while holding the file lock', async () => {
   await mkdir(join(tmpdir(), 'shift'), { recursive: true })
   const dir = await mkdtemp(join(tmpdir(), 'shift', 'owner-retry-'))
-  t.after(() => rm(dir, { recursive: true, force: true }))
+  onTestFinished(() => rm(dir, { recursive: true, force: true }))
   await mkdir(join(dir, '.shift'))
   await writeFile(join(dir, '.shift/USER.md'), 'none')
   const probe = `
@@ -505,11 +505,11 @@ test('a bare command explains the next action without touching a project', async
   assert.match((await run('case', 'list', '--help')).stdout, /any\|todo\|none/)
 })
 
-test('CLI searches the same idea groups and applies revision-checked changes as a page', async t => {
+test('CLI searches the same idea groups and applies revision-checked changes as a page', async () => {
   const base = join(tmpdir(), 'shift')
   await mkdir(base, { recursive: true })
   const cwd = await mkdtemp(join(base, 'cli-ideas-'))
-  t.after(() => rm(cwd, { recursive: true, force: true }))
+  onTestFinished(() => rm(cwd, { recursive: true, force: true }))
   await mkdir(join(cwd, '.shift'))
   await writeFile(join(cwd, '.shift/board.md'), '# Stage')
   const run = async (...args) =>
@@ -561,11 +561,11 @@ test('CLI searches the same idea groups and applies revision-checked changes as 
   await assert.rejects(run('case', 'prefix', 'ABC', '--previous', 'OLD'), /conflict/)
 })
 
-test('CLI writes return small receipts and numbered edits check the revision before changing one item', async t => {
+test('CLI writes return small receipts and numbered edits check the revision before changing one item', async () => {
   const base = join(tmpdir(), 'shift')
   await mkdir(base, { recursive: true })
   const cwd = await mkdtemp(join(base, 'cli-items-'))
-  t.after(() => rm(cwd, { recursive: true, force: true }))
+  onTestFinished(() => rm(cwd, { recursive: true, force: true }))
   await mkdir(join(cwd, '.shift'))
   await writeFile(join(cwd, '.shift/board.md'), '# Stage')
   const run = async (...args) =>
@@ -625,11 +625,11 @@ test('CLI writes return small receipts and numbered edits check the revision bef
   assert.deepEqual(await run('idea', 'save', '--from', 'edits.json', '--json'), [{ id: 4, revision: 1, text: 'New', points: [] }])
 })
 
-test('the browser and tool use the same document revision across sessions', async t => {
+test('the browser and tool use the same document revision across sessions', async () => {
   const { workspaceProject, editRecord } = await import('../project.mjs')
   const { archiveCall } = await import('../../runtime/archive/archive.mjs')
   const dir = await mkdtemp(join(tmpdir(), 'shift', 'doc-revision-'))
-  t.after(() => rm(dir, { recursive: true, force: true }))
+  onTestFinished(() => rm(dir, { recursive: true, force: true }))
   await mkdir(join(dir, '.shift'))
   await mkdir(join(dir, 'docs'))
   await writeFile(join(dir, '.shift/USER.md'), 'none')
@@ -658,11 +658,11 @@ test('the browser and tool use the same document revision across sessions', asyn
   await assert.rejects(editRecord(project, 'docs', '.shift/board.md'), /editable Markdown|Read-only/)
 })
 
-test('case text files support retries, stdin and exact Markdown without silent field conflicts', async t => {
+test('case text files support retries, stdin and exact Markdown without silent field conflicts', async () => {
   const base = join(tmpdir(), 'shift')
   await mkdir(base, { recursive: true })
   const cwd = await mkdtemp(join(base, 'case-file-'))
-  t.after(() => rm(cwd, { recursive: true, force: true }))
+  onTestFinished(() => rm(cwd, { recursive: true, force: true }))
   await mkdir(join(cwd, '.shift'))
   await writeFile(join(cwd, '.shift/board.md'), '# Stage goals')
   const env = { ...process.env, HOME: cwd, USERPROFILE: cwd, SHIFT_WORKSPACE_HOME: join(cwd, 'state') }
@@ -693,11 +693,11 @@ test('case text files support retries, stdin and exact Markdown without silent f
   assert.equal(updated.comments[0].text, `${text}More`)
 })
 
-test('usage separates roots, counts CLI and tool batches and never stores input or report reads', async t => {
+test('usage separates roots, counts CLI and tool batches and never stores input or report reads', async () => {
   const base = join(tmpdir(), 'shift')
   await mkdir(base, { recursive: true })
   const dir = await mkdtemp(join(base, 'usage-'))
-  t.after(() => rm(dir, { recursive: true, force: true }))
+  onTestFinished(() => rm(dir, { recursive: true, force: true }))
   const state = join(dir, 'state')
   const env = { ...process.env, SHIFT_WORKSPACE_HOME: state }
   const run = async (cwd, ...args) => JSON.parse((await exec(process.execPath, [cli, ...args, '--json'], { cwd, env })).stdout)

@@ -11,7 +11,7 @@
 
 ## Tooling
 
-Use Bun 1.4.5 or newer. Run `bun install` to install dependencies and Git hooks (lefthook). Bun runs Vite, the scripts and the test suites. `bun fmt` formats JavaScript, TypeScript and JSON and sorts imports according to `bunfig.toml`. Oxlint runs under Bun as a development dependency. The pre-commit hook applies lint fixes and formatting to staged files. TypeScript checks each project. npm is needed for packing and publishing.
+Use **Bun 1.5.0 or newer** to develop Shift. The [installed package](install.md#install) still runs on Bun 1.4.5. Run `bun install` to install dependencies and Git hooks (lefthook). Bun runs Vite, the scripts and the test suites. Its built-in linter checks types and named imports. `bun fmt` formats JavaScript, TypeScript and JSON and sorts imports according to `bunfig.toml`. The pre-commit hook applies lint fixes and formatting to staged files. npm is needed for packing and publishing.
 
 For a fresh clone, run `bun run setup:types` before the first type check or commit. This opens the installed client using the current profile with the built plugin in an empty temporary project. Select a development profile first if you have another copy enabled. Exit at the interactive prompt without submitting a message. The script saves only the host API declarations, built-in tool declarations and compiler settings under the adapter's ignored `.claude-plugin/types/`. Repeat after changing the host version. Building and packing work without this step.
 
@@ -59,10 +59,11 @@ Verify findings against the screen. A draggable card can be taller than a toolba
 | `bun run build:guide` | embeds the upgrade chapter in the core for direct source imports |
 | `bun run setup:types` | opens a local plugin session to generate type declarations for the adapter |
 | `bun run shift:sizes [project]` | runs the detailed [context size report](workspace.md#read-the-context) for main. Prints counts and paths without file contents |
-| `bun run lint` | runs Oxlint with import checks and fails on warnings |
+| `bun run lint` | runs `bun lint` with type-aware rules and `import/named`. Warnings fail the check |
 | `bun run check` | checks lint, formatting and import order and builds the local plugin from source |
 | `bun run build:workspace` | builds the browser assets and Bun bundles for the checkout CLI |
 | `bun run fix` | applies lint, import and formatting fixes |
+| `bun run types:quick` | checks each TypeScript project incrementally with Bun, including workspace tests |
 | `bun run typecheck` | `tsc` over every package: `types:core`, `types:claude-code`, `types:npm`, `types:codex`, `types:workspace` |
 | `bun run test` | SQLite archive and workspace tests (`test:archive`, `test:workspace`), core tests (`test:core`), and the npm, Claude Code and Codex adapter suites (`test:npm`, `test:claude-code`, `test:codex`) |
 | `bun run pack:npm /tmp/shift/<new-directory>` | assembles the main npm tarball outside the checkout without registry access |
@@ -77,15 +78,17 @@ For changes to the client or CLI, `bun run build:workspace` produces `workspace/
 
 The [upgrade chapter](records.md#upgrading-an-existing-project) supplies `shift_guide(section="migration")`. Edit the chapter and run `bun run build:guide` before using the changed guide directly from source. Installation, full builds and packaging generate it automatically.
 
-For a second type-checking opinion, use `bun check --no-script -p core` or another project directory. The flag bypasses the package script. Keep `tsc` as the release gate.
+Use `bun run types:quick` while editing. The [script](../scripts/check-types.ts) runs each project with `-p` and stores ignored `*.bun-check.tsbuildinfo` files alongside its configuration. For one project, run `bun check --no-script -i -p core`. Positional configuration paths can produce a successful check with zero source files. Keep the full `bun run typecheck` with TypeScript 7.1 before commits and releases.
 
 `bun run test` builds once and starts three groups in parallel. The workspace runs in one group. The app server adapter runs in another with two Bun processes for separate test files. The third runs the core, archive, plugin and npm suites in sequence to limit contention. A suite failure makes the command fail after the other groups finish.
 
-The pre-commit hook formats staged files, builds once and runs the applicable checks in parallel. Standalone `test:*` commands prepare their own inputs. The internal `suite:*` commands reuse the current build. Wait for those suites to finish before replacing `dist/plugin/` with another build.
+The pre-commit hook formats staged files, builds once and runs the incremental type check alongside the applicable test suites. Standalone `test:*` commands prepare their own inputs. The internal `suite:*` commands reuse the current build. Wait for those suites to finish before replacing `dist/plugin/` with another build.
 
 ## Tests
 
-- **Workspace** — Set `SHIFT_TEST_BROWSER` to the path of a local Chromium executable and run `bun run test:workspace` for the CLI, HTTP, Markdown and browser checks. Without that variable the browser cases skip. Playwright Core shares one browser process across the file. Each test gets a fresh browser context, project, catalog and loopback server. The drag test checks that filters and unrelated cards stay mounted through a move and an external edit.
+Bun runs each test file with a fresh global object and module registry. The multi-file suites use `--isolate` or `--parallel`, which implies it. Tests in the same file still share state. Use `onTestFinished` for per-test cleanup and `afterAll` for shared resources. To check order dependence, run `bun test --isolate --randomize --seed=192 core/test`.
+
+- **Workspace** — Set `SHIFT_TEST_BROWSER` to the path of a local Chromium executable and run `bun run test:workspace` for the CLI, HTTP, Markdown and browser checks. Without that variable the browser cases skip. Each test gets a fresh Chromium process, project, catalog and loopback server. This keeps a stalled browser from blocking later cases. The drag test checks that filters and unrelated cards stay mounted through a move and an external edit.
 - **Core** — `core/test/*.test.ts` uses the in-memory store in `memory.ts` and records from `data.ts` and `fixtures.ts`. `archive-fixture.ts` stands in for the native archive. Test behavior through the module's interface.
 - **Claude Code** — `bun run test:claude-code` runs `adapters/claude-code/tests/shift.test.ts` in the built plugin with the fixtures from `core/test/`. The plugin tests and fixtures stay out of the release. The package check runs the same tests against a temporary installation.
 - **pi, OMP and opencode** — `adapters/npm/test/` covers all three adapters, the shared file store and native working records. For real files use `scratch()` and `afterAll(cleanup)` from `adapters/npm/test/scratch.ts`. The working record, pi and opencode fixtures call the assembled archive module in the test process through the JSON interface. They use real SQLite files. Independent queries still run the archive CLI. Set `SHIFT_TEST_TARBALL` to an absolute tarball path to run every request from these fixtures through the packaged CLI.

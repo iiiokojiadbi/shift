@@ -71,7 +71,9 @@ test('the source launcher binds a worker before sending a turn and carries its r
     await bridge.client({ id: 1, method: 'thread/start', params: { cwd: root } })
     expect(checkpointRole(await sessionState(stateFile('source').file))).toBe('worker')
     const namespace = fields((requests[0]?.params?.dynamicTools as unknown[])?.[0])
-    expect((namespace.tools as unknown[]).map(tool => fields(tool).name).sort()).toEqual(['doc_outline', 'docs_mentioning', 'shift_read'])
+    const names = (namespace.tools as unknown[]).map(tool => fields(tool).name)
+    expect(names).toHaveLength(3)
+    expect(names).toEqual(expect.arrayContaining(['doc_outline', 'docs_mentioning', 'shift_read']))
     const params = { threadId: 'source', input: [textInput('Original task.')] }
     await bridge.client({ id: 2, method: 'thread/queue/add', params })
     expect(requests.at(-1)?.params).toEqual(params)

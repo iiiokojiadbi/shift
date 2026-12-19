@@ -90,8 +90,8 @@ export async function historyAction(p: Project, raw: Record<string, unknown>): P
       'No matches.'
     )
   }
-  const id = String(raw.id ?? '')
-  if (!isSaved(id)) throw new Error('Pass a saved shift ID from shift_history.')
+  const id = raw.id
+  if (typeof id !== 'string' || !isSaved(id)) throw new Error('Pass a saved shift ID from shift_history.')
   if (raw.action === 'take') {
     const session = p.deliveryKey ?? p.actor
     if (!session) throw Error('A main chat is required to recover a letter.')
@@ -113,7 +113,8 @@ export async function historyAction(p: Project, raw: Record<string, unknown>): P
     return `Deleted saved shift ${id}.`
   }
   if (raw.action === 'read') {
-    const file = recordName(String(raw.file ?? NAMES.letter))
+    if (raw.file !== undefined && typeof raw.file !== 'string') throw new Error('Expected a string for file.')
+    const file = recordName(raw.file ?? NAMES.letter)
     const entry = await readSaved(p, id, file)
     const content = file === NAMES.about ? entry.about : entry.files[file]
     if (typeof content !== 'string') throw new Error(`No record ${file} in ${id}.`)
@@ -122,7 +123,7 @@ export async function historyAction(p: Project, raw: Record<string, unknown>): P
   const entry = await readSaved(p, id)
   if (raw.action === 'export') return JSON.stringify({ id, files: { ...entry.files, [NAMES.about]: entry.about } }, null, 2)
   if (raw.action === 'compare') {
-    const other = await readSaved(p, String(raw.other ?? ''))
+    const other = await readSaved(p, typeof raw.other === 'string' ? raw.other : '')
     const delta: string[] = []
     const before: Record<string, string> = { ...entry.files, [NAMES.about]: entry.about },
       after: Record<string, string> = { ...other.files, [NAMES.about]: other.about }

@@ -10,3 +10,4 @@ node_modules/
 /workspace/style.css
 /workspace/project.mjs
 /workspace/cli/case-list.mjs
+*.bun-check.tsbuildinfo

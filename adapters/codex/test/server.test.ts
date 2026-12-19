@@ -169,7 +169,7 @@ trust_level = "trusted"
         release.resolve()
         child.stdin.end()
         child.kill()
-        server.stop(true)
+        await server.stop(true)
         await stopped
       }
     },

@@ -10,29 +10,29 @@ export type Store = {
   boardPath?: string
   userPath?: string
   // The installed adapter owns the executable and the child process environment.
-  openWorkspace?(root: string): Promise<void>
-  archive?(root: string, request: string): Promise<string>
+  openWorkspace?: (root: string) => Promise<void>
+  archive?: (root: string, request: string) => Promise<string>
   // The file's text; null when it is missing or unreadable.
-  read(path: string): Promise<string | null>
+  read: (path: string) => Promise<string | null>
   // Stores that follow directory links supply their physical identity for recursive walks.
-  realPath?(path: string): Promise<string | null>
-  directoryIdentity?(path: string): Promise<string | null>
+  realPath?: (path: string) => Promise<string | null>
+  directoryIdentity?: (path: string) => Promise<string | null>
   // Names of the folders or files right under `path`, sorted; none when it is missing.
-  list(path: string, kind: 'dir' | 'file'): Promise<string[]>
+  list: (path: string, kind: 'dir' | 'file') => Promise<string[]>
   // The files right under `path`, each with a stamp that changes when the file does (its time and size), from one
   // listing and no reads: what the records' look after every tool can afford. A folder that cannot be listed answers
   // as an empty one, as it always has; `listing` tells that case from a folder that is empty or missing.
-  stamps(path: string): Promise<Record<string, string>>
+  stamps: (path: string) => Promise<Record<string, string>>
   // Whether `path` can be listed: `denied` when it is there and the process may not read it.
-  listing?(path: string): Promise<'ok' | 'missing' | 'denied'>
+  listing?: (path: string) => Promise<'ok' | 'missing' | 'denied'>
   // Writes the file whole, making its folders.
   // Settings initialization supplies the text it read, or null to create a missing file.
   // Report a failed comparison as EEXIST so the caller never rolls back a competing writer.
-  write(path: string, text: string, expected?: string | null): Promise<void>
+  write: (path: string, text: string, expected?: string | null) => Promise<void>
   // During migration, distinguish a missing path from a failed filesystem lookup.
-  exists(path: string, mode?: 'checked'): Promise<boolean>
+  exists: (path: string, mode?: 'checked') => Promise<boolean>
   // Runs git with `args` in `root`: its exit code and what it printed; null when there is no git to run.
-  git(root: string, args: readonly string[]): Promise<{ code: number; stdout: string; stderr?: string } | null>
+  git: (root: string, args: readonly string[]) => Promise<{ code: number; stdout: string; stderr?: string } | null>
 }
 
 // Legacy loose records stay at their actual paths. Resolve the alias below the

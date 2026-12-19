@@ -1,9 +1,9 @@
+import { onTestFinished, test } from 'bun:test'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import test from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { archiveCall } from '../../runtime/archive/archive.mjs'
@@ -17,7 +17,7 @@ const board = '## Goal\n\n- Verify\n\n## Current focus\n\nFirst\n'
 const git = (dir, ...args) => execFileSync('git', [`--git-dir=${dir}`, ...args], { encoding: 'utf8' })
 const call = root => r => archiveCall(join(root, '.shift/history.db'), r)
 const write = (text, revision = '') => ({ action: 'working-write', changes: { 'board.md': { text, revision } } })
-async function setup(t) {
+async function setup() {
   const base = join(tmpdir(), 'shift')
   mkdirSync(base, { recursive: true })
   const parent = mkdtempSync(join(base, 'private-versions-'))
@@ -25,7 +25,7 @@ async function setup(t) {
   delete process.env.SHIFT_WORKSPACE_HOME
   const old = process.env.XDG_STATE_HOME
   process.env.XDG_STATE_HOME = join(parent, 'state')
-  t.after(() => {
+  onTestFinished(() => {
     if (workspace !== undefined) process.env.SHIFT_WORKSPACE_HOME = workspace
     if (old === undefined) delete process.env.XDG_STATE_HOME
     else process.env.XDG_STATE_HOME = old
@@ -41,8 +41,8 @@ async function setup(t) {
   return { root, dir, parent, run }
 }
 
-test('a private backup restores IDs, text, revision fences, links and counters without chat state', async t => {
-  const { root, dir, parent, run } = await setup(t)
+test('a private backup restores IDs, text, revision fences, links and counters without chat state', async () => {
+  const { root, dir, parent, run } = await setup()
   const request = call(root)
   const runHere = (...args) => run(root, ...args)
   const source = await request({
@@ -101,8 +101,8 @@ test('a private backup restores IDs, text, revision fences, links and counters w
   assert.equal(git(repository, 'rev-parse', 'HEAD').trim(), id)
 })
 
-test('failed Git keeps intermediate edits, automatic recovery is idempotent and shared branches stay separate', async t => {
-  const { root, dir, parent, run } = await setup(t)
+test('failed Git keeps intermediate edits, automatic recovery is idempotent and shared branches stay separate', async () => {
+  const { root, dir, parent, run } = await setup()
   const here = (...args) => run(root, 'backup', ...args)
   here('enable')
   const { repository, branch } = info(dir)
@@ -115,13 +115,13 @@ test('failed Git keeps intermediate edits, automatic recovery is idempotent and 
   renameSync(`${repository}.away`, repository)
   const db = openStore(join(dir, 'history.db'))
   const queue = db.get(queueKey)
-  await db.close()
+  db.close()
   const state = await sync(dir)
   assert.equal(state.state, 'local')
   assert.match(git(repository, 'log', '-p'), /Second/)
   const replay = openStore(join(dir, 'history.db'))
   replay.putSync(queueKey, queue)
-  await replay.close()
+  replay.close()
   assert.equal((await sync(dir)).commit, state.commit)
   const shared = join(parent, 'shared.git')
   execFileSync('git', ['init', '--bare', '-q', shared])
@@ -154,8 +154,8 @@ test('failed Git keeps intermediate edits, automatic recovery is idempotent and 
   assert.match(git(shared, 'ls-tree', '-r', branch), /ideas\/2.json/)
 })
 
-test('saved shifts and private letters require individual opt-ins and restore never rearms waiting', async t => {
-  const { root, dir, parent } = await setup(t)
+test('saved shifts and private letters require individual opt-ins and restore never rearms waiting', async () => {
+  const { root, dir, parent } = await setup()
   const request = call(root)
   const id = await request({ action: 'begin', key: 'x', about: 'pending', files: { 'board.md': board, 'letter.md': 'private-body' } })
   await request({ action: 'finish', id, about: 'description: private-body', state: 'complete', limit: 2, wait: true, session: 'one' })
@@ -177,8 +177,8 @@ test('saved shifts and private letters require individual opt-ins and restore ne
   assert.equal((await report(dir)).overflow, false)
 })
 
-test('Shadow Docs backup retains authored hints without the source and requires review in a different tree', async t => {
-  const { root, dir, parent, run } = await setup(t)
+test('Shadow Docs backup retains authored hints without the source and requires review in a different tree', async () => {
+  const { root, dir, parent, run } = await setup()
   const file = 'guide.md'
   const body = '# Documentation\n## Topic\nPrivate fixture body\n'
   writeFileSync(join(root, file), body)
@@ -227,8 +227,8 @@ test('Shadow Docs backup retains authored hints without the source and requires 
   assert.deepEqual(recovered.positions, [])
 })
 
-test('Shadow Docs imports Managed navigation from a reviewed snapshot only once and never switches mode', async t => {
-  const { root, dir, run } = await setup(t)
+test('Shadow Docs imports Managed navigation from a reviewed snapshot only once and never switches mode', async () => {
+  const { root, dir, run } = await setup()
   const file = 'manual.md'
   const sources = ['manual.md', 'archived.md', 'excluded.md']
   const settings = (shadow = false) =>
@@ -266,8 +266,8 @@ test('Shadow Docs imports Managed navigation from a reviewed snapshot only once 
   assert.throws(preview, /mapping is off/)
 })
 
-test('Glossary export requires a reviewed version, keeps the original and never overwrites project terms', async t => {
-  const { root, dir, run } = await setup(t)
+test('Glossary export requires a reviewed version, keeps the original and never overwrites project terms', async () => {
+  const { root, dir, run } = await setup()
   const file = 'GLOSSARY.md'
   const source = '## Live\nMeans: Current terms\n'
   await call(root)({ action: 'working-write', changes: { [file]: { text: source, revision: '' } } })
@@ -309,8 +309,8 @@ test('Glossary export requires a reviewed version, keeps the original and never 
   assert.equal(run(root, 'records', file), changed)
 })
 
-test('Shadow Docs clean import switches only reviewed roots and removes only standalone Managed hints', async t => {
-  const { root, dir, run } = await setup(t)
+test('Shadow Docs clean import switches only reviewed roots and removes only standalone Managed hints', async () => {
+  const { root, dir, run } = await setup()
   const request = call(root)
   const docs = join(root, 'docs')
   mkdirSync(docs)
@@ -413,8 +413,8 @@ test('Shadow Docs clean import switches only reviewed roots and removes only sta
   assert.equal((await read()).revision, current.revision)
 })
 
-test('Shadow Docs cleanup preserves private edits, deletions, pins and pending reviews across a retry', async t => {
-  const { root, dir, run } = await setup(t)
+test('Shadow Docs cleanup preserves private edits, deletions, pins and pending reviews across a retry', async () => {
+  const { root, dir, run } = await setup()
   const request = call(root)
   const file = 'docs/guide.md'
   mkdirSync(join(root, 'docs'))
@@ -467,8 +467,8 @@ test('Shadow Docs cleanup preserves private edits, deletions, pins and pending r
   assert.equal(current.text, edited.slice(0, -added.length).replaceAll(/<!-- shift:summary .* -->\n/g, '') + added)
 })
 
-test('Shadow Docs audits links, fragments and ambiguous paths only in visible sources', async t => {
-  const { root, dir, run } = await setup(t)
+test('Shadow Docs audits links, fragments and ambiguous paths only in visible sources', async () => {
+  const { root, dir, run } = await setup()
   mkdirSync(join(root, 'docs'))
   writeFileSync(join(dir, 'settings.toml'), '[docs]\ndirs=[]\nshadow=["docs"]\nexclude=["docs/hidden.md"]')
   writeFileSync(join(root, 'docs/hidden.md'), '[link](ignored.md)')
@@ -489,8 +489,8 @@ test('Shadow Docs audits links, fragments and ambiguous paths only in visible so
   assert.equal(existsSync(join(dir, 'documents.db')), false)
 })
 
-test('Shadow Docs contents previews isolate updates and removals and rebind only verified hints', async t => {
-  const { root, dir, run } = await setup(t)
+test('Shadow Docs contents previews isolate updates and removals and rebind only verified hints', async () => {
+  const { root, dir, run } = await setup()
   const file = 'guide.md',
     path = join(root, file)
   const original =
@@ -540,8 +540,8 @@ test('Shadow Docs contents previews isolate updates and removals and rebind only
   }
 })
 
-test('Shadow Docs review confirms selected pending entries per file with one navigation revision', async t => {
-  const { root, dir, run, parent } = await setup(t)
+test('Shadow Docs review confirms selected pending entries per file with one navigation revision', async () => {
+  const { root, dir, run, parent } = await setup()
   mkdirSync(join(root, 'docs'))
   writeFileSync(join(dir, 'settings.toml'), '[docs]\ndirs=[]\nshadow=["docs"]')
   const req = call(root)
@@ -608,8 +608,8 @@ test('Shadow Docs review confirms selected pending entries per file with one nav
   assert.equal(readFileSync(join(root, file), 'utf8'), '## Topic\nNew text')
 })
 
-test('98 imported files keep verified hints after removing contents lists and confirm independently', async t => {
-  const { root, dir, run } = await setup(t)
+test('98 imported files keep verified hints after removing contents lists and confirm independently', async () => {
+  const { root, dir, run } = await setup()
   mkdirSync(join(root, 'docs'))
   const paths = Array.from({ length: 98 }, (_, i) => 'docs/doc-' + i + '.md')
   const source =
@@ -651,8 +651,8 @@ test('98 imported files keep verified hints after removing contents lists and co
   assert.equal(run(root, 'docs', 'review').documents.length, 1)
 })
 
-test('selected sources explain individual claims, follow moved passages and survive private recovery', async t => {
-  const { root, dir, parent, run } = await setup(t)
+test('selected sources explain individual claims, follow moved passages and survive private recovery', async () => {
+  const { root, dir, parent, run } = await setup()
   const put = (path, text) => writeFileSync(join(root, path), text)
   mkdirSync(join(root, 'docs'))
   put('.shift/settings.toml', '[docs]\ndirs=[]\nshadow=["docs"]\n')
@@ -754,8 +754,8 @@ test('selected sources explain individual claims, follow moved passages and surv
   assert.equal(report(), undefined)
 })
 
-test('sources track a case decision and glossary entry independently of status and other terms', async t => {
-  const { root, run } = await setup(t)
+test('sources track a case decision and glossary entry independently of status and other terms', async () => {
+  const { root, run } = await setup()
   const put = (p, text) => writeFileSync(join(root, p), text)
   put('.shift/settings.toml', '[files]\nglossary="Terms.md"\n')
   put('Terms.md', '# Terms\n## Clock\nMeans: a timer.\n## Other\nMeans: one.')
@@ -782,8 +782,8 @@ test('sources track a case decision and glossary entry independently of status a
   assert.deepEqual(states(), ['review', 'review'])
 })
 
-test('sources keep Managed claims, reject weak ranges and check code context and TypeScript imports', async t => {
-  const { root, run } = await setup(t)
+test('sources keep Managed claims, reject weak ranges and check code context and TypeScript imports', async () => {
+  const { root, run } = await setup()
   const put = (path, text) => writeFileSync(join(root, path), text)
   mkdirSync(join(root, '.shift/docs'))
   put('.shift/settings.toml', '[docs]\ndirs=[".shift/docs"]\n')
@@ -812,8 +812,8 @@ test('sources keep Managed claims, reject weak ranges and check code context and
   assert.deepEqual(states(), ['context changed', 'changed'])
 })
 
-test('sources reject duplicate bindings, handle patterns, and use LF for JavaScript ranges', async t => {
-  const { root, run } = await setup(t)
+test('sources reject duplicate bindings, handle patterns, and use LF for JavaScript ranges', async () => {
+  const { root, run } = await setup()
   mkdirSync(join(root, 'docs'))
   const path = 'docs/guide.md'
   writeFileSync(join(root, path), '# Guide')
@@ -841,8 +841,8 @@ test('sources reject duplicate bindings, handle patterns, and use LF for JavaScr
   assert.equal(status(), 'unavailable')
 })
 
-test('backup commands read and revert USER.md across legacy storage keys', async t => {
-  const { root, run } = await setup(t)
+test('backup commands read and revert USER.md across legacy storage keys', async () => {
+  const { root, run } = await setup()
   const request = call(root)
   const put = (text, revision = '') => request({ action: 'working-write', changes: { 'OWNER.md': { text, revision } } })
   await put('none')
@@ -857,8 +857,8 @@ test('backup commands read and revert USER.md across legacy storage keys', async
   assert.equal(backup('read', 'USER.md').text, 'none')
 })
 
-test('sft map prints local headings while JSON retains complete section paths', async t => {
-  const { root, dir, run } = await setup(t)
+test('sft map prints local headings while JSON retains complete section paths', async () => {
+  const { root, dir, run } = await setup()
   writeFileSync(join(dir, 'settings.toml'), 'schema_version = 3\n[docs]\ndirs = []\nshadow = ["guide.md"]\n')
   writeFileSync(join(root, 'guide.md'), '# Auth\n## Users\n### Refresh\n## Devices\n### Refresh\n')
   const map = execFileSync(process.execPath, [cli, 'map'], { cwd: root, encoding: 'utf8' })

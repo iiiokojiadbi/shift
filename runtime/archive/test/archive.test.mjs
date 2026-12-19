@@ -1,10 +1,10 @@
 import { Database } from 'bun:sqlite'
+import { onTestFinished, test } from 'bun:test'
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { archiveCall } from '../archive.mjs'
@@ -15,11 +15,11 @@ import { openStore } from '../store.mjs'
 const cli = fileURLToPath(new URL('../cli.mjs', import.meta.url))
 const exec = promisify(execFile)
 
-function temporary(t) {
+function temporary() {
   const base = join(tmpdir(), 'shift')
   mkdirSync(base, { recursive: true })
   const dir = mkdtempSync(join(base, 'archive-'))
-  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  onTestFinished(() => rmSync(dir, { recursive: true, force: true }))
   return join(dir, 'history.db')
 }
 
@@ -33,8 +33,8 @@ const begin = key => ({ action: 'begin', key, about: key, files: { 'board.md': '
 const outcome = (id, options) => ({ action: 'finish', id, about: 'complete', state: 'complete', limit: 1, ...options })
 const write = (file, text, revision = '', session = '') => ({ action: 'working-write', session, changes: { [file]: { text, revision } } })
 
-test('working batches and snapshot acceptance use the same revision rules', async t => {
-  const path = temporary(t)
+test('working batches and snapshot acceptance use the same revision rules', async () => {
+  const path = temporary()
   const call = r => archiveCall(path, r)
   assert.deepEqual(await call({ action: 'working-list' }), {})
   const initial = await call(write('letter.md', 'shared'))
@@ -69,8 +69,8 @@ test('working batches and snapshot acceptance use the same revision rules', asyn
   assert.equal((await call({ action: 'working-list' }))['board.md'].text, 'edited')
 })
 
-test('a pending shift from before the archive format change still matches a retry', async t => {
-  const path = temporary(t)
+test('a pending shift from before the archive format change still matches a retry', async () => {
+  const path = temporary()
   const pending = { ...begin('original'), about: '---\ntokens: unknown\nsession: writer\n---' }
   const old = pending.about.replace('session:', 'summary_chars: unknown\nsession:')
   const id = await archiveCall(path, { ...pending, about: old })
@@ -84,8 +84,8 @@ test('a pending shift from before the archive format change still matches a retr
   assert.equal(saved.about, 'complete')
 })
 
-test('an older live client can finish without adding a digest or losing a waiting letter', async t => {
-  const path = temporary(t)
+test('an older live client can finish without adding a digest or losing a waiting letter', async () => {
+  const path = temporary()
   const call = request => archiveCall(path, request)
   const about = '---\ntokens: 13K → 3K\nsession: writer\n---\n'
   const files = { 'summary.md': 'host text\n' }
@@ -114,8 +114,8 @@ test('an older live client can finish without adding a digest or losing a waitin
   }
 })
 
-test('completion order, retention preview, history search and receipt protection survive reopening', async t => {
-  const path = temporary(t)
+test('completion order, retention preview, history search and receipt protection survive reopening', async () => {
+  const path = temporary()
   const call = r => archiveCall(path, r)
   const first = await call(begin('first'))
   const held = await call(begin('held'))
@@ -151,8 +151,8 @@ test('completion order, retention preview, history search and receipt protection
   assert.equal((await call({ action: 'read', id: first })).files['board.md'], 'board')
 })
 
-test('a receipt is recorded only when acknowledging the current waiting letter', async t => {
-  const path = temporary(t)
+test('a receipt is recorded only when acknowledging the current waiting letter', async () => {
+  const path = temporary()
   const call = r => archiveCall(path, r)
   const first = await call(begin('first'))
   const second = await call(begin('second'))
@@ -178,8 +178,8 @@ test('a receipt is recorded only when acknowledging the current waiting letter',
   assert.equal((await call({ action: 'list' })).find(entry => entry.id === second).receipt, undefined)
 })
 
-test('concurrent CLI operations deduplicate acceptance and serialize revision checks', async t => {
-  const path = temporary(t)
+test('concurrent CLI operations deduplicate acceptance and serialize revision checks', async () => {
+  const path = temporary()
   const ids = await Promise.all(Array.from({ length: 6 }, () => cliCall(path, begin('replayed'))))
   assert.deepEqual([...new Set(ids)], ['s-0000000000000001'])
   const board = (await cliCall(path, write('board.md', 'board')))['board.md']
@@ -189,8 +189,8 @@ test('concurrent CLI operations deduplicate acceptance and serialize revision ch
   assert.equal((await cliCall(path, { action: 'working-list' }))['board.md'].revision, 'r-0000000000000002')
 })
 
-test('draft checkout preserves a concurrent edit and uses the same filesystem identity as the legacy runtime', async t => {
-  const path = temporary(t)
+test('draft checkout preserves a concurrent edit and uses the same filesystem identity as the legacy runtime', async () => {
+  const path = temporary()
   const checkout = { action: 'draft-open', file: 'letter.md', session: 'writer', text: 'original' }
   const draft = await archiveCall(path, checkout)
   writeFileSync(draft, 'edited')
@@ -202,8 +202,8 @@ test('draft checkout preserves a concurrent edit and uses the same filesystem id
   assert.deepEqual(await archiveCall(path, { ...checkout, action: 'draft-list' }), {})
 })
 
-test('long session IDs and file names are preserved', async t => {
-  const path = temporary(t)
+test('long session IDs and file names are preserved', async () => {
+  const path = temporary()
   const session = 'session'.repeat(500)
   const request = begin('long')
   const name = `knowledge/${'x'.repeat(4000)}.md`
@@ -232,8 +232,8 @@ const contextFor = (session, fields) => ({
 })
 const contextList = { action: 'context-list' }
 
-test('shift starts follow exact archive identities and never borrow another session or a later read', async t => {
-  const path = temporary(t)
+test('shift starts follow exact archive identities and never borrow another session or a later read', async () => {
+  const path = temporary()
   const call = r => archiveCall(path, r)
   writeFileSync(join(dirname(path), 'workspace-id'), workspaceID)
   const make = async key => {
@@ -264,8 +264,8 @@ test('shift starts follow exact archive identities and never borrow another sess
   await assert.rejects(call({ ...first, role: 'worker' }), /invalid shift identity/)
 })
 
-test('context records require a workspace identity and store only the prepared sections', async t => {
-  const path = temporary(t)
+test('context records require a workspace identity and store only the prepared sections', async () => {
+  const path = temporary()
   const call = r => archiveCall(path, r)
   const identity = join(dirname(path), 'workspace-id')
   const main = contextFor('session', { ownerInput: 'Never copied' })
@@ -294,8 +294,8 @@ test('context records require a workspace identity and store only the prepared s
   assert.equal(await call({ action: 'context-read', id: row.id }), null)
 })
 
-test('context retention bounds the history across a session and across the project', async t => {
-  const path = temporary(t)
+test('context retention bounds the history across a session and across the project', async () => {
+  const path = temporary()
   const call = r => archiveCall(path, r)
   writeFileSync(join(dirname(path), 'workspace-id'), workspaceID)
   for (let i = 0; i < 103; i++) await call(contextFor(`session ${i}`))
@@ -307,8 +307,8 @@ test('context retention bounds the history across a session and across the proje
   assert.equal((await call({ action: 'context-read', id: rows.at(-1).id })).files, '2')
 })
 
-test('successful reads retain exact answers separately from prepared context', async t => {
-  const path = temporary(t)
+test('successful reads retain exact answers separately from prepared context', async () => {
+  const path = temporary()
   const call = r => archiveCall(path, r)
   const read = {
     action: 'context-put',
@@ -342,8 +342,8 @@ test('successful reads retain exact answers separately from prepared context', a
   assert.equal(existsSync(path), false)
 })
 
-test('shared answers are written once and survive until their last event expires', async t => {
-  const path = temporary(t)
+test('shared answers are written once and survive until their last event expires', async () => {
+  const path = temporary()
   const call = r => archiveCall(path, r)
   writeFileSync(join(dirname(path), 'workspace-id'), workspaceID)
   const read = contextFor('one', { kind: 'read', source: 'shift-read', path: 'guide.md', text: 'x'.repeat(116312) })
@@ -373,8 +373,8 @@ test('shared answers are written once and survive until their last event expires
   }
 })
 
-test('context retention charges repeated answers at full size across streams', async t => {
-  const path = temporary(t)
+test('context retention charges repeated answers at full size across streams', async () => {
+  const path = temporary()
   writeFileSync(join(dirname(path), 'workspace-id'), workspaceID)
   const read = { kind: 'read', source: 'shift-read', path: 'a.md', text: 'x'.repeat(4 * 1024 * 1024 - 4) }
   for (let i = 0; i < 9; i++) await archiveCall(path, contextFor(String(i), read))
@@ -383,8 +383,8 @@ test('context retention charges repeated answers at full size across streams', a
   assert.equal(rows.at(-1).session, '1')
 })
 
-test('legacy context bodies keep their original IDs, prepared digest and retention', async t => {
-  const path = temporary(t)
+test('legacy context bodies keep their original IDs, prepared digest and retention', async () => {
+  const path = temporary()
   const call = r => archiveCall(path, r)
   writeFileSync(join(dirname(path), 'workspace-id'), workspaceID)
   const db = openStore(contextFile(path))
@@ -414,8 +414,8 @@ test('legacy context bodies keep their original IDs, prepared digest and retenti
   }
 })
 
-test('document revisions serialize processes and reconcile changed, removed and restored Markdown', async t => {
-  const root = dirname(temporary(t))
+test('document revisions serialize processes and reconcile changed, removed and restored Markdown', async () => {
+  const root = dirname(temporary())
   const history = join(root, '.shift/history.db')
   mkdirSync(dirname(history))
   const file = 'Readme.md'
@@ -449,8 +449,8 @@ test('document revisions serialize processes and reconcile changed, removed and 
   }
 })
 
-test('links are private metadata independent of record revisions, concurrent writers and snapshot rotation', async t => {
-  const path = temporary(t)
+test('links are private metadata independent of record revisions, concurrent writers and snapshot rotation', async () => {
+  const path = temporary()
   const call = r => archiveCall(path, r)
   const add = { action: 'link-add', file: '.shift/knowledge/traps.md', topic: 'Release', document: 'docs/guide.md' }
   assert.deepEqual(await call({ action: 'links-list' }), [])
@@ -477,8 +477,8 @@ test('links are private metadata independent of record revisions, concurrent wri
   assert.equal((await call({ action: 'links-list' })).length, 3)
 })
 
-test('letter comparison uses the accepted private version only after delivery, across rotation and retries', async t => {
-  const path = temporary(t)
+test('letter comparison uses the accepted private version only after delivery, across rotation and retries', async () => {
+  const path = temporary()
   const call = r => archiveCall(path, r)
   const session = 'letter-branch',
     key = 'delivery-branch',
@@ -526,8 +526,8 @@ test('letter comparison uses the accepted private version only after delivery, a
   assert.equal(await state(), 'changed')
 })
 
-test('pending shifts with identical content keep independent private delivery channels', async t => {
-  const path = temporary(t)
+test('pending shifts with identical content keep independent private delivery channels', async () => {
+  const path = temporary()
   const call = r => archiveCall(path, r)
   const file = 'letter.md'
   const branch = async session => {
@@ -551,8 +551,8 @@ test('pending shifts with identical content keep independent private delivery ch
 })
 
 const modeAbout = mode => `---\nafter: ${mode}\nresult: shifted\n---\n`
-test('wait expiry counts only completed shifts and grants existing waits a whole window', async t => {
-  const path = temporary(t)
+test('wait expiry counts only completed shifts and grants existing waits a whole window', async () => {
+  const path = temporary()
   const call = request => archiveCall(path, request)
   async function save(key, mode, expireWait) {
     const id = await call(begin(key))
@@ -586,8 +586,8 @@ test('wait expiry counts only completed shifts and grants existing waits a whole
   assert.equal((await call({ action: 'read', id: pending })).state, 'pending')
 })
 
-test('owner cleanup is conditional on the exact interrupted operation and never clears a newer wait', async t => {
-  const path = temporary(t)
+test('owner cleanup is conditional on the exact interrupted operation and never clears a newer wait', async () => {
+  const path = temporary()
   const call = request => archiveCall(path, request)
   const cleanup = async id => (await call({ action: 'read', key: 'cleanup', id })).cleanup
   const id = await call(begin('pending'))
@@ -618,8 +618,8 @@ test('owner cleanup is conditional on the exact interrupted operation and never 
   assert.equal(await call({ action: 'waiting', session: 'reader' }), kept)
 })
 
-test('take reads just the latest waiting completion once per receiving chat across branches', async t => {
-  const path = temporary(t)
+test('take reads just the latest waiting completion once per receiving chat across branches', async () => {
+  const path = temporary()
   const call = r => archiveCall(path, r)
   const finish = (id, session, mode = 'wait') => call(outcome(id, { session, limit: 4, wait: true, about: modeAbout(mode) }))
   const newer = await call(begin('second'))
@@ -634,7 +634,10 @@ test('take reads just the latest waiting completion once per receiving chat acro
   assert.equal(await missed('second'), '')
   assert.equal(await take('first', newer), '')
   const race = await Promise.all([1, 2].map(() => cliCall(path, { action: 'take', session: 'reader', id: newer })))
-  assert.deepEqual(race.sort(), ['', 'letter second'])
+  assert.deepEqual(
+    race.sort((a, b) => a.localeCompare(b)),
+    ['', 'letter second'],
+  )
   assert.equal(await missed('reader'), '')
   assert.equal(await take('branch', newer, 'reader'), '')
   assert.equal(await take('third', newer), 'letter second')
@@ -653,8 +656,8 @@ test('take reads just the latest waiting completion once per receiving chat acro
   assert.equal(await missed('fourth'), '')
 })
 
-test('acknowledging one discard notice cannot acknowledge any other notice', async t => {
-  const path = temporary(t)
+test('acknowledging one discard notice cannot acknowledge any other notice', async () => {
+  const path = temporary()
   const call = r => archiveCall(path, r)
   const status = id => call({ action: 'waiting', key: 'delivery', session: 'a', id })
   const ids = []
@@ -669,8 +672,8 @@ test('acknowledging one discard notice cannot acknowledge any other notice', asy
   for (const id of ids) assert.equal((await status(id)).notice, undefined)
 })
 
-test('receipts apply the same wait expiry as the preview after a window change', async t => {
-  const path = temporary(t)
+test('receipts apply the same wait expiry as the preview after a window change', async () => {
+  const path = temporary()
   const call = r => archiveCall(path, r)
   const complete = async (session, limit) => {
     const id = await call(begin(session))
@@ -688,13 +691,13 @@ test('receipts apply the same wait expiry as the preview after a window change',
   assert.equal((await call({ action: 'waiting', key: 'delivery', session: 'a' })).notice.id, a)
 })
 
-for (const [mode, options] of [
-  ['deferred rotation', { deferRotation: true }],
-  ['an older client', { limit: 2 }],
-  ['normal rotation', { limit: 2, expireWait: true }],
-]) {
-  test(`a fresh wait gets its full window after ${mode}`, async t => {
-    const path = temporary(t)
+for (const [mode, options] of Object.entries({
+  'deferred rotation': { deferRotation: true },
+  'an older client': { limit: 2 },
+  'normal rotation': { limit: 2, expireWait: true },
+})) {
+  test(`a fresh wait gets its full window after ${mode}`, async () => {
+    const path = temporary()
     const call = r => archiveCall(path, r)
     const policy = { limit: 2, expireWait: true }
     const complete = async (session, settings = policy) => {
@@ -715,8 +718,8 @@ for (const [mode, options] of [
   })
 }
 
-test('deleting newer snapshots does not extend the wait deadline', async t => {
-  const path = temporary(t)
+test('deleting newer snapshots does not extend the wait deadline', async () => {
+  const path = temporary()
   const call = r => archiveCall(path, r)
   const complete = async session => {
     const id = await call(begin(session))
@@ -733,8 +736,8 @@ test('deleting newer snapshots does not extend the wait deadline', async t => {
   assert.equal((await call({ action: 'waiting', session: 'a', key: 'delivery' })).notice.id, id)
 })
 
-test('the size report counts locally without creating storage and reads the last completion alongside recent letters', async t => {
-  const path = temporary(t)
+test('the size report counts locally without creating storage and reads the last completion alongside recent letters', async () => {
+  const path = temporary()
   const call = r => archiveCall(path, r)
   const texts = ['', 'Hello', 'Привет', '<|endoftext|>']
   const counts = await call({ action: 'count-tokens', texts })

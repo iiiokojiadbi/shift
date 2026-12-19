@@ -374,7 +374,7 @@ export async function followWrite(project: Project, file: string): Promise<strin
 // has no remark to make, and a toc written mid-run would make the agent read the file again before each next edit.
 // The tocs are written by `write`, once the note went: a note that did not go finds them still to write. None when all
 // is well: a check that speaks on every run is noise.
-export async function settleDocs(project: Project, paths: readonly string[]): Promise<{ lines: string[]; write(): Promise<string[]> }> {
+export async function settleDocs(project: Project, paths: readonly string[]): Promise<{ lines: string[]; write: () => Promise<string[]> }> {
   const { store, root, settings } = project
   const docs = settings.docs
   const read = new Map<string, string>()

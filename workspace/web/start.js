@@ -6,6 +6,12 @@ const choice = localStorage.getItem('shift:theme') || localStorage.getItem(key) 
 if (choice === 'dark' || choice === 'light') document.documentElement.dataset.theme = choice
 
 // Keep the single app.js route served by existing workspace processes.
-const start = () => import('./main')
+const start = () => {
+  import('./main')
+    .then(app => app.ready)
+    .catch(error => {
+      document.getElementById('error').textContent = error.message
+    })
+}
 if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start, { once: true })
 else start()

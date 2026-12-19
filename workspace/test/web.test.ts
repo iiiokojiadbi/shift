@@ -60,7 +60,8 @@ test('instruction previews match startup and every requested guide section witho
     }
     for (const access of ['context', 'read', 'edit'] as const) {
       const worker = await readWorkerContext(project, undefined, { tools: access !== 'context', editShared: access === 'edit' })
-      expect(preview.worker[access]).toEqual(worker?.observation.doctrine)
+      if (!worker) throw Error('Missing worker context')
+      expect(preview.worker[access]).toEqual(worker.observation.doctrine)
     }
   }
 })

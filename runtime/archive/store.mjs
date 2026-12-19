@@ -85,14 +85,14 @@ export async function publishArchive(path) {
     try {
       db.transactionSync(() => db.putSync(formatKey, 'shift-sqlite-v1'))
     } finally {
-      await db.close()
+      db.close()
     }
     const reopened = openStore(staged, true)
     try {
       reopened.verify()
       archiveStore(reopened)
     } finally {
-      await reopened.close()
+      reopened.close()
     }
     if (!lstatSync(path, { throwIfNoEntry: false })) requireCleanTarget(path)
     try {

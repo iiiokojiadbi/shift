@@ -160,7 +160,7 @@ async function taskCounts(dir) {
         }
       })
     } finally {
-      await db.close()
+      db.close()
     }
   }
   return counts
@@ -360,7 +360,7 @@ async function onArchive(path, r, shadow, run) {
       if (readOnly) return readStore(db, transaction => run(archiveStore(db, transaction)))
       return commitWrite(db, dirname(path), 'history.db', r.action, () => run(archiveStore(db)))
     } finally {
-      await db.close()
+      db.close()
     }
   }
 }

@@ -329,7 +329,6 @@ export class OmpTurn implements Loop {
     if (this.attempt) return
     const clean = stop && stop.last_assistant_message?.stopReason === 'stop'
     this.wake = false
-    this.flushed = undefined
     const settle = async () => {
       const project = await this.project()
       await afterTurn(
@@ -350,6 +349,7 @@ export class OmpTurn implements Loop {
       await attempt
       await this.flushed
     } finally {
+      this.flushed = undefined
       this.attempt = undefined
     }
     if (

@@ -403,7 +403,7 @@ export class Session {
         }
         const own = item.namespace === namespace
         const output = item.aggregatedOutput ?? item.result ?? item.contentItems
-        if (output) await countGrowth(this.courier.gauge, String(item.tool ?? kind), JSON.stringify(output).length)
+        if (output) await countGrowth(this.courier.gauge, typeof item.tool === 'string' ? item.tool : kind, JSON.stringify(output).length)
         const messages = await afterTool(this.courier, notes, { own, readOnly: item.readOnlyHint === true })
         if (messages.length) await this.inject(messages.join('\n\n'))
       })
@@ -584,7 +584,8 @@ export class Session {
         await dropWaiting(this.loop)
       } else if (note) {
         const prepared = await this.prompt({ threadId: this.id }, true)
-        await this.inject(String(fields(fields(prepared.params.additionalContext).shift).value ?? note.context))
+        const context = fields(fields(prepared.params.additionalContext).shift).value
+        await this.inject(typeof context === 'string' ? context : note.context)
         await prepared.delivered()
         if (this.hookFile && isSaved(note.dir)) await acknowledgeWait(await projectAt(this.root, this.id), note.dir)
       }

@@ -116,7 +116,7 @@ function snapshotReaders(content, reader, glossaryPaths) {
       if (text) cleanups.push(reader(content, { text, presentation: recordPresentation(path, text, glossaryPaths), ...props }))
       else content.append(el('pre', ''))
     },
-    dispose() {
+    dispose: () => {
       for (const cleanup of cleanups) cleanup()
     },
   }

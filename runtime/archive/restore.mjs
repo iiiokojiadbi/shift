@@ -119,7 +119,7 @@ export async function restore(source, target, revision, protect) {
       try {
         db.transactionSync(() => (name === 'history.db' ? restoreMemory(db, files) : restoreTasks(db, name, files)))
       } finally {
-        await db.close()
+        db.close()
       }
       const checkDB = openStore(path, true)
       try {
@@ -128,7 +128,7 @@ export async function restore(source, target, revision, protect) {
           readStore(checkDB, transaction => view(checkDB, name, config, transaction)),
         )
       } finally {
-        await checkDB.close()
+        checkDB.close()
       }
     }
     if (Object.keys(files).length !== Object.keys(verified).length || Object.keys(files).some(path => files[path] !== verified[path]))

@@ -1,7 +1,7 @@
+import { test } from 'bun:test'
 import assert from 'node:assert/strict'
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { visit } from 'unist-util-visit'
 import { outline } from '../../core/src/docs'

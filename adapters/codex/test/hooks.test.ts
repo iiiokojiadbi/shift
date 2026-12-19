@@ -1150,7 +1150,7 @@ test('direct calls with a daemon preserve worker restrictions and independent no
     expect(denied.isError).toBe(true)
     expect(denied.content[0].text).toContain('Access denied')
   } finally {
-    server.stop(true)
+    await server.stop(true)
   }
   await appendFile(join(root, 'docs/example.md'), '\n## Shared edit\nNo full body in notifications.\n')
   for (const actor of [{ agent_id: 'child' }, { session_id: 'worker' }]) {

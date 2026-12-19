@@ -22,31 +22,25 @@ pre-commit:
       group:
         parallel: true
         jobs:
+          - name: incremental types
+            glob: "{core/**,adapters/**,workspace/**,scripts/**,docs/records.md,package.json,bun.lock}"
+            run: bun run types:quick
           - name: native storage
             glob: "runtime/archive/**"
             run: bun run test:archive
-          - name: core types
-            glob: "{core/**/*.ts,docs/records.md}"
-            run: bun run types:core
           - name: core tests
             glob: "{core/**/*.ts,docs/records.md}"
             run: bash -o pipefail -c "bun run suite:core 2>&1 | grep -v '^(pass) '"
           - name: claude-code plugin
             glob: "{adapters/claude-code/**,core/src/**,core/test/data.ts,core/test/archive-fixture.ts,scripts/**,docs/records.md}"
             run: bun run validate:plugin
-          - name: claude-code types
-            glob: "{adapters/claude-code/**,core/src/**,core/test/data.ts,core/test/archive-fixture.ts,scripts/**,docs/records.md}"
-            run: bun run types:claude-code
           - name: claude-code tests
             glob: "{adapters/claude-code/**,core/src/**,core/test/data.ts,core/test/archive-fixture.ts,scripts/**,docs/records.md}"
             # Passed tests are left out, a failed one is printed whole.
             run: bash -o pipefail -c "bun run suite:claude-code 2>&1 | grep -v '^(pass) '"
-          - name: npm types
-            glob: "{adapters/npm/**,core/src/**,core/test/data.ts,scripts/**,docs/records.md}"
-            run: bun run types:npm
           - name: npm tests
             glob: "{adapters/npm/**,core/src/**,core/test/data.ts,scripts/**,docs/records.md}"
             run: bash -o pipefail -c "bun run suite:npm 2>&1 | grep -v '^(pass) '"
           - name: app server adapter
             glob: "{adapters/codex/**,adapters/npm/store.ts,core/src/**,core/test/data.ts,scripts/**,docs/records.md}"
-            run: bun run types:codex && bun run suite:codex
+            run: bun run suite:codex

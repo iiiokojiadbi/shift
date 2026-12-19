@@ -248,7 +248,7 @@ trust_level = "trusted"
         ws?.close()
         server.kill()
         await exited
-        mock.stop(true)
+        await mock.stop(true)
       }
     },
     18000,
@@ -443,7 +443,7 @@ trust_level = "trusted"
         expect(JSON.stringify(direct?.tools)).not.toContain('mcp__shift')
       }
     } finally {
-      mock.stop(true)
+      await mock.stop(true)
     }
   },
   45000,

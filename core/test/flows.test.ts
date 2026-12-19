@@ -332,6 +332,15 @@ test('the board keeps its snapshot contents and accepts either spelling on read'
   expect(files['board.md']).toBeUndefined()
 })
 
+test('history rejects non-string identifiers and file names before they can select a record', async () => {
+  const p = await project()
+  const { dir } = await accepted(p)
+  await expect(historyAction(p, { action: 'read', id: dir, file: ['BOARD.md'] })).rejects.toThrow('Expected a string')
+  await expect(historyAction(p, { action: 'compare', id: dir, other: [dir] })).rejects.toThrow('Pass a saved shift ID')
+  await expect(historyAction(p, { action: 'delete', id: [dir] })).rejects.toThrow('Pass a saved shift ID')
+  expect((await readSaved(p, dir)).id).toBe(dir)
+})
+
 test('a loose board and its old checkpoint keep a single identity across the rename', async () => {
   const p = await memoryProject({ [`${R}/board.md`]: BOARD })
   expect(p.started).toBe(true)

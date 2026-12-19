@@ -145,10 +145,10 @@ async function support(input: Fields, explicit: boolean): Promise<1 | 3 | undefi
   let daemon: Daemon | undefined
   let timer: ReturnType<typeof setTimeout> | undefined
   try {
-    if (!input.session_id || !(await daemonSocketAvailable())) return 1
+    if (typeof input.session_id !== 'string' || !input.session_id || !(await daemonSocketAvailable())) return 1
     daemon = new Daemon()
     const thread = await Promise.race([
-      daemon.thread(String(input.session_id)),
+      daemon.thread(input.session_id),
       new Promise<undefined>(resolve => {
         timer = setTimeout(() => resolve(undefined), explicit ? 4000 : 800)
       }),

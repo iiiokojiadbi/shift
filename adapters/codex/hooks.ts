@@ -239,7 +239,7 @@ async function contextFor(input: Fields, project: Project, state: HookState, res
     courier,
     true,
     event !== 'SessionStart' && !restoring,
-    contextBody(String(input.prompt ?? '')),
+    contextBody(typeof input.prompt === 'string' ? input.prompt : ''),
     alreadyDelivered,
     state.discardedId,
   )
@@ -519,7 +519,7 @@ export async function runHook(
   const command = pickerCommands.get(token) ?? /^\/\/?([^/\s]+)$/.exec(token)?.[1]
   if (role !== 'main') {
     const prefix = 'mcp__shift__'
-    const tool = String(input.tool_name ?? '')
+    const tool = typeof input.tool_name === 'string' ? input.tool_name : ''
     const editor =
       role === 'worker' &&
       !child &&

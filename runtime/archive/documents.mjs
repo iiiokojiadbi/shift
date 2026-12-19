@@ -167,7 +167,7 @@ export async function documentCall(history, request, record) {
     }
     return row
   } finally {
-    await db.close()
+    db.close()
   }
 }
 

@@ -32,7 +32,6 @@ async function run(args: string[]) {
   const stop = () => {
     child.kill()
     ui?.kill()
-    listener?.stop(true)
   }
   process.once('SIGTERM', stop)
   try {
@@ -81,6 +80,7 @@ async function run(args: string[]) {
     bridge.close()
     stop()
     process.off('SIGTERM', stop)
+    await listener?.stop(true)
     await rm(dir, { recursive: true, force: true })
   }
 }

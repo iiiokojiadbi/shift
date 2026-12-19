@@ -77,7 +77,7 @@ export type LetGoHarness = {
   // What the harness refreshes once the history is let go, before the message after it.
   afterLetGo?(): Promise<void>
   // Parks a wait letter in durable history before the waiting outcome is observable.
-  parkWait?(note: WaitNote): Promise<void>
+  parkWait?: (note: WaitNote) => Promise<void>
 }
 
 export const FRESH_LOOP: LoopState = { pending: null, note: null }

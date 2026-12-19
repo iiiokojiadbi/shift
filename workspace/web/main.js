@@ -431,7 +431,7 @@ function setDialog(draft, links, candidates) {
 }
 function close() {
   setDialog(null)
-  if (live) run(refreshVisible)
+  if (live) void run(refreshVisible)
 }
 async function overview(projects = api('projects')) {
   const result = await loadView(projects, loadSettings('settings'))
@@ -773,7 +773,7 @@ function readDocument(data, path, section, anchor, bar) {
 }
 const open = {
   reference: followReference,
-  document(path, section, anchor, back = 'map') {
+  document: (path, section, anchor, back = 'map') => {
     const query = new URLSearchParams({ id: path })
     if (back === 'sizes' && sizeRole === 'worker') query.set('view', 'worker')
     if (section) query.set('heading', section)
@@ -840,7 +840,7 @@ setInterval(() => refreshVisible().catch(() => {}), 15000)
 setInterval(() => {
   if (document.visibilityState === 'visible') api('health').catch(() => {})
 }, 60000)
-run(async () => {
+export const ready = run(async () => {
   if (!initialId) return overview()
   known = await api('projects')
   if (known.some(p => p.id === initialId)) await activate(initialId)

@@ -248,7 +248,9 @@ async function prepareRecord(
     const requests = readBatch(raw, 'name') ?? []
     for (const [i, request] of requests.entries()) {
       const header =
-        requests.length > 1 ? resultHeader([request.name, request.section].filter(Boolean).join(' → '), i, requests.length) : request.name
+        requests.length > 1
+          ? resultHeader([request.name, request.section].filter(Boolean).join(' → '), i, requests.length)
+          : field(request, 'name')
       results.push(`${header}\n${await editRecord(p, { ...request, action: 'read' }, receipt, worker)}`)
     }
     return results.join('\n\n')

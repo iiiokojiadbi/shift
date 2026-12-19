@@ -23,6 +23,6 @@ for (const [name, target] of Object.entries({ project: 'project', 'case-list': '
     format: 'esm',
     minify: name === 'case-list',
   })
-  if (!result.success) throw Error(result.logs.join('\n'))
+  if (!result.success) throw new AggregateError(result.logs, 'Workspace build failed')
   await sync(`workspace/${target}.mjs`, await result.outputs[0].text())
 }

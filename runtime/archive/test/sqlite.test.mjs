@@ -1,26 +1,26 @@
 import { Database } from 'bun:sqlite'
+import { onTestFinished, test } from 'bun:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { copyFileSync, existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import test from 'node:test'
 import { archiveCall } from '../archive.mjs'
 import { dataPath, exclusive, formatOf, openStore } from '../sqlite.mjs'
 
-function fixture(t) {
+function fixture() {
   const base = join(tmpdir(), 'shift')
   mkdirSync(base, { recursive: true })
   const dir = mkdtempSync(join(base, 'sqlite-'))
-  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  onTestFinished(() => rmSync(dir, { recursive: true, force: true }))
   return { dir, path: join(dir, 'history.db') }
 }
 
 const read = { action: 'working-list' }
 const write = { action: 'working-write', changes: { 'board.md': { text: 'Prior' } } }
 
-test('SQLite archives reopen in either layout with the same revisions and delivery state', async t => {
-  const { path } = fixture(t)
+test('SQLite archives reopen in either layout with the same revisions and delivery state', async () => {
+  const { path } = fixture()
   const records = await archiveCall(path, write)
   const id = await archiveCall(path, {
     action: 'begin',
@@ -31,7 +31,7 @@ test('SQLite archives reopen in either layout with the same revisions and delive
   await archiveCall(path, { action: 'finish', id, about: 'Complete', state: 'complete', limit: 2, session: 'reader', wait: true })
   assert.equal(dataPath(path), process.platform === 'win32' ? join(path, 'data.mdb') : path)
   for (const directory of [false, true]) {
-    const target = fixture(t).path
+    const target = fixture().path
     if (directory) mkdirSync(target)
     copyFileSync(dataPath(path), dataPath(target))
     assert.deepEqual(await archiveCall(target, read), records)
@@ -43,10 +43,10 @@ test('SQLite archives reopen in either layout with the same revisions and delive
   }
 })
 
-test('unknown and truncated stores are never initialized or replaced', async t => {
+test('unknown and truncated stores are never initialized or replaced', async () => {
   for (const directory of [false, true]) {
     for (const bytes of ['', 'unknown database', 'SQLite format 3\0invalid']) {
-      const { path, dir } = fixture(t)
+      const { path, dir } = fixture()
       if (directory) {
         mkdirSync(path)
         await assert.rejects(archiveCall(path, write))
@@ -63,10 +63,10 @@ test('unknown and truncated stores are never initialized or replaced', async t =
   }
 })
 
-test('unknown files keep links that resemble interrupted publication in either layout', async t => {
+test('unknown files keep links that resemble interrupted publication in either layout', async () => {
   for (const directory of [false, true]) {
     for (const bytes of ['unknown database', 'SQLite format 3\0invalid', null]) {
-      const { path } = fixture(t)
+      const { path } = fixture()
       if (directory) mkdirSync(path)
       const file = dataPath(path)
       const stage = `${file}.stage-${crypto.randomUUID()}`
@@ -87,8 +87,8 @@ test('unknown files keep links that resemble interrupted publication in either l
   }
 })
 
-test('interrupted conversions block access without touching journals or creating stores', async t => {
-  const { path, dir } = fixture(t)
+test('interrupted conversions block access without touching journals or creating stores', async () => {
+  const { path, dir } = fixture()
   const marker = path + '.migrating'
   writeFileSync(marker, 'preserve')
   for (const operation of [read, write, { action: 'context-list' }])
@@ -98,8 +98,8 @@ test('interrupted conversions block access without touching journals or creating
   assert.deepEqual(readdirSync(dir), ['history.db.migrating'])
 })
 
-test('a foreign SQLite sidecar cannot roll a fresh archive back', async t => {
-  const { path } = fixture(t)
+test('a foreign SQLite sidecar cannot roll a fresh archive back', async () => {
+  const { path } = fixture()
   for (const suffix of ['-wal', '-shm', '-journal']) {
     writeFileSync(path + suffix, 'unrelated')
     await assert.rejects(archiveCall(path, write), /sidecar/)
@@ -116,8 +116,8 @@ function child(source, ...args) {
   })
 }
 
-test('the first reader after a writer crash rolls back spilled pages', async t => {
-  const { path } = fixture(t)
+test('the first reader after a writer crash rolls back spilled pages', async () => {
+  const { path } = fixture()
   const write = await archiveCall(path, { action: 'working-write', changes: { 'board.md': { text: 'Prior' } } })
   const result = child(
     `import {openStore} from '../sqlite.mjs'
@@ -130,12 +130,11 @@ test('the first reader after a writer crash rolls back spilled pages', async t =
   assert.deepEqual(await archiveCall(path, { action: 'working-list' }), write)
 })
 
-test('a second local caller cannot release the publisher lock to another process', async t => {
-  const { dir } = fixture(t)
+test('a second local caller cannot release the publisher lock to another process', async () => {
+  const { dir } = fixture()
   const path = join(dir, 'guard')
-  let next
-  await exclusive(path, async () => {
-    next = exclusive(path, () => 2)
+  const { next } = await exclusive(path, () => {
+    const next = exclusive(path, () => 2)
     const check = child(
       `import {Database} from 'bun:sqlite'
   const db=new Database(process.argv[1])
@@ -143,12 +142,13 @@ test('a second local caller cannot release the publisher lock to another process
       path,
     )
     assert.equal(check.status, 89, check.stderr)
+    return { next }
   })
   assert.equal(await next, 2)
 })
 
-test('recover the exact staging link after a crash during initial publication', async t => {
-  const { path: archive } = fixture(t)
+test('recover the exact staging link after a crash during initial publication', async () => {
+  const { path: archive } = fixture()
   const result = child(
     `const fs=require('node:fs')
  const {archiveCall}=await import('../archive.mjs')

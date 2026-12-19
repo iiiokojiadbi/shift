@@ -1,3 +1,4 @@
+import { onTestFinished, test } from 'bun:test'
 import assert from 'node:assert/strict'
 import {
   existsSync,
@@ -14,16 +15,15 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import test from 'node:test'
 import { archiveCall } from '../archive.mjs'
 import { contentID } from '../records.mjs'
 import { openStore } from '../sqlite.mjs'
 
-function fixture(t) {
+function fixture() {
   const base = join(tmpdir(), 'shift')
   mkdirSync(base, { recursive: true })
   const root = mkdtempSync(join(base, 'documents-'))
-  t.after(() => rmSync(root, { recursive: true, force: true }))
+  onTestFinished(() => rmSync(root, { recursive: true, force: true }))
   const dir = join(root, '.shift')
   mkdirSync(dir)
   const file = 'guide.md'
@@ -41,8 +41,8 @@ function fixture(t) {
   return { root, path, cache, call, inspect }
 }
 
-test('Document revisions survive replacing legacy text with a digest and still detect observed reversions', async t => {
-  const { path, call, inspect } = fixture(t)
+test('Document revisions survive replacing legacy text with a digest and still detect observed reversions', async () => {
+  const { path, call, inspect } = fixture()
   const key = 'doc/' + contentID('guide.md')
   const text = '# Header\nBody '.repeat(8192)
   writeFileSync(path, text)
@@ -71,8 +71,8 @@ test('Document revisions survive replacing legacy text with a digest and still d
   assert.notEqual((await read()).revision, legacy.revision)
 })
 
-test('Shadow metadata is shared across processes, with no body or heartbeat writes on a stable scan', async t => {
-  const { root, path, cache, call, inspect } = fixture(t)
+test('Shadow metadata is shared across processes, with no body or heartbeat writes on a stable scan', async () => {
+  const { root, path, cache, call, inspect } = fixture()
   const other = join(root, 'other.md')
   const text = '# Guide\n## Topic\n' + 'Unlisted source body\n'.repeat(4096)
   writeFileSync(path, text)
@@ -133,8 +133,8 @@ test('Shadow metadata is shared across processes, with no body or heartbeat writ
   }
 })
 
-test('Shadow metadata falls back to disk when the cache is foreign, locked or missing', async t => {
-  const { path, cache, call, inspect } = fixture(t)
+test('Shadow metadata falls back to disk when the cache is foreign, locked or missing', async () => {
+  const { path, cache, call, inspect } = fixture()
   const query = { action: 'shadow-list', metadata: true, cache: true, paths: ['guide.md'] }
   const title = async () => (await call(query)).entries['guide.md'].shape.boundaries[0][0]
   writeFileSync(path, '# First')
@@ -175,8 +175,8 @@ test('Shadow metadata falls back to disk when the cache is foreign, locked or mi
   assert.equal(await title(), 'Restored')
 })
 
-test('An annotation snapshot cannot cross a replacement of the private directory', async t => {
-  const { root, path, call, cache } = fixture(t)
+test('An annotation snapshot cannot cross a replacement of the private directory', async () => {
+  const { root, path, call, cache } = fixture()
   const dir = join(root, '.shift')
   writeFileSync(path, '# Guide')
   const { revision } = await call({ action: 'shadow-inspect' })
@@ -197,8 +197,8 @@ test('An annotation snapshot cannot cross a replacement of the private directory
   assert.equal((await call(query)).entries['guide.md'].hints.description, 'Private annotation')
 })
 
-test('Recreating the private directory invalidates both outline and numbered reads', async t => {
-  const { root, path, call, cache } = fixture(t)
+test('Recreating the private directory invalidates both outline and numbered reads', async () => {
+  const { root, path, call, cache } = fixture()
   const dir = join(root, '.shift')
   writeFileSync(path, '# Guide\nBody')
   const { revision } = await call({ action: 'shadow-inspect' })
@@ -211,8 +211,8 @@ test('Recreating the private directory invalidates both outline and numbered rea
   assert.equal(existsSync(cache), false)
 })
 
-test('UTF-8 keeps a literal replacement character and BOM, rejects malformed bytes and isolates the failure', async t => {
-  const { call, path, root } = fixture(t)
+test('UTF-8 keeps a literal replacement character and BOM, rejects malformed bytes and isolates the failure', async () => {
+  const { call, path, root } = fixture()
   const text = '\uFEFF# Guide\r\nLiteral \uFFFD\r\n'
   writeFileSync(path, Buffer.from(text))
   writeFileSync(join(root, 'bad.txt'), Buffer.from([0xc3, 0x28]))
@@ -234,8 +234,8 @@ test('UTF-8 keeps a literal replacement character and BOM, rejects malformed byt
   assert.deepEqual(readFileSync(path), Buffer.from(text.replace('Literal', 'Saved')))
 })
 
-test('Shadow reads invalidate an editor revision after observing a removed file', async t => {
-  const { path, call } = fixture(t)
+test('Shadow reads invalidate an editor revision after observing a removed file', async () => {
+  const { path, call } = fixture()
   const read = () => call({ action: 'document-read', shadow: true })
   writeFileSync(path, 'A')
   const { revision } = await read()
@@ -246,8 +246,8 @@ test('Shadow reads invalidate an editor revision after observing a removed file'
   assert.equal(readFileSync(path, 'utf8'), 'A')
 })
 
-test('A warm private pin reuses the outline without persisting the quoted passage or touching either store', async t => {
-  const { path, call, inspect, root } = fixture(t)
+test('A warm private pin reuses the outline without persisting the quoted passage or touching either store', async () => {
+  const { path, call, inspect, root } = fixture()
   const text = 'Keep this uniquely identified passage in front of the reader.'
   writeFileSync(path, '# Heading\n' + text + '\n')
   const { revision } = await call({ action: 'shadow-inspect' })
@@ -284,8 +284,8 @@ test('A warm private pin reuses the outline without persisting the quoted passag
   }
 })
 
-test('Shadow cleanup of 622 Managed hints keeps an unrelated edit in review and never confirms a manual strip', async t => {
-  const { root, path, call } = fixture(t)
+test('Shadow cleanup of 622 Managed hints keeps an unrelated edit in review and never confirms a manual strip', async () => {
+  const { root, path, call } = fixture()
   const settings = '[docs]\ndirs = []\nshadow = ["guide.md"]\n'
   writeFileSync(join(root, '.shift/settings.toml'), settings)
   const text = Array.from({ length: 622 }, (_, i) => `## Step ${i}\n<!-- shift:summary Read ${i} -->\nText ${i}.\n`).join('')
@@ -324,8 +324,8 @@ test('Shadow cleanup of 622 Managed hints keeps an unrelated edit in review and 
   await assert.rejects(apply(plan.revision), /Revision conflict/)
 })
 
-test('Shadow cleanup rejects collisions, linked settings and competing annotations for the destination', async t => {
-  const { root, path, call } = fixture(t)
+test('Shadow cleanup rejects collisions, linked settings and competing annotations for the destination', async () => {
+  const { root, path, call } = fixture()
   const settings = 'schema_version = 3\n'
   const config = join(root, '.shift/settings.toml')
   writeFileSync(config, settings)
@@ -361,8 +361,8 @@ test('Shadow cleanup rejects collisions, linked settings and competing annotatio
   assert.equal(readFileSync(path, 'utf8'), marked)
 })
 
-test('Shadow cleanup requires evidence of transfer even for a legacy receipt on the exact file', async t => {
-  const { root, path, call } = fixture(t)
+test('Shadow cleanup requires evidence of transfer even for a legacy receipt on the exact file', async () => {
+  const { root, path, call } = fixture()
   const paths = ['guide.md']
   const settings = '[docs]\ndirs=[]\nshadow=["guide.md"]\n'
   writeFileSync(join(root, '.shift/settings.toml'), settings)
@@ -402,8 +402,8 @@ test('Shadow cleanup requires evidence of transfer even for a legacy receipt on 
   assert.equal(readFileSync(path, 'utf8'), text.replace('<!-- shift:summary Advice -->\n', ''))
 })
 
-test('Shadow clean import needs a settings file and preserves a private description awaiting review', async t => {
-  const { root, path, call } = fixture(t)
+test('Shadow clean import needs a settings file and preserves a private description awaiting review', async () => {
+  const { root, path, call } = fixture()
   const paths = ['guide.md']
   const start = '---\ndescription: Public description\n---\n## A\n<!-- shift:summary Open A -->\n## B\n'
   writeFileSync(path, start)
@@ -425,8 +425,8 @@ test('Shadow clean import needs a settings file and preserves a private descript
   assert.equal(current.hints.sections.length, 2)
 })
 
-test('Confirming a description cannot verify an unselected legacy hint without an anchor', async t => {
-  const { root, path, call } = fixture(t)
+test('Confirming a description cannot verify an unselected legacy hint without an anchor', async () => {
+  const { root, path, call } = fixture()
   const file = 'guide.md'
   const settings = '[docs]\ndirs=[]\nshadow=["guide.md"]'
   const expected = { settings }

@@ -42,7 +42,14 @@ export function Visual(props: VisualProps) {
       record,
       extensions: props.owner ? [...blocks, recipients] : blocks,
       // Keep links and text selection native inside protected blocks.
-      mouseDown: (_, event) => record && !!(event.target as Element).closest('[data-source-block]'),
+      mouseDown: (view, event) => {
+        if (!record) return false
+        if ((event.target as Element).closest('[data-source-block]')) return true
+        // Restore the caret before the first keystroke. Native selection in a locked block can delay it.
+        const active = view.dom.ownerDocument.activeElement
+        if (event.button === 0 && active?.closest('[data-source-block]') && view.dom.contains(active)) view.focus()
+        return false
+      },
       beforeInput: (view, event) => !!props.owner && protectDecisionEdge(view.state.selection, event),
       keyDown: (view, event) => {
         if (props.owner && protectDecisionEdge(view.state.selection, event)) return true

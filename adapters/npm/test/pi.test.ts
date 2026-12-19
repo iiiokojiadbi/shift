@@ -22,7 +22,7 @@ afterAll(async () => {
 })
 
 // The extension over a stand-in of pi's API: what it registers, the handlers it puts on events, the active tools.
-type Handler = (event: unknown, ctx: unknown) => Promise<unknown> | unknown
+type Handler = (event: unknown, ctx: unknown) => unknown
 type Registered = { name: string; executionMode?: string; execute: (...args: unknown[]) => Promise<{ content: { text: string }[] }> }
 
 async function project(files: Record<string, string>): Promise<string> {
