@@ -2,6 +2,21 @@
 
 The adapters share the project's version number. Newest first.
 
+## 0.73.0
+
+### Upgrade note
+
+After [updating Shift](docs/install.md#upgrade-an-existing-project), restart the local workspace server and reload open tabs. The installed package still supports Bun 1.4.5. [Development checks](docs/development.md#tooling) now require Bun 1.5.0 or later.
+
+### Changed
+
+- [The workspace](docs/workspace.md#open-a-project) now shares one archive process across tabs and projects. Repeated requests such as **Context size** reuse the loaded tokenizer. The helper exits with the server and restarts on demand after unusually high memory use.
+- Hidden tabs pause live updates and connection checks. Visible tabs keep the server running while you edit a draft. When the [session context and journal](docs/workspace.md#read-the-context) lists are unchanged, the browser skips downloading them again.
+
+### Fixed
+
+- In the [document editor](docs/workspace.md#edit-documentation-and-user-decisions), clicking back into a heading after selecting text in a protected block now places the cursor in time for the first keystroke.
+
 ## 0.72.1
 
 ### Upgrade note

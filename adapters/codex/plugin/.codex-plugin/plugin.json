@@ -1,6 +1,6 @@
 {
   "name": "shift",
-  "version": "0.72.1",
+  "version": "0.73.0",
   "description": "Shift helps coding agents build on what they learn in a project. They annotate docs, share tested solutions and resume long tasks from their own notes.",
   "skills": "./skills/",
   "hooks": "./hooks/hooks.json",
