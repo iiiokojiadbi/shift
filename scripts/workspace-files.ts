@@ -36,6 +36,8 @@ export const workspaceFiles = [
   'storage/ideas.mjs',
   'storage/catalog.mjs',
   'storage/transactions.mjs',
+  'server/archive.mjs',
+  'server/archive-worker.mjs',
   'server/lifecycle.mjs',
   'server/routes.mjs',
   'index.html',

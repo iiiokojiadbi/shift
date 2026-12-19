@@ -6,6 +6,7 @@ import { resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { stateDirectory } from '../storage/catalog.mjs'
+import { webArchive } from './archive.mjs'
 import { routes } from './routes.mjs'
 export function workspaceEndpoint(directory = process.env.SHIFT_WORKSPACE_HOME, configuredPort = process.env.SHIFT_WEB_PORT) {
   const catalog = createHash('sha256')
@@ -79,7 +80,8 @@ export async function serve() {
   const { catalog, port, origin } = workspaceEndpoint()
   let lastRequest = Date.now(),
     pending = 0
-  const handle = routes({ catalog, port, origin })
+  const archive = webArchive()
+  const handle = routes({ catalog, port, origin, archive })
   const server = createServer(async (req, res) => {
     pending++
     lastRequest = Date.now()
@@ -101,4 +103,8 @@ export async function serve() {
     if (!pending && Date.now() - lastRequest > 600000) server.close()
   }, 30000)
   idle.unref()
+  server.once('close', () => {
+    clearInterval(idle)
+    archive.close()
+  })
 }

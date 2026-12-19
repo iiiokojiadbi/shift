@@ -87,6 +87,26 @@ try {
   assert.equal(cli('idea', 'list', '--search', 'find')[0].id, idea.id)
   assert.equal(cli('decisions'), 'Verbatim rule')
   assert.deepEqual(cli('history'), [])
+  const fromWeb = run(
+    'bun',
+    [
+      '--no-install',
+      '-e',
+      `const { webArchive } = await import(process.argv[1])
+       const { projectIdentity } = await import(process.argv[2])
+       const root = process.cwd()
+       const archive = webArchive()
+       try {
+         console.log(await archive.call(projectIdentity(root, true), root, '{"action":"working-list"}'))
+       } finally {
+         await archive.close()
+       }`,
+      join(root, 'workspace/server/archive.mjs'),
+      join(root, 'workspace/storage/catalog.mjs'),
+    ],
+    project,
+  )
+  assert.equal(JSON.parse(fromWeb)['board.md'].text, 'Shared goals')
   assert.doesNotMatch(run('bun', [join(root, man.bin.sft), '--help'], project), /\bmigrate\b/)
   if (process.platform !== 'win32') {
     await writeFile(join(project, 'bunfig.toml'), 'preload = ["./unavailable.mjs"]')

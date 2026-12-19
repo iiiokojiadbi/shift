@@ -22,7 +22,11 @@ The project tabs remember the last section you visited. In the expanded sidebar,
 
 The default catalog address is `http://127.0.0.1:42583/`. The project URL includes its ID in `?project=...`. Bookmark either address and reopen it while the server is running. The terminal prints the same URL it opens in the browser. With `--json`, use the `url` field.
 
-The server runs as a detached process bound to IPv4 loopback. Local clients can read registered projects and edit cases without signing in. The first client starts the server and further clients reuse it. The catalog lives in the user's private state directory. `SHIFT_WORKSPACE_HOME` selects a separate catalog with its own port. Set `SHIFT_WEB_PORT` to override the port. `sft web enable` opts the current project into startup with a main session. The server exits after ten minutes without an API request. A visible browser tab keeps it available. A worker can use the documentation while the workspace is closed.
+The server runs as a detached process bound to IPv4 loopback. Local clients can read registered projects and edit cases without signing in. The first client starts the server and further clients reuse it. The catalog lives in the user's private state directory. `SHIFT_WORKSPACE_HOME` selects a separate catalog with its own port. Set `SHIFT_WEB_PORT` to override the port. `sft web enable` opts the current project into startup with a main session. The server exits after ten minutes without an API request. A visible browser tab keeps it available.
+
+The first archive request starts one helper process for all tabs and projects on that server. It keeps the tokenizer ready and reopens each project’s databases for each operation. It exits with the server. After a crash or unusually high memory use, the next request starts a replacement. If a save loses its reply, reopen the record to check whether it was saved before trying again.
+
+A worker can use the documentation while the workspace is closed.
 
 Open **Memory versions** to check [private backups](records.md#private-memory-versions), inspect queued work and see the most recent local commit and push. Select a commit to read its changes as plain text. Reopen the page to refresh it after a sync. Configuration and recovery are available through `sft backup`.
 

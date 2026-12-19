@@ -103,11 +103,11 @@ export async function protectBackup(root: string) {
   const protection = await keepRecordsOut(project)
   if ('deny' in protection) throw Error(protection.deny)
 }
-export async function workspaceProject(start: string, { exact = false } = {}) {
+export async function workspaceProject(start: string, { exact = false, archive = disk.archive } = {}) {
   if (!statSync(start, { throwIfNoEntry: false })?.isDirectory()) throw Error('Project directory not found')
   for (let path = resolve(start); ; path = dirname(path)) {
     if (existsSync(join(path, '.shift'))) {
-      const project = await loadProject(disk, path)
+      const project = await loadProject({ ...disk, archive }, path)
       if (project.started) return project.settings.enabled && !project.problem ? project : null
     }
     if (exact || dirname(path) === path || existsSync(join(path, '.git'))) return null
@@ -260,9 +260,7 @@ export async function projectView(project: Project, section: string, key?: strin
       : (await savedEntries(project)).map(({ id, state, about }) => ({ id, state, about }))
   if (section === 'document' && key) return readMapped(project, key, heading, role)
   if (section === 'contexts')
-    return JSON.parse(
-      await disk.archive(root, JSON.stringify(key ? { action: 'context-read', id: key } : { action: 'context-list', limit: 100 })),
-    )
+    return archiveCall(project, key ? { action: 'context-read', id: key } : { action: 'context-list', limit: 100 })
   const read = (path: string) => project.store.read(recordPath(root, path))
   const { files } = project.settings
   if (section === 'decisions') return (await read(files.owner)) ?? ''

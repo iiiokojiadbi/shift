@@ -17,7 +17,7 @@ import { cases } from '../storage/cases.mjs'
 import { projectIdentity, projects, registeredProject } from '../storage/catalog.mjs'
 import { ideas } from '../storage/ideas.mjs'
 
-export function routes({ catalog, port, origin }) {
+export function routes({ catalog, port, origin, archive }) {
   const hosts = new Set([new URL(origin).host, new URL(`http://localhost:${port}`).host])
   const files = {
     '/': ['index.html', 'text/html'],
@@ -57,7 +57,14 @@ export function routes({ catalog, port, origin }) {
         )
       const project = match && (await registeredProject(match[1]))
       if (!project) return send(404, { error: 'Unknown project' })
-      const current = await workspaceProject(project.root, { exact: true })
+      // Drop queued reads when the tab goes away. Let submitted edits finish.
+      if (res.destroyed) return
+      const read = req.method === 'GET' ? new AbortController() : null
+      if (read) res.once('close', () => read.abort())
+      const current = await workspaceProject(project.root, {
+        exact: true,
+        archive: (root, request) => archive.call(project.id, root, request, read?.signal),
+      })
       if (!current || projectIdentity(project.root) !== project.id)
         return send(409, { error: 'Project unavailable at its registered path' })
       const section = match[2],
@@ -156,6 +163,7 @@ export function routes({ catalog, port, origin }) {
         return send(400, { error: 'Unknown operation' })
       return send(200, await cases(project.root, action, input))
     } catch (error) {
+      if (res.destroyed) return
       if (/unknown shift|no saved shifts/i.test(error.message)) return send(400, { error: 'Unknown shift' })
       return send(error.message.startsWith('Revision conflict') ? 409 : 400, { error: error.message })
     }
