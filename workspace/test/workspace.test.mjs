@@ -5,10 +5,9 @@ import { once } from 'node:events'
 import { link, mkdir, mkdtemp, readdir, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
-import { workspaceEndpoint } from '../server/lifecycle.mjs'
+import { startServer } from './ready.mjs'
 
 let originalState, isolatedState
 beforeAll(async () => {
@@ -120,6 +119,16 @@ test('cases retire the old shift field without changing a revision on read', asy
   assert.ok(!('shiftId' in (await transact(store, db => db.get(key)))))
 })
 
+test('parallel servers resolve a port collision without sharing a catalog', async () => {
+  const first = { ...process.env, SHIFT_WORKSPACE_HOME: join(isolatedState, 'first'), SHIFT_WEB_PORT: undefined }
+  const origin = await startServer(isolatedState, first)
+  const second = { ...first, SHIFT_WORKSPACE_HOME: join(isolatedState, 'second') }
+  const other = await startServer(isolatedState, second)
+  assert.notEqual(other, origin)
+  const health = async url => (await fetch(`${url}/api/health`)).json()
+  assert.notEqual((await health(origin)).catalog, (await health(other)).catalog)
+})
+
 test('CLI and browser share cases, revisions and a single project catalog', async () => {
   const base = join(tmpdir(), 'shift')
   await mkdir(base, { recursive: true })
@@ -151,18 +160,7 @@ test('CLI and browser share cases, revisions and a single project catalog', asyn
   assert.ok(Date.parse(read.updatedAt) >= Date.parse(first.updatedAt))
   await assert.rejects(run(p, 'case', 'archive', first.id, '--revision', '1'), /conflict/)
   // Start a controllable server before the two independent CLI clients connect.
-  const server = spawn(process.execPath, [cli, 'serve'], { cwd: dir, env, stdio: 'ignore' })
-  const ended = once(server, 'exit')
-  onTestFinished(async () => {
-    server.kill()
-    await ended
-  })
-  const { origin } = workspaceEndpoint(state, '')
-  for (let i = 0; i < 100; i++) {
-    const response = await fetch(`${origin}/api/health`).catch(() => null)
-    if (response?.ok) break
-    await delay(30)
-  }
+  const origin = await startServer(dir, env)
   const web = await run(p, 'web', '--no-open')
   assert.equal(web.origin, origin)
   const printed = (await exec(process.execPath, [cli, 'web', '--no-open'], { cwd: p, env })).stdout.trim()

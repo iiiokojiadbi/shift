@@ -1,4 +1,5 @@
 import './build-guide'
+import './css-types'
 import { $ } from 'bun'
 
 // Pass each config as a project. Positional files restrict the check to those inputs.

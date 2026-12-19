@@ -1,4 +1,4 @@
-import { expect, test } from 'bun:test'
+import { expect, expectTypeOf, test } from 'bun:test'
 import { visit } from 'unist-util-visit'
 import { renderMap } from '../../core/src/docs'
 import { readWorkerContext } from '../../core/src/flows'
@@ -17,6 +17,12 @@ import en from '../web/locales/en'
 import ru from '../web/locales/ru'
 import { markdown, markdownBlocks } from '../web/markdown'
 import { contextFiles, mapLinks, sessionParts } from '../web/records.js'
+import type readerStyles from '../web/components/reader.module.css'
+
+test('CSS module types expose local classes and exclude global selectors', () => {
+  expectTypeOf<typeof readerStyles>().toHaveProperty('location').toBeString()
+  expectTypeOf<typeof readerStyles>().not.toHaveProperty('detail-nav')
+})
 
 test('the board and case editor use the same checkbox states and preserve line positions', () => {
   expect(criteria('First\r\n\r\n- [x] Second\r\n[ ] Third')).toEqual([

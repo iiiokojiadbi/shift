@@ -22,11 +22,11 @@
     "release:npm": "bun scripts/release-npm.ts",
     "types:quick": "bun scripts/host-types.ts --check && bun scripts/check-types.ts",
     "typecheck": "bun run build:guide && bun run types:core && bun run types:claude-code && bun run types:npm && bun run types:codex && bun run types:workspace",
-    "types:workspace": "tsc -p workspace && tsc -p workspace/test",
+    "types:workspace": "bun scripts/css-types.ts && tsc -p workspace && tsc -p workspace/test",
     "types:core": "tsc -p core && tsc -p core/test",
     "types:claude-code": "bun scripts/host-types.ts --check && tsc -p adapters/claude-code --noEmit",
     "types:npm": "tsc -p adapters/npm && tsc -p adapters/npm/test",
-    "prepare": "bun run build:guide && lefthook install",
+    "prepare": "bun run build:guide && bun scripts/css-types.ts && lefthook install",
     "shift:codex": "bun adapters/codex/index.ts",
     "test:codex": "bun run build && bun run suite:codex",
     "types:codex": "tsc -p adapters/codex",
@@ -37,7 +37,7 @@
     "suite:npm": "bun test --isolate adapters/npm/test",
     "suite:claude-code": "claude plugin test dist/plugin",
     "suite:codex": "bun test --parallel=2 adapters/codex/test",
-    "suite:workspace": "bun test --isolate --timeout 60000 workspace/test/*.test.mjs && bun test workspace/test/web.test.ts",
+    "suite:workspace": "bun test --parallel=2 --timings=.workspace-timings.json --update-timings --timeout 60000 workspace/test/*.test.mjs workspace/test/browser/*.test.mjs && bun test workspace/test/web.test.ts",
     "validate:plugin": "claude plugin validate dist/plugin"
   },
   "devDependencies": {

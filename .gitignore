@@ -11,3 +11,5 @@ node_modules/
 /workspace/project.mjs
 /workspace/cli/case-list.mjs
 *.bun-check.tsbuildinfo
+/.workspace-timings.json
+/workspace/.css-types/

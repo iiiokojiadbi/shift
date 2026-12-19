@@ -197,8 +197,7 @@ test('revived tasks keep earlier inputs and append worker changes at the origina
 })
 
 async function until(ready: () => boolean) {
-  for (let i = 0; i < 300 && !ready(); i++) await Bun.sleep(10)
-  expect(ready()).toBe(true)
+  await expect.poll(ready, { interval: 10, timeout: 3000 }).toBe(true)
 }
 
 const compactEntry = { id: 'replacement', summary: 'new history', firstKeptEntryId: 'kept' }

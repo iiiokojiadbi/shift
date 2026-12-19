@@ -5,7 +5,9 @@
     "jsxImportSource": "@solidjs/web",
     "lib": ["es2023", "dom", "dom.iterable"],
     "allowJs": true,
-    "types": ["node", "vite/client"]
+    "allowArbitraryExtensions": true,
+    "rootDirs": ["web", ".css-types"],
+    "types": ["node"]
   },
   "include": ["*.ts", "web/**/*.ts", "web/**/*.tsx"]
 }
