@@ -1,4 +1,4 @@
-import { afterAll, onTestFinished, test as browserTest } from 'bun:test'
+import { onTestFinished, test as browserTest } from 'bun:test'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
@@ -12,25 +12,17 @@ const executablePath = process.env.SHIFT_TEST_BROWSER
 export const test = browserTest.skipIf(!executablePath)
 const cli = fileURLToPath(new URL('../../cli.mjs', import.meta.url))
 
-let suiteDir
-afterAll(async () => {
-  if (suiteDir) await rm(suiteDir, { recursive: true, force: true })
-})
-
 export async function workspace(launch = {}) {
-  if (!suiteDir) {
-    const base = join(tmpdir(), 'shift')
-    await mkdir(base, { recursive: true })
-    suiteDir = await mkdtemp(join(base, 'browser-'))
-  }
-  const cwd = await mkdtemp(join(suiteDir, 'project-'))
+  const base = join(tmpdir(), 'shift')
+  await mkdir(base, { recursive: true })
+  const cwd = await mkdtemp(join(base, 'browser-'))
   onTestFinished(() => rm(cwd, { recursive: true, force: true }))
   const env = {
     ...process.env,
     HOME: cwd,
     USERPROFILE: cwd,
     // A child finishing an archive call can write its transpiler cache after the project is gone.
-    BUN_RUNTIME_TRANSPILER_CACHE_PATH: join(suiteDir, 'transpiler'),
+    BUN_RUNTIME_TRANSPILER_CACHE_PATH: '0',
     XDG_STATE_HOME: join(cwd, 'private'),
     SHIFT_WORKSPACE_HOME: join(cwd, 'state'),
     SHIFT_WEB_PORT: undefined,
