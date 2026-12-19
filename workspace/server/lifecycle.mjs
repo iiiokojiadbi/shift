@@ -76,21 +76,31 @@ export async function openWorkspace(project, openBrowser = true) {
   return { origin, project: project?.name ?? null, url }
 }
 
-export async function serve() {
-  const { catalog, port, origin } = workspaceEndpoint()
-  let lastRequest = Date.now(),
+export function idleServer(handle) {
+  let idle,
     pending = 0
-  const archive = webArchive()
-  const handle = routes({ catalog, port, origin, archive })
+  function countdown() {
+    idle = setTimeout(() => server.close(), 600000)
+    idle.unref()
+  }
   const server = createServer(async (req, res) => {
+    clearTimeout(idle)
     pending++
-    lastRequest = Date.now()
     try {
       await handle(req, res)
     } finally {
-      pending--
+      if (--pending === 0 && server.listening) countdown()
     }
   })
+  server.once('listening', countdown)
+  server.once('close', () => clearTimeout(idle))
+  return server
+}
+
+export async function serve() {
+  const { catalog, port, origin } = workspaceEndpoint()
+  const archive = webArchive()
+  const server = idleServer(routes({ catalog, port, origin, archive }))
   server.requestTimeout = 15000
   server.on('error', error => {
     if (error.code !== 'EADDRINUSE') {
@@ -99,12 +109,5 @@ export async function serve() {
     }
   })
   server.listen(port, '127.0.0.1')
-  const idle = setInterval(() => {
-    if (!pending && Date.now() - lastRequest > 600000) server.close()
-  }, 30000)
-  idle.unref()
-  server.once('close', () => {
-    clearInterval(idle)
-    archive.close()
-  })
+  server.once('close', archive.close)
 }

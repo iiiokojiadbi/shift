@@ -119,12 +119,34 @@ export function projectWrites(id) {
 export async function api(path, data) {
   return (await request(path, data)).data
 }
-export async function request(path, data, etag) {
+// Track the send time of requests the server answered, including a 304.
+// A suspended tab can receive the reply minutes after the server went idle.
+const healthInterval = 240000
+let healthTimer,
+  nextHealth = Date.now() + healthInterval
+export function scheduleHealth() {
+  clearTimeout(healthTimer)
+  if (document.visibilityState !== 'visible') return
+  // On return from a long absence, give a live view's immediate refresh a head start.
+  const delay = Math.max(1000, Math.min(healthInterval, nextHealth - Date.now()))
+  healthTimer = setTimeout(() => {
+    const retry = Date.now() + 60000
+    void request('health', undefined, { signal: AbortSignal.timeout(15000) }).catch(() => {
+      nextHealth = Math.max(nextHealth, retry)
+      scheduleHealth()
+    })
+  }, delay)
+}
+export async function request(path, data, { etag, signal } = {}) {
+  const sent = Date.now()
   const res = await fetch(`/api/${path}`, {
+    signal,
     method: data ? 'POST' : 'GET',
     headers: data ? { 'Content-Type': 'application/json' } : etag ? { 'If-None-Match': etag } : undefined,
     body: data ? JSON.stringify(data) : undefined,
   })
+  nextHealth = Math.max(nextHealth, sent + healthInterval)
+  scheduleHealth()
   if (res.status === 304) return null
   const result = await res.json()
   if (!res.ok) {

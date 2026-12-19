@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, onTestFinished, test } from 'bun:test'
+import { afterAll, beforeAll, onTestFinished, test, vi } from 'bun:test'
 import assert from 'node:assert/strict'
 import { execFile, execFileSync, spawn } from 'node:child_process'
 import { once } from 'node:events'
@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
+import { idleServer } from '../server/lifecycle.mjs'
 import { startServer } from './ready.mjs'
 
 let originalState, isolatedState
@@ -117,6 +118,43 @@ test('cases retire the old shift field without changing a revision on read', asy
   await assert.rejects(cases(root, 'create', { title: 'No link', shiftId }), /invalid case field/)
   await cases(root, 'update', { id: card.id, revision: card.revision, title: 'Current' })
   assert.ok(!('shiftId' in (await transact(store, db => db.get(key)))))
+})
+
+test('the idle countdown starts after the last overlapping request finishes', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] })
+  const started = Promise.withResolvers()
+  const release = Promise.withResolvers()
+  const server = idleServer(async (req, res) => {
+    if (req.url === '/slow') {
+      started.resolve()
+      await release.promise
+    }
+    res.end('ok')
+  })
+  onTestFinished(() => {
+    vi.useRealTimers()
+    release.resolve()
+    if (server.listening) server.close()
+  })
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  const origin = `http://127.0.0.1:${server.address().port}`
+  assert.equal(vi.getTimerCount(), 1)
+  vi.advanceTimersByTime(599999)
+  const slow = fetch(origin + '/slow').then(res => res.text())
+  await started.promise
+  assert.equal(await (await fetch(origin)).text(), 'ok')
+  assert.equal(vi.getTimerCount(), 0)
+  vi.advanceTimersByTime(600000)
+  assert.ok(server.listening)
+  release.resolve()
+  assert.equal(await slow, 'ok')
+  vi.advanceTimersByTime(599999)
+  assert.ok(server.listening)
+  const closed = once(server, 'close')
+  vi.advanceTimersByTime(1)
+  await closed
+  assert.equal(server.listening, false)
 })
 
 test('parallel servers resolve a port collision without sharing a catalog', async () => {

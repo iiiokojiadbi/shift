@@ -126,6 +126,41 @@ test('built-in instructions separate startup profiles from the main guide withou
   await view.getByText('Restart the Shift server for the new features.').waitFor()
 })
 
+test('context polls reuse unchanged lists and accept a new tag even when only the other view changed', async () => {
+  const { page, cwd, url } = await workspace()
+  const write = event =>
+    archiveCall(join(cwd, '.shift/history.db'), {
+      action: 'context-put',
+      host: 'pi',
+      role: 'main',
+      session: 'test',
+      ...event,
+    })
+  await write({ kind: 'read', source: 'shift-read', path: 'one.md', text: 'First' })
+  await page.goto(url)
+  await page.locator('[data-page=journal]').click()
+  const entries = page.locator('.entry.context')
+  await entries.filter({ hasText: 'one.md' }).waitFor()
+  const original = await entries.elementHandle()
+  const refresh = async () => {
+    const [response] = await Promise.all([
+      page.waitForResponse(r => r.url().endsWith('/contexts')),
+      page.evaluate(() => document.dispatchEvent(new Event('visibilitychange'))),
+    ])
+    await response.finished()
+    return response.status()
+  }
+  assert.equal(await refresh(), 304)
+  await write({ source: 'startup', doctrine: 'Start', files: null })
+  assert.equal(await refresh(), 200)
+  assert.equal(await refresh(), 304)
+  assert.ok(await original.evaluate(node => node.isConnected))
+  await write({ kind: 'read', source: 'shift-read', path: 'two.md', text: 'Second' })
+  assert.equal(await refresh(), 200)
+  await entries.filter({ hasText: 'two.md' }).waitFor()
+  assert.equal(await entries.count(), 2)
+})
+
 test('the journal separates reads from prepared context on open, back and refresh', async () => {
   const { page, url } = await workspace()
   const meta = { at: new Date().toISOString(), host: 'pi', role: 'main', session: 'example' }

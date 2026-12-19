@@ -2,6 +2,103 @@ import assert from 'node:assert/strict'
 import { setTimeout as delay } from 'node:timers/promises'
 import { test, workspace } from './fixture.mjs'
 
+function visibility(page, state) {
+  return page.evaluate(value => {
+    Object.defineProperty(document, 'visibilityState', { configurable: true, value })
+    document.dispatchEvent(new Event('visibilitychange'))
+  }, state)
+}
+
+async function pauseClock(page) {
+  await page.clock.install({ time: new Date('2026-01-01T00:00:00Z') })
+  await page.clock.pauseAt(new Date('2026-01-01T00:01:00Z'))
+}
+
+test('a reply delayed by a suspended tab does not postpone an overdue health check', async () => {
+  const { page, url } = await workspace()
+  await pauseClock(page)
+  await page.goto(url)
+  await page.locator('[data-page=instructions]').click()
+  await page.locator('[data-page=instructions][aria-current=true]').waitFor()
+  const received = Promise.withResolvers()
+  const release = Promise.withResolvers()
+  await page.route('**/ideas', async route => {
+    const response = await route.fetch()
+    received.resolve()
+    await release.promise
+    await route.fulfill({ response })
+  })
+  try {
+    await page.locator('[data-page=ideas]').click()
+    await received.promise
+    await visibility(page, 'hidden')
+    await page.clock.fastForward(420000)
+    await visibility(page, 'visible')
+  } finally {
+    release.resolve()
+  }
+  await page.locator('[data-page=ideas][aria-current=true]').waitFor()
+  const [health] = await Promise.all([page.waitForResponse('**/api/health'), page.clock.fastForward(1000)])
+  assert.equal(health.status(), 200)
+})
+
+test('visible polls keep the server alive, drafts only ping and hidden tabs pause both', async () => {
+  const { page, url } = await workspace()
+  await pauseClock(page)
+  await page.goto(url)
+  await page.locator('.board').waitFor()
+  const requests = []
+  page.on('request', req => requests.push(req.url().split('/').at(-1)))
+  const tick = async (ms, suffix) => {
+    const [res] = await Promise.all([page.waitForResponse(r => r.url().endsWith(suffix)), page.clock.fastForward(ms)])
+    await res.finished()
+    return res.status()
+  }
+  const board = 'cases?view=board'
+  for (let i = 0; i < 17; i++) assert.equal(await tick(15000, board), 304)
+  assert.deepEqual(requests, Array(17).fill(board))
+  await page.getByRole('button', { name: 'Новое дело' }).click()
+  const title = page.getByRole('textbox', { name: 'Название', exact: true })
+  await title.fill('Draft')
+  requests.length = 0
+  for (let i = 0; i < 2; i++) assert.equal(await tick(240000, 'health'), 200)
+  assert.deepEqual(requests, ['health', 'health'])
+  await visibility(page, 'hidden')
+  await page.clock.fastForward(600000)
+  assert.deepEqual(requests, ['health', 'health'])
+  await visibility(page, 'visible')
+  assert.equal(await title.inputValue(), 'Draft')
+  assert.equal(await tick(1000, 'health'), 200)
+  assert.deepEqual(requests, ['health', 'health', 'health'])
+})
+
+test('returning to a board replaces a suspended poll and picks up external changes immediately', async () => {
+  const { page, run, url } = await workspace()
+  await page.goto(url)
+  await page.locator('.board').waitFor()
+  const requests = []
+  const started = Promise.withResolvers()
+  const release = Promise.withResolvers()
+  await page.route('**/cases?view=board', async route => {
+    requests.push(route.request())
+    if (requests.length !== 1) return route.continue()
+    started.resolve()
+    await release.promise
+    await route.abort()
+  })
+  try {
+    await visibility(page, 'visible')
+    await started.promise
+    await visibility(page, 'hidden')
+    const row = run('case', 'create', 'Added while away')
+    await visibility(page, 'visible')
+    await page.getByText(row.title).waitFor()
+    assert.equal(requests.length, 2)
+  } finally {
+    release.resolve()
+  }
+})
+
 test('moving a case and refreshing external edits keep the board, filters and unchanged cards mounted', async () => {
   const { page, run, url } = await workspace()
   const first = run('case', 'create', 'Move me')

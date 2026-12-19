@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import {
@@ -28,6 +29,18 @@ export function routes({ catalog, port, origin, archive }) {
     function send(status, value) {
       res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' })
       res.end(JSON.stringify(value))
+    }
+    function sendList(rows, tag) {
+      const body = JSON.stringify(rows)
+      // The context store can be replaced with one at the same revision.
+      tag ??= '"' + createHash('sha256').update(body).digest('hex') + '"'
+      res.setHeader('ETag', tag)
+      if (req.headers['if-none-match'] === tag) {
+        res.writeHead(304, { 'Cache-Control': 'no-store' })
+        return res.end()
+      }
+      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' })
+      res.end(body)
     }
     try {
       if (!hosts.has(req.headers.host) || (req.headers.origin && req.headers.origin !== `http://${req.headers.host}`))
@@ -113,12 +126,7 @@ export function routes({ catalog, port, origin, archive }) {
             archived: url.searchParams.get('archive') === 'true',
             previous: req.headers['if-none-match'],
           })
-          res.setHeader('ETag', tag)
-          if (rows === null) {
-            res.writeHead(304, { 'Cache-Control': 'no-store' })
-            return res.end()
-          }
-          return send(200, rows)
+          return sendList(rows, tag)
         }
         if (section === 'history' && id) {
           const data = await shiftView(current, id, url.searchParams.get('view') === 'letter')
@@ -131,6 +139,7 @@ export function routes({ catalog, port, origin, archive }) {
           section === 'cases'
             ? await cases(project.root, id ? 'show' : 'list', { id, archived: url.searchParams.get('archive') === 'true' })
             : await projectView(current, section, id, url.searchParams.get('heading') || undefined)
+        if (section === 'contexts' && !id) return sendList(data)
         return send(200, data)
       }
       if (url.searchParams.get('view') === 'worker') return send(405, { error: 'Read-only preview' })

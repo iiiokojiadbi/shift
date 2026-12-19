@@ -22,7 +22,9 @@ The project tabs remember the last section you visited. In the expanded sidebar,
 
 The default catalog address is `http://127.0.0.1:42583/`. The project URL includes its ID in `?project=...`. Bookmark either address and reopen it while the server is running. The terminal prints the same URL it opens in the browser. With `--json`, use the `url` field.
 
-The server runs as a detached process bound to IPv4 loopback. Local clients can read registered projects and edit cases without signing in. The first client starts the server and further clients reuse it. The catalog lives in the user's private state directory. `SHIFT_WORKSPACE_HOME` selects a separate catalog with its own port. Set `SHIFT_WEB_PORT` to override the port. `sft web enable` opts the current project into startup with a main session. The server exits after ten minutes without an API request. A visible browser tab keeps it available.
+The server runs as a detached process bound to IPv4 loopback. Local clients can read registered projects and edit cases without signing in. The first client starts the server and further clients reuse it. The catalog lives in the user's private state directory. `SHIFT_WORKSPACE_HOME` selects a separate catalog with its own port. Set `SHIFT_WEB_PORT` to override the port. `sft web enable` opts the current project into startup with a main session.
+
+A visible tab keeps the server running, even while you edit a draft. It checks the connection every four minutes unless other requests keep the server active. Hidden tabs pause both health checks and live updates. The server exits ten minutes after the last request finishes. If you return after it exits, run `sft web --no-open` to restart it without opening another tab.
 
 The first archive request starts one helper process for all tabs and projects on that server. It keeps the tokenizer ready and reopens each project’s databases for each operation. It exits with the server. After a crash or unusually high memory use, the next request starts a replacement. If a save loses its reply, reopen the record to check whether it was saved before trying again.
 

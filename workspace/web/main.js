@@ -18,7 +18,7 @@ import { projectSettings } from './project-settings'
 import { mapLinks, renderContext, renderRecords, renderShift } from './records'
 import { shiftCleanup } from './shift-cleanup'
 import { renderSizes, sizeReport } from './sizes'
-import { $, api, button, el, icon, localize, projectWrites, request, run, tool, translateLabels } from './ui'
+import { $, api, button, el, icon, localize, projectWrites, request, run, scheduleHealth, tool, translateLabels } from './ui'
 
 const content = $('content'),
   nav = $('nav'),
@@ -379,7 +379,7 @@ async function loadView(...requests) {
 }
 
 function resetView() {
-  live = null
+  watch(null)
   clearContent()
   window.scrollTo(0, 0)
 }
@@ -401,6 +401,7 @@ function setDialog(draft, links, candidates) {
   disposeEditor?.()
   disposeEditor = undefined
   currentDraft = draft
+  watch(live)
   if (!draft) return
   const project = selected,
     path = endpoint('cases'),
@@ -500,7 +501,7 @@ async function activate(id) {
   frame()
   if (board) {
     window.scrollTo(0, 0)
-    live = { section, etag: view.etag, board }
+    watch({ section, etag: view.etag, board })
     board.switchProject(key, view.data, preferences)
   } else render(key, section, view.data, view.etag)
 }
@@ -562,7 +563,7 @@ async function show(key) {
   if (live?.board && boards.includes(key)) {
     window.scrollTo(0, 0)
     const { board } = live
-    live = { section, etag, board }
+    watch({ section, etag, board })
     board.setPage(key)
     board.update(data)
     return
@@ -579,7 +580,7 @@ function render(key, section, data, etag) {
   if (!boards.includes(key)) content.classList.add('reading')
   if (section === 'contexts') {
     data = visibleRecords(key, data)
-    live = { section, signature: JSON.stringify(data) }
+    watch({ section, etag, signature: JSON.stringify(data) })
   }
   if (boards.includes(key)) {
     const board = renderBoard(content, {
@@ -598,7 +599,7 @@ function render(key, section, data, etag) {
         board.moved(saved)
       },
     })
-    live = { section, etag, board }
+    watch({ section, etag, board })
     dispose = board.dispose
   } else if (key === 'backup') {
     if (!data) content.append(el('p', () => t('oldServer')))
@@ -813,14 +814,26 @@ async function edit(id) {
   const row = 'row' in result ? result.row : id ? result : null
   setDialog(startDraft(row, preferences.initial), result.links, result.candidates)
 }
+let refreshTimer
+function watch(view) {
+  clearInterval(refreshTimer)
+  const paused = currentDraft || document.visibilityState !== 'visible'
+  if (live?.pending?.poll && (view !== live || paused)) {
+    live.pending.poll.abort()
+    live.pending = null
+  }
+  live = view
+  if (view && !paused) refreshTimer = setInterval(() => refreshVisible().catch(() => {}), 15000)
+}
 async function refreshVisible(force = false) {
   const view = live
   if (!view || currentDraft || document.querySelector('.drop')) return
   if (!force && (document.visibilityState !== 'visible' || view.pending)) return
-  const pending = request(endpoint(view.section), undefined, view.etag)
+  // Do not cancel the explicit reload after a save when the tab goes into the background.
+  const pending = { poll: force ? null : new AbortController() }
   view.pending = pending
   try {
-    const result = await pending
+    const result = await request(endpoint(view.section), undefined, { etag: view.etag, signal: pending.poll?.signal })
     if (!result || view !== live || view.pending !== pending || currentDraft || document.querySelector('.drop')) return
     if (view.board) {
       view.board.update(result.data)
@@ -828,18 +841,25 @@ async function refreshVisible(force = false) {
       index(page, result.data)
       return
     }
-    if (view.signature && JSON.stringify(visibleRecords(page, result.data)) === view.signature) return
+    if (view.signature === JSON.stringify(visibleRecords(page, result.data))) {
+      view.etag = result.etag
+      return
+    }
+    view.pending = null
     clearContent()
     render(page, view.section, result.data, result.etag)
+  } catch (error) {
+    if (!pending.poll?.signal.aborted) throw error
   } finally {
     if (view.pending === pending) view.pending = null
   }
 }
-document.addEventListener('visibilitychange', () => refreshVisible().catch(() => {}))
-setInterval(() => refreshVisible().catch(() => {}), 15000)
-setInterval(() => {
-  if (document.visibilityState === 'visible') api('health').catch(() => {})
-}, 60000)
+document.addEventListener('visibilitychange', () => {
+  scheduleHealth()
+  watch(live)
+  void refreshVisible().catch(() => {})
+})
+scheduleHealth()
 export const ready = run(async () => {
   if (!initialId) return overview()
   known = await api('projects')
