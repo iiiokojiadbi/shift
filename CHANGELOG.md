@@ -2,6 +2,12 @@
 
 The adapters share the project's version number. Newest first.
 
+## 0.74.2
+
+### Fixed
+
+- In [Oh My Pi (OMP)](docs/adapters.md#oh-my-pi-omp), agents can again read a topic by ID or read several records together without supplying unrelated arguments. Some services made every optional argument mandatory, causing valid requests to fail with `Supply ids alone.` or `Expected an object with only action, targets.`
+
 ## 0.74.1
 
 ### Fixed
