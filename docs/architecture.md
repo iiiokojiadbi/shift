@@ -168,7 +168,7 @@ Run [`sft sources`](records.md#check-knowledge-against-project-sources) with the
 - **A new settings key:** one row of `SETTING_KEYS` with the version it ships in; `shift_setup` shows it as new.
 - **A new record file:** its name in `NAMES`; `readRecords` loads it and `savedFiles` selects its snapshot contents. Document the record in the guide and setup report.
 - **A rule the model reads and a check enforces:** the text interpolates the constant the check uses, so they cannot drift; a section list is rendered from its constant, and a section without its description does not compile.
-- **A new harness:** an adapter that fills `Store`, `GaugeKeeper`, `Loop` and `LetGoHarness`, registers `TOOLS`, and delivers the doctrine, hints and the message after a shift — see `docs/adapters.md` for the slots.
+- For a new harness or launch mode, follow the [host adapter checklist](adding-a-host.md). Register only the modules supported by the active session.
 
 ## Prompt cache checks
 

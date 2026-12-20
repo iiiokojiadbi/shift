@@ -32,6 +32,7 @@ With [Shadow Docs](docs/records.md#settings), map only `docs/`. The host supplie
 | The shift loop and agent-facing language | [Concept](docs/concept.md) |
 | Records, settings, file placement and upgrades | [Records](docs/records.md) |
 | Task and shift storage boundaries and acceptance cases | [Storage checks](docs/workspace.md) |
+| Adding a client or extending a launch mode | [Host adapter checklist](docs/adding-a-host.md), including the search for the active session's automatic compaction threshold |
 | Context measurement, thresholds and reminders | [Hints](docs/hints.md) |
 | Shared modules, interfaces and ownership | [Architecture](docs/architecture.md) |
 | Host-specific wiring, delivery and restart behavior | [Adapters](docs/adapters.md) |

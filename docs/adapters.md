@@ -8,7 +8,7 @@
 - opencode
 - Codex
 
-An adapter fills the core's ports (`docs/architecture.md`) with what its harness offers. Marks: **[run]** built and run in the harness, **[types]** checked against the harness's types, **[code]** read in its sources, not run.
+Use the [host adapter checklist](adding-a-host.md) to connect a client or support a new launch mode. This reference maps host features to the [core ports](architecture.md#core-and-adapters). **[run]** marks a check in the host, **[types]** a check against its types and **[code]** an inspection of its sources.
 
 ## Slots
 

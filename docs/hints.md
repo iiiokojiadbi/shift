@@ -15,7 +15,7 @@ Shift uses the automatic threshold for the active session as the effective limit
 - With automatic replacement explicitly off, Shift warns about filling the reported window.
 - With an unknown threshold, Shift also uses the reported window. The host may replace the history before a reminder arrives. A missing measurement does not prove that automatic replacement is off.
 
-See [host measurements](adapters.md#slots) for the available signals and [calibrated reminder targets](adapters.md#codex) for specific windows. The targets belong to Shift. They do not establish the host's threshold.
+When connecting a client, [find and verify the automatic compaction threshold](adding-a-host.md#find-the-automatic-compaction-threshold). See [host measurements](adapters.md#slots) for the available signals and [calibrated reminder targets](adapters.md#codex) for specific windows. The targets belong to Shift. They do not establish the host's threshold.
 
 - **Context updates (optional).** In `.shift/settings.toml`, set `progress = true` in `[hints]` to show the main agent estimated tokens left until L for every 50,000 tokens of growth from the base. The default is `false`. An update suggests keeping Next current if plans change. It does not invite a shift. A jump across several steps produces one estimate. A shift reminder takes priority at the same reading, even if the window size later changes, and updates stop at the final reminder. These estimates use normal host readings, which may lag behind actual usage.
 - **Soft.** Set `[hints] soft = false` to skip this reminder, including calibrated host targets. By default, offer an optional shift from 60% of L after at least 200K tokens of growth. The reading must still leave 10% of L before the final target.
