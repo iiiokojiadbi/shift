@@ -2,6 +2,14 @@
 
 The adapters share the project's version number. Newest first.
 
+## 0.74.1
+
+### Fixed
+
+- [Shift reminders](docs/hints.md#the-rule) now use the active session's automatic compaction threshold when the client exposes it. For example, with a 1M window and a 690K threshold, the final reminder is due at 579,600 tokens. Previously it could arrive after the client had already replaced the history.
+- `shift_status` distinguishes a known threshold, disabled automatic compaction and an unknown threshold. If the [client](docs/adapters.md#slots) cannot report the threshold, reminders use the reported window and warn that compaction may happen earlier.
+- A lower threshold can bring the final reminder forward after a soft reminder. Changing models or settings keeps a delivered final reminder from repeating. A canceled prompt releases its pending reminder so a later tool result can deliver it.
+
 ## 0.74.0
 
 ### Upgrade note

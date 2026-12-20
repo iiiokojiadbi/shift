@@ -1,6 +1,6 @@
 {
   "name": "@iiiokojiadbi/shift",
-  "version": "0.74.0",
+  "version": "0.74.1",
   "description": "Shift helps coding agents build on what they learn in a project. They annotate docs, share tested solutions and resume long tasks from their own notes.",
   "license": "SEE LICENSE IN LICENSE",
   "type": "module",
