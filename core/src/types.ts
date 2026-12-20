@@ -10,7 +10,10 @@ export type ShiftReview = (typeof SHIFT_REVIEWS)[number]
 export type Gauge = {
   base: number | null
   hinted: number | null
+  // Earlier checkpoints recorded only the fill. A later limit cannot identify the reminder we sent.
+  milestone?: 'soft' | 'final'
   progressAt?: number
+  offeredHint?: { id: number; milestone?: 'soft' | 'final' }
   offeredProgress?: number
   offeredRecovery?: number
   unassisted: boolean
@@ -67,7 +70,8 @@ export type Reading = {
   level?: SupportLevel
   tokens: number | undefined
   window: number
-  threshold: number | undefined
+  // null means explicitly disabled. An absent measurement is inconclusive.
+  threshold: number | null | undefined
   hintTargets?: HintTargets
   softHints?: boolean
   progress?: boolean

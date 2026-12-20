@@ -9,7 +9,13 @@ A model rarely shifts by itself: without a hint it does not, and a frequent hint
 
 ## The rule
 
-Use the harness's own let-go threshold as the effective limit L, falling back to its reported window. The base is the first reading after a shift. An adapter can supply reminder targets calibrated for its reported window; the Codex targets are in `docs/adapters.md`.
+Shift uses the automatic threshold for the active session as the effective limit L. The base is the first reading after a shift. A host can change its threshold while keeping the same window.
+
+- With a confirmed threshold, Shift measures the remaining room up to that threshold.
+- With automatic replacement explicitly off, Shift warns about filling the reported window.
+- With an unknown threshold, Shift also uses the reported window. The host may replace the history before a reminder arrives. A missing measurement does not prove that automatic replacement is off.
+
+See [host measurements](adapters.md#slots) for the available signals and [calibrated reminder targets](adapters.md#codex) for specific windows. The targets belong to Shift. They do not establish the host's threshold.
 
 - **Context updates (optional).** In `.shift/settings.toml`, set `progress = true` in `[hints]` to show the main agent estimated tokens left until L for every 50,000 tokens of growth from the base. The default is `false`. An update suggests keeping Next current if plans change. It does not invite a shift. A jump across several steps produces one estimate. A shift reminder takes priority at the same reading, even if the window size later changes, and updates stop at the final reminder. These estimates use normal host readings, which may lag behind actual usage.
 - **Soft.** Set `[hints] soft = false` to skip this reminder, including calibrated host targets. By default, offer an optional shift from 60% of L after at least 200K tokens of growth. The reading must still leave 10% of L before the final target.
@@ -20,19 +26,24 @@ Use the harness's own let-go threshold as the effective limit L, falling back to
 | Effective limit | Soft (low starting fill) | Final | Room left at final |
 |---|---|---|---|
 | 1M | 600K | 840K | 160K |
+| 690K | 414K | 579,600 | 110,400 |
 | 500K | 300K | 420K | 80K |
 | 258K | — | 216,720 | 41,280 |
 | 128K | — | 107,520 | 20,480 |
+
+For example, a 1M window with an automatic threshold of 690K uses the 690K row. With a base of 520K the required 200K of growth would put the soft reminder past the final target. Only the final reminder applies. The agent sees it at the first available reading at or above 579,600.
 
 The agent may shift before the first hint on the user's request. Otherwise it keeps working and maintaining its records.
 
 ## The gauge
 
-The gauge is the stretch's count: the fill it started from, the fill at the last hint, whether the last let-go was unasked, and the growth per source. The harness gives no token count per row, so every row of the main history is counted in characters by source — a tool by its name, the agent's own responses, the user's messages, attachments and reminders — and a hint names the largest shares: "Mostly from: Bash 51%, your responses 30%". A large share of tool output no longer needed is the strongest reason to shift.
+The gauge is the stretch's count: the fill it started from, the fill and kind of the last reminder, whether the last let-go was unasked, and the growth per source. The harness gives no token count per row, so every row of the main history is counted in characters by source — a tool by its name, the agent's own responses, the user's messages, attachments and reminders — and a hint names the largest shares: "Mostly from: Bash 51%, your responses 30%". A large share of tool output no longer needed is the strongest reason to shift.
 
 The core keeps the gauge over a `GaugeKeeper` port; the adapter only stores it and reads its history. The gauge lives in the harness's memory, so a fresh process (a restart, a resumed session) restores it once, at the first look with a reading of the fill: the base from the last shift's `about.md` if that shift was this session's, the growth from the history as it is, plus whatever it counted meanwhile, and the last milestone inferred from the base and the current fill if the gauge has no saved hint.
 
-A pending context estimate is reserved for that prompt so a parallel tool result cannot repeat it. A hint at the next prompt is marked given only once that prompt went with it; a prompt that failed or was dropped gets it again with the next one.
+Keep the kind of a delivered reminder across changes in the window, model or settings. A lower threshold can make a final reminder due after a soft one. A higher or missing threshold cannot turn a delivered final into a soft reminder or restart progress estimates. For an older checkpoint with only a fill, infer the kind once using the previous window when available. Without a previous reading this is a best estimate.
+
+A prompt reserves its reminder and any progress step it covers until the host confirms delivery. A parallel tool result can still carry a final reminder while a soft one is pending. It cannot repeat the reserved reminder. When a hook retains just the reminder, confirm it independently and leave missing notices for the next delivery. A confirmed cancellation releases the reservation for the next tool. The next prompt reevaluates an unconfirmed offer unless the host is [preparing or queuing it](adapters.md#opencode). A late receipt can only confirm its own offer, even if a new stretch starts at the same fill.
 
 ## Delivery
 
@@ -44,7 +55,7 @@ A hint is one of the notes `delivery.ts` hands out (`docs/architecture.md`): it 
 
 The final hint and the user's `/shift` command include the same checklist. It covers the review, the letter headings and opening limit, and how to choose the next action. The soft hint stays brief. An agent choosing to shift then can request `shift_guide(section="letter")` for the format.
 
-`shift_status` answers on request: the fill against the window, where the harness lets the history go by itself, the growth since the last shift, when the next hints come and what the history grew from.
+`shift_status` reports the fill and window, whether the automatic threshold is known, unknown or disabled, the growth since the last shift, the next reminders and the largest sources of growth.
 
 ## Why not a percentage
 

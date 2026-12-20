@@ -4,8 +4,10 @@ import { createInterface } from 'node:readline'
 import {
   contextProgress,
   DEFAULT_SETTINGS,
+  finalAt,
   FRESH_GAUGE,
   type Gauge,
+  identifyHint,
   letGoGauge,
   type Reading,
   renderStatus,
@@ -15,7 +17,14 @@ import { fields } from './protocol'
 
 const SAMPLE_BYTES = 256 * 1024
 
-type Offer = { level?: 1 | 3; transcript: string; offset: number; turn?: string; text: string }
+type Offer = {
+  level?: 1 | 3
+  transcript: string
+  offset: number
+  turn?: string
+  text: string
+  prior?: Pick<Gauge, 'hinted' | 'milestone' | 'progressAt'>
+}
 export type Sample = { gauge: Gauge; reading: Reading; offset: number; transcript?: string; offer?: Offer }
 
 // A resumed thread may already be writing a different rollout. Look just past the
@@ -70,14 +79,12 @@ function windowTargets(window: number) {
 
 export function usageReading(previous: Reading, gauge: Gauge, tokens: number, window: number) {
   const reading: Reading = { tokens, window, threshold: undefined, hintTargets: windowTargets(window) }
-  // A soft hint in a larger window must not count as the final hint in a smaller one.
-  const changed = previous.window > 0 && previous.window !== window
-  if (changed) return { reading, gauge: { ...gauge, hinted: null } }
-  // A saved stretch with a single final hint may have claimed it at the previous release's lower target.
-  const targets = reading.hintTargets
-  if (targets?.soft === null && gauge.hinted !== null && gauge.hinted < targets.final && tokens >= targets.final)
-    return { reading, gauge: { ...gauge, hinted: targets.final } }
-  return { reading, gauge }
+  // Migrate the claimed reminder against the old window. Older single-target checkpoints
+  // used a lower final target, but never issued a soft reminder in that window.
+  const old = previous.window || window
+  const targets = windowTargets(old)
+  const final = targets?.soft === null ? 0 : (targets?.final ?? finalAt(old))
+  return { reading, gauge: identifyHint(gauge, final) }
 }
 
 export function freshSample(): Sample {
@@ -85,7 +92,12 @@ export function freshSample(): Sample {
 }
 
 export function status({ gauge, reading }: Sample, softHints = true, level: 1 | 3 = 3) {
-  return renderStatus(gauge, { ...reading, level, hintTargets: windowTargets(reading.window), softHints })
+  return renderStatus(gauge, {
+    ...reading,
+    level,
+    hintTargets: reading.threshold === undefined ? windowTargets(reading.window) : undefined,
+    softHints,
+  })
 }
 
 // The checkpoint ties the reading and the outstanding hint to their own rollout offsets.
@@ -102,6 +114,7 @@ export async function sample(
   if (!handle) return null
   let hint: string | null = null
   let measured = false
+  let retry = false
   try {
     const { size } = await handle.stat()
     if (state.transcript && state.transcript !== transcript) state.offset = 0
@@ -116,10 +129,11 @@ export async function sample(
     if (state.offer) {
       const result = await offeredHint(state.offer)
       if (result === 'retry') {
-        hint =
-          (state.offer.level ?? 3) === level
-            ? state.offer.text
-            : shiftHint({ ...state.gauge, hinted: null }, { ...state.reading, level, softHints: hints.soft }).text
+        // The cancelled turn never received this reminder. Re-evaluate it with the
+        // latest window, retaining a soft reminder delivered on an earlier turn.
+        const { hinted, milestone, progressAt } = state.offer.prior ?? { hinted: null }
+        state.gauge = { ...state.gauge, hinted, milestone, progressAt }
+        retry = true
       }
       if (result !== 'pending' || state.offer.transcript !== transcript) delete state.offer
     }
@@ -137,23 +151,28 @@ export async function sample(
           const info = fields(payload.info)
           const tokens = fields(info.last_token_usage).total_tokens
           if (typeof tokens !== 'number' || typeof info.model_context_window !== 'number' || info.model_context_window <= 0) continue
-          if (info.model_context_window !== state.reading.window || tokens < (state.gauge.hinted ?? 0)) {
-            hint = null
-            delete state.offer
-          }
           Object.assign(state, usageReading(state.reading, state.gauge, tokens, info.model_context_window))
           state.reading.level = level
           measured = true
-          const next = shiftHint(state.gauge, { ...state.reading, level, softHints: hints.soft })
-          state.gauge = next.gauge
-          hint = next.text ?? hint
+          // Intermediate rows can start a stretch. Only the last one can deliver a reminder.
+          if (state.gauge.base === null || tokens < (state.gauge.hinted ?? state.gauge.base)) {
+            delete state.offer
+            state.gauge = shiftHint(state.gauge, state.reading).gauge
+          }
         } catch {
           /* The first line of a bounded tail can be partial. */
         }
       }
       state.offset = start + newline + 1
     }
-    if (hint) state.offer = { level, transcript, offset: size, text: hint, ...(turn ? { turn } : {}) }
+    if (measured || retry) {
+      const { hinted, milestone, progressAt } = state.gauge
+      const next = shiftHint(state.gauge, { ...state.reading, level, softHints: hints.soft })
+      state.gauge = next.gauge
+      hint = next.text
+      if (hint)
+        state.offer = { level, transcript, offset: size, text: hint, prior: { hinted, milestone, progressAt }, ...(turn ? { turn } : {}) }
+    }
     // Progress only describes the latest sample. Never retry an old estimate or displace a shift reminder.
     if (measured && hints.progress) {
       const progress = contextProgress(state.gauge, state.reading)

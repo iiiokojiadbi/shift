@@ -1,9 +1,11 @@
-import { afterAll, beforeAll, expect, test } from 'bun:test'
+import { afterAll, beforeAll, expect, onTestFinished, setSystemTime, test } from 'bun:test'
 import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { BOARD, LETTER, OWNER } from '../../../core/test/data'
+import { sessionLimits } from '../opencode-limits'
 import plugin from '../server'
 import { nodeStore } from '../store'
+import tui from '../tui'
 import { historyRuntime } from './native-history'
 import { cleanup, isolateClients, scratch } from './scratch'
 
@@ -41,6 +43,11 @@ async function setup(
   failCommandReloads = 0,
   control: {
     window?: number
+    input?: number
+    model?: string
+    beforeList?: () => Promise<void>
+    beforeSession?: () => Promise<void>
+    rpc?: { register(_: unknown, handlers: LimitHandlers): Promise<void> }
     onCompact?: () => void | Promise<void>
     serverArgv?: string[]
     gate?: () => Promise<void>
@@ -95,6 +102,7 @@ async function setup(
   if (control.serverArgv) process.argv = control.serverArgv
   const initializing = plugin.setup({
     location: { directory: root },
+    rpc: control.rpc,
     storage: {
       get: (k: string) => storage.get(k),
       set: (k: string, v: unknown) => storage.set(k, structuredClone(v)),
@@ -102,10 +110,16 @@ async function setup(
     },
     session: {
       hook,
-      get: async ({ sessionID }: { sessionID: string }) => ({
-        parentID: control.parentOf?.(sessionID) ?? null,
-        fork: { sessionID: control.sourceOf?.(sessionID) },
-      }),
+      get: async ({ sessionID }: { sessionID: string }) => {
+        const model = control.model
+        await control.beforeSession?.()
+        return {
+          location: { directory: root },
+          model: model && { providerID: 'test', id: model },
+          parentID: control.parentOf?.(sessionID) ?? null,
+          fork: { sessionID: control.sourceOf?.(sessionID) },
+        }
+      },
       synthetic: async (message: (typeof synthetic)[number]) => {
         synthetic.push(message)
       },
@@ -121,7 +135,11 @@ async function setup(
     options: {},
     model: {
       default: async () => (control.window ? { data: { id: 'fixture', providerID: 'test' } } : undefined),
-      list: async () => ({ data: [{ id: 'fixture', providerID: 'test', limit: { context: control.window } }] }),
+      list: async () => {
+        const data = [{ id: control.model ?? 'fixture', providerID: 'test', limit: { context: control.window, input: control.input } }]
+        await control.beforeList?.()
+        return { data }
+      },
     },
     event: { subscribe: () => events.readable },
     tool: {
@@ -742,19 +760,19 @@ test('a dedicated worker server scopes its first chat and a shared server ignore
   }
 })
 
-test('context progress counts to the buffered limit on a session with a known window', async () => {
+test('without a terminal, context progress uses the smaller reported window', async () => {
   const root = await scratch('opencode-progress')
   await mkdir(join(root, '.shift'))
   await writeFile(join(root, '.shift/BOARD.md'), BOARD)
   await writeFile(join(root, '.shift/settings.toml'), '[hints]\nprogress = true\n')
-  const host = await setup(root, new Map(), 0, { window: 200_000 })
+  const host = await setup(root, new Map(), 0, { window: 200_000, input: 300_000 })
   try {
     const prompt = async (input: number) => {
       await host.notify('session.step.ended', 'main', { tokens: { input } })
       return host.prompt('main')
     }
     expect(await prompt(20_000)).not.toContain('Context estimate:')
-    expect(await prompt(70_000)).toContain('~100K tokens left')
+    expect(await prompt(70_000)).toContain('~130K tokens left in the reported window')
     expect(await prompt(70_000)).not.toContain('Context estimate:')
   } finally {
     await host.close()
@@ -792,6 +810,157 @@ test('only the first user input can offer another chat’s letter, even across a
     await host.close()
   }
 }, 20000)
+
+async function reminderSession() {
+  const root = await scratch('main-admit')
+  await mkdir(join(root, '.shift'))
+  await writeFile(join(root, '.shift/BOARD.md'), BOARD)
+  await writeFile(join(root, '.shift/USER.md'), OWNER)
+  const sessionID = 'main'
+  const history = new Map<string, OwnerMessage[]>()
+  const storage = new Map<string, unknown>()
+  const host = await setup(root, storage, 0, { window: 200_000, history })
+  onTestFinished(() => {
+    setSystemTime()
+    return host.close()
+  })
+  const submit = async (messageID: string, prompt = { text: 'go' }) => {
+    await host.send('prompt', { sessionID, messageID, prompt })
+    return prompt.text
+  }
+  const tool = async () => {
+    const call = { sessionID, id: 'reading', tool: 'read', input: {}, status: 'completed', result: { content: 'ok' } }
+    await host.send('execute.before', call)
+    await host.send('execute.after', call)
+    return JSON.stringify(call.result)
+  }
+  const measure = (input: number) => host.notify('session.step.ended', sessionID, { tokens: { input } })
+  await measure(10_000)
+  await host.prompt(sessionID)
+  await measure(170_000)
+  return {
+    root,
+    sessionID,
+    history,
+    storage,
+    submit,
+    tool,
+    measure,
+    enqueue: (id: string, text: string) => host.enqueue(sessionID, id, text),
+    cancel: (inboxID: string) => host.notify('session.inbox.cancelled', sessionID, { inboxID }),
+    promote: (text: string) => history.set(sessionID, [ownerMessage('one', text)]),
+    context: () => host.context(sessionID),
+  }
+}
+
+test.each(['cancel', 'accept', 'delayed enqueue', 'cancel after delayed enqueue'])(
+  'a queued main reminder belongs to one message (%s)',
+  async outcome => {
+    const h = await reminderSession()
+    const first = await h.submit('one')
+    expect(first).toContain('Shift now')
+    const delayed = outcome.includes('delayed')
+    if (!delayed) await h.enqueue('one', first)
+    const second = await h.submit('two')
+    expect(second).not.toContain('Shift now')
+    if (delayed) await h.enqueue('one', first)
+    await h.enqueue('two', second)
+    await h.cancel('two')
+    setSystemTime(Date.now() + 15_000)
+    expect(await h.tool()).not.toContain('Shift now')
+    await h.measure(175_000)
+    const cancelled = outcome.startsWith('cancel')
+    if (!cancelled) {
+      h.promote(first)
+      await h.context()
+    }
+    await h.cancel('one')
+    expect((await h.tool()).includes('Shift now')).toBe(cancelled)
+    expect(await h.tool()).not.toContain('Shift now')
+    expect(await h.submit('three')).not.toContain('Shift now')
+  },
+)
+
+test.each(['abandoned', 'missed enqueue', 'stripped'])('a tool rechecks an unconfirmed main reminder (%s)', async outcome => {
+  const h = await reminderSession()
+  const first = await h.submit('one')
+  expect(first).toContain('Shift now')
+  expect(await h.tool()).not.toContain('Shift now')
+  if (outcome === 'stripped') await h.enqueue('one', 'go')
+  else {
+    if (outcome === 'missed enqueue') h.promote(first)
+    setSystemTime(Date.now() + 15_000)
+  }
+  expect((await h.tool()).includes('Shift now')).toBe(outcome !== 'missed enqueue')
+  await h.cancel('one')
+  expect(await h.tool()).not.toContain('Shift now')
+})
+
+test('a failed history check cannot release a reminder that reached the session without an enqueue event', async () => {
+  const h = await reminderSession()
+  const first = await h.submit('one')
+  expect(first).toContain('Shift now')
+  h.promote(first)
+  setSystemTime(Date.now() + 15_000)
+  const get = h.history.get.bind(h.history)
+  let reads = 0
+  h.history.get = key => {
+    if (++reads === 1) throw Error('History unavailable')
+    return get(key)
+  }
+  expect(await h.tool()).not.toContain('Shift now')
+  expect(reads).toBe(1)
+  expect(await h.tool()).not.toContain('Shift now')
+  expect(reads).toBe(2)
+  await h.cancel('one')
+  expect(await h.tool()).not.toContain('Shift now')
+})
+
+test('a failed wait offer releases the reminder for a tool and preserves the letter', async () => {
+  const h = await reminderSession()
+  const about = '---\ndescription: Admission fixture\nafter: wait\n---'
+  const id = native.query<string>(h.root, {
+    action: 'begin',
+    key: 'wait',
+    about,
+    files: { 'letter.md': LETTER, 'board.md': BOARD },
+  })
+  native.query(h.root, { action: 'finish', id, state: 'complete', about, limit: 30, session: h.sessionID, wait: true })
+  const set = h.storage.set.bind(h.storage)
+  h.storage.set = (key, value) => {
+    if (key === 'wait-offers:' + h.sessionID) {
+      h.storage.set = set
+      throw Error('Cannot save offer')
+    }
+    return set(key, value)
+  }
+  const prompt = { text: 'go' }
+  await expect(h.submit('one', prompt)).rejects.toThrow('Cannot save offer')
+  expect(prompt).toEqual({ text: 'go' })
+  await h.measure(175_000)
+  expect(await h.tool()).toContain('Shift now')
+  expect(await h.tool()).not.toContain('Shift now')
+  const next = await h.submit('two')
+  expect(next).toContain(LETTER.trim())
+  expect(next).not.toContain('Shift now')
+})
+
+test('a main reminder can enter history without its neighboring record notice', async () => {
+  const h = await reminderSession()
+  await writeFile(join(h.root, '.shift/USER.md'), OWNER + '\n- Changed\n  Permanent')
+  const first = await h.submit('one')
+  expect(first).toContain('USER.md')
+  const hint = first.slice(first.lastIndexOf('<shift note='))
+  expect(hint).toContain('Shift now')
+  expect(hint).not.toContain('USER.md')
+  await h.enqueue('one', hint)
+  h.promote(hint)
+  await h.context()
+  const result = await h.tool()
+  expect(result).not.toContain('Shift now')
+  expect(result).toContain('USER.md')
+  expect(await h.tool()).not.toContain('USER.md')
+})
 
 test('a cancelled worker prompt leaves the notice for a retry or the active tool', async () => {
   const root = await scratch('worker-admit')
@@ -880,6 +1049,207 @@ test('a session restricted while opening cannot return a main block or run a mai
     const summary: unknown[] = []
     await host.send('compaction', { sessionID: 'compacting', system: summary })
     expect(summary).toEqual([])
+  } finally {
+    await host.close()
+  }
+})
+
+type LimitHandlers = {
+  begin(input: unknown): Promise<unknown>
+  report(input: unknown): Promise<unknown>
+}
+
+test('only a current ticket for this session, model and window can supply a threshold', () => {
+  let now = 0
+  const limits = sessionLimits(() => now)
+  const begin = () => limits.begin('main', 'model')
+  const report = (ticket: unknown, threshold = 140_000) =>
+    limits.report({ sessionID: 'main', ticket, model: 'model', window: 200_000, threshold })
+  const read = () => limits.read('main', 'model', 200_000)
+  const first = begin()
+  expect(begin()).toBeNull()
+  now += 10_000
+  expect(report(first)).toBe(false)
+  const current = begin()
+  expect(report(first)).toBe(false)
+  expect(report(current)).toBe(true)
+  expect(report(current, 120_000)).toBe(false)
+  expect(limits.read('another', 'model', 200_000)).toBeUndefined()
+  expect(read()).toBe(140_000)
+  now += 300_000
+  expect(read()).toBeUndefined()
+  expect(report(begin(), 200_001)).toBe(false)
+  expect(report(begin())).toBe(true)
+  expect(limits.read('main', 'model', 150_000)).toBeUndefined()
+  expect(limits.read('main', 'old', 200_000)).toBeUndefined()
+  expect(read()).toBe(140_000)
+})
+
+test('slow model lookups cannot use an old window or displace a newer terminal report', async () => {
+  const root = await scratch('opencode-late-limits')
+  await mkdir(join(root, '.shift'))
+  await writeFile(join(root, '.shift/BOARD.md'), BOARD)
+  let handlers!: LimitHandlers
+  const control = {
+    model: 'first',
+    window: 1_000_000,
+    beforeList: undefined as (() => Promise<void>) | undefined,
+    beforeSession: undefined as (() => Promise<void>) | undefined,
+    rpc: {
+      register: async (_: unknown, methods: LimitHandlers) => {
+        handlers = methods
+      },
+    },
+  }
+  const host = await setup(root, new Map(), 0, control)
+  const sessionID = 'main'
+  const status = async () => (await host.tools.get('shift_status')?.execute({}, { sessionID }))?.content
+  try {
+    await host.notify('session.step.ended', sessionID, { tokens: { input: 10_000 } })
+    await host.prompt(sessionID)
+    control.model = 'old'
+    control.window = 200_000
+    await host.notify('session.model.selected', sessionID)
+    const listing = Promise.withResolvers<void>()
+    const getting = Promise.withResolvers<void>()
+    const release = Promise.withResolvers<void>()
+    control.beforeList = () => {
+      listing.resolve()
+      return release.promise
+    }
+    const pending = status()
+    await listing.promise
+    control.beforeList = undefined
+    control.beforeSession = () => {
+      getting.resolve()
+      return release.promise
+    }
+    const delayed = handlers.begin({ sessionID })
+    await getting.promise
+    control.beforeSession = undefined
+    control.model = 'new'
+    control.window = 300_000
+    await host.notify('session.model.selected', sessionID)
+    const ticket = await handlers.begin({ sessionID })
+    const model = JSON.stringify(['test', 'new'])
+    expect(await handlers.report({ sessionID, ticket, model, window: 300_000, threshold: 210_000 })).toBe(true)
+    release.resolve()
+    expect(await delayed).toBeNull()
+    expect(await pending).not.toContain('200K window')
+    expect(await status()).toContain('by itself at 210K')
+    expect(await handlers.begin({ sessionID })).toBeNull()
+  } finally {
+    await host.close()
+  }
+})
+
+test('terminals share a session report and refresh after settings or model changes in either event order', async () => {
+  const root = await scratch('opencode-limits')
+  await mkdir(join(root, '.shift'))
+  await writeFile(join(root, '.shift/BOARD.md'), BOARD)
+  let handlers!: LimitHandlers
+  const control = {
+    window: 300_000,
+    input: 200_000,
+    model: 'one',
+    rpc: {
+      register: async (_: unknown, methods: LimitHandlers) => {
+        handlers = methods
+      },
+    },
+    parentOf: (id: string) => (id === 'child' ? 'main' : null),
+  }
+  const host = await setup(root, new Map(), 0, control)
+  const sessionID = 'main'
+  const location = { directory: root }
+  let model = 'one'
+  let enabled = true
+  let trigger = 160_000
+  let queries = 0
+  let pause: Promise<void> | undefined
+  let released!: () => void
+  const status = async () => (await host.tools.get('shift_status')?.execute({}, { sessionID }))?.content
+  const listen = new Set<(event: unknown) => void>()
+  const client = {
+    rpc: () => handlers,
+    config: {
+      get: async (request: unknown) => {
+        expect(request).toEqual({ location })
+        return [true, enabled].map(auto => ({ type: 'document', info: { compaction: { auto } } }))
+      },
+    },
+    experimental: {
+      session: {
+        contextUsage: async (request: unknown) => {
+          expect(request).toEqual({ sessionID, includeText: false })
+          queries++
+          const window = { model: { providerID: 'test', id: model }, limit: control.input, compactionTrigger: trigger }
+          await pause
+          return { sessionID, window }
+        },
+      },
+    },
+  }
+  const terminal = () =>
+    tui.setup({
+      client,
+      data: {
+        session: { get: () => ({ location }) },
+        listen: (fn: (event: unknown) => void) => {
+          listen.add(fn)
+          return () => listen.delete(fn)
+        },
+      },
+      ui: { router: { current: () => ({ type: 'session', sessionID }) } },
+    } as never)
+  const update = async (name: string) => {
+    for (const fn of listen) fn({ details: { type: name, data: { sessionID } } })
+    await new Promise<void>(resolve => setImmediate(resolve))
+  }
+  try {
+    await host.notify('session.step.ended', sessionID, { tokens: { input: 10_000 } })
+    await host.prompt(sessionID)
+    expect(await status()).toContain('automatic threshold is unknown')
+    expect(await handlers.begin({ sessionID: 'child' })).toBeNull()
+    const first = await terminal()
+    const second = await terminal()
+    await update('session.step.ended')
+    expect(await status()).toContain('by itself at 160K')
+    expect(queries).toBe(1)
+    await host.notify('config.updated', sessionID)
+    expect(await status()).toContain('automatic threshold is unknown')
+    enabled = false
+    await update('config.updated')
+    expect(await status()).toContain('replacement is off')
+    enabled = true
+    await update('config.updated')
+    await host.notify('config.updated', sessionID)
+    trigger = 140_000
+    await update('session.step.ended')
+    expect(await status()).toContain('by itself at 140K')
+    control.model = 'two'
+    await host.notify('session.model.selected', sessionID)
+    await update('session.model.selected')
+    expect(await status()).toContain('automatic threshold is unknown')
+    model = 'two'
+    await update('session.step.ended')
+    expect(await status()).toContain('by itself at 140K')
+    await host.notify('config.updated', sessionID)
+    pause = new Promise<void>(resolve => {
+      released = resolve
+    })
+    await update('config.updated')
+    await host.notify('config.updated', sessionID)
+    pause = undefined
+    trigger = 120_000
+    await update('config.updated')
+    released()
+    expect(await status()).toContain('by itself at 120K')
+    await host.notify('session.step.ended', sessionID, { tokens: { input: 100_800 } })
+    expect(await host.prompt(sessionID)).toContain('Shift now')
+    if (typeof first === 'function') await first()
+    if (typeof second === 'function') await second()
+    expect(listen.size).toBe(0)
   } finally {
     await host.close()
   }

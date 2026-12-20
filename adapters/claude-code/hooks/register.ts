@@ -60,7 +60,7 @@ import type { LetGoDone } from '../types/index'
 import { countsNote, forgetSession, loadFiles, persistMap, preparedFiles, sessionKey } from './context'
 import { projectOf } from './disk'
 import { handOver, loopOf, rememberStart, resumeWith, takeStart } from './handover'
-import { countGrowth, keeperOf, statusText } from './hint'
+import { countGrowth, forgetLimit, keeperOf, statusText } from './hint'
 import { OWNER_ORIGINS, PLUGIN } from './state'
 
 // The engine lists a module's state from atoms declared in the same file, so each file declares the ones it touches.
@@ -324,6 +324,17 @@ export const register: Register = on => {
     }
     return next(e)
   }).catch((_$, e, next) => next(e))
+
+  on('session.measure', async ($, e, next) => {
+    await forgetLimit($)
+    return next(e)
+  })
+
+  on('config.set', async ($, e, next) => {
+    const result = await next(e)
+    if (!('deny' in result)) await forgetLimit($)
+    return result
+  })
 
   on('session.start', async ($, e, next) => {
     if (!childEvent(e)) {
@@ -630,6 +641,7 @@ export const register: Register = on => {
       }
     }
     if (role !== 'main' || !(await read($, enabled))) return next(e)
+    await forgetLimit($)
     if (owner) await update($, resumeKick, () => false)
     // While a shift waits for its turn to end or lets the history go, the owner's message is held and goes after the
     // letter: the engine would run it first, the letter only after its turn. A command runs as it is.
@@ -660,20 +672,27 @@ export const register: Register = on => {
     // message dropped beneath keeps every note for the next one.
     const entries = told.notes.flatMap(pieces)
     const attachments = told.attachments as typeof e.attachments
-    const entered = await next({
-      ...e,
-      ...(attachments?.length ? { attachments: [...attachments, ...(e.attachments ?? [])] } : {}),
-      context: [...(e.context ?? []), ...entries],
-    })
-    // Went only if every entry entered: a hook beneath may drop the prompt or strip what it carries. A result that names
-    // no context at all says nothing of it, and is taken as gone.
-    const context = 'drop' in entered ? undefined : entered.context
-    if (!('drop' in entered) && (context === undefined || entries.every(entry => context.includes(entry)))) {
-      await rememberStart($, told.start).catch(() => {})
-      await told.delivered()
+    let accepted = false
+    try {
+      const entered = await next({
+        ...e,
+        ...(attachments?.length ? { attachments: [...attachments, ...(e.attachments ?? [])] } : {}),
+        context: [...(e.context ?? []), ...entries],
+      })
+      // A downstream hook can strip context. An omitted field preserves it.
+      const context = 'drop' in entered ? undefined : entered.context
+      accepted = !('drop' in entered) && (context === undefined || entries.every(entry => context.includes(entry)))
+      if (accepted) {
+        await rememberStart($, told.start).catch(() => {})
+        await told.delivered()
+      } else if (told.hint && context && pieces(told.hint.text).every(entry => context.includes(entry))) {
+        accepted = true
+        await told.hint.confirm()
+      }
+      return entered
+    } finally {
+      if (!accepted) await told.hint?.cancel()
     }
-
-    return entered
   }).catch(($, e, next) => {
     // Silent before, the letter once went missing with no trace.
     $.ui.log(`the letter did not go with your message (${next.error?.kind ?? 'unknown'}: ${next.error?.message ?? 'no message'})`)
@@ -713,6 +732,7 @@ export const register: Register = on => {
 // The usual session.compact returns between PostCompact and the boundary row. Consume the fallback here too.
 async function resetHistory($: EngineInterface, automatic: boolean) {
   await update($, autoBoundary, () => null)
+  await forgetLimit($)
   await update($, gauge, () => letGoGauge(automatic))
   await loadFiles($, await projectOf($), false)
 }

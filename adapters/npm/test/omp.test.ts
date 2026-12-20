@@ -627,3 +627,125 @@ echo '{"address":"t2","parent":"t1","state":"live"}'
     delete process.env.SHIFT_PROFILE
   }
 })
+
+test('OMP takes the active boundary once per turn and refreshes for status and model changes', async () => {
+  const h = host(await project('Limits'))
+  let tokens = 10_000
+  let thresholdTokens: number | undefined = 690_000
+  let calls = 0
+  const model = { provider: 'probe', id: 'one' }
+  Object.assign(h.ctx, {
+    model,
+    getContextUsage: () => ({ tokens, contextWindow: 1_000_000 }),
+    getContextBreakdown: async () => {
+      calls++
+      return { contextWindow: 1_000_000, thresholdTokens }
+    },
+  })
+  const status = async () => JSON.stringify(await h.execute('shift_status'))
+  const tool = async () => {
+    const event = { toolCallId: 'read', toolName: 'read', input: {}, isError: false }
+    await h.emit('tool_call', event)
+    return JSON.stringify((await h.emit('tool_result', event)) ?? '')
+  }
+  await h.emit('session_start')
+  await h.prompt()
+  expect(await status()).toContain('next soft hint at 414K; final at 580K')
+  const before = calls
+  tokens = 413_999
+  expect(await tool()).not.toContain('Shift hint')
+  tokens++
+  expect(await tool()).toContain('Review the board')
+  expect(await tool()).not.toContain('Shift hint')
+  expect(calls).toBe(before)
+  model.id = 'two'
+  thresholdTokens = 800_000
+  tokens = 579_600
+  expect(await tool()).not.toContain('Shift hint')
+  expect(calls).toBe(before + 1)
+  thresholdTokens = 690_000
+  expect(await h.note()).toContain('nearly full')
+  await h.emit('context', { messages: [] })
+  expect(await h.note()).not.toContain('Shift hint')
+  thresholdTokens = undefined
+  expect(await status()).toContain('automatic threshold is unknown')
+  tokens = 840_000
+  expect(await tool()).not.toContain('Shift hint')
+  await h.emit('session_compact')
+  tokens = 520_000
+  expect(await h.note()).toContain('without your shift')
+  await h.emit('context', { messages: [] })
+  thresholdTokens = 690_000
+  expect(await status()).toContain('no soft hint before the final; final at 580K')
+  tokens = 579_600
+  expect(await tool()).toContain('nearly full')
+})
+
+test('OMP ignores a delayed breakdown after a model change, even at the same window', async () => {
+  const h = host(await project('Delayed limits'))
+  const model = { provider: 'probe', id: 'first' }
+  let tokens = 10_000
+  const started = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<void>()
+  Object.assign(h.ctx, {
+    model,
+    getContextUsage: () => ({ tokens, contextWindow: 1_000_000 }),
+    getContextBreakdown: async () => {
+      const delayed = model.id === 'slow'
+      if (delayed) {
+        started.resolve()
+        await release.promise
+      }
+      return { contextWindow: 1_000_000, thresholdTokens: delayed ? 690_000 : 900_000 }
+    },
+  })
+  const tool = async (toolCallId: string) => {
+    const event = { toolCallId, toolName: 'read', input: {}, isError: false }
+    await h.emit('tool_call', event)
+    return JSON.stringify((await h.emit('tool_result', event)) ?? '')
+  }
+  await h.emit('session_start')
+  await h.prompt()
+  tokens = 600_000
+  model.id = 'slow'
+  const old = tool('old')
+  await started.promise
+  model.id = 'current'
+  expect(await tool('current')).toContain('Review the board')
+  release.resolve()
+  expect(await old).not.toContain('Shift hint')
+  tokens = 756_000
+  expect(await tool('final')).toContain('nearly full')
+})
+
+test('OMP reports an unknown threshold without a valid breakdown and respects disabled soft reminders', async () => {
+  const root = await project('Limits')
+  await writeFile(join(root, '.shift/settings.toml'), '[hints]\nsoft = false\n')
+  const h = host(root)
+  let tokens = 10_000
+  h.ctx.getContextUsage = () => ({ tokens, contextWindow: 1_000_000 })
+  await h.emit('session_start')
+  await h.prompt()
+  const status = async () => JSON.stringify(await h.execute('shift_status'))
+  expect(await status()).toContain('automatic threshold is unknown')
+  for (const usage of [
+    undefined,
+    { contextWindow: 200_000, thresholdTokens: 180_000 },
+    ...[0, -1, Number.NaN, 1_000_001].map(thresholdTokens => ({ contextWindow: 1_000_000, thresholdTokens })),
+  ]) {
+    Object.assign(h.ctx, { getContextBreakdown: async () => usage })
+    expect(await status()).toContain('automatic threshold is unknown')
+  }
+  Object.assign(h.ctx, {
+    getContextBreakdown: async () => {
+      throw Error('unavailable')
+    },
+  })
+  expect(await status()).toContain('final at 840K')
+  Object.assign(h.ctx, { getContextBreakdown: async () => ({ contextWindow: 1_000_000, thresholdTokens: 690_000 }) })
+  tokens = 414_000
+  expect(await h.note()).not.toContain('Shift hint')
+  expect(await status()).toContain('no soft hint before the final; final at 580K')
+  tokens = 579_600
+  expect(await h.note()).toContain('nearly full')
+})

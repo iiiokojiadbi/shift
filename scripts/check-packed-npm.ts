@@ -47,6 +47,8 @@ try {
     man.pi.extensions[0],
     man.omp.extensions[0],
     man.exports['./server'],
+    man.exports['./tui'],
+    'opencode-limits.ts',
     'hooks/hooks.json',
     'codex/hooks/hooks.json',
     'mcp-servers.json',

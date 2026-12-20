@@ -22,6 +22,7 @@ import {
   MAIN_SHIFT_TOOLS,
   mapCheckpoint,
   mayUseShiftTool,
+  measuredThreshold,
   MEMORY_ONLY,
   type MemoryPorts,
   normalizeReadInput,
@@ -72,6 +73,8 @@ export type Context = {
   mode: string
   agent: { kind: 'main' | 'sub'; name?: string }
   sessionManager: { getCwd?(): string; getSessionId(): string; getEntries(): readonly Entry[]; getBranch(): readonly Entry[] }
+  model?: { provider: string; id: string }
+  getContextBreakdown?(): Promise<{ contextWindow: number; thresholdTokens?: number } | undefined>
   getContextUsage(): { tokens: number; contextWindow: number } | undefined
   ui: { notify(text: string, level: Level): void }
 }
@@ -144,6 +147,26 @@ export default function shift(omp: OmpPort) {
     root === ctx.cwd &&
     root === (ctx.sessionManager.getCwd?.() ?? ctx.cwd)
   const roleFor = (ctx: Context) => (role === 'main' && child(ctx) ? 'worker' : role)
+  // The breakdown can traverse the whole history. Share one request inside a turn, even for parallel tools.
+  let boundary: { model: string; window: number; value: Promise<number | undefined> } | undefined
+  const modelKey = (ctx: Context) => JSON.stringify([ctx.model?.provider, ctx.model?.id])
+  function requestBoundary(ctx: Context, window: number) {
+    if (!ctx.getContextBreakdown || !(window > 0)) return undefined
+    const model = modelKey(ctx)
+    if (boundary?.model === model && boundary.window === window) return boundary
+    const value = (async () => {
+      try {
+        const usage = await ctx.getContextBreakdown?.()
+        if (usage?.contextWindow === window) return measuredThreshold(window, usage.thresholdTokens)
+      } catch {
+        // The breakdown is optional. The usage window still supports reminders.
+      }
+      return undefined
+    })()
+    boundary = { model, window, value }
+    return boundary
+  }
+
   function modules(ctx: Context, project: Project) {
     const token = generation
     const workerReceipt: Receipt = async (...args) => {
@@ -169,8 +192,10 @@ export default function shift(omp: OmpPort) {
         receipt: async (p, path, before, after, budget, navigation) =>
           port.updateLooks(old => acknowledgeWrite(old, p, path, before, after, undefined, budget, navigation)),
         loaded: async () => block?.files ?? null,
-        status: async () =>
-          (level === 1 ? MEMORY_ONLY : level === 2 ? WAIT_ONLY : 'Shift level 3.') + '\n' + (await gaugeStatus(port.gauge)),
+        status: async () => {
+          boundary = undefined
+          return (level === 1 ? MEMORY_ONLY : level === 2 ? WAIT_ONLY : 'Shift level 3.') + '\n' + (await gaugeStatus(port.gauge))
+        },
       }
     }
     if (!ctx.compact) return registerShift({ knowledge, memory: mainMemory })
@@ -183,6 +208,7 @@ export default function shift(omp: OmpPort) {
   }
   const load = (ctx: Context) => (roleFor(ctx) === 'main' && turn ? turn.project() : projectAt(ctx.cwd, identity(ctx)))
   function reset(replaced = false) {
+    boundary = undefined
     block = undefined
     delivered = undefined
     looks = { ...FRESH_LOOKS, ownerStarted: replaced && looks.ownerStarted }
@@ -323,13 +349,20 @@ export default function shift(omp: OmpPort) {
         history: async () => ({}),
         base: async () => null,
         reading: async () => {
-          const usage = ctx.getContextUsage()
+          let usage = ctx.getContextUsage()
+          const request = requestBoundary(ctx, usage?.contextWindow ?? 0)
+          const threshold = request && (await request.value)
+          if (request) {
+            usage = ctx.getContextUsage()
+            if (request !== boundary || request.model !== modelKey(ctx) || request.window !== usage?.contextWindow)
+              return { tokens: undefined, window: 0, threshold: undefined }
+          }
           return {
             ...hintOptions(project.settings.hints),
             level,
             tokens: usage?.tokens,
             window: usage?.contextWindow ?? 0,
-            threshold: undefined,
+            threshold,
           }
         },
       },
@@ -485,6 +518,7 @@ export default function shift(omp: OmpPort) {
       omp.appendEntry(checkpointEntry, { root, checkpoint: mapCheckpoint(looks) })
     }
     const manual = resume && event.prompt === resume.text ? resume.saved : undefined
+    boundary = undefined
     const told = await atPrompt(courier(ctx, project), { runStarts: true, owner: !manual })
     if (manual?.prompt) told.notes.push(manual.prompt)
     const id = manual?.waiting ?? told.waiting

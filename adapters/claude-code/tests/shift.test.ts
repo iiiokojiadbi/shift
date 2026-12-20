@@ -32,6 +32,11 @@ function stubSession(
   window = 200_000,
   initialRole: 'main' | 'manual' = 'main',
   terminal?: { env: Record<string, string>; root?: string; calls?: object[] },
+  measurement?: {
+    model: string
+    beforeModel?(): Promise<void>
+    summary(): { model: string; isAutoCompactEnabled: boolean; autoCompactThreshold?: number } | undefined
+  },
 ) {
   on('env.get', (_$, { name }) => ({ value: terminal?.env[name] }))
   on('ui.invalidate', () => ({ value: undefined }))
@@ -41,7 +46,17 @@ function stubSession(
   on('session.root', () => ({ value: terminal?.root ?? '/proj' }))
   on('session.messages', () => ({ value: history as never }))
   on('session.id', () => ({ value: session() }))
-  on('session.usage', () => ({ value: { startedAt: 0, context: { window, tokens: tokens() }, rateLimits: [] } }))
+  on('session.model', async () => {
+    await measurement?.beforeModel?.()
+    return { value: measurement?.model ?? 'fixture' }
+  })
+  on('session.usage', (_$, e) => ({
+    value: {
+      startedAt: 0,
+      context: { window, tokens: tokens(), breakdown: e.breakdown === 'summary' ? (measurement?.summary() as never) : undefined },
+      rateLimits: [],
+    },
+  }))
   on('fs.write', (_$: unknown, e: { path: string; text: string }) => {
     files.set(e.path, e.text)
     return { value: undefined }
@@ -1758,3 +1773,129 @@ for (const first of ['name', 'terminal'])
     expect(restored).not.toContain('# Named map')
     expect(archive.contexts.filter(row => row.kind !== 'read')).toHaveLength(4)
   })
+
+test('a cached threshold cannot outlive invalidation during the last model lookup', async ($, on) => {
+  let tokens = 10_000
+  let threshold = 160_000
+  let remaining = 0
+  let ready!: () => void
+  let release!: () => void
+  const lookup = new Promise<void>(resolve => {
+    ready = resolve
+  })
+  const pause = new Promise<void>(resolve => {
+    release = resolve
+  })
+  const measurement = {
+    model: 'first',
+    beforeModel: async () => {
+      if (--remaining === 0) {
+        ready()
+        await pause
+      }
+    },
+    summary: () => ({ model: 'first', isAutoCompactEnabled: true, autoCompactThreshold: threshold }),
+  }
+  stubSession(on, project(), [], () => tokens, 0, [], undefined, 200_000, 'main', undefined, measurement)
+  on('session.measure', (_$, e) => ({ changed: e.changed }))
+  on('tool.call', { tool: 'Bash' }, () => ({ result: { stdout: '', stderr: '', interrupted: false } }) as never)
+  const run = async () => String((await $.tool.call({ tool: 'Bash', command: 'x' } as never)).context)
+  await run()
+  tokens = 140_000
+  remaining = 2
+  const delayed = run()
+  await lookup
+  threshold = 190_000
+  await $.session.measure({ context: { tokens, window: 200_000 }, rateLimits: [], changed: ['context'] })
+  release()
+  expect(await delayed).not.toContain('Shift now')
+  tokens = 159_600
+  expect(await run()).toContain('Shift now')
+})
+
+for (const outcome of ['dropped', 'stripped']) {
+  test('tools can deliver the final reminder after a prompt is ' + outcome, async ($, on) => {
+    let tokens = 10_000
+    stubSession(on, project(), [], () => tokens)
+    on('tool.call', { tool: 'Bash' }, () => ({ result: { stdout: '', stderr: '', interrupted: false } }) as never)
+    const run = async () => String((await $.tool.call({ tool: 'Bash', command: 'x' } as never)).context)
+    let offered = ''
+    on('prompt.submit', (_$, e) => {
+      offered = String(e.context)
+      return outcome === 'dropped' ? { drop: 'Cancelled' } : { text: e.text, context: [] }
+    })
+    await run()
+    tokens = 170_000
+    await $.prompt.submit({ text: 'go', origin: { kind: 'composer' }, wait: false })
+    expect(offered).toContain('Shift now')
+    expect(await run()).toContain('Shift now')
+    expect(await run()).not.toContain('Shift now')
+  })
+}
+
+test('keeping only the final reminder leaves the record notice for the next tool', async ($, on) => {
+  const files = project()
+  let tokens = 10_000
+  stubSession(on, files, [], () => tokens)
+  on('tool.call', { tool: 'Bash' }, () => ({ result: { stdout: '', stderr: '', interrupted: false } }) as never)
+  const run = async () => String((await $.tool.call({ tool: 'Bash', command: 'x' } as never)).context)
+  let offered: readonly string[] = []
+  on('prompt.submit', (_$, e) => {
+    offered = e.context ?? []
+    return { text: e.text, context: offered.filter(entry => entry.includes('Shift now')) }
+  })
+  await run()
+  files.set('/proj/.shift/USER.md', OWNER + '\n- Changed\n  Permanent')
+  tokens = 170_000
+  await $.prompt.submit({ text: 'go', origin: { kind: 'composer' }, wait: false })
+  expect(offered.some(entry => entry.includes('USER.md') && !entry.includes('Shift now'))).toBe(true)
+  expect(offered.some(entry => entry.includes('Shift now'))).toBe(true)
+  const result = await run()
+  expect(result).not.toContain('Shift now')
+  expect(result).toContain('USER.md')
+  expect(await run()).not.toContain('USER.md')
+})
+
+test('summary readings refresh on demand and across models without a breakdown on every tool', async ($, on) => {
+  let summary: { isAutoCompactEnabled: boolean; autoCompactThreshold?: number } | undefined
+  let calls = 0
+  let tokens = 20_000
+  let switchTo: string | undefined
+  let reported: string | undefined
+  const measurement = {
+    model: 'first',
+    summary: () => {
+      calls++
+      const model = reported ?? measurement.model
+      if (switchTo) measurement.model = switchTo
+      return summary && { model, ...summary }
+    },
+  }
+  stubSession(on, project(), [], () => tokens, 0, [], undefined, 200_000, 'main', undefined, measurement)
+  on('tool.call', { tool: 'Bash' }, () => ({ result: { stdout: '', stderr: '', interrupted: false } }) as never)
+  const bash = () => $.tool.call({ tool: 'Bash', command: 'x' } as never)
+  const status = async () => String((await $.tool.call({ tool: 'mcp__shift__shift_status' })).result)
+  expect(await status()).toContain('automatic threshold is unknown')
+  summary = { isAutoCompactEnabled: true, autoCompactThreshold: 160_000 }
+  expect(await status()).toContain('by itself at 160K')
+  const before = calls
+  await bash()
+  await bash()
+  expect(calls).toBe(before)
+  summary.autoCompactThreshold = 100_000
+  expect(await status()).toContain('by itself at 100K')
+  summary = { isAutoCompactEnabled: false, autoCompactThreshold: 100_000 }
+  expect(await status()).toContain('replacement is off')
+  summary = { isAutoCompactEnabled: true }
+  expect(await status()).toContain('automatic threshold is unknown')
+  summary.autoCompactThreshold = 100_000
+  reported = 'second'
+  expect(await status()).not.toContain('by itself at 100K')
+  reported = undefined
+  switchTo = 'second'
+  expect(await status()).not.toContain('by itself at 100K')
+  switchTo = undefined
+  tokens = 84_000
+  expect(String((await bash()).context)).toContain('Shift now')
+  expect(String((await bash()).context)).not.toContain('Shift hint')
+})

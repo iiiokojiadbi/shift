@@ -323,6 +323,39 @@ test('a doc changed between the prompt and its delivery keeps the change and is 
   expect(kept.looks.written).toEqual(['docs/a.md'])
 })
 
+test('a failed waiting letter lookup leaves the final reminder available to the next tool', async () => {
+  const { courier, kept, project, put } = await setUp()
+  await (await atPrompt(courier, { runStarts: true, owner: true })).delivered()
+  kept.reading.tokens = 850_000
+  project.actor = 'writer'
+  await put('history.db', '')
+  project.store.archive = async (_root, input) => {
+    if (JSON.parse(input ?? '{}').action === 'waiting') throw Error('Cannot check letter')
+    return '[]'
+  }
+  await expect(atPrompt(courier, { runStarts: true, owner: true })).rejects.toThrow('Cannot check letter')
+  expect((await afterTool(courier, [], TOOL)).join('')).toContain('Shift now')
+})
+
+test('a failed record checkpoint after delivery cannot undo a final reminder', async () => {
+  const { courier, kept, put } = await setUp()
+  await (await atPrompt(courier, { runStarts: true, owner: true })).delivered()
+  kept.reading.tokens = 850_000
+  await put('USER.md', OWNER + '\n- Changed\n  Permanent')
+  const told = await atPrompt(courier, { runStarts: true, owner: true })
+  expect(told.hint?.text).toContain('Shift now')
+  const update = courier.updateLooks.bind(courier)
+  courier.updateLooks = async () => {
+    throw Error('Checkpoint failed')
+  }
+  await expect(told.delivered()).rejects.toThrow('Checkpoint failed')
+  courier.updateLooks = update
+  expect(kept.gauge?.milestone).toBe('final')
+  const retry = await atPrompt(courier, { runStarts: true, owner: true })
+  expect(retry.notes.join('')).toContain('USER.md')
+  expect(retry.hint).toBeUndefined()
+})
+
 test('a broken task store cannot interrupt a shift, prompt or archive report', async () => {
   const { project, courier, put } = await setUp()
   project.actor = 'writer'

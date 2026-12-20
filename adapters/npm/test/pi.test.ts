@@ -3,6 +3,7 @@ import { execFileSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { mkdir, readdir, rename, rm, utimes, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
+import { BOARD, LETTER } from '../../../core/test/data'
 import shift from '../index'
 import { nodeStore } from '../store'
 import { historyRuntime } from './native-history'
@@ -62,6 +63,7 @@ function load(root: string, chars = 200_000, entries?: () => unknown[]) {
   const sent: (string | unknown[])[] = []
   let active = ['read', 'bash']
   const pi = {
+    getSettings: () => ({}),
     registerTool: (tool: Registered) => {
       tools.set(tool.name, tool)
       active.push(tool.name)
@@ -92,7 +94,7 @@ function load(root: string, chars = 200_000, entries?: () => unknown[]) {
     getContextUsage: () => ({ tokens: chars / 4, contextWindow: 200_000 }),
     compact: (options: { onComplete: (result: unknown) => void; onError: (error: Error) => void }) =>
       options.onComplete({ summary: 'DIGEST', tokensBefore: 300_000, estimatedTokensAfter: 20_000 }),
-    model: undefined,
+    model: undefined as { provider: string; id: string } | undefined,
   }
   // The let-go runs after the settled handler returns, as pi needs: the stand-in gives it time to end.
   const on = async (name: string, event: unknown = {}) => {
@@ -1079,4 +1081,29 @@ test('a fork from before the Sub marker keeps the source restriction in a new ru
       if (value === undefined) delete process.env[key]
       else process.env[key] = value
   }
+})
+
+test('pi uses the active session settings for model overrides, disabling and the retained tail', async () => {
+  const pi = load(
+    await project({
+      '.shift/BOARD.md': BOARD,
+      '.shift/letter.md': LETTER,
+      '.shift/settings.toml': 'commit = true',
+      '.pi/settings.json': '{"compaction":{"reserveTokens":80000}}',
+    }),
+    40_000,
+  )
+  await pi.on('session_start')
+  expect(await pi.call('shift_status')).toContain('by itself at 184K')
+  pi.api.getSettings = () => ({
+    compaction: { reserveTokens: 80_000, keepRecentTokens: 30_000, modelOverrides: { 'probe/special': { reserveTokens: 60_000 } } },
+  })
+  expect(await pi.call('shift_status')).toContain('by itself at 120K')
+  pi.ctx.model = { provider: 'probe', id: 'special' }
+  expect(await pi.call('shift_status')).toContain('by itself at 140K')
+  await expect(pi.call('shift', { review: 'no_changes_needed', letter: '.shift/letter.md', after: 'wait' })).rejects.toThrow(
+    'keeps its last 30K',
+  )
+  pi.api.getSettings = () => ({ compaction: { enabled: false } })
+  expect(await pi.call('shift_status')).toContain('replacement is off')
 })

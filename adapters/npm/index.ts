@@ -58,6 +58,7 @@ import {
   MAIN_SHIFT_TOOLS,
   mapCheckpoint,
   mayUseShiftTool,
+  measuredThreshold,
   MOD,
   normalizeReadInput,
   observeContext,
@@ -394,7 +395,7 @@ export default function shift(pi: ExtensionAPI): void {
             sessionId: async () => ctx.sessionManager.getSessionId(),
             now: async () => Date.now(),
             loop: loopOf(ctx),
-            cannotLetGo: async () => cannotLetGo(ctx),
+            cannotLetGo: async () => cannotLetGo(ctx, compaction(ctx).keepRecentTokens),
           }),
           continue: resumeOn(generation),
         }).run(tool, normalizeReadInput(tool.name, params as Record<string, unknown>))
@@ -823,6 +824,11 @@ export default function shift(pi: ExtensionAPI): void {
     }
   }
 
+  // The active settings include trust decisions and runtime overrides. Resolve model-specific values in pi.
+  function compaction(ctx: ExtensionContext) {
+    return SettingsManager.inMemory({ compaction: pi.getSettings().compaction }).getCompactionSettings(ctx.model)
+  }
+
   // The gauge in the extension's runtime; the history and the base read from the session. pi compacts by itself once
   // the free room falls under `reserveTokens`.
   function keeperOf(ctx: ExtensionContext, project: () => Promise<Project>): GaugeKeeper {
@@ -844,13 +850,13 @@ export default function shift(pi: ExtensionAPI): void {
       reading: async () => {
         const usage = ctx.getContextUsage()
         const window = usage?.contextWindow ?? ctx.model?.contextWindow ?? 0
-        const settings = SettingsManager.create(ctx.cwd).getCompactionSettings(ctx.model)
+        const settings = compaction(ctx)
 
         return {
           ...hintOptions((await project()).settings.hints),
           tokens: usage?.tokens ?? undefined,
           window,
-          threshold: settings.enabled ? window - settings.reserveTokens : undefined,
+          threshold: settings.enabled ? measuredThreshold(window, window - settings.reserveTokens) : null,
         }
       },
     }
@@ -889,8 +895,7 @@ function summarized(entry: SessionEntry): boolean {
 // pi lets go only of the messages before the cut it finds by keepRecentTokens, counted from the last let-go; with none
 // there — a history no bigger, the cut on its first message — it refuses as "session too small". The same cut is
 // found here, before the shift is accepted.
-function cannotLetGo(ctx: ExtensionContext): string | null {
-  const keep = SettingsManager.create(ctx.cwd).getCompactionSettings(ctx.model).keepRecentTokens
+function cannotLetGo(ctx: ExtensionContext, keep: number): string | null {
   const branch = ctx.sessionManager.getBranch()
   const last = branch.findLastIndex(entry => entry.type === 'compaction')
   const kept = last === -1 ? -1 : branch.findIndex(entry => entry.id === (branch[last] as CompactionEntry).firstKeptEntryId)

@@ -8,6 +8,7 @@ import {
   gaugeStatus,
   growthOf,
   hintOptions,
+  measuredThreshold,
   shiftBase,
 } from '../../../core/src/index'
 import { projectOf } from './disk'
@@ -16,18 +17,39 @@ import { projectOf } from './disk'
 const gauge = atom({ plugin: 'shift', key: 'gauge' } as const, FRESH_GAUGE)
 const limit = atom({ plugin: 'shift', key: 'limit' } as const, null)
 
-// The harness's own threshold, read once per window at the first reading: the breakdown that names it is an estimate
-// over everything, so not every time. Read only sometimes — once the window was half full, or when asked — it left a
-// restarted process stepping by the window where the hint before it had stepped by the threshold, and the hint came twice.
-// A model of another window is read anew; with the harness's own let-go off there is none, and the window stands for it.
-async function compactLimit($: EngineInterface, window: number): Promise<number | undefined> {
-  const known: { window: number; limit: number | null } | null = await read($, limit)
-  if (known !== null && known.window === window) return known.limit ?? undefined
-  const { breakdown } = (await $.session.usage({ breakdown: 'summary' })).context
-  const found = breakdown === undefined ? window : breakdown.isAutoCompactEnabled ? (breakdown.autoCompactThreshold ?? window) : null
-  await update($, limit, () => ({ window, limit: found }))
+export async function forgetLimit($: EngineInterface) {
+  await update($, limit, old => ({ revision: (old?.revision ?? 0) + 1 }))
+}
 
-  return found ?? undefined
+// A summary is local, but it walks the history. Reuse it between tools in the same turn.
+async function measurement($: EngineInterface) {
+  const stale = { tokens: undefined, window: 0, threshold: undefined }
+  const model = await $.session.model()
+  const { tokens, window } = (await $.session.usage()).context
+  if (tokens === undefined) return { tokens, window, threshold: undefined }
+  const known = await read($, limit)
+  if (known?.sample?.window === window && known.sample.model === model) {
+    if ((await $.session.model()) !== model) return stale
+    // A second read can reuse this hook's snapshot. An update retries against a concurrent invalidation.
+    const latest = await update($, limit, current => current)
+    if (latest?.revision !== known.revision) return stale
+    return { tokens, window, threshold: known.sample.threshold }
+  }
+  const revision = known?.revision ?? 0
+  const usage = await $.session.usage({ breakdown: 'summary' }).catch(() => undefined)
+  const breakdown = usage?.context.breakdown
+  if ((usage && usage.context.window !== window) || (breakdown && breakdown.model !== model) || (await $.session.model()) !== model)
+    return stale
+  const threshold =
+    breakdown?.isAutoCompactEnabled === false
+      ? null
+      : breakdown?.isAutoCompactEnabled
+        ? measuredThreshold(window, breakdown.autoCompactThreshold)
+        : undefined
+  const saved = await update($, limit, old =>
+    (old?.revision ?? 0) === revision ? { revision, sample: { model, window, threshold } } : old,
+  )
+  return saved?.revision === revision ? { tokens, window, threshold } : stale
 }
 
 // What a row added to the stretch's history, by where it came from.
@@ -35,7 +57,8 @@ export async function countGrowth($: EngineInterface, source: string, content: u
   await countChars(keeperOf($), source, contentChars(content))
 }
 
-export function statusText($: EngineInterface): Promise<string> {
+export async function statusText($: EngineInterface): Promise<string> {
+  await forgetLimit($)
   return gaugeStatus(keeperOf($))
 }
 
@@ -48,15 +71,9 @@ export function keeperOf($: EngineInterface): GaugeKeeper {
     },
     history: async () => growthOf(await $.session.messages({ as: 'api' })),
     base: async () => shiftBase(await projectOf($), await $.session.id()),
-    reading: async () => {
-      const { tokens, window } = (await $.session.usage()).context
-
-      return {
-        ...hintOptions((await projectOf($)).settings.hints),
-        tokens,
-        window,
-        threshold: tokens === undefined ? undefined : await compactLimit($, window),
-      }
-    },
+    reading: async () => ({
+      ...hintOptions((await projectOf($)).settings.hints),
+      ...(await measurement($)),
+    }),
   }
 }

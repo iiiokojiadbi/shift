@@ -29,6 +29,11 @@ test('transcript reminders and status follow the usable window when it changes',
   expect(await report(258_400, 205_632)).toContain('Shift now')
   expect(await report(258_400, 208_000)).toBeNull()
   expect(await report(1_000_000, 210_000)).toBeNull()
+  expect(status(usage)).toContain('Final reminder already given')
+  expect(status(usage)).toContain('automatic threshold is unknown')
+  expect(await report(1_000_000, 840_000)).toBeNull()
+  await sample(usage, transcript, true)
+  expect(await report(1_000_000, 20_000)).toBeNull()
   expect(status(usage)).toContain('final at 840K')
   expect(status(usage, false)).toContain('no soft hint before the final')
   expect(await report(1_000_000, 600_000, false)).toBeNull()
@@ -110,8 +115,26 @@ test('resizing the window does not replay a progress step absorbed by either rem
     expect(await report(window, crossing - 50_000)).toContain('Context estimate:')
     expect(await report(window, crossing)).toContain(reminder)
     expect(await report(next, crossing)).toBeNull()
-    expect(await report(next, crossing + 50_000)).toContain('Context estimate:')
+    const progress = await report(next, crossing + 50_000)
+    if (reminder === 'Shift now') expect(progress).toBeNull()
+    else expect(progress).toContain('Context estimate:')
   }
+})
+
+test('an aborted final reminder releases its progress step', async () => {
+  const transcript = join(await scratch('aborted-progress'), 'rollout')
+  const state = freshSample()
+  async function report(total_tokens: number) {
+    const info = { model_context_window: 475_000, last_token_usage: { total_tokens } }
+    await appendFile(transcript, JSON.stringify({ payload: { type: 'token_count', info } }) + '\n')
+    return sample(state, transcript, false, { soft: true, progress: true }, 'first')
+  }
+  expect(await report(10_000)).toBeNull()
+  expect(await report(210_000)).toContain('Context estimate:')
+  expect(await report(410_000)).toContain('Shift now')
+  await appendFile(transcript, '{"type":"event_msg","payload":{"type":"turn_aborted","turn_id":"first"}}\n')
+  expect(await report(210_000)).toBeNull()
+  expect(await report(260_000)).toContain('~215K tokens left')
 })
 
 test('an interrupted final hint retries with the current support level', async () => {
@@ -127,5 +150,32 @@ test('an interrupted final hint retries with the current support level', async (
     const next = level === 1 ? 3 : 1
     expect(await sample(usage, transcript, false, undefined, 'b', next)).toContain(next === 3 ? 'Shift now' : 'Update the board')
     expect(await sample(usage, transcript, false, undefined, 'b', next)).toBeNull()
+  }
+})
+
+test('a resize in the same sample or after cancellation cannot claim an undelivered final', async () => {
+  const root = await scratch('codex-window')
+  const row = (model_context_window: number, total_tokens: number) =>
+    JSON.stringify({ payload: { type: 'token_count', info: { model_context_window, last_token_usage: { total_tokens } } } }) + '\n'
+  for (const interrupted of [false, true]) {
+    const transcript = join(root, String(interrupted))
+    const state = freshSample()
+    await appendFile(transcript, row(258_400, 10_000) + row(258_400, 206_000))
+    if (interrupted) {
+      expect(await sample(state, transcript, false, undefined, 'first')).toContain('Shift now')
+      await appendFile(transcript, '{"type":"event_msg","payload":{"type":"turn_aborted","turn_id":"first"}}\n')
+    }
+    await appendFile(transcript, row(475_000, 210_000))
+    expect(await sample(state, transcript, false, undefined, 'second')).toBeNull()
+    expect(status(state)).toContain('next soft hint at 300K')
+    await appendFile(transcript, row(475_000, 300_000))
+    expect(await sample(state, transcript, false)).toContain('grown by')
+    await appendFile(transcript, row(475_000, 410_000))
+    expect(await sample(state, transcript, false)).toContain('Shift now')
+    await appendFile(transcript, '{"type":"event_msg","payload":{"type":"turn_aborted"}}\n' + row(1_000_000, 420_000))
+    expect(await sample(state, transcript, false)).toBeNull()
+    expect(state.gauge.milestone).toBe('soft')
+    await appendFile(transcript, row(1_000_000, 840_000))
+    expect(await sample(state, transcript, false)).toContain('Shift now')
   }
 })

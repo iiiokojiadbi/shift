@@ -4,7 +4,9 @@ export type ShiftReview = 'updated' | 'no_changes_needed'
 export type Gauge = {
   base: number | null
   hinted: number | null
+  milestone?: 'soft' | 'final'
   progressAt?: number
+  offeredHint?: { id: number; milestone?: 'soft' | 'final' }
   offeredProgress?: number
   offeredRecovery?: number
   unassisted: boolean
@@ -152,8 +154,8 @@ declare module 'claude-code' {
       gauge: Gauge
       // Session awaiting an automatic compact_boundary after classic.PostCompact.
       autoBoundary: string | null
-      // The harness's own let-go threshold and the window it was read for; a null limit when it lets nothing go by itself.
-      limit: { window: number; limit: number | null } | null
+      // The generation also invalidates a summary still being computed when the settings change.
+      limit: { revision: number; sample?: { model: string; window: number; threshold?: number | null } } | null
       // false when the project's settings turn the mod off.
       enabled: boolean
       nonTerminal: boolean

@@ -93,6 +93,7 @@ import {
   type WorkerWatch,
 } from '../../core/src/index'
 import { hasArchive } from '../../core/src/saved'
+import { limitRpc, modelKey, sessionLimits } from './opencode-limits'
 import { projectAt, startupPort } from './store'
 
 type Definition = Plugin.Plugin
@@ -109,6 +110,8 @@ const CHARS_PER_TOKEN = 4
 const CONTINUED = `${MOD}: the letter and the records`
 // How long the owner's message waits for a shift's let-go before it goes as it is.
 const HOLD_LIMIT = 10 * 60_000
+// Attachment preparation may fail without an inbox event. Recheck history before retrying.
+const ADMISSION_WAIT = 10_000
 
 type WorkerState = WorkerMemory & { offer?: { messageID: string; notice: string; watch?: WorkerWatch } }
 const workerKey = (id: string) => `worker-block:${id}`
@@ -122,6 +125,9 @@ type WaitOffer = {
   digest: string
   noteDigest: string | null
 }
+
+type PendingNotes = { id: string; text: string; confirm: () => Promise<void> }
+type PendingHint = PendingNotes & { hint: NonNullable<Awaited<ReturnType<typeof atPrompt>>['hint']>; expires?: number }
 
 // What the plugin keeps of one session; the plugin is one per project, shared by its sessions.
 type Session = {
@@ -139,7 +145,8 @@ type Session = {
   waitOffers: WaitOffer[]
   admitted: WaitOffer | null
   starting?: ShiftStart | undefined
-  pendingNotes?: { id: string; text: string; confirm: () => Promise<void> }
+  pendingNotes?: PendingNotes
+  queuedHint?: PendingHint
   receiving: Promise<void>
   gauge: Gauge
   looks: Looks
@@ -221,7 +228,25 @@ const plugin: Definition = {
     const sessions = new Map<string, Promise<Session>>()
     const parents = new Map<string, string | null>()
     const forks = new Map<string, string>()
-    const windows = new Map<string, { window: number; threshold: number | undefined }>()
+    const windows = new Map<string, number>()
+    const reports = sessionLimits()
+    if (launch === 'main' && ctx.rpc) {
+      await ctx.rpc
+        .register(limitRpc, {
+          begin: async input => {
+            if (!commandsShown || !input || typeof input !== 'object' || !('sessionID' in input) || typeof input.sessionID !== 'string')
+              return null
+            const { sessionID } = input
+            const current = reports.watch(sessionID)
+            const info = await ctx.session.get({ sessionID })
+            if (info.location.directory !== root || info.parentID || (await sessionRole(sessionID)) !== 'main') return null
+            const model = info.model ?? (await ctx.model.default())?.data
+            return model && current() ? reports.begin(sessionID, modelKey(model)) : null
+          },
+          report: async input => reports.report(input),
+        })
+        .catch(() => undefined)
+    }
     const outside = new Map<string, Note[]>()
     let stopped = false
 
@@ -501,16 +526,28 @@ const plugin: Definition = {
     }
 
     async function confirmNotes(sessionID: string, session: Session) {
+      if (!session.pendingNotes && !session.queuedHint) return
+      const messages = await ctx.session.context({ sessionID }).catch(() => undefined)
+      if (!messages) return
+      const queued = session.queuedHint
+      if (queued) {
+        const message = messages.find(m => m.type === 'user' && m.id === queued.id)
+        if (message?.type === 'user') {
+          session.queuedHint = undefined
+          if (message.text.includes(queued.text)) await queued.confirm()
+          else if (message.text.includes(queued.hint.text)) await queued.hint.confirm()
+          else await queued.hint.cancel()
+        } else if (queued.expires !== undefined && Date.now() >= queued.expires) {
+          // Preparation can fail without an inbox event. Only an admitted message can wait indefinitely.
+          session.queuedHint = undefined
+          await queued.hint.cancel()
+        }
+      }
       const pending = session.pendingNotes
-      if (!pending) return
-      const messages = await ctx.session.context({ sessionID }).catch(() => [])
-      if (
-        pending !== session.pendingNotes ||
-        !messages.some(m => m.type === 'user' && m.id === pending.id && m.text.includes(pending.text))
-      )
-        return
-      session.pendingNotes = undefined
-      await pending.confirm()
+      if (pending && messages.some(m => m.type === 'user' && m.id === pending.id && m.text.includes(pending.text))) {
+        session.pendingNotes = undefined
+        await pending.confirm()
+      }
     }
 
     async function countsNote(session: Session, project: Project) {
@@ -570,27 +607,24 @@ const plugin: Definition = {
       }
     }
 
-    // The model's window and where opencode lets the history go by itself: the window less max(15%, 16K), its default,
-    // or the `buffer` given unless it leaves nothing. Kept per model: a session that changes its model is read anew.
-    async function limits(sessionID: string): Promise<{ window: number; threshold: number | undefined }> {
+    async function limits(sessionID: string) {
+      const unknown = { window: 0, threshold: undefined }
+      const current = reports.watch(sessionID)
       const info = await ctx.session.get({ sessionID }).catch(() => undefined)
-      // A session that names no model runs on the configured default.
-      const fallback = info?.model === undefined ? (await ctx.model.default().catch(() => undefined))?.data : undefined
-      const ref = info?.model ?? (fallback == null ? undefined : { id: fallback.id, providerID: fallback.providerID })
-      if (ref === undefined) return { window: 0, threshold: undefined }
-      const key = `${ref.providerID}/${ref.id}`
-      const known = windows.get(key)
-      if (known !== undefined) return known
-      const models = (await ctx.model.list().catch(() => undefined))?.data ?? []
-      const model = models.find(each => each.id === ref.id && each.providerID === ref.providerID)
-      const window = model?.limit.input || model?.limit.context || 0
-      if (window === 0) return { window: 0, threshold: undefined }
-      const given = typeof ctx.options.buffer === 'number' && ctx.options.buffer < window ? ctx.options.buffer : undefined
-      const buffer = given ?? Math.max(Math.floor(window * 0.15), window >= 32_000 ? 16_000 : 0)
-      const found = { window, threshold: window - buffer }
-      windows.set(key, found)
-
-      return found
+      if (!info) return unknown
+      const ref = info.model ?? (await ctx.model.default().catch(() => undefined))?.data
+      if (!ref || !current()) return unknown
+      const key = modelKey(ref)
+      let window = windows.get(key)
+      if (!window) {
+        const models = (await ctx.model.list().catch(() => undefined))?.data ?? []
+        const model = models.find(each => each.id === ref.id && each.providerID === ref.providerID)
+        const sizes = [model?.limit.input, model?.limit.context].filter((n): n is number => typeof n === 'number' && n > 0)
+        if (!sizes.length || !current()) return unknown
+        window = Math.min(...sizes)
+        windows.set(key, window)
+      }
+      return { window, threshold: reports.read(sessionID, key, window) }
     }
 
     // opencode lets go through a compaction the runner takes once the session is idle; the Hold rides on its hook.
@@ -672,7 +706,7 @@ const plugin: Definition = {
       const session = await state(event.sessionID)
       const project = await refresh(event.sessionID, session)
       if (!session.enabled) return
-      if (session.pendingNotes) await receive(session, () => confirmNotes(event.sessionID, session))
+      if (session.pendingNotes || session.queuedHint) await receive(session, () => confirmNotes(event.sessionID, session))
       for (const row of session.rows.splice(0)) await tell(event.sessionID, row.text, row.level)
       if (session.block === undefined) {
         if (!(await staleLayout(project))) await refreshDocs(project, { tocs: false })
@@ -765,41 +799,51 @@ const plugin: Definition = {
           }
           const courier = courierOf(sessionID, project)
           await countGrowth(courier.gauge, SOURCES.owner, event.prompt.text.length)
-          const told = await atPrompt(courier, { runStarts: !session.busy, owner: true })
-          if (told.waiting && isSaved(told.waiting)) {
-            const counts = await countsNote(session, await project())
-            if (counts) told.notes.unshift(counts)
-            told.start = startWithCounts(told.start, counts)
-          }
-          if ((await sessionRole(sessionID)) !== 'main') return
-          if (told.notes.length === 0) return told.delivered()
-          const noteDigest = waitNoteDigest(session.loop.note)
-          const text = told.notes.join('\n\n')
-          // After a shift the owner's words follow its message, marked as held for it, as in the other harnesses.
-          event.prompt.text = held ? `${text}\n\n${HELD_NOTE([event.prompt.text])}` : `${event.prompt.text}\n\n${text}`
-          const files = told.attachments as typeof event.prompt.files
-          if (files?.length) event.prompt.files = [...files, ...(event.prompt.files ?? [])]
-          await countGrowth(courier.gauge, SOURCES.attachments, text.length)
-          const waitText = told.notes.at(-1)
-          if (told.waiting !== undefined && waitText !== undefined) {
-            // A later hook or attachment preparation can still fail. Record the offer before returning to the host.
-            const offers = session.waitOffers.filter(offer => offer.waiting === told.waiting && offer.messageID !== event.messageID)
-            offers.push({
-              ...(told.start &&
-                (await (await project()).store.exists(root + '/.shift/workspace-id').catch(() => false)) && { start: told.start }),
-              messageID: event.messageID,
-              waiting: told.waiting,
-              prefix: waitText.slice(0, 24),
-              length: waitText.length,
-              digest: promptDigest(waitText),
-              noteDigest,
-            })
-            await saveWaitOffers(sessionID, session, offers)
-          } else if (session.waitOffers.length) await saveWaitOffers(sessionID, session, [])
-          if (event.messageID) session.pendingNotes = { id: event.messageID, text, confirm: () => told.delivered(false) }
-          else {
-            if (told.start) session.starting = told.start
-            await told.delivered(false)
+          const told = await atPrompt(courier, { runStarts: !session.busy, owner: true, hintQueued: !!session.queuedHint })
+          try {
+            if (told.waiting && isSaved(told.waiting)) {
+              const counts = await countsNote(session, await project())
+              if (counts) told.notes.unshift(counts)
+              told.start = startWithCounts(told.start, counts)
+            }
+            if ((await sessionRole(sessionID)) !== 'main') return told.hint?.cancel()
+            if (told.notes.length === 0) return told.delivered()
+            const noteDigest = waitNoteDigest(session.loop.note)
+            const text = told.notes.join('\n\n')
+            await countGrowth(courier.gauge, SOURCES.attachments, text.length)
+            const waitText = told.notes.at(-1)
+            if (told.waiting !== undefined && waitText !== undefined) {
+              // A later hook or attachment preparation can still fail. Record the offer before returning to the host.
+              const offers = session.waitOffers.filter(offer => offer.waiting === told.waiting && offer.messageID !== event.messageID)
+              offers.push({
+                ...(told.start &&
+                  (await (await project()).store.exists(root + '/.shift/workspace-id').catch(() => false)) && { start: told.start }),
+                messageID: event.messageID,
+                waiting: told.waiting,
+                prefix: waitText.slice(0, 24),
+                length: waitText.length,
+                digest: promptDigest(waitText),
+                noteDigest,
+              })
+              await saveWaitOffers(sessionID, session, offers)
+            } else if (session.waitOffers.length) await saveWaitOffers(sessionID, session, [])
+            // Leave the host's input untouched if saving the offer fails.
+            event.prompt.text = held ? `${text}\n\n${HELD_NOTE([event.prompt.text])}` : `${event.prompt.text}\n\n${text}`
+            const files = told.attachments as typeof event.prompt.files
+            if (files?.length) event.prompt.files = [...files, ...(event.prompt.files ?? [])]
+            if (event.messageID) {
+              const pending = { id: event.messageID, text, confirm: () => told.delivered(false) }
+              // Another prompt can be prepared before the first enqueue event reaches us.
+              if (told.hint) session.queuedHint = { ...pending, hint: told.hint, expires: Date.now() + ADMISSION_WAIT }
+              else session.pendingNotes = pending
+            } else {
+              if (told.start) session.starting = told.start
+              await told.delivered(false)
+            }
+          } catch (error) {
+            // No inbox event will release an offer if preparation itself failed.
+            await told.hint?.cancel()
+            throw error
           }
         })
       })
@@ -845,7 +889,10 @@ const plugin: Definition = {
         }
         return
       }
-      if (!(await state(sessionID)).enabled) return
+      const session = await state(sessionID)
+      if (!session.enabled) return
+      if (done && session.queuedHint?.expires !== undefined && Date.now() >= session.queuedHint.expires)
+        await receive(session, () => confirmNotes(sessionID, session))
       const courier = courierOf(sessionID)
       if (done !== null) await countGrowth(courier.gauge, event.tool, contentChars(done.content))
       const matched = outside.has(event.id)
@@ -1012,7 +1059,13 @@ const plugin: Definition = {
         inputID?: string
         item?: { type: string; payload?: { text?: string } }
       }
+      if (event.type === 'config.updated' || event.type === 'model.updated') {
+        windows.clear()
+        reports.invalidate()
+        return
+      }
       if (typeof data.sessionID !== 'string') return
+      if (['session.model.selected', 'session.deleted', 'session.moved'].includes(event.type)) reports.invalidate(data.sessionID)
       if ((await sessionRole(data.sessionID)) === 'worker') {
         if (event.type === 'session.compaction.ended' || event.type === 'session.revert.committed') {
           await keep(workerKey(data.sessionID), null)
@@ -1040,6 +1093,13 @@ const plugin: Definition = {
         event.type === 'session.compaction.ended'
       ) {
         await receive(session, async () => {
+          const all = event.type !== 'session.inbox.cancelled'
+          if (all || session.pendingNotes?.id === data.inboxID) session.pendingNotes = undefined
+          const queued = session.queuedHint
+          if (queued && (all || queued.id === data.inboxID)) {
+            session.queuedHint = undefined
+            await queued.hint.cancel()
+          }
           if (session.admitted && (event.type !== 'session.inbox.cancelled' || session.admitted.messageID === data.inboxID))
             await saveWaitOffers(data.sessionID, session, session.waitOffers, null)
         }).catch(() => {})
@@ -1050,6 +1110,16 @@ const plugin: Definition = {
           if (text === undefined || data.inboxID === undefined) return
           const { sessionID, inboxID } = data
           await receive(session, async () => {
+            // An admitted prompt can wait behind running tools and still be cancelled.
+            // Keep its reservation separate while preparing the next user message.
+            const queued = session.queuedHint
+            if (queued?.id === inboxID) {
+              if (text.includes(queued.hint.text)) delete queued.expires
+              else {
+                session.queuedHint = undefined
+                await queued.hint.cancel()
+              }
+            }
             const offer = session.waitOffers.find(offer => matchesWaitOffer(offer, inboxID, text))
             if (offer) await confirmWait(sessionID, session, offer, await projectAt(root, sessionID))
           })
@@ -1078,7 +1148,6 @@ const plugin: Definition = {
           session.lastEnd = event.id
           session.gauge = letGoGauge(data.reason === 'auto')
           session.fill = undefined
-          session.pendingNotes = undefined
           session.starting = undefined
           session.block = undefined
           session.looks = { ...session.looks, map: undefined, mapNotes: [] }
@@ -1092,7 +1161,6 @@ const plugin: Definition = {
           await saveContext(data.sessionID, session)
           return
         case 'session.revert.committed':
-          session.pendingNotes = undefined
           session.starting = undefined
           session.block = undefined
           session.looks = { ...FRESH_LOOKS, ownerStarted: session.looks.ownerStarted }

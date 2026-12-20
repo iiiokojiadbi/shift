@@ -29,6 +29,8 @@
     "omp.ts",
     "omp-turn.ts",
     "server.ts",
+    "tui.ts",
+    "opencode-limits.ts",
     "store.ts",
     "core",
     "README.md",
@@ -36,6 +38,7 @@
   ],
   "exports": {
     "./server": "./server.ts",
+    "./tui": "./tui.ts",
     "./package.json": "./package.json"
   },
   "omp": {

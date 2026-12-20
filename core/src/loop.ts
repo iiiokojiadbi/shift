@@ -120,7 +120,7 @@ export async function loopHint(loop: Loop, gauge: GaugeKeeper): Promise<string |
 }
 
 // The same, offered with the next prompt and given once `take` says it went.
-export async function loopOffer(loop: Loop, gauge: GaugeKeeper): Promise<{ text: string; take(): Promise<void> } | null> {
+export async function loopOffer(loop: Loop, gauge: GaugeKeeper) {
   if ((await loop.read()).pending !== null) return null
 
   return offerHint(gauge)

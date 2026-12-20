@@ -110,10 +110,11 @@ test('the status names no soft hint the rule would hold back', async () => {
 
 test('a hint offered with a prompt never takes the count back below a hint given since', async () => {
   const at = (tokens: number) => keeper({ tokens, window: 1_000_000, threshold: undefined })
-  const offered = at(850_000)
-  offered.kept.gauge = { ...FRESH_GAUGE, base: 20_000, hinted: 600_000, whole: true }
+  const offered = at(600_000)
+  offered.kept.gauge = { ...FRESH_GAUGE, base: 20_000, whole: true }
   const hint = await offerHint(offered.port)
-  expect(hint?.text).toContain('850K of 1000K')
+  expect(hint?.text).toContain('grown by')
+  expect(await takeHint(offered.port)).toBeNull()
   const later = at(900_000)
   later.kept.gauge = offered.kept.gauge
   expect(await takeHint(later.port)).toContain('900K of 1000K')
@@ -184,4 +185,93 @@ test('restart restores the exact base across a progress boundary', async () => {
   expect(await takeHint(port)).toBeNull()
   reading.tokens = 120_600
   expect(await takeHint(port)).toContain('Context estimate:')
+})
+
+test('a lower threshold after a soft hint still triggers a final, including after a dropped offer', async () => {
+  const reading: Reading = { tokens: 10_000, window: 1_000_000, threshold: undefined }
+  const { port, kept } = keeper(reading)
+  await takeHint(port)
+  reading.tokens = 600_000
+  const soft = await offerHint(port)
+  expect(soft?.text).toContain('grown by')
+  reading.threshold = 690_000
+  reading.tokens = 601_000
+  await soft?.take()
+  expect(kept.gauge?.milestone).toBe('soft')
+  const dropped = await offerHint(port)
+  expect(dropped?.text).toContain('601K of 690K')
+  expect(await takeHint(port)).toBeNull()
+  const retry = await offerHint(port)
+  expect(retry?.text).toContain('Shift now')
+  await dropped?.cancel()
+  await dropped?.take()
+  expect(kept.gauge?.milestone).toBe('soft')
+  expect(await takeHint(port)).toBeNull()
+  await retry?.take()
+  expect(await takeHint(port)).toBeNull()
+  expect(kept.gauge?.milestone).toBe('final')
+})
+
+test('cancelling a prompt returns its reserved recovery, estimate or reminder to tools', async () => {
+  const reading: Reading = { tokens: 10_000, window: 1_000_000, threshold: undefined, progress: true }
+  const { port, kept } = keeper(reading)
+  kept.gauge = letGoGauge(true)
+  for (const tokens of [10_000, 60_000, 600_000, 840_000]) {
+    reading.tokens = tokens
+    const prompt = await offerHint(port)
+    if (!prompt) throw Error('Expected a reserved hint')
+    expect(await takeHint(port)).toBeNull()
+    await prompt.cancel()
+    expect(await takeHint(port)).toBe(prompt.text)
+    await prompt.take()
+    expect(await takeHint(port)).toBeNull()
+  }
+})
+
+test('an old prompt receipt cannot claim a final in a new stretch with the same base', async () => {
+  const reading: Reading = { tokens: 840_000, window: 1_000_000, threshold: undefined, progress: true }
+  const { port, kept } = keeper(reading)
+  kept.gauge = { ...letGoGauge(false), base: 10_000 }
+  const old = await offerHint(port)
+  expect(old?.text).toContain('Shift now')
+  expect(await takeHint(port)).toBeNull()
+  kept.gauge = { ...letGoGauge(false), base: 10_000 }
+  await old?.take()
+  expect(await takeHint(port)).toContain('Shift now')
+})
+
+test('a final survives missing or disabled automation, but a new stretch resets both milestones', async () => {
+  const reading: Reading = { tokens: 520_000, window: 1_000_000, threshold: 690_000, progress: true }
+  const { port, kept } = keeper(reading)
+  await takeHint(port)
+  reading.tokens = 579_600
+  expect(await takeHint(port)).toContain('Shift now')
+  reading.threshold = undefined
+  reading.tokens = 650_000
+  expect(await gaugeStatus(port)).toContain('Final reminder already given')
+  expect(await takeHint(port)).toBeNull()
+  reading.tokens = 840_000
+  expect(await takeHint(port)).toBeNull()
+  reading.threshold = null
+  expect(await gaugeStatus(port)).toContain('replacement is off')
+  expect(await takeHint(port)).toBeNull()
+  reading.tokens = 1_000
+  await takeHint(port)
+  expect(kept.gauge?.milestone).toBeUndefined()
+  reading.tokens = 51_000
+  expect(await takeHint(port)).toContain('left in the reported window')
+  reading.tokens = 840_000
+  expect(await takeHint(port)).toContain('replacement is off')
+})
+
+test('a legacy checkpoint is interpreted once, even when status sees it first', async () => {
+  const reading: Reading = { tokens: 600_000, window: 1_000_000, threshold: undefined }
+  const { port, kept } = keeper(reading)
+  kept.gauge = { ...letGoGauge(false), base: 10_000, hinted: 600_000 }
+  await gaugeStatus(port)
+  reading.threshold = 690_000
+  expect(await takeHint(port)).toContain('Shift now')
+  reading.threshold = undefined
+  reading.tokens = 840_000
+  expect(await takeHint(port)).toBeNull()
 })
