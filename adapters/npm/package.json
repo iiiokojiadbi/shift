@@ -2,7 +2,7 @@
   "name": "@iiiokojiadbi/shift",
   "version": "0.73.0",
   "description": "Shift helps coding agents build on what they learn in a project. They annotate docs, share tested solutions and resume long tasks from their own notes.",
-  "license": "MIT",
+  "license": "SEE LICENSE IN LICENSE",
   "type": "module",
   "homepage": "https://github.com/iiiokojiadbi/shift#readme",
   "bugs": {

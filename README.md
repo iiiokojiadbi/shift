@@ -5,7 +5,7 @@
 [Русский](README.ru.md) · [Install and update](docs/install.md) · [Workflow](docs/workflow.md) · [Changelog](CHANGELOG.md)
 
 [![npm](https://img.shields.io/npm/v/@iiiokojiadbi/shift)](https://www.npmjs.com/package/@iiiokojiadbi/shift)
-[![license](https://img.shields.io/npm/l/@iiiokojiadbi/shift)](LICENSE)
+[![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](LICENSE)
 
 You give the agent a task. As it works, it [annotates the documentation](docs/workflow.md#use-shadow-docs), records how it verified a solution and explains mistakes worth avoiding. The next agent working in the same directory can find those notes through the project map, even in a new chat. The agents maintain the notes themselves.
 
@@ -114,4 +114,8 @@ Run it inside a started project to open that project, or elsewhere to browse the
 
 The implementation changes frequently, and the project has no fixed development roadmap.
 
-[Workspace](docs/workspace.md) · [Records and privacy](docs/records.md) · [How a shift works](docs/concept.md) · [Host behavior](docs/adapters.md) · [Contributing](AGENTS.md) · [MIT License](LICENSE)
+[Workspace](docs/workspace.md) · [Records and privacy](docs/records.md) · [How a shift works](docs/concept.md) · [Host behavior](docs/adapters.md) · [Contributing](AGENTS.md)
+
+## License
+
+Shift uses [MITNC-1.0](LICENSE). Section 2 lists the excluded parties and explains how the restrictions apply to redistribution and derivative works. Independent users can choose their own tools under the terms of section 2(c). Third-party components keep their own licenses.

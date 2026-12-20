@@ -31,9 +31,18 @@ try {
   const readme = await readFile(join(root, 'README.md'), 'utf8')
   assert.ok(readme.includes(`/blob/${man.gitHead}/README.ru.md`))
   assert.ok(readme.includes(`/blob/${man.gitHead}/docs/install.md`))
+  assert.ok(readme.includes(`/blob/${man.gitHead}/LICENSE)`))
+  const license = await readFile(join(root, 'LICENSE'), 'utf8')
+  assert.equal(license, await readFile(new URL('../LICENSE', import.meta.url), 'utf8'))
+  const identifier = license.match(/^SPDX-License-Identifier: (.+)$/m)?.[1]
+  assert.ok(identifier, 'Missing SPDX identifier in LICENSE')
+  assert.equal(man.license, 'SEE LICENSE IN LICENSE')
   assert.match(man.gitHead, /^[a-f0-9]{40}$/)
-  for (const file of ['.claude-plugin/plugin.json', '.codex-plugin/plugin.json'])
-    assert.equal((await json(join(root, file))).version, man.version)
+  for (const file of ['.claude-plugin/plugin.json', '.codex-plugin/plugin.json']) {
+    const plugin = await json(join(root, file))
+    assert.equal(plugin.version, man.version)
+    assert.equal(plugin.license, identifier, `License mismatch in ${file}`)
+  }
   for (const path of [
     man.pi.extensions[0],
     man.omp.extensions[0],

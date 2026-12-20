@@ -1,6 +1,7 @@
 {
   "name": "shift",
   "private": true,
+  "license": "SEE LICENSE IN LICENSE",
   "type": "module",
   "scripts": {
     "build": "bun scripts/build.ts",
