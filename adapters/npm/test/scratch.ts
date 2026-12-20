@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process'
 import { mkdir, mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -6,19 +7,33 @@ import { join } from 'node:path'
 // `afterAll(cleanup)`, and what a broken run leaves stays in that one folder.
 const made: string[] = []
 const clientEnv = ['HOME', 'USERPROFILE', 'SHIFT_PROFILE', 'SHIFT_PI_MAIN', 'HC_TERMINAL_ID', 'HC_PARENT']
-let original: Map<string, string | undefined> | undefined
+const original = new Map<string, string | undefined>()
+
+function clearEnv(keys: string[]) {
+  for (const key of keys) {
+    if (!original.has(key)) original.set(key, process.env[key])
+    delete process.env[key]
+  }
+}
+
+// A commit hook can redirect even `git -C <fixture> init` to the caller's repository.
+// Isolate the whole test worker so the store and installed hooks use the same repository as the fixture.
+export function isolateGit() {
+  if (!Object.keys(process.env).some(key => key.startsWith('GIT_'))) return
+  clearEnv(execFileSync('git', ['rev-parse', '--local-env-vars'], { encoding: 'utf8' }).trim().split(/\s+/))
+}
 
 // Every host in the suite must start outside the developer's session and client preferences.
 export async function isolateClients() {
   const home = await scratch('clients')
   await isolateWorkspace()
-  for (const key of clientEnv) original!.set(key, process.env[key])
-  for (const key of clientEnv) delete process.env[key]
+  clearEnv(clientEnv)
   process.env.HOME = process.env.USERPROFILE = home
 }
 
 export async function isolateWorkspace() {
-  original = new Map([['SHIFT_WORKSPACE_HOME', process.env.SHIFT_WORKSPACE_HOME]])
+  isolateGit()
+  clearEnv(['SHIFT_WORKSPACE_HOME'])
   process.env.SHIFT_WORKSPACE_HOME = await scratch('workspace')
 }
 
@@ -41,10 +56,10 @@ export async function scratch(prefix: string): Promise<string> {
 }
 
 export async function cleanup(): Promise<void> {
-  for (const [key, value] of original ?? []) {
+  for (const [key, value] of original) {
     if (value === undefined) delete process.env[key]
     else process.env[key] = value
   }
-  original = undefined
+  original.clear()
   await Promise.all(made.splice(0).map(dir => rm(dir, { recursive: true, force: true })))
 }

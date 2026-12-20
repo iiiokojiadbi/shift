@@ -1,9 +1,13 @@
-import { expect, onTestFinished } from 'bun:test'
+import { afterAll, beforeAll, expect, onTestFinished } from 'bun:test'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { createServer } from 'node:net'
 import { join } from 'node:path'
+import { cleanup, isolateGit } from '../../adapters/npm/test/scratch.ts'
 import { workspaceEndpoint } from '../server/lifecycle.mjs'
+
+beforeAll(isolateGit)
+afterAll(cleanup)
 
 async function freePort() {
   const probe = createServer().listen(0, '127.0.0.1')

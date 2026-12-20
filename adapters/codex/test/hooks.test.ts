@@ -2,7 +2,7 @@ import { Database } from 'bun:sqlite'
 import { afterAll, beforeAll, expect, test } from 'bun:test'
 import { execFileSync, spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { appendFile, chmod, mkdir, readdir, readFile, rm, rmdir, stat, unlink, utimes, writeFile } from 'node:fs/promises'
+import { appendFile, chmod, mkdir, readdir, readFile, rm, rmdir, stat, unlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { sectionRange } from '../../../core/src/markdown'
@@ -37,7 +37,7 @@ async function fixture(fresh = false) {
   const doc = join(root, 'docs/example.md')
   await writeFile(doc, '---\ndescription: A fixture\n---\n# Work\n\n## Setup\n')
   const seeded = new Set<string>()
-  async function rawHook(event: string, extra: { session_id?: string; [key: string]: unknown } = {}) {
+  async function rawHook(event: string, extra: { session_id?: string; [key: string]: unknown } = {}, preload?: string) {
     const input = { session_id: 'scope', cwd: root, transcript_path: transcript, hook_event_name: event, tool_use_id: 'call', ...extra }
     if (!fresh && !seeded.has(input.session_id)) {
       seeded.add(input.session_id)
@@ -45,7 +45,7 @@ async function fixture(fresh = false) {
       const file = join(dir, `session-${createHash('sha256').update(input.session_id).digest('hex')}.json`)
       await bindRole(dir, file, root, 'main')
     }
-    const child = Bun.spawn(['bun', join(archive.plugin, 'runtime.js'), 'hook'], {
+    const child = Bun.spawn(['bun', ...(preload ? ['--preload', preload] : []), join(archive.plugin, 'runtime.js'), 'hook'], {
       cwd: root,
       env: { ...outsideTerminalEnv(), CODEX_HOME: home },
       stdin: new Blob([JSON.stringify(input)]),
@@ -392,7 +392,6 @@ test('an obsolete handover receipt cannot block later prompts or open its former
   const letter = join(dir, 'letter.md')
   await mkdir(dir, { recursive: true })
   await writeFile(letter, 'Obsolete private letter.')
-  for (const path of [dir, letter]) await utimes(path, 1, 2)
   const hash = createHash('sha256').update('scope').digest('hex')
   const db = new Database(join(home, 'plugins/data/shift-sessions', `session-${hash}.json.sqlite`))
   try {
@@ -401,11 +400,17 @@ test('an obsolete handover receipt cannot block later prompts or open its former
   } finally {
     db.close()
   }
+  // Directory atime also changes when an unrelated process walks the temporary tree.
+  const log = join(home, 'reads.json')
   for (const prompt of ['First prompt.', 'Second prompt.']) {
-    expect(await rawHook('UserPromptSubmit', { prompt })).toEqual({})
+    expect(await rawHook('UserPromptSubmit', { prompt }, join(import.meta.dirname, 'observe-reads.mjs'))).toEqual({})
+    const reads = JSON.parse(await readFile(log, 'utf8'))
+    await unlink(log)
+    expect(reads).toContain(join(root, '.shift'))
+    expect(reads).toContain(join(root, '.shift/settings.toml'))
+    expect(reads).not.toContain(dir)
+    expect(reads).not.toContain(letter)
   }
-  expect((await stat(letter)).atimeMs).toBe(1000)
-  expect((await stat(dir)).atimeMs).toBe(1000)
 })
 
 test('parallel installed hooks claim a threshold once', async () => {

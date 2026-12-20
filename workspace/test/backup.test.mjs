@@ -1,4 +1,4 @@
-import { onTestFinished, test } from 'bun:test'
+import { afterAll, beforeAll, onTestFinished, test } from 'bun:test'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
@@ -6,11 +6,15 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
+import { cleanup, isolateGit } from '../../adapters/npm/test/scratch.ts'
 import { archiveCall } from '../../runtime/archive/archive.mjs'
 import { configuration, queueKey } from '../../runtime/archive/backup-data.mjs'
 import { enable, info, report, sync } from '../../runtime/archive/backup.mjs'
 import { restore } from '../../runtime/archive/restore.mjs'
 import { openStore } from '../../runtime/archive/store.mjs'
+
+beforeAll(isolateGit)
+afterAll(cleanup)
 
 const cli = fileURLToPath(new URL('../cli.mjs', import.meta.url))
 const board = '## Goal\n\n- Verify\n\n## Current focus\n\nFirst\n'

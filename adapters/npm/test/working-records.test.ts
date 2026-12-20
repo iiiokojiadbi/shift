@@ -30,22 +30,11 @@ import { historyRuntime } from './native-history'
 import { cleanup, isolateWorkspace, scratch } from './scratch'
 
 let native: Awaited<ReturnType<typeof historyRuntime>>
-const gitEnv: Record<string, string> = {}
+beforeAll(isolateWorkspace)
 beforeAll(async () => {
-  // A hook can export the outer repository's index to both Git and the store in scratch worktrees.
-  for (const key of execFileSync('git', ['rev-parse', '--local-env-vars'], { encoding: 'utf8' }).trim().split(/\s+/)) {
-    const value = process.env[key]
-    if (value === undefined) continue
-    gitEnv[key] = value
-    delete process.env[key]
-  }
-  await isolateWorkspace()
   native = await historyRuntime()
 }, 60000)
-afterAll(async () => {
-  Object.assign(process.env, gitEnv)
-  await cleanup()
-})
+afterAll(cleanup)
 
 function project(root: string, actor = 'first') {
   return loadProject({ ...nodeStore, archive: async (dir, input) => native.run(dir, input) }, root, actor)
