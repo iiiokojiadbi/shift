@@ -102,6 +102,8 @@ The adapter is `index.ts` of the npm package `adapters/npm/`, checked against pi
 
 The npm manifest selects `omp.ts` through `omp.extensions` before the pi fallback. The main TUI uses level 3 when both `ctx.compact` and `sendUserMessage` are available, as tested in OMP 19.6.1. With only the former, the agent can shift with `wait` at level 2. Without compaction the agent can still use and update project knowledge at level 1. The two commands that submit prompts, `/shift` and `/unshift`, require level 3 and an idle terminal.
 
+Shift opts out of automatic strict mode for OMP tools so unused arguments can be omitted. A short [read](records.md#layout) by `ids` needs no `reads` array. Shift still rejects conflicting selectors.
+
 Use `ctx.getContextUsage()` for fill and window. In 19.8.6 the TUI also supplies `thresholdTokens` through `ctx.getContextBreakdown()`. Accept a positive threshold within the matching window. An absent method or threshold leaves the [automatic threshold unknown](hints.md#the-rule). Share one breakdown across tools in a turn, including concurrent tools. Refresh it on a new prompt, a model or window change, a session or history reset and a status request.
 
 At startup `ompAccess` reads the host profile and [named worker mapping](workflow.md#named-omp-workers) together. It matches `ctx.agent.name` for a standalone terminal. A mapped name selects worker context before the main loop opens. Only `worker` in `auto` enables shared edits. A native task identified by `ctx.agent.kind` stays read-only regardless of its name. The session marker preserves the restriction across branches. Each launch resolves edit permission anew.

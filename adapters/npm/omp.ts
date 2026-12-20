@@ -104,6 +104,7 @@ export interface OmpPort {
     label: string
     description: string
     parameters: object
+    strict: false
     defaultInactive: boolean
     loadMode: 'essential'
     execute(id: string, args: Record<string, unknown>, signal: AbortSignal | undefined, update: unknown, ctx: Context): Promise<unknown>
@@ -375,6 +376,8 @@ export default function shift(omp: OmpPort) {
       label: tool.label,
       description: tool.description,
       parameters: tool.schema,
+      // Omitting strict can make the model supply mutually exclusive selectors together.
+      strict: false,
       defaultInactive: true,
       loadMode: 'essential',
       async execute(_id, args, signal, _update, ctx) {
