@@ -2,6 +2,14 @@
 
 The adapters share the project's version number. Newest first.
 
+## 0.74.0
+
+### Upgrade note
+
+Shift 0.74.0 changes the license from MIT to [MITNC-1.0](LICENSE). Before upgrading, review Section 2 for the excluded parties and restrictions on use, redistribution and derivative works. Shift 0.73.0 remains available under MIT. Third-party components retain their own licenses.
+
+This release makes no changes to runtime behavior or project data formats.
+
 ## 0.73.0
 
 ### Upgrade note
