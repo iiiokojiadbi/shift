@@ -1,31 +1,35 @@
 # Shift
 
-**Shift helps coding agents build on what they learn in a project.**
+**A new chat doesn’t mean your coding agent has to learn the project from scratch.**
 
-[Русский](README.ru.md) · [Install and update](docs/install.md) · [Workflow](docs/workflow.md) · [Changelog](CHANGELOG.md)
+[Русский](README.ru.md) · [Install](#install) · [Start in a project](#start-in-a-project) · [Updates](docs/install.md) · [Changelog](CHANGELOG.md)
 
 [![npm](https://img.shields.io/npm/v/@iiiokojiadbi/shift)](https://www.npmjs.com/package/@iiiokojiadbi/shift)
 [![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](LICENSE)
 
-You give the agent a task. As it works, it [annotates the documentation](docs/workflow.md#use-shadow-docs), records how it verified a solution and explains mistakes worth avoiding. The next agent working in the same directory can find those notes through the project map, even in a new chat. The agents maintain the notes themselves.
+Shift is a plugin for coding agents. As agents work, they record procedures they’ve tested, explain mistakes worth avoiding and [leave notes beside the documentation](docs/workflow.md#use-shadow-docs). Start a new chat in the same working directory and the agent gets a map of those notes. It can open the parts it needs without the previous conversation.
 
-Suppose a backup check reports missing files. The agent finds that the comparison followed broken symbolic links on both sides. It tests a way to compare the links themselves and saves the check alongside an explanation of the false alarm. The next time you ask for a migration, the agent can start with that check. If the agent [links the finding to the backup script](docs/records.md#check-knowledge-against-project-sources), Shift can flag it for review when the script changes.
+**An example from Shift itself.** We asked an agent in a fresh chat to check whether you could move a card on the board using the keyboard. The project map listed [Tests in the development guide](docs/development.md#tests). The agent opened that section and found a catch: without `SHIFT_TEST_BROWSER`, the browser tests are skipped.
 
-During a long migration, the main agent also keeps a short letter to itself. It might say “Three projects passed. Test rollback on the fourth.” After a **shift**, the agent picks up that step with fresh context. The backup check stays useful long after the migration is over.
+The agent ran [the same test](workspace/test/browser/board.test.mjs) twice. With the variable unset, the runner reported `1 skip`. With the path to Chromium set, it reported `1 pass`. Both commands exited with code 0.
 
-## Support levels
+<details>
+<summary>Repeat the check in a Shift checkout</summary>
 
-| Level | What the agent can do |
-|---|---|
-| **1 · Project knowledge** | Use and update project knowledge, decisions, the board and the working letter. Receive context reminders. The host controls compaction. |
-| **2 · Shift and wait** | Everything in level 1, plus start a shift. The letter arrives with your next message (`wait`). |
-| **3 · Full support** | Everything in level 2, plus resume work automatically after a shift (`continue`). |
+Follow the [development setup](docs/development.md#tooling) and set `CHROMIUM` to the absolute path of a local Chromium executable. From the repository root in a POSIX shell:
 
-**Sub** is a separate helper profile. Native helpers and explicit Sub launches have read access only. [Standalone workers with edit access](docs/workflow.md#client-profiles) can also edit knowledge, the glossary and mapped documents in `auto`. Each helper receives shared knowledge and decisions addressed to workers. Launch a dedicated terminal with `SHIFT_PROFILE=sub pi` or [choose a profile per host](docs/workflow.md#client-profiles).
+```sh
+bun run build:workspace
+name='^moving a case with the keyboard updates both columns after save$'
+(unset SHIFT_TEST_BROWSER; bun test workspace/test/browser/board.test.mjs -t "$name")
+SHIFT_TEST_BROWSER="${CHROMIUM:?}" bun test workspace/test/browser/board.test.mjs -t "$name"
+```
 
-The level depends on the host and how you start it. Ask the agent to check `shift_status` in the current session.
+The test uses a temporary project. After saving the keyboard move, it checks that the card appears in **Done** and both column counts change.
 
-Shift supports interactive terminals (TUIs). The agent can work unattended in an open terminal. OpenCode keeps the plugin active for all clients of the shared server, including `opencode run --server`. In the other hosts, Shift stays off only when it can [reliably identify a noninteractive launch](docs/adapters.md#slots).
+</details>
+
+For work in progress, the main agent also writes a short letter to itself. After a [shift](docs/concept.md#the-loop), it can pick up the next step with fresh context. The project notes stay useful after the task is done.
 
 ## Install
 
@@ -69,16 +73,6 @@ pi install npm:@iiiokojiadbi/shift
 omp install @iiiokojiadbi/shift
 ```
 
-To assign roles without Herdr, add this section to `~/.shift/clients.toml` after updating Shift in every host. Version 0.61.0 disables Shift on encountering this section.
-
-```toml
-[omp.roles]
-writer = "worker"
-reviewer = "sub"
-```
-
-With the default `auto` profile, `omp --agent-name writer` can edit shared knowledge, the glossary and mapped documents. `omp --agent-name reviewer` can only read. Plain `omp` keeps its usual role. [Role selection and limits](docs/workflow.md#named-omp-workers)
-
 ### opencode
 
 **Level 3 · Full support.**
@@ -91,11 +85,41 @@ opencode plugin add @iiiokojiadbi/shift
 
 **One working directory, one main session.** We recommend against running two main Shift sessions in the same directory because both update the shared board and project records. For independent sessions, use separate Git worktrees, each with its own `.shift/`. Workers can share their main session’s directory.
 
-Reopen your host in the project and ask the agent to **start Shift**. Until you ask, Shift leaves the project untouched. Give the agent a task as usual. At level 1 the agent keeps records current. At level 3 it also chooses when to shift and can continue on its own or wait for you.
+Reopen your host in the project and ask the agent to **start Shift**. Until you ask, Shift leaves the project untouched. Then ask the agent to check `shift_status` for the [support level](#support-levels) of this session.
 
 By default, [Shadow Docs](docs/workflow.md#use-shadow-docs) maps `docs/` and keeps the agent's navigation hints private to the working tree. The documents keep their own formatting. You can ask the agent to [map other folders or files](docs/records.md#starting-a-project) or start without a documentation map.
 
+**Try it in two chats.** Ask the agent to run one safe local test and record a requirement that’s easy to miss. Close that chat. In a new chat in the same directory, ask it to check the same feature without mentioning the note. See which files it opens and which command it runs.
+
+If the agent [links a note to the code it describes](docs/records.md#check-knowledge-against-project-sources), Shift can flag it for review when that code changes.
+
+## Support levels
+
+The level depends on the host and how you start it. It describes what the main agent can do.
+
+| Level | What the agent can do |
+|---|---|
+| **1 · Project knowledge** | Use and update project knowledge, decisions, the board and the working letter. Receive context reminders. The host controls compaction. |
+| **2 · Shift and wait** | Everything in level 1, plus start a shift. The letter arrives with your next message (`wait`). |
+| **3 · Full support** | Everything in level 2, plus resume work automatically after a shift (`continue`). |
+
 To try a shift at level 3, use `$shift:shift` in Codex or `/shift` elsewhere. See [what the agent gets back](docs/workflow.md#what-carries-forward) and [how to resume](docs/workflow.md#start-in-a-project).
+
+Shift supports interactive terminals (TUIs). The agent can work unattended in an open terminal. OpenCode keeps the plugin active for all clients of the shared server, including `opencode run --server`. In the other hosts, Shift stays off only when it can [reliably identify a noninteractive launch](docs/adapters.md#slots).
+
+### Helper roles
+
+**Sub** is a separate helper profile. Native helpers and explicit Sub launches have read access only. [Standalone workers with edit access](docs/workflow.md#client-profiles) can also edit knowledge, the glossary and mapped documents in `auto`. Each helper receives shared knowledge and decisions addressed to workers. Launch a dedicated terminal with `SHIFT_PROFILE=sub pi` or [choose a profile per host](docs/workflow.md#client-profiles).
+
+To assign OMP roles without Herdr, add this section to `~/.shift/clients.toml` after updating Shift in every host. Version 0.61.0 disables Shift on encountering this section.
+
+```toml
+[omp.roles]
+writer = "worker"
+reviewer = "sub"
+```
+
+With the default `auto` profile, `omp --agent-name writer` can edit shared knowledge, the glossary and mapped documents. `omp --agent-name reviewer` can only read. Plain `omp` keeps its usual role. [Role selection and limits](docs/workflow.md#named-omp-workers)
 
 ### Optional Herdr integration
 
