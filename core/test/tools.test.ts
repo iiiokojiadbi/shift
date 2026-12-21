@@ -144,6 +144,25 @@ test('a run parses its arguments and refuses; only the main agent shifts, once a
   expect(await tool('shift_status').run({}, callOn(project))).toEqual({ result: 'STATUS' })
 })
 
+test('blank legacy descriptions use the checked opening paragraph while explicit descriptions take precedence', async () => {
+  const input = { letter: '.shift/letter.md', after: 'wait', review: 'updated' }
+  const project = (letter = LETTER) => memoryProject(started({ [`${R}/letter.md`]: letter, [`${R}/USER.md`]: OWNER }))
+  for (const [extra, expected] of [
+    [{}, 'fixing tests'],
+    [{ about: '' }, 'fixing tests'],
+    [{ about: '   ' }, 'fixing tests'],
+    [{ about: 'Other description' }, 'Other description'],
+  ] as const) {
+    const call = callOn(await project())
+    const result = await tool('shift').run({ ...input, ...extra }, call)
+    if ('deny' in result) throw Error(result.deny)
+    expect((await call.loop.read()).pending?.about).toBe(expected)
+  }
+  const call = callOn(await project(LETTER.replace('fixing tests', 'x'.repeat(ABOUT_MAX + 1))))
+  expect(await tool('shift').run({ ...input, about: '' }, call)).toEqual({ deny: expect.stringContaining('opening paragraph') })
+  expect((await call.loop.read()).pending).toBeNull()
+})
+
 test('the shift schema, refusal and letter guide share the same scope for review', async () => {
   const call = callOn(await memoryProject(started()))
   const shift = tool('shift')

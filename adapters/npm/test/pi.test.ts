@@ -988,6 +988,40 @@ test.each(['receipt', 'held', 'late error', 'command'])('pi restores branch evid
   } else expect(waiting()).toBe('')
 })
 
+test('pi holds input through compaction and does not queue a competing shift or restore', async () => {
+  const root = await project({
+    '.shift/BOARD.md': BOARD,
+    '.shift/USER.md': 'none',
+    '.shift/letter.md': LETTER,
+    '.shift/settings.toml': 'commit = true',
+  })
+  const pi = load(root)
+  const commands: string[] = []
+  pi.api.sendUserMessage = text => commands.push(text)
+  const callback = Promise.withResolvers<Parameters<typeof pi.ctx.compact>[0]>()
+  pi.ctx.compact = callback.resolve
+  await pi.on('session_start')
+  native.seed(root, 'OLDER LETTER', BOARD)
+  const args = { letter: '.shift/letter.md', after: 'continue', review: 'updated', about: '' }
+  expect(await pi.call('shift', args)).toContain('Shift accepted')
+  expect(native.latest(root)?.about).toContain('description: fixing tests')
+  await pi.command('shift', 'competing shift')
+  const settling = pi.on('agent_settled', { aborted: false })
+  const request = await callback.promise
+  await pi.command('unshift')
+  const image = { mimeType: 'image/png', data: 'AA==' }
+  expect(await pi.on('input', { text: 'During replacement', source: 'interactive', images: [image] })).toEqual({ action: 'handled' })
+  request.onComplete({ tokensBefore: 96000, estimatedTokensAfter: 22000 })
+  await settling
+  expect(commands).toEqual([])
+  expect(pi.sent).toHaveLength(1)
+  expect(pi.sent[0]).toEqual([{ type: 'text', text: expect.stringMatching(/HOLD-THIS[\s\S]+During replacement$/) }, image])
+  expect(pi.notes.filter(row => row.includes('in progress'))).toHaveLength(2)
+  recordContinuation(pi)
+  await pi.on('agent_settled', { aborted: false })
+  expect(pi.sent).toHaveLength(1)
+})
+
 test.each(['wait', 'continue'])('a late %s result cannot change the new pi branch', async after => {
   const root = await project({
     '.shift/letter.md': '## Where I am\nBRANCH LETTER\n## Next\ngo\n## Unverified\nnone\n## Hold\nhold',

@@ -32,7 +32,7 @@ import { BOARD, boardWith, check, LETTER, OWNER, TRAPS, WORK } from './fixtures'
 test('parseShiftInput refuses an empty letter, an unknown after and a bad about', () => {
   expect(parseShiftInput({ letter: ' ', after: 'wait', review: 'updated', about: 'a' })).toContain('letter')
   expect(parseShiftInput({ letter: 'l.md', after: 'later', review: 'updated', about: 'a' })).toContain('after')
-  expect(parseShiftInput({ letter: 'l.md', after: 'wait', review: 'updated', about: '' })).toContain('about')
+  expect(parseShiftInput({ letter: 'l.md', after: 'wait', review: 'updated', about: 42 })).toContain('about')
   expect(parseShiftInput({ letter: 'l.md', after: 'wait', review: 'updated', about: 'a\nb' })).toContain('one line')
   expect(parseShiftInput({ letter: 'l.md', after: 'wait', review: 'updated', about: 'x'.repeat(401) })).toContain('401')
   expect(parseShiftInput({ letter: ' l.md ', after: 'continue', review: 'updated', about: ' a ' })).toEqual({

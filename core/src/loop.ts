@@ -31,7 +31,7 @@ import type { PendingShift, Settled, WaitNote } from './types'
 
 export type LoopState = {
   // The shift accepted in this turn, let go once the turn ends.
-  pending: PendingShift | null
+  pending: (PendingShift & { aborted?: boolean }) | null
   // The letter and the records waiting for the owner's next message.
   note: WaitNote | null
   // A let-go in flight, and whether the owner spoke during it: their message found no letter yet, so the one the
@@ -141,21 +141,26 @@ export async function discarded(project: Project, pending: PendingShift) {
 
 // Once the turn has ended: a pending shift lets the history go, unless the turn was aborted. Every outcome is written
 // to the shift's about.md and told to the owner; nothing is lost silently.
-export async function afterTurn(project: Project, loop: Loop, harness: LetGoHarness, aborted: boolean): Promise<void> {
+export async function afterTurn(project: Project, loop: Loop, harness: LetGoHarness, aborted: boolean, expected?: string): Promise<void> {
   // Claim in the same update that takes responsibility for arriving owner input.
-  const claim: { shift?: PendingShift | null } = {}
+  const claim: { shift?: LoopState['pending'] } = {}
   await loop.update(state => {
     const current = validLoop(state)
+    // A delayed end or recovery timer must not claim a later acceptance.
+    if (expected !== undefined && current.pending?.dir !== expected) return current
     claim.shift = current.pending
     if (!current.pending) return current
     return { ...current, pending: null, letting: { ...lettingOf(current), dir: current.pending.dir } }
   })
   const { shift } = claim
   if (shift === undefined || shift === null) return
+  // A fallback can beat the terminal callback to this claim, not undo a
+  // cancellation already recorded for the same acceptance.
+  const cancelled = aborted || shift.aborted === true
   try {
     let removed: boolean
     try {
-      removed = !aborted && (await discarded(project, shift))
+      removed = !cancelled && (await discarded(project, shift))
     } catch {
       // Do not let go on a failed read. Leave the accepted snapshot available to recover.
       const message = 'Could not check the pending shift. History is intact. Check shift_history before retrying.'
@@ -174,7 +179,7 @@ export async function afterTurn(project: Project, loop: Loop, harness: LetGoHarn
       }
       return
     }
-    await letGoShift(project, loop, harness, shift, aborted)
+    await letGoShift(project, loop, harness, shift, cancelled)
   } catch (error) {
     // In particular, a failed checkpoint must never trigger a new turn with
     // the held text alone. A retry only parks the input still owned here.
@@ -413,24 +418,44 @@ export async function holdOwner(loop: Loop, message: HeldMessage): Promise<boole
 // until the shift is over: it then carries the shift's message, which waits for it as a note. The harness waits while
 // `sleep` lets it, up to `limit` ms; true once the shift it waited for is over, false when none was under way or it
 // gave up — the message then goes as it is, and the shift's message is sent on its own.
-export async function awaitShift(loop: Loop, sleep: (ms: number) => Promise<void>, limit: number): Promise<boolean> {
-  const under = { now: false }
+export async function awaitShift(
+  loop: Loop,
+  sleep: (ms: number) => Promise<void | false>,
+  limit: number,
+  recover?: (dir: string) => Promise<boolean>,
+): Promise<boolean> {
+  const under: { dir?: string; pending: boolean } = { pending: false }
   await loop.update(current => {
-    under.now = current.pending !== null || current.letting != null
-    return under.now ? { ...current, letting: { ...lettingOf(current), waiting: (current.letting?.waiting ?? 0) + 1 } } : current
+    const dir = current.pending?.dir ?? current.letting?.dir
+    if (!dir) return current
+    under.dir = dir
+    under.pending = current.pending !== null
+    return { ...current, letting: { ...lettingOf(current), waiting: (current.letting?.waiting ?? 0) + 1 } }
   })
-  if (!under.now) return false
-  for (let waited = 0; waited < limit; waited += WAIT_STEP) {
-    const { pending, letting } = await loop.read()
-    if (pending === null && letting == null) return true
-    await sleep(WAIT_STEP)
+  if (!under.dir) return false
+  let finished = false
+  try {
+    // Register before doing I/O for a missing end event. The real callback
+    // can finish in the meantime and must leave its letter for this prompt.
+    if (under.pending && recover && !(await recover(under.dir))) return false
+    for (let waited = 0; waited < limit; waited += WAIT_STEP) {
+      const { pending, letting } = await loop.read()
+      if ((pending?.dir ?? letting?.dir) !== under.dir) {
+        finished = true
+        return true
+      }
+      if ((await sleep(WAIT_STEP)) === false) return false
+    }
+    return false
+  } finally {
+    if (!finished)
+      await loop.update(current => {
+        const { pending, letting } = current
+        if (!letting || (pending?.dir ?? letting.dir) !== under.dir) return current
+        const waiting = (letting.waiting ?? 1) - 1
+        return { ...current, letting: pending && !waiting && !letting.heard ? null : { ...letting, waiting } }
+      })
   }
-  await loop.update(current =>
-    current.letting == null
-      ? current
-      : { ...current, letting: { ...current.letting, waiting: Math.max(0, (current.letting.waiting ?? 1) - 1) } },
-  )
-  return false
 }
 
 const WAIT_STEP = 250
@@ -576,6 +601,12 @@ async function recoverOwnerInput(loop: Loop, id: string, archived = ''): Promise
     return { ...state, note: recovered }
   })
   return recovered
+}
+
+// Unlike ordinary owner input, a command can enqueue another turn or select
+// an older letter. Reserve both actions for the end of the current handover.
+export function shiftCommandProblem(state: LoopState) {
+  return state.pending || state.letting || state.sending ? 'A shift is in progress. Retry the command after it finishes.' : undefined
 }
 
 // A manual restore may select a different snapshot. Never lose owner input

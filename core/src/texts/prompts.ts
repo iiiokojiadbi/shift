@@ -306,6 +306,16 @@ export const NOT_IGNORED = `${DIR}/ could not be excluded from this project's gi
 export const EXCLUDED = (file: string) =>
   `${DIR}/ was not ignored by this project's git: the mod added "${DIR}/" to ${file}, which stays local. To commit the records with the project, the user sets commit = true in ${SETTINGS}.`
 
+export const OMP_SEPARATE_SHIFT = 'Shift not started: wait for other tools, including todo, to finish. Call shift directly and by itself.'
+
+export const OMP_OPEN_TODOS =
+  'Shift not started: unfinished todos can restart the turn. Mark only finished work done. Put unfinished work in the letter’s Next section, then use todo drop with the exact items you transferred. Retry shift after the todo call finishes.'
+
+export const OMP_NEW_INPUT = 'new input arrived before the shift. Review the input and update the letter before retrying'
+
+export const OMP_DIGEST_LIMIT =
+  'OMP hit the digest output limit (stopReason: length). Before retrying, ask the user to approve a larger compaction.summaryMaxTokens for this session or lower /effort'
+
 // The shift refused before anything is written: the harness would not let this history go.
 export const SHIFT_TOO_EARLY = (why: string) =>
   `Nothing to shift yet: ${why} Nothing was written. Keep working with the records as they are, and shift once the history has grown — after the first hint.`

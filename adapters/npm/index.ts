@@ -78,6 +78,7 @@ import {
   SHIFT_NOW_DESCRIPTION,
   SHIFT_REVIEW_REQUIRED,
   shiftBase,
+  shiftCommandProblem,
   shiftNow,
   type ShiftStart,
   shownTools,
@@ -468,17 +469,25 @@ export default function shift(pi: ExtensionAPI): void {
     },
   })
 
+  function commandBlocked(ctx: ExtensionContext) {
+    const problem = shiftCommandProblem(loop)
+    if (problem) tell(ctx, problem, 'info')
+    return !!problem
+  }
+
   pi.registerCommand(SHIFT_COMMAND, {
     description: SHIFT_NOW_DESCRIPTION,
     handler: async (args, ctx) => {
       if (!ownerCommand(ctx)) return
       const project = await follow(ctx)
       if (!enabled) return withoutShift(ctx, project)
-      // Typed mid-run, it waits for the run to end, as Claude Code holds a command until the turn is over.
+      // A normal run can take a follow-up. An accepted shift owns the next turn.
+      if (commandBlocked(ctx)) return
       await confirmLetter(ctx)
       const now = await shiftNow(loopOf(ctx), args.trim(), project)
       const change = now.dir && isSaved(now.dir) && mapFile !== undefined ? await taskCounts(project) : ''
       if (change) now.text = change + '\n\n' + now.text
+      if (commandBlocked(ctx)) return
       const queued = offerLetter(now.dir, now.text, undefined, false, startWithCounts(now.start, change))
       pi.sendUserMessage(withImages(now.text, now.attachments), ctx.isIdle() ? undefined : { deliverAs: 'followUp' })
       if (!queued) await now.delivered()
@@ -492,11 +501,13 @@ export default function shift(pi: ExtensionAPI): void {
       if (!ownerCommand(ctx)) return
       const project = await follow(ctx)
       if (!enabled) return withoutShift(ctx, project)
+      if (commandBlocked(ctx)) return
       await confirmLetter(ctx)
       await ownerStarted(courierOf(ctx))
       const resumed = await resumeWithInput(loopOf(ctx), project)
       const change = resumed.restored && resumed.prompt && mapFile !== undefined ? await taskCounts(project) : ''
       if (change) resumed.prompt = change + '\n\n' + resumed.prompt
+      if (commandBlocked(ctx)) return
       ctx.ui.notify(resumed.text, 'info')
       if (resumed.prompt === undefined) return
       const words = args.trim()
@@ -720,9 +731,10 @@ export default function shift(pi: ExtensionAPI): void {
         await observeStart(project, 'pi', ctx.sessionManager.getSessionId(), start, { doctrine, files: loadedBlock })
     }
     if (branch !== generation || loop.pending === null) return
+    const expected = loop.pending.dir
     const active = loopOf(ctx)
     void branchProject(ctx)
-      .then(project => afterTurn(project, active, letGoOf(ctx, branch), event.aborted))
+      .then(project => afterTurn(project, active, letGoOf(ctx, branch), event.aborted, expected))
       .catch((error: unknown) => tell(ctx, `the shift did not finish: ${String(error)}`, 'error'))
   })
 

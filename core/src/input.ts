@@ -29,9 +29,9 @@ export function parseShiftInput(raw: Record<string, unknown>): ShiftInput | stri
   if (letter === '') return `letter is empty: write the letter to yourself (${LETTER}) and pass its path.`
   if (!isOneOf(AFTER, after)) return `after must be ${quote(AFTER, ' or ')}.`
 
-  if (raw.about === undefined) return { letter, after, review }
-  const about = text(raw, 'about')
-  if (!about) return 'about is empty: describe what the stretch did and where you stand.'
+  if (raw.about !== undefined && typeof raw.about !== 'string') return 'about must be a string.'
+  const about = raw.about?.trim()
+  if (!about) return { letter, after, review }
   if (about.includes('\n')) return 'about is one line, without line breaks.'
   if (about.length > ABOUT_MAX) return `about is ${about.length} characters, the limit is ${ABOUT_MAX}. Shorten it.`
   return { letter, after, review, about }

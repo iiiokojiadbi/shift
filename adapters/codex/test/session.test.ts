@@ -60,6 +60,59 @@ test('a scripted edit refreshes pins in the map and names only the affected sect
   await expect(session.tool('shift_guide', {}, 'turn')).rejects.toThrow('disabled')
 })
 
+test('interruption releases the owner request without compacting and a retry delivers only the new letter', async () => {
+  const root = await scratch('codex-interrupted')
+  const records = join(root, '.shift')
+  await mkdir(records)
+  await writeFile(join(records, 'BOARD.md'), BOARD)
+  await writeFile(join(records, 'letter.md'), LETTER)
+  await writeFile(join(records, 'USER.md'), OWNER)
+  const prompts: Fields[] = []
+  const compactions: string[] = []
+  const session = new Session(
+    'cid',
+    root,
+    undefined,
+    async (method, params) => {
+      if (method === 'turn/start') prompts.push(params)
+      if (method === 'thread/compact/start') {
+        compactions.push(String(params.threadId))
+        session.event('turn/started', { turn: { id: 'compact' } })
+        session.event('item/completed', { item: { type: 'contextCompaction' }, turnId: 'compact' })
+        session.event('turn/completed', { turn: { id: 'compact', status: 'completed' } })
+      }
+      return {}
+    },
+    () => {},
+  )
+  try {
+    const args = { letter: '.shift/letter.md', after: 'continue', review: 'updated' }
+    session.event('turn/started', { turn: { id: 'first' } })
+    await session.tool('shift', args, 'first')
+    const input = [
+      { type: 'text', text: 'Keep my edits' },
+      { type: 'localImage', path: 'diagram.png' },
+    ]
+    const held = session.ownerRequest('turn/start', { input })
+    session.event('turn/completed', { turn: { id: 'first', status: 'interrupted' } })
+    await held
+    expect(compactions).toEqual([])
+    expect(prompts).toMatchObject([{ input }])
+    await writeFile(join(records, 'letter.md'), LETTER.replace('fixing tests', 'Retry with owner edits'))
+    session.event('turn/started', { turn: { id: 'retry' } })
+    await session.tool('shift', args, 'retry')
+    session.event('turn/completed', { turn: { id: 'retry', status: 'completed' } })
+    await expect.poll(() => session.shifting, { interval: 10, timeout: 2000 }).toBe(false)
+    expect(compactions).toEqual(['cid'])
+    expect(prompts).toHaveLength(2)
+    const restored = JSON.stringify(prompts[1])
+    expect(restored.split('Retry with owner edits')).toHaveLength(2)
+    expect(restored).not.toContain('fixing tests')
+  } finally {
+    session.close()
+  }
+})
+
 test('a late RPC error cannot turn a completed replacement into a refusal', async () => {
   const root = await scratch('codex-conflict')
   const records = join(root, '.shift')

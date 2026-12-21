@@ -40,6 +40,7 @@ import {
   SHIFT_COMMAND,
   SHIFT_NOW_DESCRIPTION,
   SHIFT_REVIEW_REQUIRED,
+  shiftCommandProblem,
   shiftNow,
   type ShiftRole,
   shownTools,
@@ -276,11 +277,17 @@ async function begin($: EngineInterface, project: Project, settle = true): Promi
 
 // The project as it is now, or the answer a command typed where Shift does not run gets. The project itself says so,
 // not what the session read at its start: the owner's records may be gone since, or another project started.
-async function running($: EngineInterface, event: { origin?: { kind: string } }): Promise<{ project: Project } | { text: string }> {
+async function running(
+  $: EngineInterface,
+  event: { command: string; origin?: { kind: string } },
+): Promise<{ project: Project } | { text: string }> {
   const role = await roleOf($, event)
   if (role !== 'main') return { text: MAIN_SHIFT_TOOLS }
   const project = await projectOf($)
-  if (project.started && project.settings.enabled) return { project }
+  if (project.started && project.settings.enabled) {
+    const problem = event.command !== TASKS_COMMAND && shiftCommandProblem(await loopOf($).read())
+    return problem ? { text: problem } : { project }
+  }
 
   return { text: project.started ? 'Shift is off in this project: .shift/settings.toml has enabled = false.' : OWNER_NOT_STARTED }
 }
@@ -506,7 +513,10 @@ export const register: Register = on => {
         .catch((error: unknown) => ({ deny: `${PLUGIN}: ${tool.name} broke (${String(error)}); nothing was let go.` }))
       // A shift interrupted while it was accepted: its turn may have ended already, so it is not made, never one of a
       // later turn.
-      if (tool.name === TOOL && next.signal.aborted && !('deny' in done)) $.clock.after(300, () => void handOver($, true))
+      if (tool.name === TOOL && next.signal.aborted && !('deny' in done)) {
+        const dir = await endingShift($, true)
+        if (dir) $.clock.after(300, () => void handOver($, dir))
+      }
       // The project has Shift now: the other tools, the commands and the session's block are read as at a start. A
       // failure here is the next prompt's to retry — the key is dropped before the attempt — and never stands in the
       // call's result. A project that already ran is read as it is: the answer said the start wrote nothing.
@@ -551,7 +561,7 @@ export const register: Register = on => {
     }
     await rememberStart($, startWithCounts(resumed.start, counts)).catch(() => {})
     await resumed.delivered()
-    if (words !== '') $.clock.after(100, () => void $.prompt.submit({ text: words, asUser: true }))
+    if (words !== '') $.clock.after(100, () => void submitWords($, words))
     else {
       await update($, resumeKick, () => resumed.restored ?? true)
       $.clock.after(100, () => void kick($))
@@ -590,8 +600,9 @@ export const register: Register = on => {
     // Nothing of the mod's in a project without it: no count to end, and no shift left pending by another project.
     if (!(await read($, enabled))) return ended
     // No tool of the turn runs any more, whatever a process that ended mid-tool left counted.
+    const dir = await endingShift($, aborted)
     await runEnded(courierOf($))
-    if ((await loopOf($).read()).pending !== null) $.clock.after(300, () => void handOver($, aborted))
+    if (dir) $.clock.after(300, () => void handOver($, dir))
 
     return ended
   })
@@ -651,7 +662,8 @@ export const register: Register = on => {
       if ((pending !== null || letting != null) && (await holdOwner(loop, { text: e.text, attachments: e.attachments }))) {
         // The engine shows the drop's reason under the message: the owner reads why it waits.
         // Idle with a shift no let-go has claimed: its turn's end was missed, and the held message must not wait forever.
-        if (letting == null && e.turnId === undefined) $.clock.after(1000, () => void handOver($, false))
+        // A buffer of held arguments is not evidence that a timer was scheduled.
+        if (pending && e.turnId === undefined) $.clock.after(1000, () => void handOver($, pending.dir))
 
         return { drop: HELD }
       }
@@ -775,8 +787,31 @@ function pieces(text: string): string[] {
   return [...out, rest]
 }
 
+// Store an abort before either the delayed end or an idle recovery loads the project.
+async function endingShift($: EngineInterface, aborted: boolean) {
+  const loop = loopOf($)
+  if (!aborted) return (await loop.read()).pending?.dir
+  let dir: string | undefined
+  await loop.update(current => {
+    dir = current.pending?.dir
+    return current.pending ? { ...current, pending: { ...current.pending, aborted: true } } : current
+  })
+  return dir
+}
+
+// The mod does not receive its own prompt hook. Treat /unshift arguments
+// already accepted by the command as owner input if a shift has since begun.
+async function submitWords($: EngineInterface, text: string) {
+  if (!(await holdOwner(loopOf($), { text }))) await $.prompt.submit({ text, asUser: true })
+}
+
 // The owner's /shift, a letter still waiting with it; the letter is told once the message went.
 async function submitShift($: EngineInterface, now: Awaited<ReturnType<typeof shiftNow>>): Promise<void> {
+  const problem = shiftCommandProblem(await loopOf($).read())
+  if (problem) {
+    $.ui.log(problem)
+    return
+  }
   const submitted = await $.prompt.submit({
     text: now.text,
     ...(now.attachments ? { attachments: now.attachments as NonNullable<Parameters<typeof $.prompt.submit>[0]['attachments']> } : {}),
@@ -794,7 +829,7 @@ async function kick($: EngineInterface): Promise<void> {
     pending = current
     return false
   })
-  if (!pending) return
+  if (!pending || shiftCommandProblem(await loopOf($).read())) return
   await $.prompt.submit({ text: resumeGo(typeof pending === 'string' ? pending : undefined) })
 }
 

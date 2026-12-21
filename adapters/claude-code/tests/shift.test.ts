@@ -31,7 +31,7 @@ function stubSession(
   session = () => 'sess',
   window = 200_000,
   initialRole: 'main' | 'manual' = 'main',
-  terminal?: { env: Record<string, string>; root?: string; calls?: object[] },
+  terminal?: { env: Record<string, string>; root?: string; calls?: object[]; beforeRoot?(): Promise<void> },
   measurement?: {
     model: string
     beforeModel?(): Promise<void>
@@ -43,7 +43,10 @@ function stubSession(
   if (initialRole === 'main') {
     on('store.get', (_$, { key }, next) => (key.startsWith('role:') ? { value: 'main' } : next({ key })))
   }
-  on('session.root', () => ({ value: terminal?.root ?? '/proj' }))
+  on('session.root', async () => {
+    await terminal?.beforeRoot?.()
+    return { value: terminal?.root ?? '/proj' }
+  })
   on('session.messages', () => ({ value: history as never }))
   on('session.id', () => ({ value: session() }))
   on('session.model', async () => {
@@ -555,6 +558,85 @@ test("the user's message while a shift is under way is held and goes after the l
   expect(submitted.at(-1)).toBe('NEXT')
 })
 
+test('commands cannot compete with an accepted shift and input during replacement survives', async ($, on) => {
+  const archive = stubSession(on, project())
+  const clock = mock.clock(on, { now: AT })
+  const sent: string[] = []
+  const compacted: string[] = []
+  on('turn.complete', () => ({ text: '' }))
+  on('command.run', { command: 'compact' }, () => ({ text: undefined }))
+  on('session.compact', async () => {
+    compacted.push('compact')
+    const input = await $.prompt.submit({ text: 'Owner during replacement', origin: { kind: 'composer' }, wait: false })
+    expect(input.drop).toContain('waits for the shift')
+    return { messages: [{ role: 'user', text: 'SUMMARY', toolUses: [], toolResults: [] }] }
+  })
+  on('prompt.submit', (_$, e) => {
+    sent.push(e.text)
+    return { text: e.text }
+  })
+  const args = { tool: 'mcp__shift__shift', after: 'continue', letter: '.shift/letter.md', review: 'updated', about: '' } as const
+  await $.tool.call(args)
+  expect(archive.entries[0]?.about).toContain('description: fixing tests')
+  for (const command of ['shift', 'unshift']) {
+    const reply = await $.command.run({
+      command,
+      args: '',
+      origin: { kind: 'composer' },
+      presentation: { isFullscreen: false, columns: 80 },
+    })
+    expect(reply.text).toContain('in progress')
+  }
+  await $.turn.complete({ turnId: 'first', answer: '', durationMs: 1, isAborted: true, reason: 'aborted' })
+  await clock.advance(500)
+  expect(archive.entries[0]?.about).toContain('the turn was aborted')
+  expect(sent).toEqual([])
+  expect(compacted).toEqual([])
+  await $.tool.call(args)
+  await $.turn.complete({ turnId: 'second', answer: 'ok', durationMs: 1, isAborted: false, reason: 'answer' })
+  await clock.advance(1500)
+  expect(compacted).toEqual(['compact'])
+  expect(sent).toHaveLength(1)
+  expect(sent[0]).toMatch(/HOLD-THIS[\s\S]+Owner during replacement$/)
+})
+
+test('idle recovery cannot compact an aborted turn while the first timer is loading the project', async ($, on) => {
+  const terminal: { env: Record<string, string>; beforeRoot?(): Promise<void> } = { env: {} }
+  const archive = stubSession(on, project(), [], undefined, undefined, undefined, undefined, undefined, 'main', terminal)
+  const clock = mock.clock(on, { now: AT })
+  const sent: string[] = []
+  const compacted: string[] = []
+  on('turn.complete', () => ({ text: '' }))
+  on('command.run', { command: 'compact' }, () => ({ text: undefined }))
+  on('session.compact', () => {
+    compacted.push('compact')
+    return { messages: [{ role: 'user', text: 'SUMMARY', toolUses: [], toolResults: [] }] }
+  })
+  on('prompt.submit', (_$, e) => {
+    sent.push(e.text)
+    return { text: e.text }
+  })
+  await $.tool.call({ tool: 'mcp__shift__shift', after: 'continue', letter: '.shift/letter.md', review: 'updated' })
+  await $.turn.complete({ turnId: 'first', answer: '', durationMs: 1, isAborted: true, reason: 'aborted' })
+  const typed = await $.prompt.submit({ text: 'Keep the request', origin: { kind: 'composer' }, wait: false })
+  expect(typed.drop).toContain('waits for the shift')
+  let release: (() => void) | undefined
+  terminal.beforeRoot = () => {
+    delete terminal.beforeRoot
+    return new Promise<void>(resolve => {
+      release = resolve
+    })
+  }
+  await clock.advance(1100)
+  release?.()
+  expect(release).toBeDefined()
+  expect(archive.entries[0]?.about).toContain('the turn was aborted')
+  await clock.advance(300)
+  expect(compacted).toEqual([])
+  expect(sent).toHaveLength(1)
+  expect(sent[0]).toEndWith('Keep the request')
+})
+
 test("wait: the letter rides along with the user's next prompt, once", async ($, on) => {
   const files = project()
   files.set('/proj/.shift/workspace-id', '3ae6434e-2939-48f5-bc7d-f64660177371')
@@ -997,6 +1079,47 @@ test('/unshift hands the last saved letter and current board to a fresh session'
   await unshift('')
   await clock.advance(200)
   expect(submitted.slice(before)).toEqual([expect.stringContaining(newest)])
+})
+
+test('a shift accepted before the restore timer suppresses the wake but keeps typed arguments', async ($, on) => {
+  const files = project()
+  files.set('/proj/.shift/history.db', '')
+  const archive = stubSession(on, files)
+  archive.entries.push({
+    id: ID,
+    state: 'complete',
+    about: '---\ndescription: Old shift\n---',
+    files: { 'letter.md': LETTER, 'board.md': BOARD },
+  })
+  const clock = mock.clock(on, { now: AT })
+  const submitted: string[] = []
+  on('turn.complete', () => ({ text: '' }))
+  on('command.run', { command: 'compact' }, () => ({ text: undefined }))
+  on('session.compact', () => ({ messages: [{ role: 'user', text: 'SUMMARY', toolUses: [], toolResults: [] }] }))
+  on('prompt.submit', (_$, e) => {
+    submitted.push(e.text)
+    return { text: e.text }
+  })
+  for (const args of ['', 'Keep these words']) {
+    const result = await $.command.run({
+      command: 'unshift',
+      args,
+      origin: { kind: 'composer' },
+      presentation: { isFullscreen: false, columns: 80 },
+    })
+    expect(result.context?.[0]).toContain('fixing tests')
+  }
+  files.set('/proj/.shift/letter.md', LETTER.replace('fixing tests', 'Current snapshot'))
+  await $.tool.call({ tool: 'mcp__shift__shift', after: 'continue', letter: '.shift/letter.md', review: 'updated' })
+  await clock.advance(200)
+  expect(submitted).toEqual([])
+  // The argument timer already held input but the accepting turn's end was missed.
+  const typed = await $.prompt.submit({ text: 'Next owner request', origin: { kind: 'composer' }, wait: false })
+  expect(typed.drop).toContain('waits for the shift')
+  await clock.advance(1100)
+  expect(submitted).toHaveLength(1)
+  expect(submitted[0]).toMatch(/Current snapshot[\s\S]+Keep these words[\s\S]+Next owner request$/)
+  expect(submitted[0]?.split('Keep these words')).toHaveLength(2)
 })
 
 test('/shift starts a turn of its own with the ask to shift and the words typed after it', async ($, on) => {

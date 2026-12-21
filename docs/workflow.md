@@ -28,6 +28,8 @@ The table covers full support. At level 1 the installed Codex plugin still suppo
 
 In the Codex message box, type `$shift` to open the skill picker. Choose an entry such as `tasks (shift)`, press Enter to insert `$shift:tasks`, then Enter to submit. The tasks report runs locally. Open [Context size](workspace.md#read-the-context) in the workspace for an estimate, or ask the main agent to call `shift_sizes`. “Hook stopped” above a report means the hook displayed it without starting a model request. The `/` menu is for built-in commands.
 
+In pi, opencode and Claude Code, wait for an accepted shift to finish before using `/shift` or `/unshift` again. If you need to add information during the shift, send a normal message instead.
+
 You can append a request to a shift or restore action. In the original chat a waiting letter comes with your next message while the wait is active. If you already started a fresh chat without restoring, its agent may see a short hint with a shift ID. It can [recover that letter once](records.md#saved-shifts) without interrupting the original chat. You can still ask to read any retained letter by ID.
 
 ### Client profiles

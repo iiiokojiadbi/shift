@@ -24,6 +24,7 @@ async function project(title: string) {
 
 function host(cwd: string, mode = 'tui', kind: 'main' | 'sub' = 'main', sendUserMessage?: OmpPort['sendUserMessage']) {
   const entries: Entry[] = []
+  const notices: string[] = []
   const ctx = {
     mode,
     compact: undefined as undefined | ((options: CompactOptions) => Promise<void>),
@@ -32,7 +33,11 @@ function host(cwd: string, mode = 'tui', kind: 'main' | 'sub' = 'main', sendUser
     cwd,
     agent: { kind, name: 'main' },
     sessionManager: { getSessionId: () => 'one', getBranch: () => entries, getEntries: () => entries },
-    ui: { notify() {} },
+    ui: {
+      notify(text: string) {
+        notices.push(text)
+      },
+    },
     getContextUsage: () => ({ tokens: 5000, contextWindow: 100000 }),
   }
   let active = ['another_plugin']
@@ -66,7 +71,7 @@ function host(cwd: string, mode = 'tui', kind: 'main' | 'sub' = 'main', sendUser
   const prompt = async () => (await prepare())?.systemPrompt.join('\n') ?? ''
   const note = async () => (await prepare())?.message?.content ?? ''
   const execute = (name: string, args = {}) => tools.get(name)!.execute('id', args, undefined, undefined, ctx)
-  return { ctx, entries, prepare, commands, active: () => active, tools, emit, prompt, note, execute }
+  return { ctx, entries, notices, prepare, commands, active: () => active, tools, emit, prompt, note, execute }
 }
 
 test('OMP exposes memory only, follows the active project and restores the block after host compaction', async () => {
@@ -314,6 +319,90 @@ test('continue wakes only after the terminal flush, with one accepted shift and 
   expect(h.sent).toHaveLength(1)
 })
 
+test('unfinished branch todos must be transferred before acceptance, not completed by Shift', async () => {
+  const h = await terminal()
+  h.active().push('todo')
+  const phases = [{ tasks: [{ content: 'carry work', status: 'in_progress' }] }]
+  const result = (op: string, isError = false) => ({
+    message: { role: 'toolResult', toolName: 'todo', isError, details: { op, phases: op === 'init' ? phases : [] } },
+  })
+  h.entries.push({ ...result('init'), id: 'init' }, { ...result('view'), id: 'view' }, { ...result('done', true), id: 'failed' })
+  await expect(h.request('continue')).rejects.toThrow('Next')
+  h.entries.push({ customType: 'user_todo_edit', data: { phases: [{ tasks: [{ status: 'pending' }] }] } })
+  await expect(h.request()).rejects.toThrow('drop')
+  h.entries.push({ ...result('drop'), id: 'transfer' })
+  await h.request('continue')
+  await h.end()
+  await until(() => h.sent.length === 1)
+  expect(h.sent[0]).toContain('s-0000000000000001')
+  expect(h.calls).toHaveLength(1)
+})
+
+test('a parallel todo can still be waiting on an earlier call when shift reads a closed list', async () => {
+  const h = await terminal()
+  h.active().push('todo')
+  const toolCalls = [{ name: 'bash' }, { name: 'todo' }, { name: 'shift' }]
+  const ctx = { ...h.ctx, toolContext: { toolCall: { toolCalls } } }
+  const args = { letter: '.shift/letter.md', review: 'updated', after: 'continue' }
+  const nested = await h.emit('tool_call', { toolName: 'shift', toolCallId: 'inner', parentToolCallId: 'eval', input: args })
+  expect(nested).toMatchObject({ block: true, reason: expect.stringContaining('directly') })
+  await expect(h.tools.get('shift')!.execute('shift', args, undefined, undefined, ctx)).rejects.toThrow('todo')
+  h.entries.push({ customType: 'user_todo_edit', data: { phases: [{ tasks: [{ status: 'pending' }] }] } })
+  await expect(h.request()).rejects.toThrow('Next')
+  h.entries.push({ message: { role: 'toolResult', toolName: 'todo', details: { op: 'drop', phases: [] } } })
+  await h.request('continue')
+  await h.end()
+  await until(() => h.sent.length === 1)
+  expect(h.sent[0]).toContain('s-0000000000000001')
+})
+
+test.each(['stop', 'escape'])('local input without a prompt does not invent an owner message on %s', async outcome => {
+  const h = await terminal()
+  await h.request('continue')
+  await h.emit('input', { source: 'interactive', text: '/shift-tasks' })
+  if (outcome === 'escape') await h.emit('agent_end')
+  else {
+    await h.end()
+    await h.parked()
+  }
+  const note = await h.note()
+  const reason = outcome === 'escape' ? 'the turn was aborted' : 'conversation changed'
+  expect((await h.record()).about).toContain(reason)
+  expect(note).toContain(reason)
+  expect(note).not.toContain('Review the input')
+  expect(h.calls).toHaveLength(0)
+  expect(h.sent).toEqual([])
+})
+
+test('a steer supersedes a pending shift on the incoming prompt and a fresh retry delivers only the updated letter', async () => {
+  const h = await terminal()
+  await h.prompt()
+  await h.request('continue')
+  await h.emit('agent_end', { willContinue: true })
+  await h.emit('input', { source: 'interactive' })
+  const incoming = (await h.prepare('Report from a worker'))!.message!
+  expect(incoming.content).toContain('new input')
+  expect(incoming.content).not.toContain('HOLD-THIS')
+  h.commit(incoming)
+  expect((await h.record()).about).toContain('not shifted: new input')
+  expect(h.notices.filter(text => text.includes('not made'))).toHaveLength(1)
+  expect(h.notices.join(' ')).not.toMatch(/aborted|interrupted|did not start/)
+  expect(h.calls).toHaveLength(0)
+  expect(h.sent).toEqual([])
+  await writeFile(join(h.ctx.cwd, '.shift/letter.md'), LETTER.replace('HOLD-THIS', 'Revised after input'))
+  await h.request('continue')
+  await h.end()
+  await until(() => h.sent.length === 1)
+  expect(h.sent[0]).toContain('s-0000000000000002')
+  const delivered = (await h.prepare(h.sent[0]))!.message!
+  expect(delivered.content).toContain('Revised after input')
+  expect(delivered.content).not.toContain('HOLD-THIS')
+  h.commit(delivered)
+  await h.end()
+  expect(await h.note()).not.toContain('Revised after input')
+  expect(h.calls).toHaveLength(1)
+})
+
 test('user input during replacement gets the letter even when the terminal waits for prompt preparation', async () => {
   const h = await terminal()
   const run = h.ctx.compact!
@@ -355,9 +444,42 @@ for (const scenario of ['aborted', 'input', 'cancelled', 'unmatched', 'foreign',
     if (scenario === 'input' || scenario === 'aborted') expect(h.calls).toHaveLength(0)
     expect((await h.record()).state).not.toBe('complete')
     expect(h.sent).toHaveLength(0)
+    expect(h.notices.join(' ')).not.toContain('the next turn did not start')
     expect(await h.note()).toContain(['foreign', 'unmatched', 'late'].includes(scenario) ? 'unconfirmed shift' : 'was not made')
   })
 }
+
+test('a truncated digest keeps the history and gives recovery steps before a single successful retry', async () => {
+  const h = await terminal()
+  const complete = h.ctx.compact!
+  h.ctx.compact = async options => {
+    options.onError(new Error('Summarization failed: model output ended incomplete (stopReason: length)'))
+  }
+  await h.request('continue')
+  await h.end()
+  await h.parked()
+  const saved = await h.record()
+  expect(saved.state).toBe('failed')
+  expect(saved.files['letter.md']).toBe(LETTER)
+  expect(h.sent).toEqual([])
+  expect(h.notices.filter(text => text.includes('stopReason: length'))).toHaveLength(1)
+  expect(h.notices.join(' ')).not.toContain('the next turn did not start')
+  const failure = (await h.prepare())!.message!
+  expect(failure.content).toContain('compaction.summaryMaxTokens')
+  expect(failure.content).not.toContain('HOLD-THIS')
+  h.commit(failure)
+  h.ctx.compact = complete
+  await h.request('continue')
+  await h.end()
+  await until(() => h.sent.length === 1)
+  expect(h.sent[0]).toContain('s-0000000000000002')
+  const delivery = (await h.prepare(h.sent[0]))!.message!
+  expect(delivery.content).toContain('HOLD-THIS')
+  expect(delivery.content).not.toContain('stopReason: length')
+  h.commit(delivery)
+  await h.end()
+  expect(await h.note()).not.toContain('HOLD-THIS')
+})
 
 test('failed settlement survives restart as a warning, even with a confirmed replacement', async () => {
   const h = await terminal()

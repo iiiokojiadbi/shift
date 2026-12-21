@@ -29,6 +29,7 @@ import {
   type Note,
   observeContext,
   observeStart,
+  OMP_SEPARATE_SHIFT,
   ompAccess,
   type Project,
   type Receipt,
@@ -66,6 +67,7 @@ const workerEntry = 'shift:worker-memory'
 const note = (content: string) => (content ? { message: { customType: 'shift', content, display: false } } : {})
 
 export type Context = {
+  toolContext?: { toolCall?: { toolCalls: readonly { name: string }[] } }
   compact?(options: CompactOptions): Promise<void>
   isIdle(): boolean
   hasPendingMessages(): boolean
@@ -391,7 +393,7 @@ export default function shift(omp: OmpPort) {
           if (!current(ctx, token)) throw Error(MAIN_SHIFT_TOOLS)
           const adapter = modules(ctx, project)
           if (!(await adapter.tools()).some(t => t.name === tool.name) || !current(ctx, token)) throw Error(MAIN_SHIFT_TOOLS)
-          if (tool.name === TOOL) await branch?.beforeShift(project)
+          if (tool.name === TOOL) await branch?.beforeShift(project, ctx)
           if (!current(ctx, token)) throw Error(MAIN_SHIFT_TOOLS)
           signal?.throwIfAborted()
           const done = await adapter.run(tool, normalizeReadInput(tool.name, args))
@@ -550,6 +552,7 @@ export default function shift(omp: OmpPort) {
   omp.on('tool_call', async (event, ctx) => {
     if (ours.has(event.toolName) && (!current(ctx) || !mayUseShiftTool(event.toolName, roleFor(ctx), editShared && !child(ctx))))
       return { block: true, reason: MAIN_SHIFT_TOOLS }
+    if (event.toolName === TOOL && event.parentToolCallId) return { block: true, reason: OMP_SEPARATE_SHIFT }
     if (!enabled || !current(ctx) || roleFor(ctx) !== 'main' || event.parentToolCallId) return
     const token = generation
     const project = await load(ctx)

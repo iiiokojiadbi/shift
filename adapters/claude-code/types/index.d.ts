@@ -75,7 +75,13 @@ export type LetGoDone = {
 }
 
 // The shift loop's state, as the core's LoopState: one atom, so a change of it is one update.
-export type LoopState = { pending: PendingShift | null; note: WaitNote | null; letting?: LetGo | null; sending?: string; received?: string }
+export type LoopState = {
+  pending: (PendingShift & { aborted?: boolean }) | null
+  note: WaitNote | null
+  letting?: LetGo | null
+  sending?: string
+  received?: string
+}
 
 declare module 'claude-code' {
   // The mod's own tools, as `tools/list` gives them. The generated MCP entry is left out of tsconfig: it is a snapshot of whatever servers were connected at its last save.

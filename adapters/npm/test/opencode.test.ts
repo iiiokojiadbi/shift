@@ -333,7 +333,7 @@ test('the shift tool refuses an invalid review before creating a pending archive
   }
 })
 
-test('an interruption during acceptance cannot queue a status turn', async () => {
+test.each(['loading', 'saving'])('an interruption while %s a shift cannot queue a status turn', async stage => {
   const root = await scratch('opencode-interrupt')
   await mkdir(join(root, '.shift'))
   await writeFile(join(root, '.shift/board.md'), BOARD)
@@ -341,18 +341,215 @@ test('an interruption during acceptance cannot queue a status turn', async () =>
   await writeFile(join(root, '.shift/USER.md'), OWNER)
   const host = await setup(root, new Map())
   const archive = nodeStore.archive
+  const read = nodeStore.read
   try {
     await host.notify('session.execution.started', 'main')
-    nodeStore.archive = async (path, input) => {
-      if (JSON.parse(input).action === 'begin') await host.notify('session.execution.interrupted', 'main')
-      return native.run(path, input)
+    if (stage === 'loading') {
+      nodeStore.read = async path => {
+        if (path === join(root, '.shift/settings.toml')) {
+          nodeStore.read = read
+          await host.notify('session.execution.interrupted', 'main')
+        }
+        return read(path)
+      }
+    } else {
+      nodeStore.archive = async (path, input) => {
+        if (JSON.parse(input).action === 'begin') await host.notify('session.execution.interrupted', 'main')
+        return native.run(path, input)
+      }
     }
     await host.tools.get('shift')?.execute({ letter: '.shift/letter.md', after: 'wait', review: 'updated' }, { sessionID: 'main' })
     for (let i = 0; i < 40 && !host.synthetic.length; i++) await Bun.sleep(10)
     expect(native.latest(root)?.state).toBe('failed')
     expect(host.synthetic).toMatchObject([{ sessionID: 'main', resume: false, delivery: 'steer' }])
+    expect(host.compacted).toEqual([])
   } finally {
+    nodeStore.read = read
     nodeStore.archive = archive
+    await host.close()
+  }
+})
+
+test.each(['before', 'during'])(
+  'disabling a project %s the prompt wait releases input and retires the shift on re-enable',
+  async timing => {
+    const root = await scratch('opencode-disabled-shift')
+    const records = join(root, '.shift')
+    await mkdir(records)
+    await writeFile(join(records, 'BOARD.md'), BOARD)
+    await writeFile(join(records, 'letter.md'), LETTER)
+    await writeFile(join(records, 'USER.md'), OWNER)
+    const host = await setup(root, new Map())
+    const read = nodeStore.read
+    try {
+      await host.notify('session.execution.started', 'main')
+      await host.tools.get('shift')!.execute({ letter: '.shift/letter.md', after: 'continue', review: 'updated' }, { sessionID: 'main' })
+      const settings = join(records, 'settings.toml')
+      if (timing === 'before') {
+        await writeFile(settings, 'enabled = false')
+        expect(await host.prompt('main', 'Unmodified input')).toBe('Unmodified input')
+        await host.notify('session.execution.succeeded', 'main')
+      } else {
+        const loaded = Promise.withResolvers<void>()
+        nodeStore.read = async path => {
+          const value = await read(path)
+          if (path === settings) {
+            nodeStore.read = read
+            loaded.resolve()
+          }
+          return value
+        }
+        const waiting = host.prompt('main', 'Unmodified input')
+        await loaded.promise
+        await writeFile(settings, 'enabled = false')
+        await host.notify('session.execution.succeeded', 'main')
+        expect(await waiting).toBe('Unmodified input')
+      }
+      expect(host.compacted).toEqual([])
+      expect(host.synthetic).toEqual([])
+      await writeFile(join(records, 'settings.toml'), 'enabled = true')
+      const resumed = await host.prompt('main', 'New input')
+      expect(resumed).toContain('New input')
+      expect(resumed).toContain('the turn was aborted')
+      expect(native.latest(root)?.state).toBe('failed')
+      expect(host.compacted).toEqual([])
+    } finally {
+      nodeStore.read = read
+      await host.close()
+    }
+  },
+)
+
+test('an owner prompt cannot turn an interrupted run into an idle compaction while project loading is stalled', async () => {
+  const root = await scratch('opencode-racing-interrupt')
+  await mkdir(join(root, '.shift'))
+  await writeFile(join(root, '.shift/BOARD.md'), BOARD)
+  await writeFile(join(root, '.shift/letter.md'), LETTER)
+  await writeFile(join(root, '.shift/USER.md'), OWNER)
+  const host = await setup(root, new Map())
+  const read = nodeStore.read
+  const loading = Promise.withResolvers<void>()
+  const resume = Promise.withResolvers<void>()
+  try {
+    await host.notify('session.execution.started', 'main')
+    const args = { letter: '.shift/letter.md', after: 'continue', review: 'updated', about: ' ' }
+    await host.tools.get('shift')!.execute(args, { sessionID: 'main' })
+    expect(native.latest(root)?.about).toContain('description: fixing tests')
+    nodeStore.read = async path => {
+      if (path === join(root, '.shift/settings.toml')) {
+        nodeStore.read = read
+        loading.resolve()
+        await resume.promise
+      }
+      return read(path)
+    }
+    const ending = host.notify('session.execution.interrupted', 'main')
+    await loading.promise
+    const text = await host.prompt('main', 'Keep this request')
+    resume.resolve()
+    await ending
+    expect(host.compacted).toEqual([])
+    expect(native.latest(root)?.state).toBe('failed')
+    expect(text).toContain('the turn was aborted')
+    expect(text).toContain('Keep this request')
+    expect(host.synthetic.every(row => row.resume === false)).toBe(true)
+  } finally {
+    nodeStore.read = read
+    resume.resolve()
+    await host.close()
+  }
+})
+
+test.each(['early', 'late'])('a prompt during the end handler takes the letter without a second wake (%s start)', async timing => {
+  const root = await scratch('opencode-late-start')
+  await mkdir(join(root, '.shift'))
+  await writeFile(join(root, '.shift/BOARD.md'), BOARD)
+  await writeFile(join(root, '.shift/letter.md'), LETTER)
+  await writeFile(join(root, '.shift/USER.md'), OWNER)
+  const storage = new Map<string, unknown>()
+  const compacting = Promise.withResolvers<void>()
+  const host = await setup(root, storage, 0, { onCompact: compacting.resolve })
+  const read = nodeStore.read
+  const finishEnd = Promise.withResolvers<void>()
+  const finishPrompt = Promise.withResolvers<void>()
+  const stallRead = (until: Promise<void>) => {
+    const entered = Promise.withResolvers<void>()
+    nodeStore.read = async path => {
+      if (path === join(root, '.shift/settings.toml')) {
+        nodeStore.read = read
+        entered.resolve()
+        await until
+      }
+      return read(path)
+    }
+    return entered.promise
+  }
+  try {
+    await host.context('main')
+    const start = Promise.withResolvers<void>()
+    if (timing === 'early') await host.notify('session.execution.started', 'main')
+    const loading = stallRead(start.promise)
+    const accepting = host.tools
+      .get('shift')!
+      .execute({ letter: '.shift/letter.md', after: 'continue', review: 'updated' }, { sessionID: 'main' })
+    await loading
+    if (timing === 'late') await host.notify('session.execution.started', 'main')
+    start.resolve()
+    await accepting
+    const endingRead = stallRead(finishEnd.promise)
+    const ending = host.notify('session.execution.succeeded', 'main')
+    await endingRead
+    const promptRead = stallRead(finishPrompt.promise)
+    const prompt = host.prompt('main', 'Racing owner')
+    await promptRead
+    finishEnd.resolve()
+    await ending
+    await compacting.promise
+    await host.notify('session.compaction.ended', 'main', { reason: 'manual', inputID: 'manual' })
+    await expect.poll(() => storage.has('wait:main') || host.synthetic.some(row => row.resume !== false)).toBe(true)
+    finishPrompt.resolve()
+    expect(await prompt).toMatch(/HOLD-THIS[\s\S]+Racing owner/)
+    expect(host.synthetic.every(row => row.resume === false)).toBe(true)
+    expect(host.compacted).toEqual(['main'])
+    expect(native.latest(root)?.state).toBe('complete')
+  } finally {
+    nodeStore.read = read
+    finishEnd.resolve()
+    finishPrompt.resolve()
+    await host.close()
+  }
+})
+
+test('an OpenCode prompt arriving during replacement carries the letter once without a competing command or wake', async () => {
+  const root = await scratch('opencode-racing-prompt')
+  await mkdir(join(root, '.shift'))
+  await writeFile(join(root, '.shift/BOARD.md'), BOARD)
+  await writeFile(join(root, '.shift/letter.md'), LETTER)
+  await writeFile(join(root, '.shift/USER.md'), OWNER)
+  const started = Promise.withResolvers<void>()
+  const host = await setup(root, new Map(), 0, { onCompact: started.resolve })
+  const sessionID = 'main'
+  try {
+    await host.notify('session.execution.started', sessionID)
+    native.seed(root, 'OLDER LETTER', BOARD)
+    const args = { letter: '.shift/letter.md', after: 'continue', review: 'updated', about: 'Accepted note' }
+    await host.tools.get('shift')!.execute(args, { sessionID })
+    await host.commands.get('shift')!.execute({ sessionID, prompt: { text: '' } })
+    await host.notify('session.execution.succeeded', sessionID)
+    await started.promise
+    await host.commands.get('unshift')!.execute({ sessionID, prompt: { text: '' } })
+    const prompt = { text: 'New owner input', files: [{ uri: 'file:///original.png' }] }
+    const incoming = host.send('prompt', { sessionID, prompt, messageID: 'first' })
+    await host.notify('session.compaction.ended', sessionID, { reason: 'manual', inputID: 'manual' })
+    await incoming
+    expect(prompt.text).toMatch(/HOLD-THIS[\s\S]+New owner input/)
+    expect(prompt.files).toEqual([{ uri: 'file:///original.png' }])
+    expect(host.compacted).toEqual([sessionID])
+    expect(host.synthetic.every(row => row.resume === false)).toBe(true)
+    expect(native.latest(root)?.about).toContain('description: Accepted note')
+    await host.enqueue(sessionID, 'first', prompt.text)
+    expect(await host.prompt(sessionID)).not.toContain('HOLD-THIS')
+  } finally {
     await host.close()
   }
 })

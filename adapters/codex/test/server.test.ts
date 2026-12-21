@@ -24,6 +24,7 @@ for (const scenario of ['continue', 'continue with steering', 'wait', 'wait with
     `app server returns the map and letter on ${scenario}`,
     async () => {
       const mode = scenario.startsWith('continue') ? 'continue' : 'wait'
+      const ownerRace = scenario === 'continue with steering' || scenario === 'wait with user input'
       const dir = await scratch('codex')
       const project = join(dir, 'project')
       const home = join(dir, 'config')
@@ -60,7 +61,12 @@ for (const scenario of ['continue', 'continue with steering', 'wait', 'wait with
                   call_id: 'call-shift',
                   namespace: 'shift',
                   name: 'shift',
-                  arguments: JSON.stringify({ letter: '.shift/letter.md', after: mode, review: 'updated', about: 'Fixture checked' }),
+                  arguments: JSON.stringify({
+                    letter: '.shift/letter.md',
+                    after: mode,
+                    review: 'updated',
+                    about: ownerRace ? '' : 'Fixture checked',
+                  }),
                 }
               : {
                   type: 'message',
@@ -164,6 +170,7 @@ trust_level = "trusted"
         expect(snapshot?.state).toBe('complete')
         expect(snapshot?.files['summary.md']).toBeUndefined()
         expect(snapshot?.about).not.toContain('summary_chars:')
+        expect(snapshot?.about).toContain(`description: ${ownerRace ? 'fixing tests' : 'Fixture checked'}`)
         expect(snapshot?.about).toContain('tokens: ')
       } finally {
         release.resolve()

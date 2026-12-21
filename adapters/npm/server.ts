@@ -72,6 +72,7 @@ import {
   SHIFT_NOW_DESCRIPTION,
   SHIFT_REVIEW_REQUIRED,
   shiftBase,
+  shiftCommandProblem,
   shiftNow,
   type ShiftStart,
   shownTools,
@@ -152,16 +153,16 @@ type Session = {
   looks: Looks
   // The last step's prompt size: the history as the model read it.
   fill: number | undefined
-  // A run is going on; set when it starts, cleared at idle.
-  busy: boolean
+  // Preserve the end reason while a prompt can race the terminal event's I/O.
+  run: 'running' | 'idle' | 'interrupted'
   // The Hold of the shift being let go, and what its let-go ended in.
   hold: string | undefined
   manualInput?: string
   lastEnd?: string
   compactionSeq?: number
   letGo?: { report: ReportReplacement; before?: number; id?: string; early: Map<string, Replacement> }
-  // Runs started in the session: a tool that ends after its run did knows its turn is over.
-  runs: number
+  // A start may be observed after its first tool. Only an end invalidates that tool.
+  endedRuns: number
   // The doctrine and the session's files as the session started or last let go: a block read anew every
   // request would show records the history has not reached yet and break the prompt's cache on every write.
   block: { doctrine: string; files: string | null } | undefined
@@ -307,10 +308,10 @@ const plugin: Definition = {
         gauge: FRESH_GAUGE,
         looks: { ...FRESH_LOOKS, ...saved?.checkpoint },
         fill: undefined,
-        busy: false,
+        run: 'idle',
         hold: undefined,
         letGo: undefined,
-        runs: 0,
+        endedRuns: 0,
         block: saved?.block && { files: files ?? null, doctrine: begun.doctrine },
       }
       if (old) await saveContext(sessionID, fresh)
@@ -368,13 +369,16 @@ const plugin: Definition = {
       }
     }
 
-    async function refresh(sessionID: string, session: Session): Promise<Project> {
-      const project = await projectAt(root, sessionID)
+    async function refresh(sessionID: string, session: Session, load?: () => Promise<Project>): Promise<Project> {
+      const project = await (load ? load() : projectAt(root, sessionID))
       await refreshCatalog(project)
       const withCommands = project.started && project.settings.enabled
       if (withCommands !== session.enabled || project.started !== session.started) {
         session.started = project.started
         session.enabled = withCommands
+        // End events are ignored while disabled. On re-enable retire the old
+        // acceptance instead of waiting for a run that may already be over.
+        if (!withCommands && session.loop.pending) session.run = 'interrupted'
         session.block = undefined
         await saveContext(sessionID, session)
       }
@@ -384,15 +388,25 @@ const plugin: Definition = {
 
     // An owner who types a command where Shift does not run is told so, and nothing is run or written; a subagent's
     // session is left alone.
-    async function refused(sessionID: string): Promise<boolean> {
-      if ((await sessionRole(sessionID)) !== 'main') return true
+    async function commandProject(sessionID: string, command: string) {
+      if ((await sessionRole(sessionID)) !== 'main') return
       const session = await state(sessionID)
       const project = await refresh(sessionID, session)
-      if ((await sessionRole(sessionID)) !== 'main') return true
-      if (session.enabled) return false
-      await tell(sessionID, project.started ? `${MOD} is off in this project: ${SETTINGS} has enabled = false.` : OWNER_NOT_STARTED, 'info')
-
-      return true
+      if ((await sessionRole(sessionID)) !== 'main') return
+      if (!session.enabled) {
+        await tell(
+          sessionID,
+          project.started ? `${MOD} is off in this project: ${SETTINGS} has enabled = false.` : OWNER_NOT_STARTED,
+          'info',
+        )
+        return
+      }
+      const problem = command !== TASKS_COMMAND && shiftCommandProblem(session.loop)
+      if (problem) {
+        await tell(sessionID, problem, 'info', 'steer')
+        return
+      }
+      return project
     }
 
     async function parentOf(sessionID: string): Promise<string | null | undefined> {
@@ -628,18 +642,25 @@ const plugin: Definition = {
     }
 
     // opencode lets go through a compaction the runner takes once the session is idle; the Hold rides on its hook.
-    function settle(project: Project, sessionID: string, aborted: boolean) {
+    function settle(project: Project, sessionID: string, aborted: boolean, expected: string) {
       const loop = loopOf(sessionID)
-      void afterTurn(project, loop, letGoOf(sessionID), aborted).catch(error => loop.tell(String(error), 'error'))
+      void afterTurn(project, loop, letGoOf(sessionID), aborted, expected).catch(error => loop.tell(String(error), 'error'))
     }
 
-    async function sendContinuation(input: Parameters<typeof ctx.session.synthetic>[0], start?: ShiftStart) {
-      const session = start && (await state(input.sessionID))
-      if (session) session.starting = start
+    async function sendContinuation(input: Parameters<typeof ctx.session.synthetic>[0], start?: ShiftStart, command = false) {
+      const session = await state(input.sessionID)
+      // A shift may have been accepted while the command was reading the archive.
+      const problem = command && shiftCommandProblem(session.loop)
+      if (problem) {
+        await tell(input.sessionID, problem, 'info', 'steer')
+        return false
+      }
+      if (start) session.starting = start
       try {
         await ctx.session.synthetic(input)
+        return true
       } catch (error) {
-        if (session && session.starting === start) session.starting = undefined
+        if (session.starting === start) session.starting = undefined
         throw error
       }
     }
@@ -777,18 +798,37 @@ const plugin: Definition = {
         return
       }
       const session = await state(sessionID)
-      await refresh(sessionID, session)
-      if (!session.enabled) return
-      const project = once(sessionID)
       const turn = session.prompting.then(async () => {
-        if ((await sessionRole(sessionID)) !== 'main') return
+        // Register the waiting prompt before refreshing the catalog. A fast
+        // compaction can finish during that read and otherwise queue a wake.
         const loop = loopOf(sessionID)
-        const { pending, letting } = await loop.read()
-        let held = false
-        if (pending !== null || letting != null) {
-          // Idle with a shift no let-go has claimed: its run's end was missed, and the message must not wait for it.
-          if (pending !== null && letting == null && !session.busy) settle(await project(), sessionID, false)
-          held = await awaitShift(loop, ms => new Promise(done => setTimeout(done, ms)), HOLD_LIMIT)
+        const project = once(sessionID)
+        const wait = () =>
+          awaitShift(
+            loop,
+            ms => new Promise<void | false>(done => setTimeout(() => done(session.enabled ? undefined : false), ms)),
+            HOLD_LIMIT,
+            async dir => {
+              const run = session.run
+              const current = await project()
+              // Do not hold input for a disabled project, even while the run is live.
+              if (!current.started || !current.settings.enabled || (await sessionRole(sessionID)) !== 'main') return false
+              // On reload we can miss an end. During a live end, use the same
+              // reason even if this fallback finishes reading the project first.
+              if (run !== 'running') settle(current, sessionID, run === 'interrupted', dir)
+              return true
+            },
+          )
+        const active = session.enabled && (session.loop.pending || session.loop.letting)
+        let held = active ? await wait() : false
+        // The terminal hook may have disabled the project while this prompt
+        // was parked. Do not reopen it from the older project snapshot.
+        if (active && !session.enabled) return
+        await refresh(sessionID, session, project)
+        if (!session.enabled || (await sessionRole(sessionID)) !== 'main') return
+        if (!active && (session.loop.pending || session.loop.letting)) {
+          held = await wait()
+          if (!session.enabled) return
         }
         await receive(session, async () => {
           await confirmNotes(sessionID, session)
@@ -799,7 +839,7 @@ const plugin: Definition = {
           }
           const courier = courierOf(sessionID, project)
           await countGrowth(courier.gauge, SOURCES.owner, event.prompt.text.length)
-          const told = await atPrompt(courier, { runStarts: !session.busy, owner: true, hintQueued: !!session.queuedHint })
+          const told = await atPrompt(courier, { runStarts: session.run !== 'running', owner: true, hintQueued: !!session.queuedHint })
           try {
             if (told.waiting && isSaved(told.waiting)) {
               const counts = await countsNote(session, await project())
@@ -938,14 +978,15 @@ const plugin: Definition = {
             const raw = input as Record<string, unknown>
             if (tool.name === TOOL && !isShiftReview(raw.review)) throw new Error(SHIFT_REVIEW_REQUIRED)
             const session = role === 'main' ? await state(call.sessionID) : undefined
+            // A tool can be the first evidence of a run after reload. Capture
+            // it before project I/O so an interruption during that read wins.
+            if (session) session.run = 'running'
+            const run = session?.endedRuns
             // What the project is now, not what this chat cached when it opened: a project started since then runs.
             const project = await projectAt(root, call.sessionID)
             if (role === 'main' && (await sessionRole(call.sessionID)) !== 'main') throw new Error(MAIN_SHIFT_TOOLS)
             if (tool.name !== START_TOOL && !(project.started && project.settings.enabled))
               throw new Error(project.started ? `${MOD} is off in this project: its settings say enabled = false.` : OWNER_NOT_STARTED)
-            // A tool runs only in a run: one begun before the plugin reloaded has no start the plugin heard.
-            if (session) session.busy = true
-            const run = session?.runs
             const done = await registerShift({
               knowledge: {
                 host: 'opencode',
@@ -979,8 +1020,8 @@ const plugin: Definition = {
             }
             // A shift accepted after its run ended — interrupted while it was written — is not made, never one of a later
             // turn.
-            if (tool.name === TOOL && session && (!session.busy || session.runs !== run))
-              settle(await projectAt(root, call.sessionID), call.sessionID, true)
+            if (tool.name === TOOL && session?.loop.pending && session.endedRuns !== run)
+              settle(project, call.sessionID, true, session.loop.pending.dir)
 
             if (role === 'main' && (await sessionRole(call.sessionID)) !== 'main') throw Error(MAIN_SHIFT_TOOLS)
             return { content: done.result }
@@ -996,8 +1037,8 @@ const plugin: Definition = {
         name: SHIFT_COMMAND,
         description: SHIFT_NOW_DESCRIPTION,
         execute: async ({ sessionID, prompt }) => {
-          if (await refused(sessionID)) return
-          const project = await projectAt(root, sessionID)
+          const project = await commandProject(sessionID, SHIFT_COMMAND)
+          if (!project) return
           const now = await shiftNow(loopOf(sessionID), prompt.text.trim(), project)
           if (now.dir && isSaved(now.dir)) {
             const counts = await countsNote(await state(sessionID), project)
@@ -1005,8 +1046,8 @@ const plugin: Definition = {
             now.start = startWithCounts(now.start, counts)
           }
           if ((await sessionRole(sessionID)) !== 'main') return
-          await sendContinuation({ sessionID, text: now.text, description: `/${SHIFT_COMMAND}`, delivery: 'queue' }, now.start)
-          await now.delivered()
+          if (await sendContinuation({ sessionID, text: now.text, description: `/${SHIFT_COMMAND}`, delivery: 'queue' }, now.start, true))
+            await now.delivered()
         },
       })
       // The letter first; the owner's words typed with the command come after it as their own message.
@@ -1014,9 +1055,9 @@ const plugin: Definition = {
         name: RESUME_COMMAND,
         description: RESUME_DESCRIPTION,
         execute: async ({ sessionID, prompt }) => {
-          if (await refused(sessionID)) return
-          await ownerStarted(courierOf(sessionID))
-          const project = await projectAt(root, sessionID)
+          const project = await commandProject(sessionID, RESUME_COMMAND)
+          if (!project) return
+          await ownerStarted(courierOf(sessionID, async () => project))
           const resumed = await resumeWithInput(loopOf(sessionID), project)
           let start: ShiftStart | undefined = resumed.start
           if (resumed.restored && resumed.prompt) {
@@ -1027,7 +1068,8 @@ const plugin: Definition = {
           const words = prompt.text.trim()
           if ((await sessionRole(sessionID)) !== 'main') return
           if (resumed.prompt === undefined) return tell(sessionID, resumed.text, 'info')
-          await sendContinuation({ sessionID, text: resumed.prompt, description: resumed.text, resume: words === '' }, start)
+          if (!(await sendContinuation({ sessionID, text: resumed.prompt, description: resumed.text, resume: words === '' }, start, true)))
+            return
           // The newest letter went: one waiting for the owner's message is not told again.
           await resumed.delivered()
           if (words !== '') await ctx.session.prompt({ sessionID, text: words })
@@ -1038,7 +1080,8 @@ const plugin: Definition = {
         name: TASKS_COMMAND,
         description: TASKS_DESCRIPTION,
         execute: async ({ sessionID }) => {
-          if (!(await refused(sessionID))) await tell(sessionID, await tasksView(await projectAt(root, sessionID)), 'info')
+          const project = await commandProject(sessionID, TASKS_COMMAND)
+          if (project) await tell(sessionID, await tasksView(project), 'info')
         },
       })
     })
@@ -1126,8 +1169,7 @@ const plugin: Definition = {
           return
         }
         case 'session.execution.started':
-          session.busy = true
-          session.runs += 1
+          session.run = 'running'
           return
         case 'session.step.ended': {
           const tokens = data.tokens as Tokens | undefined
@@ -1182,12 +1224,17 @@ const plugin: Definition = {
         case 'session.execution.succeeded':
         case 'session.execution.failed':
         case 'session.execution.interrupted': {
-          session.busy = false
+          const aborted = event.type === 'session.execution.interrupted'
+          session.run = aborted ? 'interrupted' : 'idle'
+          session.endedRuns += 1
+          const pending = session.loop.pending
           const project = once(data.sessionID)
           await runEnded(courierOf(data.sessionID, project))
-          if (session.loop.pending === null) return
-          const aborted = event.type === 'session.execution.interrupted'
-          settle(await project(), data.sessionID, aborted)
+          if (pending) {
+            const current = await project()
+            if (current.started && current.settings.enabled) settle(current, data.sessionID, aborted, pending.dir)
+            else await refresh(data.sessionID, session, project)
+          }
           return
         }
       }

@@ -525,6 +525,8 @@ In a project that has not started Shift, every tool but `shift_start` is refused
 
 Every new `shift` call requires `review="updated"` or `review="no_changes_needed"`. The agent [reviews the affected material](concept.md#the-loop) once for the stretch, including newly verified procedures and pitfalls. Shift validates the supplied value and record formats. The agent judges whether anything is missing. If an upgraded client still shows the old arguments, reload its tools before retrying. A shift accepted by an earlier version can finish with its original metadata.
 
+Omit the legacy `about` argument. A missing or blank string uses the opening paragraph of **Where I am** for the history description. A nonblank description must fit on one line. The same 400-character limit applies to either source.
+
 Before saving a letter, Shift checks its four sections, the board, user rules, glossary, knowledge files, settings and git exclusion. A refusal identifies the affected record. The archive compares the snapshot with the same chat's last completed shift to detect unchanged work. A failed attempt can be retried. `shift_setup` checks the current project records on demand.
 
 Shift checks changed records individually during work. It uses database revisions or file modification stamps to identify candidates, then compares fingerprints to skip unchanged text. A validation warning names the record and the problem so the agent can finish an edit in several steps. Checks across records run before the shift. [Change notices](#usermd-glossarymd-shiftmd) separately tell each session which sources to reread, including when the author of an edit is unknown.

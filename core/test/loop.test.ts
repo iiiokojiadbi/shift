@@ -65,6 +65,24 @@ const harness = (letGo: LetGoHarness['letGo'], prompts: string[] = []): LetGoHar
 })
 const completed: LetGoHarness['letGo'] = async () => ({ outcome: 'replaced', after: 20_000 })
 
+test('a delayed end from an aborted shift cannot claim the retry', async () => {
+  const { project, loop, dir } = await setUp()
+  const prompts: string[] = []
+  const host = harness(completed, prompts)
+  await afterTurn(project, loop, host, true, dir)
+  const retry = await acceptShift(project, {
+    input: { letter: '.shift/letter.md', after: 'continue', review: 'updated' },
+    at: 1,
+    sessionId: 's',
+  })
+  if ('deny' in retry) throw new Error(retry.deny)
+  await holdShift(loop, retry.shift)
+  await afterTurn(project, loop, host, false, dir)
+  expect(prompts).toEqual([])
+  await afterTurn(project, loop, host, false, retry.shift.dir)
+  expect(prompts).toEqual([expect.stringContaining(`<letter shift="${retry.shift.dir}">`)])
+})
+
 test('an aborted turn lets nothing go; a failed let-go is told as an error; both are written down', async () => {
   const aborted = await setUp()
   await afterTurn(aborted.project, aborted.loop, harness(completed), true)
@@ -396,6 +414,17 @@ test("the user's message kept in a harness's hook until the shift is over takes 
   expect(await awaitShift(tired.loop, async () => {}, 500)).toBe(false)
   const prompts: string[] = []
   await afterTurn(tired.project, tired.loop, harness(completed, prompts), false)
+  expect(prompts).toEqual([expect.stringContaining('Shift done')])
+})
+
+test('a failed idle recovery releases the waiting prompt so an actual end can still wake the agent', async () => {
+  const { project, loop } = await setUp()
+  const recover = async () => {
+    throw new Error('Project read failed')
+  }
+  await expect(awaitShift(loop, async () => {}, 500, recover)).rejects.toThrow('Project read failed')
+  const prompts: string[] = []
+  await afterTurn(project, loop, harness(completed, prompts), false)
   expect(prompts).toEqual([expect.stringContaining('Shift done')])
 })
 

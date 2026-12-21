@@ -50,7 +50,7 @@ export function resumeWith($: EngineInterface): ContinueWith {
 }
 
 // After the turn: the pending shift lets the history go, and the session's files come back as the shift left them.
-export async function handOver($: EngineInterface, aborted: boolean): Promise<void> {
+export async function handOver($: EngineInterface, expected: string): Promise<void> {
   const project = await projectOf($)
   await afterTurn(
     project,
@@ -101,7 +101,8 @@ export async function handOver($: EngineInterface, aborted: boolean): Promise<vo
       // The session's files and the doctrine as the shift left them: the settings may have moved a record.
       afterLetGo: async () => refresh($, project),
     },
-    aborted,
+    false,
+    expected,
   )
 }
 
