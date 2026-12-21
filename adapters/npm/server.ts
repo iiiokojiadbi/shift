@@ -839,7 +839,12 @@ const plugin: Definition = {
           }
           const courier = courierOf(sessionID, project)
           await countGrowth(courier.gauge, SOURCES.owner, event.prompt.text.length)
-          const told = await atPrompt(courier, { runStarts: session.run !== 'running', owner: true, hintQueued: !!session.queuedHint })
+          const told = await atPrompt(courier, {
+            runStarts: session.run !== 'running',
+            owner: true,
+            promptVisible: true,
+            hintQueued: !!session.queuedHint,
+          })
           try {
             if (told.waiting && isSaved(told.waiting)) {
               const counts = await countsNote(session, await project())
@@ -903,11 +908,17 @@ const plugin: Definition = {
       if (event.tool === TOOL && !isShiftReview((event.input as Record<string, unknown>).review)) return
       const { sessionID } = event
       const done = event.status === 'completed' ? event.result : null
-      function appendNotes(added: string[]) {
+      function appendNotes(added: string[], shiftNotice?: string) {
         if (done === null || added.length === 0) return
         const blocks = added.map(text => ({ type: 'text' as const, text }))
         const content = typeof done.content === 'string' ? [{ type: 'text' as const, text: done.content }] : (done.content ?? [])
-        if (event.status === 'completed') event.result = { ...done, content: [...content, ...blocks] }
+        if (event.status === 'completed') {
+          event.result = {
+            ...done,
+            content: [...content, ...blocks],
+            ...(shiftNotice && { metadata: { ...done.metadata, shiftNotice } }),
+          }
+        }
       }
       const path = done !== null && WRITING.has(event.tool) ? (event.input as { path?: unknown }).path : undefined
       const written = typeof path === 'string' ? resolve(root, path) : undefined
@@ -948,8 +959,13 @@ const plugin: Definition = {
               shellWrite: matched && event.tool === 'shell',
               content: event.tool === 'write' ? (event.input as { content?: string }).content : undefined,
             }
-      const added = await afterTool(courier, before, end)
-      if (added.length && (await sessionRole(sessionID)) === 'main') appendNotes(added)
+      // A synthetic display row is another prompt and can be cancelled separately.
+      // Keep all notes in order in the result; only the terminal reads the display text.
+      let notice = ''
+      const added = await afterTool(courier, before, end, row => {
+        notice = notice ? `${notice}\n${row}` : row
+      })
+      if (added.length && (await sessionRole(sessionID)) === 'main') appendNotes(added, notice)
     })
 
     await ctx.agent.transform(agents => {

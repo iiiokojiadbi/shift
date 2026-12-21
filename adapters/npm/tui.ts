@@ -12,11 +12,11 @@ const plugin: Plugin.Definition = {
   setup(ctx) {
     const { client } = ctx
     const api = (client.experimental as { session?: { contextUsage?: Usage } })?.session
-    if (!api?.contextUsage || !client.rpc) return
-    const rpc = client.rpc(limitRpc)
+    const rpc = api?.contextUsage && client.rpc?.(limitRpc)
     let stopped = false
 
     async function refresh(sessionID: string) {
+      if (!rpc) return
       const session = ctx.data.session.get(sessionID) ?? (await client.session.get({ sessionID }))
       if (stopped || session.parentID || !session.location?.directory) return
       const location = { directory: session.location.directory }
@@ -63,6 +63,14 @@ const plugin: Plugin.Definition = {
     }
     const remove = ctx.data.listen(({ details }) => {
       switch (details.type) {
+        case 'session.tool.success': {
+          const { sessionID, metadata } = details.data
+          const message = metadata?.shiftNotice
+          if (typeof message !== 'string' || !message) return
+          const route = ctx.ui.router.current()
+          if (route.type === 'session' && route.sessionID === sessionID) ctx.ui.toast.show({ sessionID, message, duration: 10000 })
+          break
+        }
         case 'config.updated':
         case 'model.updated':
           current()

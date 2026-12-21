@@ -213,13 +213,24 @@ async function withLetterHint(courier: Courier, hint: string) {
 
 // After a tool of the main agent: the notes from before it, what it changed in the records, and a hint if the fill
 // calls for one — wrapped, each told to the owner as it goes into the result. A file it wrote is only followed.
-export async function afterTool(courier: Courier, before: readonly Note[], done: ToolEnd | null): Promise<string[]> {
+export async function afterTool(
+  courier: Courier,
+  before: readonly Note[],
+  done: ToolEnd | null,
+  showRow?: (row: string) => void,
+): Promise<string[]> {
   const notes = await afterToolRecords(courier, before, done)
   if (done === null) return []
   const hint = await loopHint(courier.loop, courier.gauge).catch(() => null)
   if (hint !== null) notes.push({ kind: 'hint', body: await withLetterHint(courier, hint) })
 
-  return deliver(courier.loop, notes)
+  for (const note of notes) {
+    if (!tellOwner(note)) continue
+    const row = TOLD(note.body)
+    if (showRow) showRow(row)
+    else courier.loop.tell(row, 'info')
+  }
+  return notes.map(wrap)
 }
 
 export async function afterToolRecords(courier: RecordCourier, before: readonly Note[], done: ToolEnd | null): Promise<Note[]> {
@@ -259,7 +270,7 @@ export async function ownerStarted(courier: RecordCourier) {
 
 export async function atPrompt(
   courier: Courier,
-  { runStarts, owner, hintQueued }: { runStarts: boolean; owner: boolean; hintQueued?: boolean },
+  { runStarts, owner, hintQueued, promptVisible }: { runStarts: boolean; owner: boolean; hintQueued?: boolean; promptVisible?: boolean },
 ): Promise<{
   waiting?: string | undefined
   start?: import('./observed-context').ShiftStart | undefined
@@ -289,7 +300,7 @@ export async function atPrompt(
           text: wrap(reminder),
           confirm: async () => {
             await hint.take()
-            courier.loop.tell(TOLD(reminder.body), 'info')
+            if (!promptVisible) courier.loop.tell(TOLD(reminder.body), 'info')
           },
           cancel: hint.cancel,
         }
@@ -306,8 +317,10 @@ export async function atPrompt(
       await hint?.take()
       await records.delivered()
       if (first) await ownerStarted(courier)
-      for (const note of notes) if (tellOwner(note)) courier.loop.tell(TOLD(note.body), 'info')
-      if (reminder) courier.loop.tell(TOLD(reminder.body), 'info')
+      if (!promptVisible) {
+        for (const note of notes) if (tellOwner(note)) courier.loop.tell(TOLD(note.body), 'info')
+        if (reminder) courier.loop.tell(TOLD(reminder.body), 'info')
+      }
       if (includeLetter) await letter?.delivered()
     },
   }
@@ -580,12 +593,6 @@ function tellOwner(note: Note) {
     note.kind !== 'map' &&
     (note.kind !== 'records' || note.body.includes('The shift refuses'))
   )
-}
-
-function deliver(loop: Loop, notes: readonly Note[]): string[] {
-  for (const note of notes) if (tellOwner(note)) loop.tell(TOLD(note.body), 'info')
-
-  return notes.map(wrap)
 }
 
 // Every note in the mod's tag, by its kind: the agent tells it from what it came with.

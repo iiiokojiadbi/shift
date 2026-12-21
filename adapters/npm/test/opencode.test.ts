@@ -1025,12 +1025,20 @@ async function reminderSession() {
     await host.send('prompt', { sessionID, messageID, prompt })
     return prompt.text
   }
-  const tool = async () => {
-    const call = { sessionID, id: 'reading', tool: 'read', input: {}, status: 'completed', result: { content: 'ok' } }
+  const result = async () => {
+    const call = {
+      sessionID,
+      id: 'reading',
+      tool: 'read',
+      input: {},
+      status: 'completed',
+      result: { content: 'ok', metadata: { path: 'a' } },
+    }
     await host.send('execute.before', call)
     await host.send('execute.after', call)
-    return JSON.stringify(call.result)
+    return call.result
   }
+  const tool = async () => JSON.stringify((await result()).content)
   const measure = (input: number) => host.notify('session.step.ended', sessionID, { tokens: { input } })
   await measure(10_000)
   await host.prompt(sessionID)
@@ -1042,6 +1050,8 @@ async function reminderSession() {
     storage,
     submit,
     tool,
+    result,
+    synthetic: host.synthetic,
     measure,
     enqueue: (id: string, text: string) => host.enqueue(sessionID, id, text),
     cancel: (inboxID: string) => host.notify('session.inbox.cancelled', sessionID, { inboxID }),
@@ -1049,6 +1059,51 @@ async function reminderSession() {
     context: () => host.context(sessionID),
   }
 }
+
+test('a visible prompt carries its own reminder without asking the runner for another response', async () => {
+  const h = await reminderSession()
+  const first = await h.submit('one')
+  await h.enqueue('one', first)
+  h.promote(first)
+  await h.context()
+  expect(first.match(/Shift now/g)).toHaveLength(1)
+  expect(h.synthetic).toEqual([])
+  expect(await h.tool()).not.toContain('Shift now')
+})
+
+test('a record change observed before a tool precedes its reminder in the same result', async () => {
+  const h = await reminderSession()
+  await writeFile(join(h.root, '.shift/USER.md'), OWNER + '\n- Changed\n  Permanent')
+  const content = await h.tool()
+  expect(content).toMatch(/USER\.md.*Shift now/)
+  expect(h.synthetic).toEqual([])
+})
+test('a tool reminder stays in the result and notifies only the active terminal without an inbox item', async () => {
+  const h = await reminderSession()
+  const result = await h.result()
+  expect(JSON.stringify(result.content).match(/Shift now/g)).toHaveLength(1)
+  expect(result.metadata.path).toBe('a')
+  expect(h.synthetic).toEqual([])
+  const notices: string[] = []
+  let notify!: (event: unknown) => void
+  await tui.setup({
+    client: {},
+    data: { listen: (listener: typeof notify) => (notify = listener) },
+    ui: {
+      router: { current: () => ({ type: 'session', sessionID: h.sessionID }) },
+      toast: { show: ({ message }: { message: string }) => notices.push(message) },
+    },
+  } as never)
+  const complete = (sessionID: string, metadata: object) =>
+    notify({ details: { type: 'session.tool.success', data: { sessionID, metadata } } })
+  complete('other', result.metadata)
+  complete(h.sessionID, {})
+  expect(notices).toEqual([])
+  complete(h.sessionID, result.metadata)
+  expect(notices).toEqual([expect.stringContaining('to the agent — Shift hint:')])
+  expect(await h.tool()).not.toContain('Shift now')
+  expect(await h.submit('one')).not.toContain('Shift now')
+})
 
 test.each(['cancel', 'accept', 'delayed enqueue', 'cancel after delayed enqueue'])(
   'a queued main reminder belongs to one message (%s)',
@@ -1153,6 +1208,7 @@ test('a main reminder can enter history without its neighboring record notice', 
   await h.enqueue('one', hint)
   h.promote(hint)
   await h.context()
+  expect(h.synthetic).toEqual([])
   const result = await h.tool()
   expect(result).not.toContain('Shift now')
   expect(result).toContain('USER.md')
