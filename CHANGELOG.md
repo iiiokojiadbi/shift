@@ -2,6 +2,26 @@
 
 The adapters share the project's version number. Newest first.
 
+## 0.75.0
+
+### Upgrade note
+
+Stop Shift clients and background services, [update all plugins and the CLI together](docs/install.md#upgrade-an-existing-project), then restart them before saving hints. For new or updated Shadow Docs hints and pins, start with `shift_record(action="prepare", path=…, sections=…)` and use the revision it returns. `inspect` still supports review, startup selection and removal. Updating does not recheck existing hints.
+
+### Added
+
+- [Review a changed hint](docs/records.md#review-a-changed-hint) by section or find pending advice by symptom with `sft docs review --search TEXT`. Check whether the text, dependencies or surrounding lines changed. A possible insertion or soft line break is a clue, not confirmation.
+- Compare a document with its earlier version using `sft docs review PATH --from BEFORE --json`. If the preview reports `change.reflow: true`, you can confirm just that section's hint with `sft docs confirm PATH --from BEFORE --reflow TITLE --revision REV`.
+
+### Changed
+
+- [Prepare related sections together](docs/records.md#private-hints-and-virtual-sections) to review the numbered source once and save several hints per file. A preparation for one section covers nested passages but not its neighbors. For a file description, omit `sections`.
+- If a requested section is too large for a hint, preparation returns its size and limit instead of the full text. Choose smaller sections or use `allowLarge=true` to read a parent for nested hints. A changed reference can show its current definition without extending the range you can annotate.
+
+### Fixed
+
+- A fresh inspection or save receipt no longer suffices to mark advice based on an earlier document as verified. The archive checks the preparation again when saving a hint or pin, including requests from older clients.
+
 ## 0.74.3
 
 ### Upgrade note
