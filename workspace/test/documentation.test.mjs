@@ -1,18 +1,30 @@
-import { test } from 'bun:test'
+import { afterAll, beforeAll, test } from 'bun:test'
 import assert from 'node:assert/strict'
-import { existsSync, readFileSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { existsSync, readFileSync, realpathSync } from 'node:fs'
 import { join } from 'node:path'
-import { fileURLToPath } from 'node:url'
 import { visit } from 'unist-util-visit'
+import { cleanup, isolateGit } from '../../adapters/npm/test/scratch'
 import { outline } from '../../core/src/docs'
 import { headings } from '../../core/src/markdown'
 import { markdownSource } from '../markdown-source'
 
-const root = fileURLToPath(new URL('../../', import.meta.url))
+const root = realpathSync(new URL('../../', import.meta.url))
+
+beforeAll(isolateGit)
+afterAll(cleanup)
+
+function readDocument(path) {
+  const file = join(root, path)
+  assert.ok(realpathSync(file) === file, `Unexpected symbolic link in ${path}`)
+  return readFileSync(file, 'utf8').replaceAll('\r\n', '\n')
+}
 
 test('project contents lists follow the headings without editing markers', () => {
-  for (const path of ['AGENTS.md', ...new Bun.Glob('docs/**/*.md').scanSync({ cwd: root })]) {
-    const text = readFileSync(join(root, path), 'utf8').replaceAll('\r\n', '\n')
+  // Only tracked documents belong in this audit. A failed assertion can print their text.
+  const tracked = execFileSync('git', ['ls-files', '-z', '--error-unmatch', '--', ':(glob)docs/**/*.md'], { cwd: root, encoding: 'utf8' })
+  for (const path of ['AGENTS.md', ...tracked.split('\0').filter(Boolean)]) {
+    const text = readDocument(path)
     const title = headings(text).find(h => h.level === 1)
     assert.ok(title, path)
     assert.doesNotMatch(title.title, /^shift: /i, path)
@@ -23,8 +35,9 @@ test('project contents lists follow the headings without editing markers', () =>
 })
 
 test('the implementation map links to existing sources and tests in a fresh checkout', () => {
-  const file = new URL('../../docs/architecture.md', import.meta.url)
-  const section = readFileSync(file, 'utf8')
+  const path = 'docs/architecture.md'
+  const file = new URL(`../../${path}`, import.meta.url)
+  const section = readDocument(path)
     .split(/^## Where a change goes\s*$/m)[1]
     ?.split(/^## /m)[0]
   assert.ok(section)
