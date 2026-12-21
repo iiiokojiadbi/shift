@@ -67,6 +67,7 @@ export async function execute() {
         [
           ...fields,
           'previous',
+          'reflow',
           'reply',
           'search',
           'order',
@@ -129,8 +130,11 @@ export async function execute() {
     countUsage(null, 'sft projects')
     return output(await projects(), values.json)
   }
+  const reflow = key === 'docs confirm' && (rest.length || values.reflow !== undefined || values.revision !== undefined)
+  if (reflow && (!rest.length || !values.reflow || !values.revision || !values.from)) throw Error(help(key))
+  if (key === 'docs review' && Boolean(rest.length) !== (values.from !== undefined)) throw Error(help(key))
   let selection
-  if (key === 'docs confirm' || key === 'source' || key === 'idea save') {
+  if ((key === 'docs confirm' && !reflow) || key === 'source' || key === 'idea save') {
     if (!values.from) throw Error('Supply --from FILE or --from -.')
     selection = JSON.parse(await readInput(values.from))
   }
@@ -200,7 +204,17 @@ export async function execute() {
         .join('\n') || 'No matching sources.'
     )
   }
-  if (key === 'docs review') return output(await docsReview(project), values.json)
+  if (key === 'docs review' || reflow) {
+    const path = rest[0]
+    const baseline = rest.length ? { path, text: await readInput(values.from) } : undefined
+    const report = await docsReview(project, undefined, baseline)
+    if (!reflow) return output(report, values.json)
+    const doc = report.documents[0]
+    if (!doc || doc.revision !== values.revision) throw Error('No matching revision. Review the current document again.')
+    const item = doc.pending.find(row => row.title === values.reflow)
+    if (!item?.change?.reflow) throw Error('Cannot verify a plain paragraph reflow. Review the section manually.')
+    selection = [{ path, revision: doc.revision, sections: [{ title: item.title, summary: item.previous }] }]
+  }
   if (key === 'docs confirm') {
     const result = await docsReview(project, selection)
     if (result.conflicts.length) process.exitCode = 1

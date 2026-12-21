@@ -3,6 +3,7 @@
 import { createHash } from 'node:crypto'
 import { codeBlocks, frontmatter, managedSections, pinned, shadowBoundaries } from '../../core/src/markdown.ts'
 import { shadowToc } from '../../core/src/shadow.ts'
+import { comparePassages, tokenPattern, windowSize as window } from './comparison.mjs'
 
 export { parseSettings, shadowSettings } from '../../core/src/settings.ts'
 export { documentFile } from '../../core/src/paths.ts'
@@ -12,7 +13,6 @@ export { shadowShape, outlineText, characterCount } from '../../core/src/shadow.
 const digest = value => createHash('sha256').update(value).digest('hex')
 const maxLines = 4096
 const maxMatches = 32
-const window = 9
 const maxTokens = 120000
 // Resolve nested and multiline definitions with the workspace renderer’s parser.
 // A parser failure or an oversized source falls back to whole-document validity.
@@ -60,7 +60,7 @@ function tokenIndex(rows) {
   const keys = []
   for (const line of rows) {
     starts.push(words.length)
-    for (const [word] of line.matchAll(/[\p{L}\p{M}\p{N}_]+|[^\s]/gu)) {
+    for (const [word] of line.matchAll(tokenPattern)) {
       if (words.length === maxTokens) return null
       words.push(Bun.hash.xxHash32(word))
     }
@@ -255,7 +255,12 @@ export function anchorIndex(text, mode = true) {
       : moved && (anchor.before || anchor.next) && !neighbor(first - 1, anchor.before) && !neighbor(after, anchor.next)
     return { ...hit, location: moved ? 'moved' : 'exact', verified: !displaced && dependencies(first, after) === anchor.dependencies }
   }
-  return { capture, locate, unique: title => names.get(title)?.address === title }
+  return {
+    capture,
+    locate,
+    unique: title => names.get(title)?.address === title,
+    compare: before => comparePassages(before, { text, rows, mode, dependencies, maxLines }),
+  }
 }
 
 // For destructive cleanup also require two standalone blocks in the renderer.

@@ -196,8 +196,10 @@ function sourceAt(root, source, record) {
   return sourceText(root, text, record)
 }
 
+const sourceDigest = (root, text) => contentID(root + '\0' + text)
+
 function sourceText(root, text, record) {
-  const digest = contentID(root + '\0' + text)
+  const digest = sourceDigest(root, text)
   const revision = 'a-' + contentID(JSON.stringify([record.path, digest, record.revision]))
   const current = record.versions.find(row => row.digest === digest)
   return { text, digest, revision, current }
@@ -251,7 +253,8 @@ function navigation(root, record, source) {
       })
   }
   if (reviews.length) hints.reviews = reviews
-  return { tree, saved, hints, positions, anchors }
+  const descriptionSource = saved.descriptionPending ? saved.descriptionSource : base?.digest
+  return { tree, saved, hints, positions, anchors, descriptionSource }
 }
 
 function previousHints({ hints }) {
@@ -451,10 +454,24 @@ export function shadowOperation(history, store, r) {
   const record = annotation(store, path)
   const snapshot = sourceAt(root, source, record)
   const { text, digest, revision, current } = snapshot
-  const { tree, saved, hints, positions, anchors } = navigation(root, record, snapshot)
+  const view = navigation(root, record, snapshot)
+  const { tree, saved, hints, positions, anchors, descriptionSource } = view
   if (r.action === 'shadow-review') {
     if (!hints.reviews?.length) return null
     const prior = new Map(saved.sections.map(row => [row.title, row]))
+    const before = r.files?.[path]
+    let baseline, compare
+    function change(row, candidate) {
+      if (before === undefined) return
+      if (Math.max(text.length, before.length) > 1024 * 1024) return { unavailable: 'comparison limit' }
+      // A sibling edit can retain a hint from a different version of this file.
+      const original = row ? row.source : descriptionSource
+      if (!original) return { unavailable: 'unknown baseline' }
+      baseline ??= sourceDigest(root, before)
+      if (original !== baseline) return { unavailable: 'baseline mismatch' }
+      compare ??= anchors().compare(before)
+      return compare(row, candidate)
+    }
     return {
       path,
       revision,
@@ -466,7 +483,9 @@ export function shadowOperation(history, store, r) {
           virtual,
           pin: row?.pin,
           previous: title ? row?.summary : (saved.previousDescription ?? saved.description),
+          previousLines: row?.anchor && String(row.anchor.first + 1) + '-' + row.anchor.after,
           candidate: candidate && String(candidate.first + 1) + '-' + candidate.after,
+          change: change(row, candidate),
         }
       }),
     }
@@ -494,7 +513,7 @@ export function shadowOperation(history, store, r) {
   }
   if (r.action === 'shadow-confirm') {
     const { selection } = r
-    const next = confirmHints(selection, hints, saved, anchors, digest)
+    const next = confirmHints(selection, view, digest)
     const latest = sourceAt(root, source, record)
     if (latest.revision !== revision) throw Error('Document changed during confirmation.')
     checkSettings(root, r.expected?.settings ?? null, 'Settings changed. Review the current document selection.')
@@ -555,7 +574,7 @@ export function shadowOperation(history, store, r) {
       }
     }
   }
-  if (!seen.has('') && hints.reviews?.some(row => !row.title)) Object.assign(next, pendingDescription(saved))
+  if (!seen.has('') && hints.reviews?.some(row => !row.title)) Object.assign(next, pendingDescription(saved, descriptionSource))
   if (r.hints && sourceAt(root, source, record).revision !== revision) throw Error('Document changed. Reread and inspect again.')
   const versions = record.versions.filter(row => row !== current)
   versions.unshift({ digest, tree, hints: next })
@@ -573,13 +592,13 @@ function retainedHints(saved, hints) {
   }
 }
 
-function pendingDescription(saved) {
-  return { descriptionPending: true, previousDescription: saved.previousDescription ?? saved.description }
+function pendingDescription(saved, descriptionSource) {
+  return { descriptionPending: true, previousDescription: saved.previousDescription ?? saved.description, descriptionSource }
 }
 
 // Validate the entire selection before replacing one version. Unselected
 // hints retain their old anchors and any pending description stays private.
-function confirmHints(selection, hints, saved, anchors, digest) {
+function confirmHints(selection, { hints, saved, anchors, descriptionSource }, digest) {
   const pending = new Map(hints.reviews?.map(row => [row.title, row]))
   function checked(text) {
     if (typeof text !== 'string' || !text.isWellFormed() || /[\r\n\0]|<!--\s*\/?shift:docs/.test(text))
@@ -597,7 +616,7 @@ function confirmHints(selection, hints, saved, anchors, digest) {
   if (description !== undefined) {
     if (!pending.has('')) throw Error('Description is not pending.')
     next.description = checked(description)
-  } else if (pending.has('')) Object.assign(next, pendingDescription(saved))
+  } else if (pending.has('')) Object.assign(next, pendingDescription(saved, descriptionSource))
   for (const item of sections) {
     const title = item?.title
     const review = pending.get(title)
@@ -629,10 +648,10 @@ const markerID = ({ title, summary }) => contentID(JSON.stringify([title, summar
 function importedRecord(root, record, snapshot, report) {
   const tree = contentID(root)
   const { description, sections } = report
-  const { saved, anchors } = navigation(root, record, snapshot)
+  const { saved, anchors, descriptionSource } = navigation(root, record, snapshot)
   const next = {
     description: saved.descriptionPending ? '' : saved.description || description,
-    ...(saved.descriptionPending ? pendingDescription(saved) : {}),
+    ...(saved.descriptionPending ? pendingDescription(saved, descriptionSource) : {}),
     sections: [...saved.sections],
   }
   const conflicts = []
@@ -757,7 +776,7 @@ function withoutSummaries(text, lines) {
 // Recapture only verified locations. A passage spanning a deleted line needs
 // human review, as does any hint whose target was already in doubt.
 function cleanedRecord(root, record, source, report, tocMode) {
-  const { tree, saved, hints, positions, anchors: original } = navigation(root, record, source)
+  const { tree, saved, hints, positions, anchors: original, descriptionSource } = navigation(root, record, source)
   // Legacy imports kept no marker receipts. Only matching saved hints
   // demonstrate that the advice made it out of the public document.
   const known = new Set(record.markers?.[tree] ?? saved.sections.filter(row => !row.virtual && row.anchor).map(markerID))
@@ -811,7 +830,8 @@ function cleanedRecord(root, record, source, report, tocMode) {
     }
   })
   const descriptionPending = hints.reviews?.some(row => !row.title)
-  const next = { description: hints.description, ...(descriptionPending ? pendingDescription(saved) : {}), sections }
+  const previous = descriptionPending ? pendingDescription(saved, descriptionSource) : {}
+  const next = { description: hints.description, ...previous, sections }
   report.rebased = sections.filter(row => !row.pending).length
   report.review = sections.filter(row => row.pending).map(row => row.title)
   if (descriptionPending) report.review.unshift('File description')
@@ -827,7 +847,7 @@ function cleanedRecord(root, record, source, report, tocMode) {
     versions.unshift({
       tree,
       digest: source.digest,
-      hints: { ...retainedHints(saved, hints), ...(descriptionPending ? pendingDescription(saved) : {}) },
+      hints: { ...retainedHints(saved, hints), ...previous },
     })
   versions.unshift({ tree, digest: target.digest, hints: next })
   return { ...record, versions, revision: randomUUID() }

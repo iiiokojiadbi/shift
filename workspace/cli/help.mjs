@@ -117,12 +117,12 @@ export const commands = {
   ],
   'shadow-toc': ['[--revision REV]', 'Preview or update existing contents lists in imported Markdown', 0, 0, 'shadow-toc'],
   'docs check': ['', 'Audit visible Shadow Docs, local links, heading paths and code fences', 0, 0, 'docs check'],
-  'docs review': ['', 'List pending Shadow Docs hints with candidates and navigation revisions', 0, 0, 'docs review --json'],
+  'docs review': ['[PATH --from BEFORE]', 'List pending hints or compare one document with its earlier text', 0, 1, 'docs review --json'],
   'docs confirm': [
-    '--from FILE',
+    '--from FILE | PATH --from BEFORE --reflow TITLE --revision REV',
     'Confirm selected hints after reading the changed files. Each file commits separately.',
     0,
-    0,
+    1,
     'docs confirm --from -',
   ],
   'shadow-cleanup': [
@@ -159,7 +159,8 @@ export function optionsFor(key) {
   if (key === 'backup enable') return ['history', 'letters']
   if (key === 'sources') return ['focus']
   if (key === 'source') return ['from', 'revision']
-  if (key === 'docs confirm') return ['from']
+  if (key === 'docs review') return ['from']
+  if (key === 'docs confirm') return ['from', 'reflow', 'revision']
   if (key === 'shadow-cleanup') return ['toc', 'revision']
   if (key === 'shadow-import') return ['clean', 'revision']
   if (key === 'backup revert' || key === 'shadow-toc' || key === 'glossary-export') return ['revision']
@@ -236,6 +237,7 @@ const hints = {
   uncheck: '     Reopen a criterion.',
   delete: '      Delete the numbered item.',
   previous: 'PREFIX   Refuse if the current prefix has changed.',
+  reflow: 'TITLE   Recheck one plain Markdown paragraph using the earlier document supplied with --from.',
   reply: 'NUMBER   Quote this comment by its one-based number. Also pass --revision.',
   revision: 'REV   Use the revision you read. On conflict, read again and merge your changes.',
   source: 'TEXT   Repeat for several sources. Pass "" to clear them.',
@@ -325,7 +327,13 @@ const examples = {
     'sft shadow-import --clean --revision REV',
     'After switching, preview any remaining changes with sft shadow-cleanup.',
   ],
+  'docs review': [
+    'sft docs review docs/a.md --from earlier.md --json',
+    'Use the full earlier source or pipe it with --from -. Token changes and nine-token overlap measure text, not trust.',
+  ],
   'docs confirm': [
+    'sft docs confirm docs/a.md --from earlier.md --reflow "Guide → Setup" --revision REV',
+    'Use --reflow only for a section marked reflow in the comparison. Otherwise --from takes a JSON selection:',
     'Read the current sources and sft docs review --json. Select pending entries only. Virtual sections require current lines.',
     '[{"path":"docs/a.md","revision":"a-...","description":"When to read this","sections":[{"title":"A → B","summary":"Check this first"}]}]',
   ],

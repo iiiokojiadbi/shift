@@ -453,6 +453,26 @@ After a source edit, run `shift_record(action="inspect", path=…)` again. A fil
 
 Inspection reports the location (`exact`, `moved`, `changed`, `ambiguous` or `missing`) and hint state (`verified`, `empty` or `review`). Exact passages can survive line shifts and CRLF changes when their context and referenced definitions still match. A changed value, negation or link destination needs review. Each recipient gets a notice when a hint enters or leaves review. Open `doc_outline` for the reason and any candidate lines. A `candidate` only suggests where to look. A virtual section under review cannot be read by name. Use `shift_read(path=…, numbered=true)` without a section to check the current text. A real heading remains readable when its summary needs review. After checking the source, use the current navigation revision to [annotate](#private-hints-and-virtual-sections) or [pin](#pin-a-passage) the passage again. Ambiguous or missing passages never redirect a read. Returning to a previously annotated version restores its hints in the same tree. A restore elsewhere requires review. Identical text can have a different purpose on another branch.
 
+To measure a change, supply the **complete earlier file** that the hint was saved against. Shift does not keep that file for you. Use a local copy or pipe the original bytes with `--from -`.
+
+```sh
+sft docs review docs/guide.md --from earlier.md --json
+```
+
+Compare `previousLines` with `candidate`. Each pending hint has its own baseline, even in one file. A missing baseline in an older record, a mismatch, a missing range or a comparison limit gives `change.unavailable`, not zero. A file description compares the entire text, including the final newline. Section comparisons use the same line ranges and CRLF normalization as the anchors. For a virtual passage the measurement describes a candidate only. The report does not store the supplied text or change the map.
+
+- `tokenEdits` counts insertions, deletions and replacements in order. `tokenChangePercent` divides that distance by the longer token count and multiplies by 100. Words, numbers and punctuation count; whitespace does not. Check `textChanged` and `dependenciesChanged` separately.
+- `shingles.jaccard` compares the distinct overlapping nine-token sequences, from 0 to 1. Short passages omit it. Reordering or dropping repeated paragraphs can leave this score at 1. Neither score verifies advice.
+- Comparisons accept files up to 1,048,576 UTF-16 units each, passages up to 262,144 each and a combined passage budget of 1,048,576 per report. If the differing token spans multiply to more than one million, the edit distance and percentage are `null`.
+
+If `change.reflow` is true, the only change was soft line wrapping in a single plain Markdown paragraph under a heading. To carry forward the existing hint, use its full heading path and the revision from that preview:
+
+```sh
+sft docs confirm docs/guide.md --from earlier.md --reflow 'Guide → Setup' --revision REV
+```
+
+This rechecks both versions and confirms only that hint. It cannot confirm a file description, virtual passage, pin, MDX or plain text file. Review changes to wording, markup, code, references and other paragraphs manually.
+
 ### Confirm several hints
 
 Run `sft docs review --json` for pending entries with prior text, reasons, candidate lines when available and a navigation revision per file. An empty title denotes the description. Read the current sources and select only entries you verified. Pass a JSON array to `sft docs confirm --from FILE` or pipe it with `--from -`. Use one object per file.

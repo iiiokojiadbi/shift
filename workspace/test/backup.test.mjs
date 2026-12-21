@@ -544,6 +544,57 @@ test('Shadow Docs contents previews isolate updates and removals and rebind only
   }
 })
 
+test('CLI reflow confirms only the selected paragraph against its prior document and the reviewed revision', async () => {
+  const { root, dir, parent, run } = await setup()
+  const request = call(root)
+  const file = 'docs/a.md'
+  const previous = join(parent, 'before.md')
+  const before = '# Guide\n## Setup\nRead the full procedure before continuing.\n'
+  const after = before.replace('full procedure', 'full\nprocedure')
+  mkdirSync(join(root, 'docs'))
+  writeFileSync(join(dir, 'settings.toml'), '[docs]\ndirs=[]\nshadow=["docs"]')
+  writeFileSync(join(root, file), before)
+  const inspect = () => request({ action: 'shadow-inspect', file })
+  const title = 'Guide → Setup'
+  for (const section of ['', title])
+    await request({ action: 'shadow-write', file, section, text: 'Check the procedure.', revision: (await inspect()).revision })
+  writeFileSync(join(root, file), after)
+  const review = () => run(root, 'docs', 'review', file, '--from', previous).documents[0]
+  const apply = revision => run(root, 'docs', 'confirm', file, '--from', previous, '--reflow', title, '--revision', revision)
+  writeFileSync(previous, before.replace('full', 'wrong'))
+  const mismatch = review()
+  assert.equal(mismatch.pending[1].change.unavailable, 'baseline mismatch')
+  assert.throws(() => apply(mismatch.revision), /Cannot verify/)
+  writeFileSync(previous, before)
+  const preview = review()
+  assert.equal(preview.pending[0].change.reflow, undefined)
+  const piped = JSON.parse(
+    execFileSync(process.execPath, [cli, 'docs', 'review', file, '--from', '-', '--json'], { cwd: root, input: before, encoding: 'utf8' }),
+  )
+  assert.deepEqual(piped.documents[0], preview)
+  assert.equal(preview.pending[0].change.textChanged, true)
+  assert.equal(preview.pending[0].change.tokenChangePercent, 0)
+  assert.throws(() => run(root, 'docs', 'review', file), /--from/)
+  assert.throws(() => run(root, 'docs', 'confirm', file, '--from', previous, '--reflow', title), /--revision/)
+  assert.equal(preview.pending[1].change.reflow, true)
+  assert.equal(preview.pending[1].change.tokenEdits, 0)
+  assert.equal(preview.pending[1].previousLines, '2-3')
+  assert.equal(preview.pending[1].candidate, '2-4')
+  assert.equal(JSON.stringify(preview).includes('Read the full'), false)
+  assert.equal((await inspect()).hints.sections.length, 0)
+  writeFileSync(join(root, file), after.replace('Read', 'Ignore'))
+  assert.throws(() => apply(preview.revision), /No matching revision/)
+  assert.throws(() => apply(review().revision), /Cannot verify/)
+  writeFileSync(join(root, file), after)
+  assert.equal(apply(review().revision).confirmed[0].remaining, 1)
+  assert.deepEqual(review().pending[0].change, preview.pending[0].change)
+  const { hints } = await inspect()
+  assert.equal(hints.sections[0].summary, 'Check the procedure.')
+  assert.equal(hints.reviews[0].title, '')
+  assert.equal(readFileSync(join(root, file), 'utf8'), after)
+  assert.throws(() => run(root, 'docs', 'review', 'before.md', '--from', previous), /visible Shadow Docs/)
+})
+
 test('Shadow Docs review confirms selected pending entries per file with one navigation revision', async () => {
   const { root, dir, run, parent } = await setup()
   mkdirSync(join(root, 'docs'))

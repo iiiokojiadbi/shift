@@ -78,9 +78,11 @@ export async function shadowImport(project: Project, revision?: string, cleanup?
   return archiveCall(project, { action: revision ? 'shadow-import' : 'shadow-preview', paths, revision })
 }
 
-export async function docsReview(project: Project, selection?: unknown) {
+export async function docsReview(project: Project, selection?: unknown, baseline?: { path: string; text: string }) {
   if (!project.settings.docs.shadow.length) throw Error('Select Shadow Docs first.')
-  const paths = Object.keys(await shadowIndex(project, undefined, 'stamps')).sort()
+  const visible = await shadowIndex(project, undefined, 'stamps')
+  if (baseline && !Object.hasOwn(visible, baseline.path)) throw Error('Choose a visible Shadow Docs path.')
+  const paths = baseline ? [baseline.path] : Object.keys(visible).sort()
   if (selection !== undefined) {
     const kept = await keepRecordsOut(project, 'history')
     if ('deny' in kept) throw Error(kept.deny)
@@ -89,6 +91,7 @@ export async function docsReview(project: Project, selection?: unknown) {
     action: selection === undefined ? 'shadow-review' : 'shadow-confirm',
     paths,
     selection,
+    files: baseline ? { [baseline.path]: baseline.text } : undefined,
     expected: { settings: project.settingsText ?? undefined },
   })
 }

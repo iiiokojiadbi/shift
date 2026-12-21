@@ -41,6 +41,163 @@ function fixture() {
   return { root, path, cache, call, inspect }
 }
 
+test('Comparison measures the reviewed range, not the entire file or a sparse set of locator samples', async () => {
+  const { path, call } = fixture()
+  const file = 'guide.md'
+  const compare = async (before, after, section = 'Guide', lines) => {
+    writeFileSync(path, before)
+    const { revision } = await call({ action: 'shadow-inspect' })
+    await call({ action: 'shadow-write', revision, section, lines, text: 'Check the condition.' })
+    writeFileSync(path, after)
+    const report = await call({ action: 'shadow-review', paths: [file], files: { [file]: before } })
+    return report.documents[0].pending.find(item => item.title === section).change
+  }
+  const old = '# Guide\nOne two three four five six seven eight nine ten.\n# Other\nUnrelated.'
+  const number = await compare(old, old.replace('ten', '11'))
+  assert.equal(number.beforeTokens, 13)
+  assert.equal(number.tokenEdits, 1)
+  assert.equal(number.tokenChangePercent, 100 / 13)
+  assert.deepEqual(number.shingles, { width: 9, common: 3, union: 7, jaccard: 3 / 7 })
+  const add = await compare(old, old.replace('One', 'Not one'))
+  assert.equal(add.tokenEdits, 2)
+  const spacing = await compare(old, old.replace('One two', 'One   two'))
+  assert.equal(spacing.textChanged, true)
+  assert.equal(spacing.tokenChangePercent, 0)
+  assert.equal(spacing.reflow, undefined)
+  const limit = await compare(old, '# Guide\n' + 'a'.repeat(256 * 1024))
+  assert.deepEqual(limit, { unavailable: 'comparison limit' })
+  const short = await compare('# Guide\nYes', '# Guide\nNo')
+  assert.equal(short.tokenEdits, 1)
+  assert.equal(short.shingles, undefined)
+  const line = 'Send each completed entry for review before the deployment starts.\n'
+  const repeated = await compare('# Guide\n' + line.repeat(4), '# Guide\n' + line.repeat(2))
+  assert.equal(repeated.shingles.jaccard, 1)
+  assert.equal(repeated.tokenEdits, repeated.beforeTokens - repeated.afterTokens)
+  assert.ok(repeated.tokenChangePercent > 40)
+  assert.equal(repeated.reflow, undefined)
+  const swapped = await compare('# Guide\nOne two three', '# Guide\nthree two One')
+  assert.equal(swapped.tokenEdits, 2)
+  const ref = '# Guide\nSee [link].\n# Other\n[link]: prod.md'
+  const link = await compare(ref, ref.replace('prod', 'test'))
+  assert.equal(link.dependenciesChanged, true)
+  assert.equal(link.textChanged, false)
+  assert.equal(link.tokenEdits, 0)
+  assert.equal(link.reflow, undefined)
+  const long = await compare('# Guide\n' + 'old '.repeat(1100), '# Guide\n' + 'new '.repeat(1100))
+  assert.equal(long.tokenEdits, null)
+  assert.equal(long.tokenChangePercent, null)
+  assert.equal(long.shingles.jaccard, 0)
+  const quote = line.trim() + ' Keep every original record for later inspection by the other team.'
+  const candidate = await compare(quote, quote.replace('Keep', 'Never keep'), 'Passage', '1')
+  assert.equal(candidate.candidateOnly, true)
+  assert.equal(candidate.tokenEdits, 2)
+  assert.equal(candidate.reflow, undefined)
+  const duplicate = await compare(quote, quote + '\n' + quote, 'Passage', '1')
+  assert.equal(duplicate.unavailable, 'no single range')
+  const other = await compare(quote, '# Other\n' + quote, 'Passage', '1')
+  assert.equal(other.dependenciesChanged, true)
+  assert.equal(other.candidateOnly, true)
+  assert.equal(other.tokenChangePercent, 0)
+  assert.equal(other.reflow, undefined)
+})
+
+test('Plain reflow excludes markup, hidden premises, changed spacing, and uncertain targets', async () => {
+  const { path, call } = fixture()
+  const file = 'guide.md'
+  for (const [a, b] of [
+    ['Only after review.', 'Never after review.'],
+    ['Wait 15 minutes.', 'Wait 50 minutes.'],
+    ['Check the state.', 'Check  the state.'],
+    ['Check the state.', 'Check\tthe state.'],
+    ['Check the\u00a0state.', 'Check\nthe\u00a0state.'],
+    ['Check the state.', 'Check\n the state.'],
+    ['Check the state.', 'Check\nthe state.\n\nAnother paragraph.'],
+    ['Check the state.\n\nOther.', 'Check\nthe state.\n\nOther.'],
+    ['<em>Check the state.</em>', '<em>Check\nthe state.</em>'],
+    ['Check a | b\n--- | ---\n1 | 2', 'Check\na | b\n--- | ---\n1 | 2'],
+    ['Check *the state.*', 'Check *the\nstate.*'],
+    ['Check the state.', 'Check  \nthe state.'],
+    ['Check the state.', 'Check\n\nthe state.'],
+    ['Read `the value`.', 'Read `the\nvalue`.'],
+    ['Read [this rule](a.md).', 'Read [this\nrule](a.md).'],
+    ['- Check the state.', '- Check\nthe state.'],
+    ['> Check the state.', '> Check\nthe state.'],
+    ['```\nRun the command\n```', '```\nRun\nthe command\n```'],
+    ['    Run the command', '    Run\nthe command'],
+    ['Check the state.\n# Next\nA', 'Check\nthe state.\n# Next\nB'],
+    ['Check the state.', 'Check\nthe state.\n# Guide\nOther'],
+  ]) {
+    const before = '# Guide\n' + a
+    writeFileSync(path, before)
+    const { revision } = await call({ action: 'shadow-inspect' })
+    await call({ action: 'shadow-write', revision, section: 'Guide', text: 'Read first.' })
+    writeFileSync(path, '# Guide\n' + b)
+    const report = await call({ action: 'shadow-review', paths: [file], files: { [file]: before } })
+    assert.equal(report.documents[0].pending[0].change.reflow, undefined, b)
+  }
+})
+
+test('A skipped file comparison does not spend a short section’s budget; file endings still belong to the baseline', async () => {
+  const { path, call } = fixture()
+  const file = 'guide.md'
+  const before = '# Guide\nCheck status.\n# Other\nKeep.\n'
+  const wrap = before.replace('Check status', 'Check\nstatus')
+  const review = async (base, current) => {
+    writeFileSync(path, base)
+    const { revision } = await call({ action: 'shadow-inspect' })
+    await call({
+      action: 'shadow-annotate',
+      revision,
+      hints: [
+        { section: '', text: 'Overview.' },
+        { section: 'Guide', text: 'Check status.' },
+      ],
+    })
+    writeFileSync(path, current)
+    const report = await call({ action: 'shadow-review', paths: [file], files: { [file]: base } })
+    return report.documents[0].pending.map(item => item.change)
+  }
+  const [ending] = await review(before, before.trimEnd())
+  assert.equal(ending.textChanged, true)
+  assert.equal(ending.tokenChangePercent, 0)
+  const [, changed] = await review(before, wrap.trimEnd())
+  assert.equal(changed.reflow, undefined)
+  const [, differentEol] = await review(before, wrap.replace('Keep.\n', 'Keep.\r\n'))
+  assert.equal(differentEol.reflow, undefined)
+  const extra = 'x'.repeat(600000)
+  const [large, guide] = await review(before + extra, wrap + extra)
+  assert.deepEqual(large, { unavailable: 'comparison limit' })
+  assert.equal(guide.reflow, true)
+})
+
+test('A new sibling hint cannot vouch for another section’s baseline or authorize MDX reflow', async () => {
+  const { root, call } = fixture()
+  for (const file of ['guide.md', 'guide.mdx']) {
+    const path = join(root, file)
+    const original = '# Task\nRead this first.\n# Other\nA'
+    const second = original.replace('first.', 'last.')
+    const annotate = async section => {
+      const { revision } = await call({ file, action: 'shadow-inspect' })
+      await call({ action: 'shadow-write', file, revision, section, text: 'Read the procedure.' })
+    }
+    writeFileSync(path, original)
+    await annotate('Task')
+    writeFileSync(path, second)
+    await annotate('Other')
+    writeFileSync(path, second.replace('this last', 'this\nlast'))
+    const review = async before => {
+      const report = await call({ action: 'shadow-review', paths: [file], files: { [file]: before } })
+      return report.documents[0].pending[0].change
+    }
+    assert.deepEqual(await review(second), { unavailable: 'baseline mismatch' })
+    const result = await review(original)
+    assert.equal(result.tokenEdits, 1)
+    assert.equal(result.reflow, undefined)
+    writeFileSync(path, original.replace('this first', 'this\nfirst'))
+    assert.equal((await review(original)).reflow, file === 'guide.md' ? true : undefined)
+  }
+})
+
 test('Document revisions survive replacing legacy text with a digest and still detect observed reversions', async () => {
   const { path, call, inspect } = fixture()
   const key = 'doc/' + contentID('guide.md')
