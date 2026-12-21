@@ -120,11 +120,13 @@ function tokenIndex(rows) {
 // Find an interval whose removal restores the exact saved section. Identical
 // lines at either edge can give several alignments; report their union, not
 // the first match. This explains an edit, never the validity of the advice.
-function insertion(rows, { first, after }, count, current, expected) {
+function insertion(rows, { first, after }, count, current, expected, start) {
+  const begin = start ?? first
   let left = 0
-  let right = 0
-  for (let i = first; i < first + count; i++) right += rows[i].length + 1
-  for (let at = first; at + count <= after; at++) {
+  for (let i = first; i < begin; i++) left += rows[i].length + 1
+  let right = left
+  for (let i = begin; i < begin + count; i++) right += rows[i].length + 1
+  for (let at = begin; at + count <= after; at++) {
     // Drop the following newline, or the preceding one for a trailing group.
     const trailing = at + count === after
     const hash = trailing
@@ -133,9 +135,10 @@ function insertion(rows, { first, after }, count, current, expected) {
     if (hash === expected) {
       let last = at
       while (last + count < after && rows[last] === rows[last + count]) last++
-      return { count, within: `${at + 1}-${last + count}` }
+      while (at > first && rows[at - 1] === rows[at + count - 1]) at--
+      return { first: at, after: last + count }
     }
-    if (trailing) break
+    if (trailing || start !== undefined) break
     left += 1 + rows[at].length
     right += 1 + rows[at + count].length
   }
@@ -338,10 +341,20 @@ export function anchorIndex(text, mode = true) {
     }
     return anchor
   }
-  let insertionBudget = 4 * 1024 * 1024
+  function work() {
+    return { budget: 4 * 1024 * 1024, found: new Map() }
+  }
+  function explainAll(items) {
+    // Inspect children before their parents. A narrow result can be tested
+    // against another hint's own digest for the price of a single comparison.
+    const task = work()
+    const span = ({ match }) => (match.candidate ? match.candidate.after - match.candidate.first : 0)
+    items.sort((a, b) => span(a) - span(b) || (a.match.candidate?.first ?? 0) - (b.match.candidate?.first ?? 0))
+    for (const { row, match } of items) match.checks = explain(row, match, task)
+  }
   // Explicit inspection only. Neither these observations nor a review
   // candidate can promote a pending row or change the last saved evidence.
-  function explain({ anchor, virtual, pending }, match) {
+  function explain({ anchor, virtual, pending }, match, task = work()) {
     if (!anchor) return { baseline: 'unknown' }
     const checks = pending ? { pending: true } : {}
     const target = match.first !== undefined ? match : !virtual && match.candidate
@@ -351,29 +364,55 @@ export function anchorIndex(text, mode = true) {
     checks.text = changed ? 'changed' : 'match'
     checks.dependencies = dependencies(first, after) === anchor.dependencies ? 'match' : 'changed'
     if (virtual && displaced(anchor, target, true)) checks.neighbors = anchor.before || anchor.next || anchor.alone ? 'changed' : 'unknown'
-    if (!changed || pending || after - first > maxLines) return checks
+    if (!changed || pending) return checks
+    const previous = anchor.after - anchor.first
+    const count = after - first - previous
+    if (after - first > maxLines) {
+      if (count > 0) checks.insertion = 'limit'
+      return checks
+    }
     if (checks.dependencies === 'match' && anchor.proseV1 && anchor.proseV1 === proseDigest(target)) {
       checks.wrapping = 'equivalent'
       return checks
     }
-    const previous = anchor.after - anchor.first
-    const count = after - first - previous
-    if (count > 0 && insertionBudget) {
-      const current = body(first, after)
-      const cost = current.length * (previous + 1)
-      if (cost <= insertionBudget && current.length <= 256 * 1024) {
-        insertionBudget -= cost
-        const extra = insertion(rows, target, count, current, anchor.hash)
-        if (extra) checks.extraLines = extra
+    if (count <= 0) return checks
+    const current = body(first, after)
+    const cost = current.length * (previous + 1)
+    const known = task.found.get(count)
+    let extra
+    if (current.length <= 256 * 1024) {
+      // Separate branches can have additions of the same length. Probe
+      // only starts inside this passage, never scan a file-wide list.
+      if (known) {
+        for (let at = first; at + count <= after && current.length <= task.budget; at++) {
+          if (!known.has(at)) continue
+          task.budget -= current.length
+          extra = insertion(rows, target, count, current, anchor.hash, at)
+          if (extra) break
+        }
+      }
+      if (!extra && cost <= task.budget) {
+        task.budget -= cost
+        extra = insertion(rows, target, count, current, anchor.hash)
+        if (!extra) return checks
       }
     }
+    if (extra) {
+      const starts = known ?? new Set()
+      starts.add(extra.first)
+      if (!known) task.found.set(count, starts)
+      checks.extraLines = { count, within: `${extra.first + 1}-${extra.after}` }
+    } else checks.insertion = 'limit'
     return checks
   }
   return {
     capture,
     captureHint,
     locate,
+    range,
+    address: title => names.get(title)?.address,
     explain,
+    explainAll,
     unique: title => names.get(title)?.address === title,
     compare: before => comparePassages(before, { text, rows, mode, dependencies, maxLines }),
   }

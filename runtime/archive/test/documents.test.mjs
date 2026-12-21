@@ -77,6 +77,65 @@ test('Inspection separates section changes, reference changes, lost addresses an
   assert.equal(wide.checks.extraLines, undefined)
 })
 
+test('Nested insertion clues reuse only candidates that reproduce each parent, independent of hint order', async () => {
+  const keys = ['A', 'B', 'C']
+  const page = changed =>
+    keys
+      .map(
+        key =>
+          `# ${key}\n${'old line '.repeat(8).concat('\n').repeat(280)}${changed && key === 'C' ? 'new' : 'old'}\n## Detail\nrepeat\n${changed ? 'repeat\n' : ''}end`,
+      )
+      .join('\n')
+  const titles = keys.flatMap(key => [key, key + ' → Detail'])
+  async function check(order) {
+    const { path, call } = fixture()
+    writeFileSync(path, page(false))
+    const { revision } = await call({ action: 'shadow-inspect' })
+    await call({ action: 'shadow-annotate', revision, hints: order.map(section => ({ section, text: 'See ' + section })) })
+    writeFileSync(path, page(true))
+    const { positions } = await call({ action: 'shadow-inspect' })
+    const checks = Object.fromEntries(positions.map(row => [row.title, row.checks]))
+    for (const key of keys) {
+      const detail = checks[key + ' → Detail'].extraLines
+      assert.equal(detail.count, 1)
+      const [start, end] = detail.within.split('-').map(Number)
+      assert.equal(end, start + 1)
+      if (key !== 'C') assert.deepEqual(checks[key].extraLines, detail)
+    }
+    assert.equal(checks.C.extraLines, undefined)
+    assert.equal(checks.C.insertion, 'limit')
+    const alone = await call({ action: 'shadow-inspect', sections: ['A'] })
+    assert.equal(alone.positions.find(row => row.title === 'A').checks.insertion, 'limit')
+    assert.equal(alone.positions.find(row => row.title === 'A → Detail').checks, undefined)
+    const { documents } = await call({ action: 'shadow-review', paths: ['guide.md'], query: 'see b →' })
+    assert.deepEqual(
+      documents[0].pending.map(row => row.title),
+      ['B → Detail'],
+    )
+    return checks
+  }
+  assert.deepEqual(await check(titles), await check(titles.toReversed()))
+})
+
+test('Equal-cost checks share the limit in source order and focused review can check the skipped one', async () => {
+  const page = extra => ['A', 'B'].map(key => `# ${key}\n${('x'.repeat(64) + '\n').repeat(199)}end${extra}`).join('\n')
+  for (const order of [
+    ['B', 'A'],
+    ['A', 'B'],
+  ]) {
+    const { path, call } = fixture()
+    writeFileSync(path, page(''))
+    const { revision } = await call({ action: 'shadow-inspect' })
+    await call({ action: 'shadow-annotate', revision, hints: order.map(section => ({ section, text: 'Read ' + section })) })
+    writeFileSync(path, page('\nExtra'))
+    const { positions } = await call({ action: 'shadow-inspect' })
+    assert.deepEqual(positions.find(row => row.title === 'A').checks.extraLines, { count: 1, within: '202-202' })
+    assert.equal(positions.find(row => row.title === 'B').checks.insertion, 'limit')
+    const { documents } = await call({ action: 'shadow-review', paths: ['guide.md'], query: 'read b' })
+    assert.deepEqual(documents[0].pending[0].checks.extraLines, { count: 1, within: '404-404' })
+  }
+})
+
 test('A short answer without saved neighbors needs review but cannot prove displacement', async () => {
   const { path, call } = fixture()
   const before = '# A\n\nYes\n\n# B\nold'

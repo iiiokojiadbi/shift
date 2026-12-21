@@ -221,6 +221,9 @@ export async function archiveCall(path, raw) {
     })
   }
   const r = request(raw)
+  function inspection({ file, sections, prepare, explain }) {
+    return { ...r, file, sections, prepare: prepare === true, explain: explain !== false }
+  }
   if (r.action.startsWith('draft-')) {
     privateDirectory(dirname(path), true)
     return draftOperation(path, r)
@@ -243,9 +246,9 @@ export async function archiveCall(path, raw) {
       throw Error('Supply one target per file.')
     if (r.action === 'shadow-inspect')
       return onArchive(path, r, true, store =>
-        targets.map(({ file }) => {
+        targets.map(target => {
           try {
-            return shadowOperation(path, store, { ...r, file })
+            return shadowOperation(path, store, inspection(target))
           } catch {
             return { error: 'Choose a visible Shadow Docs path.' }
           }
@@ -318,7 +321,7 @@ export async function archiveCall(path, raw) {
       'shadow-import',
       'shadow-preview',
     ].includes(r.action)
-  if (r.action === 'shadow-inspect') r.details = raw.details !== false
+  if (r.action === 'shadow-inspect') Object.assign(r, inspection(raw), { details: raw.details !== false && !raw.sections })
   if (r.action === 'shadow-annotate') {
     if (!Array.isArray(raw.hints) || !raw.hints.length) throw Error('Supply navigation hints.')
     r.hints = raw.hints

@@ -167,7 +167,7 @@ const targets = {
     ...hintFields,
   }),
   description:
-    'Use targets alone with one action. Inspect paths with optional sections. Annotate each path with hints (omit section for description). Replace each name or path as for a single edit. One revision per write target. Check individual results.',
+    'Use targets alone. Inspect or prepare paths with optional sections. Annotate each with hints and its prepared revision. Replace as for a single edit. Check individual results.',
 }
 
 export const TOOL_TEXTS: Record<string, ToolText> = {
@@ -234,6 +234,7 @@ export const TOOL_TEXTS: Record<string, ToolText> = {
             'delete',
             'import',
             'inspect',
+            'prepare',
             'confirm',
             'annotate',
             'pin',
@@ -244,13 +245,13 @@ export const TOOL_TEXTS: Record<string, ToolText> = {
         path: {
           type: 'string',
           description:
-            'Mapped document instead of name. For Shadow hints inspect the path, then annotate with its revision and replacement. Omit section for description. Use a unique section and lines for a virtual passage or pin.',
+            'Mapped document instead of name. For Shadow hints prepare the source, then annotate or pin at its revision. Prepare the whole file for a description. Use a unique section and lines for a passage or pin.',
         },
         name: { type: 'string', description: 'BOARD.md, letter.md, USER.md, GLOSSARY.md, SHIFT.md or knowledge/<name>.md' },
         revision: {
           type: 'string',
           description:
-            'Current revision from list or read. Use "new" only for a missing record. For confirm copy the inspection revision including its prefix.',
+            'Copy the revision with its prefix: prepare for hints, inspect for confirm, list or read for edits. Use "new" only for a missing record.',
         },
         numbered: { type: 'boolean', description: 'Read with 1-based line numbers, excluding the revision header.' },
         lines: {
@@ -267,9 +268,9 @@ export const TOOL_TEXTS: Record<string, ToolText> = {
         },
         sections: {
           ...sectionList,
-          description: 'Read or inspect named sections. For selective, choose startup sections. Pins remain visible.',
+          description: 'Read, inspect or prepare only these sections. For selective, choose startup sections. Pins stay visible.',
         },
-        details: { ...flag, description: 'Single document inspect only. Include all sections and earlier hint versions.' },
+        details: { ...flag, description: 'Inspect or prepare one whole document with all sections and earlier hints.' },
         edits: {
           ...edits,
           description:

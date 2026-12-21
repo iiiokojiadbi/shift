@@ -240,8 +240,8 @@ async function prepareRecord(
   receipt: Receipt | undefined,
   worker: boolean,
 ): Promise<PreparedRecord> {
-  if (raw.details !== undefined && !(raw.action === 'inspect' && raw.path !== undefined))
-    throw Error('Use details with a document inspection.')
+  const inspecting = raw.action === 'inspect' || raw.action === 'prepare'
+  if (raw.details !== undefined && !(inspecting && raw.path !== undefined)) throw Error('Use details with a document inspection.')
   if (raw.reads !== undefined) {
     if (raw.action !== 'read') throw Error('Use reads only with read.')
     const results = []
@@ -274,19 +274,20 @@ async function prepareRecord(
   const pin = raw.action === 'pin'
   if (pin && (!raw.path || !raw.section || !raw.lines || raw.lines === 'remove'))
     throw Error('Pin a passage with its document path, revision, unique virtual section title and lines.')
-  if (raw.path !== undefined && (raw.action === 'inspect' || raw.action === 'annotate' || pin)) {
+  if (raw.path !== undefined && (inspecting || raw.action === 'annotate' || pin)) {
     if (
       raw.name !== undefined ||
       raw.edits !== undefined ||
       (raw.lines !== undefined && ((!pin && raw.action !== 'annotate') || !raw.section || !raw.lines)) ||
       raw.find !== undefined ||
-      (raw.sections !== undefined && raw.action !== 'inspect')
+      (raw.sections !== undefined && !inspecting) ||
+      (inspecting && (raw.section !== undefined || raw.revision !== undefined || raw.replacement !== undefined))
     )
-      throw Error('Use a document path alone for inspect, or with revision, replacement and optional section for annotate.')
+      throw Error('Inspect or prepare a path with optional sections. Annotate with revision, replacement and optional section.')
     return shadowRecord(
       p,
       field(raw, 'path'),
-      raw.action === 'inspect'
+      inspecting
         ? undefined
         : {
             revision: field(raw, 'revision'),

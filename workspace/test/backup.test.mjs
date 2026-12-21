@@ -599,6 +599,30 @@ test('CLI reflow confirms only the selected paragraph against its prior document
   assert.throws(() => run(root, 'docs', 'review', 'before.md', '--from', previous), /visible Shadow Docs/)
 })
 
+test('A filtered reflow preview and confirmation spend the comparison budget on the same section', async () => {
+  const { root, dir, parent, run } = await setup()
+  const request = call(root)
+  const file = 'guide.md'
+  const title = 'Guide → Setup'
+  const previous = join(parent, 'previous.md')
+  const before = '# Guide\n## Setup\nRead ' + 'x'.repeat(200000) + ' before continuing.\n'
+  writeFileSync(join(dir, 'settings.toml'), '[docs]\ndirs=[]\nshadow=["guide.md"]')
+  writeFileSync(previous, before)
+  writeFileSync(join(root, file), before)
+  const { revision } = await request({ action: 'shadow-inspect', file })
+  await request({
+    action: 'shadow-annotate',
+    file,
+    revision,
+    hints: ['', 'Guide', title].map(section => ({ section, text: 'Check the procedure.' })),
+  })
+  writeFileSync(join(root, file), before.replace(' before', '\nbefore'))
+  const preview = run(root, 'docs', 'review', file, '--from', previous, '--search', 'Setup').documents[0]
+  assert.equal(preview.pending[0].change.reflow, true)
+  const result = run(root, 'docs', 'confirm', file, '--from', previous, '--reflow', title, '--revision', preview.revision)
+  assert.equal(result.confirmed[0].remaining, 2)
+})
+
 test('Pending advice can be found by a symptom, but not after removal or outside visible documents', async () => {
   const { root, dir, run } = await setup()
   const request = call(root)

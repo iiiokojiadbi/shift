@@ -422,21 +422,27 @@ Before spending the reserve, Shift can reduce entries to paths alone. It drops s
 
 When you work on a large or folded document, explain what it contains and when to open it. Check hints marked for review against the source. Add summaries where they improve navigation. If unrelated topics are hard to find together, suggest separate pages and check links. Keep a single reference or generated file intact and use private navigation. Read-only helpers report gaps to the main session. Missing hints never block a shift.
 
-The main agent and workers with edit access can save optional private hints. Use `shift_record(action="inspect", path="documentation/backend/auth.md")` to see the navigation revision. Call `shift_record(action="annotate", path=…, revision=…, replacement=…)` to describe the file. Add `section="Users → Refresh"` to update just that summary. An empty replacement removes the selected hint. If a heading disappeared, use its full title from the review list to clear the old hint. Reread the document and inspect again after a conflict.
+**If the answer changes tomorrow but this is still the right section, will the hint help someone find it?** Name a symptom or task. Keep distinctive search terms such as `E[42]`. Prefer “Session ends on retry? Check token renewal and reuse.” to “Retrying an old token ends the session.” Leave the current cause and instructions in the source. Skip a hint that just repeats the heading. After an edit, consider new reasons to open the section even if the old hint is still true.
 
-Inspection returns the current description, revision, counts and hints awaiting review. Pass `sections` to include particular headings or virtual sections. For the full list and earlier versions, use `details=true` on a single document. Only the current checked hints belong in the map.
+The main agent and workers with edit access can prepare a hint with `shift_record(action="prepare", path="documentation/backend/auth.md", sections=["Users → Refresh"])`. Check the numbered `source` and copy the entire `h-` revision from the same result. Use `shift_record(action="annotate", path=…, revision=…, section="Users → Refresh", replacement=…)`. The revision covers the returned ranges, including nested sections and passages entirely inside them. Omit `sections` to prepare the whole file. Only a whole-file preparation can authorize a description, saved without `section`.
 
-Inspect several documents with `shift_record(action="inspect", targets=[{path:"docs/auth.md",sections:["Users → Refresh"]},{path:"docs/recovery.txt"}])`. Each result gives a navigation revision or a file error. Read the source before updating hints. Save a description and several hints with one revision per file.
+Prepare again after a save or conflict. Changes elsewhere in the file also invalidate the preparation. The revision ties the write to the text Shift returned. It cannot prove the reader understood it. A save receipt, a numbered source edit revision and an inspection alone cannot authorize a new hint.
+
+Use `shift_record(action="inspect", path=…)` for the description, navigation revision (`a-`), counts and pending hints without the source. With `inspect` or `prepare`, pass `sections` for just those entries and file-wide counts, including `counts.review`. Omit `sections` and use `details=true` on a single document for all sections and earlier hints. Only current checked hints belong in the map.
+
+An inspection revision still works for [startup selection](#selective-startup) and removal. Use an empty replacement to clear a hint. If a heading disappeared, use its full title from the review list.
+
+Prepare several documents with `shift_record(action="prepare", targets=[{path:"docs/auth.md"},{path:"docs/recovery.txt"}])`. Each result gives the source and revision or a file error. Each target can specify its own `sections`. Save a description and several hints with one revision per file.
 
 ```json
 {
   "action": "annotate",
   "targets": [
-    {"path":"docs/auth.md","revision":"a-…","hints":[
+    {"path":"docs/auth.md","revision":"h-…","hints":[
       {"replacement":"Check session renewal."},
       {"section":"Users → Refresh","replacement":"Find token expiry rules."}
     ]},
-    {"path":"docs/recovery.txt","revision":"a-…","hints":[
+    {"path":"docs/recovery.txt","revision":"h-…","hints":[
       {"section":"Retry","lines":"7-12","replacement":"Check recovery limits."}
     ]}
   ]
@@ -445,13 +451,13 @@ Inspect several documents with `shift_record(action="inspect", targets=[{path:"d
 
 Use each section and description once per file. A failed hint leaves that file's entire selection unchanged. Other files can still succeed. Check the [individual results](#layout). Keep pinning, startup selection and mechanism checks separate.
 
-To name a passage in plain text, read the file with `numbered=true`, inspect its annotations for the navigation revision and pass a unique title and inclusive lines. For example, use `shift_record(action="annotate", path="documentation/manual.txt", revision=…, section="Token renewal", lines="7-12", replacement="Check before changing expiry.")`. The same title works in the map, outline, web reader and `shift_read`. Use the current lines and an empty replacement to keep just the title. Use `lines="remove"` and an empty replacement to delete the virtual section. For a source edit, use the [document revision](#layout) from a numbered read. If the edit moves lines, refresh the numbers before another edit or annotation.
+To name a passage in plain text, prepare the file and pass a unique title and inclusive lines. For example, use `shift_record(action="annotate", path="documentation/manual.txt", revision=…, section="Token renewal", lines="7-12", replacement="Check before changing expiry.")`. The same title works in the map, outline, web reader and `shift_read`. Use the current lines and an empty replacement to keep just the title. Use `lines="remove"` and an empty replacement to delete the virtual section. For a source edit, use the [document revision](#layout) from a numbered read. If the edit moves lines, refresh the numbers before another edit or annotation.
 
 ### Review a changed hint
 
 After a source edit, run `shift_record(action="inspect", path=…)` again. A file description covers the entire version. A section hint can stay verified when a passage moves.
 
-Inspection reports the location (`exact`, `moved`, `changed`, `ambiguous` or `missing`) and hint state (`verified`, `empty` or `review`). Exact passages can survive line shifts and CRLF changes when their context and referenced definitions still match. A changed value, negation or link destination needs review. Each recipient gets a notice when a hint enters or leaves review. Open `doc_outline` for the reason and any candidate lines. A `candidate` only suggests where to look. A virtual section under review cannot be read by name. Use `shift_read(path=…, numbered=true)` without a section to check the current text. A real heading remains readable when its summary needs review. After checking the source, use the current navigation revision to [annotate](#private-hints-and-virtual-sections) or [pin](#pin-a-passage) the passage again. Ambiguous or missing passages never redirect a read. Returning to a previously annotated version restores its hints in the same tree. A restore elsewhere requires review. Identical text can have a different purpose on another branch.
+Inspection reports the location (`exact`, `moved`, `changed`, `ambiguous` or `missing`) and hint state (`verified`, `empty` or `review`). Exact passages can survive line shifts and CRLF changes when their context and referenced definitions still match. A changed value, negation or link destination needs review. Each recipient gets a notice when a hint enters or leaves review. Open `doc_outline` for the reason and any candidate lines. A `candidate` only suggests where to look. A virtual section under review cannot be read by name. Prepare the whole file to check its current lines. A real heading remains readable when its summary needs review. Use the prepared revision to [annotate](#private-hints-and-virtual-sections) or [pin](#pin-a-passage) the checked passage again. Ambiguous or missing passages never redirect a read. Returning to a previously annotated version restores its hints in the same tree. A restore elsewhere requires review. Identical text can have a different purpose on another branch.
 
 Use `sft docs review` for all visible documents or `sft docs review docs/guide.md` for one. If a useful hint disappeared from the map, try `sft docs review --search "retry delay"`. This matches a literal phrase in pending titles and previous advice, ignoring case. It does not search the current source or older history. The `previous` field is **unverified advice**, not a quotation from the current document. Open the source before using it.
 
@@ -460,6 +466,7 @@ Inspection and CLI review include `checks` on pending section hints without need
 - `text` and `dependencies` compare the section and its recorded context separately. Dependencies include the heading path and referenced definitions, not external code. Missing or ambiguous ranges and suggestions for virtual passages give `unknown`. A legacy hint with no anchor reports `baseline: unknown`.
 - `neighbors: changed` means the passage no longer matches its saved surroundings. A short answer between blank lines can need review even if only another section changed. With no saved neighbors to compare, it reports `neighbors: unknown`.
 - `extraLines` means removing one group of `count` consecutive lines would reproduce the saved section text. `within` gives the inclusive line range to read. It can be wider than the group when repeated lines allow several placements. Check whether the addition changes the advice, even if the old words all survived.
+- One addition can explain several nested hints. Shift checks each section against its own saved text fingerprint. `insertion: limit` means the search could not run to completion. Try just the section of interest or request it together with a smaller changed subsection.
 - `wrapping: equivalent` means the same section matched after joining soft line breaks in plain Markdown paragraphs. Other lines and recorded dependencies must still match. New section hints can keep a private fingerprint for this check, not a copy of the text. An older hint may lack that fingerprint. Changes elsewhere in the file need not prevent this local match.
 
 These optional clues do not confirm a hint, move its baseline or put it back on the map. An absent clue proves nothing. You can still review the current source and update the hint normally.
@@ -496,7 +503,7 @@ Use the exact title. For virtual sections and pins, include current inclusive `"
 
 ### Pin a passage
 
-Read the source with `shift_read(path=…, numbered=true)`. Get the navigation revision from `shift_record(action="inspect", path=…)`. Use `shift_record(action="pin", path="documentation/manual.md", revision=…, section="Recovery rule", lines="7-8")` with a unique virtual title. The map shows the verified lines from the working tree. Pin only short rules needed on every task. The startup map keeps pins ahead of other hints and reports if even the paths and pins cannot fit together. Read the full map for omitted pins. The `max_pinned` setting warns about their combined length without removing them. Shift keeps the anchor private and leaves the file untouched. An optional `replacement` supplies a short outline hint. Check the location with `doc_outline` or `inspect`. If the passage changes or becomes ambiguous, check the source and pin it again. To keep the virtual section without pinning it, use `annotate` with its current lines and a summary. To delete it, use `annotate` with `lines="remove"` and an empty replacement.
+Check the numbered source from `shift_record(action="prepare", path=…)`. Use its revision in `shift_record(action="pin", path="documentation/manual.md", revision=…, section="Recovery rule", lines="7-8")` with a unique virtual title. The map shows the verified lines from the working tree. Pin only short rules needed on every task. The startup map keeps pins ahead of other hints and reports if even the paths and pins cannot fit together. Read the full map for omitted pins. The `max_pinned` setting warns about their combined length without removing them. Shift keeps the anchor private and leaves the file untouched. An optional `replacement` supplies a short outline hint. Check the location with `doc_outline` or `inspect`. If the passage changes or becomes ambiguous, check the source and pin it again. To keep the virtual section without pinning it, use `annotate` with its current lines and a summary. To delete it, use `annotate` with `lines="remove"` and an empty replacement.
 
 ### Move from Managed to Shadow Docs
 

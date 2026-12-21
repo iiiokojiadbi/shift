@@ -84,24 +84,26 @@ function annotation(input: unknown): HintEdit {
   return { section, lines, replacement }
 }
 
-export function inspectOptions(raw: Args) {
+export function inspectOptions(raw: Args, prepare = raw.action === 'prepare') {
   const { sections, details } = raw
   if (details !== undefined && typeof details !== 'boolean') throw Error('Use a boolean for details.')
   if (sections !== undefined && (!Array.isArray(sections) || sections.some(name => typeof name !== 'string' || !name.trim())))
     throw Error('Use section titles in sections.')
-  return { sections, details }
+  if (prepare && sections?.length === 0) throw Error('Choose sections or omit sections to prepare the whole file.')
+  return { sections, details, prepare }
 }
 
 function targets(raw: Args) {
   fields(raw, ['action', 'targets'])
   const { action, targets } = raw
-  if (action !== 'inspect' && action !== 'annotate' && action !== 'replace') throw Error('Use targets with inspect, annotate or replace.')
+  const reading = action === 'inspect' || action === 'prepare'
+  if (!reading && action !== 'annotate' && action !== 'replace') throw Error('Use targets with inspect, prepare, annotate or replace.')
   if (!Array.isArray(targets) || !targets.length) throw Error('Supply a nonempty targets array.')
   const seen = new Set<string>()
   return targets.map((item: unknown) => {
     fields(
       item,
-      action === 'inspect'
+      reading
         ? ['path', 'sections']
         : action === 'annotate'
           ? ['path', 'revision', 'hints']
@@ -114,7 +116,7 @@ function targets(raw: Args) {
     const key = name === undefined ? label : '.shift/' + recordName(label)
     if (seen.has(key)) throw Error('Use one target per record or file.')
     seen.add(key)
-    if (action === 'inspect') return { label, inspect: inspectOptions(item) }
+    if (reading) return { label, inspect: inspectOptions(item, action === 'prepare') }
     if (typeof revision !== 'string' || !revision.trim()) throw Error('Each write needs a revision.')
     if (action === 'annotate') {
       if (!Array.isArray(hints) || !hints.length) throw Error('Supply a nonempty hints array.')
@@ -139,7 +141,7 @@ export async function recordBatch(
   const results: (string | Error)[] = []
   if (raw.action !== 'replace') {
     results.push(...(await shadowRecords(project, batch, receipt)))
-    if (raw.action === 'inspect')
+    if (raw.action === 'inspect' || raw.action === 'prepare')
       return JSON.stringify(
         results.map((row, i) => (row instanceof Error ? { path: batch[i]!.label, error: String(row) } : JSON.parse(row))),
       )

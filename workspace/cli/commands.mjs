@@ -209,15 +209,8 @@ export async function execute() {
     const query = values.search?.trim().toLowerCase()
     if (query === '') throw Error('Supply nonempty text after --search.')
     const text = values.from === undefined ? undefined : await readInput(values.from)
-    const report = await docsReview(project, undefined, rest.length ? { path, text } : undefined)
-    if (!reflow) {
-      if (query) {
-        for (const doc of report.documents)
-          doc.pending = doc.pending.filter(item => [item.title, item.previous].some(value => value?.toLowerCase().includes(query)))
-        report.documents = report.documents.filter(doc => doc.pending.length)
-      }
-      return output(report, values.json)
-    }
+    const report = await docsReview(project, undefined, rest.length ? { path, text, section: values.reflow } : undefined, query)
+    if (!reflow) return output(report, values.json)
     const doc = report.documents[0]
     if (!doc || doc.revision !== values.revision) throw Error('No matching revision. Review the current document again.')
     const item = doc.pending.find(row => row.title === values.reflow)

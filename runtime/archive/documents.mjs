@@ -211,7 +211,7 @@ function binding(row) {
   return row.binding ?? contentID(JSON.stringify([row.source, row.anchor]))
 }
 
-function navigation(root, record, source, explain = false) {
+function navigation(root, record, source, inspection) {
   const tree = contentID(root)
   const base = source.current ?? record.versions.find(row => row.tree === tree)
   const saved = base?.hints ?? { description: '', sections: [] }
@@ -225,6 +225,18 @@ function navigation(root, record, source, explain = false) {
   if ((!source.current && saved.description) || saved.descriptionPending) reviews.push({ title: '', reason: 'file changed' })
   let index
   const anchors = () => (index ??= anchorIndex(source.text, shadowMode(record.path)))
+  const explanations = []
+  let targets
+  if (inspection?.sections) {
+    const savedTitles = new Set(saved.sections.map(row => row.title))
+    targets = new Set(inspection.sections.map(title => (savedTitles.has(title) ? title : (anchors().address(title) ?? title))))
+  }
+  const query = inspection?.query
+  const exact = inspection?.section
+  const requested = (title, summary) =>
+    (!exact || title === exact) &&
+    (!targets || targets.has(title)) &&
+    (!query || title.toLowerCase().includes(query) || summary?.toLowerCase().includes(query))
   for (const row of saved.sections) {
     const { title, summary, virtual } = row
     if (!row.anchor && source.current && !row.pending) {
@@ -238,8 +250,9 @@ function navigation(root, record, source, explain = false) {
     const verified = located && !row.pending
     const state = verified ? (summary || row.pin ? 'verified' : 'empty') : 'review'
     if (row.pin) match.pin = true
-    if (!verified && explain) match.checks = anchors().explain(row, match)
-    positions.push({ title, virtual, state, ...match, ...(!verified && summary ? { unverified: summary } : {}) })
+    const position = { title, virtual, state, ...match, ...(!verified && summary ? { unverified: summary } : {}) }
+    positions.push(position)
+    if (!verified && inspection && requested(title, summary)) explanations.push({ row, match: position })
     if (!verified) {
       const candidate = match.candidate ?? (match.first === undefined ? undefined : { first: match.first, after: match.after })
       const reason = match.location === 'exact' || match.location === 'moved' ? 'context or dependencies changed' : match.location
@@ -253,9 +266,10 @@ function navigation(root, record, source, explain = false) {
         ...(virtual ? { binding: binding(row), first: match.first, after: match.after } : {}),
       })
   }
+  if (explanations.length) anchors().explainAll(explanations)
   if (reviews.length) hints.reviews = reviews
   const descriptionSource = saved.descriptionPending ? saved.descriptionSource : base?.digest
-  return { tree, saved, hints, positions, anchors, descriptionSource }
+  return { tree, saved, hints, positions, anchors, descriptionSource, requested }
 }
 
 function previousHints({ hints }) {
@@ -421,6 +435,49 @@ export function shadowMap(history, records, cache, sameDirectory) {
   }
 }
 
+// A preparation covers a single annotation snapshot and the source actually
+// returned. No history of reads or copies of the document are needed.
+function hintRevision(snapshot, scope) {
+  return 'h-' + contentID(JSON.stringify([snapshot.revision, snapshot.digest, scope])) + scope
+}
+
+function prepareHints(snapshot, { hints, anchors }, sections) {
+  if (!sections) return { revision: hintRevision(snapshot, '') }
+  if (!sections.length) throw Error('Cannot prepare an empty selection.')
+  const selected = []
+  for (const title of sections) {
+    const virtual = hints.sections.find(row => row.title === title && row.first !== undefined)
+    if (virtual) {
+      selected.push({ first: virtual.first, after: virtual.after })
+      continue
+    }
+    const address = anchors().address(title)
+    // Like a section read, never reinterpret a lost full path as a suffix.
+    const unresolved = hints.reviews?.some(row => (row.title === title || row.title === address) && (row.virtual || !row.candidate))
+    if (unresolved || !address || !anchors().unique(address))
+      return { error: 'Cannot prepare a missing, ambiguous or pending virtual section. Use a current full path or read the whole file.' }
+    selected.push(anchors().range(title))
+  }
+  const ranges = []
+  for (const row of selected.sort((a, b) => a.first - b.first)) {
+    const last = ranges.at(-1)
+    if (last && row.first <= last.after) last.after = Math.max(last.after, row.after)
+    else ranges.push(row)
+  }
+  const scope = ranges.map(({ first, after }) => `:${first}-${after}`).join('')
+  return { ranges, revision: hintRevision(snapshot, scope) }
+}
+
+function checkedScope(snapshot, revision) {
+  if (revision === snapshot.revision) return
+  if (typeof revision !== 'string' || !revision.startsWith('h-'))
+    throw Error('Revision conflict: reread the document and inspect its annotations again.')
+  const [token, ...ranges] = revision.split(':')
+  if (revision !== hintRevision(snapshot, revision.slice(token.length)))
+    throw Error('Revision conflict: prepare the current source again before saving hints.')
+  if (ranges.length) return ranges.map(range => range.split('-').map(Number))
+}
+
 export function shadowOperation(history, store, r) {
   const root = realpathSync(dirname(dirname(history)))
   if (r.action === 'shadow-clean' || r.action === 'shadow-clean-preview') return prepareCleanup(root, store, r)
@@ -455,12 +512,20 @@ export function shadowOperation(history, store, r) {
   const record = annotation(store, path)
   const snapshot = sourceAt(root, source, record)
   const { text, digest, revision, current } = snapshot
-  const view = navigation(root, record, snapshot, r.action === 'shadow-inspect' || r.action === 'shadow-review')
+  const inspect = r.action === 'shadow-inspect' && r.explain !== false
+  const view = navigation(root, record, snapshot, inspect || r.action === 'shadow-review' ? r : undefined)
   const { tree, saved, hints, positions, anchors, descriptionSource } = view
   if (r.action === 'shadow-review') {
     if (!hints.reviews?.length) return null
     const prior = new Map(saved.sections.map(row => [row.title, row]))
     const results = new Map(positions.map(row => [row.title, row]))
+    const pending =
+      r.query || r.section
+        ? hints.reviews.filter(({ title }) =>
+            view.requested(title, title ? prior.get(title)?.summary : (saved.previousDescription ?? saved.description)),
+          )
+        : hints.reviews
+    if (!pending.length) return null
     const before = r.files?.[path]
     let baseline, compare
     function change(row, candidate) {
@@ -477,7 +542,7 @@ export function shadowOperation(history, store, r) {
     return {
       path,
       revision,
-      pending: hints.reviews.map(({ title, reason, virtual, candidate }) => {
+      pending: pending.map(({ title, reason, virtual, candidate }) => {
         const row = prior.get(title)
         const result = results.get(title)
         return {
@@ -501,11 +566,12 @@ export function shadowOperation(history, store, r) {
       revision,
       hints,
       positions,
+      ...(r.prepare ? { prepared: prepareHints(snapshot, view, r.sections) } : {}),
       stamp: source.stamp + '#' + record.revision,
       ...(hints.reviews?.some(row => !row.title) ? { previousDescription: saved.previousDescription ?? saved.description } : {}),
       ...(r.details ? { previous: record.versions.filter(row => row !== current).map(previousHints) } : {}),
     }
-  if (r.revision !== revision) throw Error('Revision conflict: reread the document and inspect its annotations again.')
+  const scope = checkedScope(snapshot, r.revision)
   function publish(updated) {
     const next = navigation(root, updated, sourceText(root, text, updated)).hints
     store.setProof(shadowKey(path), updated)
@@ -517,6 +583,7 @@ export function shadowOperation(history, store, r) {
     }
   }
   if (r.action === 'shadow-confirm') {
+    if (r.revision !== revision) throw Error('Use the navigation revision from the review report.')
     const { selection } = r
     const next = confirmHints(selection, view, digest)
     const latest = sourceAt(root, source, record)
@@ -555,6 +622,7 @@ export function shadowOperation(history, store, r) {
     if (pin && (!title || !lines || lines === 'remove')) throw Error('Pin a named range of lines.')
     if (!title) {
       if (lines) throw Error('Supply a virtual section title with lines.')
+      if (scope && value) throw Error('Prepare the whole file to describe it.')
       next.description = value
     } else {
       if (!title.trim() || title.trim() !== title || (lines && /<!--|\\$/.test(title))) throw Error('Invalid section title.')
@@ -566,6 +634,8 @@ export function shadowOperation(history, store, r) {
         if (old?.virtual && !lines) throw Error('Supply the current lines for a virtual section, or "remove".')
         if (value || lines) {
           const anchor = anchors().captureHint(title, lines)
+          if (scope && !scope.some(([first, after]) => first <= anchor.first && anchor.after <= after))
+            throw Error('Prepare the section or lines you are annotating: ' + title)
           const active = hints.sections.find(row => row.title === title && row.first === anchor.first && row.after === anchor.after)
           next.sections.push({
             title,
@@ -580,7 +650,7 @@ export function shadowOperation(history, store, r) {
     }
   }
   if (!seen.has('') && hints.reviews?.some(row => !row.title)) Object.assign(next, pendingDescription(saved, descriptionSource))
-  if (r.hints && sourceAt(root, source, record).revision !== revision) throw Error('Document changed. Reread and inspect again.')
+  if (sourceAt(root, source, record).revision !== revision) throw Error('Document changed. Prepare the current source again.')
   const versions = record.versions.filter(row => row !== current)
   versions.unshift({ digest, tree, hints: next })
   const updated = { ...record, revision: randomUUID(), versions }

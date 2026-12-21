@@ -71,12 +71,13 @@ type Inspection = {
   revision: string
   hints: ShadowHints
   positions: Position[]
+  prepared?: { revision: string; ranges?: Bounds[] } | { error: string }
   previous?: ShadowHints[]
   previousDescription?: string
 }
 
 export async function currentHints(project: Project, file: string, text: string) {
-  const row = await archiveCall<Inspection>(project, { action: 'shadow-inspect', details: false, file })
+  const row = await archiveCall<Inspection>(project, { action: 'shadow-inspect', details: false, explain: false, file })
   return row.text === text ? row.hints : undefined
 }
 
@@ -88,23 +89,28 @@ type NavigationChange = {
   hints: HintEdit[]
 }
 
-type InspectOptions = { sections?: string[]; details?: boolean }
+type InspectOptions = { sections?: string[]; details?: boolean; prepare?: boolean }
 type ShadowTarget = { label: string; inspect?: InspectOptions; change?: NavigationChange }
 type Saved = { revision: string; previous: string; stamp: string; hints: ShadowHints }
 
 function navigationRequest(file: string, { text, revision, hints }: Inspection, change: NavigationChange) {
-  if (change.revision !== revision) throw Error(DOCUMENT_CONFLICT)
+  const prepared = change.revision.startsWith('h-')
+  if (!prepared && change.revision !== revision) throw Error(DOCUMENT_CONFLICT)
+  if (!prepared && (change.pin || change.hints.some(h => h.replacement.trim() || (h.lines && h.lines !== 'remove'))))
+    throw Error(
+      'Use shift_record(action="prepare", path, sections) to read the source before annotating. Omit sections for the whole file.',
+    )
   const mode = shadowMode(file)
   const outline = shadowHeadings(text, mode)
   const edits = change.hints.map(({ section, lines, replacement }) => {
     if (section !== undefined && !section.trim()) throw Error('Name a section.')
     // A removed or renamed heading no longer resolves, but its exact pending hint can still be cleared.
-    const clear = !replacement.trim() && hints.reviews?.some(row => !row.virtual && row.title === section)
-    return {
-      section: section === undefined ? '' : lines || clear ? section : shadowHeading(text, section, mode, outline).address,
-      lines,
-      text: replacement,
-    }
+    const pending = hints.reviews?.find(row => row.title === section)
+    const clear = !replacement.trim() && pending && !pending.virtual
+    const title = section === undefined ? '' : lines || clear ? section : shadowHeading(text, section, mode, outline).address
+    if (pending && !lines && !clear && (pending.virtual || title !== section))
+      throw Error('Use the current full heading path or specify the current lines for a virtual section.')
+    return { section: title, lines, text: replacement }
   })
   const selection = change.selection?.map(name =>
     hints.sections.some(row => row.first !== undefined && row.title === name) ? name : shadowHeading(text, name, mode, outline).address,
@@ -113,7 +119,7 @@ function navigationRequest(file: string, { text, revision, hints }: Inspection, 
     action: change.selection !== undefined ? 'shadow-select' : change.pin ? 'shadow-pin' : 'shadow-annotate',
     selection: selection ? [...new Set(selection)] : null,
     file,
-    revision,
+    revision: change.revision,
     ...(change.pin ? edits[0] : change.selection === undefined ? { hints: edits } : {}),
   }
 
@@ -139,17 +145,23 @@ type InspectionGroup = { group: IndexedTarget[]; rows: (Inspection | Failure)[] 
 // Keep a split imposed by the transport for the matching writes as well.
 // Only reads may be retried. A lost write response can follow a commit.
 async function* inspections(project: Project, group: IndexedTarget[]): AsyncGenerator<InspectionGroup> {
+  const target = ({ label: file, inspect, change }: IndexedTarget) => ({
+    file,
+    explain: !change,
+    prepare: inspect?.prepare,
+    sections: inspect?.sections,
+    details: inspect?.details === true,
+  })
   if (group.length === 1) {
-    const { label: file, inspect } = group[0]!
-    const row = await archiveCall<Inspection>(project, { action: 'shadow-inspect', file, details: inspect?.details === true }).catch(
-      error => ({ error: String(error) }),
-    )
+    const row = await archiveCall<Inspection>(project, { action: 'shadow-inspect', ...target(group[0]!) }).catch(error => ({
+      error: String(error),
+    }))
     yield { group, rows: [row] }
     return
   }
   let rows: InspectionGroup['rows']
   try {
-    rows = await archiveCall(project, { action: 'shadow-inspect', targets: group.map(t => ({ file: t.label })) })
+    rows = await archiveCall(project, { action: 'shadow-inspect', targets: group.map(target) })
   } catch {
     const mid = Math.floor(group.length / 2)
     yield* inspections(project, group.slice(0, mid))
@@ -275,7 +287,7 @@ export async function shadowRecords(project: Project, targets: ShadowTarget[], r
 
 function inspectionReport(
   path: string,
-  { text, revision, hints, positions, previous, previousDescription }: Inspection,
+  { text, revision, hints, positions, previous, previousDescription, prepared }: Inspection,
   options: InspectOptions = {},
 ) {
   const reviews = new Map(hints.reviews?.map(row => [row.title, row]))
@@ -295,8 +307,9 @@ function inspectionReport(
     }
   }
   const headings = shadowHeadings(text, shadowMode(path))
-  const titles = new Set(options.details ? headings.map(h => h.address) : [])
-  for (const row of positions) if (options.details || row.state === 'review') titles.add(row.title)
+  const focused = options.sections !== undefined
+  const titles = new Set(!focused && options.details ? headings.map(h => h.address) : [])
+  if (!focused) for (const row of positions) if (options.details || row.state === 'review') titles.add(row.title)
   const missing = []
   for (const name of options.sections ?? []) {
     if (positionsByTitle.get(name)?.virtual || reviews.has(name)) titles.add(name)
@@ -308,11 +321,23 @@ function inspectionReport(
       }
     }
   }
+  let source
+  if (options.prepare) {
+    if (!prepared) throw Error('Update the archive runtime before preparing a hint.')
+    if ('error' in prepared) throw Error(prepared.error)
+    const rows = text.split('\n')
+    if (!rows.at(-1)) rows.pop()
+    const ranges = prepared.ranges ?? [{ first: 0, after: rows.length }]
+    const numbered = []
+    for (const { first, after } of ranges) for (let i = first; i < after; i++) numbered.push(`${i + 1} | ${rows[i]}`)
+    source = numbered.join('\n')
+  }
   return JSON.stringify({
     path,
-    revision,
-    description: hints.description,
-    ...(reviews.has('') ? { descriptionState: 'review', previousDescription } : {}),
+    source,
+    revision: prepared && 'revision' in prepared ? prepared.revision : revision,
+    ...(!focused ? { description: hints.description } : {}),
+    ...(!focused && reviews.has('') ? { descriptionState: 'review', previousDescription } : {}),
     counts: {
       headings: headings.length,
       virtual: positions.filter(p => p.virtual).length,
@@ -320,8 +345,8 @@ function inspectionReport(
       pins: hints.sections.filter(row => row.pin).length,
       review: reviews.size,
     },
-    ...(hints.selection ? { selective: hints.selection } : {}),
+    ...(!focused && hints.selection ? { selective: hints.selection } : {}),
     sections: [...Array.from(titles, report), ...missing],
-    ...(options.details && previous?.length ? { unverified: previous } : {}),
+    ...(!focused && options.details && previous?.length ? { unverified: previous } : {}),
   })
 }
