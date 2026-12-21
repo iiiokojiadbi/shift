@@ -1,5 +1,6 @@
 {
   "name": "shift",
+  "description": "Compatibility catalog for existing Shift installations that use the original marketplace name.",
   "owner": { "name": "iiiokojiadbi" },
   "plugins": [
     {
