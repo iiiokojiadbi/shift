@@ -71,7 +71,7 @@ type Inspection = {
   revision: string
   hints: ShadowHints
   positions: Position[]
-  prepared?: { revision: string; ranges?: Bounds[] } | { error: string }
+  prepared?: { revision: string; ranges?: Bounds[]; definition?: Bounds & { text?: string } } | { error: string }
   previous?: ShadowHints[]
   previousDescription?: string
 }
@@ -89,7 +89,7 @@ type NavigationChange = {
   hints: HintEdit[]
 }
 
-type InspectOptions = { sections?: string[]; details?: boolean; prepare?: boolean }
+type InspectOptions = { sections?: string[]; details?: boolean; prepare?: boolean; allowLarge?: boolean }
 type ShadowTarget = { label: string; inspect?: InspectOptions; change?: NavigationChange }
 type Saved = { revision: string; previous: string; stamp: string; hints: ShadowHints }
 
@@ -138,7 +138,7 @@ export async function shadowRecord(
   return result!
 }
 
-type Failure = { error: string }
+type Failure = { error: string; oversized?: boolean }
 type IndexedTarget = ShadowTarget & { index: number }
 type InspectionGroup = { group: IndexedTarget[]; rows: (Inspection | Failure)[] }
 
@@ -149,11 +149,12 @@ async function* inspections(project: Project, group: IndexedTarget[]): AsyncGene
     file,
     explain: !change,
     prepare: inspect?.prepare,
+    allowLarge: inspect?.allowLarge,
     sections: inspect?.sections,
     details: inspect?.details === true,
   })
   if (group.length === 1) {
-    const row = await archiveCall<Inspection>(project, { action: 'shadow-inspect', ...target(group[0]!) }).catch(error => ({
+    const row = await archiveCall<Inspection | Failure>(project, { action: 'shadow-inspect', ...target(group[0]!) }).catch(error => ({
       error: String(error),
     }))
     yield { group, rows: [row] }
@@ -230,7 +231,8 @@ export async function shadowRecords(project: Project, targets: ShadowTarget[], r
         const row = rows[i]!
         if ('error' in row) {
           results[index] = Error(row.error)
-          notices.push({ index: -1, path, source: null, before: {} })
+          // A size refusal is not evidence that the document disappeared.
+          if (!row.oversized) notices.push({ index: -1, path, source: null, before: {} })
           continue
         }
         try {
@@ -321,10 +323,11 @@ function inspectionReport(
       }
     }
   }
-  let source
+  let source, definition
   if (options.prepare) {
     if (!prepared) throw Error('Update the archive runtime before preparing a hint.')
     if ('error' in prepared) throw Error(prepared.error)
+    if (prepared.definition) definition = { lines: lines(prepared.definition), text: prepared.definition.text }
     const rows = text.split('\n')
     if (!rows.at(-1)) rows.pop()
     const ranges = prepared.ranges ?? [{ first: 0, after: rows.length }]
@@ -335,6 +338,7 @@ function inspectionReport(
   return JSON.stringify({
     path,
     source,
+    definition,
     revision: prepared && 'revision' in prepared ? prepared.revision : revision,
     ...(!focused ? { description: hints.description } : {}),
     ...(!focused && reviews.has('') ? { descriptionState: 'review', previousDescription } : {}),

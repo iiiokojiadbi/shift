@@ -221,8 +221,8 @@ export async function archiveCall(path, raw) {
     })
   }
   const r = request(raw)
-  function inspection({ file, sections, prepare, explain }) {
-    return { ...r, file, sections, prepare: prepare === true, explain: explain !== false }
+  function inspection({ file, sections, prepare, explain, allowLarge }) {
+    return { ...r, file, sections, prepare: prepare === true, explain: explain !== false, allowLarge: allowLarge === true }
   }
   if (r.action.startsWith('draft-')) {
     privateDirectory(dirname(path), true)

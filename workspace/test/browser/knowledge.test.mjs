@@ -295,12 +295,12 @@ test('Shadow Docs opens a unique heading path and keeps private hints outside th
   await writeFile(join(cwd, file), source)
   await writeFile(join(cwd, '.shift/settings.toml'), 'commit = true\n[docs]\ndirs = []\nshadow = ["manual.md"]')
   const call = request => archiveCall(join(cwd, '.shift/history.db'), request)
-  const { revision } = await call({ action: 'shadow-inspect', file })
+  const { revision } = (await call({ action: 'shadow-inspect', file, prepare: true })).prepared
   await call({ action: 'shadow-write', file, revision, section: 'Auth → Users → Refresh', text: 'Check rotation' })
   await call({
     action: 'shadow-write',
     file,
-    revision: (await call({ action: 'shadow-inspect', file })).revision,
+    revision: (await call({ action: 'shadow-inspect', file, prepare: true })).prepared.revision,
     section: 'Virtual range',
     lines: '7-8',
     text: 'Device help',
@@ -351,7 +351,7 @@ test('Shadow Docs edits MDX source and TXT ranges without interpreting syntax', 
   await writeFile(join(cwd, 'manual.txt'), txt)
   await writeFile(join(cwd, '.shift/settings.toml'), 'commit = true\n[docs]\ndirs = []\nshadow = ["page.mdx", "manual.txt"]')
   const call = request => archiveCall(join(cwd, '.shift/history.db'), { file: 'manual.txt', ...request })
-  const { revision } = await call({ action: 'shadow-inspect' })
+  const { revision } = (await call({ action: 'shadow-inspect', prepare: true })).prepared
   const note = 'See body and compare the literal text in the second line with the original manual.'
   await call({ action: 'shadow-write', revision, section: 'Instructions', lines: '2', text: note })
   await page.goto(url)
@@ -457,7 +457,7 @@ test('the section picker saves the full Shadow path even when a hint looks like 
   await writeFile(join(cwd, file), '# Guide\n## Setup\nStart here.')
   await writeFile(join(cwd, '.shift/settings.toml'), 'commit = true\n[docs]\ndirs = []\nshadow = ["guide.md"]')
   const call = request => archiveCall(join(cwd, '.shift/history.db'), { file, ...request })
-  const { revision } = await call({ action: 'shadow-inspect' })
+  const { revision } = (await call({ action: 'shadow-inspect', prepare: true })).prepared
   await call({ action: 'shadow-write', revision, section: 'Guide → Setup', text: 'pinned:' })
   const row = run('case', 'create', 'Setup link')
   await page.goto(url)

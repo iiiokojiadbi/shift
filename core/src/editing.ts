@@ -241,6 +241,8 @@ async function prepareRecord(
   worker: boolean,
 ): Promise<PreparedRecord> {
   const inspecting = raw.action === 'inspect' || raw.action === 'prepare'
+  if (raw.allowLarge !== undefined && (raw.action !== 'prepare' || raw.path === undefined))
+    throw Error('Use allowLarge only with prepare and named sections.')
   if (raw.details !== undefined && !(inspecting && raw.path !== undefined)) throw Error('Use details with a document inspection.')
   if (raw.reads !== undefined) {
     if (raw.action !== 'read') throw Error('Use reads only with read.')

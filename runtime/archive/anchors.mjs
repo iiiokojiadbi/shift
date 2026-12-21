@@ -12,12 +12,13 @@ export { shadowShape, outlineText, characterCount } from '../../core/src/shadow.
 
 const digest = value => createHash('sha256').update(value).digest('hex')
 const maxLines = 4096
+const maxUnits = 256 * 1024
 const maxMatches = 32
 const maxTokens = 120000
 // Resolve nested and multiline definitions with the workspace renderer’s parser.
 // A parser failure or an oversized source falls back to whole-document validity.
 function references(text, parse) {
-  if (!text.includes('[')) return new Map()
+  if (!text.includes('[')) return { used: new Map() }
   if (text.includes('[^')) return null
   try {
     const root = parse()
@@ -28,7 +29,14 @@ function references(text, parse) {
       const { identifier, position } = node
       if (identifier) {
         if (['definition', 'footnoteDefinition'].includes(node.type)) {
-          if (!definitions.has(identifier)) definitions.set(identifier, digest(text.slice(position.start.offset, position.end.offset)))
+          const prior = definitions.get(identifier)
+          if (prior) prior.duplicate = true
+          else
+            definitions.set(identifier, {
+              hash: digest(text.slice(position.start.offset, position.end.offset)),
+              first: position.start.line - 1,
+              after: position.end.line,
+            })
         } else {
           for (let i = position.start.line - 1; i < position.end.line; i++) {
             const list = used.get(i) ?? []
@@ -43,9 +51,9 @@ function references(text, parse) {
     for (const [line, ids] of used)
       used.set(
         line,
-        ids.map(id => [id, definitions.get(id)]),
+        ids.map(id => [id, definitions.get(id)?.hash]),
       )
-    return used
+    return { used, definitions }
   } catch {
     return null
   }
@@ -243,9 +251,46 @@ export function anchorIndex(text, mode = true) {
     for (let i = first; i < after; i++) {
       if (inside.has(i)) code.push(i - first)
       else if (mdx?.has(i)) code.push(['mdx', i - first])
-      if (refs.has(i)) used.push(refs.get(i))
+      if (refs.used.has(i)) used.push(refs.used.get(i))
     }
     return digest(JSON.stringify([context(first), code, used]))
+  }
+  // Show at most one unambiguous definition as context, never as an
+  // additional writable range. Keep source positions out of the digest.
+  function outsideDefinition(positions, ranges) {
+    if (!refs?.definitions || mode !== true || normalized.includes('\r')) return
+    // A sibling in the same preparation may use a completely unrelated link.
+    let target
+    for (const position of positions) {
+      if (position.checks?.dependencies !== 'changed') continue
+      if (target || position.checks.text !== 'match') return
+      target = position
+    }
+    if (!target) return
+    let found
+    for (let i = target.first; i < target.after; i++) {
+      const used = refs.used.get(i)
+      if (!used) continue
+      for (const [id] of used) {
+        const row = refs.definitions.get(id)
+        if (!row || row.duplicate || (found && found !== row)) return
+        found = row
+      }
+    }
+    if (!found || ranges.some(r => r.first <= found.first && found.after <= r.after)) return
+    const { first, after } = found
+    return { first, after, ...(units(first, after) <= 512 ? { text: body(first, after) } : {}) }
+  }
+  function units(first, after) {
+    let length = after - first - 1
+    for (let i = first; i < after; i++) length += rows[i].length
+    return length
+  }
+  function sizeProblem({ first, after }) {
+    const count = after - first
+    if (count > maxLines) return `${count} lines (limit ${maxLines})`
+    const length = units(first, after)
+    if (length > maxUnits) return `${length} UTF-16 units (limit ${maxUnits})`
   }
   function range(title, lines) {
     if (!lines) {
@@ -263,8 +308,10 @@ export function anchorIndex(text, mode = true) {
     return { first, after }
   }
   function capture(title, lines) {
-    const { first, after } = range(title, lines)
-    if (after - first > maxLines || body(first, after).length > 256 * 1024) throw Error('Choose a smaller section.')
+    const target = range(title, lines)
+    const problem = sizeProblem(target)
+    if (problem) throw Error(`Choose a smaller section. This one has ${problem}.`)
+    const { first, after } = target
     const anchor = { first, after, hash: digest(body(first, after)), dependencies: dependencies(first, after) }
     if (lines) {
       let pivot = first
@@ -410,6 +457,8 @@ export function anchorIndex(text, mode = true) {
     captureHint,
     locate,
     range,
+    sizeProblem,
+    outsideDefinition,
     address: title => names.get(title)?.address,
     explain,
     explainAll,

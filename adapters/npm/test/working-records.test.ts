@@ -2062,6 +2062,87 @@ test('A late inspection cannot authorize earlier advice, even with the current n
   await expect(prepare(['Tests'])).rejects.toThrow('Cannot prepare')
 }, 30000)
 
+test('Preparation checks each anchor before merging ranges and never truncates a large parent', async () => {
+  const root = await scratch('large-preparation')
+  await begin(root)
+  const path = 'manual.md'
+  const other = 'other.md'
+  await writeFile(join(root, '.shift/settings.toml'), '[docs]\ndirs=[]\nshadow=["manual.md","other.md"]\n')
+  await writeFile(join(root, other), '# Other\nIndependent.')
+  const put = (text: string) => writeFile(join(root, path), text)
+  const prepare = async (sections?: string[], allowLarge?: boolean) =>
+    JSON.parse(await edit(root, { action: 'prepare', path, sections, allowLarge }))
+  const save = (revision: string, section?: string) =>
+    edit(root, { action: 'annotate', path, section, revision, replacement: 'Check the limits.' })
+  const exact = '# Big\n' + 'x\n'.repeat(4095)
+  await put(exact)
+  const first = await prepare(['Big'])
+  expect(first.source).toEndWith('4096 | x')
+  await save(first.revision, 'Big')
+  await put(exact + 'last\n')
+  await expect(prepare(['Big'])).rejects.toThrow('4097 lines (limit 4096)')
+  const [large, small] = JSON.parse(await edit(root, { action: 'prepare', targets: [{ path, sections: ['Big'] }, { path: other }] }))
+  expect(large).toEqual({ path, error: expect.stringContaining('allowLarge=true') })
+  expect(small.source).toBe('1 | # Other\n2 | Independent.')
+  await save((await prepare()).revision)
+  const limit = '# Big\r\n' + 'x'.repeat(262136) + '\u{10400}'
+  await put(limit + '\r\n')
+  await save((await prepare(['Big'])).revision, 'Big')
+  await put(limit + 'x')
+  await expect(prepare(['Big'])).rejects.toThrow('262145 UTF-16 units (limit 262144)')
+  const both = '# Parent\n## First\n' + 'a\n'.repeat(2048) + '## Second\n' + 'b\n'.repeat(2048)
+  await put(both)
+  const pair = await prepare(['First', 'Second'])
+  expect(pair.source).toStartWith('2 | ## First')
+  expect(pair.source).toEndWith('4099 | b')
+  await expect(prepare(['Parent', 'First'])).rejects.toThrow('4099 lines')
+  const all = await prepare(['Parent'], true)
+  expect(all.source).toBe('1 | # Parent\n' + pair.source)
+  await expect(save(all.revision, 'Parent')).rejects.toThrow('Choose a smaller section')
+  await save(all.revision, 'Second')
+  const [parent] = JSON.parse(await edit(root, { action: 'prepare', targets: [{ path, sections: ['Parent'], allowLarge: true }] }))
+  expect(parent.source).toBe(all.source)
+  await save(parent.revision, 'First')
+}, 30000)
+
+test('A changed reference definition is visible in preparation without granting write access to its lines', async () => {
+  const root = await scratch('prepare-reference')
+  await begin(root)
+  const path = 'guide.md'
+  await writeFile(join(root, '.shift/settings.toml'), '[docs]\ndirs=[]\nshadow=["guide.md"]\n')
+  const put = (destination: string) =>
+    writeFile(
+      join(root, path),
+      '# Guide\n## Tests\nSee [the procedure][steps].\n## Links\n[steps]: ' + destination + '\n[unused]: extra.md\n',
+    )
+  const prepare = async (sections = ['Tests']) => JSON.parse(await edit(root, { action: 'prepare', path, sections }))
+  const save = (revision: string) =>
+    edit(root, { action: 'annotate', path, revision, section: 'Tests', replacement: 'Check the test procedure.' })
+  await put('local.md')
+  await save((await prepare()).revision)
+  const before = await prepare()
+  await put('ci.md')
+  const current = await prepare()
+  expect(current.source).toBe(before.source)
+  expect(current.sections[0].checks).toMatchObject({ text: 'match', dependencies: 'changed' })
+  expect(current.definition).toEqual({ lines: '5', text: '[steps]: ci.md' })
+  expect((await prepare(['Tests', 'Links'])).definition).toBeUndefined()
+  await expect(save(before.revision)).rejects.toThrow('Revision conflict')
+  await expect(edit(root, { action: 'pin', path, revision: current.revision, section: 'Destination', lines: '5' })).rejects.toThrow(
+    'Prepare the section',
+  )
+  await put('x'.repeat(600))
+  expect((await prepare()).definition).toEqual({ lines: '5' })
+  await put('ci.md\n[steps]: duplicate.md')
+  expect((await prepare()).definition).toBeUndefined()
+  const group = ['Tests', 'Other']
+  const combined = '# Guide\n## Tests\nSee [the procedure][steps].\n## Other\nSee [keep].\n## Links\n[keep]: keep.md\n'
+  await writeFile(join(root, path), combined)
+  expect((await prepare(group)).definition).toBeUndefined()
+  await writeFile(join(root, path), combined + '[steps]: current.md\n')
+  expect((await prepare(group)).definition).toEqual({ lines: '8', text: '[steps]: current.md' })
+}, 15000)
+
 test('A lost heading path cannot become a shortcut to a different preparation', async () => {
   const root = await scratch('lost-heading')
   const path = 'manual.md'

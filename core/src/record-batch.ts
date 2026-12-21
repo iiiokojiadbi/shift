@@ -85,12 +85,14 @@ function annotation(input: unknown): HintEdit {
 }
 
 export function inspectOptions(raw: Args, prepare = raw.action === 'prepare') {
-  const { sections, details } = raw
+  const { sections, details, allowLarge } = raw
+  if (allowLarge !== undefined && (typeof allowLarge !== 'boolean' || !prepare || sections === undefined))
+    throw Error('Use allowLarge only with prepare and named sections.')
   if (details !== undefined && typeof details !== 'boolean') throw Error('Use a boolean for details.')
   if (sections !== undefined && (!Array.isArray(sections) || sections.some(name => typeof name !== 'string' || !name.trim())))
     throw Error('Use section titles in sections.')
   if (prepare && sections?.length === 0) throw Error('Choose sections or omit sections to prepare the whole file.')
-  return { sections, details, prepare }
+  return { sections, details, prepare, allowLarge }
 }
 
 function targets(raw: Args) {
@@ -104,7 +106,7 @@ function targets(raw: Args) {
     fields(
       item,
       reading
-        ? ['path', 'sections']
+        ? ['path', 'sections', 'allowLarge']
         : action === 'annotate'
           ? ['path', 'revision', 'hints']
           : ['name', 'path', 'revision', 'lines', 'find', 'section', 'replacement', 'edits'],

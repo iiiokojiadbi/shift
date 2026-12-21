@@ -441,7 +441,7 @@ function hintRevision(snapshot, scope) {
   return 'h-' + contentID(JSON.stringify([snapshot.revision, snapshot.digest, scope])) + scope
 }
 
-function prepareHints(snapshot, { hints, anchors }, sections) {
+function prepareHints(snapshot, { hints, anchors, positions }, { sections, allowLarge }) {
   if (!sections) return { revision: hintRevision(snapshot, '') }
   if (!sections.length) throw Error('Cannot prepare an empty selection.')
   const selected = []
@@ -456,7 +456,14 @@ function prepareHints(snapshot, { hints, anchors }, sections) {
     const unresolved = hints.reviews?.some(row => (row.title === title || row.title === address) && (row.virtual || !row.candidate))
     if (unresolved || !address || !anchors().unique(address))
       return { error: 'Cannot prepare a missing, ambiguous or pending virtual section. Use a current full path or read the whole file.' }
-    selected.push(anchors().range(title))
+    const target = anchors().range(title)
+    const problem = !allowLarge && anchors().sizeProblem(target)
+    if (problem)
+      return {
+        oversized: true,
+        error: `Section at line ${target.first + 1} has ${problem}. Choose smaller sections with doc_outline. Use allowLarge=true only to read the full parent for nested hints or pins.`,
+      }
+    selected.push(target)
   }
   const ranges = []
   for (const row of selected.sort((a, b) => a.first - b.first)) {
@@ -465,7 +472,8 @@ function prepareHints(snapshot, { hints, anchors }, sections) {
     else ranges.push(row)
   }
   const scope = ranges.map(({ first, after }) => `:${first}-${after}`).join('')
-  return { ranges, revision: hintRevision(snapshot, scope) }
+  const definition = anchors().outsideDefinition(positions, ranges)
+  return { ranges, revision: hintRevision(snapshot, scope), definition }
 }
 
 function checkedScope(snapshot, revision) {
@@ -475,7 +483,9 @@ function checkedScope(snapshot, revision) {
   const [token, ...ranges] = revision.split(':')
   if (revision !== hintRevision(snapshot, revision.slice(token.length)))
     throw Error('Revision conflict: prepare the current source again before saving hints.')
-  if (ranges.length) return ranges.map(range => range.split('-').map(Number))
+  // Only a prepared revision can authorize a write. No ranges on that
+  // revision means the entire file was returned.
+  return { ranges: ranges.length ? ranges.map(range => range.split('-').map(Number)) : undefined }
 }
 
 export function shadowOperation(history, store, r) {
@@ -560,18 +570,22 @@ export function shadowOperation(history, store, r) {
       }),
     }
   }
-  if (r.action === 'shadow-inspect')
+  if (r.action === 'shadow-inspect') {
+    const prepared = r.prepare ? prepareHints(snapshot, view, r) : undefined
+    if (prepared?.oversized) return prepared
     return {
       text,
       revision,
       hints,
       positions,
-      ...(r.prepare ? { prepared: prepareHints(snapshot, view, r.sections) } : {}),
+      ...(prepared ? { prepared } : {}),
       stamp: source.stamp + '#' + record.revision,
       ...(hints.reviews?.some(row => !row.title) ? { previousDescription: saved.previousDescription ?? saved.description } : {}),
       ...(r.details ? { previous: record.versions.filter(row => row !== current).map(previousHints) } : {}),
     }
-  const scope = checkedScope(snapshot, r.revision)
+  }
+  const preparation = checkedScope(snapshot, r.revision)
+  const scope = preparation?.ranges
   function publish(updated) {
     const next = navigation(root, updated, sourceText(root, text, updated)).hints
     store.setProof(shadowKey(path), updated)
@@ -620,6 +634,8 @@ export function shadowOperation(history, store, r) {
     if (/<!--\s*\/?shift:docs/.test(value)) throw Error('Reserved map marker in navigation hint.')
     const pin = r.action === 'shadow-pin'
     if (pin && (!title || !lines || lines === 'remove')) throw Error('Pin a named range of lines.')
+    if (!preparation && (pin || value || (lines && lines !== 'remove')))
+      throw Error('Update and restart Shift, then use prepare before saving a hint or pin.')
     if (!title) {
       if (lines) throw Error('Supply a virtual section title with lines.')
       if (scope && value) throw Error('Prepare the whole file to describe it.')

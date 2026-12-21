@@ -104,7 +104,7 @@ Saving never confirms. Call shift_record(action="inspect", name=...) on the save
 
 Use shift_read for warnings. Check sft sources PATH for evidence and dependents. Use sft source --help to bind selected code or settings. Set "focus":true on up to three precise sources worth opening first. Leave it out by default. Copy the returned inspection token exactly. Matching sources cannot prove behavior unchanged.`
 
-const SHADOW_START = `Update docs with code. Add no Shift markup. Leave the generated map alone. ${ADDRESS_ADVICE} Open folded topics with ${OUTLINE_TOOL}. Use line edits for MDX and plain text. Describe large or folded files. Would the hint still lead here if the answer changed? Use ${RECORD_TOOL}(action="prepare", path, sections), then annotate or action="pin" at that revision. Omit sections for a file. Recheck flagged hints. Use action="selective" for logs, automatic to reset. See ${GUIDE_TOOL}(section="docs").`
+const SHADOW_START = `Update docs with code. No Shift markup or map edits. ${ADDRESS_ADVICE} Open folded topics with ${OUTLINE_TOOL}. Use line edits for MDX and plain text. Would the hint still lead here if the answer changed? Start with ${RECORD_TOOL}(action="prepare", path, sections), then annotate or action="pin" at that revision. Omit sections only for whole files. Recheck flagged hints. Use action="selective" for logs, automatic to reset. See ${GUIDE_TOOL}(section="docs").`
 
 const SHADOW_DOCS = `## How Shadow Docs works
 
@@ -120,7 +120,7 @@ Use ${READ_TOOL}(reads=[{id:"125b"},{path:"docs/auth.md",numbered:true}]) to mix
 
 ### Check changed documents
 
-With the workspace CLI, run sft docs check for local links, heading paths and fences. Inspect stale contents lists with sft shadow-toc. Review the preview before applying a revision. Use sft docs review --json to find pending hints. Read the changed sources first. Use sft docs confirm --from FILE only for the entries you verified. Reread conflicts before retrying.
+With the workspace CLI, run sft docs check for local links, heading paths and fences. Inspect stale contents lists with sft shadow-toc. Review the preview before applying a revision. Use sft docs review --json to find pending hints. Leave sft docs confirm to manual review. Never use it to bypass a failed preparation.
 
 ### Leave a useful route for the next shift
 
@@ -128,7 +128,9 @@ Update the document when behavior changes. Check related pages with ${MENTIONS_T
 
 Would this line still lead a reader here if the answer changed tomorrow? Name a symptom or task and keep distinctive search terms. Leave changing values, causes and instructions in the source. Skip a hint that only repeats the heading. When updating a document, ask who else would now want to find the section and by which words.
 
-Use ${RECORD_TOOL}(action="prepare", path="docs/auth.md", sections=["Users → Refresh"]) to get the numbered source and a revision together. Check the text before writing. The revision covers only the returned ranges and their nested sections. Omit sections for the whole file. Prepare again after a save or conflict. An inspection or save receipt alone cannot authorize a new hint.
+If you intend to write a hint, start with ${RECORD_TOOL}(action="prepare", path="docs/auth.md", sections=["Users → Refresh"]). It returns the numbered source and a revision together. Check the text. Prepare related sections together, then save their hints in one request. The revision covers only the source ranges and their nested sections. Omit sections for the whole file. Prepare again after a save or conflict. Inspection and save receipts cannot authorize a new hint.
+
+Do not read a large file just because it folded. Skip low-value hints. For oversized sections choose smaller headings with ${OUTLINE_TOOL}. Use allowLarge=true only if you need the full parent to check nested hints or pins. It does not raise write limits.
 
 - If the path alone tells too little, prepare the whole file, then use ${RECORD_TOOL}(action="annotate", path="docs/auth.md", revision=…, replacement="Check token expiry and session renewal before changing sign-in.").
 - For a heading, add section="Users → Refresh" and a specific replacement such as "Session ends on retry? Check token renewal and reuse."
@@ -145,6 +147,8 @@ When the user requests cleanup, preview sft shadow-cleanup for previously import
 ### Check changes
 
 After editing the source, inspect again. A file description needs review when the file changes. A section or virtual passage can stay verified when it moves and its text and context still match. If a hint needs review, open ${OUTLINE_TOOL} and compare any candidate with the current numbered source. Never assume a similar passage is the same one. An unverified virtual section cannot be read by name.
+
+If text matches but dependencies changed, check the surrounding structure and any referenced definitions. For example, [steps] can point to ci.md instead of local.md without changing the paragraph. A returned definition is context, not permission to edit that range. If you cannot verify the destination, do not repeat the old claim.
 
 Prepare the current source to annotate or pin it again. An inspection revision suffices to clear a description or summary with an empty replacement. For a removed heading, use its exact title from review. To delete a virtual section, use annotate with its title, lines="remove" and an empty replacement. For source edits use the revision from ${READ_TOOL}(path, numbered=true). ${LINE_ADVICE}`
 

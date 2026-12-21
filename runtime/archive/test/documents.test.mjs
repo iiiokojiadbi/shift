@@ -41,6 +41,66 @@ function fixture() {
   return { root, path, cache, call, inspect }
 }
 
+async function prepare(call, file = 'guide.md') {
+  return (await call({ action: 'shadow-inspect', file, prepare: true })).prepared
+}
+
+test('An old client cannot publish advice, a pin or a named range with an inspection or save receipt', async () => {
+  const { path, call } = fixture()
+  writeFileSync(path, '# Tests\nRequires ENV.')
+  const inspect = () => call({ action: 'shadow-inspect' })
+  const first = await inspect()
+  writeFileSync(path, '# Tests\nRuns without ENV.')
+  const { revision } = await inspect()
+  const hint = { section: 'Tests', text: 'Requires ENV.' }
+  await assert.rejects(call({ action: 'shadow-write', revision: first.revision, ...hint }), /Revision conflict/)
+  for (const change of [
+    { action: 'shadow-write', ...hint },
+    { action: 'shadow-write', text: 'Old file advice' },
+    { action: 'shadow-annotate', hints: [hint] },
+    { action: 'shadow-write', section: 'Command', lines: '2', text: '' },
+    { action: 'shadow-pin', section: 'Rule', lines: '2' },
+  ])
+    await assert.rejects(call({ ...change, revision }), /prepare/)
+  assert.equal((await inspect()).revision, revision)
+  const saved = await call({
+    action: 'shadow-write',
+    revision: (await prepare(call)).revision,
+    section: 'Tests',
+    text: 'When to run tests',
+  })
+  const denied = await call({
+    action: 'shadow-annotate',
+    targets: [
+      {
+        file: 'guide.md',
+        revision: saved.revision,
+        hints: [
+          { section: 'Tests', text: '' },
+          { section: '', text: 'Wrong advice' },
+        ],
+      },
+    ],
+  })
+  assert.match(denied[0].error, /prepare/)
+  assert.equal((await inspect()).hints.sections[0].summary, 'When to run tests')
+  const selected = await call({ action: 'shadow-select', revision: saved.revision, selection: ['Tests'] })
+  await call({ action: 'shadow-write', revision: selected.revision, section: 'Tests', text: '' })
+  assert.deepEqual((await inspect()).hints.sections, [])
+})
+
+test('Oversized preparations return neither a document nor a revision over the archive transport', async () => {
+  const { path, call } = fixture()
+  writeFileSync(path, '# Big\n' + 'x'.repeat(262144))
+  const request = { action: 'shadow-inspect', sections: ['Big'], prepare: true }
+  const refused = await call(request)
+  assert.equal(refused.text, undefined)
+  assert.equal(refused.revision, undefined)
+  assert.equal(refused.prepared, undefined)
+  assert.match(refused.error, /262150 UTF-16 units/)
+  assert.equal((await call({ ...request, allowLarge: true })).text.length, 262150)
+})
+
 test('Inspection separates section changes, reference changes, lost addresses and uncertain passage identity', async () => {
   const { path, call } = fixture()
   const before = '# Guide\nSee [target].\n\nFirst\nSecond\n# Else\n[target]: live.md\nCheck this:\nYes'
@@ -48,7 +108,7 @@ test('Inspection separates section changes, reference changes, lost addresses an
   const inspect = () => call({ action: 'shadow-inspect' })
   await call({
     action: 'shadow-annotate',
-    revision: (await inspect()).revision,
+    revision: (await prepare(call)).revision,
     hints: [
       { section: 'Guide', text: 'Read the deployment guide.' },
       { section: 'Approval', lines: '9', text: 'Review the answer.' },
@@ -90,7 +150,7 @@ test('Nested insertion clues reuse only candidates that reproduce each parent, i
   async function check(order) {
     const { path, call } = fixture()
     writeFileSync(path, page(false))
-    const { revision } = await call({ action: 'shadow-inspect' })
+    const { revision } = await prepare(call)
     await call({ action: 'shadow-annotate', revision, hints: order.map(section => ({ section, text: 'See ' + section })) })
     writeFileSync(path, page(true))
     const { positions } = await call({ action: 'shadow-inspect' })
@@ -125,7 +185,7 @@ test('Equal-cost checks share the limit in source order and focused review can c
   ]) {
     const { path, call } = fixture()
     writeFileSync(path, page(''))
-    const { revision } = await call({ action: 'shadow-inspect' })
+    const { revision } = await prepare(call)
     await call({ action: 'shadow-annotate', revision, hints: order.map(section => ({ section, text: 'Read ' + section })) })
     writeFileSync(path, page('\nExtra'))
     const { positions } = await call({ action: 'shadow-inspect' })
@@ -140,7 +200,7 @@ test('A short answer without saved neighbors needs review but cannot prove displ
   const { path, call } = fixture()
   const before = '# A\n\nYes\n\n# B\nold'
   writeFileSync(path, before)
-  const { revision } = await call({ action: 'shadow-inspect' })
+  const { revision } = await prepare(call)
   await call({ action: 'shadow-write', revision, section: 'Answer', lines: '3', text: 'Check approval.' })
   writeFileSync(path, before.replace('old', 'new'))
   const [answer] = (await call({ action: 'shadow-inspect' })).positions
@@ -154,7 +214,7 @@ test('Extra lines can start at the heading when a fence hides its other occurren
   const { path, call } = fixture()
   const before = '# Guide\n~~~\ntext\n~~~'
   writeFileSync(path, before)
-  const { revision } = await call({ action: 'shadow-inspect' })
+  const { revision } = await prepare(call)
   await call({ action: 'shadow-write', revision, section: 'Guide', text: 'Check the example.' })
   writeFileSync(path, '# Guide\n~~~\n' + before)
   const [guide] = (await call({ action: 'shadow-inspect' })).positions
@@ -172,7 +232,8 @@ test('Soft wrapping is evidence for review, independent of intermediate reads, t
   for (const sequential of [true, false]) {
     const { path, call, cache } = fixture()
     const inspect = () => call({ action: 'shadow-inspect' })
-    const save = async section => call({ action: 'shadow-write', section, revision: (await inspect()).revision, text: 'Read the steps.' })
+    const save = async section =>
+      call({ action: 'shadow-write', section, revision: (await prepare(call)).revision, text: 'Read the steps.' })
     const paths = ['guide.md']
     const map = () => call({ action: 'shadow-list', metadata: true, cache: true, paths })
     const review = async text => {
@@ -229,7 +290,7 @@ test('Old hints cannot learn a prose fingerprint from an unreviewed edit', async
   const before = '# Guide\nRead the steps.\n# Other\nNotes.'
   writeFileSync(path, before)
   const inspect = () => call({ action: 'shadow-inspect' })
-  const save = async section => call({ action: 'shadow-write', section, text: 'Check.', revision: (await inspect()).revision })
+  const save = async section => call({ action: 'shadow-write', section, text: 'Check.', revision: (await prepare(call)).revision })
   await save('Guide')
   const db = openStore(join(root, '.shift/history.db'))
   try {
@@ -258,7 +319,7 @@ test('Comparison measures the reviewed range, not the entire file or a sparse se
   const file = 'guide.md'
   const compare = async (before, after, section = 'Guide', lines) => {
     writeFileSync(path, before)
-    const { revision } = await call({ action: 'shadow-inspect' })
+    const { revision } = await prepare(call)
     await call({ action: 'shadow-write', revision, section, lines, text: 'Check the condition.' })
     writeFileSync(path, after)
     const report = await call({ action: 'shadow-review', paths: [file], files: { [file]: before } })
@@ -342,7 +403,7 @@ test('Plain reflow excludes markup, hidden premises, changed spacing, and uncert
   ]) {
     const before = '# Guide\n' + a
     writeFileSync(path, before)
-    const { revision } = await call({ action: 'shadow-inspect' })
+    const { revision } = await prepare(call)
     await call({ action: 'shadow-write', revision, section: 'Guide', text: 'Read first.' })
     writeFileSync(path, '# Guide\n' + b)
     const report = await call({ action: 'shadow-review', paths: [file], files: { [file]: before } })
@@ -358,7 +419,7 @@ test('A skipped file comparison does not spend a short section’s budget; file 
   const wrap = before.replace('Check status', 'Check\nstatus')
   const review = async (base, current) => {
     writeFileSync(path, base)
-    const { revision } = await call({ action: 'shadow-inspect' })
+    const { revision } = await prepare(call)
     await call({
       action: 'shadow-annotate',
       revision,
@@ -391,7 +452,7 @@ test('A new sibling hint cannot vouch for another section’s baseline or author
     const original = '# Task\nRead this first.\n# Other\nA'
     const second = original.replace('first.', 'last.')
     const annotate = async section => {
-      const { revision } = await call({ file, action: 'shadow-inspect' })
+      const { revision } = await prepare(call, file)
       await call({ action: 'shadow-write', file, revision, section, text: 'Read the procedure.' })
     }
     writeFileSync(path, original)
@@ -552,7 +613,7 @@ test('An annotation snapshot cannot cross a replacement of the private directory
   const { root, path, call, cache } = fixture()
   const dir = join(root, '.shift')
   writeFileSync(path, '# Guide')
-  const { revision } = await call({ action: 'shadow-inspect' })
+  const { revision } = await prepare(call)
   await call({ action: 'shadow-write', revision, text: 'Private annotation' })
   const query = { action: 'shadow-list', paths: ['guide.md'], metadata: true, cache: true }
   for (const linked of [false, true]) {
@@ -574,7 +635,7 @@ test('Recreating the private directory invalidates both outline and numbered rea
   const { root, path, call, cache } = fixture()
   const dir = join(root, '.shift')
   writeFileSync(path, '# Guide\nBody')
-  const { revision } = await call({ action: 'shadow-inspect' })
+  const { revision } = await prepare(call)
   await call({ action: 'shadow-write', revision, section: 'Old virtual', lines: '2', text: 'Private annotation' })
   const map = call({ action: 'shadow-list', paths: ['guide.md'], metadata: true, cache: true })
   const numbered = call({ action: 'document-read', navigation: true })
@@ -623,7 +684,7 @@ test('A warm private pin reuses the outline without persisting the quoted passag
   const { path, call, inspect, root } = fixture()
   const text = 'Keep this uniquely identified passage in front of the reader.'
   writeFileSync(path, '# Heading\n' + text + '\n')
-  const { revision } = await call({ action: 'shadow-inspect' })
+  const { revision } = await prepare(call)
   await call({ action: 'shadow-pin', revision, section: 'Rule', lines: '2' })
   const query = { action: 'shadow-list', metadata: true, cache: true, paths: ['guide.md'] }
   const original = Date.now
@@ -755,7 +816,7 @@ test('Shadow cleanup rejects collisions, linked settings and competing annotatio
   await apply(plan.revision)
   const next = readFileSync(config, 'utf8')
   assert.match(next, /dirs = \[\]\nshadow = \["docs"\]/)
-  const { revision } = await call({ action: 'shadow-inspect' })
+  const { revision } = await prepare(call)
   await call({ action: 'shadow-write', revision, section: 'Begin', text: 'Updated privately' })
   writeFileSync(path, marked)
   const retry = { ...options, state: 'imported', expected: { settings: next } }
@@ -771,8 +832,7 @@ test('Shadow cleanup requires evidence of transfer even for a legacy receipt on 
   const settings = '[docs]\ndirs=[]\nshadow=["guide.md"]\n'
   writeFileSync(join(root, '.shift/settings.toml'), settings)
   const text = '\uFEFF## Hidden\n<!-- shift:summary Only -->\n## Saved\n<!-- shift:summary Advice -->\n'
-  const annotate = async text =>
-    call({ action: 'shadow-write', revision: (await call({ action: 'shadow-inspect' })).revision, section: 'Saved', text })
+  const annotate = async text => call({ action: 'shadow-write', revision: (await prepare(call)).revision, section: 'Saved', text })
   writeFileSync(path, '## Saved\nBefore import\n')
   await annotate('Old')
   writeFileSync(path, text)
@@ -812,9 +872,9 @@ test('Shadow clean import needs a settings file and preserves a private descript
   const start = '---\ndescription: Public description\n---\n## A\n<!-- shift:summary Open A -->\n## B\n'
   writeFileSync(path, start)
   const read = () => call({ action: 'shadow-inspect' })
-  await call({ action: 'shadow-write', revision: (await read()).revision, text: 'Private description' })
+  await call({ action: 'shadow-write', revision: (await prepare(call)).revision, text: 'Private description' })
   writeFileSync(path, start + 'More\n')
-  await call({ action: 'shadow-write', revision: (await read()).revision, section: 'B', text: 'Open B' })
+  await call({ action: 'shadow-write', revision: (await prepare(call)).revision, section: 'B', text: 'Open B' })
   const settings = '[docs]\ndirs=["guide.md"]\n'
   const options = { paths, state: 'switch', expected: { settings } }
   await assert.rejects(call({ action: 'shadow-clean-preview', paths, state: 'switch' }), /Create .shift\/settings/)
@@ -838,7 +898,7 @@ test('Confirming a description cannot verify an unselected legacy hint without a
   const prefix = '# Guide\n<!-- toc -->\n- Topic\n<!-- /toc -->\n## Topic\n'
   writeFileSync(path, prefix + 'Old')
   const inspect = () => call({ action: 'shadow-inspect' })
-  await call({ action: 'shadow-write', revision: (await inspect()).revision, text: 'Guide' })
+  await call({ action: 'shadow-write', revision: (await prepare(call)).revision, text: 'Guide' })
   const db = openStore(join(root, '.shift/history.db'))
   try {
     db.transactionSync(() => {

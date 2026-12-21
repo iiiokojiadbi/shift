@@ -181,6 +181,10 @@ test('saved shifts and private letters require individual opt-ins and restore ne
   assert.equal((await report(dir)).overflow, false)
 })
 
+async function prepareHint(request, file) {
+  return (await request({ action: 'shadow-inspect', file, prepare: true })).prepared
+}
+
 test('Shadow Docs backup retains authored hints without the source and requires review in a different tree', async () => {
   const { root, dir, parent, run } = await setup()
   const file = 'guide.md'
@@ -188,12 +192,12 @@ test('Shadow Docs backup retains authored hints without the source and requires 
   writeFileSync(join(root, file), body)
   run(root, 'backup', 'enable')
   const inspect = { action: 'shadow-inspect', file }
-  const { revision } = await call(root)(inspect)
+  const { revision } = await prepareHint(call(root), file)
   await call(root)({ action: 'shadow-write', file, revision, section: 'Documentation → Topic', text: 'Check this topic' })
   await call(root)({
     action: 'shadow-write',
     file,
-    revision: (await call(root)(inspect)).revision,
+    revision: (await prepareHint(call(root), file)).revision,
     section: 'Virtual',
     lines: '3',
     text: 'Range hint',
@@ -259,7 +263,7 @@ test('Shadow Docs imports Managed navigation from a reviewed snapshot only once 
   assert.match(map, /\[archived\] Use this guide/)
   assert.doesNotMatch(map, /excluded.md/)
   const request = call(root)
-  const { revision } = await request({ action: 'shadow-inspect', file })
+  const { revision } = await prepareHint(request, file)
   await request({ action: 'shadow-write', file, revision, section: 'Guide → Topic', text: 'Newer advice' })
   assert.equal(apply(preview().revision).imported, 0)
   assert.match(run(root, 'map'), /Newer advice/)
@@ -433,7 +437,14 @@ test('Shadow Docs cleanup preserves private edits, deletions, pins and pending r
   const apply = rev => run(root, 'shadow-cleanup', '--revision', rev)
   const read = () => request({ action: 'shadow-inspect', file })
   const annotate = async (section, text, lines) =>
-    request({ action: lines ? 'shadow-pin' : 'shadow-write', file, section, text, lines, revision: (await read()).revision })
+    request({
+      action: lines ? 'shadow-pin' : 'shadow-write',
+      file,
+      section,
+      text,
+      lines,
+      revision: (await prepareHint(request, file)).revision,
+    })
   const initial = preview()
   await annotate('A', 'New advice')
   assert.throws(() => apply(initial.revision), /Revision conflict/)
@@ -505,7 +516,7 @@ test('Shadow Docs contents previews isolate updates and removals and rebind only
   writeFileSync(join(dir, 'settings.toml'), '[docs]\ndirs=[]\nshadow=["guide.md"]\ntoc=true')
   const req = call(root)
   const inspect = () => req({ action: 'shadow-inspect', file })
-  await req({ action: 'shadow-pin', file, section: 'Detail', text: '', lines: '11', revision: (await inspect()).revision })
+  await req({ action: 'shadow-pin', file, section: 'Detail', text: '', lines: '11', revision: (await prepareHint(req, file)).revision })
   const preview = run(root, 'shadow-toc')
   assert.equal(preview.blocks, 1)
   assert.equal(preview.documents[0].edit.before, '- Old\r\n')
@@ -557,7 +568,13 @@ test('CLI reflow confirms only the selected paragraph against its prior document
   const inspect = () => request({ action: 'shadow-inspect', file })
   const title = 'Guide → Setup'
   for (const section of ['', title])
-    await request({ action: 'shadow-write', file, section, text: 'Check the procedure.', revision: (await inspect()).revision })
+    await request({
+      action: 'shadow-write',
+      file,
+      section,
+      text: 'Check the procedure.',
+      revision: (await prepareHint(request, file)).revision,
+    })
   writeFileSync(join(root, file), after)
   const review = () => run(root, 'docs', 'review', file, '--from', previous).documents[0]
   const apply = revision => run(root, 'docs', 'confirm', file, '--from', previous, '--reflow', title, '--revision', revision)
@@ -609,7 +626,7 @@ test('A filtered reflow preview and confirmation spend the comparison budget on 
   writeFileSync(join(dir, 'settings.toml'), '[docs]\ndirs=[]\nshadow=["guide.md"]')
   writeFileSync(previous, before)
   writeFileSync(join(root, file), before)
-  const { revision } = await request({ action: 'shadow-inspect', file })
+  const { revision } = await prepareHint(request, file)
   await request({
     action: 'shadow-annotate',
     file,
@@ -639,7 +656,7 @@ test('Pending advice can be found by a symptom, but not after removal or outside
   await request({
     action: 'shadow-annotate',
     file,
-    revision: (await inspect()).revision,
+    revision: (await prepareHint(request, file)).revision,
     hints: [
       { section: '', text: 'Archived procedures' },
       { section: 'Retry', text },
@@ -681,11 +698,11 @@ test('Shadow Docs review confirms selected pending entries per file with one nav
       action: 'shadow-write',
       file: path,
       text: 'Old description',
-      revision: (await req({ action: 'shadow-inspect', file: path })).revision,
+      revision: (await prepareHint(req, path)).revision,
     })
   }
-  await req({ action: 'shadow-write', file, section: 'Topic', text: 'Old section', revision: (await inspect()).revision })
-  await req({ action: 'shadow-pin', file, section: 'Passage', lines: '2', text: '', revision: (await inspect()).revision })
+  await req({ action: 'shadow-write', file, section: 'Topic', text: 'Old section', revision: (await prepareHint(req, file)).revision })
+  await req({ action: 'shadow-pin', file, section: 'Passage', lines: '2', text: '', revision: (await prepareHint(req, file)).revision })
   for (const path of [file, other]) writeFileSync(join(root, path), '## Topic\nNew text')
   const review = () => run(root, 'docs', 'review').documents
   const initial = review()

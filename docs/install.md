@@ -83,6 +83,8 @@ Install or update separately with `npm install -g @iiiokojiadbi/shift@latest`. R
 3. For a converted archive flagged for review or a board with older settings, the main agent gets a short migration note. It checks the inventory, reconciles any waiting letter and verifies the records before making a shift to resume your request. The note stays out of worker instructions. Its private delivery marker in `.shift/history.db.upgrade` tracks the offer, not completion. A previous backup alone does not trigger it.
 4. To check or resume manually, ask the main agent to run `shift_setup(section="migration")` and follow `shift_guide(section="migration")`. The full `shift_setup` lists missing summaries. Keep shared documents in place and [review the glossary location](records.md#choose-the-glossary-location) before moving any terms.
 
+Restart all clients before saving [Shadow Docs hints and pins](records.md#private-hints-and-virtual-sections). Use the revision from `prepare` for new or updated hints and pins. `inspect` still supports review, selection and removal. If preparation is unavailable, update both the client and its archive runtime. An older client using its own older runtime can still save hints without preparation. Updating does not recheck how existing hints were written.
+
 Saved shifts keep their original contents. A shift accepted by an older version can finish without `review`. New `shift` calls require it.
 
 For loose legacy records or an old task directory, use the separate backup and import procedure in `shift_guide(section="migration")`. See the [upgrade guide](records.md#upgrading-an-existing-project).

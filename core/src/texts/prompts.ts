@@ -86,7 +86,7 @@ export function knowledgePlacement(knowledge: Placement | null, owner = OWNER): 
 export const ADDRESS_ADVICE =
   'Combine the file number with a section code at any depth. Use shift_read(ids=["125b","127c"]) or doc_outline(id="125"). Copy any trailing generation digits. If unavailable, refresh the outline or use paths.'
 export const NAVIGATION_ADVICE =
-  'Describe large or folded files. For long logs use shift_record(action="selective", path, revision, sections) for startup, automatic to reset. Pin only rules needed on every task with action="pin", section and lines. Check flagged hints against the source.'
+  'Skip low-value hints. For logs use action="selective" for startup, automatic to reset. Pin only rules needed on every task with action="pin", section and lines. Check flagged hints against the source.'
 
 export function renderWorkerContext(records: readonly SessionFile[], managed: boolean | 'shadow' = true, tools = true, editShared = false) {
   const changes =
@@ -96,7 +96,7 @@ export function renderWorkerContext(records: readonly SessionFile[], managed: bo
         ' ' +
         LINE_ADVICE +
         (managed === 'shadow'
-          ? ' Use line edits for MDX and plain text. For hints, use shift_record(action="prepare", path, sections), then annotate or pin at that revision. Omit sections for a file. Would the hint still lead here if the answer changed? ' +
+          ? ' Use line edits for MDX and plain text. For hints start with shift_record(action="prepare", path, sections), then annotate or pin at that revision. Omit sections only for whole files. Would the hint still lead here if the answer changed? ' +
             NAVIGATION_ADVICE
           : '') +
         ' Reread after conflicts. Report changes and any remaining work to the main session.'

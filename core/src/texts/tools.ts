@@ -161,13 +161,14 @@ const targets = {
     name: textField,
     revision: textField,
     sections: sectionList,
+    allowLarge: flag,
     hints: entries(hintFields, ['replacement']),
     edits,
     find: textField,
     ...hintFields,
   }),
   description:
-    'Use targets alone. Inspect or prepare paths with optional sections. Annotate each with hints and its prepared revision. Replace as for a single edit. Check individual results.',
+    'Use targets alone. Inspect or prepare sections by path. Annotate with hints and one prepared revision per file. Check each result.',
 }
 
 export const TOOL_TEXTS: Record<string, ToolText> = {
@@ -217,7 +218,7 @@ export const TOOL_TEXTS: Record<string, ToolText> = {
   },
   [RECORD_TOOL]: {
     label: 'Working records',
-    description: `Read internal records by name. Use list for a revision if you know the text. Replace at that revision using lines, a unique find, or edits. For mapped documents use path and the revision from shift_read(numbered=true). ${LINE_ADVICE} After conflicts reread the whole item and reassess. See shift_guide for editing or mechanism verification.`,
+    description: `Read records by name or list revisions. Replace at that revision using lines, unique find or edits. For mapped edits use path and the shift_read(numbered=true) revision. For hints start with prepare. ${LINE_ADVICE} On conflict reread or prepare again. See shift_guide for editing and mechanism checks.`,
     schema: {
       type: 'object',
       properties: {
@@ -245,13 +246,12 @@ export const TOOL_TEXTS: Record<string, ToolText> = {
         path: {
           type: 'string',
           description:
-            'Mapped document instead of name. For Shadow hints prepare the source, then annotate or pin at its revision. Prepare the whole file for a description. Use a unique section and lines for a passage or pin.',
+            'Mapped document instead of name. Prepare sections together for hints, or the file for a description. Use a unique title and lines for a passage or pin.',
         },
         name: { type: 'string', description: 'BOARD.md, letter.md, USER.md, GLOSSARY.md, SHIFT.md or knowledge/<name>.md' },
         revision: {
           type: 'string',
-          description:
-            'Copy the revision with its prefix: prepare for hints, inspect for confirm, list or read for edits. Use "new" only for a missing record.',
+          description: 'Include the prefix. Use prepare for hints, inspect for confirm, "new" only for missing records.',
         },
         numbered: { type: 'boolean', description: 'Read with 1-based line numbers, excluding the revision header.' },
         lines: {
@@ -268,9 +268,10 @@ export const TOOL_TEXTS: Record<string, ToolText> = {
         },
         sections: {
           ...sectionList,
-          description: 'Read, inspect or prepare only these sections. For selective, choose startup sections. Pins stay visible.',
+          description: 'Limit reading, inspection or preparation. For selective, choose startup sections.',
         },
-        details: { ...flag, description: 'Inspect or prepare one whole document with all sections and earlier hints.' },
+        details: { ...flag, description: 'Include all sections and earlier hints for one whole document.' },
+        allowLarge: { ...flag, description: 'Prepare oversized parents for nested hints only.' },
         edits: {
           ...edits,
           description:

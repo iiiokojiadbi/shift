@@ -107,11 +107,13 @@ declare module 'claude-code' {
     mcp__shift__shift_record: {
       action: string
       details?: boolean
+      allowLarge?: boolean
       targets?: Array<{
         name?: string
         path?: string
         revision?: string
         sections?: string[]
+        allowLarge?: boolean
         hints?: Array<{ section?: string; lines?: string; replacement: string }>
         edits?: Array<{ lines: string; replacement: string } | { section: string; replacement?: string; append?: string }>
         lines?: string

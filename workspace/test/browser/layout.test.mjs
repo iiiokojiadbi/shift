@@ -11,7 +11,7 @@ test('case views, decisions and document editors align their toolbars and conten
   await writeFile(join(cwd, '.shift/settings.toml'), 'commit=true\n[docs]\ndirs=[]\nshadow=["guide.md"]')
   await writeFile(join(cwd, 'guide.md'), '# Guide\n\n' + 'Paragraph\n\n'.repeat(70))
   const db = join(cwd, '.shift/history.db')
-  const { revision } = await archiveCall(db, { action: 'shadow-inspect', file: 'guide.md' })
+  const { revision } = (await archiveCall(db, { action: 'shadow-inspect', file: 'guide.md', prepare: true })).prepared
   await archiveCall(db, { action: 'shadow-write', file: 'guide.md', revision, section: 'Guide', text: 'Note' })
   await page.setViewportSize({ width: 1440, height: 800 })
   await page.goto(url)
@@ -83,7 +83,7 @@ test('classic scrollbars keep the notes mode and the reading column stable besid
   await writeFile(join(cwd, file), hints.map(hint => hint.section).join('\n'))
   await writeFile(join(cwd, '.shift/settings.toml'), 'commit=true\n[docs]\ndirs=[]\nshadow=["guide.md"]')
   const call = request => archiveCall(join(cwd, '.shift/history.db'), { file, ...request })
-  const { revision } = await call({ action: 'shadow-inspect' })
+  const { revision } = (await call({ action: 'shadow-inspect', prepare: true })).prepared
   await call({ action: 'shadow-annotate', revision, hints })
   await page.goto(url)
   await page.locator('[data-page=map]').click()

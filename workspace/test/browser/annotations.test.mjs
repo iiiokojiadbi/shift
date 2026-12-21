@@ -10,7 +10,7 @@ test('nested notes share a heading and keep keyboard navigation across branches'
   await writeFile(join(cwd, file), '# Guide\n## Settings\n### Read\nOpen\n### Save\nWrite\n## Other\n### Read\nInspect')
   await writeFile(join(cwd, '.shift/settings.toml'), 'commit = true\n[docs]\ndirs = []\nshadow = ["guide.md"]')
   const call = request => archiveCall(join(cwd, '.shift/history.db'), { file, ...request })
-  const { revision } = await call({ action: 'shadow-inspect' })
+  const { revision } = (await call({ action: 'shadow-inspect', prepare: true })).prepared
   await call({
     action: 'shadow-annotate',
     revision,
@@ -54,7 +54,7 @@ test('Shadow Docs margin follows source blocks both ways, pauses for drafts and 
   await writeFile(join(cwd, file), original)
   await writeFile(join(cwd, '.shift/settings.toml'), 'commit=true\n[docs]\ndirs=[]\nshadow=["notes.md"]')
   const call = request => archiveCall(join(cwd, '.shift/history.db'), { file, ...request })
-  const { revision } = await call({ action: 'shadow-inspect' })
+  const { revision } = (await call({ action: 'shadow-inspect', prepare: true })).prepared
   await call({
     action: 'shadow-annotate',
     revision,
@@ -171,7 +171,7 @@ test('annotation lists and markers each take one Tab stop and restore keyboard f
   await writeFile(join(cwd, file), source)
   await writeFile(join(cwd, '.shift/settings.toml'), 'commit=true\n[docs]\ndirs=[]\nshadow=["notes.md"]')
   const call = request => archiveCall(join(cwd, '.shift/history.db'), { file, ...request })
-  const { revision } = await call({ action: 'shadow-inspect' })
+  const { revision } = (await call({ action: 'shadow-inspect', prepare: true })).prepared
   await call({
     action: 'shadow-annotate',
     revision,
@@ -181,7 +181,7 @@ test('annotation lists and markers each take one Tab stop and restore keyboard f
     ],
   })
   await writeFile(join(cwd, file), source.replace('Was here', 'Updated'))
-  const updated = await call({ action: 'shadow-inspect' })
+  const updated = (await call({ action: 'shadow-inspect', prepare: true })).prepared
   await call({ action: 'shadow-pin', section: 'Remember', lines: '11', text: '', revision: updated.revision })
   await page.goto(url)
   await page.locator('[data-page=map]').click()
@@ -253,7 +253,7 @@ test('Escape and reopening a note keep the focused marker and long paragraphs in
   await writeFile(join(cwd, file), paragraph + '\n\n## Middle\n\n' + paragraph)
   await writeFile(join(cwd, '.shift/settings.toml'), 'commit=true\n[docs]\ndirs=[]\nshadow=["guide.md"]')
   const db = join(cwd, '.shift/history.db')
-  const { revision } = await archiveCall(db, { action: 'shadow-inspect', file })
+  const { revision } = (await archiveCall(db, { action: 'shadow-inspect', file, prepare: true })).prepared
   await archiveCall(db, { action: 'shadow-write', file, revision, section: 'Middle', text: 'Check the passage' })
   await page.setViewportSize({ width: 1190, height: 640 })
   await page.goto(url)
@@ -290,7 +290,7 @@ test('a long margin follows the reading position and both kinds of table scroll 
   await writeFile(join(cwd, file), source)
   await writeFile(join(cwd, '.shift/settings.toml'), 'commit=true\n[docs]\ndirs=[]\nshadow=["guide.md"]')
   const call = request => archiveCall(join(cwd, '.shift/history.db'), { file, ...request })
-  const { revision } = await call({ action: 'shadow-inspect' })
+  const { revision } = (await call({ action: 'shadow-inspect', prepare: true })).prepared
   await call({ action: 'shadow-annotate', revision, hints })
   await page.goto(url)
   await page.locator('[data-page=map]').click()
