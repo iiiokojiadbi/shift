@@ -41,6 +41,159 @@ function fixture() {
   return { root, path, cache, call, inspect }
 }
 
+test('Inspection separates section changes, reference changes, lost addresses and uncertain passage identity', async () => {
+  const { path, call } = fixture()
+  const before = '# Guide\nSee [target].\n\nFirst\nSecond\n# Else\n[target]: live.md\nCheck this:\nYes'
+  writeFileSync(path, before)
+  const inspect = () => call({ action: 'shadow-inspect' })
+  await call({
+    action: 'shadow-annotate',
+    revision: (await inspect()).revision,
+    hints: [
+      { section: 'Guide', text: 'Read the deployment guide.' },
+      { section: 'Approval', lines: '9', text: 'Review the answer.' },
+    ],
+  })
+  const current = async text => {
+    writeFileSync(path, text)
+    return (await inspect()).positions
+  }
+  const [link, answer] = await current(before.replace('live.md', 'test.md').replace('Check this:', 'Deprecated:'))
+  assert.deepEqual(link.checks, { text: 'match', dependencies: 'changed' })
+  assert.deepEqual(answer.checks, { text: 'match', dependencies: 'match', neighbors: 'changed' })
+  const [renamed, duplicate] = await current(before.replace('# Guide', '# Moved') + '\nYes')
+  assert.equal(renamed.location, 'missing')
+  assert.equal(duplicate.location, 'ambiguous')
+  for (const item of [renamed, duplicate]) assert.deepEqual(item.checks, { text: 'unknown', dependencies: 'unknown' })
+  const [added] = await current(before.replace('First', 'New requirement\nFirst'))
+  assert.deepEqual(added.checks, { text: 'changed', dependencies: 'match', extraLines: { count: 1, within: '4-4' } })
+  const [copies] = await current(before.replace('First', 'First\nFirst\nFirst'))
+  assert.deepEqual(copies.checks.extraLines, { count: 2, within: '4-6' })
+  const [end] = await current(before.replace('Second', 'Second\nNot for new releases.'))
+  assert.deepEqual(end.checks.extraLines, { count: 1, within: '6-6' })
+  const [combined] = await current(before.replace('First', 'Red\nGreen').replace('live.md', 'test.md'))
+  assert.deepEqual(combined.checks, { text: 'changed', dependencies: 'changed' })
+  const [wide] = await current(before.replace('Second', 'Second\n' + 'X'.repeat(262145)))
+  assert.equal(wide.checks.extraLines, undefined)
+})
+
+test('A short answer without saved neighbors needs review but cannot prove displacement', async () => {
+  const { path, call } = fixture()
+  const before = '# A\n\nYes\n\n# B\nold'
+  writeFileSync(path, before)
+  const { revision } = await call({ action: 'shadow-inspect' })
+  await call({ action: 'shadow-write', revision, section: 'Answer', lines: '3', text: 'Check approval.' })
+  writeFileSync(path, before.replace('old', 'new'))
+  const [answer] = (await call({ action: 'shadow-inspect' })).positions
+  assert.equal(answer.state, 'review')
+  assert.deepEqual(answer.checks, { text: 'match', dependencies: 'match', neighbors: 'unknown' })
+  const review = await call({ action: 'shadow-review', paths: ['guide.md'] })
+  assert.deepEqual(review.documents[0].pending[0].checks, answer.checks)
+})
+
+test('Extra lines can start at the heading when a fence hides its other occurrence', async () => {
+  const { path, call } = fixture()
+  const before = '# Guide\n~~~\ntext\n~~~'
+  writeFileSync(path, before)
+  const { revision } = await call({ action: 'shadow-inspect' })
+  await call({ action: 'shadow-write', revision, section: 'Guide', text: 'Check the example.' })
+  writeFileSync(path, '# Guide\n~~~\n' + before)
+  const [guide] = (await call({ action: 'shadow-inspect' })).positions
+  assert.equal(guide.state, 'review')
+  assert.deepEqual(guide.checks.extraLines, { count: 2, within: '1-4' })
+  const review = await call({ action: 'shadow-review', paths: ['guide.md'] })
+  assert.deepEqual(review.documents[0].pending[0].checks, guide.checks)
+})
+
+test('Soft wrapping is evidence for review, independent of intermediate reads, the outline cache and sibling writes', async () => {
+  const before = '# Guide\n\nCheck each step first.\n\n- Keep the order.\n\nWait 15 minutes.\n# Other\nContinue.'
+  const wrapped = before.replace('each step', 'each\nstep').replace('15 minutes', '15\nminutes')
+  const neighbor = wrapped.replace('Continue.', 'Resume.')
+  const final = 'Intro\n\n' + neighbor
+  for (const sequential of [true, false]) {
+    const { path, call, cache } = fixture()
+    const inspect = () => call({ action: 'shadow-inspect' })
+    const save = async section => call({ action: 'shadow-write', section, revision: (await inspect()).revision, text: 'Read the steps.' })
+    const paths = ['guide.md']
+    const map = () => call({ action: 'shadow-list', metadata: true, cache: true, paths })
+    const review = async text => {
+      writeFileSync(path, text)
+      const { positions, hints, revision } = await inspect()
+      assert.equal(positions[0].state, 'review')
+      assert.equal(positions[0].checks.wrapping, 'equivalent')
+      assert.equal(
+        hints.sections.some(row => row.title === 'Guide'),
+        false,
+      )
+      const doc = (await call({ action: 'shadow-review', paths })).documents[0]
+      assert.equal(doc.revision, revision)
+      assert.deepEqual(doc.pending[0].checks, positions[0].checks)
+      assert.doesNotMatch(JSON.stringify(doc), /Wait 15|Check each/)
+      return revision
+    }
+    writeFileSync(path, before)
+    await save('Guide')
+    if (sequential) {
+      await review(wrapped)
+      await review(neighbor)
+      await save('Other')
+      const outline = await map()
+      assert.doesNotMatch(JSON.stringify(outline), /wrapping|proseV1/)
+      rmSync(cache)
+    }
+    const revision = await review(final)
+    await map()
+    assert.equal(await review(final), revision)
+    for (const change of [
+      final.replace('15', '51'),
+      final.replace('Wait', 'Do not wait'),
+      final.replace('Keep', 'Change'),
+      final.replace('each\nstep', 'each  \nstep'),
+      final.replace('each\nstep', 'each  step'),
+      final.replace('Wait', '> Wait'),
+      final.replace('# Guide', '## Guide'),
+      final + '\n# Guide\nAnother.',
+    ]) {
+      writeFileSync(path, change)
+      const item = (await inspect()).positions[0]
+      assert.equal(item.state, 'review')
+      assert.equal(item.checks.wrapping, undefined, change)
+    }
+    writeFileSync(path, before)
+    assert.equal((await inspect()).positions[0].state, 'verified')
+  }
+})
+
+test('Old hints cannot learn a prose fingerprint from an unreviewed edit', async () => {
+  const { path, root, call } = fixture()
+  const file = 'guide.md'
+  const before = '# Guide\nRead the steps.\n# Other\nNotes.'
+  writeFileSync(path, before)
+  const inspect = () => call({ action: 'shadow-inspect' })
+  const save = async section => call({ action: 'shadow-write', section, text: 'Check.', revision: (await inspect()).revision })
+  await save('Guide')
+  const db = openStore(join(root, '.shift/history.db'))
+  try {
+    db.transactionSync(() => {
+      const key = 'shadow:' + contentID(file)
+      const record = db.get(key)
+      const row = record.versions[0].hints.sections[0]
+      assert.doesNotMatch(JSON.stringify(row), /Read the steps/)
+      delete row.anchor.proseV1
+      db.putSync(key, record)
+    })
+  } finally {
+    db.close()
+  }
+  writeFileSync(path, before.replace('the steps', 'the\nsteps'))
+  await save('Other')
+  assert.deepEqual((await inspect()).positions[0].checks, { text: 'changed', dependencies: 'match' })
+  const selection = [{ path: file, revision: (await inspect()).revision, sections: [{ title: 'Guide', summary: 'Check.' }] }]
+  assert.equal((await call({ action: 'shadow-confirm', paths: [file], selection })).confirmed[0].remaining, 0)
+  writeFileSync(path, before.replace('Read the', 'Read\nthe'))
+  assert.equal((await inspect()).positions[0].checks.wrapping, 'equivalent')
+})
+
 test('Comparison measures the reviewed range, not the entire file or a sparse set of locator samples', async () => {
   const { path, call } = fixture()
   const file = 'guide.md'
@@ -104,15 +257,16 @@ test('Comparison measures the reviewed range, not the entire file or a sparse se
 test('Plain reflow excludes markup, hidden premises, changed spacing, and uncertain targets', async () => {
   const { path, call } = fixture()
   const file = 'guide.md'
-  for (const [a, b] of [
+  for (const [a, b, wrapping] of [
     ['Only after review.', 'Never after review.'],
     ['Wait 15 minutes.', 'Wait 50 minutes.'],
     ['Check the state.', 'Check  the state.'],
     ['Check the state.', 'Check\tthe state.'],
+    ['\n\rAlpha beta\n- Limit 10', '\n\rAlpha beta\n- Limit 99'],
     ['Check the\u00a0state.', 'Check\nthe\u00a0state.'],
     ['Check the state.', 'Check\n the state.'],
     ['Check the state.', 'Check\nthe state.\n\nAnother paragraph.'],
-    ['Check the state.\n\nOther.', 'Check\nthe state.\n\nOther.'],
+    ['Check the state.\n\nOther.', 'Check\nthe state.\n\nOther.', 'equivalent'],
     ['<em>Check the state.</em>', '<em>Check\nthe state.</em>'],
     ['Check a | b\n--- | ---\n1 | 2', 'Check\na | b\n--- | ---\n1 | 2'],
     ['Check *the state.*', 'Check *the\nstate.*'],
@@ -124,7 +278,7 @@ test('Plain reflow excludes markup, hidden premises, changed spacing, and uncert
     ['> Check the state.', '> Check\nthe state.'],
     ['```\nRun the command\n```', '```\nRun\nthe command\n```'],
     ['    Run the command', '    Run\nthe command'],
-    ['Check the state.\n# Next\nA', 'Check\nthe state.\n# Next\nB'],
+    ['Check the state.\n# Next\nA', 'Check\nthe state.\n# Next\nB', 'equivalent'],
     ['Check the state.', 'Check\nthe state.\n# Guide\nOther'],
   ]) {
     const before = '# Guide\n' + a
@@ -134,6 +288,7 @@ test('Plain reflow excludes markup, hidden premises, changed spacing, and uncert
     writeFileSync(path, '# Guide\n' + b)
     const report = await call({ action: 'shadow-review', paths: [file], files: { [file]: before } })
     assert.equal(report.documents[0].pending[0].change.reflow, undefined, b)
+    assert.equal(report.documents[0].pending[0].checks.wrapping, wrapping, b)
   }
 })
 
@@ -195,6 +350,8 @@ test('A new sibling hint cannot vouch for another section’s baseline or author
     assert.equal(result.reflow, undefined)
     writeFileSync(path, original.replace('this first', 'this\nfirst'))
     assert.equal((await review(original)).reflow, file === 'guide.md' ? true : undefined)
+    const row = (await call({ file, action: 'shadow-inspect' })).positions[0]
+    assert.equal(row.checks.wrapping, file === 'guide.md' ? 'equivalent' : undefined)
   }
 })
 
@@ -481,6 +638,37 @@ test('Shadow cleanup of 622 Managed hints keeps an unrelated edit in review and 
   await assert.rejects(apply(plan.revision), /Revision conflict/)
 })
 
+test('Retrying cleanup reuses a destination prepared before prose fingerprints existed', async () => {
+  const { root, path, call } = fixture()
+  const file = 'guide.md'
+  const marked = '## Begin\n<!-- shift:summary Try this -->\nRead this.\n'
+  const clean = '## Begin\nRead this.\n'
+  const settings = 'schema_version = 3\n'
+  const config = join(root, '.shift/settings.toml')
+  writeFileSync(config, settings)
+  writeFileSync(path, marked)
+  const options = { paths: [file], state: 'switch', expected: { settings } }
+  const first = await call({ ...options, action: 'shadow-clean-preview' })
+  await call({ ...options, action: 'shadow-clean', revision: first.revision })
+  const db = openStore(join(root, '.shift/history.db'))
+  try {
+    db.transactionSync(() => {
+      const key = 'shadow:' + contentID(file)
+      const record = db.get(key)
+      for (const version of record.versions) delete version.hints.sections[0].anchor.proseV1
+      db.putSync(key, record)
+    })
+  } finally {
+    db.close()
+  }
+  writeFileSync(path, marked)
+  const retry = { ...options, state: 'imported', expected: { settings: readFileSync(config, 'utf8') } }
+  const preview = await call({ ...retry, action: 'shadow-clean-preview' })
+  await call({ ...retry, action: 'shadow-clean', revision: preview.revision })
+  assert.equal(readFileSync(path, 'utf8'), clean)
+  assert.equal((await call({ action: 'shadow-inspect' })).hints.sections[0].summary, 'Try this')
+})
+
 test('Shadow cleanup rejects collisions, linked settings and competing annotations for the destination', async () => {
   const { root, path, call } = fixture()
   const settings = 'schema_version = 3\n'
@@ -614,7 +802,8 @@ test('Confirming a description cannot verify an unselected legacy hint without a
   writeFileSync(path, prefix + 'Changed')
   assert.equal((await inspect()).hints.reviews.length, 2)
   writeFileSync(path, prefix + 'Further edits')
-  const { revision } = (await call({ action: 'shadow-review', paths: [file] })).documents[0]
+  const { revision, pending } = (await call({ action: 'shadow-review', paths: [file] })).documents[0]
+  assert.deepEqual(pending.find(row => row.title === 'Topic').checks, { baseline: 'unknown' })
   const mismatch = await call({
     action: 'shadow-confirm',
     expected,

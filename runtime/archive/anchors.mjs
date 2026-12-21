@@ -3,7 +3,7 @@
 import { createHash } from 'node:crypto'
 import { codeBlocks, frontmatter, managedSections, pinned, shadowBoundaries } from '../../core/src/markdown.ts'
 import { shadowToc } from '../../core/src/shadow.ts'
-import { comparePassages, tokenPattern, windowSize as window } from './comparison.mjs'
+import { comparePassages, plainProse, tokenPattern, windowSize as window } from './comparison.mjs'
 
 export { parseSettings, shadowSettings } from '../../core/src/settings.ts'
 export { documentFile } from '../../core/src/paths.ts'
@@ -16,12 +16,12 @@ const maxMatches = 32
 const maxTokens = 120000
 // Resolve nested and multiline definitions with the workspace renderer’s parser.
 // A parser failure or an oversized source falls back to whole-document validity.
-function references(text) {
+function references(text, parse) {
   if (!text.includes('[')) return new Map()
-  if (text.length > 256 * 1024 || text.includes('[^')) return null
+  if (text.includes('[^')) return null
   try {
-    const { markdownSource } = require('../../workspace/markdown-source.ts')
-    const root = markdownSource.parse(text)
+    const root = parse()
+    if (!root) return null
     const definitions = new Map()
     const used = new Map()
     const walk = node => {
@@ -117,8 +117,33 @@ function tokenIndex(rows) {
   return { seeds, candidate }
 }
 
+// Find an interval whose removal restores the exact saved section. Identical
+// lines at either edge can give several alignments; report their union, not
+// the first match. This explains an edit, never the validity of the advice.
+function insertion(rows, { first, after }, count, current, expected) {
+  let left = 0
+  let right = 0
+  for (let i = first; i < first + count; i++) right += rows[i].length + 1
+  for (let at = first; at + count <= after; at++) {
+    // Drop the following newline, or the preceding one for a trailing group.
+    const trailing = at + count === after
+    const hash = trailing
+      ? digest(current.slice(0, left - 1))
+      : createHash('sha256').update(current.slice(0, left)).update(current.slice(right)).digest('hex')
+    if (hash === expected) {
+      let last = at
+      while (last + count < after && rows[last] === rows[last + count]) last++
+      return { count, within: `${at + 1}-${last + count}` }
+    }
+    if (trailing) break
+    left += 1 + rows[at].length
+    right += 1 + rows[at + count].length
+  }
+}
+
 export function anchorIndex(text, mode = true) {
-  const rows = text.replace(/\r\n/g, '\n').replace(/\n$/, '').split('\n')
+  const normalized = text.replace(/\r\n/g, '\n')
+  const rows = normalized.replace(/\n$/, '').split('\n')
 
   const { inside, code: mdx } = codeBlocks(rows, mode)
   const outline = shadowBoundaries(text, mode)
@@ -146,7 +171,51 @@ export function anchorIndex(text, mode = true) {
     return paths[lo - 1]?.[1] ?? ''
   }
 
-  let refs
+  let parsed, refs, prose, fallbackDigest
+  function parse() {
+    if (parsed === undefined) {
+      parsed = null
+      if (normalized.length <= 256 * 1024) {
+        try {
+          parsed = require('../../workspace/markdown-source.ts').markdownSource.parse(normalized)
+        } catch {
+          // No structural evidence. References fall back to whole-file validity.
+        }
+      }
+    }
+    return parsed
+  }
+  // Preserve every other line, even blank lines between paragraphs. Tag the
+  // paragraphs so a plain line can never compare equal to a nested block.
+  function proseDigest({ first, after }) {
+    if (mode !== true || after - first > maxLines || !parse()) return
+    if (!prose) {
+      prose = new Map()
+      // A standalone CR advances the parser's line number but not the anchor's.
+      if (normalized.includes('\r')) return
+      for (const block of parsed.children) {
+        const { start, end } = block.position
+        if (block.type === 'heading' && normalized[start.offset] === '#') prose.set(start.line - 1, 'heading')
+        const words = plainProse(normalized, block)
+        if (words && words.includes(' ') && rows[end.line - 1]?.length === end.column - 1)
+          prose.set(start.line - 1, { words, end: end.line })
+      }
+    }
+    if (prose.get(first) !== 'heading') return
+    let parts
+    let from = first
+    for (let at = first + 1; at < after; at++) {
+      const block = prose.get(at)
+      if (!block || block === 'heading' || block.end > after) continue
+      parts ??= []
+      parts.push(...rows.slice(from, at), [block.words])
+      from = block.end
+      at = from - 1
+    }
+    if (!parts) return
+    parts.push(...rows.slice(from, after))
+    return digest(JSON.stringify(parts))
+  }
   const occurrences = new Map()
   for (const [i, line] of rows.entries()) {
     const key = Bun.hash.xxHash32(line)
@@ -164,8 +233,8 @@ export function anchorIndex(text, mode = true) {
   }
   function dependencies(first, after) {
     if (mode === 'txt') return ''
-    if (refs === undefined) refs = references(text.replace(/\r\n/g, '\n'))
-    if (!refs) return digest(text)
+    if (refs === undefined) refs = references(normalized, parse)
+    if (!refs) return (fallbackDigest ??= digest(text))
     const used = []
     const code = []
     for (let i = first; i < after; i++) {
@@ -244,20 +313,67 @@ export function anchorIndex(text, mode = true) {
     }
     const { first, after } = hit
     const moved = first !== anchor.first
+    return {
+      ...hit,
+      location: moved ? 'moved' : 'exact',
+      verified: !displaced(anchor, hit, virtual) && dependencies(first, after) === anchor.dependencies,
+    }
+  }
+  function displaced(anchor, { first, after }, virtual) {
     const neighbor = (at, hash) => hash && rows[at] !== undefined && hash === digest(rows[at])
     const short = virtual && body(first, after).trim().length < 24
-    const displaced = short
+    return short
       ? anchor.before
         ? !neighbor(first - 1, anchor.before)
         : anchor.next
           ? !neighbor(after, anchor.next)
           : !(anchor.alone && first === 0 && after === rows.length)
-      : moved && (anchor.before || anchor.next) && !neighbor(first - 1, anchor.before) && !neighbor(after, anchor.next)
-    return { ...hit, location: moved ? 'moved' : 'exact', verified: !displaced && dependencies(first, after) === anchor.dependencies }
+      : first !== anchor.first && (anchor.before || anchor.next) && !neighbor(first - 1, anchor.before) && !neighbor(after, anchor.next)
+  }
+  function captureHint(title, lines) {
+    const anchor = capture(title, lines)
+    if (!lines) {
+      const stamp = proseDigest(anchor)
+      if (stamp) anchor.proseV1 = stamp
+    }
+    return anchor
+  }
+  let insertionBudget = 4 * 1024 * 1024
+  // Explicit inspection only. Neither these observations nor a review
+  // candidate can promote a pending row or change the last saved evidence.
+  function explain({ anchor, virtual, pending }, match) {
+    if (!anchor) return { baseline: 'unknown' }
+    const checks = pending ? { pending: true } : {}
+    const target = match.first !== undefined ? match : !virtual && match.candidate
+    if (!target) return { ...checks, text: 'unknown', dependencies: 'unknown' }
+    const { first, after } = target
+    const changed = match.location === 'changed'
+    checks.text = changed ? 'changed' : 'match'
+    checks.dependencies = dependencies(first, after) === anchor.dependencies ? 'match' : 'changed'
+    if (virtual && displaced(anchor, target, true)) checks.neighbors = anchor.before || anchor.next || anchor.alone ? 'changed' : 'unknown'
+    if (!changed || pending || after - first > maxLines) return checks
+    if (checks.dependencies === 'match' && anchor.proseV1 && anchor.proseV1 === proseDigest(target)) {
+      checks.wrapping = 'equivalent'
+      return checks
+    }
+    const previous = anchor.after - anchor.first
+    const count = after - first - previous
+    if (count > 0 && insertionBudget) {
+      const current = body(first, after)
+      const cost = current.length * (previous + 1)
+      if (cost <= insertionBudget && current.length <= 256 * 1024) {
+        insertionBudget -= cost
+        const extra = insertion(rows, target, count, current, anchor.hash)
+        if (extra) checks.extraLines = extra
+      }
+    }
+    return checks
   }
   return {
     capture,
+    captureHint,
     locate,
+    explain,
     unique: title => names.get(title)?.address === title,
     compare: before => comparePassages(before, { text, rows, mode, dependencies, maxLines }),
   }

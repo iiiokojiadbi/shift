@@ -117,7 +117,7 @@ export const commands = {
   ],
   'shadow-toc': ['[--revision REV]', 'Preview or update existing contents lists in imported Markdown', 0, 0, 'shadow-toc'],
   'docs check': ['', 'Audit visible Shadow Docs, local links, heading paths and code fences', 0, 0, 'docs check'],
-  'docs review': ['[PATH --from BEFORE]', 'List pending hints or compare one document with its earlier text', 0, 1, 'docs review --json'],
+  'docs review': ['[PATH [--from BEFORE]] [--search TEXT]', 'Find pending hints and inspect changes', 0, 1, 'docs review --json'],
   'docs confirm': [
     '--from FILE | PATH --from BEFORE --reflow TITLE --revision REV',
     'Confirm selected hints after reading the changed files. Each file commits separately.',
@@ -159,7 +159,7 @@ export function optionsFor(key) {
   if (key === 'backup enable') return ['history', 'letters']
   if (key === 'sources') return ['focus']
   if (key === 'source') return ['from', 'revision']
-  if (key === 'docs review') return ['from']
+  if (key === 'docs review') return ['from', 'search']
   if (key === 'docs confirm') return ['from', 'reflow', 'revision']
   if (key === 'shadow-cleanup') return ['toc', 'revision']
   if (key === 'shadow-import') return ['clean', 'revision']
@@ -297,6 +297,7 @@ export function help(key = '') {
         ? 'FILE   Read the comment instead of TEXT. Use - for stdin.'
         : 'FILE   Read the description from Markdown. Use - for stdin.'
     if (name === 'status') return `STATUS   ${statuses.join(' | ')}`
+    if (name === 'search' && key === 'docs review') return 'TEXT   Match pending titles or previous advice literally, ignoring case.'
     if (name === 'criteria' && key === 'case list') return 'any|todo|none   With criteria, unfinished criteria or no criteria.'
     if (name === 'kind' && key === 'contexts') return 'prepared|read   Session context or the document activity log.'
     return hints[name]
@@ -328,6 +329,8 @@ const examples = {
     'After switching, preview any remaining changes with sft shadow-cleanup.',
   ],
   'docs review': [
+    'sft docs review --search "retry delay"',
+    'Check the current source. Previous advice, extra lines and matching prose are review clues, not confirmation.',
     'sft docs review docs/a.md --from earlier.md --json',
     'Use the full earlier source or pipe it with --from -. Token changes and nine-token overlap measure text, not trust.',
   ],

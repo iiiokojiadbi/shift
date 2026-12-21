@@ -453,6 +453,17 @@ After a source edit, run `shift_record(action="inspect", path=…)` again. A fil
 
 Inspection reports the location (`exact`, `moved`, `changed`, `ambiguous` or `missing`) and hint state (`verified`, `empty` or `review`). Exact passages can survive line shifts and CRLF changes when their context and referenced definitions still match. A changed value, negation or link destination needs review. Each recipient gets a notice when a hint enters or leaves review. Open `doc_outline` for the reason and any candidate lines. A `candidate` only suggests where to look. A virtual section under review cannot be read by name. Use `shift_read(path=…, numbered=true)` without a section to check the current text. A real heading remains readable when its summary needs review. After checking the source, use the current navigation revision to [annotate](#private-hints-and-virtual-sections) or [pin](#pin-a-passage) the passage again. Ambiguous or missing passages never redirect a read. Returning to a previously annotated version restores its hints in the same tree. A restore elsewhere requires review. Identical text can have a different purpose on another branch.
 
+Use `sft docs review` for all visible documents or `sft docs review docs/guide.md` for one. If a useful hint disappeared from the map, try `sft docs review --search "retry delay"`. This matches a literal phrase in pending titles and previous advice, ignoring case. It does not search the current source or older history. The `previous` field is **unverified advice**, not a quotation from the current document. Open the source before using it.
+
+Inspection and CLI review include `checks` on pending section hints without needing the earlier file:
+
+- `text` and `dependencies` compare the section and its recorded context separately. Dependencies include the heading path and referenced definitions, not external code. Missing or ambiguous ranges and suggestions for virtual passages give `unknown`. A legacy hint with no anchor reports `baseline: unknown`.
+- `neighbors: changed` means the passage no longer matches its saved surroundings. A short answer between blank lines can need review even if only another section changed. With no saved neighbors to compare, it reports `neighbors: unknown`.
+- `extraLines` means removing one group of `count` consecutive lines would reproduce the saved section text. `within` gives the inclusive line range to read. It can be wider than the group when repeated lines allow several placements. Check whether the addition changes the advice, even if the old words all survived.
+- `wrapping: equivalent` means the same section matched after joining soft line breaks in plain Markdown paragraphs. Other lines and recorded dependencies must still match. New section hints can keep a private fingerprint for this check, not a copy of the text. An older hint may lack that fingerprint. Changes elsewhere in the file need not prevent this local match.
+
+These optional clues do not confirm a hint, move its baseline or put it back on the map. An absent clue proves nothing. You can still review the current source and update the hint normally.
+
 To measure a change, supply the **complete earlier file** that the hint was saved against. Shift does not keep that file for you. Use a local copy or pipe the original bytes with `--from -`.
 
 ```sh

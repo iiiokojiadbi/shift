@@ -60,9 +60,18 @@ function measure(before, after) {
   return result
 }
 
-// Check the full document, not a slice that might start inside a list,
-// quotation or code block. Accept just one unmarked paragraph below an ATX
-// heading. The raw span must also agree with the parser (no escapes/entities).
+// Only call on top-level children of the complete parsed document. Escapes,
+// entities, hard breaks and significant indentation are not soft wrapping.
+export function plainProse(text, node) {
+  if (node.type !== 'paragraph' || node.children.length !== 1 || node.children[0].type !== 'text') return
+  const { start, end } = node.position
+  const raw = text.slice(start.offset, end.offset).replaceAll('\r\n', '\n')
+  if (start.column !== 1 || /^ | $|[^\S \n]/m.test(raw) || raw !== node.children[0].value.replaceAll('\r\n', '\n')) return
+  return raw.replaceAll('\n', ' ')
+}
+
+// Explicit confirmation additionally requires exactly one such paragraph
+// below a real heading and byte-identical surroundings.
 function paragraph(text, offset) {
   const { markdownSource } = require('../../workspace/markdown-source.ts')
   const blocks = markdownSource.parse(text).children
@@ -71,11 +80,10 @@ function paragraph(text, offset) {
   const heading = blocks[at - 1]
   const node = blocks[at]
   if (heading.type !== 'heading' || text[heading.position.start.offset] !== '#') return
-  if (node.type !== 'paragraph' || node.children.length !== 1 || node.children[0].type !== 'text') return
-  const { start, end } = node.position
-  const raw = text.slice(start.offset, end.offset).replaceAll('\r\n', '\n')
-  if (start.column !== 1 || /^ | $|[^\S \n]/m.test(raw) || raw !== node.children[0].value.replaceAll('\r\n', '\n')) return
-  return { first: heading.position.start.line - 1, after: end.line, end: end.offset, prose: raw.replaceAll('\n', ' ') }
+  const prose = plainProse(text, node)
+  if (prose === undefined) return
+  const { end } = node.position
+  return { first: heading.position.start.line - 1, after: end.line, end: end.offset, prose }
 }
 
 // Only one paragraph can contain every change. Check its raw surroundings,

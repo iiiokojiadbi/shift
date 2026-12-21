@@ -211,7 +211,7 @@ function binding(row) {
   return row.binding ?? contentID(JSON.stringify([row.source, row.anchor]))
 }
 
-function navigation(root, record, source) {
+function navigation(root, record, source, explain = false) {
   const tree = contentID(root)
   const base = source.current ?? record.versions.find(row => row.tree === tree)
   const saved = base?.hints ?? { description: '', sections: [] }
@@ -238,6 +238,7 @@ function navigation(root, record, source) {
     const verified = located && !row.pending
     const state = verified ? (summary || row.pin ? 'verified' : 'empty') : 'review'
     if (row.pin) match.pin = true
+    if (!verified && explain) match.checks = anchors().explain(row, match)
     positions.push({ title, virtual, state, ...match, ...(!verified && summary ? { unverified: summary } : {}) })
     if (!verified) {
       const candidate = match.candidate ?? (match.first === undefined ? undefined : { first: match.first, after: match.after })
@@ -454,11 +455,12 @@ export function shadowOperation(history, store, r) {
   const record = annotation(store, path)
   const snapshot = sourceAt(root, source, record)
   const { text, digest, revision, current } = snapshot
-  const view = navigation(root, record, snapshot)
+  const view = navigation(root, record, snapshot, r.action === 'shadow-inspect' || r.action === 'shadow-review')
   const { tree, saved, hints, positions, anchors, descriptionSource } = view
   if (r.action === 'shadow-review') {
     if (!hints.reviews?.length) return null
     const prior = new Map(saved.sections.map(row => [row.title, row]))
+    const results = new Map(positions.map(row => [row.title, row]))
     const before = r.files?.[path]
     let baseline, compare
     function change(row, candidate) {
@@ -477,9 +479,12 @@ export function shadowOperation(history, store, r) {
       revision,
       pending: hints.reviews.map(({ title, reason, virtual, candidate }) => {
         const row = prior.get(title)
+        const result = results.get(title)
         return {
           title,
           reason,
+          location: result?.location,
+          checks: result?.checks,
           virtual,
           pin: row?.pin,
           previous: title ? row?.summary : (saved.previousDescription ?? saved.description),
@@ -560,7 +565,7 @@ export function shadowOperation(history, store, r) {
       } else {
         if (old?.virtual && !lines) throw Error('Supply the current lines for a virtual section, or "remove".')
         if (value || lines) {
-          const anchor = anchors().capture(title, lines)
+          const anchor = anchors().captureHint(title, lines)
           const active = hints.sections.find(row => row.title === title && row.first === anchor.first && row.after === anchor.after)
           next.sections.push({
             title,
@@ -628,7 +633,7 @@ function confirmHints(selection, { hints, saved, anchors, descriptionSource }, d
     if (old.virtual ? typeof item.lines !== 'string' || !item.lines : item.lines !== undefined)
       throw Error('Supply current lines only for a virtual section.')
     if (!old.virtual && !anchors().unique(title)) throw Error('The full heading path changed. Inspect and annotate the current section.')
-    const anchor = anchors().capture(title, item.lines)
+    const anchor = anchors().captureHint(title, item.lines)
     const summary = checked(item.summary)
     if (!summary && !old.pin && !old.virtual) throw Error('Supply a summary for the section.')
     next.sections[index] = {
@@ -662,7 +667,7 @@ function importedRecord(root, record, snapshot, report) {
       if (!title || /<!--\s*\/?shift:docs/.test(title + summary)) throw Error('Invalid heading or hint')
       const old = next.sections.find(row => row.title === title)
       if (old && (old.summary !== summary || old.virtual)) throw Error('Different private hint')
-      if (!old) next.sections.push({ title, summary, source: snapshot.digest, anchor: anchors().capture(title) })
+      if (!old) next.sections.push({ title, summary, source: snapshot.digest, anchor: anchors().captureHint(title) })
     } catch (error) {
       conflicts.push(`${title}: ${error.message}`)
     }
@@ -813,7 +818,7 @@ function cleanedRecord(root, record, source, report, tocMode) {
     }
     return at - lo + (report.edit && at >= report.edit.after ? (replacement.match(/\n/g)?.length ?? 0) : 0)
   }
-  const sections = saved.sections.map(row => {
+  const sections = saved.sections.map((row, index) => {
     const match = matches.get(row.title)
     const pending = { ...row, pending: true }
     if (!match || match.state === 'review') return pending
@@ -822,7 +827,11 @@ function cleanedRecord(root, record, source, report, tocMode) {
     if (row.virtual && report.edit && match.first < report.edit.after && match.after > report.edit.first) return pending
     if (row.virtual && after - first !== match.after - match.first) return pending
     try {
-      const anchor = anchors.capture(row.title, row.virtual ? `${first + 1}-${after}` : undefined)
+      // A pre-upgrade retry must reproduce the already prepared anchor.
+      // Do not add an optional diagnostic fingerprint to that snapshot.
+      const legacy = target.current && !target.current.hints.sections[index]?.anchor?.proseV1
+      const capture = legacy ? anchors.capture : anchors.captureHint
+      const anchor = capture(row.title, row.virtual ? `${first + 1}-${after}` : undefined)
       if (anchor.first !== first || (row.virtual && anchor.hash !== row.anchor.hash)) return pending
       return { ...row, source: target.digest, anchor, ...(row.virtual ? { binding: binding(row) } : {}) }
     } catch {

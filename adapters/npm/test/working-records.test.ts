@@ -2076,6 +2076,7 @@ test('Shadow targets inspect selectively and commit all hints of a file in one r
       title: 'Guide → Setup',
       state: 'review',
       reason: 'changed',
+      checks: { text: 'changed', dependencies: 'match' },
       candidate: '2-3',
       unverified: setup.replacement,
     }),

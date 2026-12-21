@@ -574,7 +574,11 @@ test('CLI reflow confirms only the selected paragraph against its prior document
   assert.deepEqual(piped.documents[0], preview)
   assert.equal(preview.pending[0].change.textChanged, true)
   assert.equal(preview.pending[0].change.tokenChangePercent, 0)
-  assert.throws(() => run(root, 'docs', 'review', file), /--from/)
+  const automatic = run(root, 'docs', 'review', file).documents[0]
+  assert.equal(automatic.revision, preview.revision)
+  assert.equal(automatic.pending[1].checks.wrapping, 'equivalent')
+  assert.equal(automatic.pending[1].change, undefined)
+  assert.throws(() => run(root, 'docs', 'review', '--from', previous), /--from/)
   assert.throws(() => run(root, 'docs', 'confirm', file, '--from', previous, '--reflow', title), /--revision/)
   assert.equal(preview.pending[1].change.reflow, true)
   assert.equal(preview.pending[1].change.tokenEdits, 0)
@@ -593,6 +597,50 @@ test('CLI reflow confirms only the selected paragraph against its prior document
   assert.equal(hints.reviews[0].title, '')
   assert.equal(readFileSync(join(root, file), 'utf8'), after)
   assert.throws(() => run(root, 'docs', 'review', 'before.md', '--from', previous), /visible Shadow Docs/)
+})
+
+test('Pending advice can be found by a symptom, but not after removal or outside visible documents', async () => {
+  const { root, dir, run } = await setup()
+  const request = call(root)
+  const file = 'docs/a.md'
+  const settings = '[docs]\ndirs=[]\nshadow=["docs"]'
+  mkdirSync(join(root, 'docs'))
+  const configure = extra => writeFileSync(join(dir, 'settings.toml'), settings + extra)
+  configure('')
+  const inspect = () => request({ action: 'shadow-inspect', file })
+  const search = query => run(root, 'docs', 'review', '--search', query).documents
+  const path = join(root, file)
+  writeFileSync(path, '# Retry\nOld condition.\n# Other\nPreviously unrelated.')
+  const text = 'Check the rare E[42] symptom.'
+  await request({
+    action: 'shadow-annotate',
+    file,
+    revision: (await inspect()).revision,
+    hints: [
+      { section: '', text: 'Archived procedures' },
+      { section: 'Retry', text },
+      { section: 'Other', text: 'An unrelated warning.' },
+    ],
+  })
+  assert.deepEqual(search('e[42]'), [])
+  writeFileSync(path, '# Retry\nNew condition.\n# Other\nDifferent.')
+  const [row] = search('e[42]')
+  assert.equal(row.path, file)
+  assert.deepEqual(
+    row.pending.map(p => p.previous),
+    [text],
+  )
+  assert.equal(search('Retry')[0].pending[0].checks.text, 'changed')
+  assert.equal(search('procedures')[0].pending[0].title, '')
+  assert.deepEqual(search('New condition'), [])
+  assert.throws(() => search(' '), /nonempty/)
+  assert.doesNotMatch(JSON.stringify(run(root, 'map')), /E\[42\]/i)
+  configure('\nexclude=["docs/a.md"]')
+  assert.deepEqual(search('e[42]'), [])
+  assert.throws(() => run(root, 'docs', 'review', file), /visible/)
+  configure('')
+  await request({ action: 'shadow-write', file, section: 'Retry', text: '', revision: (await inspect()).revision })
+  assert.deepEqual(search('e[42]'), [])
 })
 
 test('Shadow Docs review confirms selected pending entries per file with one navigation revision', async () => {

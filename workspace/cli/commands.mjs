@@ -132,7 +132,7 @@ export async function execute() {
   }
   const reflow = key === 'docs confirm' && (rest.length || values.reflow !== undefined || values.revision !== undefined)
   if (reflow && (!rest.length || !values.reflow || !values.revision || !values.from)) throw Error(help(key))
-  if (key === 'docs review' && Boolean(rest.length) !== (values.from !== undefined)) throw Error(help(key))
+  if (key === 'docs review' && values.from !== undefined && !rest.length) throw Error(help(key))
   let selection
   if ((key === 'docs confirm' && !reflow) || key === 'source' || key === 'idea save') {
     if (!values.from) throw Error('Supply --from FILE or --from -.')
@@ -206,9 +206,18 @@ export async function execute() {
   }
   if (key === 'docs review' || reflow) {
     const path = rest[0]
-    const baseline = rest.length ? { path, text: await readInput(values.from) } : undefined
-    const report = await docsReview(project, undefined, baseline)
-    if (!reflow) return output(report, values.json)
+    const query = values.search?.trim().toLowerCase()
+    if (query === '') throw Error('Supply nonempty text after --search.')
+    const text = values.from === undefined ? undefined : await readInput(values.from)
+    const report = await docsReview(project, undefined, rest.length ? { path, text } : undefined)
+    if (!reflow) {
+      if (query) {
+        for (const doc of report.documents)
+          doc.pending = doc.pending.filter(item => [item.title, item.previous].some(value => value?.toLowerCase().includes(query)))
+        report.documents = report.documents.filter(doc => doc.pending.length)
+      }
+      return output(report, values.json)
+    }
     const doc = report.documents[0]
     if (!doc || doc.revision !== values.revision) throw Error('No matching revision. Review the current document again.')
     const item = doc.pending.find(row => row.title === values.reflow)
