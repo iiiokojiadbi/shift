@@ -1,4 +1,5 @@
 import '@ui-sdk/core/web.css'
+import { createSignal } from 'solid-js'
 import { KNOWLEDGE_GROUPS, knowledgeGroup, NAMES, recordName, storageName } from '../../core/src/layout'
 import { isMechanism } from '../../core/src/records'
 import { configure, t } from './i18n'
@@ -8,6 +9,7 @@ import { defaults, languages } from '../options'
 import { renderBackup } from './backup'
 import { renderBoard } from './board'
 import { renderCodeMap } from './components/code'
+import { mountConnection } from './components/controls'
 import { renderInstructions } from './components/instructions'
 import { languageSwitch } from './components/navigation'
 import { reader } from './components/reader'
@@ -18,7 +20,22 @@ import { projectSettings } from './project-settings'
 import { mapLinks, renderContext, renderRecords, renderShift } from './records'
 import { shiftCleanup } from './shift-cleanup'
 import { renderSizes, sizeReport } from './sizes'
-import { $, api, button, el, icon, localize, projectWrites, request, run, scheduleHealth, tool, translateLabels } from './ui'
+import {
+  $,
+  api,
+  button,
+  checkHealth,
+  Disconnected,
+  el,
+  icon,
+  localize,
+  projectWrites,
+  request,
+  run,
+  scheduleHealth,
+  tool,
+  translateLabels,
+} from './ui'
 
 const content = $('content'),
   nav = $('nav'),
@@ -43,6 +60,7 @@ const boards = ['cases', 'list', 'archive']
 const initialId = new URLSearchParams(location.search).get('project')
 const endpoint = section => `project/${selected}/${section}`
 let preferences, currentSettings
+const [missingView, setMissingView] = createSignal(false)
 // A running 0.50 server reads newly installed assets from disk but lacks both settings routes.
 async function loadSettings(path) {
   try {
@@ -63,17 +81,17 @@ async function loadSettings(path) {
 }
 function changeLanguage(value) {
   localStorage.setItem(preferenceKey('language'), value)
-  appearance(currentSettings)
+  appearance()
   translateLabels()
   if (!selected) titleBar()
 }
 
-function appearance(settings = defaults) {
-  currentSettings = settings
+function appearance() {
+  const settings = currentSettings ?? defaults
   const saved = localStorage.getItem(preferenceKey('language'))
   const language = languages.includes(saved) ? saved : settings.ui.language
   preferences = configure({ ...settings, ui: { ...settings.ui, language } })
-  $('notice').textContent = settings === defaults ? t('legacyServer') : ''
+  $('notice').textContent = currentSettings === defaults ? t('legacyServer') : ''
   translateLabels($('projects'))
   nav.setAttribute('aria-label', t('sections'))
   $('open-projects').setAttribute('aria-label', t('tabs'))
@@ -157,7 +175,10 @@ function titleBar() {
   $('project-name').title = title
   document.title = `${title} · Shift`
 }
-function frame() {
+function frame(settings) {
+  currentSettings = settings
+  setMissingView(false)
+  appearance()
   titleBar()
   document.body.classList.toggle('catalog', !selected)
   history.replaceState(null, '', selected ? `/?project=${selected}` : '/')
@@ -447,8 +468,7 @@ async function overview(projects = api('projects')) {
   knowledge = []
   caseCount = 0
   known = items
-  appearance(settings)
-  frame()
+  frame(settings)
   for (const item of known) {
     const b = button('', () => activate(item.id), 'folder', 'entry project')
     const label = el('div')
@@ -497,8 +517,7 @@ async function activate(id) {
   remember(key)
   readIndex(map)
   caseCount = active?.length ?? 0
-  appearance(settings)
-  frame()
+  frame(settings)
   if (board) {
     window.scrollTo(0, 0)
     watch({ section, etag: view.etag, board })
@@ -833,7 +852,8 @@ async function refreshVisible(force = false) {
   const pending = { poll: force ? null : new AbortController() }
   view.pending = pending
   try {
-    const result = await request(endpoint(view.section), undefined, { etag: view.etag, signal: pending.poll?.signal })
+    const signal = pending.poll && AbortSignal.any([pending.poll.signal, AbortSignal.timeout(15000)])
+    const result = await request(endpoint(view.section), undefined, { etag: view.etag, signal })
     if (!result || view !== live || view.pending !== pending || currentDraft || document.querySelector('.drop')) return
     if (view.board) {
       view.board.update(result.data)
@@ -855,17 +875,28 @@ async function refreshVisible(force = false) {
   }
 }
 document.addEventListener('visibilitychange', () => {
-  scheduleHealth()
+  scheduleHealth(true)
   watch(live)
   void refreshVisible().catch(() => {})
 })
+async function initialView() {
+  try {
+    known = await api('projects')
+    if (initialId && known.some(p => p.id === initialId)) await activate(initialId)
+    else await overview(known)
+  } catch (error) {
+    // A parallel request or health reply cannot restore the missing first view.
+    if (!currentSettings && error instanceof Disconnected) setMissingView(true)
+    throw error
+  }
+}
+mountConnection($('connection'), missingView, async () => {
+  if (missingView()) return initialView()
+  if (live && !currentDraft) return refreshVisible()
+  await checkHealth()
+})
 scheduleHealth()
-export const ready = run(async () => {
-  if (!initialId) return overview()
-  known = await api('projects')
-  if (known.some(p => p.id === initialId)) await activate(initialId)
-  else await overview(known)
-}).finally(() => {
+export const ready = run(initialView).finally(() => {
   // Wait for the first view's language before mounting shared controls. Keep navigation on errors.
   $('project-name').hidden = false
   if (!currentSettings) theme()

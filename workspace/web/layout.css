@@ -622,6 +622,53 @@ pre {
   flex: none;
   padding-inline-start: 0;
 }
+body:has(#modal-error) #connection,
+.modal-feedback:not(:has(.connection, .reconnected, #modal-error:not(:empty))) {
+  display: none;
+}
+.modal-feedback {
+  flex: none;
+  max-height: 35dvh;
+  overflow: auto;
+}
+.modal-feedback #modal-error {
+  margin: 0;
+  padding: 6px 10px;
+}
+.reconnected {
+  color: var(--accent);
+  background: var(--pale);
+  border-inline-start: 3px solid currentColor;
+  padding: 6px 12px;
+}
+.connection code {
+  display: inline-block;
+  max-width: 100%;
+}
+.connection {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  padding: 8px 12px;
+  border-inline-start: 3px solid var(--ui-destructive);
+  background: var(--pale);
+  color: var(--ink);
+}
+.connection p {
+  flex: 1 1 22rem;
+  overflow-wrap: anywhere;
+}
+.connection button {
+  min-height: 44px;
+}
+#connection:has(.connection, .reconnected) {
+  position: sticky;
+  top: var(--sticky-header, 0px);
+  z-index: 3;
+  margin-bottom: 12px;
+}
 #notice:empty,
 [role="alert"]:empty {
   display: none;

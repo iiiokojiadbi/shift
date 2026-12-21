@@ -14,33 +14,35 @@ async function pauseClock(page) {
   await page.clock.pauseAt(new Date('2026-01-01T00:01:00Z'))
 }
 
-test('a reply delayed by a suspended tab does not postpone an overdue health check', async () => {
-  const { page, url } = await workspace()
-  await pauseClock(page)
-  await page.goto(url)
-  await page.locator('[data-page=instructions]').click()
-  await page.locator('[data-page=instructions][aria-current=true]').waitFor()
-  const received = Promise.withResolvers()
-  const release = Promise.withResolvers()
-  await page.route('**/ideas', async route => {
-    const response = await route.fetch()
-    received.resolve()
-    await release.promise
-    await route.fulfill({ response })
+for (const elapsed of [30000, 420000]) {
+  test(`a reply delayed by ${elapsed} ms in a suspended tab does not postpone the return check`, async () => {
+    const { page, url } = await workspace()
+    await pauseClock(page)
+    await page.goto(url)
+    await page.locator('[data-page=instructions]').click()
+    await page.locator('[data-page=instructions][aria-current=true]').waitFor()
+    const received = Promise.withResolvers()
+    const release = Promise.withResolvers()
+    await page.route('**/ideas', async route => {
+      const response = await route.fetch()
+      received.resolve()
+      await release.promise
+      await route.fulfill({ response })
+    })
+    try {
+      await page.locator('[data-page=ideas]').click()
+      await received.promise
+      await visibility(page, 'hidden')
+      await page.clock.fastForward(elapsed)
+      await visibility(page, 'visible')
+    } finally {
+      release.resolve()
+    }
+    await page.locator('[data-page=ideas][aria-current=true]').waitFor()
+    const [health] = await Promise.all([page.waitForResponse('**/api/health'), page.clock.fastForward(1000)])
+    assert.equal(health.status(), 200)
   })
-  try {
-    await page.locator('[data-page=ideas]').click()
-    await received.promise
-    await visibility(page, 'hidden')
-    await page.clock.fastForward(420000)
-    await visibility(page, 'visible')
-  } finally {
-    release.resolve()
-  }
-  await page.locator('[data-page=ideas][aria-current=true]').waitFor()
-  const [health] = await Promise.all([page.waitForResponse('**/api/health'), page.clock.fastForward(1000)])
-  assert.equal(health.status(), 200)
-})
+}
 
 test('visible polls keep the server alive, drafts only ping and hidden tabs pause both', async () => {
   const { page, url } = await workspace()
@@ -70,6 +72,84 @@ test('visible polls keep the server alive, drafts only ping and hidden tabs paus
   assert.equal(await title.inputValue(), 'Draft')
   assert.equal(await tick(1000, 'health'), 200)
   assert.deepEqual(requests, ['health', 'health', 'health'])
+})
+
+test('a successful health check cannot hide a failed initial board load', async () => {
+  const { page, run, url } = await workspace()
+  run('case', 'create', 'From the first view')
+  await pauseClock(page)
+  await page.route('**/cases?view=board', route => route.abort(), { times: 1 })
+  await page.goto(url)
+  const retry = page.getByRole('button', { name: 'Проверить снова' })
+  await retry.waitFor()
+  await visibility(page, 'hidden')
+  await visibility(page, 'visible')
+  await Promise.all([page.waitForResponse('**/api/health'), page.clock.fastForward(1000)])
+  await page.getByText('Shift доступен. Повторите загрузку данных.').waitFor()
+  await page.getByRole('button', { name: 'English' }).click()
+  await page.getByRole('button', { name: 'Check again' }).click()
+  await page.getByText('From the first view').waitFor()
+  assert.ok(await page.locator('#connection button').isHidden())
+})
+
+test('reconnecting refreshes the visible board without replacing it', async () => {
+  const { page, run, url } = await workspace()
+  run('case', 'create', 'Already here')
+  await page.goto(url)
+  const board = await page.waitForSelector('.board')
+  await visibility(page, 'hidden')
+  await page.context().setOffline(true)
+  await visibility(page, 'visible')
+  const warning = page.locator('#connection')
+  await warning.getByText('sft web --no-open').waitFor()
+  assert.ok(await page.getByText('Already here').isVisible())
+  const retry = warning.getByRole('button', { name: 'Проверить снова' })
+  await retry.click()
+  await retry.waitFor()
+  const added = run('case', 'create', 'Added offline')
+  await page.context().setOffline(false)
+  await retry.click()
+  await page.getByText(added.title).waitFor()
+  assert.ok(await board.isVisible())
+  assert.ok(await warning.getByRole('button').isHidden())
+})
+
+test('a draft survives an offline return and reconnect never replays a save', async () => {
+  const { page, run, url } = await workspace()
+  await pauseClock(page)
+  await page.setViewportSize({ width: 320, height: 568 })
+  await page.goto(url)
+  await page.getByRole('button', { name: 'Новое дело' }).click()
+  const title = page.getByRole('textbox', { name: 'Название', exact: true })
+  await title.fill('Draft on this tab')
+  const edits = []
+  page.on('request', req => {
+    if (req.method() === 'POST') edits.push(req.url())
+  })
+  await visibility(page, 'hidden')
+  await page.context().setOffline(true)
+  await visibility(page, 'visible')
+  await page.clock.fastForward(1000)
+  const dialog = page.getByRole('dialog')
+  const retry = dialog.getByRole('button', { name: 'Проверить снова' })
+  await retry.waitFor()
+  assert.ok(await title.evaluate(field => field === document.activeElement))
+  assert.ok(await dialog.evaluate(node => node.scrollWidth <= node.clientWidth))
+  const save = dialog.getByRole('button', { name: 'Создать', exact: true })
+  await save.click()
+  const error = dialog.getByRole('alert').filter({ hasText: 'Сохранение не подтверждено' })
+  await error.waitFor()
+  await page.context().setOffline(false)
+  await retry.click()
+  await retry.waitFor({ state: 'hidden' })
+  await dialog.getByText('Связь с Shift восстановлена.').waitFor()
+  assert.ok(await error.isVisible())
+  assert.equal(await title.inputValue(), 'Draft on this tab')
+  assert.equal(edits.length, 1)
+  await save.click()
+  await page.locator('.board').getByText('Draft on this tab', { exact: true }).waitFor()
+  assert.equal(run('case', 'show', 'CASE-1').title, 'Draft on this tab')
+  assert.equal(edits.length, 2)
 })
 
 test('returning to a board replaces a suspended poll and picks up external changes immediately', async () => {

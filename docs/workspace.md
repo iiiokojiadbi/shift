@@ -24,9 +24,11 @@ The default catalog address is `http://127.0.0.1:42583/`. The project URL includ
 
 The server runs as a detached process bound to IPv4 loopback. Local clients can read registered projects and edit cases without signing in. The first client starts the server and further clients reuse it. The catalog lives in the user's private state directory. `SHIFT_WORKSPACE_HOME` selects a separate catalog with its own port. Set `SHIFT_WEB_PORT` to override the port. `sft web enable` opts the current project into startup with a main session.
 
-A visible tab keeps the server running, even while you edit a draft. It checks the connection every four minutes unless other requests keep the server active. Hidden tabs pause both health checks and live updates. The server exits ten minutes after the last request finishes. If you return after it exits, run `sft web --no-open` to restart it without opening another tab.
+A visible tab keeps the server running, even while you edit a draft. It checks the connection every four minutes unless other requests keep the server active. Hidden tabs pause both health checks and live updates. The server exits ten minutes after the last request finishes.
 
-The first archive request starts one helper process for all tabs and projects on that server. It keeps the tokenizer ready and reopens each project’s databases for each operation. It exits with the server. After a crash or unusually high memory use, the next request starts a replacement. If a save loses its reply, reopen the record to check whether it was saved before trying again.
+When you return, the tab checks the connection. If it cannot reach Shift, leave the tab open, run `sft web --no-open` in the same environment and select **Check again**. The board refreshes in place. An open editor keeps its draft instead of reloading it. Shift never resends a save automatically. If a save lost its reply, check the result in another tab before trying again.
+
+The first archive request starts one helper process for all tabs and projects on that server. It keeps the tokenizer ready and reopens each project’s databases for each operation. It exits with the server. After a crash or unusually high memory use, the next request starts a replacement.
 
 A worker can use the documentation while the workspace is closed.
 

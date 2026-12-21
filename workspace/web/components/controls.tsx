@@ -1,4 +1,4 @@
-import type { JSX } from '@solidjs/web'
+import { type JSX, render } from '@solidjs/web'
 import { Button } from '@ui-sdk/solid/button'
 import { Dialog, DialogBackdrop, DialogContent, DialogTitle } from '@ui-sdk/solid/dialog'
 import { Field, FieldLabel } from '@ui-sdk/solid/field'
@@ -6,8 +6,9 @@ import { Input } from '@ui-sdk/solid/input'
 import { SegmentedControl, SegmentedControlIndicator, SegmentedControlItem } from '@ui-sdk/solid/segmented-control'
 import { Select, SelectContent, SelectItem, SelectItemIndicator, SelectTrigger, SelectValue } from '@ui-sdk/solid/select'
 import { Textarea } from '@ui-sdk/solid/textarea'
-import { createMemo, For } from 'solid-js'
-import { icon, run } from '../ui'
+import { createMemo, createSignal, For, Show } from 'solid-js'
+import { t } from '../i18n'
+import { checkHealth, disconnected, icon, reconnected, run } from '../ui'
 
 interface ActionProps {
   label: string
@@ -133,6 +134,42 @@ export function TextField(props: TextProps) {
     </Field>
   )
 }
+function Connection(props: { retry: () => Promise<unknown>; missing?: () => boolean }) {
+  const [checking, setChecking] = createSignal(false)
+  async function retry() {
+    setChecking(true)
+    await run(props.retry, false)
+    setChecking(false)
+  }
+  return (
+    <Show
+      when={disconnected() || props.missing?.()}
+      fallback={
+        <Show when={reconnected()}>
+          <p role="status" class="reconnected">
+            {t('reconnected')}
+          </p>
+        </Show>
+      }
+    >
+      <div class="connection">
+        <p role="status">
+          <Show when={disconnected()} fallback={t('loadAgain')}>
+            {t('noConnection')} {t('restartServer')} <code>sft web --no-open</code>
+          </Show>
+        </p>
+        <Button disabled={checking()} onClick={retry}>
+          {checking() ? t('checkingConnection') : t('checkConnection')}
+        </Button>
+      </div>
+    </Show>
+  )
+}
+
+export function mountConnection(container: HTMLElement, missing: () => boolean, retry: () => Promise<void>) {
+  render(() => <Connection retry={retry} missing={missing} />, container)
+}
+
 export function Modal(props: {
   title: JSX.Element
   close: () => void
@@ -155,7 +192,10 @@ export function Modal(props: {
           <DialogTitle>{props.title}</DialogTitle>
           {props.actions}
         </div>
-        <p id="modal-error" role="alert" />
+        <div class="modal-feedback">
+          <Connection retry={checkHealth} />
+          <p id="modal-error" role="alert" />
+        </div>
         {props.children}
       </DialogContent>
     </Dialog>
