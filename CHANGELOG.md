@@ -2,6 +2,21 @@
 
 The adapters share the project's version number. Newest first.
 
+## 0.74.3
+
+### Upgrade note
+
+Let any pending shift finish and check that its letter arrived before [updating Shift](docs/install.md#upgrade-an-existing-project). Save open drafts before restarting the workspace server and reloading its tabs.
+
+### Fixed
+
+- In pi, opencode and Claude Code, a second `/shift` or `/unshift` can no longer interrupt a shift in progress. You can still send a normal message. A late callback from an earlier attempt cannot complete a later shift.
+- In [Oh My Pi (OMP)](docs/adapters.md#oh-my-pi-omp), finish other tools and call `shift` on its own. OMP refuses nested or batched calls and checks for open tasks when `todo` is active. Mark only finished tasks done. Move unfinished work to **Next** in the letter, then drop those items from `todo`.
+- If a new prompt interrupts a shift in OMP, the agent can handle it before retrying. If the summary hits its output limit, Shift explains how to retry without changing settings automatically.
+- A blank `about` argument now uses the opening paragraph of **Where I am** for the [history description](docs/records.md#saved-shifts), just like an omitted argument.
+- In [opencode](docs/adapters.md#opencode), displaying a reminder no longer sends the agent a duplicate message or triggers an extra reply.
+- When you return to a disconnected [workspace](docs/workspace.md#open-a-project), you can reconnect without reloading the tab or losing an open draft. Shift never resends a save automatically. If the reply was lost, check the result in another tab before retrying.
+
 ## 0.74.2
 
 ### Fixed
