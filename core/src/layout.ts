@@ -48,7 +48,7 @@ export const KNOWLEDGE_MAX_LINES = 400
 
 export const DIR = '.shift'
 
-// Logical names shared by the tools, instructions and workspace.
+// Canonical file identities for working records, saved shifts and the workspace.
 export const NAMES = {
   board: 'BOARD.md',
   letter: 'letter.md',

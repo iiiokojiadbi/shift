@@ -12,7 +12,6 @@ import {
   beforeTool,
   countGrowth,
   type Courier,
-  docRoots,
   docStamps,
   dropWaiting,
   FAILURE_NOTE,
@@ -27,6 +26,7 @@ import {
   isSaved,
   isShiftReview,
   letGoGauge,
+  LETTER,
   type Looks,
   type Loop,
   type LoopState,
@@ -40,7 +40,6 @@ import {
   observeUsage,
   type Project,
   type Reading,
-  readingPath,
   registerShift,
   registerSub,
   renderSessionFiles,
@@ -273,7 +272,7 @@ export class Session {
       const { doctrine, files } = block.memory.observation
       const first = !this.workerContextDelivered
       const changed = retained && !retained.instructions.startsWith(doctrine)
-      const update = changed ? fileBlock(project.settings.files.owner, block.rules) : null
+      const update = changed ? fileBlock(project.settings.files.owner, block.rules, 'decisions') : null
       const text = [first && block.text, changed && doctrine, update, block.notice].filter(Boolean).join('\n\n')
       const offered = await this.launcher?.offer(text, first ? block.memory.observation : undefined)
       if (text) await this.inject(text, 'worker')
@@ -321,29 +320,19 @@ export class Session {
       }
       const tool = shownTools(project.settings, project.started, role, level, editShared).find(tool => tool.name === name)
       if (!tool) throw new Error(`Unknown tool: ${name}`)
-      const file =
-        name === 'shift_read' && typeof raw.path === 'string'
-          ? readingPath(raw.path.trim(), docRoots(project.settings.docs), project.settings.docs.maxDepth)
-          : name === 'doc_outline'
-            ? raw.path
-            : name === 'shift'
-              ? raw.letter
-              : undefined
-      const paths =
-        name === 'shift_read' && Array.isArray(raw.reads)
-          ? raw.reads.map(read =>
-              typeof read?.path === 'string'
-                ? readingPath(read.path.trim(), docRoots(project.settings.docs), project.settings.docs.maxDepth)
-                : undefined,
-            )
-          : [file]
-      for (const file of paths)
-        if (typeof file === 'string' && file) {
-          const root = await realpath(this.root)
-          const path = resolve(root, file)
-          const local = relative(root, await realpath(path).catch(() => path))
-          if (isAbsolute(local) || local === '..' || local.startsWith(`..${sep}`)) throw new Error('The file must be inside this project.')
-        }
+      // Check one resolved selector at a time so a denied read obeys the batch's partial policy.
+      let base: string | undefined
+      const checkRead = async (file: string) => {
+        const root = (base ??= await realpath(this.root))
+        const path = resolve(root, file)
+        const local = relative(root, await realpath(path).catch(() => path))
+        if (isAbsolute(local) || local === '..' || local.startsWith(`..${sep}`)) throw new Error('The file must be inside this project.')
+        checkRole()
+      }
+      if (name === 'shift' && typeof raw.letter === 'string') {
+        const letter = raw.letter.trim()
+        await checkRead(letter === 'letter' ? LETTER : letter)
+      }
       checkRole()
       if (name === 'shift' && !this.barrier) this.barrier = deferred<void>()
       const done = await registerShift({
@@ -353,6 +342,7 @@ export class Session {
           role,
           editShared,
           project: async () => project,
+          checkRead,
           workerReceipt: async (...args) => {
             if (this.hookFile) return hookWrite(this.hookFile, ...args)
             this.workerWatch = acknowledgeWorkerWrite(this.workerWatch, ...args)

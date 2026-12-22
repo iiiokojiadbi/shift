@@ -56,13 +56,13 @@ test('the board is a state, not a diary', () => {
   expect(check({ ...WORK, board: boardWith(['- tests go first, 2026-10-23']) })).toContain('date')
   const long = boardWith(Array.from({ length: 200 }, (_, i) => `- decision ${i}`))
   expect(check({ ...WORK, board: long })).toContain('diary')
-  expect(check({ ...WORK, board: `${BOARD}\n## Owner decisions\nnone` })).toContain('live in .shift/USER.md')
+  expect(check({ ...WORK, board: `${BOARD}\n## Owner decisions\nnone` })).toContain('Move project-wide rules to the decisions record')
   expect(check({ ...WORK, board: '## Goal\n- First outcome\n- Second outcome\n## Current focus\nVerifying both.' })).toBeNull()
   expect(check({ ...WORK, board: '## Goal\nOne outcome\n## Current focus\nReviewing results.' })).toBeNull()
 })
 
 test("the user's decisions are a code of rules beside the board", () => {
-  expect(check({ ...WORK, owner: null })).toContain('No .shift/USER.md')
+  expect(check({ ...WORK, owner: null })).toContain('No decisions')
   expect(check({ ...WORK, owner: ' ' })).toContain('"none"')
   expect(check({ ...WORK, owner: `${OWNER} (19.10.2026)` })).toContain('rewrites the older line')
   const long = Array.from({ length: 160 }, (_, i) => `- rule ${i}\n  Permanent`).join('\n')
@@ -75,7 +75,7 @@ test('knowledge files have a kind, an about, their entry fields and room', () =>
   expect(file('traps.md', TRAPS)).toBeNull()
   expect(file('traps-tooling.md', TRAPS)).toBeNull()
   expect(file('notes.md', TRAPS.replace('kind: traps', 'kind: notes'))).toContain('one of traps, lessons, runbook, facts')
-  expect(file('lessons.md', TRAPS)).toContain('traps.md or traps-<topic>.md')
+  expect(file('lessons.md', TRAPS)).toContain('traps or traps:<topic>')
   expect(file('traps.md', TRAPS.replace(/about: .*/, 'about:'))).toContain('"about"')
   expect(file('traps.md', TRAPS.replace('**Do.**', 'Do:'))).toContain('"### The script stopped on the third replacement"')
   expect(file('traps.md', `${TRAPS}\n\nConfirmed 2026-10-19.`)).toContain('date')
@@ -86,7 +86,7 @@ test('knowledge files have a kind, an about, their entry fields and room', () =>
   expect(file('facts.md', '---\nkind: facts\nabout: how the harness behaves\n---\n\n### Plugins load from the cache\n\nA copy.')).toContain(
     '"**Source.**"',
   )
-  expect(file('glossary.md', '---\nkind: glossary\nabout: terms\n---\n\n- **shift** — the boundary')).toContain('GLOSSARY.md now')
+  expect(file('glossary.md', '---\nkind: glossary\nabout: terms\n---\n\n- **shift** — the boundary')).toContain('glossary now')
   expect(knowledgeMap(WORK.knowledge)).toBe(
     '### Experience\n\n- `.shift/knowledge/traps.md` — traps of edits and tests; lessons — lessons.md\n\n  - Edits',
   )

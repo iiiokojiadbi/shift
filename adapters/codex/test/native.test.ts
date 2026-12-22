@@ -63,9 +63,7 @@ for (const mode of ['continue', 'wait', 'continue twice', 'continue with owner',
                   namespace: 'mcp__shift',
                   name: shiftCall ? 'shift' : 'shift_status',
                   arguments: JSON.stringify(
-                    shiftCall
-                      ? { after: mode.startsWith('wait') ? 'wait' : 'continue', letter: '.shift/letter.md', review: 'updated' }
-                      : {},
+                    shiftCall ? { after: mode.startsWith('wait') ? 'wait' : 'continue', letter: 'letter', review: 'updated' } : {},
                   ),
                 }
               : {
@@ -396,7 +394,7 @@ trust_level = "trusted"
       const [first, resumed, changed, steady] = requests
       if (!first || !resumed || !changed || !steady) throw new Error('Missing model request')
       const restored = JSON.stringify(first.input)
-      expect(restored.split('Built-in Shift rules (read-only)')).toHaveLength(2)
+      expect(restored.split('Working with Shift')).toHaveLength(2)
       expect(restored.split('Review this project.')).toHaveLength(2)
       expect(restored).toContain(body)
       expect(restored.split('Unique restored letter body')).toHaveLength(2)
@@ -414,12 +412,12 @@ trust_level = "trusted"
         expect(JSON.stringify(after.input).split('Session fixture marker.')).toHaveLength(2)
       }
       const appended = JSON.stringify(changed.input.slice(resumed.input.length))
-      expect(appended).toContain('USER.md` changed outside your tools')
+      expect(appended).toContain('decisions` changed outside your tools')
       expect(appended.split('Verification (changed)')).toHaveLength(2)
       expect(appended).not.toContain('Stable neighbor')
       expect(appended).not.toContain('Project procedures')
       const following = JSON.stringify(steady.input.slice(changed.input.length))
-      expect(following).not.toContain('USER.md` changed')
+      expect(following).not.toContain('decisions` changed')
       expect(following).not.toContain('Verification (changed)')
       await nextTurn()
       expect(requests).toHaveLength(6)

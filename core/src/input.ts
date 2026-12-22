@@ -22,13 +22,13 @@ function optional(raw: Record<string, unknown>, key: string): string | null {
 }
 
 export function parseShiftInput(raw: Record<string, unknown>): ShiftInput | string {
-  const letter = text(raw, 'letter')
+  const requested = text(raw, 'letter')
+  const letter = requested === 'letter' ? LETTER : requested
   const after = raw.after
   const review = raw.review
   if (!isShiftReview(review)) return SHIFT_REVIEW_REQUIRED
-  if (letter === '') return `letter is empty: write the letter to yourself (${LETTER}) and pass its path.`
+  if (letter === '') return `letter is empty: write your working letter and pass letter="letter".`
   if (!isOneOf(AFTER, after)) return `after must be ${quote(AFTER, ' or ')}.`
-
   if (raw.about !== undefined && typeof raw.about !== 'string') return 'about must be a string.'
   const about = raw.about?.trim()
   if (!about) return { letter, after, review }

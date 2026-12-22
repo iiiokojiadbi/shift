@@ -639,13 +639,22 @@ export default function shift(pi: ExtensionAPI): void {
       start = startWithCounts(start, change)
     }
     event.systemPromptOptions.sections[MOD] = doctrine
-    if (mapFile || counts) event.systemPromptOptions.sections.shift_map = renderSessionFiles(mapFile ? [mapFile] : [], counts) ?? ''
-    // Keep both host sections on the same branch snapshot.
-    loadedBlock = renderSessionFiles(mapFile ? [mapFile, ...others] : others, counts)
-    const ours = new Set([mapFile?.path, ...others.map(file => file.path)])
+    // pi wraps contextFiles as project paths. Only real extras and previously delivered
+    // legacy entries belong there. Preserve the saved representation until compaction.
+    const files = mapFile ? [mapFile, ...others] : others
+    loadedBlock = renderSessionFiles(files, counts)
+    const extras = others.filter(file => !file.name)
+    const block = extras.length
+      ? renderSessionFiles(
+          files.filter(file => file === mapFile || file.name),
+          counts,
+        )
+      : loadedBlock
+    if (block) event.systemPromptOptions.sections.shift_map = block
+    const ours = new Set(files.map(file => file.path))
     event.systemPromptOptions.contextFiles = [
       ...event.systemPromptOptions.contextFiles.filter(file => !ours.has(file.path)),
-      ...others.map(file => ({ path: file.path, content: file.text })),
+      ...extras.map(file => ({ path: file.path, content: file.text })),
     ]
     await observeContext(loadedProject, 'pi', ctx.sessionManager.getSessionId(), 'prompt', { role: 'main', doctrine, files: loadedBlock })
     await observeStart(loadedProject, 'pi', ctx.sessionManager.getSessionId(), start, { doctrine, files: loadedBlock })

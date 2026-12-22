@@ -80,13 +80,12 @@ test('the restored board defaults to local knowledge without asking for a choice
     shift: null,
   }
   expect(DEFAULT_SETTINGS.knowledge).toBe('local')
-  expect(renderWork(work, null, '.shift/USER.md')).toBe(renderWork(work, 'local', '.shift/USER.md'))
-  expect(renderWork(work, null, '.shift/USER.md')).not.toContain('ask')
-  expect(renderWork(work, 'project', '.shift/USER.md')).toContain('Knowledge placement: project.')
-  expect(renderWork(work, 'split', 'docs/policy.md')).toContain('docs/policy.md')
+  expect(renderWork(work, null)).toBe(renderWork(work, 'local'))
+  expect(renderWork(work, null)).not.toContain('ask')
+  expect(renderWork(work, 'project')).toContain('Knowledge placement: project.')
+  expect(renderWork(work, 'split')).toContain('decisions')
 })
-
-test('a moved USER.md is named where it is: in refusals, the doctrine, the guide and the summarizer', async () => {
+test('decisions retain their name after relocation: in refusals, the doctrine, the guide and the summarizer', async () => {
   const seed = {
     [`${R}/settings.toml`]: '[files]\nowner = "docs/USER.md"',
     [`${R}/letter.md`]: LETTER,
@@ -98,9 +97,9 @@ test('a moved USER.md is named where it is: in refusals, the doctrine, the guide
     sessionId: 's',
   }
   const project = await loadProject(memoryStore(seed), ROOT)
-  expect(await acceptShift(project, call)).toEqual({ deny: expect.stringContaining('No docs/USER.md: create it') })
+  expect(await acceptShift(project, call)).toEqual({ deny: expect.stringContaining('No decisions: create it') })
   const start = await startSession(project)
-  expect(start.doctrine).toContain('`docs/USER.md` holds project-wide user rules.')
+  expect(start.doctrine).toContain('`decisions` holds project-wide user rules.')
   expect(start.doctrine).not.toContain('.shift/USER.md')
   const guide = await TOOLS.find(tool => tool.name === 'shift_guide')?.run({}, {
     role: 'main',
@@ -108,9 +107,8 @@ test('a moved USER.md is named where it is: in refusals, the doctrine, the guide
     status: async () => '',
   } as never)
   expect(guide && 'result' in guide && guide.result).not.toContain('.shift/USER.md')
-  expect(unassistedInstructions(project.settings.files)).toContain('decisions at docs/USER.md')
+  expect(unassistedInstructions()).toContain('shift_read(name="decisions")')
 })
-
 test('a moved path is moved once, even when it holds a default inside it', () => {
   const files = { owner: 'pkg/.shift/USER.md', glossary: '.shift/USER.md', shift: '.shift/SHIFT.md' }
   expect(atPlaces('see .shift/USER.md and .shift/GLOSSARY.md', files)).toBe('see pkg/.shift/USER.md and .shift/USER.md')

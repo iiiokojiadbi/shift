@@ -549,9 +549,8 @@ test('a worker observing rollback first ignores a generated map but still sees n
   const after = (await readWorkerContext(p, next.watch))!
   expect(after.notice).toBe('')
   await p.store.write('/p/.shift/SHIFT.md', '# Project rules')
-  expect((await readWorkerContext(p, after.watch))!.notice).toContain('.shift/SHIFT.md')
+  expect((await readWorkerContext(p, after.watch))!.notice).toContain('map')
 })
-
 test('a separate map observer sees the published Managed map on rollback without a toc rewrite', async () => {
   const { FRESH_LOOKS, promptRecords } = await import('../src/delivery')
   const { initialMap, observeMap, currentMap } = await import('../src/map')

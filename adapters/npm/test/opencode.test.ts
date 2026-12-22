@@ -220,7 +220,7 @@ test('a native child loses owner tools at the first prompt and cannot claim the 
     expect(system[1]?.text).toBe([block.doctrine, block.files].join('\n\n'))
     const read = host.tools.get('shift_read')
     if (!read) throw new Error('Missing shift_read')
-    const result = await read.execute({ path: '.shift/SHIFT.md' }, { sessionID: 'child' })
+    const result = await read.execute({ name: 'map' }, { sessionID: 'child' })
     expect(result.content).toContain('# Current map\n')
     expect(result.content).toContain('## Documents')
     await expect(read.execute({ path: '.shift/board.md' }, { sessionID: 'child' })).rejects.toThrow('visible Shadow Docs path')
@@ -241,7 +241,7 @@ test('a native child loses owner tools at the first prompt and cannot claim the 
     await host.commands.get('shift')?.execute({ sessionID: 'child', prompt: { text: '' } })
     await writeFile(join(root, '.shift/SHIFT.md'), '# Map after let-go')
     const change = await host.prompt('child')
-    expect(change).toContain('~ .shift/SHIFT.md')
+    expect(change).toContain('~ map')
     expect(change).not.toContain('Map after let-go')
     expect(await host.context('child')).toContain('Current map')
     await host.notify('session.compaction.ended', 'child', { reason: 'auto' })
@@ -276,7 +276,7 @@ test('session hooks keep per-chat map changes across plugin reload and refresh t
   expect(docs?.content).toContain('<!-- shift:summary')
   expect(docs?.content).not.toContain('## What goes where')
   expect(first).toContain('\n\n  - Slots\n  - Stable')
-  const map = await original.tools.get('shift_record')?.execute({ action: 'read', name: 'SHIFT.md' }, { sessionID: 'reader' })
+  const map = await original.tools.get('shift_read')?.execute({ name: 'map' }, { sessionID: 'reader' })
   expect(map?.content).toContain('\n\n  - Slots\n  - Stable')
   expect(await original.context('writer')).toBe(first)
   const content = body.replace('one', 'changed body').replace('Stable', 'Revised')
@@ -321,7 +321,7 @@ test('the shift tool refuses an invalid review before creating a pending archive
   try {
     const tool = host.tools.get('shift')
     if (!tool) throw new Error('Missing shift tool')
-    const args = { letter: '.shift/letter.md', after: 'wait' }
+    const args = { letter: 'letter', after: 'wait' }
     const call = { sessionID: 'main' }
     await expect(tool.execute(args, call)).rejects.toThrow('Pass review')
     await expect(tool.execute({ ...args, review: true }, call)).rejects.toThrow('Pass review')
@@ -358,7 +358,7 @@ test.each(['loading', 'saving'])('an interruption while %s a shift cannot queue 
         return native.run(path, input)
       }
     }
-    await host.tools.get('shift')?.execute({ letter: '.shift/letter.md', after: 'wait', review: 'updated' }, { sessionID: 'main' })
+    await host.tools.get('shift')?.execute({ letter: 'letter', after: 'wait', review: 'updated' }, { sessionID: 'main' })
     for (let i = 0; i < 40 && !host.synthetic.length; i++) await Bun.sleep(10)
     expect(native.latest(root)?.state).toBe('failed')
     expect(host.synthetic).toMatchObject([{ sessionID: 'main', resume: false, delivery: 'steer' }])
@@ -383,7 +383,7 @@ test.each(['before', 'during'])(
     const read = nodeStore.read
     try {
       await host.notify('session.execution.started', 'main')
-      await host.tools.get('shift')!.execute({ letter: '.shift/letter.md', after: 'continue', review: 'updated' }, { sessionID: 'main' })
+      await host.tools.get('shift')!.execute({ letter: 'letter', after: 'continue', review: 'updated' }, { sessionID: 'main' })
       const settings = join(records, 'settings.toml')
       if (timing === 'before') {
         await writeFile(settings, 'enabled = false')
@@ -432,7 +432,7 @@ test('an owner prompt cannot turn an interrupted run into an idle compaction whi
   const resume = Promise.withResolvers<void>()
   try {
     await host.notify('session.execution.started', 'main')
-    const args = { letter: '.shift/letter.md', after: 'continue', review: 'updated', about: ' ' }
+    const args = { letter: 'letter', after: 'continue', review: 'updated', about: ' ' }
     await host.tools.get('shift')!.execute(args, { sessionID: 'main' })
     expect(native.latest(root)?.about).toContain('description: fixing tests')
     nodeStore.read = async path => {
@@ -489,9 +489,7 @@ test.each(['early', 'late'])('a prompt during the end handler takes the letter w
     const start = Promise.withResolvers<void>()
     if (timing === 'early') await host.notify('session.execution.started', 'main')
     const loading = stallRead(start.promise)
-    const accepting = host.tools
-      .get('shift')!
-      .execute({ letter: '.shift/letter.md', after: 'continue', review: 'updated' }, { sessionID: 'main' })
+    const accepting = host.tools.get('shift')!.execute({ letter: 'letter', after: 'continue', review: 'updated' }, { sessionID: 'main' })
     await loading
     if (timing === 'late') await host.notify('session.execution.started', 'main')
     start.resolve()
@@ -532,7 +530,7 @@ test('an OpenCode prompt arriving during replacement carries the letter once wit
   try {
     await host.notify('session.execution.started', sessionID)
     native.seed(root, 'OLDER LETTER', BOARD)
-    const args = { letter: '.shift/letter.md', after: 'continue', review: 'updated', about: 'Accepted note' }
+    const args = { letter: 'letter', after: 'continue', review: 'updated', about: 'Accepted note' }
     await host.tools.get('shift')!.execute(args, { sessionID })
     await host.commands.get('shift')!.execute({ sessionID, prompt: { text: '' } })
     await host.notify('session.execution.succeeded', sessionID)
@@ -571,7 +569,7 @@ test.each(['manual', 'foreign first', 'closed'])('the active shift needs its own
   try {
     await host.notify('session.execution.started', 'main')
     await host.notify('session.step.ended', 'main', { tokens: { input: 80000 } })
-    await host.tools.get('shift')?.execute({ letter: '.shift/letter.md', after: 'wait', review: 'updated' }, { sessionID: 'main' })
+    await host.tools.get('shift')?.execute({ letter: 'letter', after: 'wait', review: 'updated' }, { sessionID: 'main' })
     await host.notify('session.execution.succeeded', 'main')
     if (scenario === 'closed') {
       await host.close()
@@ -1075,7 +1073,7 @@ test('a record change observed before a tool precedes its reminder in the same r
   const h = await reminderSession()
   await writeFile(join(h.root, '.shift/USER.md'), OWNER + '\n- Changed\n  Permanent')
   const content = await h.tool()
-  expect(content).toMatch(/USER\.md.*Shift now/)
+  expect(content).toMatch(/decisions.*Shift now/)
   expect(h.synthetic).toEqual([])
 })
 test('a tool reminder stays in the result and notifies only the active terminal without an inbox item', async () => {
@@ -1201,20 +1199,19 @@ test('a main reminder can enter history without its neighboring record notice', 
   const h = await reminderSession()
   await writeFile(join(h.root, '.shift/USER.md'), OWNER + '\n- Changed\n  Permanent')
   const first = await h.submit('one')
-  expect(first).toContain('USER.md')
+  expect(first).toContain('`decisions` changed')
   const hint = first.slice(first.lastIndexOf('<shift note='))
   expect(hint).toContain('Shift now')
-  expect(hint).not.toContain('USER.md')
+  expect(hint).not.toContain('`decisions` changed')
   await h.enqueue('one', hint)
   h.promote(hint)
   await h.context()
   expect(h.synthetic).toEqual([])
   const result = await h.tool()
   expect(result).not.toContain('Shift now')
-  expect(result).toContain('USER.md')
-  expect(await h.tool()).not.toContain('USER.md')
+  expect(result).toContain('`decisions` changed')
+  expect(await h.tool()).not.toContain('`decisions` changed')
 })
-
 test('a cancelled worker prompt leaves the notice for a retry or the active tool', async () => {
   const root = await scratch('worker-admit')
   const storage = new Map<string, unknown>()
@@ -1231,16 +1228,16 @@ test('a cancelled worker prompt leaves the notice for a retry or the active tool
     }
     replaceInitialOwner(root, 'Second')
     const change = await run('one')
-    expect(change).toContain('USER.md')
+    expect(change).toContain('decisions')
     expect(change).not.toContain('Second')
     await host.enqueue('child', 'one', change)
     await host.notify('session.inbox.cancelled', 'child', { inboxID: 'one' })
     const call = { sessionID: 'child', tool: 'read', input: {}, status: 'completed', result: { content: 'ok' } }
     await host.send('execute.after', call)
-    expect(JSON.stringify(call.result)).toContain('USER.md')
+    expect(JSON.stringify(call.result)).toContain('decisions')
     expect(await run('two')).toBe('go')
     replaceInitialOwner(root, 'Third')
-    expect(await run('three')).toContain('USER.md')
+    expect(await run('three')).toContain('decisions')
     history.set('child', [ownerMessage('four', await run('four'))])
     expect(await run('five')).toBe('go')
     expect(await host.context('child')).toBe(before)

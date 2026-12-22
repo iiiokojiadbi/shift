@@ -105,7 +105,7 @@ test('a waiting shift joins its fresh block to the actual continuation, without 
 test('installed shift rejects a missing or invalid review before opening a shift', async () => {
   const { root, home, rawHook } = await fixture()
   await rawHook('SessionStart')
-  const args = { letter: '.shift/letter.md', after: 'wait' }
+  const args = { letter: 'letter', after: 'wait' }
   const denied = await rawHook('PreToolUse', { tool_name: 'mcp__shift__shift', tool_input: args })
   expect(denied.hookSpecificOutput).toMatchObject({
     permissionDecision: 'deny',
@@ -220,7 +220,7 @@ test('display commands preserve pending notes and only match a complete leading 
   expect(await submit('//shift-tasks extra')).toEqual({ continue: false, stopReason: 'Usage: //shift-tasks' })
   expect((await submit('/shift-tasks')).continue).toBe(false)
   const next = await hook('UserPromptSubmit', { prompt: 'Please explain //unshift.' })
-  expect(next).toContain('USER.md` changed outside')
+  expect(next).toContain('decisions` changed outside')
   expect(next).not.toContain('No shifts in this project')
   expect(await submit('//shift_sizes/file')).toEqual({})
   expect(await submit('///shift')).toEqual({})
@@ -275,7 +275,7 @@ test('installed hooks send targeted changes and actionable diagnostics once', as
     join(root, '.shift/USER.md'),
     '- Unrelated decision marker.\n  Permanent\n- A decision made during the tool.\n  Permanent\n',
   )
-  expect(await hook('PostToolUse')).toContain('USER.md` changed')
+  expect(await hook('PostToolUse')).toContain('decisions` changed')
   const update = await hook('UserPromptSubmit')
   expect(update).toContain('Verify')
   expect(update).toContain('gone.md')
@@ -287,7 +287,7 @@ test('installed hooks report board updates and settings problems once', async ()
   const { root, hook } = await fixture()
   await hook('SessionStart')
   await appendFile(join(root, '.shift/BOARD.md'), '\nAdditional information.\n')
-  expect(await hook('UserPromptSubmit')).toContain('BOARD.md')
+  expect(await hook('UserPromptSubmit')).toContain('board')
   expect(await hook('UserPromptSubmit')).toBe('')
   await appendFile(join(root, '.shift/settings.toml'), '\nunknown_key = true\n')
   expect((await hook('UserPromptSubmit')).match(/unknown key/g)).toHaveLength(1)
@@ -330,7 +330,7 @@ test('resume retries only the latest knowledge instructions until they reach sur
   const retry = await resume()
   expect(retry).toContain('Knowledge placement: local.')
   expect(retry).not.toContain('Unrelated decision marker')
-  expect(retry).not.toContain('Built-in Shift rules')
+  expect(retry).not.toContain('Working with Shift')
   await persist(retry)
   expect(await resume()).toBe('')
   const rows = archive.query<{ id: string }[]>(root, { action: 'context-list' })
@@ -464,7 +464,7 @@ test('steering while a tool writes leaves its records and unfinished links for t
   await appendFile(doc, '\nSee [related](related.md).\n')
   expect(await hook('UserPromptSubmit', turn)).toBe('')
   await writeFile(join(root, 'docs/related.md'), '---\ndescription: Related material\n---\n# Related\n')
-  expect(await hook('PostToolUse', turn)).toContain('BOARD.md` changed — Current focus')
+  expect(await hook('PostToolUse', turn)).toContain('board` changed — Current focus')
   const settled = await hook('UserPromptSubmit', { turn_id: 'next' })
   expect(settled).toContain('docs/related.md` (new)')
   expect(settled).not.toContain('that is not there')
@@ -497,15 +497,15 @@ test('a completed nested patch is recognized while another edit in the same inte
   await recordPatch(transcript, path, '@@ -1 +1 @@\n-Unrelated decision marker.\n\\ No newline at end of file\n+Changed by nested patch.\n')
   await appendFile(join(root, '.shift/BOARD.md'), '\nExternal decision.\n')
   const note = await hook('PreToolUse')
-  expect(note).toContain('BOARD.md` changed outside')
-  expect(note).not.toContain('USER.md` changed outside')
+  expect(note).toContain('board` changed outside')
+  expect(note).not.toContain('decisions` changed outside')
   await hook('PostToolUse')
   await appendFile(path, 'External update.\n')
-  expect(await hook('UserPromptSubmit')).toContain('USER.md` changed outside')
+  expect(await hook('UserPromptSubmit')).toContain('decisions` changed outside')
   const guide = { tool_name: 'mcp__shift__shift_guide' }
   await hook('PreToolUse', guide)
   await appendFile(path, 'Another external update.\n')
-  expect(await hook('PostToolUse', guide)).toContain('USER.md` changed outside')
+  expect(await hook('PostToolUse', guide)).toContain('decisions` changed outside')
   expect(await hook('UserPromptSubmit')).toBe('')
 })
 
@@ -517,7 +517,7 @@ test('a completed patch cannot claim another writer’s change elsewhere in the 
   await hook('PreToolUse')
   await writeFile(path, 'Patched decision.\nExternal decision.\n')
   await recordPatch(transcript, path, '@@ -1 +1 @@\n-Original decision.\n+Patched decision.\n')
-  expect(await hook('PostToolUse')).toContain('USER.md` changed outside')
+  expect(await hook('PostToolUse')).toContain('decisions` changed outside')
   expect(await hook('UserPromptSubmit')).toBe('')
 })
 
@@ -818,26 +818,26 @@ test('one MCP connection follows the hook project for import, edit and knowledge
     archive.query(other, { action: 'working-write', changes: { [name]: { revision: '', text: 'obsolete' } } })
     const revision = list()[name]?.revision
     if (!revision) throw new Error('Missing imported revision')
-    expect(await call({ action: 'delete', name, revision })).toContain('loose source')
+    expect(await call({ action: 'delete', name: 'knowledge:glossary', revision })).toContain('loose source')
     await unlink(loose)
-    expect(await call({ action: 'delete', name, revision: 'outdated' })).toContain('changed')
-    expect(await call({ action: 'delete', name, revision })).toContain('Deleted')
+    expect(await call({ action: 'delete', name: 'knowledge:glossary', revision: 'outdated' })).toContain('changed')
+    expect(await call({ action: 'delete', name: 'knowledge:glossary', revision })).toContain('Deleted')
     expect(await call({ action: 'import' })).toContain('Imported')
     expect(list()[name]).toBeUndefined()
     const board = list()['board.md']
     if (!board) throw new Error('Missing imported board')
     expect(
-      await call({ action: 'replace', name: 'board.md', revision: board.revision, find: BOARD, replacement: `${BOARD}\nProject B focus.` }),
-    ).toMatch(/^BOARD\.md r-[\da-f]+$/)
+      await call({ action: 'replace', name: 'board', revision: board.revision, find: BOARD, replacement: `${BOARD}\nProject B focus.` }),
+    ).toMatch(/^board r-[\da-f]+$/)
     expect(list()['board.md']?.text).toContain('Project B focus')
     const changed = list()['board.md']
     if (!changed) throw new Error('Missing edited board')
-    expect(
-      await call({ action: 'replace', name: 'BOARD.md', revision: changed.revision, lines: '4-5', replacement: 'Final focus.' }),
-    ).toMatch(/^BOARD\.md r-[\da-f]+$/)
+    expect(await call({ action: 'replace', name: 'board', revision: changed.revision, lines: '4-5', replacement: 'Final focus.' })).toMatch(
+      /^board r-[\da-f]+$/,
+    )
     expect(list()['board.md']?.text).toBe(BOARD.replace('none', 'Final focus.'))
     await hook('SessionStart', { cwd: root })
-    expect(await call({ action: 'read', name: 'BOARD.md' })).not.toContain('Final focus.')
+    expect(await call({ name: 'board' }, 'shift_read')).not.toContain('Final focus.')
   } finally {
     child.stdin.end()
     child.kill()
@@ -883,7 +883,7 @@ test('a late wake keeps the accepted letter and flags edits to the working lette
   const received = await hook('UserPromptSubmit', { prompt, turn_id: 'first' })
   expect(received).toContain(LETTER.trim())
   expect(received).toContain('working letter changed after this snapshot')
-  expect(received).toContain('shift_record(action="read", name="letter.md")')
+  expect(received).toContain('shift_read(name="letter")')
   expect(received).not.toContain('New private letter')
   const saved = () => archive.query<{ receipt?: unknown; files: Record<string, string> }>(root, { action: 'read', id })
   expect(saved().files[file]).toBe(LETTER)
@@ -1072,7 +1072,7 @@ async function directWorkerCalls() {
 test('direct worker calls leave the main receipt intact and count native status once', async () => {
   const { call, mcp, root, saved, original } = await directWorkerCalls()
   for (const after of ['wait', 'continue']) {
-    const refused = await mcp(call('shift', { letter: '.shift/letter.md', after, review: 'updated' }))
+    const refused = await mcp(call('shift', { letter: 'letter', after, review: 'updated' }))
     expect(refused.isError).toBe(true)
     expect(refused.content[0].text).toContain('level 1')
   }
@@ -1086,10 +1086,10 @@ test('direct worker calls leave the main receipt intact and count native status 
   expect(listing.tools.map((tool: { name: string }) => tool.name)).toContain('shift_start')
   expect(await mcp(call('shift_setup', { section: 'tasks' }, 'worker'))).toMatchObject({ isError: true })
   expect((await mcp(call('doc_outline', { path: 'docs/example.md' }, 'worker'))).content[0].text).toContain('A fixture')
-  const reply = await mcp(call('shift_read', { path: '.shift/SHIFT.md', section: 'Documents' }, 'child', 'scope'))
-  expect(reply.content[0].text).toBe('## Documents\nReplacement map.')
+  const reply = await mcp(call('shift_read', { name: 'map', section: 'Documents' }, 'child', 'scope'))
+  expect(reply.content[0].text).toBe('## Documents\nReplacement map.\n')
   expect(await mcp(call('shift_read', { path: '.shift/USER.md' }, 'child', 'scope'))).toMatchObject({ isError: true })
-  expect(await mcp(call('shift_read', { path: '.shift/SHIFT.md' }, 'child', 'different-session'))).toMatchObject({ isError: true })
+  expect(await mcp(call('shift_read', { name: 'map' }, 'child', 'different-session'))).toMatchObject({ isError: true })
   expect(await mcp(call('shift_record', { action: 'import' }, 'child', 'scope'))).toMatchObject({ isError: true })
   const [snapshot] = archive.query<{ id: string }[]>(root, { action: 'context-list', kind: 'prepared', session: 'child' })
   expect(archive.query(root, { action: 'context-read', id: snapshot?.id })).toMatchObject({
@@ -1177,7 +1177,7 @@ test('a former public map seeds internal rules once and receives no further writ
   await writeFile(path, source)
   await writeFile(join(root, '.shift/settings.toml'), '[files]\nshift = "docs/old-map.md"\n[docs]\ndirs = ["docs"]\ntoc = true\n')
   const first = await hook('SessionStart')
-  expect(first).toContain('<file path=".shift/SHIFT.md">')
+  expect(first).toContain('<shift-record name="map">')
   const current = () => archive.query<Record<string, { text: string }>>(root, { action: 'working-list' })['SHIFT.md']?.text
   expect(current()).toContain('Keep private knowledge local.')
   expect(current()).toContain('A fixture')
@@ -1556,7 +1556,7 @@ test('worker resume appends a notice only when the transcript retained the origi
   await appendFile(transcript, JSON.stringify(row) + '\n')
   await writeFile(join(root, '.shift/USER.md'), 'Updated decision marker.')
   const change = await start('resume')
-  expect(change).toContain('~ .shift/USER.md')
+  expect(change).toContain('~ decisions')
   expect(change).not.toContain('Updated decision marker.')
   expect(change).not.toContain('worker instructions')
   expect(await hook('UserPromptSubmit', { session_id: session, prompt: 'next' })).toBe('')

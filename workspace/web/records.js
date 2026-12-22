@@ -33,9 +33,9 @@ function displayPath(path) {
 const glossaryField = new RegExp(`^(${GLOSSARY_LABELS.join('|')}):`)
 
 function recordPresentation(path, text, glossaryPaths = [NAMES.glossary]) {
-  if (!glossaryPaths.includes(path)) return
+  if (path !== 'glossary' && !glossaryPaths.includes(path)) return
   const lines = text.split(/\r?\n/)
-  const numbered = /^(?:d-[a-f\d-]+\r?\n)?\d+ \| /.test(text)
+  const numbered = /^(?:[dr]-[a-f\d-]+\r?\n)?\d+ \| /.test(text)
   const numbers = lines.map(line => (numbered && /^\d+ \| /.exec(line)?.[0]) || '')
   const body = lines.map((line, i) => line.slice(numbers[i].length))
   const protectedLines = fenced(body)
@@ -137,23 +137,22 @@ export function sessionParts(text) {
 export function contextFiles(text) {
   const files = []
   const lines = unwrap(text).trim().split(/\r?\n/)
-  let path,
-    start,
-    depth = 0
+  let path, start
+  const tags = []
   for (const [i, line] of lines.entries()) {
-    const opening = /^<file path="([^"]+)">$/.exec(line)
+    const opening = /^<(file path|shift-record name)="([^"]+)">$/.exec(line)
     if (opening) {
-      if (depth === 0) {
-        path = opening[1]
+      if (!tags.length) {
+        path = opening[2]
         start = i + 1
       }
-      depth++
-    } else if (line === '</file>' && depth) {
-      depth--
-      if (!depth) files.push({ path, text: lines.slice(start, i).join('\n') })
-    } else if (!depth && line.trim()) return []
+      tags.push(opening[1] === 'file path' ? '</file>' : '</shift-record>')
+    } else if (tags.length && line === tags.at(-1)) {
+      tags.pop()
+      if (!tags.length) files.push({ path, text: lines.slice(start, i).join('\n') })
+    } else if (!tags.length && line.trim()) return []
   }
-  return depth ? [] : files
+  return tags.length ? [] : files
 }
 
 export function renderContext(content, snapshot, reader, glossaryPath) {
@@ -238,8 +237,8 @@ export function renderShift(content, snap, open, reader, discard, shiftCleanup) 
       // Keep the board, earlier letters and current letter out of Markdown HTML blocks.
       const presentation = start.continuation
         .replace(/^<shift note="(Cases · [^"\n]+)"\/>$/gm, '$1')
-        .replace(/^<(?:file path|previous_letter shift|letter shift)="([^"\n]+)">$/gm, '\n**$1**\n')
-        .replace(/^<(?:shift id="s-[a-f0-9]{16}"|shifts|\/(?:file|shift|shifts|previous_letter|letter))>$/gm, '')
+        .replace(/^<(?:file path|shift-record name|previous_letter shift|letter shift)="([^"\n]+)">$/gm, '\n**$1**\n')
+        .replace(/^<(?:shift id="s-[a-f0-9]{16}"|shifts|\/(?:file|shift-record|shift|shifts|previous_letter|letter))>$/gm, '')
       views.append(NAMES.letter, start.continuation, { presentation, openCase: open, caseIds: snap.caseIds })
     } else content.append(el('p', () => t('missingContinuation')))
   }

@@ -1,7 +1,7 @@
 import type { Receipt } from './delivery'
 import { type HintEdit, shadowRecords } from './documents'
-import { recordName } from './layout'
 import type { Project } from './project'
+import { recordPath } from './record-names'
 
 type Args = Record<string, unknown>
 export type PreparedRecord = string | (() => Promise<string>)
@@ -49,6 +49,12 @@ export function validateEdits(edits: unknown): asserts edits is Args[] {
   }
 }
 
+export function requireSelection(item: Args) {
+  if (item.lines !== undefined || item.find !== undefined || item.edits !== undefined) return
+  if (item.revision === 'new') throw Error('To create a record, use revision="new", lines="all" and replacement with the complete text.')
+  throw Error('Choose lines, edits or a unique find for a named record. Use lines="all" to replace the whole text.')
+}
+
 function validateReplacement(item: Args) {
   const { edits, lines, replacement, find, section } = item
   if (edits !== undefined) {
@@ -56,6 +62,7 @@ function validateReplacement(item: Args) {
     validateEdits(edits)
     return
   }
+  requireSelection(item)
   if (typeof replacement !== 'string') throw Error('Supply a replacement.')
   if (lines !== undefined) {
     if (find !== undefined || section !== undefined) throw Error('Use lines without find or section.')
@@ -103,7 +110,7 @@ export function inspectOptions(raw: Args, prepare = raw.action === 'prepare') {
   return { sections, details, prepare, allowLarge }
 }
 
-function targets(raw: Args) {
+function targets(project: Project, raw: Args) {
   fields(raw, ['action', 'targets'])
   const { action, targets } = raw
   const reading = action === 'inspect' || action === 'prepare'
@@ -126,7 +133,7 @@ function targets(raw: Args) {
     const label = name ?? path
     if ((name === undefined) === (path === undefined) || typeof label !== 'string' || !label.trim())
       throw Error('Each target needs one name or path.')
-    const key = name === undefined ? label : '.shift/' + recordName(label)
+    const key = name === undefined ? label : recordPath(label, project.settings.files)
     if (seen.has(key)) throw Error('Use one target per record or file.')
     seen.add(key)
     if (reading) return { label, inspect: inspectOptions(item, action === 'prepare') }
@@ -150,7 +157,7 @@ export async function recordBatch(
   receipt: Receipt | undefined,
   prepare: (args: Args) => Promise<PreparedRecord>,
 ) {
-  const batch = targets(raw)
+  const batch = targets(project, raw)
   const results: (string | Error)[] = []
   if (raw.action !== 'replace') {
     results.push(...(await shadowRecords(project, batch, receipt)))

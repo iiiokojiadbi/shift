@@ -175,12 +175,12 @@ test('both roles keep the session block across retries and resume, then refresh 
     await writeFile(join(root, '.shift/USER.md'), '## Group\n- Changed rule\n  Permanent')
     await h.emit('session_start')
     expect(await h.prompt()).toBe(initial)
-    expect(await h.note()).toContain('USER.md')
-    expect(await h.note()).toContain('USER.md')
+    expect(await h.note()).toContain('decisions')
+    expect(await h.note()).toContain('decisions')
     await accept()
     await h.emit('session_tree')
     expect(await h.prompt()).toBe(initial)
-    expect(await h.note()).not.toContain('USER.md')
+    expect(await h.note()).not.toContain('decisions')
     await h.emit('session_clear')
     expect(await h.prompt()).toContain('Changed rule')
   }
@@ -197,7 +197,7 @@ test('revived tasks keep earlier inputs and append worker changes at the origina
   const messages = [{ role: 'user', content: 'go' }]
   const run = async () => (await h.emit('context', { messages })) as { messages: unknown[] }
   const seen = await run()
-  expect(JSON.stringify(seen.messages.at(-1))).toContain('USER.md')
+  expect(JSON.stringify(seen.messages.at(-1))).toContain('decisions')
   expect(JSON.stringify(seen)).not.toContain('New body')
   messages.push({ role: 'assistant', content: 'done' })
   expect((await run()).messages.slice(0, seen.messages.length)).toEqual(seen.messages)
@@ -240,7 +240,7 @@ async function terminal(level = 3) {
     options.onComplete(compactEntry)
   }
   await h.emit('session_start')
-  const request = (after = 'wait') => h.execute('shift', { review: 'no_changes_needed', after, letter: '.shift/letter.md' })
+  const request = (after = 'wait') => h.execute('shift', { review: 'no_changes_needed', after, letter: 'letter' })
   const end = async () => {
     await h.emit('session_stop', stop())
     await h.emit('agent_end')
@@ -345,7 +345,7 @@ test('a parallel todo can still be waiting on an earlier call when shift reads a
   h.active().push('todo')
   const toolCalls = [{ name: 'bash' }, { name: 'todo' }, { name: 'shift' }]
   const ctx = { ...h.ctx, toolContext: { toolCall: { toolCalls } } }
-  const args = { letter: '.shift/letter.md', review: 'updated', after: 'continue' }
+  const args = { letter: 'letter', review: 'updated', after: 'continue' }
   const nested = await h.emit('tool_call', { toolName: 'shift', toolCallId: 'inner', parentToolCallId: 'eval', input: args })
   expect(nested).toMatchObject({ block: true, reason: expect.stringContaining('directly') })
   await expect(h.tools.get('shift')!.execute('shift', args, undefined, undefined, ctx)).rejects.toThrow('todo')
@@ -541,7 +541,7 @@ test('cancelled writes leave the branch and archive alone while queued', async (
   const first = h.execute('shift_history', { action: 'list' })
   const cancelled = h.tools
     .get('shift')!
-    .execute('second', { review: 'no_changes_needed', after: 'wait', letter: '.shift/letter.md' }, controller.signal, undefined, h.ctx)
+    .execute('second', { review: 'no_changes_needed', after: 'wait', letter: 'letter' }, controller.signal, undefined, h.ctx)
   controller.abort()
   await first
   await expect(cancelled).rejects.toThrow()
@@ -661,9 +661,9 @@ test('named OMP terminals can edit shared records without a launcher and retain 
     expect(h.active()).not.toContain('shift_status')
     expect(await h.prompt()).toContain('Worker rule')
     expect(await h.prompt()).not.toContain('Main secret')
-    const write = { action: 'replace', name: 'GLOSSARY.md', revision: 'new', lines: 'all', replacement: '## Term\nMeans: Test' }
-    expect(JSON.stringify(await h.execute('shift_record', write))).toContain('GLOSSARY.md r-')
-    await expect(h.execute('shift_record', { action: 'read', name: 'BOARD.md' })).rejects.toThrow()
+    const write = { action: 'replace', name: 'glossary', revision: 'new', lines: 'all', replacement: '## Term\nMeans: Test' }
+    expect(JSON.stringify(await h.execute('shift_record', write))).toContain('glossary r-')
+    await expect(h.execute('shift_read', { name: 'board' })).rejects.toThrow()
     await expect(h.execute('shift')).rejects.toThrow('main session')
     const resumed = host(root)
     resumed.entries.push(...h.entries)
@@ -734,9 +734,9 @@ echo '{"address":"t2","parent":"t1","state":"live"}'
     expect(h.active()).toContain('shift_record')
     expect(h.active()).not.toContain('shift')
     expect(await h.prompt()).toContain('shift_record')
-    const write = { action: 'replace', name: 'GLOSSARY.md', revision: 'new', lines: 'all', replacement: '## Test\nMeans: Working' }
-    expect(JSON.stringify(await h.execute('shift_record', write))).toContain('GLOSSARY.md r-')
-    await expect(h.execute('shift_record', { action: 'read', name: 'BOARD.md' })).rejects.toThrow()
+    const write = { action: 'replace', name: 'glossary', revision: 'new', lines: 'all', replacement: '## Test\nMeans: Working' }
+    expect(JSON.stringify(await h.execute('shift_record', write))).toContain('glossary r-')
+    await expect(h.execute('shift_read', { name: 'board' })).rejects.toThrow()
     for (const restricted of [host(root, 'print', 'sub'), h]) {
       if (restricted === h) process.env.SHIFT_PROFILE = 'sub'
       await restricted.emit('session_start')

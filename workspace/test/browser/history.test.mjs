@@ -97,11 +97,11 @@ test('built-in instructions separate startup profiles from the main guide withou
   await choose(0, 'Main · уровень 3')
   await choose(1, 'Знания')
   assert.match(await source.textContent(), /^Knowledge placement: split\./)
-  assert.match(await source.textContent(), /runbook-<subject>/)
+  assert.match(await source.textContent(), /runbook:<subject>/)
   const raw = view.getByRole('button', { name: 'Исходный текст' })
   await raw.click()
   const article = view.locator('article')
-  assert.match(await article.innerText(), /runbook-<subject>\.md/)
+  assert.match(await article.innerText(), /runbook:<subject>/)
   await choose(1, 'Решения пользователя')
   assert.match(await article.innerText(), /Until <observable outcome>/)
   await page.evaluate(() => (document.documentElement.style.fontSize = '32px'))
@@ -109,7 +109,7 @@ test('built-in instructions separate startup profiles from the main guide withou
   await page.evaluate(() => document.documentElement.style.removeProperty('font-size'))
   await choose(1, 'Знания')
   await raw.click()
-  assert.match(await source.textContent(), /runbook-<subject>\.md/)
+  assert.match(await source.textContent(), /runbook:<subject>/)
   await page.getByRole('button', { name: 'English' }).click()
   assert.equal(await choices.last().innerText(), 'Knowledge')
   assert.equal(await nav.innerText(), 'Instructions')
@@ -117,7 +117,7 @@ test('built-in instructions separate startup profiles from the main guide withou
   await view.getByText('At startup', { exact: true }).click()
   assert.equal(await source.textContent(), preview.worker.read)
   await choose(0, 'Worker · shared edits')
-  assert.match(await source.textContent(), /Use shift_record/)
+  assert.match(await source.textContent(), /use shift_record/)
   await page.reload()
   await view.locator('article h2', { hasText: 'Shift terms' }).waitFor()
   assert.equal(await nav.getAttribute('aria-current'), 'true')
@@ -215,9 +215,9 @@ test('shift details expose the observed start only and keep references in the de
     '<shift id="' + id + '">',
     'Work continues.',
     '',
-    '<file path=".shift/BOARD.md">',
+    '<shift-record name="board">',
     '## Fresh board',
-    '</file>',
+    '</shift-record>',
     '',
     '<shifts>',
     '- Earlier description',
@@ -288,7 +288,9 @@ test('glossary fields look the same in SHIFT, session files, reads and retained 
   await writeFile(join(cwd, 'terms.md'), glossary)
   const at = new Date().toISOString()
   const rows = [
-    { id: 'c-1', role: 'main', files: `<file path=".shift/GLOSSARY.md">\n${glossary}\n</file>` },
+    { id: 'c-1', role: 'main', files: `<shift-record name="glossary">\n${glossary}\n</shift-record>` },
+    { id: 'c-8', role: 'main', files: `<file path=".shift/GLOSSARY.md">\n${glossary}\n</file>` },
+    { id: 'c-9', role: 'main', kind: 'read', path: 'terms.md', text: `r-0000000000000001\n${numbered}` },
     { id: 'c-2', role: 'worker', files: `<file path="terms.md">\n${glossary}\n</file>` },
     { id: 'c-3', role: 'main', kind: 'read', path: 'terms.md', text: glossary },
     { id: 'c-4', role: 'worker', kind: 'read', path: 'old.md', glossaryPath: 'old.md', text: numbered },
@@ -326,7 +328,7 @@ test('glossary fields look the same in SHIFT, session files, reads and retained 
   await page.locator('[data-page=history]').click()
   await page.locator('.entry.shift').click()
   await page.locator('#content article', { hasText: 'Means: plain text' }).waitFor()
-  assert.equal(await page.locator('#content h3', { hasText: /^GLOSSARY\.md$/ }).count(), 1)
+  assert.equal(await page.locator('#content h3', { hasText: /^glossary$/ }).count(), 1)
   assert.deepEqual(await fields.allTextContents(), labels)
 })
 

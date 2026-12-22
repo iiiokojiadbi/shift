@@ -89,8 +89,9 @@ Reopen your host in the project and ask the agent to **start Shift**. Until you 
 
 By default, [Shadow Docs](docs/workflow.md#use-shadow-docs) maps `docs/` and keeps the agent's navigation hints private to the working tree. The documents keep their own formatting. You can ask the agent to [map other folders or files](docs/records.md#starting-a-project) or start without a documentation map.
 
-**Try it in two chats.** Ask the agent to run one safe local test and record a requirement that’s easy to miss. Close that chat. In a new chat in the same directory, ask it to check the same feature without mentioning the note. See which files it opens and which command it runs.
+The agent receives a map at startup. It can [read a note by name or a document by path](docs/records.md#layout), for example `shift_read(name="board")` or `shift_read(path="docs/service.md")`.
 
+**Try it in two chats.** Ask the agent to run one safe local test and record a requirement that’s easy to miss. Close that chat. In a new chat in the same directory, ask it to check the same feature without mentioning the note. See which files it opens and which command it runs.
 If the agent [links a note to the code it describes](docs/records.md#check-knowledge-against-project-sources), Shift can flag it for review when that code changes.
 
 ## Support levels

@@ -1,5 +1,6 @@
-import { BOARD, BOARD_KEY, DIR, LETTER, logicalRecords, NAMES, recordName, storageName } from './layout'
+import { BOARD, BOARD_KEY, DIR, LETTER, logicalRecords, NAMES, storageName } from './layout'
 import type { Project } from './project'
+import { agentName, recordFile } from './record-names'
 import { historyWindow } from './settings'
 import type { Work } from './types'
 
@@ -85,10 +86,7 @@ export async function historyAction(p: Project, raw: Record<string, unknown>): P
     const limit = raw.count ?? 10
     if (typeof limit !== 'number' || !Number.isInteger(limit) || limit < 1 || limit > 50) throw new Error('count must be between 1 and 50.')
     const shifts = (await hasArchive(p)) ? await archiveCall<string[]>(p, { action: 'search', query: text, limit }) : []
-    return (
-      shifts.map(hit => `shift · ${hit.replace(/ · (board\.md|OWNER\.md)$/, (_, name) => ` · ${recordName(name)}`)}`).join('\n') ||
-      'No matches.'
-    )
+    return shifts.map(hit => `shift · ${hit.replace(/ · (.+)$/, (_, file) => ` · ${agentName(file)}`)}`).join('\n') || 'No matches.'
   }
   const id = raw.id
   if (typeof id !== 'string' || !isSaved(id)) throw new Error('Pass a saved shift ID from shift_history.')
@@ -113,15 +111,18 @@ export async function historyAction(p: Project, raw: Record<string, unknown>): P
     return `Deleted saved shift ${id}.`
   }
   if (raw.action === 'read') {
-    if (raw.file !== undefined && typeof raw.file !== 'string') throw new Error('Expected a string for file.')
-    const file = recordName(raw.file ?? NAMES.letter)
+    if (raw.file !== undefined) throw Error('Use name to select a saved record.')
+    const file = raw.name === undefined ? NAMES.letter : recordFile(raw.name, true)
     const entry = await readSaved(p, id, file)
     const content = file === NAMES.about ? entry.about : entry.files[file]
-    if (typeof content !== 'string') throw new Error(`No record ${file} in ${id}.`)
+    if (typeof content !== 'string') throw new Error(`No record ${agentName(file)} in ${id}.`)
     return content
   }
   const entry = await readSaved(p, id)
-  if (raw.action === 'export') return JSON.stringify({ id, files: { ...entry.files, [NAMES.about]: entry.about } }, null, 2)
+  if (raw.action === 'export') {
+    const records = Object.fromEntries(Object.entries(entry.files).map(([key, value]) => [agentName(key), value]))
+    return JSON.stringify({ id, records: { ...records, about: entry.about } }, null, 2)
+  }
   if (raw.action === 'compare') {
     const other = await readSaved(p, typeof raw.other === 'string' ? raw.other : '')
     const delta: string[] = []
@@ -136,7 +137,7 @@ export async function historyAction(p: Project, raw: Record<string, unknown>): P
       while (start < a.length && start < b.length && a[start] === b[start]) start++
       while (end < a.length - start && end < b.length - start && a[a.length - end - 1] === b[b.length - end - 1]) end++
       delta.push(
-        `--- ${id}/${file}\n+++ ${other.id}/${file}\n@@ -${start + Number(a.length > start + end)},${a.length - start - end} +${start + Number(b.length > start + end)},${b.length - start - end} @@`,
+        `--- ${id} · ${agentName(file)}\n+++ ${other.id} · ${agentName(file)}\n@@ -${start + Number(a.length > start + end)},${a.length - start - end} +${start + Number(b.length > start + end)},${b.length - start - end} @@`,
         ...a.slice(start, a.length - end).map(s => `-${s}`),
         ...b.slice(start, b.length - end).map(s => `+${s}`),
       )

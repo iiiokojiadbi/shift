@@ -167,14 +167,25 @@ test('numbered letter edits use the registered tool and return only the saved re
   files.delete('/proj/.shift/letter.md')
   stubSession(on, files)
   const tool = 'mcp__shift__shift_record'
-  const name = 'letter.md'
+  const name = 'letter'
   const created = await $.tool.call({ tool, name, action: 'replace', lines: 'all', revision: 'new', replacement: LETTER })
-  expect(created.result).toBe('letter.md 1')
-  const read = await $.tool.call({ tool, name, action: 'read', numbered: true })
+  expect(created.result).toBe('letter 1')
+  const read = await $.tool.call({ tool: 'mcp__shift__shift_read', name, numbered: true })
   expect(String(read.result)).toContain('2 | fixing tests')
   const saved = await $.tool.call({ tool, name, action: 'replace', lines: '2', revision: '1', replacement: 'Done.' })
-  expect(saved.result).toBe('letter.md 2')
-  expect(String((await $.tool.call({ tool, name, action: 'read' })).result)).toContain('## Where I am\nDone.')
+  expect(saved.result).toBe('letter 2')
+  expect(String((await $.tool.call({ tool: 'mcp__shift__shift_read', name })).result)).toContain('## Where I am\nDone.')
+})
+
+test('a legacy saved file selector cannot silently return a different record', async ($, on) => {
+  stubSession(on, project())
+  const response = await $.tool.call({
+    tool: 'mcp__shift__shift_history',
+    action: 'read',
+    id: 's-0000000000000001',
+    file: 'BOARD.md',
+  } as never)
+  expect(response.deny).toContain('Use name')
 })
 
 test('a short address cannot silently turn into a whole document preparation', async ($, on) => {
@@ -206,13 +217,13 @@ test('batched reads through the host keep event metadata out of tool arguments',
   files.set('/proj/docs/a.md', '# Reference\n## Usage\nFirst\n## Related\nSecond\n')
   stubSession(on, files)
   const tool = 'mcp__shift__shift_record'
-  const name = 'letter.md'
+  const name = 'letter'
   await $.tool.call({ tool, name, action: 'replace', lines: 'all', revision: 'new', replacement: LETTER })
   const reads = [
     { name, section: 'Next' },
     { name, section: 'Hold', numbered: true },
   ]
-  const record = await $.tool.call({ tool, action: 'read', reads })
+  const record = await $.tool.call({ tool: 'mcp__shift__shift_read', reads })
   expect(String(record.result)).toContain('## Next')
   expect(String(record.result)).toContain('8 | HOLD-THIS')
   const docs = await $.tool.call({
@@ -224,8 +235,8 @@ test('batched reads through the host keep event metadata out of tool arguments',
   })
   expect(String(docs.result)).toContain('## Related')
   expect(String(docs.result)).toContain('## Usage')
-  const denied = await $.tool.call({ tool, action: 'read', reads, agentId: 'child' } as never)
-  expect(denied.deny).toContain('Only the main session')
+  const denied = await $.tool.call({ tool: 'mcp__shift__shift_read', reads, agentId: 'child' } as never)
+  expect(denied.deny).toContain('Workers can read')
 })
 
 test('the shift tool snapshots the letter and the project records, and accepts once', async ($, on) => {
@@ -233,12 +244,12 @@ test('the shift tool snapshots the letter and the project records, and accepts o
   const archive = stubSession(on, files)
   mock.clock(on, { now: AT })
 
-  const invalid = await $.tool.call({ tool: 'mcp__shift__shift', letter: '.shift/letter.md', after: 'continue' } as never)
+  const invalid = await $.tool.call({ tool: 'mcp__shift__shift', letter: 'letter', after: 'continue' } as never)
   expect(invalid.deny).toContain('Pass review')
   expect(archive.entries).toHaveLength(0)
   const answer = await $.tool.call({
     tool: 'mcp__shift__shift',
-    letter: '.shift/letter.md',
+    letter: 'letter',
     after: 'continue',
     review: 'no_changes_needed',
     about: 'ABOUT',
@@ -255,7 +266,7 @@ test('the shift tool snapshots the letter and the project records, and accepts o
 
   const again = await $.tool.call({
     tool: 'mcp__shift__shift',
-    letter: '.shift/letter.md',
+    letter: 'letter',
     after: 'wait',
     review: 'no_changes_needed',
     about: 'ABOUT',
@@ -270,7 +281,7 @@ test('the shift tool refuses without a board or a letter', async ($, on) => {
 
   const noBoard = await $.tool.call({
     tool: 'mcp__shift__shift',
-    letter: '.shift/letter.md',
+    letter: 'letter',
     after: 'wait',
     review: 'no_changes_needed',
     about: 'ABOUT',
@@ -293,7 +304,7 @@ test('records the project would commit go to its local exclude file, and the shi
 
   const answer = await $.tool.call({
     tool: 'mcp__shift__shift',
-    letter: '.shift/letter.md',
+    letter: 'letter',
     after: 'wait',
     review: 'no_changes_needed',
     about: 'ABOUT',
@@ -322,7 +333,7 @@ test('continue: after the turn the history is let go with the hold, and the lett
 
   await $.tool.call({
     tool: 'mcp__shift__shift',
-    letter: '.shift/letter.md',
+    letter: 'letter',
     after: 'continue',
     review: 'no_changes_needed',
     about: 'ABOUT',
@@ -376,7 +387,7 @@ test('continue: the message rides in the compaction history, and one line starts
 
   await $.tool.call({
     tool: 'mcp__shift__shift',
-    letter: '.shift/letter.md',
+    letter: 'letter',
     after: 'continue',
     review: 'no_changes_needed',
     about: 'ABOUT',
@@ -433,7 +444,7 @@ test('continue: an unrelated compaction neither takes the message nor settles th
 
   await $.tool.call({
     tool: 'mcp__shift__shift',
-    letter: '.shift/letter.md',
+    letter: 'letter',
     after: 'continue',
     review: 'no_changes_needed',
     about: 'ABOUT',
@@ -469,7 +480,7 @@ test('continue: a lost command response never causes a second let-go or an autom
     return { text: '' }
   })
   on('turn.complete', () => ({ text: '' }))
-  await $.tool.call({ tool: 'mcp__shift__shift', letter: '.shift/letter.md', after: 'continue', review: 'updated', about: 'ABOUT' })
+  await $.tool.call({ tool: 'mcp__shift__shift', letter: 'letter', after: 'continue', review: 'updated', about: 'ABOUT' })
   await $.turn.complete({ turnId: 't1', answer: 'ok', durationMs: 1, isAborted: false, reason: 'answer' })
   await clock.advance(500)
   expect(calls).toEqual([])
@@ -510,7 +521,7 @@ test('wait: a host skip leaves history intact', async ($, on) => {
   const clock = mock.clock(on, { now: AT })
   on('session.compact', () => ({ skip: 'unavailable' }))
   on('turn.complete', () => ({ text: '' }))
-  await $.tool.call({ tool: 'mcp__shift__shift', letter: '.shift/letter.md', after: 'wait', review: 'updated' })
+  await $.tool.call({ tool: 'mcp__shift__shift', letter: 'letter', after: 'wait', review: 'updated' })
   await $.turn.complete({ turnId: 't1', answer: 'ok', durationMs: 1, isAborted: false, reason: 'answer' })
   await clock.advance(500)
   expect(archive.entries[0]?.state).toBe('failed')
@@ -532,7 +543,7 @@ test('continue: a /compact that does not compact lets the history go the plain w
 
   await $.tool.call({
     tool: 'mcp__shift__shift',
-    letter: '.shift/letter.md',
+    letter: 'letter',
     after: 'continue',
     review: 'no_changes_needed',
     about: 'ABOUT',
@@ -561,7 +572,7 @@ test("the user's message while a shift is under way is held and goes after the l
 
   await $.tool.call({
     tool: 'mcp__shift__shift',
-    letter: '.shift/letter.md',
+    letter: 'letter',
     after: 'continue',
     review: 'no_changes_needed',
     about: 'ABOUT',
@@ -598,7 +609,7 @@ test('commands cannot compete with an accepted shift and input during replacemen
     sent.push(e.text)
     return { text: e.text }
   })
-  const args = { tool: 'mcp__shift__shift', after: 'continue', letter: '.shift/letter.md', review: 'updated', about: '' } as const
+  const args = { tool: 'mcp__shift__shift', after: 'continue', letter: 'letter', review: 'updated', about: '' } as const
   await $.tool.call(args)
   expect(archive.entries[0]?.about).toContain('description: fixing tests')
   for (const command of ['shift', 'unshift']) {
@@ -639,7 +650,7 @@ test('idle recovery cannot compact an aborted turn while the first timer is load
     sent.push(e.text)
     return { text: e.text }
   })
-  await $.tool.call({ tool: 'mcp__shift__shift', after: 'continue', letter: '.shift/letter.md', review: 'updated' })
+  await $.tool.call({ tool: 'mcp__shift__shift', after: 'continue', letter: 'letter', review: 'updated' })
   await $.turn.complete({ turnId: 'first', answer: '', durationMs: 1, isAborted: true, reason: 'aborted' })
   const typed = await $.prompt.submit({ text: 'Keep the request', origin: { kind: 'composer' }, wait: false })
   expect(typed.drop).toContain('waits for the shift')
@@ -676,7 +687,7 @@ test("wait: the letter rides along with the user's next prompt, once", async ($,
   })
   on('turn.complete', () => ({ text: '' }))
 
-  await $.tool.call({ tool: 'mcp__shift__shift', letter: '.shift/letter.md', after: 'wait', review: 'no_changes_needed', about: 'ABOUT' })
+  await $.tool.call({ tool: 'mcp__shift__shift', letter: 'letter', after: 'wait', review: 'no_changes_needed', about: 'ABOUT' })
   await $.turn.complete({ turnId: 't1', answer: 'ok', durationMs: 1, isAborted: false, reason: 'answer' })
   await clock.advance(500)
   await $.prompt.submit({ text: 'a notification', origin: { kind: 'unclassified' }, wait: false })
@@ -688,13 +699,13 @@ test("wait: the letter rides along with the user's next prompt, once", async ($,
   expect(String(contexts[1])).toContain('fixing tests')
   expect(String(contexts[1])).toContain(`<shift id="${ID}">`)
   expect(String(contexts[1])).toContain('<letter shift=')
-  expect(String(contexts[1])).toContain('<file path=".shift/BOARD.md">')
+  expect(String(contexts[1])).toContain('<shift-record name="board">')
   expect(String(contexts[1]).trimEnd().endsWith('</shift>')).toBe(true)
   expect(doctrine(['shift']).startsWith('<shift note=')).toBe(true)
   expect(String(contexts[1])).not.toContain('tasks/tests')
   const handed = String(contexts[1])
   expect(handed).toContain('No earlier shifts.')
-  expect(handed.indexOf('<file path=".shift/BOARD.md">')).toBeLessThan(handed.indexOf('<letter shift='))
+  expect(handed.indexOf('<shift-record name="board">')).toBeLessThan(handed.indexOf('<letter shift='))
   expect(handed).not.toContain(' · ABOUT')
   expect(contexts[2] ?? []).toEqual([])
   const compose = () => $.prompt.compose({ model: 'm', promptModel: 'm', surfaces: [], tools: [], outputStyle: null, traits: [] } as never)
@@ -797,7 +808,7 @@ test('precompute guides only the main summary and leaves the stretch and session
   on('command.register', () => ({ value: undefined as never }))
   await prompt()
   const original = await block()
-  expect(original).toContain('USER.md')
+  expect(original).toContain('decisions')
   files.set('/proj/.shift/USER.md', '# Owner decisions\n\n## Scope\n\n- FRESH RULE')
   tokens = 250_000
   await $.session.compact({ trigger: 'precompute', messages, instructions: 'prior' })
@@ -943,7 +954,7 @@ test('the history and guide tools answer', async ($, on) => {
   const guide = await $.tool.call({ tool: 'mcp__shift__shift_guide' })
   expect(String(guide.result)).toContain('four nonempty sections')
 
-  await $.tool.call({ tool: 'mcp__shift__shift', letter: '.shift/letter.md', after: 'wait', review: 'no_changes_needed', about: 'ABOUT' })
+  await $.tool.call({ tool: 'mcp__shift__shift', letter: 'letter', after: 'wait', review: 'no_changes_needed', about: 'ABOUT' })
   await $.turn.complete({ turnId: 't1', answer: 'ok', durationMs: 1, isAborted: false, reason: 'answer' })
   await clock.advance(500)
   const history = await $.tool.call({ tool: 'mcp__shift__shift_history' })
@@ -970,7 +981,7 @@ test('after Edit and Write the map follows, the toc and remarks come with the ne
   const edited = await $.tool.call({ tool: 'Edit', file_path: '/proj/docs/a.md', old_string: 'x', new_string: 'y' } as never)
   expect(edited.context).toBeUndefined()
   expect(files.get('/proj/docs/a.md')).not.toContain('<!-- toc -->')
-  const map = await $.tool.call({ tool: 'mcp__shift__shift_record', action: 'read', name: 'SHIFT.md' })
+  const map = await $.tool.call({ tool: 'mcp__shift__shift_read', name: 'map' })
   expect(String(map.result)).toContain('`docs/a.md` — A')
   expect(files.has('/proj/.shift/SHIFT.md')).toBe(false)
   const written = await $.tool.call({ tool: 'Write', file_path: '/proj/src/x.ts', content: '// docs/gone.md', agentId: 'child' } as never)
@@ -1033,14 +1044,14 @@ test('a shell interval cannot establish authorship of record changes', async ($,
 
   await bash()
   edit = () => files.set('/proj/.shift/USER.md', `${OWNER}\n- confirmed\n  Permanent`)
-  expect(String((await bash()).context)).toContain('USER.md` changed')
+  expect(String((await bash()).context)).toContain('decisions` changed')
   edit = () => files.set('/proj/.shift/BOARD.md', '## Goal\nthe mod')
-  expect(String((await bash()).context)).toContain('`.shift/BOARD.md`: The board lacks sections')
+  expect(String((await bash()).context)).toContain('`board`: The board lacks sections')
   edit = null
   files.set('/proj/.shift/USER.md', `${OWNER}\n- by the user's hand\n  Permanent`)
   const outside = String((await bash()).context)
-  expect(outside).toContain('`.shift/USER.md` changed outside your tools')
-  expect(outside).not.toContain('BOARD.md')
+  expect(outside).toContain('`decisions` changed outside your tools')
+  expect(outside).not.toContain('board')
   expect((await bash()).context).toBeUndefined()
 })
 
@@ -1133,7 +1144,7 @@ test('a shift accepted before the restore timer suppresses the wake but keeps ty
     expect(result.context?.[0]).toContain('fixing tests')
   }
   files.set('/proj/.shift/letter.md', LETTER.replace('fixing tests', 'Current snapshot'))
-  await $.tool.call({ tool: 'mcp__shift__shift', after: 'continue', letter: '.shift/letter.md', review: 'updated' })
+  await $.tool.call({ tool: 'mcp__shift__shift', after: 'continue', letter: 'letter', review: 'updated' })
   await clock.advance(200)
   expect(submitted).toEqual([])
   // The argument timer already held input but the accepting turn's end was missed.
@@ -1288,8 +1299,8 @@ test('a terminal worker receives the shared records, including after compaction'
   expect((await compose()).sections).toEqual(initial)
   const ask = async () => (await $.prompt.submit({ text: 'go', origin: { kind: 'composer' }, wait: false })).context?.join(' ') ?? ''
   const update = await ask()
-  expect(update).toContain('GLOSSARY.md')
-  expect(update).toContain('SHIFT.md')
+  expect(update).toContain('glossary')
+  expect(update).toContain('+ map')
   expect(update).not.toContain('Shared term.')
   expect(await ask()).not.toContain('Project knowledge updated')
   expect((await compose()).sections).toEqual(initial)
@@ -1368,7 +1379,7 @@ test('an interactive native child retains worker access when terminal lookup is 
   stubRoleStore(on)
   on('session.start', (_$, e) => e)
   await $.session.start({ cwd: '/proj', surface: 'terminal', isInteractive: true })
-  const read = { tool: 'mcp__shift__shift_read', path: '.shift/SHIFT.md' }
+  const read = { tool: 'mcp__shift__shift_read', name: 'map' }
   expect((await $.tool.call(read as never)).deny).toBeTruthy()
   expect((await $.tool.call({ ...read, agentId: 'child' } as never)).result).toBe('# Child map')
 })
@@ -1397,7 +1408,7 @@ test('native startup adds a filtered snapshot without requiring composition', as
   } as never)
   expect(composed.sections).toEqual([])
   files.set('/proj/.shift/USER.md', 'New worker rule')
-  const read = { tool: 'mcp__shift__shift_read', path: '.shift/SHIFT.md', agentId: 'child' }
+  const read = { tool: 'mcp__shift__shift_read', name: 'map', agentId: 'child' }
   expect(JSON.stringify((await $.tool.call(read as never)).context)).toContain('Project knowledge updated')
   expect((await $.tool.call(read as never)).context).toBeUndefined()
 })
@@ -1427,7 +1438,7 @@ test('a native child in a main session gets its own current map', async ($, on) 
   expect(initial[1]?.text).toContain('# Child map')
   expect(initial[1]?.text).toContain('Child rule.')
   expect(archive.contexts.map(row => row.session)).toEqual(['child'])
-  const read = { tool: 'mcp__shift__shift_read', path: '.shift/SHIFT.md', ...child }
+  const read = { tool: 'mcp__shift__shift_read', name: 'map', ...child }
   const reply = await $.tool.call(read as never)
   expect(reply.result).toBe('# Child map')
   expect((await $.tool.call({ ...read, section: 'Missing' } as never)).deny).toContain('Section missing')
@@ -1629,7 +1640,7 @@ test('settings turn the mod off in a project: no tools, no doctrine; without doc
   expect(registered).toContain('shift')
   expect((await compose()).sections.map(section => section.id)).toContain('shift:doctrine')
   const loaded = (await compose()).sections.find(section => section.id === 'shift:files')?.text
-  expect(loaded).toContain('<file path=".shift/USER.md">')
+  expect(loaded).toContain('<shift-record name="decisions">')
   expect(loaded).not.toContain('TASKS.md')
 
   expect(registered).toContain('doc_outline')
@@ -1677,9 +1688,8 @@ test("a resumed or cleared session reads the session's files again; shift_setup 
   files.set('/proj/.shift/USER.md', '# Owner decisions\n\n## Scope\n\n- NEW RULE')
   expect(await compose()).not.toContain('NEW RULE')
   expect(String((await $.tool.call({ tool: 'mcp__shift__shift_setup' })).result)).toContain(
-    "Changed or removed since this session's block was read: `.shift/USER.md`.",
+    "Changed or removed since this session's block was read: `decisions`.",
   )
-
   session = 'two'
   expect(await compose()).toContain('NEW RULE')
 })
@@ -1810,7 +1820,7 @@ for (const profile of ['sub', 'off'])
         ...child,
       })
       expect(JSON.stringify(prompt).includes('Shared marker')).toBe(profile === 'sub')
-      const direct = await $.tool.call({ tool: 'mcp__shift__shift_read', path: '.shift/SHIFT.md', ...child } as never)
+      const direct = await $.tool.call({ tool: 'mcp__shift__shift_read', name: 'map', ...child } as never)
       expect(Boolean(direct.deny)).toBe(profile === 'off')
       expect((await $.tool.call({ tool: 'mcp__shift__shift_start', ...child } as never)).deny).toBeTruthy()
     }
@@ -1826,8 +1836,7 @@ test('a dropped child prompt leaves one restore for the next parallel tool resul
   await $.classic.PostCompact({ trigger: 'auto', agent_id: 'child', session_id: 'sess', compact_summary: 'summary' })
   const dropped = await $.prompt.submit({ text: 'check', origin: { kind: 'composer' }, agentId: 'child', wait: false } as never)
   expect(dropped.drop).toBe('Cancelled')
-  const read = async () =>
-    (await $.tool.call({ tool: 'mcp__shift__shift_read', path: '.shift/SHIFT.md', agentId: 'child' } as never)).context
+  const read = async () => (await $.tool.call({ tool: 'mcp__shift__shift_read', name: 'map', agentId: 'child' } as never)).context
   const results = await Promise.all([read(), read()])
   expect(results.filter(Boolean)).toHaveLength(1)
   expect(JSON.stringify(results)).toContain('# Restored map')
@@ -1872,7 +1881,7 @@ for (const first of ['name', 'terminal'])
     drop = false
     const text = await submit()
     expect(archive.contexts.map(row => row.session)).toEqual(['sess'])
-    expect(text).toContain('Use shift_record')
+    expect(text).toContain('use shift_record')
     expect(text).toContain('# Named map')
     expect(text).toContain('Shared marker')
     expect(text).not.toContain('Hidden marker')
@@ -1880,7 +1889,7 @@ for (const first of ['name', 'terminal'])
     const edit = {
       tool: 'mcp__shift__shift_record',
       action: 'replace',
-      name: 'GLOSSARY.md',
+      name: 'glossary',
       revision: 'new',
       lines: 'all',
       replacement: '## Trial\nMeans: Test',
@@ -1892,11 +1901,11 @@ for (const first of ['name', 'terminal'])
     drop = true
     await submit()
     drop = false
-    const read = async () => (await $.tool.call({ tool: 'mcp__shift__shift_read', path: '.shift/SHIFT.md' } as never)).context
+    const read = async () => (await $.tool.call({ tool: 'mcp__shift__shift_read', name: 'map' } as never)).context
     const results = await Promise.all([read(), read()])
     expect(results.filter(Boolean)).toHaveLength(1)
     expect(JSON.stringify(results)).toContain('# Named map')
-    expect(JSON.stringify(results)).toContain('Use shift_record')
+    expect(JSON.stringify(results)).toContain('use shift_record')
     expect(archive.contexts.filter(row => row.kind !== 'read')).toHaveLength(2)
     const resume = async (access: string) => {
       files.set('/user/.shift/clients.toml', `[${MOD_HOST}.roles]\nwriter="${access}"`)
@@ -1910,13 +1919,13 @@ for (const first of ['name', 'terminal'])
     expect(changed).toContain('Your Shift access is read-only.')
     expect(changed).toContain('Tell the main agent what you found')
     expect(changed).not.toContain('Update only shared material')
-    expect(changed).not.toContain('Use shift_record')
+    expect(changed).not.toContain('use shift_record')
     expect(changed).not.toContain('# Named map')
     expect((await $.tool.call(edit as never)).deny).toBeTruthy()
     expect(await submit()).not.toContain('Your Shift access is read-only.')
     await resume('worker')
     const restored = await submit()
-    expect(restored).toContain('Use shift_record')
+    expect(restored).toContain('use shift_record')
     expect(restored).not.toContain('Your Shift access is read-only.')
     expect(restored).toContain('Update only shared material')
     expect(restored).not.toContain('# Named map')
@@ -2001,14 +2010,13 @@ test('keeping only the final reminder leaves the record notice for the next tool
   files.set('/proj/.shift/USER.md', OWNER + '\n- Changed\n  Permanent')
   tokens = 170_000
   await $.prompt.submit({ text: 'go', origin: { kind: 'composer' }, wait: false })
-  expect(offered.some(entry => entry.includes('USER.md') && !entry.includes('Shift now'))).toBe(true)
+  expect(offered.some(entry => entry.includes('decisions') && !entry.includes('Shift now'))).toBe(true)
   expect(offered.some(entry => entry.includes('Shift now'))).toBe(true)
   const result = await run()
   expect(result).not.toContain('Shift now')
-  expect(result).toContain('USER.md')
-  expect(await run()).not.toContain('USER.md')
+  expect(result).toContain('decisions')
+  expect(await run()).not.toContain('decisions')
 })
-
 test('summary readings refresh on demand and across models without a breakdown on every tool', async ($, on) => {
   let summary: { isAutoCompactEnabled: boolean; autoCompactThreshold?: number } | undefined
   let calls = 0

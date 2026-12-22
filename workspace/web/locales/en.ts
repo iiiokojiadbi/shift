@@ -241,7 +241,7 @@ export default {
   ownerRule: 'Rule',
   ownerNewRule: 'Write a new rule…',
   ownerBuiltIn: 'Built-in',
-  builtInPreview: 'Shift puts these rules first in USER.md for the selected role. They cannot be edited or removed.',
+  builtInPreview: 'Shift shows these rules before the user’s decisions for the selected role. They cannot be edited or removed.',
   ownerPermanent: 'Permanent',
   ownerTemporary: 'Temporary',
   ownerUntil: 'Until',

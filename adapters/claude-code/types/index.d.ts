@@ -124,11 +124,9 @@ declare module 'claude-code' {
       name?: string
       path?: string
       revision?: string
-      numbered?: boolean
       lines?: string
       find?: string
       replacement?: string
-      reads?: Array<{ name: string; section?: string; numbered?: boolean }>
       sections?: string[]
       edits?: Array<{ lines: string; replacement: string } | { section: string; replacement?: string; append?: string }>
       section?: string
@@ -138,16 +136,22 @@ declare module 'claude-code' {
       count?: number
       id?: string
       other?: string
-      file?: string
+      name?: string
       query?: string
     }
     mcp__shift__shift_status: Record<never, never>
     mcp__shift__shift_setup: { section?: 'backup' | 'migration' | 'runtime' | 'tasks' | 'sbd' }
     mcp__shift__shift_read:
       | { path: string; section?: string; numbered?: boolean }
+      | { name: string; section?: string; sections?: string[]; numbered?: boolean }
       | { ids: string[] }
-      | { reads: Array<{ id: string } | { path: string; section?: string; numbered?: boolean }>; partial?: boolean }
-    mcp__shift__doc_outline: { path?: string; id?: string; section?: string; filter?: string; page?: number }
+      | {
+          reads: Array<
+            { id: string } | { name: string; section?: string; numbered?: boolean } | { path: string; section?: string; numbered?: boolean }
+          >
+          partial?: boolean
+        }
+    mcp__shift__doc_outline: { name?: string; path?: string; id?: string; section?: string; filter?: string; page?: number }
     mcp__shift__docs_mentioning: { file: string } | { files: string[] }
   }
 

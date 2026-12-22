@@ -282,7 +282,9 @@ async function contextFor(input: Fields, project: Project, state: HookState, res
     if (kept ? !kept.current : state.doctrineHash !== undefined && state.doctrineHash !== doctrineHash) {
       const level = state.level ?? 3
       const rules =
-        (kept ? kept.rulesLevel : state.rulesLevel) === level ? null : fileBlock(project.settings.files.owner, builtInRules.main[level])
+        (kept ? kept.rulesLevel : state.rulesLevel) === level
+          ? null
+          : fileBlock(project.settings.files.owner, builtInRules.main[level], 'decisions')
       if (rules) notes.unshift(rules)
       notes.unshift(start.doctrine)
       await observeContext(project, 'codex', project.actor, resume ? 'session-start' : 'prompt', {
@@ -628,7 +630,7 @@ export async function runHook(
           event === 'SubagentStart' ? 'subagent-start' : child ? 'compaction' : 'session-start',
           block.memory.observation,
         )
-      const rules = permissions && fileBlock(project.settings.files.owner, block.rules)
+      const rules = permissions && fileBlock(project.settings.files.owner, block.rules, 'decisions')
       if (rules) await observeContext(project, 'codex', identifier, 'session-start', { ...block.memory.observation, files: rules })
       const additionalContext = [fresh && block.text, permissions && block.memory.observation.doctrine, rules, block.notice]
         .filter(Boolean)

@@ -1,6 +1,6 @@
 import { docsReport } from './docs'
 import { currentWorkProblem, sessionFiles, staleLayout } from './flows'
-import { BOARD, GUIDE_TOOL, MOD, SETTINGS } from './layout'
+import { GUIDE_TOOL, MOD, SETTINGS } from './layout'
 import { formatK } from './markdown'
 import { migrationChecks, migrationInventory } from './migration'
 import { OWNER_HIGH, OWNER_REVIEW, ownerBudget } from './owner-budget'
@@ -35,36 +35,48 @@ export async function setupReport(project: Project, loaded: string | null, level
   const doctrineChars = sessionDoctrine(settings, level).doctrine.length
   // The files the block held, each tag where a block starts — after the block's opening or a file's end — so a
   // record's own example of a tag is no file.
-  const held = [...(loaded ?? '').matchAll(/(?:^<[^\n]*>|<\/file>)\n+<file path="([^"]+)">\n/g)].map(found => found[1] ?? '')
-  const gone = held.filter(path => !files.some(file => file.path === path))
+  const held = [...(loaded ?? '').matchAll(/(?:^<[^\n]*>|<\/(?:file|shift-record)>)\n+<(?:file path|shift-record name)="([^"]+)">\n/g)].map(
+    found => found[1] ?? '',
+  )
+  const gone = held.filter(key => !files.some(file => file.path === key || file.name === key))
   const stale = [
-    ...(loaded === null ? [] : files.filter(file => !loaded.includes(fileBlock(file.path, file.text))).map(file => file.path)),
+    ...(loaded === null
+      ? []
+      : files
+          .filter(
+            file =>
+              !loaded.includes(fileBlock(file.path, file.text, file.name)) &&
+              !(file.name && loaded.includes(fileBlock(file.path, file.text))),
+          )
+          .map(file => file.name ?? file.path)),
     ...gone,
   ]
   const none = !settings.enabled
     ? 'None: the mod is off here, `enabled = false`.'
     : (await staleLayout(project)) !== null
       ? 'None: the records are in an older layout; see the Records section.'
-      : `None yet: none of ${[settings.files.shift, settings.files.owner, settings.files.glossary].map(path => `\`${path}\``).join(', ')} is here.`
+      : 'No map, decisions or glossary yet.'
   const shown = settings.enabled ? doctrineChars : 0
   const owner = files.some(f => f.path === settings.files.owner)
     ? await project.store.read(`${project.root}/${settings.files.owner}`)
     : null
   const budget = owner ? await ownerBudget(project, owner) : null
   const block = [
-    ...(files.length === 0 ? [none] : files.map(file => `- \`${file.path}\` — ${weight(fileBlock(file.path, file.text).length)}`)),
+    ...(files.length === 0
+      ? [none]
+      : files.map(file => `- \`${file.name ?? file.path}\` — ${weight(fileBlock(file.path, file.text, file.name).length)}`)),
     ...(settings.enabled ? [`- the doctrine, the system prompt's "Shift" section — ${weight(doctrineChars)}`] : []),
-    `- in all — ${weight(shown + files.reduce((sum, file) => sum + fileBlock(file.path, file.text).length, 0))}; tokens are estimated at ${CHARS_PER_TOKEN} characters each, more for text that is not English`,
+    `- in all — ${weight(shown + files.reduce((sum, file) => sum + fileBlock(file.path, file.text, file.name).length, 0))}; tokens are estimated at ${CHARS_PER_TOKEN} characters each, more for text that is not English`,
     '',
     ...(budget
       ? [
-          `USER by role (${budget.estimated ? 'estimate' : 'o200k_base'}) — main ${budget.main}, worker ${budget.worker} tokens. Review at ${OWNER_REVIEW} and ${OWNER_HIGH}. Delivery stays complete.`,
+          `Decisions by role (${budget.estimated ? 'estimate' : 'o200k_base'}) — main ${budget.main}, worker ${budget.worker} tokens. Review at ${OWNER_REVIEW} and ${OWNER_HIGH}. Delivery stays complete.`,
           '',
         ]
       : []),
     stale.length === 0
       ? "This session's block matches them."
-      : `Changed or removed since this session's block was read: ${stale.map(path => `\`${path}\``).join(', ')}. The block is read at a session's start and after each shift, so the changes reach it after the next shift or in a new session; read the files themselves meanwhile.`,
+      : `Changed or removed since this session's block was read: ${stale.map(path => `\`${path}\``).join(', ')}. The block is read at a session's start and after each shift, so the changes reach it after the next shift or in a new session; use shift_read for the latest text.`,
   ].join('\n')
   // The tree shows the records where they are by default; the settings may keep some elsewhere.
   const moved = (['owner', 'glossary', 'shift'] as const)
@@ -112,9 +124,8 @@ async function recordsState(project: Project): Promise<string> {
   const stale = await staleLayout(project)
   if (stale !== null) return stale
   const work = await readRecords(project)
-  if (work === null) return `No board yet: create ${BOARD} using ${GUIDE_TOOL}(section="board") before the first shift.`
+  if (work === null) return `No board yet: create the board using ${GUIDE_TOOL}(section="board") before the first shift.`
   const problem = await currentWorkProblem(project, work)
-
   return problem === null
     ? 'They pass every check a shift makes of the records, but whether anything changed since the last shift; the letter is checked by the shift itself.'
     : `A shift would refuse them now: ${problem}`

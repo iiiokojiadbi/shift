@@ -768,7 +768,7 @@ const plugin: Definition = {
         session.hold ??
         (pending === null || (await discarded(project, pending).catch(() => true)) ? undefined : compactInstructions(pending))
       if ((await sessionRole(event.sessionID)) !== 'main') return
-      const text = hold ?? unassistedInstructions(project.settings.files)
+      const text = hold ?? unassistedInstructions()
       event.system.push({ type: 'text', text })
     })
 

@@ -2,6 +2,7 @@ import { workerAccess } from './docs'
 import { DIR, KNOWLEDGE } from './layout'
 import { keepRecordsOut } from './privacy'
 import type { Project } from './project'
+import { agentName, recordFile } from './record-names'
 import { checkKnowledge, isMechanism, mechanismSources } from './records'
 import { archiveCall } from './saved'
 import { hasSourceProof, saveSources, sourceAccess, sourceReports } from './sources'
@@ -56,8 +57,9 @@ export async function mechanismNotice(project: Project, path: string, text: stri
 }
 
 export async function verifyMechanism(project: Project, raw: Record<string, unknown>) {
-  const path = `${DIR}/${String(raw.name)}`
-  if (!isMechanism(path) || project.problem) throw Error('Choose knowledge/mechanism-<subject>.md in a configured project.')
+  const file = recordFile(raw.name)
+  const path = `${DIR}/${file}`
+  if (!isMechanism(path) || project.problem) throw Error('Choose mechanism:<subject> in a configured project.')
   const text = await project.store.read(`${project.root}/${path}`)
   if (!text) throw Error('Save the mechanism before inspecting it.')
   const entry = await request(project, path, text)
@@ -76,11 +78,16 @@ export async function verifyMechanism(project: Project, raw: Record<string, unkn
     const draft = { path, reason: row.reason, sources }
     if (raw.action === 'inspect') {
       const preview = await saveSources(project, draft)
-      return preview.revision + '\n' + JSON.stringify(draft) + '\nReview the explanation and repeat its verification before confirming.'
+      return (
+        preview.revision +
+        '\n' +
+        JSON.stringify({ name: raw.name, reason: row.reason, sources }) +
+        '\nReview the explanation and repeat its verification before confirming.'
+      )
     }
     if (typeof raw.revision !== 'string') throw Error('Pass the revision from inspect.')
     await saveSources(project, draft, raw.revision)
-    return entry.file + ' confirmed.'
+    return `${agentName(file)} confirmed.`
   }
   if (!(await sourceAccess(project)(entry.sources.map(path => ({ path }))))) throw Error('Choose visible project entry points.')
   if (raw.action === 'inspect') {
@@ -92,9 +99,8 @@ export async function verifyMechanism(project: Project, raw: Record<string, unkn
   const kept = await keepRecordsOut(project, 'history')
   if ('deny' in kept) throw Error(kept.deny)
   await archiveCall(project, { action: 'mechanism-confirm', key: raw.revision, ...entry })
-  return `${entry.file} confirmed.`
+  return `${agentName(file)} confirmed.`
 }
-
 // Include older mechanisms in explicit reverse lookups without creating
 // bindings, inventing a verification reason or changing their baselines.
 export async function sourceInventory(project: Project, query: string | string[] = []) {

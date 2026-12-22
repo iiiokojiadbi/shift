@@ -139,8 +139,8 @@ test('the setup report: every key with its value here and its version, and which
   expect(fresh).toContain('- `[docs] max_lines` = unset — default, since 0.5.0:')
   expect(fresh).toContain('- `enabled` = true — default, since 0.2.9:')
   const user = (await sessionFiles(project, { refresh: false })).find(file => file.path === '.shift/USER.md')!
-  const length = `<file path="${user.path}">\n${user.text}\n</file>`.length
-  expect(fresh).toContain(`- \`.shift/USER.md\` — ${formatK(length)} characters, ~${Math.round(length / 4)} tokens`)
+  const length = `<shift-record name="decisions">\n${user.text}\n</shift-record>`.length
+  expect(fresh).toContain(`- \`decisions\` — ${formatK(length)} characters, ~${Math.round(length / 4)} tokens`)
   const chars = sessionDoctrine(project.settings).doctrine.length
   expect(fresh).toContain(
     `- the doctrine, the system prompt's "Shift" section — ${formatK(chars)} characters, ~${Math.round(chars / 4)} tokens`,
@@ -148,13 +148,13 @@ test('the setup report: every key with its value here and its version, and which
   expect(fresh).toMatch(/- in all — \d+K characters/)
   expect(fresh).toContain("This session's block matches them.")
   expect(fresh).toContain('## Documents\n\nNo remarks.')
-  expect(fresh).toContain('## Records\n\nNo board yet: create .shift/BOARD.md')
+  expect(fresh).toContain('## Records\n\nNo board yet: create the board')
 
   const loaded = renderSessionFiles(await sessionFiles(await at(store)))
   store.files.set(`${R}/USER.md`, '# Owner decisions\n\n## Scope\n\n- new')
-  expect(await setupReport(await at(store), loaded)).toContain("Changed or removed since this session's block was read: `.shift/USER.md`.")
+  expect(await setupReport(await at(store), loaded)).toContain("Changed or removed since this session's block was read: `decisions`.")
   store.files.delete(`${R}/USER.md`)
-  expect(await setupReport(await at(store), loaded)).toContain("Changed or removed since this session's block was read: `.shift/USER.md`.")
+  expect(await setupReport(await at(store), loaded)).toContain("Changed or removed since this session's block was read: `decisions`.")
   store.files.set(`${R}/USER.md`, '# Owner decisions\n\n## Scope\n\n- new')
   store.files.set(`${R}/BOARD.md`, '## Goal\n\nthe mod')
   expect(await setupReport(await at(store), null)).toContain('## Records\n\nA shift would refuse them now: The board lacks sections')
@@ -179,13 +179,13 @@ test('setup lists every missing section summary and still checks knowledge with 
   const report = await setupReport(project, null)
   const gaps = report.split('Sections missing a map summary:')[1]?.split('## Files')[0] ?? ''
   for (let i = 0; i < 12; i++) expect(gaps).toContain(`\`docs/file${i}.md\` — Legacy`)
-  expect(gaps).toContain('`.shift/knowledge/traps.md` — Recovery')
+  expect(gaps).toContain('`traps` — Recovery')
   expect(gaps).not.toMatch(/Excluded|Archived|Current|Details|Builds/)
   expect(await docsReport(project)).not.toContain('Sections missing a map summary')
   store.files.set(SETTINGS, '[docs]\ndirs = []')
   const off = await setupReport(await at(store), null)
   expect(off).toContain('Off: `[docs] dirs = []`')
-  expect(off).toContain('`.shift/knowledge/traps.md` — Recovery')
+  expect(off).toContain('`traps` — Recovery')
   expect(off).not.toContain('docs/file11.md')
 })
 
@@ -293,7 +293,7 @@ test('documentation depth applies to walks, edits and mapped reads, including ex
 test('private knowledge hints are projected only after both map entries pass the worker filter', async () => {
   const file = '.shift/knowledge/traps.md'
   const document = 'docs/guide.md'
-  const hint = '↳ traps.md → Verify'
+  const hint = '↳ traps → Verify'
   const store = memoryStore(
     started({
       [SETTINGS]: 'schema_version = 3\ncommit = true\n[docs]\ndirs = ["docs"]',
@@ -356,7 +356,7 @@ test('experience can guide a runbook without mapped docs and both endpoints resp
   const project = await at(store)
   await sessionFiles(project)
   const map = () => readMapped(project, '.shift/SHIFT.md', undefined, 'worker')
-  const hint = '↳ experience-build.md → Verify'
+  const hint = '↳ experience:build → Verify'
   expect(await map()).toContain(`  - Testing\n    ${hint}`)
   expect(await readMapped(project, document)).not.toContain(hint)
   for (const hidden of [file, document]) {

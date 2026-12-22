@@ -49,7 +49,7 @@ test('instruction previews match startup and every requested guide section witho
     expect(preview.guides.map(row => row.section)).toEqual([...GUIDE_SECTIONS])
     for (const level of [1, 2, 3] as const) {
       expect(preview.main[level]).toEqual(sessionDoctrine(project.settings, level).doctrine)
-      expect(preview.main[level]).toContain('rules.md')
+      expect(preview.main[level]).toContain('`decisions`')
       for (const { section, text } of preview.guides) {
         const reply = await guide.run(
           { section },
@@ -81,6 +81,9 @@ test('prepared context separates whole files and preserves examples inside them'
     { path: 'empty.md', text: '' },
   ]
   expect(contextFiles(files)).toEqual(expected)
+  const named = '<shift-record name="map">\n' + body + '\n</shift-record>'
+  expect(contextFiles(named + '\n\n' + files)).toEqual([{ path: 'map', text: body }, ...expected])
+  expect(contextFiles(named.replace('</shift-record>', '</file>'))).toEqual([])
   const counts = 'Cases · To Do 3 · Hold 2 · In Progress 1 | Idea groups 4'
   const parts = sessionParts(`<shift note="loaded">\n\n${files}\n\n</shift>\n\n<shift note="${counts}"/>`)
   expect(contextFiles(parts.block)).toEqual(expected)

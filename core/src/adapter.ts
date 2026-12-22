@@ -26,16 +26,21 @@ export function normalizeReadInput(name: string, args: Record<string, unknown>) 
     const { i: _intent, ...batch } = args
     return batch
   }
-  if (name !== 'shift_read' && !(name === 'shift_record' && args.action === 'read')) return args
+  if (name !== 'shift_read') return args
   const { i: _intent, reads, ...single } = args
-  if (name === 'shift_read' && single.partial === false) delete single.partial
-  if (name === 'shift_read' && Array.isArray(single.ids)) {
-    if (!single.ids.length && (single.path || Array.isArray(reads))) delete single.ids
+  if (single.name === '') delete single.name
+  if (single.path === '') delete single.path
+  if (Array.isArray(single.sections) && single.sections.length === 0) delete single.sections
+  if (single.partial === false) delete single.partial
+  if (Array.isArray(single.ids)) {
+    if (!single.ids.length && (single.name || single.path || Array.isArray(reads))) delete single.ids
     else if (
       single.ids.length &&
       single.partial === undefined &&
       (!Array.isArray(reads) ? reads === undefined : !reads.length) &&
-      (single.path === '' || single.path === undefined) &&
+      single.path === undefined &&
+      single.name === undefined &&
+      single.sections === undefined &&
       (single.section === '' || single.section === undefined) &&
       (single.numbered === false || single.numbered === undefined)
     )
@@ -43,17 +48,24 @@ export function normalizeReadInput(name: string, args: Record<string, unknown>) 
   }
   if (single.section === '') delete single.section
   if (!Array.isArray(reads)) return reads === undefined ? single : args
-  const key = name === 'shift_read' ? 'path' : 'name'
-  if (!reads.length && single[key]) return single
-  const batch = reads.map(row => (row?.section === '' ? { ...row, section: undefined } : row))
+  if (!reads.length && (single.name || single.path)) return single
+  const batch = reads.map(row => {
+    if (!row || typeof row !== 'object') return row
+    const item = { ...row }
+    for (const k of ['section', 'name', 'path', 'id']) if (item[k] === '') delete item[k]
+    if (item.id && item.numbered === false) delete item.numbered
+    return item
+  })
   const first = batch[0]
   if (
     first &&
-    (single[key] === undefined || single[key] === '' || single[key] === first[key]) &&
+    (single.name === undefined || single.name === first.name) &&
+    (single.path === undefined || single.path === first.path) &&
     (single.section === undefined || single.section === first.section) &&
     (single.numbered === undefined || single.numbered === false || (single.numbered === true && first.numbered === true))
   ) {
-    delete single[key]
+    delete single.name
+    delete single.path
     delete single.section
     delete single.numbered
   }

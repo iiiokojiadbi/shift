@@ -1,14 +1,13 @@
 import type { SupportLevel } from '../types'
 
 const lookup = 'Before investigating, check what the project already knows and whether it applies here.'
-const author = `- Keep documentation and notes current as you work. When a finding changes your next step and will help again, record it now. State what you checked, the limits of the conclusion and how to verify it.
+const author = `- Use Shift as part of the task. As soon as you verify a reusable finding, update the relevant document or Shift note. State where it applies and how to check it. Skip duplicates. The next person may have the project but none of this conversation.
 - If the right place was hard to find, leave a route to it. Recheck affected guidance when its sources change.`
 const report = 'Tell the main agent what you found, where it applies, how to check it and what needs updating.'
 
 function rules(body: string) {
-  return `## Built-in Shift rules (read-only)\n\n${body}`
+  return `## Working with Shift\n\n${body}`
 }
-
 const main = `- ${lookup}\n${author}\n- `
 
 export const builtInRules = {

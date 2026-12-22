@@ -243,7 +243,7 @@ export default {
   ownerRule: 'Правило',
   ownerNewRule: 'Напишите новое правило…',
   ownerBuiltIn: 'Встроенные',
-  builtInPreview: 'Shift добавляет эти правила в начало USER.md для выбранной роли. Их нельзя изменить или удалить.',
+  builtInPreview: 'Для выбранной роли Shift показывает эти правила перед решениями пользователя. Правила нельзя изменить или удалить.',
   ownerPermanent: 'Постоянные',
   ownerTemporary: 'Временные',
   ownerUntil: 'Условие завершения —',

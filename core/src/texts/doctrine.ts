@@ -2,24 +2,18 @@ import { TOC_END, TOC_START } from '../docs'
 import {
   ABOUT_MAX,
   atPlaces,
-  BOARD,
   BOARD_MAX_LINES,
   BOARD_SECTIONS,
-  GLOSSARY,
   GUIDE_TOOL,
   KINDS,
-  KNOWLEDGE,
   KNOWLEDGE_MAX_LINES,
-  LETTER,
   LETTER_SECTIONS,
   MENTIONS_TOOL,
   MOD,
   OUTLINE_TOOL,
-  OWNER,
   READ_TOOL,
   RECORD_TOOL,
   SETUP_TOOL,
-  SHIFT_FILE,
 } from '../layout'
 import type { Placement, Settings } from '../settings'
 import type { SupportLevel } from '../types'
@@ -59,10 +53,10 @@ const REVIEW_OWNER =
   'Before a shift or when a decision changes, review affected rules only. Revise in place. Remove rules once their conditions are clearly met. Ask about ambiguity only if it affects your next action.'
 const TASK_TRACKING =
   'Track cases and ideas in Shift with the sft CLI. Check cases.language with sft settings --json. Find work with sft case list, read sft case show ID --json, then update the card with its current revision and record the verified result. Use sft idea for thoughts before committing to work. For one list item use sft case item or sft idea item. Writes return a short receipt. Request --json only when you need the full result. Run sft for the command map and sft case edit --help for flags and examples.'
-const OWNER_PLACEMENT = `\`${OWNER}\` holds project-wide user rules. Record what the user requires. Omit explanations of Shift defaults. Never copy built-in rules into this record. Keep case decisions and evidence on the card.`
+const OWNER_PLACEMENT = `\`decisions\` holds project-wide user rules. Record what the user requires. Omit explanations of Shift defaults. Never copy built-in rules into this record. Keep case decisions and evidence on the card.`
 const OWNER_FORMAT =
   'Read the full record before editing. The session copy is filtered. Follow each bullet with Permanent (all) or Until <observable outcome>. For targeted groups repeat Permanent main or Permanent worker per rule. Keep older mixed recipients unless explicitly changed. Optionally prefix that line with [tasks ID, ID] · to link cards.'
-const CLOSE_CASE = `When closing a case, preserve any lasting project rule in \`${OWNER}\` and useful knowledge according to the project's documentation rules. Remove expired rules and empty groups without separate approval.`
+const CLOSE_CASE = `When closing a case, preserve any lasting project rule in \`decisions\` and useful knowledge according to the project's documentation rules. Remove expired rules and empty groups without separate approval.`
 const SECTION_SUMMARIES = `When you create or edit a \`##\` section in an active mapped document or a local runbook or experience file, put a one-line summary on the next nonblank line after the heading. Use \`<!-- shift:summary Read before changing delivery during a shift. -->\` and say when to open the section. When revising a section, check the summary against the finished text and update it if the meaning changed. When a section matches your situation, open it with \`${READ_TOOL}\` before acting.`
 const NEXT_CONTENT = 'the known result so far, the next concrete action and how to tell when that action is complete'
 
@@ -82,20 +76,20 @@ Group rules under ## headings. Keep one independent requirement per bullet. Remo
 
 ${CLOSE_CASE} ${REVIEW_OWNER}`
 
-const OWNER_LEGACY = `A closed case settles an expiry condition when the rule names that closure. Keep an uncertain rule in force until it is clarified. Remove exact duplicates of standing instructions. Keep one-off requests in the letter or on the case card. An existing free-form record can cross its first shift and later shifts while it matches the latest saved USER. Convert the whole record on edit.`
+const OWNER_LEGACY = `A closed case settles an expiry condition when the rule names that closure. Keep an uncertain rule in force until it is clarified. Remove exact duplicates of standing instructions. Keep one-off requests in the letter or on the case card. An existing free-form record can cross its first shift and later shifts while it matches the latest saved decisions. Convert the whole record on edit.`
 
-const KNOWLEDGE_RULES = `At first verification, record what you would otherwise rediscover. Update an existing topic first. Keep one-offs on the case, hypotheses in Unverified, private details local and terms in \`${GLOSSARY}\`.
+const KNOWLEDGE_RULES = `At first verification, record what you would otherwise rediscover. Update an existing topic first. Keep one-offs on the case, hypotheses in Unverified, private details local and terms in \`glossary\`.
 
-In \`${KNOWLEDGE}/\` use one file per subject, frontmatter kind and about. No dates. Limit files to ${KNOWLEDGE_MAX_LINES} lines.
-- runbook-<subject>.md: trigger, steps and outcome. Each ### task needs a command or **Steps.**, then ${KINDS.runbook.join(' and ')}.
-- experience-<subject>.md: symptom and remedy. Each ### entry needs ${KINDS.experience.join(' and ')}. Preserve legacy formats.
-- mechanism-<subject>.md: explain hard-to-trace code. Refine the same record as you learn more. See shift_guide(section="mechanism"). Keep it self-contained. No links to docs or section hints.
+Use one named record per subject with kind and about in frontmatter. No dates. Limit records to ${KNOWLEDGE_MAX_LINES} lines.
+- runbook:<subject>: trigger, steps and outcome. Each ### task needs a command or **Steps.**, then ${KINDS.runbook.join(' and ')}.
+- experience:<subject>: symptom and remedy. Each ### entry needs ${KINDS.experience.join(' and ')}. Preserve legacy formats.
+- mechanism:<subject>: explain hard-to-trace code. Refine the same record as you learn more. See shift_guide(section="mechanism"). Keep it self-contained. No links to docs or section hints.
 
 For runbook and experience use ## topics with shift:summary hints. Use sft link --help for links to mapped documents or from experience to a runbook. Correct stale knowledge on use. Bind claims to code with sft source --help. Explain your check. Use sft sources PATH... for dependents or --focus for starting points. Reserve "focus":true for up to three precise selections worth opening first.`
 
 const MECHANISM_RULES = `Save yourself a second investigation. Read the existing mechanism first. If a step is unclear or you verify an exception, refine it in place and recheck it. Write a new one in your own words only for a distinct, hard-to-trace behavior that lacks a clear explanation.
 
-Save knowledge/mechanism-<subject>.md with kind: mechanism and about in frontmatter. Give it a # title and scope. Under ## Entry points use only bullets, one per key file:
+Save mechanism:<subject> with kind: mechanism and about in frontmatter. Give it a # title and scope. Under ## Entry points use only bullets, one per key file:
 - \`src/session.ts\` — resume checks for a pending letter
 
 In ## Flow explain steps or components and what must hold, e.g. a lost letter retries until acknowledged. Under ## Verification give a check and expected result. No links or section hints.
@@ -112,11 +106,11 @@ ${SHADOW_OVERVIEW} Keep shared facts in the source so someone with a fresh check
 
 ### Find the answer
 
-Shift checks files during use, without a background watcher. The startup map stays in the conversation as delivered. Changes arrive as notices. Read ${READ_TOOL}(path="${SHIFT_FILE}") for the current full map. Large outlines can fold to fit the startup budget. Open its outline to see what was left out.
+Shift checks files during use, without a background watcher. The startup map stays in the conversation as delivered. Changes arrive as notices. Read ${READ_TOOL}(name="map") for the current full map. Large outlines can fold to fit the startup budget. Open its outline to see what was left out.
 
 ${ADDRESS_ADVICE} Use ${OUTLINE_TOOL}(path="./") to browse folders or ${OUTLINE_TOOL}(path="docs/auth.md") for headings and line numbers. Read by path and a unique title or heading path such as Users → Refresh. Use paths in shared links because short addresses belong to this working tree.
 
-Use ${READ_TOOL}(reads=[{id:"125b"},{path:"docs/auth.md",numbered:true}]) to mix addresses and paths. Set partial=true to keep successful reads if another fails.
+Use ${READ_TOOL}(reads=[{id:"125b"},{name:"board"},{path:"docs/auth.md",numbered:true}]) to mix addresses, records and paths. Set partial=true to keep successful reads if another fails.
 
 ### Check changed documents
 
@@ -156,7 +150,7 @@ Prepare the current source to annotate or pin it again. An inspection revision s
 
 const NATIVE_DOCS = 'Native documentation. Follow project conventions. Update shared docs with code. Keep them usable without Shift.'
 
-const GLOSSARY_RULES = `Use \`${GLOSSARY}\` for project vocabulary and meanings agreed with the user. Leave built-in Shift terms in ${GUIDE_TOOL}(section="terms"). Skip general programming terms.
+const GLOSSARY_RULES = `Use \`glossary\` for project vocabulary and meanings agreed with the user. Leave built-in Shift terms in ${GUIDE_TOOL}(section="terms"). Skip general programming terms.
 
 \`\`\`
 ## Depot
@@ -169,7 +163,7 @@ Unconfirmed: Do temporary collection points count?
 
 Write an article when a term comes up. Use one line per field. Means defines the term in one or two sentences. Add Variants for other spellings, Avoid for misleading names and Where for scope. Use English labels and the term's own language for its meaning. Flag an inferred meaning with Unconfirmed, ask the user and remove that line once confirmed.`
 
-const SHIFT_RULES = `\`${SHIFT_FILE}\` is how this project keeps its knowledge: rules written on the user's word — where each kind of knowledge goes, how the documents are kept — and a map of the documents the mod writes between its markers. The map lists each document the settings name — a folder of them, or one such as \`AGENTS.md\` — with its \`description:\` (frontmatter: what is in the file and when to open it) and its \`##\` sections. With \`archived: true\` in its frontmatter, the entry shows its path, archive status, description and pins. Use \`${OUTLINE_TOOL}\` for its sections. A document without a description shows as such — give it one. A folder or a document of the settings with nothing to list is named in the map as \`no such folder\`, \`no documents\` or \`no such file\`: the project has no docs there, do not go searching. With \`[docs] dirs = []\` project documentation is off. Local knowledge topics remain in the map and can be read with \`${READ_TOOL}\`.
+const SHIFT_RULES = `\`map\` is how this project keeps its knowledge: rules written on the user's word — where each kind of knowledge goes, how the documents are kept — and a map of the documents the mod writes between its markers. The map lists each document the settings name — a folder of them, or one such as \`AGENTS.md\` — with its \`description:\` (frontmatter: what is in the file and when to open it) and its \`##\` sections. With \`archived: true\` in its frontmatter, the entry shows its path, archive status, description and pins. Use \`${OUTLINE_TOOL}\` for its sections. A document without a description shows as such — give it one. A folder or a document of the settings with nothing to list is named in the map as \`no such folder\`, \`no documents\` or \`no such file\`: the project has no docs there, do not go searching. With \`[docs] dirs = []\` project documentation is off. Local knowledge topics remain in the map and can be read with \`${READ_TOOL}\`.
 
 ${SECTION_SUMMARIES}
 
@@ -190,14 +184,14 @@ ${level === 1 ? '' : MAIN_SHIFT + ' '}Workers and built-in subagents get a filte
 
 ${shiftTerms(shadow)}
 
-Read or create ${BOARD} at startup. Maintain a short working letter. On return check Next against the board.
+At startup use ${READ_TOOL}(name="board") unless supplied. Create missing boards. Keep a short working letter. Check Next against the board.
 ${shiftCycle(level)}
 
-Follow the ${SHIFT_FILE} map. ${knowledgePlacement(knowledge)} Open relevant sections and ↳ links with ${READ_TOOL} to see warnings. ${docs}
+Use the supplied map. Refresh with ${READ_TOOL}(name="map"). Shift names are not file paths. ${knowledgePlacement(knowledge)} Open relevant sections and ↳ links with ${READ_TOOL} to see warnings. ${docs}
 Under ## in ${managed ? 'managed docs, ' : ''}runbooks and experience add \`<!-- shift:summary When to open. -->\`. Save mechanisms to skip retracing code. Refine existing explanations in place.
 
-\`${OWNER}\` holds project-wide user rules. This copy starts with built-in rules, then filtered decisions. Edit only the stored record. Read it in full before editing. Remove expired rules. ${GLOSSARY} holds project terms.
-Edit internal records with ${RECORD_TOOL}. On conflict reread the whole item. See ${GUIDE_TOOL}(section="terms").
+\`decisions\` holds project-wide user rules. This copy includes built-in rules. Edit only stored decisions. Read it in full before editing. Remove expired rules. See \`glossary\` for project terms.
+Edit with ${RECORD_TOOL} at the ${READ_TOOL} revision. On conflict reread the whole item. See ${GUIDE_TOOL}(section="terms").
 
 Optional cases and ideas: check cases.language (sft settings --json). Run sft case list then sft case show ID --json. Save decisions and results at that revision (sft case edit --help).`
 }
@@ -217,19 +211,19 @@ const DOC_WRITING = `When you change what someone using or maintaining the proje
 4. When the user gives a decision, find earlier wording on the same subject. Name the scope (project, harness, task or field), fold refinements into the existing rule, and keep a quote where its wording matters. Recover an ambiguous reference from its source when possible. Ask if the evidence leaves two meanings that would lead to different actions.
 5. When a design is superseded and its rationale is still useful, mark the reference \`archived: true\` and describe when to consult it. Keep current instructions in the active document. Read the resulting map entry as a new agent would: can you find the right document and tell when its instructions apply? Edit the description, heading or section summary that needs clarification.`
 
-export const GRAPH_LAYOUT = `Default internal Markdown records live in .shift/history.db. Each chat writes its own letter. Record paths in the guide identify their logical names. An explicit project file source, or commit = true, stays file-backed. .shift/history.db stores letters and versioned project records for retained shifts. Copy the whole project with all writers stopped to transfer both stores and configured files.`
+export const GRAPH_LAYOUT = `Default internal Markdown records live in .shift/history.db. Each chat writes its own letter. Use Shift names for records, paths for project documents. An explicit project file source, or commit = true, stays file-backed. .shift/history.db stores letters and versioned project records for retained shifts. Copy the whole project with all writers stopped to transfer both stores and configured files.`
 
 function editingRules(managed: boolean) {
   const mapped = managed ? ` For existing mapped documents use ${READ_TOOL}(path, numbered=true).` : ''
-  return `Read stored records with ${RECORD_TOOL}(action="read", name="BOARD.md", numbered=true).${mapped} Select topics with section or sections. Batch files with reads. Use that revision in ${RECORD_TOOL}(action="replace", revision=…, lines="7-12", replacement=…). Count lines from 1 including blanks and both endpoints. Ignore revision and batch headers. Use "7" for one line or "all" for the whole text.
+  return `Read records with ${READ_TOOL}(name="board", numbered=true).${mapped} Select topics with section or sections. Batch files with reads. Use that revision in ${RECORD_TOOL}(action="replace", revision=…, lines="7-12", replacement=…). Count lines from 1 including blanks and both endpoints. Ignore revision and batch headers. Use "7" for one line or "all" for the whole text.
 
-${LINE_ADVICE} Reusing old numbers with a new revision can overwrite or duplicate text. If you insert two lines above line 12, the old line 12 is now 14. For one save, put disjoint ranges from the same original text in edits. Alternatively, edit unique leaf sections with replacement or append. Internal records accept a unique find. Use revision="new" for a missing record. After a conflict reread the whole item and reassess.
+${LINE_ADVICE} Reusing old numbers with a new revision can overwrite or duplicate text. If you insert two lines above line 12, the old line 12 is now 14. For one save, put disjoint ranges from the same original text in edits. Alternatively, edit unique leaf sections with replacement or append. Internal records accept a unique find. Create a missing record with revision="new", lines="all" and its complete text in replacement. After a conflict reread the whole item and reassess.
 
 Batch replace with targets=[{name,revision,edits},{path,revision,lines,replacement}]. Group edits per target. Check each result.
 
 For a draft use checkout, edit the returned file, then apply with its revision. Recover with drafts or remove with discard. Import validates all candidate records before adopting them together. To retire current knowledge, move any loose original first, then delete at its revision. Edit file-backed records directly.`
 }
-const DOC_FORMAT = `Managed documentation. Follow the knowledge rules in \`${SHIFT_FILE}\`. Give each mapped document a frontmatter description saying when to open it. Group topics under ## headings. ${SECTION_SUMMARIES}
+const DOC_FORMAT = `Managed documentation. Follow the knowledge rules in \`map\`. Give each mapped document a frontmatter description saying when to open it. Group topics under ## headings. ${SECTION_SUMMARIES}
 
 Update the relevant passage when behavior changes. Verify commands and limits. Where enabled, pass all changed paths to ${MENTIONS_TOOL} in one files array. Keep pins (> [!IMPORTANT]) brief and essential. Shift generates the map and any enabled table of contents. Leave both to Shift. Use ${SETUP_TOOL} for missing summaries and the records section for detailed writing guidance. If the user requests a switch to Shadow Docs with cleanup, preview sft shadow-import --clean and review the plan before applying it with --revision.`
 
@@ -249,7 +243,7 @@ function recordGuide(managed: boolean | 'shadow') {
   ].join('\n\n')
 }
 export const GUIDE_RECORDS = recordGuide(true)
-const LETTER_FORMAT = `Check the board and update affected records. Write ${LETTER} with four nonempty sections under ## headings. Write "none" where empty.
+const LETTER_FORMAT = `Check the board and update affected records. Write the letter with four nonempty sections under ## headings. Write "none" where empty.
 ${described(LETTER_SECTIONS, {
   'Where I am': `open with 2–3 short sentences in one paragraph (up to ${ABOUT_MAX} characters) describing the work, evidence and current state. It becomes the history description`,
   Next: `include the case ID if applicable, ${NEXT_CONTENT}`,
@@ -257,7 +251,7 @@ ${described(LETTER_SECTIONS, {
   Hold: 'details and constraints to keep through the shift',
 })}
 
-Start fresh this stretch. Use shift_record(action="list", name="letter.md") for the revision, then replace with lines="all". Reuse the receipt revision and update changed sections with edits. Check all four before shifting. On conflict reread and reconcile. Edit file-backed letters directly.`
+Start fresh this stretch. Use shift_record(action="list", name="letter") for the revision, then replace with lines="all". Reuse the receipt revision and update changed sections with edits. Check all four before shifting. On conflict reread and reconcile. Edit file-backed letters directly.`
 function letterRules(level: SupportLevel) {
   if (level === 1)
     return `${LETTER_FORMAT}
@@ -266,10 +260,10 @@ ${MEMORY_ONLY}`
   if (level === 2)
     return `${LETTER_FORMAT}
 
-Call shift with the letter path, after and review. ${REVIEW_DESCRIPTION} ${WAIT_ONLY}`
+Call shift with letter="letter", after and review. ${REVIEW_DESCRIPTION} ${WAIT_ONLY}`
   return `${LETTER_FORMAT}
 
-Call shift with the letter path, after and review. ${REVIEW_DESCRIPTION} Choose continue for autonomous work and wait for the user's input.`
+Call shift with letter="letter", after and review. ${REVIEW_DESCRIPTION} Choose continue for autonomous work and wait for the user's input.`
 }
 const LETTER_RULES = letterRules(3)
 function flow(level: SupportLevel) {

@@ -199,9 +199,8 @@ export async function workingLetterHint(project: Project): Promise<string> {
   if (state !== 'unknown' && state !== 'changed') return ''
   const reason =
     state === 'changed' ? 'Your working letter differs from the last delivered one.' : 'Your working letter may be out of date.'
-  return `${reason} Read letter.md with shift_record and check it against the board before relying on it.`
+  return `${reason} Use shift_read(name="letter") and check it against the board before relying on it.`
 }
-
 async function withLetterHint(courier: Courier, hint: string) {
   if (hint !== UNASSISTED_HINT) return hint
   const note = await courier

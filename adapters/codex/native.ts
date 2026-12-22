@@ -12,7 +12,6 @@ import {
   observeUsage,
   READ_TOOL,
   SERVER_HINT,
-  SHIFT_FILE,
   SHIFT_REVIEW_REQUIRED,
   type ShiftRole,
   START_TOOL,
@@ -233,7 +232,8 @@ async function serve() {
           const { file } = stateFile(id)
           const state = child ? undefined : await sessionState(file)
           // A child in an embedded host can reread its map through its own startup receipt.
-          const mapRead = name === READ_TOOL && args.path === SHIFT_FILE && args.reads === undefined
+          const mapRead =
+            name === READ_TOOL && args.name === 'map' && args.path === undefined && args.reads === undefined && args.ids === undefined
           const childReceipt = standalone && state?.parentSession !== undefined
           if (
             childReceipt &&

@@ -104,7 +104,7 @@ Run `sft` without arguments for a command map, `sft case` or `sft idea` for a gr
 | Comments | `sft case comment`, `edit-comment`, `delete-comment` |
 | Ideas | [`sft idea`](#capture-an-idea) |
 | Documentation map and sections | `shift_read`, `doc_outline`, `docs_mentioning`. Edit [mapped files](#edit-documentation-and-user-decisions) at their project paths. |
-| Decisions and internal knowledge | `shift_record` for [internal records](records.md#layout). Edit configured file sources directly. |
+| Decisions and internal knowledge | `shift_read(name)` to read and `shift_record` to edit [internal records](records.md#layout). Edit configured file sources directly. |
 | Saved shifts | `shift_history` |
 | Session context and Activity log | `sft contexts --kind prepared` and `sft contexts --kind read`. Open either with `sft contexts ID`. |
 
@@ -249,7 +249,7 @@ sft unlink k-1
 
 Use the ID from your own list for removal. Adding the same link twice returns its existing ID. If a file or section disappears, inspect the unresolved connection with `sft links`, add the corrected link and remove the stale one. The metadata stays in the project's private history database.
 
-Run `sft records` to list available names and `sft records BOARD.md` to read one as Markdown. Use `sft glossary` or `sft map` for direct access. The browser and CLI use the same working store and configured paths as the agent. For the version prepared at a particular time, open a shift or session context.
+Run `sft records` to list available names and `sft records BOARD.md` to read one as Markdown. Use `sft glossary` or `sft map` for direct access. The browser and CLI keep file names for navigation and saved links. The agent uses short names such as `board` for those same records. For the version prepared at a particular time, open a shift or session context.
 
 Ideas, shifts, session context, the activity log, project records, documents and decisions share a reading column. It stays centered in the window when there is room for the sidebar and adapts to the available space on narrower screens.
 
@@ -271,7 +271,7 @@ The main agent can call `shift_sizes` at any time. Set `role="worker"` for the s
 
 After registration, **Session context** shows the Shift blocks a host prepared for identified sessions and their main or worker role. Open a snapshot to read the instructions and each prepared file in separate panels. File labels omit the leading `.shift/` for internal records. The saved paths stay intact. A worker snapshot shows its short instructions and the available map, user decisions and glossary. Older worker snapshots show only the map that was prepared at the time.
 
-**Activity log** lists successful `shift_read` calls separately. Each entry records the requested path, optional section and exact text the tool returned for the identified session. Opening a document in the user view does not count as an agent read. An explicit letter receipt identifies the session whose adapter acknowledged delivery. Reading a copy in another chat or acknowledging an expiry notice does not create this receipt. Entries without a receipt have unknown delivery status. A snapshot alone does not record a model's reading or reasoning.
+**Activity log** lists successful `shift_read` calls separately. Each entry records the resolved record or document path, optional section and exact text the tool returned for the identified session. Opening a document in the user view does not count as an agent read. An explicit letter receipt identifies the session whose adapter acknowledged delivery. Reading a copy in another chat or acknowledging an expiry notice does not create this receipt. Entries without a receipt have unknown delivery status. A snapshot alone does not record a model's reading or reasoning.
 
 Registered projects retain up to eight prepared blocks, eight shift starts and eight successful reads per session, host and role, with a shared project limit of 100 entries or 32 MiB. Repeated reads have distinct entries and count in full toward the limits. Identical results share one stored copy until the last entry using it expires. Identical consecutive prepared blocks and individual entries larger than 4 MiB are skipped. Update the CLI and restart the local workspace server alongside the plugin so both can open shared results. Use `sft contexts --json` to list recent observations and `sft contexts ID` to inspect the saved text.
 

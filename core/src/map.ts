@@ -16,6 +16,7 @@ import { type ConfirmedEdit, recordFingerprint, staleLayout, takeShadowSnapshot 
 import { KNOWLEDGE } from './layout'
 import { frontmatter, mappedSections, mapSectionRows, shadowMode, textFingerprint, withoutToc } from './markdown'
 import type { Project } from './project'
+import { recordLabel } from './record-names'
 import { reviewChanges, type ReviewWatch, reviewWatch, shadowPrint, type ShadowShape, shadowShape } from './shadow'
 import { documentationSwitch } from './texts/prompts'
 import type { SessionFile } from './types'
@@ -241,7 +242,7 @@ export async function observeMap(
   const { other, entries } = mapParts(source)
   const documents: Record<string, DocumentPrint> = Object.create(null)
   const addresses: AddressNotices = []
-  const changes: string[] = switched ? [documentationSwitch(mode, path)] : []
+  const changes: string[] = switched ? [documentationSwitch(mode)] : []
   const notices = other
     .split('\n')
     .filter(line => /^(Pinned:|off:)/.test(line))
@@ -305,7 +306,7 @@ export async function observeMap(
         }
       }
     }
-    const label = `- \`${key}\``
+    const label = `- \`${recordLabel(key, project.settings.files)}\``
     if (!current && old) {
       changes.push(`${label} (deleted)`)
       continue
@@ -361,7 +362,7 @@ export async function observeMap(
     ) {
       if (snapshot) addresses.push({ index: -1, path: key, source: null, before: {} })
       if (confirmed?.(key, null, previous?.documents?.[key]?.content)) continue
-      changes.push(`- \`${key}\` (deleted)`)
+      changes.push(`- \`${recordLabel(key, project.settings.files)}\` (deleted)`)
     }
   }
   await addAddresses(project, changes, addresses)

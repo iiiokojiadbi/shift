@@ -53,6 +53,7 @@ import {
 import { basename, dirname, documentFile, fromRoot, isInside, normalize, resolvePath } from './paths'
 import { canCacheDocuments, keepRecordsOut } from './privacy'
 import type { Project } from './project'
+import { agentName, knowledgeFile, recordLabel } from './record-names'
 import { isMechanism, knowledgeMap, ownerForSession } from './records'
 import { archiveCall } from './saved'
 import { docRoots, type DocsSettings, type Settings } from './settings'
@@ -493,12 +494,15 @@ export async function docsReport(project: Project, scope: 'shift' | 'setup' | 'm
     }
     for (const { name, text } of await readKnowledge(project)) {
       if (isMechanism(`${KNOWLEDGE}/${name}`)) continue
-      gaps.push(...missingSummaryRows(`${KNOWLEDGE}/${name}`, mappedSections(text)))
+      gaps.push(...missingSummaryRows(agentName(`knowledge/${name}`), mappedSections(text)))
       if (links.length && linkablePath(`${KNOWLEDGE}/${name}`)) targets.push(linkTarget(`${KNOWLEDGE}/${name}`, text))
     }
     for (const row of links) {
       const issue = linkProblem(row, targets)
-      if (issue) unresolved.push(`- ${row.id}: ${issue} — ${row.file} → ${row.topic} / ${row.document} ${row.section}. Check sft links.`)
+      if (issue)
+        unresolved.push(
+          `- ${row.id}: ${issue} — ${recordLabel(row.file, settings.files)} → ${row.topic} / ${recordLabel(row.document, settings.files)} ${row.section}. Check sft links.`,
+        )
     }
   }
   if (scope === 'migration') {
@@ -606,7 +610,7 @@ export async function docOutline(
     const target = options.target
     function render(file?: FileAddresses) {
       const range = target?.title ? exactRange(source, target) : section ? sectionRange(text, section, shadowMode(path), hints) : undefined
-      const [title, ...details] = outlineRows(path, shape, hints, range)
+      const [title, ...details] = outlineRows(recordLabel(path, project.settings.files), shape, hints, range)
       const rows = details.map(row => row.text)
       function decorate(line: string, index: number) {
         const name = details[index]!.name
@@ -639,13 +643,17 @@ export async function docOutline(
     map || worker
       ? await readMapped(project, map ? canonical : path, undefined, worker ? 'worker' : 'main')
       : await store.read(resolvePath(root, path))
-  if (text === null) return `No file at ${path}.`
+  if (text === null) return knowledgePath(path) ? `Record missing: ${recordLabel(path, project.settings.files)}.` : `No file at ${path}.`
   const rows = outline(text).map(
     heading =>
       `${'  '.repeat(heading.level - 2)}${String(heading.line).padStart(5)}  ${heading.title}${heading.note === '' ? '' : ` - ${heading.note}`}`,
   )
 
-  return [`${path} — ${lineCount(text)} lines`, `  ${description(text) ?? 'no description'}`, ...rows].join('\n')
+  return [
+    `${recordLabel(path, project.settings.files)} — ${lineCount(text)} lines`,
+    `  ${description(text) ?? 'no description'}`,
+    ...rows,
+  ].join('\n')
 }
 
 // A logical knowledge name is shorthand for the path printed in the session map.
@@ -679,7 +687,7 @@ export async function mappedSource(project: Project, input: string, role?: 'main
     (!map && !knowledge && !doc && !shared)
   ) {
     if (docs.shadow.length) throw Error(SHADOW_PATH_ERROR)
-    throw new Error(`Use ${project.settings.files.shift}, a local knowledge file, or a document path from the project map.`)
+    throw new Error(`Choose a Shift name or a document path from the project map.`)
   }
   const shadow = doc && project.settings.docs.shadow.length ? await shadowIndex(project, [path]) : undefined
   const source = shadow
@@ -687,7 +695,7 @@ export async function mappedSource(project: Project, input: string, role?: 'main
     : ((await project.store.read(`${project.root}/${path}`)) ??
       (map && (project.settings.docs.shadow.length || (!allowed && project.settings.files.always.length)) ? '' : null))
   if (shadow || knowledge) await observeAddressSource(project, path, source, shadow?.[path]?.hints, shadow?.[path]?.stamp)
-  if (source === null) throw new Error(shadow ? SHADOW_PATH_ERROR : `No file at ${path}.`)
+  if (source === null) throw new Error(shadow ? SHADOW_PATH_ERROR : `Not found: ${recordLabel(path, project.settings.files)}.`)
   const text = map
     ? await presentedMap(project, source, allowed, false, undefined, true)
     : role && path === project.settings.files.owner
@@ -1075,7 +1083,9 @@ async function startupDocuments(
   knowledgeFiles: KnowledgeFile[],
   session: boolean,
 ) {
+  // Charge the labels the reader will see. The observer still needs canonical paths and link text.
   const entries = mapParts(source).entries
+  if (session && source.includes('↳ ')) for (const [path, entry] of entries) if (entry.includes('↳ ')) entries.set(path, agentLinks(entry))
   const sources = addressSources(entries.keys(), snapshot, knowledgeFiles)
   if (hasAddresses(project)) {
     try {
@@ -1231,6 +1241,7 @@ export async function presentedMap(
   const text = allowed ? await workerMap(raw, allowed) : raw
   const source = await addMapLinks(project, text, targets, allowed)
   let result = (session || agent) && snapshot ? await startupDocuments(project, source, snapshot, knowledgeFiles, session) : source
+  if (session || agent) result = agentMap(result, !snapshot || !session)
   if (worker || !project.settings.files.always.length) return result
   const files = extras ? [...extras.keys()].filter(path => alwaysPath(project, path)) : [...(await alwaysFiles(project)).keys()]
   if (!files.length) return result
@@ -1238,6 +1249,27 @@ export async function presentedMap(
   const lines = result.split('\n')
   const { start } = mapBounds(lines)
   lines.splice(start + 1, 0, '', '## Always', '', ...files.map(file => '* \x60' + file + '\x60'))
+  return lines.join('\n')
+}
+
+function agentLinks(text: string) {
+  return text.replace(/^( +↳ )([^/\n]+?\.md) → /gm, (_, prefix, file) => prefix + agentName('knowledge/' + file) + ' → ')
+}
+
+// Only generated headers change. Preserve the authored rules outside the map.
+function agentMap(text: string, links: boolean) {
+  if (!text.includes(KNOWLEDGE + '/') && !text.includes('↳ ')) return text
+  const lines = text.split('\n')
+  const { start, end } = mapBounds(lines)
+  for (let i = start + 1; i < end; i++) {
+    const line = lines[i]!
+    if (line.startsWith('- '))
+      lines[i] = line.replace(
+        /^(- (?:\d+ )?`)\.shift\/(knowledge\/[^/]+?\.md)`(?= — |$)/,
+        (_, prefix, file) => prefix + agentName(file) + '`',
+      )
+    else if (links && line.includes('↳ ')) lines[i] = agentLinks(line)
+  }
   return lines.join('\n')
 }
 
@@ -1284,6 +1316,7 @@ export function mapParts(text: string) {
   const other: string[] = []
   let key: string | undefined
   let folder = ''
+  let knowledge = false
   for (const line of lines.slice(start + 1, end)) {
     if (!line.trim()) {
       if (key) entries.set(key, `${entries.get(key)}\n`)
@@ -1292,7 +1325,12 @@ export function mapParts(text: string) {
     if (!line.startsWith(' ')) {
       if (line.startsWith('### ')) folder = line.endsWith('/') && line !== '### ./' ? line.slice(4) : ''
       const match = /^- (?:([0-9]+) )?`([^`]+)`/.exec(line)
+      if (line.startsWith('## ')) knowledge = line === '## Knowledge'
       key = match?.[2]
+      if (key && knowledge && !key.includes('/')) {
+        const file = knowledgeFile(key)
+        if (file) key = DIR + '/' + file
+      }
       if (key && match?.[1] && !key.includes('/')) key = folder + key
     }
     if (!key) {
@@ -1434,7 +1472,9 @@ export async function addressedReads(project: Project, targets: Target[], partia
     const source = sources.get(path)!
     const lines = source.text.split('\n')
     const { first, after } = title ? exactRange(source, target) : { first: 0, after: undefined }
-    const label = [id + ' ' + path, title, `lines ${first + 1}-${after ?? source.shape.lines}`].filter(Boolean).join(' — ')
+    const label = [id + ' ' + recordLabel(path, project.settings.files), title, `lines ${first + 1}-${after ?? source.shape.lines}`]
+      .filter(Boolean)
+      .join(' — ')
     return {
       id,
       label,

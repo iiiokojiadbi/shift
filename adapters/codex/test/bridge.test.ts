@@ -181,7 +181,7 @@ for (const worker of [false, true]) {
       expect(await turn()).toBe('')
       await writeFile(owner, '- Main marker\n  Permanent main\n- Changed while away\n  Permanent')
       const notice = await turn()
-      expect(notice).toContain('USER.md')
+      expect(notice).toContain('decisions')
       expect(notice).not.toContain('Unique map')
       expect(notice).not.toContain('Changed while away')
       expect(await turn()).toBe(notice)

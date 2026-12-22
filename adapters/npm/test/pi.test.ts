@@ -158,6 +158,25 @@ test('a project without docs shows no docs tools, neither as tools nor in the do
   expect(pi.tools.get('shift_guide')?.executionMode).toBeUndefined()
 })
 
+test('pi classifies configured records by role, even when their names equal their paths', async () => {
+  const root = await project({
+    '.shift/settings.toml': '[files]\nowner="decisions"\nglossary="glossary"\nalways=[".shift/knowledge/traps.md"]\n',
+    decisions: '- Shared rule\n  Permanent',
+    glossary: '## Term\nMeans: A fixture',
+    '.shift/knowledge/traps.md': 'Extra material',
+  })
+  const pi = load(root)
+  await pi.on('session_start')
+  const sections: Record<string, string> = {}
+  const contextFiles: { path: string; content: string }[] = []
+  const systemPromptOptions = { sections, contextFiles }
+  await pi.on('before_agent_start', { messageType: 'user', systemPromptOptions })
+  expect(sections.shift_map).toContain('<shift-record name="decisions">')
+  expect(sections.shift_map).toContain('Shared rule')
+  expect(sections.shift_map).toContain('<shift-record name="glossary">\n## Term')
+  expect(systemPromptOptions.contextFiles).toEqual([{ path: '.shift/knowledge/traps.md', content: 'Extra material' }])
+})
+
 test('pi saves its prepared sections when the user registers the project', async () => {
   const root = await project({
     '.shift/board.md': '## Goal\n\nFixture goal\n\n## Current focus\n\nnone\n',
@@ -172,8 +191,8 @@ test('pi saves its prepared sections when the user registers the project', async
     text: 'Owner input',
   })
   await pi.on('before_agent_start', event())
-  const args = { path: 'knowledge/fixture.md', section: 'Wanted' }
-  expect(await pi.call('shift_read', args)).toBe('## Wanted\nExact response.')
+  const args = { name: 'knowledge:fixture', section: 'Wanted' }
+  expect(await pi.call('shift_read', args)).toContain('## Wanted\nExact response.')
   const batch = { ...args, numbered: false, reads: [args, { ...args, section: 'Omitted' }], i: 'read fixture' }
   const selections = await pi.call('shift_read', batch)
   expect(selections).toContain('Exact response.')
@@ -229,13 +248,13 @@ test('a shift lets go once the run settles and continues; an aborted run lets no
   await writeFile(join(root, '.shift/workspace-id'), '3ae6434e-2939-48f5-bc7d-f64660177371')
   const going = load(root)
   await going.on('session_start')
-  await expect(going.call('shift', { letter: '.shift/letter.md', after: 'continue' })).rejects.toThrow('Pass review')
-  expect(await going.call('shift', { review: 'no_changes_needed', letter: '.shift/letter.md', after: 'continue', about: 'a' })).toContain(
+  await expect(going.call('shift', { letter: 'letter', after: 'continue' })).rejects.toThrow('Pass review')
+  expect(await going.call('shift', { review: 'no_changes_needed', letter: 'letter', after: 'continue', about: 'a' })).toContain(
     'Shift accepted',
   )
-  await expect(
-    going.call('shift', { review: 'no_changes_needed', letter: '.shift/letter.md', after: 'continue', about: 'a' }),
-  ).rejects.toThrow('already accepted')
+  await expect(going.call('shift', { review: 'no_changes_needed', letter: 'letter', after: 'continue', about: 'a' })).rejects.toThrow(
+    'already accepted',
+  )
   // The owner types before the history is let go: pi would send it first, so it is held for after the letter.
   expect(await going.on('input', { text: 'OWNER WORDS', source: 'interactive', streamingBehavior: 'steer' })).toEqual({ action: 'handled' })
   expect(await going.on('input', { text: '/tasks', source: 'interactive' })).toBeUndefined()
@@ -269,13 +288,13 @@ test('a shift lets go once the run settles and continues; an aborted run lets no
   // pi keeps its last keepRecentTokens whole: a history no bigger has nothing to let go, and the shift says so first.
   const small = load(await project(records), 40_000)
   await small.on('session_start')
-  await expect(
-    small.call('shift', { review: 'no_changes_needed', letter: '.shift/letter.md', after: 'continue', about: 'a' }),
-  ).rejects.toThrow('Nothing to shift yet: the history since the last let-go is about 10K tokens, and pi keeps its last 20K whole')
+  await expect(small.call('shift', { review: 'no_changes_needed', letter: 'letter', after: 'continue', about: 'a' })).rejects.toThrow(
+    'Nothing to shift yet: the history since the last let-go is about 10K tokens, and pi keeps its last 20K whole',
+  )
 
   const stopped = load(await project(records))
   await stopped.on('session_start')
-  await stopped.call('shift', { review: 'no_changes_needed', letter: '.shift/letter.md', after: 'wait', about: 'a' })
+  await stopped.call('shift', { review: 'no_changes_needed', letter: 'letter', after: 'wait', about: 'a' })
   await stopped.on('agent_settled', { aborted: true })
   expect(stopped.sent).toEqual([])
   expect(stopped.notes.some(note => note.includes('not made — the turn was aborted'))).toBe(true)
@@ -300,13 +319,13 @@ test('a shell interval cannot establish authorship of record changes', async () 
 
   await bash()
   expect(await bash(put('.shift/USER.md', '- Keep the preview private.\n  Until the user approves access'))).toContain(
-    'USER.md` changed — lines 1-2',
+    'decisions` changed — lines 1-2',
   )
-  expect(await bash(put('.shift/BOARD.md', '## Goal\nthe mod, broken\n'))).toContain('`.shift/BOARD.md`: The board lacks sections')
+  expect(await bash(put('.shift/BOARD.md', '## Goal\nthe mod, broken\n'))).toContain('`board`: The board lacks sections')
   await put('.shift/USER.md', 'Updated outside the chat.')()
   const outside = await bash()
-  expect(outside).toContain('`.shift/USER.md` changed outside your tools')
-  expect(outside).not.toContain('BOARD.md')
+  expect(outside).toContain('`decisions` changed outside your tools')
+  expect(outside).not.toContain('board')
 })
 
 test('a call blocked before it ran ends at its execution end; the run after it still tells a change outside', async () => {
@@ -332,7 +351,7 @@ test("a waiting letter: pi's own let-go waits for the shift, an extension's mess
   }
   const pi = load(await project(records))
   await pi.on('session_start')
-  await pi.call('shift', { review: 'no_changes_needed', letter: '.shift/letter.md', after: 'wait', about: 'a' })
+  await pi.call('shift', { review: 'no_changes_needed', letter: 'letter', after: 'wait', about: 'a' })
   expect(await pi.on('session_before_compact', { reason: 'threshold' })).toEqual({ cancel: true })
   expect(await pi.on('session_before_compact', { reason: 'manual' })).toBeUndefined()
   await pi.on('agent_settled', { aborted: false })
@@ -399,26 +418,26 @@ test('a working letter keeps its revision across a shift and stays on its pi bra
   const history = branch(200_000)
   const pi = load(root, 200_000, () => [...history, ...pi.saved])
   await pi.on('session_start')
-  const name = 'letter.md'
+  const name = 'letter'
   const record = (action: string, params: Record<string, string> = {}) => pi.call('shift_record', { action, name, ...params })
   const draft = JSON.parse((await record('checkout')) ?? '')
   await writeFile(draft.path, original)
   await record('apply', { revision: draft.revision })
-  const before = await record('read')
+  const before = await pi.call('shift_read', { name })
   expect(before).toContain(original)
-  expect(await pi.call('shift', { review: 'no_changes_needed', after: 'wait', letter: '.shift/letter.md' })).toContain('Shift accepted')
+  expect(await pi.call('shift', { review: 'no_changes_needed', after: 'wait', letter: 'letter' })).toContain('Shift accepted')
   await pi.on('agent_settled', { aborted: false })
-  expect(await record('read')).toBe(before)
+  expect(await pi.call('shift_read', { name })).toBe(before)
   const oldTip = [...pi.saved]
   pi.saved.length = 0
   await pi.on('session_tree', { oldLeafId: 'd', newLeafId: null })
-  expect(await record('read')).toContain('Record missing')
+  expect(await pi.call('shift_read', { name })).toContain('Record missing')
   const sibling = JSON.parse((await record('checkout')) ?? '')
   await writeFile(sibling.path, original.replace('Original branch.', 'Sibling branch.'))
   await record('apply', { revision: sibling.revision })
   pi.saved.splice(0, pi.saved.length, ...oldTip)
   await pi.on('session_tree', { oldLeafId: 'sibling', newLeafId: 'd' })
-  expect(await record('read')).toBe(before)
+  expect(await pi.call('shift_read', { name })).toBe(before)
 })
 
 test.each(['wait', 'continue'])('a sibling cannot consume a %s letter; the original branch recovers it after restart', async after => {
@@ -436,9 +455,7 @@ test.each(['wait', 'continue'])('a sibling cannot consume a %s letter; the origi
   // pi's sendMessage returns void even if its later attempt to start the run fails before message_end.
   if (after === 'continue') pi.api.sendMessage = () => 0
   await pi.on('session_start')
-  expect(await pi.call('shift', { review: 'no_changes_needed', letter: '.shift/letter.md', after, about: 'branch A' })).toContain(
-    'Shift accepted',
-  )
+  expect(await pi.call('shift', { review: 'no_changes_needed', letter: 'letter', after, about: 'branch A' })).toContain('Shift accepted')
   await pi.on('agent_settled', { aborted: false })
   const anchor = pi.saved.find(entry => (entry as { customType?: string }).customType === 'shift:delivery') as { data: string }
   const getWait = () => native.query(root, { action: 'waiting', session: JSON.stringify(['s1', anchor.data]) })
@@ -597,7 +614,7 @@ test('a project that has not started Shift shows one tool, no doctrine and no no
   expect(pi.active()).toContain('shift')
   await pi.on('before_agent_start', run)
   expect(run.systemPromptOptions.sections.shift).toContain('# Shift')
-  expect(await pi.call('shift_record', { action: 'read', name: 'BOARD.md' })).toContain('none')
+  expect(await pi.call('shift_read', { name: 'board' })).toContain('none')
 })
 
 test('every open chat follows the project: a start in one activates the others, and removing the records silences them', async () => {
@@ -674,7 +691,7 @@ test('a pi child process receives the map while keeping its own tools and system
       messages: [{ ...messages[0], sections: { external: 'Other plugin', shift_map: expect.stringContaining('# Original map') } }],
     })
     await writeFile(join(root, '.shift/SHIFT.md'), '# Updated map')
-    expect(JSON.stringify(await child.on('tool_result', { content: [] }))).toContain('~ .shift/SHIFT.md')
+    expect(JSON.stringify(await child.on('tool_result', { content: [] }))).toContain('~ map')
     expect(JSON.stringify(await child.on('context_with_system', { messages }))).toContain('Original map')
     await child.on('session_compact', { reason: 'threshold' })
     const context = JSON.stringify(await child.on('context_with_system', { messages }))
@@ -845,7 +862,7 @@ test('a queued warning with held input never acknowledges a letter that was not 
   })
   const pi = load(root)
   await pi.on('session_start')
-  expect(await pi.call('shift', { letter: '.shift/letter.md', after: 'wait', review: 'updated' })).toContain('Shift accepted')
+  expect(await pi.call('shift', { letter: 'letter', after: 'wait', review: 'updated' })).toContain('Shift accepted')
   await pi.on('input', { text: 'Held words', source: 'interactive' })
   const original = nodeStore.archive
   let fail = true
@@ -928,7 +945,7 @@ test.each(['receipt', 'held', 'late error', 'command'])('pi restores branch evid
   if (scenario === 'command') await writeFile(join(root, '.shift/workspace-id'), '3ae6434e-2939-48f5-bc7d-f64660177371')
   const pi = load(root)
   await pi.on('session_start')
-  expect(await pi.call('shift', { letter: '.shift/letter.md', after: 'continue', review: 'updated' })).toContain('Shift accepted')
+  expect(await pi.call('shift', { letter: 'letter', after: 'continue', review: 'updated' })).toContain('Shift accepted')
   if (scenario === 'late error') {
     pi.ctx.compact = options => {
       pi.saved.push({ type: 'compaction', id: 'changed' })
@@ -1002,7 +1019,7 @@ test('pi holds input through compaction and does not queue a competing shift or 
   pi.ctx.compact = callback.resolve
   await pi.on('session_start')
   native.seed(root, 'OLDER LETTER', BOARD)
-  const args = { letter: '.shift/letter.md', after: 'continue', review: 'updated', about: '' }
+  const args = { letter: 'letter', after: 'continue', review: 'updated', about: '' }
   expect(await pi.call('shift', args)).toContain('Shift accepted')
   expect(native.latest(root)?.about).toContain('description: fixing tests')
   await pi.command('shift', 'competing shift')
@@ -1031,7 +1048,7 @@ test.each(['wait', 'continue'])('a late %s result cannot change the new pi branc
   })
   const pi = load(root)
   await pi.on('session_start')
-  expect(await pi.call('shift', { letter: '.shift/letter.md', after, review: 'updated' })).toContain('Shift accepted')
+  expect(await pi.call('shift', { letter: 'letter', after, review: 'updated' })).toContain('Shift accepted')
   const callback = Promise.withResolvers<Parameters<typeof pi.ctx.compact>[0]>()
   pi.ctx.compact = callback.resolve
   const settling = pi.on('agent_settled', { aborted: false })
@@ -1061,27 +1078,41 @@ test('the whole main block survives edits, a dropped prompt and branch reload', 
   })
   const pi = load(root)
   const prepare = async (h: ReturnType<typeof load>) => {
-    const systemPromptOptions = { sections: {}, contextFiles: [] }
+    const systemPromptOptions = { sections: {}, contextFiles: [] as { path: string; content: string }[] }
     const note = JSON.stringify((await h.on('before_agent_start', { messageType: 'user', systemPromptOptions })) ?? '')
     return { systemPromptOptions, note }
   }
   await pi.on('session_start')
   const first = await prepare(pi)
   await pi.on('context_with_system', { messages: [] })
-  expect(JSON.stringify(first.systemPromptOptions)).toContain('Original rule')
+  expect(first.systemPromptOptions.sections).toMatchObject({ shift_map: expect.stringContaining('<shift-record name="decisions">') })
+  expect(first.systemPromptOptions.sections).toMatchObject({ shift_map: expect.stringContaining('<shift-record name="glossary">') })
+  expect(JSON.stringify(first.systemPromptOptions.sections)).toContain('Original rule')
+  expect(first.systemPromptOptions.contextFiles).toEqual([{ path: 'details.md', content: 'Initial file' }])
+  const legacy = structuredClone(pi.saved)
+  const snapshot = legacy.find(row => (row as { customType: string }).customType === 'shift:map-file') as {
+    data: { map?: { name?: string }; others: { name?: string }[] }
+  }
+  for (const file of snapshot.data.others) delete file.name
+  if (snapshot.data.map) delete snapshot.data.map.name
+  const old = load(root, 0, () => legacy)
+  await old.on('session_start')
+  const restored = await prepare(old)
+  expect(restored.systemPromptOptions.contextFiles).toContainEqual({ path: '.shift/GLOSSARY.md', content: 'First term' })
+  expect(JSON.stringify(restored.systemPromptOptions.sections)).not.toContain('First term')
   for (const path of ['.shift/USER.md', '.shift/GLOSSARY.md', 'details.md']) await writeFile(join(root, path), 'Updated text')
   const resumed = load(root, 0, () => pi.saved)
   await resumed.on('session_start')
   for (const attempt of [1, 2]) {
     const next = await prepare(resumed)
     expect(next.systemPromptOptions).toEqual(first.systemPromptOptions)
-    expect(next.note).toContain('USER.md')
-    expect(next.note).toContain('GLOSSARY.md')
+    expect(next.note).toContain('decisions')
+    expect(next.note).toContain('glossary')
     expect(next.note).toContain('details.md')
     expect(next.note).not.toContain('Updated text')
     if (attempt === 2) await resumed.on('context_with_system', { messages: [] })
   }
-  expect((await prepare(resumed)).note).not.toContain('USER.md')
+  expect((await prepare(resumed)).note).not.toContain('decisions')
   await writeFile(join(root, 'rules.md'), 'Another rule')
   await writeFile(join(root, '.shift/settings.toml'), '[files]\nowner="rules.md"\n')
   expect((await prepare(resumed)).systemPromptOptions).toEqual(first.systemPromptOptions)
@@ -1135,9 +1166,7 @@ test('pi uses the active session settings for model overrides, disabling and the
   expect(await pi.call('shift_status')).toContain('by itself at 120K')
   pi.ctx.model = { provider: 'probe', id: 'special' }
   expect(await pi.call('shift_status')).toContain('by itself at 140K')
-  await expect(pi.call('shift', { review: 'no_changes_needed', letter: '.shift/letter.md', after: 'wait' })).rejects.toThrow(
-    'keeps its last 30K',
-  )
+  await expect(pi.call('shift', { review: 'no_changes_needed', letter: 'letter', after: 'wait' })).rejects.toThrow('keeps its last 30K')
   pi.api.getSettings = () => ({ compaction: { enabled: false } })
   expect(await pi.call('shift_status')).toContain('replacement is off')
 })

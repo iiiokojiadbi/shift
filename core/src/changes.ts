@@ -3,6 +3,7 @@ import { docStamps, type ShadowIndex, shadowMapIndex, withMap, workerAccess } fr
 import { KNOWLEDGE } from './layout'
 import { type HeadingMode, mappedSections, type ShadowHints, shadowMode, textFingerprint, withoutToc } from './markdown'
 import type { Project } from './project'
+import { recordLabel } from './record-names'
 import { reviewChanges, type ReviewWatch, reviewWatch, shadowPrint, shadowShape } from './shadow'
 import { observeSources, type SourceWatch } from './sources'
 import { documentationSwitch } from './texts/prompts'
@@ -204,20 +205,23 @@ export async function workerChanges(
             !path.startsWith(`${KNOWLEDGE}/`) &&
             (entry.navigation !== undefined) !== !!snapshot,
         )
-    if (switched) rows.push(documentationSwitch(mode, settings.shift))
+    if (switched) rows.push(documentationSwitch(mode))
     for (const [path, entry] of Object.entries(files)) {
       const prior = old[path]
       const index = rows.length
       if (!prior && path === settings.shift && entry.print.hash === generated) continue
-      if (!prior) rows.push(`+ ${path}${await sourceOf(project, path, '', entry.stamp)}`)
+      if (!prior) rows.push(`+ ${recordLabel(path, settings)}${await sourceOf(project, path, '', entry.stamp)}`)
       else if (changedFormat(prior, entry)) {
-        if (!sameDocumentBody(prior.print, entry.print)) rows.push(`~ ${path}`)
+        if (!sameDocumentBody(prior.print, entry.print)) rows.push(`~ ${recordLabel(path, settings)}`)
       } else if (prior.print.hash !== entry.print.hash) {
         const detail = describeChange(prior.print, entry.print)
-        rows.push(`~ ${path}${await sourceOf(project, path, prior.stamp, entry.stamp)}${detail ? ` — ${detail}` : ''}`)
-      } else if (prior.navigation !== undefined && prior.navigation !== entry.navigation) rows.push(`~ ${path} — navigation changed`)
+        rows.push(
+          `~ ${recordLabel(path, settings)}${await sourceOf(project, path, prior.stamp, entry.stamp)}${detail ? ` — ${detail}` : ''}`,
+        )
+      } else if (prior.navigation !== undefined && prior.navigation !== entry.navigation)
+        rows.push(`~ ${recordLabel(path, settings)} — navigation changed`)
       if (prior && snapshot?.[path]?.shape) {
-        for (const change of reviewChanges(prior, snapshot[path]?.hints)) rows.push(`~ ${path} — ${change}`)
+        for (const change of reviewChanges(prior, snapshot[path]?.hints)) rows.push(`~ ${recordLabel(path, settings)} — ${change}`)
       }
       if (index < rows.length && snapshot && hasAddresses(project)) {
         const row = snapshot[path]
@@ -242,7 +246,7 @@ export async function workerChanges(
       } else {
         if (snapshot && (old[path]?.navigation !== undefined || knowledgePath(path)))
           addresses.push({ index: rows.length, path, source: null, before: {} })
-        rows.push(`- ${path}`)
+        rows.push(`- ${recordLabel(path, settings)}`)
       }
     }
   }

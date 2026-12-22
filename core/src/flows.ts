@@ -35,6 +35,7 @@ import { budgetNotice, ownerSnapshot, type OwnerTotals } from './owner-budget'
 import { basename, dirname, join, resolvePath } from './paths'
 import { keepRecordsOut } from './privacy'
 import type { Project } from './project'
+import { recordLabel } from './record-names'
 import { checkLetter, checkWork, checkWritten, ownerForSession, ownerRevisionProblem } from './records'
 import { archiveCall, deliveryStatus, hasArchive, noticeId, readSaved, retention, savedEntries, type SavedEntry, savedFiles } from './saved'
 import { observeSources } from './sources'
@@ -169,7 +170,7 @@ export async function changedRecords(
       ) {
         if (knowledgePath(path)) addresses.push({ index: -1, path, source: null, before: {} })
         if (by === 'agent' || confirmed?.(path, null, seen[path]?.split('#').pop())) continue
-        lines.push(`\`${path}\` was removed${by === 'other' ? ' outside your tools' : ''}.`)
+        lines.push(`\`${recordLabel(path, project.settings.files)}\` was removed${by === 'other' ? ' outside your tools' : ''}.`)
       }
   }
   const sources = seen?.[':sources']
@@ -196,8 +197,8 @@ export async function changedRecords(
           before: priorOutline(seen?.[path] ?? '') ?? {},
         })
     }
-    if (external.has(path)) lines.push(`\`${path}\` ${external.get(path)}. Reread before editing.`)
-    if (problem !== null) lines.push(`\`${path}\`: ${problem}`)
+    if (external.has(path)) lines.push(`\`${recordLabel(path, project.settings.files)}\` ${external.get(path)}. Reread before editing.`)
+    if (problem !== null) lines.push(`\`${recordLabel(path, project.settings.files)}\`: ${problem}`)
   }
   await addAddresses(project, lines, addresses)
   if (warning) lines.push(warning)
@@ -241,8 +242,7 @@ export async function acceptShift(project: Project, call: ShiftCall): Promise<{ 
   const stale = await staleLayout(project)
   if (stale !== null) return { deny: stale }
   const letter = await store.read(resolvePath(root, input.letter))
-  if (letter === null)
-    return { deny: `No letter at ${input.letter}. Write it (usually ${LETTER}) using ${GUIDE_TOOL}(section="letter") and call again.` }
+  if (letter === null) return { deny: `No letter found. Write the letter using ${GUIDE_TOOL}(section="letter") and call again.` }
   const letterProblem = checkLetter(letter)
   if (letterProblem !== null) return { deny: letterProblem }
 
@@ -257,7 +257,7 @@ export async function acceptShift(project: Project, call: ShiftCall): Promise<{ 
   if ('deny' in kept) return kept
   if (settings.enabled) await refreshDocs(project)
   const work = await readRecords(project)
-  if (work === null) return { deny: `No board: create ${BOARD} using ${GUIDE_TOOL}(section="board") and call again.` }
+  if (work === null) return { deny: `No board: create the board using ${GUIDE_TOOL}(section="board") and call again.` }
   const entries = await savedEntries(project)
   const workProblem = await currentWorkProblem(project, work, entries)
   if (workProblem !== null) return { deny: workProblem }
@@ -492,7 +492,7 @@ function includeRules(project: Project, files: SessionFile[], rules: string) {
   const path = project.settings.files.owner
   const file = files.find(item => item.path === path)
   if (file) file.text = userBlock(rules, file.text)
-  else files.push({ path, text: rules })
+  else files.push({ path, text: rules, name: 'decisions' })
 }
 
 // Workers read published records without refreshing the map or loading main-only extras.
@@ -552,7 +552,7 @@ export async function workerMemory(project: Project, saved?: WorkerMemory | Work
       files = savedFiles.slice(0, span.start) + current.rules + savedFiles.slice(span.end)
     } else {
       // Older snapshots have no generated section. Keep their decisions and map intact.
-      const block = fileBlock(project.settings.files.owner, current.rules)
+      const block = fileBlock(project.settings.files.owner, current.rules, 'decisions')
       files = savedFiles ? `${savedFiles}\n\n${block}` : block
       start = files.length - block.length + block.indexOf('\n') + 1
     }
@@ -593,9 +593,13 @@ async function sharedRecords(
       return { path, text: path === owner && text !== null ? ownerForSession(text, role) : text }
     }),
   )
-  return loaded.filter((file): file is SessionFile => file.text !== null)
+  const result: SessionFile[] = []
+  for (const { path, text } of loaded) {
+    if (text === null) continue
+    result.push(extras.has(path) ? { path, text } : { path, text, name: recordLabel(path, settings.files) })
+  }
+  return result
 }
-
 // Avoid writing the documentation map into another tool’s workspace at the same path.
 export async function staleLayout({ store, root }: Project): Promise<string | null> {
   if ((await store.exists(`${root}/${DIR}/sessions`)) && !(await store.exists(`${root}/${BOARD}`))) {

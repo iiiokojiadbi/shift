@@ -5,7 +5,6 @@ import {
   BOARD_MAX_LINES,
   BOARD_SECTIONS,
   DIR,
-  GLOSSARY,
   GUIDE_TOOL,
   KINDS,
   KNOWLEDGE,
@@ -14,7 +13,6 @@ import {
   knowledgeGroup,
   LETTER_SECTIONS,
   NAMES,
-  OWNER,
   OWNER_SECTION,
   SETTINGS,
 } from './layout'
@@ -33,6 +31,7 @@ import {
 } from './markdown'
 import { isInside, normalize } from './paths'
 import type { Project } from './project'
+import { agentName } from './record-names'
 import { readSaved, savedEntries, type SavedEntry } from './saved'
 import type { Kind, KnowledgeFile, Work } from './types'
 
@@ -67,7 +66,7 @@ function checkRecords(work: Work, project: Pick<Project, 'settings' | 'problem'>
     if (problem !== null) return problem
   }
 
-  const glossaryProblem = checkGlossary(work.glossary, GLOSSARY)
+  const glossaryProblem = checkGlossary(work.glossary, 'glossary')
   if (glossaryProblem !== null) return glossaryProblem
 
   return null
@@ -83,7 +82,7 @@ export function checkWritten(path: string, work: Work, project: Pick<Project, 's
   if (path === SETTINGS) problem = checkSettings(project)
   else if (path === BOARD) problem = checkBoard(work.board)
   else if (path === files.owner) problem = checkOwner(work.owner)
-  else if (path === files.glossary) problem = checkGlossary(work.glossary, GLOSSARY)
+  else if (path === files.glossary) problem = checkGlossary(work.glossary, 'glossary')
   else if (inShift && dir === NAMES.knowledge && rest === undefined && name.endsWith('.md')) {
     const file = work.knowledge.find(each => each.name === name)
     problem = file === undefined ? null : checkKnowledge(file)
@@ -100,7 +99,7 @@ export function checkBoard(board: string): string | null {
   const headings = sections(board)
   const misplaced = headings.has('User decisions') ? 'User decisions' : OWNER_SECTION
   if (headings.has(misplaced)) {
-    return `The board has an "## ${misplaced}" section. Decisions every new main chat needs live in ${OWNER}. Move case-specific decisions to their Shift cards. Then remove the section from the board and call again.`
+    return `The board has an "## ${misplaced}" section. Move project-wide rules to the decisions record. Move case-specific decisions to their Shift cards. Then remove the section from the board and call again.`
   }
   // Existing boards stay usable until their next editorial revision.
   const legacy = headings.has('Decisions') && headings.has('Dead ends')
@@ -156,9 +155,9 @@ export function ownerForSession(text: string, role: 'main' | 'worker', compact =
 }
 
 export function checkOwner(owner: string | null, { allowLegacy = false } = {}): string | null {
-  if (owner === null) return `No ${OWNER}: create it with the user's decisions every new main chat needs to know, or "none".`
-  if (owner.trim() === '') return `${OWNER} is empty. No decisions yet — write "none".`
-  const general = dated(OWNER, owner, "The user's decisions have no dates: a newer word rewrites the older line.")
+  if (owner === null) return `No decisions: create it with the user's decisions every new main chat needs to know, or "none".`
+  if (owner.trim() === '') return `decisions is empty. No decisions yet — write "none".`
+  const general = dated('decisions', owner, "The user's decisions have no dates: a newer word rewrites the older line.")
   if (general) return general
 
   const lines = owner.split('\n').map(line => line.trim())
@@ -169,13 +168,13 @@ export function checkOwner(owner: string | null, { allowLegacy = false } = {}): 
   for (let index = 0; index < lines.length; index++) {
     const line = lines[index] ?? ''
     if (!line || /^#{1,2} /.test(line)) continue
-    if (!/^- \S/.test(line)) return `${OWNER} line ${index + 1}: write a decision as "- <rule>" or "none" for an empty record.`
+    if (!/^- \S/.test(line)) return `decisions line ${index + 1}: write a decision as "- <rule>" or "none" for an empty record.`
     const scope = lines[++index] ?? ''
     if (!decisionScope(scope))
-      return `${OWNER} line ${index + 1}: follow the decision with "Permanent", "Permanent main", "Permanent worker" or "Until <observable outcome>". Use "Until" for temporary project rules. Optionally prefix it with "[tasks ID, ID] · ".`
+      return `decisions line ${index + 1}: follow the decision with "Permanent", "Permanent main", "Permanent worker" or "Until <observable outcome>". Use "Until" for temporary project rules. Optionally prefix it with "[tasks ID, ID] · ".`
     rules++
   }
-  return rules ? null : `${OWNER}: write a decision or "none".`
+  return rules ? null : `decisions: write a decision or "none".`
 }
 
 export const isKind = (kind: string): kind is Kind => Object.hasOwn(KINDS, kind)
@@ -218,23 +217,23 @@ export function mechanismSources(text: string): string[] {
 const hasCommand = (body: string) => /^ {0,3}(```|~~~)/m.test(body) || /^ {4}\S/m.test(body)
 
 export function checkKnowledge({ name, text }: KnowledgeFile): string | null {
-  const where = `${KNOWLEDGE}/${name}`
+  const where = agentName(`knowledge/${name}`)
   const meta = frontmatter(text)
   const kind = meta.get('kind') ?? ''
   if (kind === 'glossary')
-    return `${where} is a glossary: terms live in ${GLOSSARY} now, one article each — see ${GUIDE_TOOL}(section="glossary"). Move them there and remove the file.`
+    return `${where} is a glossary: terms live in glossary now, one article each — see ${GUIDE_TOOL}(section="glossary"). Move them there and remove the file.`
   if (!isKind(kind)) return `${where} needs a frontmatter "kind": one of ${Object.keys(KINDS).join(', ')}.`
   if (name !== `${kind}.md` && !name.startsWith(`${kind}-`)) {
-    return `${where} is of kind "${kind}": name it ${kind}.md or ${kind}-<topic>.md.`
+    return `${where} is of kind "${kind}": use ${kind} or ${kind}:<topic>.`
   }
   if ((meta.get('about') ?? '') === '') return `${where} needs a frontmatter "about": what is in it and where the neighbouring files are.`
   const size =
-    overLimit(where, text, KNOWLEDGE_MAX_LINES, `drop what is dead, then split the rest by topic into ${kind}-<topic>.md files.`) ??
+    overLimit(where, text, KNOWLEDGE_MAX_LINES, `drop what is dead, then split the rest by topic into ${kind}:<topic> records.`) ??
     dated(where, text, 'Knowledge has no dates: an entry that lied is fixed or removed when it is used.')
   if (size !== null) return size
 
   if (kind === 'mechanism') {
-    if (!isMechanism(where)) return `${where} needs a valid mechanism-<subject>.md name.`
+    if (!isMechanism(`${KNOWLEDGE}/${name}`)) return `${where} needs a valid mechanism:<subject> name.`
     try {
       mechanismSources(text)
       return null
@@ -278,7 +277,7 @@ export function recordProblem(name: string, text: string, allowLegacy = false) {
     case NAMES.owner:
       return checkOwner(text, { allowLegacy })
     case NAMES.glossary:
-      return checkGlossary(text, name)
+      return checkGlossary(text, 'glossary')
     case NAMES.letter:
       return checkLetter(text)
     case NAMES.shift:

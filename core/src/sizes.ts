@@ -3,6 +3,7 @@ import { handBack, sessionFiles, takeShadowSnapshot, taskCounts } from './flows'
 import { BOARD, KNOWLEDGE, KNOWLEDGE_GROUPS, knowledgeGroup, LETTER, NAMES } from './layout'
 import { ownerGroups, textCounts } from './owner-budget'
 import type { Project } from './project'
+import { recordLabel } from './record-names'
 import { archiveCall, hasArchive, NEXT_SAVED, type SavedEntry } from './saved'
 import { characterCount, type DocumentSizes, type TextSize } from './shadow'
 import { PATH_RESERVE } from './startup-map'
@@ -179,7 +180,7 @@ export async function contextSizes(project: Project, { level, role = 'main', det
   const session = worker?.text ?? [doctrine, renderSessionFiles(files, await taskCounts(project))].filter(Boolean).join('\n\n')
   const rows: Source[] = [
     { kind: 'doctrine', text: doctrine },
-    ...files.map(({ path, text }): Source => ({ kind: 'file', path, text: fileBlock(path, text) })),
+    ...files.map(({ path, text, name }): Source => ({ kind: 'file', path, text: fileBlock(path, text, name) })),
   ]
   const included: Source[] = [{ kind: 'session', text: session, children: rows, remainder: 'framing' }]
   const outside: Source[] = []
@@ -309,7 +310,9 @@ export async function sizeReport(project: Project, options: Options = {}): Promi
               ? labels.estimate
               : item.kind === 'continuation' && options.level === 2
                 ? 'Wait message'
-                : (item.path ?? labels[item.kind])) +
+                : item.path
+                  ? recordLabel(item.path, project.settings.files)
+                  : labels[item.kind]) +
             (item.kind === 'unavailable' ? ' (unavailable)' : ''),
           item.tokens,
         ),

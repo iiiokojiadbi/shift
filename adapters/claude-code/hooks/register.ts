@@ -16,6 +16,7 @@ import {
   FRESH_GAUGE,
   FRESH_LOOKS,
   HELD,
+  HISTORY_TOOL,
   holdOwner,
   isSaved,
   isShiftReview,
@@ -205,7 +206,7 @@ async function workerUpdate($: EngineInterface, event: object) {
     const observation = full
       ? memory.observation
       : permissions
-        ? { ...memory.observation, files: fileBlock(project.settings.files.owner, block.rules) }
+        ? { ...memory.observation, files: fileBlock(project.settings.files.owner, block.rules, 'decisions') }
         : undefined
     const text = full ? block.text : [observation?.doctrine, observation?.files, block.notice].filter(Boolean).join('\n\n')
     if (!text) {
@@ -491,7 +492,9 @@ export const register: Register = on => {
       const fields = tool.schema.properties ?? {}
       const args = Object.fromEntries(Object.entries(e).filter(([name]) => Object.hasOwn(fields, name)))
       // Let the core reject misplaced selectors before a request can target the whole file or save just one hint.
+      if (tool.name === HISTORY_TOOL && 'file' in e) args.file = e.file
       if (tool.name === RECORD_TOOL) {
+        if ('reads' in e) args.reads = e.reads
         if ('ids' in e) args.ids = e.ids
         if ('hints' in e) args.hints = e.hints
       }
@@ -738,7 +741,7 @@ export const register: Register = on => {
     if (role !== 'main' || !(await read($, enabled))) return next(e)
     const automatic = e.trigger === 'auto'
     const preparing = e.trigger === 'precompute'
-    const instructions = automatic || preparing ? unassistedInstructions((await projectOf($)).settings.files) : undefined
+    const instructions = automatic || preparing ? unassistedInstructions() : undefined
     const done = await next(instructions ? { ...e, instructions: [e.instructions, instructions].filter(Boolean).join('\n\n') } : e)
     if (preparing || done.messages === undefined) return done
     await resetHistory($, automatic)

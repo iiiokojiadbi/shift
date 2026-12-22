@@ -1,9 +1,9 @@
-import { addressTargets, unavailableID } from './addresses'
+import { addressTargets, knowledgePath, unavailableID } from './addresses'
 import { backupReport } from './backup'
 import type { Receipt } from './delivery'
 import { addressedReads, docOutline, docsMentioning, mappedSource, readingPath, readMapped, workerAccess } from './docs'
 import { documentVersion } from './documents'
-import { editRecord, numberedText, readBatch } from './editing'
+import { editRecord, numberedText, readBatch, readNamed } from './editing'
 import { acceptShift, keepRecordsOut, sessionFiles, shiftHistory, staleLayout, taskCounts, tasksView } from './flows'
 import { parseHistoryCount, parsePath, parseShiftInput } from './input'
 import {
@@ -27,6 +27,7 @@ import { sectionRange, shadowMode } from './markdown'
 import { mechanismNotice } from './mechanisms'
 import { type ContextHost, observeContext, observeUsage } from './observed-context'
 import { type Project, startProject } from './project'
+import { recordLabel, recordPath } from './record-names'
 import { isMechanism } from './records'
 import type { ShiftRole } from './role'
 import { MAIN_SHIFT_TOOLS } from './role'
@@ -62,7 +63,7 @@ export function mayUseShiftTool(name: string, role: ShiftRole, editShared = fals
 export function guideText(settings: Settings, section: (typeof GUIDE_SECTIONS)[number] | undefined, level: SupportLevel = 3) {
   const guide = guideFor(section, settings.docs.shadow.length ? 'shadow' : settings.docs.dirs.length > 0, settings.files, level)
   const showPlacement = !section || section === 'knowledge' || section === 'records'
-  const prefix = showPlacement ? `${knowledgePlacement(settings.knowledge, settings.files.owner)}\n\n` : ''
+  const prefix = showPlacement ? `${knowledgePlacement(settings.knowledge)}\n\n` : ''
   return prefix + guide.trimEnd()
 }
 
@@ -75,6 +76,7 @@ export type KnowledgeCall = {
   project: () => Promise<Project>
   role: ShiftRole
   host?: ContextHost
+  checkRead?: (path: string) => Promise<void>
   editShared?: boolean
   workerReceipt?: Receipt
   subagent?: boolean
@@ -112,25 +114,29 @@ export type Tool = ToolText & {
 }
 
 async function readOne(project: Project, call: KnowledgeCall, raw: Record<string, unknown>) {
+  if (raw.id !== undefined) throw Error('Use ids for short addresses, or id inside reads.')
+  if (raw.numbered !== undefined && typeof raw.numbered !== 'boolean') throw Error('Use a boolean for numbered.')
+  if (raw.name !== undefined) {
+    if (raw.path !== undefined) throw Error('Use name or path, not both.')
+    const result = await readNamed(project, raw, call)
+    const heading = typeof raw.section === 'string' ? raw.section : undefined
+    return { ...result, ...(heading ? { heading } : {}) }
+  }
+  if (raw.sections !== undefined) throw Error('Use sections with a named record.')
   const path = parsePath(raw, 'path')
-  if (!path) throw Error('Provide a knowledge or document path from the map.')
+  if (!path) throw Error('Provide a Shift name or a document path from the map.')
   if (raw.section !== undefined && (typeof raw.section !== 'string' || !raw.section.trim())) throw Error('Name a section heading.')
 
   let result: string
   let fullText: string | undefined
   let range: ReadRange | undefined
-  const resolved = readingPath(path, docRoots(project.settings.docs), project.settings.docs.maxDepth)
-  if (isMechanism(resolved)) {
-    const text = await readMapped(project, path, undefined, !call.subagent && call.role === 'main' ? 'main' : 'worker')
-    fullText = text
-    if (raw.numbered) result = numberedText(text, raw.section)
-    else {
-      range = raw.section === undefined ? undefined : sectionRange(text, raw.section)
-      result =
-        (await mechanismNotice(project, resolved, text)) +
-        (range ? text.split('\n').slice(range.first, range.after).join('\n').trimEnd() : text)
-    }
-  } else if (raw.numbered === true && !call.subagent && call.role === 'main' && project.settings.files.always.includes(path)) {
+  const requested = path.replace(/^\.\//, '')
+  const extra = project.settings.files.always.includes(requested)
+  const resolved = extra ? requested : readingPath(path, docRoots(project.settings.docs), project.settings.docs.maxDepth)
+  const label = recordLabel(resolved, project.settings.files)
+  if (label !== resolved && resolved.startsWith('.shift/')) throw Error(`Use shift_read(name="${label}") for this record.`)
+  if (call.checkRead) await call.checkRead(resolved)
+  if (raw.numbered === true && !call.subagent && call.role === 'main' && extra) {
     const source = await mappedSource(project, path, 'main')
     result = numberedText(source.text, raw.section, source.shadow)
   } else if (raw.numbered === true && resolved === project.settings.files.glossary) {
@@ -139,8 +145,7 @@ async function readOne(project: Project, call: KnowledgeCall, raw: Record<string
   } else if (raw.numbered === true) {
     const shadow = !!project.settings.docs.shadow.length && !resolved.startsWith('.shift/')
     const editable =
-      !call.subagent &&
-      (call.role === 'main' || (call.editShared && (await workerAccess(project)(path)) && !path.startsWith('.shift/knowledge/')))
+      !call.subagent && (call.role === 'main' || (call.editShared && (await workerAccess(project)(path)) && !knowledgePath(path)))
     if (!editable) {
       const source = await mappedSource(project, path, 'worker')
       result = numberedText(source.text, raw.section, source.shadow, source.hints)
@@ -176,7 +181,7 @@ async function readDocuments(project: Project, call: KnowledgeCall, raw: Record<
   const strict = raw.ids !== undefined
   if (strict && Object.keys(raw).some(key => key !== 'ids' && raw[key] !== undefined)) throw Error('Supply ids alone.')
   if (raw.partial !== undefined && raw.reads === undefined) throw Error('Use partial only with reads.')
-  const requests = readBatch(raw, 'path')
+  const requests = readBatch(raw)
   if (strict && (!Array.isArray(raw.ids) || !raw.ids.length || raw.ids.some(id => typeof id !== 'string'))) throw Error(unavailableID)
   const batch: Record<string, unknown>[] | undefined = Array.isArray(raw.ids) ? raw.ids.map(id => ({ id })) : requests
   const ids = batch?.flatMap(row => (typeof row.id === 'string' ? [row.id] : [])) ?? []
@@ -215,8 +220,12 @@ async function readDocuments(project: Project, call: KnowledgeCall, raw: Record<
       })
     const header =
       rows.length > 1
-        ? resultHeader(label ?? [block.path, block.heading].filter(Boolean).join(' → '), i, rows.length)
-        : (label ?? block.path)
+        ? resultHeader(
+            label ?? [recordLabel(block.path, project.settings.files), block.heading].filter(Boolean).join(' → '),
+            i,
+            rows.length,
+          )
+        : (label ?? recordLabel(block.path, project.settings.files))
     results.push(batch ? `${header}\n${block.text}` : block.text)
   }
   return results.join('\n\n')
@@ -351,17 +360,19 @@ const ROWS: readonly Row[] = [
       try {
         const project = await call.project()
         const { section, filter, page } = raw
-        if (raw.id !== undefined && raw.path !== undefined) return { deny: 'Use id or path.' }
+        if ([raw.id, raw.path, raw.name].filter(v => v !== undefined).length > 1) return { deny: 'Use id, name or path.' }
         const target = raw.id === undefined ? undefined : (await addressTargets(project, [raw.id]))[0]
         if (target?.title && section !== undefined) return { deny: 'Use a section address alone.' }
-        const path = target?.path ?? parsePath(raw, 'path')
+        const path = target?.path ?? (raw.name === undefined ? parsePath(raw, 'path') : recordPath(raw.name, project.settings.files))
         if (path === null) return { deny: "path is the document, from the project's root." }
+        if (raw.name !== undefined && !knowledgePath(path)) return { deny: 'Use a knowledge name or a document path.' }
         if (
           (section !== undefined && typeof section !== 'string') ||
           (filter !== undefined && typeof filter !== 'string') ||
           (page !== undefined && typeof page !== 'number')
         )
           return { deny: 'Use text for section and filter and a number for page.' }
+        if (call.checkRead) await call.checkRead(path)
         return {
           result: await docOutline(project, path, call.role !== 'main', {
             target,
@@ -433,7 +444,7 @@ export const TOOLS: readonly Tool[] = ROWS.map(row => {
       row.name === READ_TOOL
         ? (raw.reads ?? raw.ids)
         : row.name === RECORD_TOOL
-          ? (raw.targets ?? raw.reads)
+          ? raw.targets
           : row.name === MENTIONS_TOOL
             ? raw.files
             : undefined

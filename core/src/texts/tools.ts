@@ -4,7 +4,6 @@ import {
   HISTORY_DEFAULT,
   HISTORY_MAX,
   HISTORY_TOOL,
-  LETTER,
   MENTIONS_TOOL,
   OUTLINE_TOOL,
   READ_TOOL,
@@ -70,6 +69,7 @@ export const OUTLINE_SCHEMA = {
   type: 'object',
   properties: {
     id: { type: 'string', description: 'Short file or section address from the Shadow Docs map, instead of path.' },
+    name: { type: 'string', description: 'Knowledge name from the map.' },
     path: { type: 'string', description: 'File or folder from the project root.' },
     section: { type: 'string', description: 'Unique heading path in a Shadow document, including its descendants.' },
     filter: { type: 'string', description: 'Substring in folder results.' },
@@ -103,7 +103,11 @@ export const HISTORY_SCHEMA = {
     query: { type: 'string', description: 'Local search across saved shift records.' },
     before: { type: 'string', description: 'List shifts older than this saved ID (exclusive).' },
     other: { type: 'string', description: 'Second ID to compare against.' },
-    file: { type: 'string', description: 'Record to read, default letter.md.' },
+    name: {
+      type: 'string',
+      description:
+        'Saved record name, default letter. Use about for metadata, settings for saved configuration or summary for a legacy digest.',
+    },
     count: {
       type: 'integer',
       minimum: 1,
@@ -118,7 +122,7 @@ export const TOOL_SCHEMA = {
   properties: {
     letter: {
       type: 'string',
-      description: `The logical path of the applied working letter, usually ${LETTER}. Open "Where I am" with 2–3 short sentences about the work and its outcome. Shift uses that paragraph in history.`,
+      description: `Use "letter" for the current working letter, or an explicit project file path. Open "Where I am" with 2–3 short sentences about the work and its outcome. Shift uses that paragraph in history.`,
     },
     after: {
       type: 'string',
@@ -152,6 +156,11 @@ function entries(properties: Record<string, unknown>, required?: string[]) {
   }
 }
 
+const recordName = {
+  type: 'string',
+  description:
+    'map, board, letter, decisions, glossary, runbook:subject, experience:subject or mechanism:subject. Copy older names from the map.',
+}
 const readFields = { section: textField, numbered: flag }
 const hintFields = { section: textField, lines: textField, replacement: textField }
 const edits = entries({ ...hintFields, append: textField })
@@ -195,7 +204,7 @@ export const TOOL_TEXTS: Record<string, ToolText> = {
   [READ_TOOL]: {
     label: 'Read knowledge or documentation',
     description:
-      'Read the project map at .shift/SHIFT.md or a project document or local knowledge file it lists. Pass an exact heading to read its text and nested entries. Omit section for the whole file. Use numbered=true for absolute line numbers. With editing access this opens an editable project document and returns its revision.',
+      'Read a Shift record by name, a project file by path or short map addresses by ids. Use reads for a mixed batch. Use section for one exact heading, numbered for absolute lines. Editable records return a revision; use numbered for a document revision.',
     schema: {
       type: 'object',
       properties: {
@@ -203,14 +212,16 @@ export const TOOL_TEXTS: Record<string, ToolText> = {
           type: 'array',
           items: { type: 'string' },
           minItems: 1,
-          description: 'Short addresses only, e.g. ["125b","127c"]. Do not mix with path or reads.',
+          description: 'Short addresses only, e.g. ["125b","127c"]. Do not mix with other selectors.',
         },
-        path: { type: 'string' },
+        name: recordName,
+        sections: { ...sectionList, description: 'Select several headings in a single named record.' },
+        path: { type: 'string', description: 'Project file, e.g. docs/service.md.' },
         section: { type: 'string' },
         numbered: { type: 'boolean' },
         reads: {
-          ...entries({ id: textField, path: textField, ...readFields }),
-          description: 'Mix id alone or path with optional section and numbered. No top-level selectors.',
+          ...entries({ id: textField, name: recordName, path: textField, ...readFields }),
+          description: 'Mix id alone, name or path with optional section and numbered. No top-level selectors.',
         },
         partial: { ...flag, description: 'With reads, return successful blocks and errors in order.' },
       },
@@ -218,7 +229,7 @@ export const TOOL_TEXTS: Record<string, ToolText> = {
   },
   [RECORD_TOOL]: {
     label: 'Working records',
-    description: `Read records by name or list revisions. Replace at that revision using lines, unique find or edits. For mapped edits use path and the shift_read(numbered=true) revision. For hints start with prepare. ${LINE_ADVICE} On conflict reread or prepare again. See shift_guide for editing and mechanism checks.`,
+    description: `Read with shift_read first or list revisions here. Replace at that revision using lines, unique find or edits. For mapped edits use path and the shift_read(numbered=true) revision. For hints start with prepare. ${LINE_ADVICE} On conflict reread or prepare again. See shift_guide for editing and mechanism checks.`,
     schema: {
       type: 'object',
       properties: {
@@ -226,7 +237,6 @@ export const TOOL_TEXTS: Record<string, ToolText> = {
           type: 'string',
           enum: [
             'list',
-            'read',
             'replace',
             'checkout',
             'apply',
@@ -248,12 +258,11 @@ export const TOOL_TEXTS: Record<string, ToolText> = {
           description:
             'Mapped document instead of name. Prepare sections together for hints, or the file for a description. Use a unique title and lines for a passage or pin.',
         },
-        name: { type: 'string', description: 'BOARD.md, letter.md, USER.md, GLOSSARY.md, SHIFT.md or knowledge/<name>.md' },
+        name: recordName,
         revision: {
           type: 'string',
           description: 'Include the prefix. Use prepare for hints, inspect for confirm, "new" only for missing records.',
         },
-        numbered: { type: 'boolean', description: 'Read with 1-based line numbers, excluding the revision header.' },
         lines: {
           type: 'string',
           description:
@@ -262,13 +271,9 @@ export const TOOL_TEXTS: Record<string, ToolText> = {
         find: { type: 'string' },
         replacement: { type: 'string', description: 'New Markdown, or a one-line hint for annotate. Empty clears the selection or hint.' },
         section: { type: 'string' },
-        reads: {
-          ...entries({ name: textField, ...readFields }, ['name']),
-          description: 'With action read only, omit top-level selectors.',
-        },
         sections: {
           ...sectionList,
-          description: 'Limit reading, inspection or preparation. For selective, choose startup sections.',
+          description: 'Limit inspection or preparation. For selective, choose startup sections.',
         },
         details: { ...flag, description: 'Include all sections and earlier hints for one whole document.' },
         allowLarge: { ...flag, description: 'Prepare oversized parents for nested hints only.' },

@@ -92,7 +92,7 @@ test('every session gets SHIFT.md, USER.md, GLOSSARY.md and configured files, at
     [`${ROOT}/notes/n.md`]: '---\ndescription: N\n---',
   })
   const block = renderSessionFiles(await sessionFiles(await at(store))) ?? ''
-  expect(block.split('<file path="USER.md">')).toHaveLength(2)
+  expect(block.split('<shift-record name="decisions">')).toHaveLength(2)
   expect(block).toContain('<file path="always.md">')
   expect(block).toContain('`notes/n.md` — N')
   expect(await sessionFiles(await at(memoryStore({ [`${R}/settings.toml`]: 'enabled = false', [`${ROOT}/always.md`]: 'none' })))).toEqual(
@@ -118,9 +118,8 @@ test('older boards still shift and knowledge refusals stay actionable', async ()
   }
   expect(await deny({})).toBeNull()
   expect(await deny({ [`${R}/BOARD.md`]: '## Goal\nold goal\n## Decisions\nold choice\n## Dead ends\nnone' })).toBeNull()
-  expect(await deny({ [`${R}/knowledge/glossary.md`]: '---\nkind: glossary\nabout: a\n---' })).toContain('GLOSSARY.md now')
+  expect(await deny({ [`${R}/knowledge/glossary.md`]: '---\nkind: glossary\nabout: a\n---' })).toContain('glossary now')
 })
-
 test('saving a native shift uses only its own board and the configured owner file', async () => {
   const current = '# Owner decisions\n\n- Ship when tested.'
   const project = await at(

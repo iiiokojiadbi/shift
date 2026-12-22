@@ -184,7 +184,7 @@ export function fitDocuments({ full, limit, items, complete: unfiltered }: MapBu
   // Announce any loss inside the base budget, never in the path reserve.
   const pinned = rows.filter(row => row.priority === 3)
   if (pinned.length && count(list()) > limit) {
-    direction = over + 'Pins omitted. See SHIFT.md.'
+    direction = over + 'Pins omitted. Read map.'
     const order = pinned.map(row => ({ row, gain: weight(row.text) - weight(row.bare) })).sort((a, b) => b.gain - a.gain)
     let remaining = count(list())
     for (const { row, gain } of order) {

@@ -1,19 +1,22 @@
 import { addAddresses, addressSource, type AddressWatch, hasAddresses, knowledgePath, observeAddressSource } from './addresses'
 import type { Receipt } from './delivery'
-import { shadowIndex, workerAccess } from './docs'
+import { mappedSource, shadowIndex, workerAccess } from './docs'
 import { DOCUMENT_CONFLICT, documentVersion, shadowRecord } from './documents'
-import { DIR, GLOSSARY, NAMES, READ_TOOL, recordName, SHIFT_FILE, storageName } from './layout'
+import { BOARD, DIR, GLOSSARY, NAMES, OWNER, READ_TOOL, SHIFT_FILE, storageName } from './layout'
 import { pendingMap } from './map-import'
 import { type HeadingMode, headings, sectionRange, type ShadowHints, shadowMode } from './markdown'
 import { mechanismNotice, verifyMechanism } from './mechanisms'
 import { budgetNotice, ownerSnapshot } from './owner-budget'
 import { keepRecordsOut } from './privacy'
 import type { Project } from './project'
-import { inspectOptions, type PreparedRecord, recordBatch, RevisionConflict, validateEdits } from './record-batch'
-import { isMechanism, recordProblem } from './records'
+import { inspectOptions, type PreparedRecord, recordBatch, requireSelection, RevisionConflict, validateEdits } from './record-batch'
+import { agentName, recordFile, recordPath } from './record-names'
+import { isMechanism, ownerForSession, recordProblem } from './records'
 import { archiveCall } from './saved'
 import { reviewWatch, shadowPrint } from './shadow'
+import { sourceNotice } from './sources'
 import { resultHeader } from './texts/tools'
+import type { KnowledgeCall } from './tools'
 
 function field(raw: Record<string, unknown>, name: string): string {
   const value = raw[name]
@@ -74,21 +77,22 @@ export function numberedText(text: string, section?: string, shadow: HeadingMode
     .join('')
 }
 
-export function readBatch(raw: Record<string, unknown>, key: 'path' | 'name'): Record<string, unknown>[] | undefined {
+export function readBatch(raw: Record<string, unknown>): Record<string, unknown>[] | undefined {
   if (raw.reads === undefined) return
   if (
-    Object.keys(raw).some(k => raw[k] !== undefined && k !== 'reads' && k !== (key === 'name' ? 'action' : 'partial')) ||
+    Object.keys(raw).some(k => raw[k] !== undefined && k !== 'reads' && k !== 'partial') ||
     (raw.partial !== undefined && typeof raw.partial !== 'boolean') ||
     !Array.isArray(raw.reads) ||
     !raw.reads.length
   )
-    throw Error('Supply reads alone as a nonempty array. Put each file, section and numbered flag inside reads.')
+    throw Error('Supply reads alone as a nonempty array. Put each selector inside reads.')
   return raw.reads.map(row => {
-    if (key === 'path' && row?.id !== undefined) {
+    if (row?.id !== undefined) {
       if (typeof row.id !== 'string' || !row.id.trim() || Object.keys(row).some(k => k !== 'id' && row[k] !== undefined))
         throw Error('Supply id alone in a read.')
       return row
     }
+    const key = row?.name === undefined ? 'path' : 'name'
     if (
       !row ||
       typeof row !== 'object' ||
@@ -98,14 +102,14 @@ export function readBatch(raw: Record<string, unknown>, key: 'path' | 'name'): R
       Object.keys(row).some(k => row[k] !== undefined && ![key, 'section', 'numbered'].includes(k)) ||
       (row.numbered !== undefined && typeof row.numbered !== 'boolean')
     )
-      throw Error(`Each read needs a ${key} and optional section and numbered.`)
+      throw Error('Each read needs one name or path with optional section and numbered, or id alone.')
     return row
   })
 }
 
 function readSelection(text: string, raw: Record<string, unknown>) {
   const numbered = raw.numbered === true
-  if (raw.sections === undefined && raw.section === undefined) return numbered ? numberedText(text) : text
+  if (raw.sections === undefined && raw.section === undefined) return { body: numbered ? numberedText(text) : text }
   if (raw.sections !== undefined && raw.section !== undefined) throw Error('Use section or sections, not both.')
   const titles = raw.sections === undefined ? [raw.section] : raw.sections
   if (!Array.isArray(titles) || !titles.length || titles.some(title => typeof title !== 'string' || !title.trim()))
@@ -124,9 +128,69 @@ function readSelection(text: string, raw: Record<string, unknown>) {
       .join('')
     blocks.push({ title, body })
   }
-  return blocks.map(({ title, body }, i) => (blocks.length > 1 ? `${resultHeader(title, i, blocks.length)}\n${body}` : body)).join('\n')
+  const body = blocks
+    .map(({ title, body }, i) => (blocks.length > 1 ? `${resultHeader(title, i, blocks.length)}\n${body}` : body))
+    .join('\n')
+  return { body, ranges }
 }
 
+function diskPath(p: Project, path: string) {
+  if (path === BOARD) return p.store.boardPath ?? path
+  if (path === OWNER) return p.store.userPath ?? path
+  return path
+}
+
+// Never return the unfiltered stored map or a worker's unfiltered decisions.
+// Rendered maps are for navigation, not revision-fenced editing.
+export async function readNamed(p: Project, raw: Record<string, unknown>, call: KnowledgeCall) {
+  const worker = call.role === 'worker' || !!call.subagent
+  const name = field(raw, 'name')
+  const path = recordPath(name, p.settings.files)
+  const knowledge = name !== 'decisions' && name !== 'glossary' && knowledgePath(path)
+  if (worker && (name === 'board' || name === 'letter' || !(await workerAccess(p)(path, knowledge))))
+    throw Error('Workers can read the shared map, decisions, glossary and knowledge only.')
+  if (call.checkRead) await call.checkRead(diskPath(p, path))
+  if (worker && name === 'decisions') {
+    const text = await p.store.read(`${p.root}/${path}`)
+    if (text === null) throw Error('Record missing.')
+    return { path, text: readSelection(ownerForSession(text, 'worker'), raw).body }
+  }
+  if (name === 'map') {
+    const source = await mappedSource(p, path, worker ? 'worker' : 'main')
+    return { path, text: readSelection(source.text, raw).body }
+  }
+  const editable = !worker || (call.editShared === true && !call.subagent)
+  const key = p.working?.key(path)
+  const current = key ? (await p.working!.all())[key] : undefined
+  let revision = editable ? current?.revision : undefined
+  let text: string | null
+  if (editable && name === 'glossary' && projectGlossary(p)) {
+    const entry = await glossaryVersion(p)
+    text = entry.text
+    if (text !== null) revision = entry.revision
+  } else {
+    text = current?.text ?? (await p.store.read(`${p.root}/${path}`))
+  }
+  if (knowledge) await observeAddressSource(p, path, text)
+  if (text === null) {
+    if (!editable) throw Error('Record missing.')
+    return {
+      path,
+      text:
+        key || (name === 'glossary' && projectGlossary(p))
+          ? 'Record missing. Use checkout or replace with lines="all" and revision="new" to create it.'
+          : `Record missing. Create the configured file at ${path}.`,
+    }
+  }
+  const prefix = revision ? `${revision}\n` : editable ? `File-backed record: ${diskPath(p, path)}\n` : ''
+  const selection = readSelection(text, raw)
+  let notice = ''
+  if (!raw.numbered && (knowledge || name === 'glossary')) {
+    notice = await sourceNotice(p, path, text, selection.ranges)
+    if (isMechanism(path)) notice += await mechanismNotice(p, path, text)
+  }
+  return { path, text: prefix + notice + selection.body }
+}
 // Locate all bodies in the same source. Leave headings, summaries and boundary whitespace in place.
 export function editBatch(text: string, edits: unknown, shadow: HeadingMode = false) {
   validateEdits(edits)
@@ -185,6 +249,7 @@ function replacementText(text: string, raw: Record<string, unknown>, shadow: Hea
       throw Error('Use edits without lines, find, section or replacement at the top level.')
     return editBatch(text, raw.edits, shadow)
   }
+  requireSelection(raw)
   const replacement = field(raw, 'replacement')
   if (raw.lines !== undefined) {
     if (raw.find !== undefined || raw.section !== undefined) throw Error('Use lines without find or section.')
@@ -248,8 +313,8 @@ async function prepareRecord(
   const inspecting = raw.action === 'inspect' || raw.action === 'prepare'
   if (raw.action === 'prepare' && raw.path === undefined)
     throw Error(`Use path and optional sections. For short addresses use ${READ_TOOL}(ids), then pass its path and heading.`)
-  if (raw.path !== undefined && raw.action === 'read')
-    throw Error(`Read a mapped document with ${READ_TOOL}(path, section). Omit section for the whole file.`)
+  if (raw.action === 'read' || raw.reads !== undefined)
+    throw Error(`Read records and documents with ${READ_TOOL} using name, path, ids or reads.`)
   if (raw.path !== undefined && raw.action === 'confirm')
     throw Error(
       'confirm checks a named mechanism, not a document hint. For a Shadow Docs hint, prepare the section, check the source, then annotate at that revision.',
@@ -257,19 +322,6 @@ async function prepareRecord(
   if (raw.allowLarge !== undefined && (raw.action !== 'prepare' || raw.path === undefined))
     throw Error('Use allowLarge only with prepare and named sections.')
   if (raw.details !== undefined && !(inspecting && raw.path !== undefined)) throw Error('Use details with a document inspection.')
-  if (raw.reads !== undefined) {
-    if (raw.action !== 'read') throw Error('Use reads only with read.')
-    const results = []
-    const requests = readBatch(raw, 'name') ?? []
-    for (const [i, request] of requests.entries()) {
-      const header =
-        requests.length > 1
-          ? resultHeader([request.name, request.section].filter(Boolean).join(' → '), i, requests.length)
-          : field(request, 'name')
-      results.push(`${header}\n${await editRecord(p, { ...request, action: 'read' }, receipt, worker)}`)
-    }
-    return results.join('\n\n')
-  }
   if (raw.action === 'selective' || raw.action === 'automatic') {
     const { sections } = raw
     if (
@@ -319,62 +371,59 @@ async function prepareRecord(
       inspecting ? inspectOptions(raw) : undefined,
     )
   }
+  if (raw.name !== undefined && raw.path !== undefined) throw Error('Use name or path, not both.')
+  const label = raw.name === undefined ? undefined : field(raw, 'name')
+  const file = label === undefined ? undefined : recordFile(label)
   if (worker) {
-    const denied = 'Workers can read, list or replace named knowledge records and GLOSSARY.md, or replace a mapped document.'
-    if (p.problem || !['read', 'list', 'replace'].includes(field(raw, 'action'))) throw Error(denied)
+    const denied = 'Workers can list or replace named knowledge records and glossary, or replace a mapped document.'
+    if (p.problem || !['list', 'replace'].includes(field(raw, 'action'))) throw Error(denied)
     const allowed = workerAccess(p)
     if (raw.path !== undefined) {
       if (raw.action !== 'replace' || !(await allowed(field(raw, 'path')))) throw Error(denied)
     } else {
-      const name = field(raw, 'name')
-      const glossary = name === NAMES.glossary
-      const path = glossary ? p.settings.files.glossary : `${DIR}/${name}`
-      if ((!glossary && !/^knowledge\/[^/]+\.md$/.test(name)) || !(await allowed(path, !glossary))) throw Error(denied)
+      const glossary = file === NAMES.glossary
+      const path = glossary ? p.settings.files.glossary : `${DIR}/${file}`
+      if ((!glossary && !knowledgePath(path)) || !(await allowed(path, !glossary))) throw Error(denied)
     }
   }
-  if (raw.sections !== undefined && raw.action !== 'read') throw Error('Use sections with read.')
+  if (raw.sections !== undefined) throw Error('Use sections with shift_read or document inspection.')
   if (raw.edits !== undefined && raw.action !== 'replace') throw Error('Use edits with replace.')
   if (raw.path !== undefined) return editDocument(p, raw, receipt)
   if (raw.action === 'inspect' || raw.action === 'confirm') return verifyMechanism(p, raw)
-  if (raw.name === NAMES.glossary && p.set.has('files.glossary') && p.settings.files.glossary !== GLOSSARY)
-    return editProjectGlossary(p, raw, receipt)
+  if (file === NAMES.glossary && projectGlossary(p)) return editProjectGlossary(p, raw, receipt)
   const w = p.working
-  if (!w) throw new Error('This project uses file-backed records. Edit its Markdown files directly.')
+  if (!w)
+    throw new Error(
+      file
+        ? `File-backed record. Edit ${diskPath(p, recordPath(label, p.settings.files))} directly.`
+        : 'This project uses file-backed records. Edit its Markdown files directly.',
+    )
   const action = field(raw, 'action')
-  if (!['list', 'read', 'drafts'].includes(action)) {
+  if (!['list', 'drafts'].includes(action)) {
     const kept = await keepRecordsOut(p)
     if ('deny' in kept) throw new Error(kept.deny)
   }
   if (action === 'import') {
     const names = await w.importFiles()
-    return names.length ? `Imported ${names.join(', ')}. Originals remain on disk.` : 'No new internal files to import.'
+    return names.length ? `Imported ${names.map(agentName).join(', ')}. Originals remain on disk.` : 'No new internal files to import.'
   }
   const all = await w.all()
   if (action === 'list' && raw.name === undefined)
     return (
       Object.entries(all)
         .filter(([n]) => w.key(w.path(n)))
-        .map(([n, r]) => `${n} ${r.revision}`)
+        .map(([n, r]) => `${agentName(n)} ${r.revision}`)
         .join('\n') || 'No current records. Use checkout to create one, or import existing internal files.'
     )
-  const name = recordName(field(raw, 'name'))
+  if (!file) throw Error('Supply a Shift record name.')
+  const name = file
   if (w.key(w.path(name)) !== name)
-    throw new Error(
-      'Unknown or file-backed record. Use a logical name such as BOARD.md or knowledge/experience-build.md. Edit configured files at their paths.',
-    )
+    throw new Error(`File-backed record. Edit ${diskPath(p, recordPath(raw.name, p.settings.files))} directly.`)
   const r = all[name] ?? { revision: '', text: '' }
   if (`${DIR}/${name}` === SHIFT_FILE && pendingMap(r.text)) throw new Error('Map import is pending. Retry at the next session start.')
   if (!r.revision && (await w.disk.exists(`${p.root}/${w.path(name)}`)))
     throw new Error('Existing Markdown record. Use import to adopt the internal files, or edit the original file.')
-  if (action === 'list') return `${name} ${r.revision || 'new'}`
-  if (action === 'read') {
-    if (name.startsWith('knowledge/')) await observeAddressSource(p, DIR + '/' + name, r.revision ? r.text : null)
-    if (!r.revision) return 'Record missing. Use checkout or replace with lines="all" and revision="new" to create it.'
-    const text = readSelection(r.text, raw)
-    const path = `${DIR}/${name}`
-    const note = isMechanism(path) && !raw.numbered ? await mechanismNotice(p, path, r.text) : ''
-    return `${r.revision}\n${note}${text}`
-  }
+  if (action === 'list') return `${label} ${r.revision || 'new'}`
   const session = w.session
   if (!session) throw new Error('A session identity is required to edit records.')
   const draft = <T>(op: string, revision: string, text = '') =>
@@ -392,7 +441,7 @@ async function prepareRecord(
       throw new Error('A loose source still exists. Move or retire that file before deleting the imported record.')
     await w.remove(name, revision)
     await receipt?.(p, `${DIR}/${name}`, r.text, null).catch(() => {})
-    const lines = [`Deleted ${name}.`]
+    const lines = [`Deleted ${label}.`]
     await addAddresses(p, lines, [{ index: 0, path: DIR + '/' + name, source: null, before: {} }])
     return lines[0]!
   }
@@ -423,7 +472,7 @@ async function prepareRecord(
     const warning =
       budget && r.text !== saved.text && (budget.main || budget.worker) ? budgetNotice(await ownerSnapshot(p, r.text), budget) : ''
     await receipt?.(p, w.path(name), r.revision ? r.text : null, saved.text, budget).catch(() => {})
-    const response = [`${name} ${saved.revision}`, warning].filter(Boolean)
+    const response = [`${label} ${saved.revision}`, warning].filter(Boolean)
     const path = DIR + '/' + name
     if (hasAddresses(p) && knowledgePath(path) && (await workerAccess(p)(path)))
       await addAddresses(p, response, [
@@ -443,28 +492,28 @@ async function prepareRecord(
 
 // Use the same revision fence as editable documents, without applying document
 // formatting or making the glossary an ordinary entry in the document map.
-async function editProjectGlossary(p: Project, raw: Record<string, unknown>, receipt?: Receipt) {
-  const { glossary: file, owner, shift } = p.settings.files
-  if (
-    p.problem ||
-    !p.settings.enabled ||
-    !file.endsWith('.md') ||
-    file === owner ||
-    file === shift ||
-    file.split('/').some(part => /^\.(git|shift)$/i.test(part)) ||
-    !(await workerAccess(p)(file, false))
+function projectGlossary(p: Project) {
+  const path = p.settings.files.glossary
+  return (
+    p.set.has('files.glossary') && path !== GLOSSARY && path.endsWith('.md') && !path.split('/').some(part => /^\.(git|shift)$/i.test(part))
   )
+}
+
+async function glossaryVersion(p: Project) {
+  const { glossary: file, owner, shift } = p.settings.files
+  if (p.problem || !p.settings.enabled || file === owner || file === shift || !(await workerAccess(p)(file, false)))
     throw Error('Choose a shared project glossary path.')
   const kept = await keepRecordsOut(p, true)
   if ('deny' in kept) throw Error(kept.deny)
-  const current = await archiveCall<{ revision: string; text: string | null }>(p, { action: 'document-read', file })
+  return archiveCall<{ revision: string; text: string | null }>(p, { action: 'document-read', file })
+}
+
+async function editProjectGlossary(p: Project, raw: Record<string, unknown>, receipt?: Receipt) {
+  const file = p.settings.files.glossary
+  const current = await glossaryVersion(p)
   const revision = current.text === null ? 'new' : current.revision
-  if (raw.action === 'list') return `${NAMES.glossary} ${revision}`
-  if (raw.action === 'read')
-    return current.text === null
-      ? 'Record missing. Use replace with lines="all" and revision="new" to create it.'
-      : `${revision}\n${readSelection(current.text, raw)}`
-  if (raw.action !== 'replace') throw Error('Use read or replace for a project glossary.')
+  if (raw.action === 'list') return `glossary ${revision}`
+  if (raw.action !== 'replace') throw Error('Use shift_read or replace for a project glossary.')
   if (raw.revision !== revision) throw new RevisionConflict(DOCUMENT_CONFLICT)
   const text = replacementText(current.text ?? '', raw)
   const problem = recordProblem(NAMES.glossary, text)
@@ -479,6 +528,6 @@ async function editProjectGlossary(p: Project, raw: Record<string, unknown>, rec
     })
     if (!result) throw new RevisionConflict(DOCUMENT_CONFLICT)
     await receipt?.(p, file, current.text, text).catch(() => {})
-    return `${NAMES.glossary} ${result.revision}`
+    return `glossary ${result.revision}`
   }
 }

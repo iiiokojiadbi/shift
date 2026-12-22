@@ -29,7 +29,7 @@ export type Kind = keyof typeof KINDS
 export type KnowledgeFile = { name: string; text: string }
 
 // A file loaded into every session, its path from the project's root.
-export type SessionFile = { path: string; text: string }
+export type SessionFile = { path: string; text: string; name?: string }
 
 export type Work = {
   board: string

@@ -4,6 +4,7 @@ import { excludedDoc, projectFileAccess, workerAccess } from './docs'
 import { isInside, normalize } from './paths'
 import { keepRecordsOut } from './privacy'
 import type { Project } from './project'
+import { recordLabel } from './record-names'
 import { isMechanism, mechanismSources } from './records'
 import { archiveCall, hasArchive } from './saved'
 
@@ -132,14 +133,18 @@ export function sourceLabel(row: SourceReport) {
   return row.path + (row.section ? ' → ' + row.section : '')
 }
 
+function agentSourceLabel(p: Project, row: SourceReport) {
+  return recordLabel(row.path, p.settings.files) + (row.section ? ' → ' + row.section : '')
+}
+
 export type ReadRange = { first: number; after?: number }
 
-export function codePoints(rows: SourceReport[], range?: ReadRange, paths?: ReadonlySet<string>) {
+export function codePoints(rows: SourceReport[], ranges?: ReadRange[], paths?: ReadonlySet<string>) {
   return rows.flatMap(row => {
     const bounds = row.owner.currentLines?.split('-')
     const first = Number(bounds?.[0]) - 1
     const after = Number(bounds?.at(-1))
-    if (range && row.section && !(first >= range.first && after <= (range.after ?? Infinity))) return []
+    if (ranges && row.section && !ranges.some(range => first >= range.first && after <= (range.after ?? Infinity))) return []
     const seen = new Set<string>()
     return row.sources.flatMap(source => {
       if (!source.focus || !source.point || (paths?.size && !paths.has(row.path) && !paths.has(source.path))) return []
@@ -173,15 +178,15 @@ export async function codeMap(p: Project, paths: string[] = [], point?: string, 
   return codePoints(rows, undefined, filter)
 }
 
-export async function sourceNotice(p: Project, path: string, expectedText?: string, range?: ReadRange) {
+export async function sourceNotice(p: Project, path: string, expectedText?: string, range?: ReadRange | ReadRange[]) {
   try {
     if (isMechanism(path) && !(await index(p)).some(entry => entry.path === path && (entry.section || entry.sources.some(s => s.focus))))
       return ''
     const rows = await sourceReports(p, path, false, expectedText)
     const review = rows.filter(row => row.state !== 'match' && (row.section || !isMechanism(row.path)))
-    const notice = review.length ? '[Recheck sources for ' + review.map(sourceLabel).join(', ') + '.]\n\n' : ''
+    const notice = review.length ? '[Recheck sources for ' + review.map(row => agentSourceLabel(p, row)).join(', ') + '.]\n\n' : ''
     if (path === p.settings.files.glossary) return notice
-    const links = codePoints(rows, range).map(
+    const links = codePoints(rows, range && !Array.isArray(range) ? [range] : range).map(
       ({ file, selection, lines, section }) =>
         (section ? section + ' → ' : '') + file + (lines ? ' L' + lines : ' (recheck)') + (selection ? ' ' + selection : ''),
     )
@@ -201,7 +206,7 @@ export async function observeSources(p: Project, previous: SourceWatch | undefin
       const pending = row.state !== 'match'
       next[row.id] = pending
       if (previous && pending !== (previous[row.id] ?? false))
-        lines.push(sourceLabel(row) + (pending ? ' — sources need review.' : ' — sources match again.'))
+        lines.push(agentSourceLabel(p, row) + (pending ? ' — sources need review.' : ' — sources match again.'))
     }
     return next
   } catch {

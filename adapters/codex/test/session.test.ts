@@ -52,8 +52,17 @@ test('a scripted edit refreshes pins in the map and names only the affected sect
   const reads = await query({ action: 'context-list', kind: 'read' })
   expect(reads).toMatchObject([{ kind: 'read', host: 'codex', role: 'main', session: 'thread', path: 'docs/build.md', heading: 'Verify' }])
   expect(await query({ action: 'context-read', id: reads[0].id })).toEqual({ ...reads[0], glossaryPath: '.shift/GLOSSARY.md', text: reply })
+  const selection = [{ name: 'map' }, { name: 'missing-name' }, { path: '../outside.md' }, { path: 'docs/build.md', section: 'Verify' }]
+  await expect(session.tool('shift_read', { reads: selection }, 'turn')).rejects.toThrow('Shift name')
+  const mixed = await session.tool('shift_read', { reads: selection, partial: true }, 'turn')
+  expect(mixed).toContain('[1/4] map')
+  expect(mixed).toContain('[2/4] ERROR')
+  expect(mixed).toContain('[3/4] ERROR')
+  expect(mixed).toContain('inside this project')
+  expect(mixed).toContain('[4/4] docs/build.md → Verify')
+  expect(mixed).toContain(reply)
   await expect(session.tool('shift', { letter: '../outside', review: 'no_changes_needed' }, 'turn')).rejects.toThrow('inside this project')
-  await expect(session.tool('shift', { letter: '.shift/letter.md', after: 'wait' }, 'turn')).rejects.toThrow('Pass review')
+  await expect(session.tool('shift', { letter: 'letter', after: 'wait' }, 'turn')).rejects.toThrow('Pass review')
   await writeFile(join(records, 'settings.toml'), 'enabled = false')
   await session.ownerRequest('turn/start', { input: [] })
   expect(calls[2]?.additionalContext).toBeUndefined()
@@ -86,7 +95,7 @@ test('interruption releases the owner request without compacting and a retry del
     () => {},
   )
   try {
-    const args = { letter: '.shift/letter.md', after: 'continue', review: 'updated' }
+    const args = { letter: 'letter', after: 'continue', review: 'updated' }
     session.event('turn/started', { turn: { id: 'first' } })
     await session.tool('shift', args, 'first')
     const input = [
@@ -140,7 +149,7 @@ test('a late RPC error cannot turn a completed replacement into a refusal', asyn
     join(root, 'session'),
   )
   session.event('turn/started', { turn: { id: 't1' } })
-  await session.tool('shift', { letter: '.shift/letter.md', after: 'continue', review: 'updated' }, 't1')
+  await session.tool('shift', { letter: 'letter', after: 'continue', review: 'updated' }, 't1')
   session.event('turn/completed', { turn: { id: 't1', status: 'completed' } })
   await expect.poll(() => session.shifting, { interval: 10, timeout: 2000 }).toBe(false)
   expect(calls).toContain('thread/compact/start')

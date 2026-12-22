@@ -1,18 +1,16 @@
 import { readAbout } from '../about'
 import {
   ABOUT_MAX,
-  atPlaces,
   BOARD,
   DIR,
   GUIDE_TOOL,
   HISTORY_MAX,
   HISTORY_TOOL,
-  LETTER,
   LETTER_SECTIONS,
   MOD,
   NAMES,
   NEXT,
-  OWNER,
+  READ_TOOL,
   RECORD_TOOL,
   RESUME_COMMAND,
   SETTINGS,
@@ -20,7 +18,7 @@ import {
   START_TOOL,
   TOOL,
 } from '../layout'
-import type { Placement, Settings } from '../settings'
+import type { Placement } from '../settings'
 import type { HandedBack, HistoryEntry, PendingShift, Recent, SessionFile, ShiftAfter, SupportLevel, Work } from '../types'
 import { MAIN_SHIFT, MEMORY_ONLY, shiftTerms } from './terms'
 import { LINE_ADVICE, REVIEW_SCOPE } from './tools'
@@ -32,10 +30,10 @@ export const SERVER_HINT =
 export const UPGRADE_NOTE =
   'Before other work, run shift_setup(section="migration") and shift_guide(section="migration"). Reconcile any waiting letter with the board. Complete the safe migration steps now. Once verified, write a fresh letter preserving the original request and shift with review, even before a hint.'
 
-export function documentationSwitch(mode: string, map: string) {
+export function documentationSwitch(mode: string) {
   return mode === 'Native'
     ? 'Documentation switched to Native. Use the project files directly.'
-    : `Documentation switched to ${mode}. Reread the current map in ${map}.`
+    : `Documentation switched to ${mode}. Refresh with ${READ_TOOL}(name="map").`
 }
 
 export const NOTE_KINDS = {
@@ -53,7 +51,7 @@ export type NoteKind = keyof typeof NOTE_KINDS
 export function compactInstructions(shift: Pick<PendingShift, 'hold' | 'board' | 'owner' | 'dir'>): string {
   return [
     'The agent is shifting: it continues this same work right after, from its own letter.',
-    `Its board (${shift.board}) and saved letter (${shift.dir}) return after the shift. Preserve the reasoning behind the work without repeating these records.`,
+    `Its board and saved letter (${shift.dir}) return after the shift. Preserve the reasoning behind the work without repeating these records.`,
     'Keep, as precisely as possible, what it asked to hold below, and the reasoning behind its current approach; everything else in this history may be dropped or reduced to one line.',
     'Do not write next steps or a plan.',
     '',
@@ -63,23 +61,19 @@ export function compactInstructions(shift: Pick<PendingShift, 'hold' | 'board' |
 }
 
 // Added to an automatic compaction the agent did not ask for.
-export function unassistedInstructions(files: Settings['files']): string {
-  return atPlaces(
-    `The agent did not shift before this point. A working letter may exist. Its current board is identified by ${BOARD}, the user's decisions at ${OWNER}. Keep the overall goal and how it evolved, open tasks with their status, decisions with their reasons, exact paths, commands, error texts and values. End with a short "Where to continue" section.`,
-    files,
-  )
+export function unassistedInstructions(): string {
+  return `The agent did not shift before this point. A working letter may exist. Use shift_read(name="board") for the board and shift_read(name="decisions") for the user rules. Keep the overall goal and how it evolved, open tasks with their status, decisions with their reasons, exact paths, commands, error texts and values. End with a short "Where to continue" section.`
 }
-
 // The board and the knowledge map follow a shift. Session files are delivered separately.
-// Each file goes in a tag with its path: the records carry headings and code blocks of their own, so neither can mark where a file ends.
-export function renderWork(work: Work | null, knowledge: Placement | null, owner: string): string {
-  const board = work === null ? `There is no board at ${BOARD}.` : `**Board**\n\n${fileBlock(BOARD, work.board)}`
-  return [board, knowledgePlacement(knowledge, owner)].join('\n\n---\n\n')
+// Keep record names distinct from paths even when the text contains its own headers or code fences.
+export function renderWork(work: Work | null, knowledge: Placement | null): string {
+  const board = work === null ? 'There is no board yet.' : `**Board**\n\n${fileBlock(BOARD, work.board, 'board')}`
+  return [board, knowledgePlacement(knowledge)].join('\n\n---\n\n')
 }
 
-export function knowledgePlacement(knowledge: Placement | null, owner = OWNER): string {
+export function knowledgePlacement(knowledge: Placement | null): string {
   if (knowledge === 'project') return 'Knowledge placement: project. Use project docs for shared knowledge. Keep private facts local.'
-  if (knowledge === 'split') return `Knowledge placement: split. Follow ${owner}. Keep uncertain items local.`
+  if (knowledge === 'split') return `Knowledge placement: split. Follow the decisions record. Keep uncertain items local.`
   return 'Knowledge placement: local. Keep knowledge in Shift.'
 }
 
@@ -98,7 +92,7 @@ export function renderWorkerContext(
 ) {
   const changes =
     tools && editShared
-      ? 'Use shift_record (read or list by name, then replace at the current revision) for GLOSSARY.md and knowledge/*.md.' +
+      ? 'Read with shift_read(name), then use shift_record to replace glossary and knowledge at the current revision.' +
         (managed ? ' For mapped documents use shift_read(numbered=true), then shift_record with path and the returned revision.' : '') +
         ' ' +
         LINE_ADVICE +
@@ -125,7 +119,7 @@ Follow the user's decisions. Use the project glossary for local vocabulary and a
   let rulesAt: number | undefined
   for (const record of records) {
     if (files) files += '\n\n'
-    const block = fileBlock(record.path, record.text)
+    const block = fileBlock(record.path, record.text, record.name)
     if (record.path === owner) rulesAt = files.length + block.indexOf('\n') + 1
     files += block
   }
@@ -151,14 +145,15 @@ export function renderSessionFiles(files: readonly SessionFile[], counts = ''): 
   return withTaskCounts(
     [
       `<${MOD} note="loaded at the session's start and after each shift; read current records if they have changed since">`,
-      ...files.map(each => fileBlock(each.path, each.text)),
+      ...files.map(each => fileBlock(each.path, each.text, each.name)),
       `</${MOD}>`,
     ].join('\n\n'),
     counts,
   )
 }
 
-export function fileBlock(path: string, text: string): string {
+export function fileBlock(path: string, text: string, name?: string): string {
+  if (name) return `<shift-record name="${name}">\n${text.trim()}\n</shift-record>`
   return `<file path="${path}">\n${text.trim()}\n</file>`
 }
 
@@ -171,7 +166,7 @@ export function deliveredFiles(work: Work | null): string[] {
 export function renderHistoryEntry(entry: HistoryEntry) {
   // No `after`: a row of past waits would pull the agent towards waiting when it could go on.
   return entry.letter === undefined
-    ? `- ${entry.name} · ${readAbout(entry.about ?? '').description ?? 'no about.md'}`
+    ? `- ${entry.name} · ${readAbout(entry.about ?? '').description ?? 'no description'}`
     : `<previous_letter shift="${entry.name}">\n${entry.letter.trim()}\n</previous_letter>`
 }
 
@@ -200,8 +195,8 @@ export function renderRecent(recent: Recent): string {
 
 function checkNext(changed = false) {
   const check = changed
-    ? `Your working letter changed after this snapshot. Read it now with ${RECORD_TOOL}(action="read", name="${NAMES.letter}").`
-    : `If work has moved on or the branch changed, check this branch's working letter if available. Use ${RECORD_TOOL}(action="read", name="${NAMES.letter}") for an internal record or read ${LETTER} directly for a file.`
+    ? `Your working letter changed after this snapshot. Read it now with ${READ_TOOL}(name="letter").`
+    : `If work has moved on or the branch changed, check this branch's working letter if available. Use ${READ_TOOL}(name="letter").`
   return `${check} Check "${NEXT}" against the current board and actual results. The user's latest request takes priority. Skip completed steps.`
 }
 
@@ -217,7 +212,7 @@ function shiftMessage(opening: string, letter: string, back: HandedBack, closing
     '',
     'The board and project records below reflect the state when Shift prepared this message.',
     '',
-    renderWork(work, back.knowledge, back.owner),
+    renderWork(work, back.knowledge),
     '',
     renderRecent(recent),
     '',
@@ -265,12 +260,12 @@ export function resumeGo(id?: string) {
   return `<${MOD} note="from the mod after /${RESUME_COMMAND}">${instruction}</${MOD}>`
 }
 
-const CHECK_RECORDS = `Check the board and ${REVIEW_SCOPE}. Update records. Write ${LETTER} with ## headings (${LETTER_SECTIONS.join(', ')}). Open with 2–3 sentences on results (up to ${ABOUT_MAX} characters). In Next include the case ID if applicable, next action and completion check. Use "none" for empty sections.`
-export const SHIFT_CHECKLIST = `${CHECK_RECORDS} Call \`${TOOL}\` with \`review\` (updated or no_changes_needed) and \`after\` (continue independently or wait for the user).`
+const CHECK_RECORDS = `Check the board and ${REVIEW_SCOPE}. Update records. Write the letter with ## headings (${LETTER_SECTIONS.join(', ')}). Open with 2–3 sentences on results (up to ${ABOUT_MAX} characters). In Next include the case ID if applicable, next action and completion check. Use "none" for empty sections.`
+export const SHIFT_CHECKLIST = `${CHECK_RECORDS} Call \`${TOOL}\` with letter="letter", \`review\` (updated or no_changes_needed) and \`after\` (continue independently or wait for the user).`
 
 export function checklist(level: SupportLevel = 3) {
   if (level === 1) return MEMORY_ONLY
-  return level === 2 ? `${CHECK_RECORDS} Call shift with review and after="wait".` : SHIFT_CHECKLIST
+  return level === 2 ? `${CHECK_RECORDS} Call shift with letter="letter", review and after="wait".` : SHIFT_CHECKLIST
 }
 
 // The owner's /shift: their word to shift now, the first hint or not, with what they typed after the command.
@@ -301,13 +296,13 @@ export const FIRST_DECISION = {
   en: "# User decisions\n\n## Decision language\n\n- Write decisions in the user's language until the user explicitly revokes this rule.\n  Permanent\n",
 }
 
-export const STARTED = `Shift is started in this project: ${BOARD} is an empty board. Its other tools are shown from your next message on; until then go by the instructions below. Read the board — it says "none" — and write the current goal and focus into it as soon as ${RECORD_TOOL} is available, then go on with the user's task. Starting Shift is not a reason to write a letter, to shift or to create a case.`
+export const STARTED = `Shift is started in this project: the board is empty. Its other tools are shown from your next message on; until then go by the instructions below. Read it with ${READ_TOOL}(name="board") and write the current goal and focus into it as soon as ${RECORD_TOOL} is available, then go on with the user's task. Starting Shift is not a reason to write a letter, to shift or to create a case.`
 
 export const ALREADY_STARTED =
   'Shift is already running in this project; the start wrote nothing. Its instructions and current records follow.'
 
 // A project of its own without a board: the board is the agent's to write, not a start's to invent.
-export const NO_BOARD = `Shift is already running in this project, and it has no board; the start wrote nothing. Create ${BOARD} with the current goal and focus — the format is in ${GUIDE_TOOL}(section="board") — then go on. Its instructions and current records follow.`
+export const NO_BOARD = `Shift is already running in this project, and it has no board; the start wrote nothing. Create the board with the current goal and focus — the format is in ${GUIDE_TOOL}(section="board") — then go on. Its instructions and current records follow.`
 
 // A tool a harness still offers in a project the owner turned off.
 export const DISABLED = `Shift is off in this project: ${SETTINGS} has enabled = false.`
@@ -350,15 +345,14 @@ Shift ${name} was not made — ${why}. Nothing was let go: your history is whole
 
 export const UNCONFIRMED_NOTE = (dir: string) =>
   `<${MOD} note="unconfirmed shift">
-The host did not confirm whether it let the history go. Read ${HISTORY_TOOL}(action="read", id="${dir}") and ${BOARD}. Do not repeat the shift automatically. ${checkNext()}
+The host did not confirm whether it let the history go. Read ${HISTORY_TOOL}(action="read", id="${dir}") and ${READ_TOOL}(name="board"). Do not repeat the shift automatically. ${checkNext()}
 </${MOD}>`
 
 // A shift let go and its message not built: the agent has lost its history and got nothing back.
 export const UNSETTLED_NOTE = (name: string, why: string, dir: string) =>
   `<${MOD} note="from the mod: the history was let go, the records were not handed back">
-Shift ${name}: the history was let go, but the mod could not hand your records back — ${why}. Read ${HISTORY_TOOL}(action="read", id="${dir}") and ${BOARD}. ${wakeFor(dir)} ${checkNext()}
+Shift ${name}: the history was let go, but the mod could not hand your records back — ${why}. Read ${HISTORY_TOOL}(action="read", id="${dir}") and ${READ_TOOL}(name="board"). ${wakeFor(dir)} ${checkNext()}
 </${MOD}>`
-
 // The owner's messages held back while the history was let go, after the letter: their words as they wrote them.
 export const HELD_NOTE = (texts: readonly string[]) =>
   `<${MOD} note="from the mod: the user wrote while you shifted">The user sent ${texts.length === 1 ? 'this message' : `these ${texts.length} messages`} while the history was let go; the mod held ${texts.length === 1 ? 'it' : 'them'} back to reach you after your letter. Follow the user's latest request first.</${MOD}>\n\n${texts.join('\n\n')}`
