@@ -138,8 +138,9 @@ test('the setup report: every key with its value here and its version, and which
   expect(fresh).toContain('- `[docs] toc` = true — set here, default false, since 0.5.0:')
   expect(fresh).toContain('- `[docs] max_lines` = unset — default, since 0.5.0:')
   expect(fresh).toContain('- `enabled` = true — default, since 0.2.9:')
-  // USER.md's block: its tag and its text.
-  expect(fresh).toContain('- `.shift/USER.md` — 60 characters, ~15 tokens')
+  const user = (await sessionFiles(project, { refresh: false })).find(file => file.path === '.shift/USER.md')!
+  const length = `<file path="${user.path}">\n${user.text}\n</file>`.length
+  expect(fresh).toContain(`- \`.shift/USER.md\` — ${formatK(length)} characters, ~${Math.round(length / 4)} tokens`)
   const chars = sessionDoctrine(project.settings).doctrine.length
   expect(fresh).toContain(
     `- the doctrine, the system prompt's "Shift" section — ${formatK(chars)} characters, ~${Math.round(chars / 4)} tokens`,

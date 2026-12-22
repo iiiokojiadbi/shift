@@ -19,6 +19,7 @@ import { contextSizes } from '../core/src/sizes'
 import { codeMap } from '../core/src/sources'
 import { renderWorkerContext } from '../core/src/texts/prompts'
 import { GUIDE_SECTIONS } from '../core/src/texts/tools'
+import { builtInRules, userBlock } from '../core/src/texts/user'
 import { guideText, sessionDoctrine } from '../core/src/tools'
 import type { SupportLevel } from '../core/src/types'
 import { mapLabels, mapLinks } from './navigation'
@@ -215,10 +216,16 @@ export async function sessionPreview(project: Project, section: 'map' | 'decisio
   const map = section === 'map'
   const path = map ? project.settings.files.shift : project.settings.files.owner
   const allowed = role === 'worker' ? workerAccess(project) : undefined
-  if (allowed && !(await allowed(path, false))) throw Error('Record unavailable')
+  if (allowed && !(await allowed(path, false))) {
+    if (map) throw Error('Record unavailable')
+    return builtInRules.worker.read
+  }
   const text = map ? await currentText(project, path) : await project.store.read(recordPath(project.root, path))
-  if (text === null) throw Error('Record unavailable')
-  return map ? presentedMap(project, text, allowed, true) : ownerForSession(text, role)
+  if (map) {
+    if (text === null) throw Error('Record unavailable')
+    return presentedMap(project, text, allowed, true)
+  }
+  return userBlock(role === 'main' ? builtInRules.main[3] : builtInRules.worker.read, text && ownerForSession(text, role))
 }
 
 // A preview uses only the current settings. It never starts a session or reads its records.
@@ -255,6 +262,7 @@ export async function shiftView(project: Project, id: string, letterOnly: boolea
 
 export async function projectView(project: Project, section: string, key?: string, heading?: string, role?: 'worker') {
   const { root } = project
+  if (section === 'builtins') return builtInRules
   if (section === 'instructions') return instructionPreview(project)
   if (section === 'code') {
     if (!key) return codeMap(project)

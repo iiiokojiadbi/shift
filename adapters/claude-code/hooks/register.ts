@@ -12,6 +12,7 @@ import {
   CLIENT_FILE,
   clientPolicy,
   type Courier,
+  fileBlock,
   FRESH_GAUGE,
   FRESH_LOOKS,
   HELD,
@@ -201,14 +202,19 @@ async function workerUpdate($: EngineInterface, event: object) {
         ? { ...block.memory, classic: true }
         : block.memory
     if (!full && !block.changed) return
-    const text = full ? block.text : [permissions && memory.observation.doctrine, block.notice].filter(Boolean).join('\n\n')
+    const observation = full
+      ? memory.observation
+      : permissions
+        ? { ...memory.observation, files: fileBlock(project.settings.files.owner, block.rules) }
+        : undefined
+    const text = full ? block.text : [observation?.doctrine, observation?.files, block.notice].filter(Boolean).join('\n\n')
     if (!text) {
       await $.store.set(key, memory).catch(() => undefined)
       return
     }
     if (restore && !(await claimRestore($, key))) return
     offered = true
-    return { key, restore, named, memory, entries: pieces(text), project, session: agent ?? project.actor, observe: full || permissions }
+    return { key, restore, named, memory, entries: pieces(text), project, session: agent ?? project.actor, observation }
   } finally {
     if (named && !offered) await update($, sendingNamed, () => false)
   }
@@ -218,7 +224,7 @@ async function finishWorkerUpdate($: EngineInterface, change: NonNullable<Awaite
   try {
     if (accepted) {
       await $.store.set(change.key, change.memory).catch(() => undefined)
-      if (change.observe) await observeContext(change.project, MOD_HOST, change.session, 'prompt', change.memory.observation)
+      if (change.observation) await observeContext(change.project, MOD_HOST, change.session, 'prompt', change.observation)
     } else if (change.restore) {
       await update($, restoring, keys => [...keys.filter(k => k !== change.key), change.key])
     }

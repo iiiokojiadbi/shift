@@ -396,7 +396,7 @@ trust_level = "trusted"
       const [first, resumed, changed, steady] = requests
       if (!first || !resumed || !changed || !steady) throw new Error('Missing model request')
       const restored = JSON.stringify(first.input)
-      expect(restored).toContain('Maintain project knowledge as you work')
+      expect(restored.split('Built-in Shift rules (read-only)')).toHaveLength(2)
       expect(restored.split('Review this project.')).toHaveLength(2)
       expect(restored).toContain(body)
       expect(restored.split('Unique restored letter body')).toHaveLength(2)

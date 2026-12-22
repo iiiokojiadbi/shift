@@ -54,6 +54,7 @@ const labels = {
   framing: 'sizeFraming',
   map: 'sizeMap',
   rules: 'sizeRules',
+  builtins: 'ownerBuiltIn',
   ownerGroup: 'ownerUngrouped',
   saved: 'sizeSaved',
   available: 'sizeAvailable',

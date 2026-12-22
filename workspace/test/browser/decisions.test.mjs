@@ -103,14 +103,76 @@ test('erasing decision text never demotes a group or merges its rules', async ()
   assert.equal(run('decisions'), source.replace('Language', 'Language revised').replace('Deploy', 'Deploy revised').replace('One', 'First'))
 })
 
-test('owner navigation shows two pages and both block menus offer only group and rule', async () => {
+test('built-in rules are first, read-only, role-specific and independent of the editable draft', async () => {
+  const { page, cwd, url, run } = await workspace()
+  const initial = '- Project choice\n  Permanent main'
+  await writeFile(join(cwd, '.shift/USER.md'), initial)
+  await page.goto(url)
+  const builtins = page.locator('[data-page=builtins]')
+  const content = page.locator('#content')
+  const response = page.waitForResponse(r => r.url().endsWith('/builtins'))
+  await builtins.click()
+  const result = await response
+  assert.equal((await fetch(result.url(), { method: 'POST' })).status, 405)
+  const profiles = await result.json()
+  assert.doesNotMatch(JSON.stringify(profiles), /Project choice/)
+  await content.getByRole('button', { name: 'Исходный текст' }).click()
+  const raw = content.locator('pre')
+  assert.equal(await raw.textContent(), profiles.main[3])
+  assert.equal(await content.locator('[data-decision-editor],[name=record],[contenteditable=true]').count(), 0)
+  assert.equal(await content.getByRole('button', { name: 'Сохранить' }).count(), 0)
+  const tabs = content.locator('[data-slot=segmented-control-item]')
+  const select = content.locator('[data-slot=select-trigger]')
+  assert.equal(await select.isVisible(), false)
+  for (const [label, text] of [
+    ['Main · уровень 1', profiles.main[1]],
+    ['Main · уровень 2', profiles.main[2]],
+    ['Main · уровень 3', profiles.main[3]],
+    ['Worker · чтение', profiles.worker.read],
+    ['Worker · правка знаний', profiles.worker.edit],
+    ['Worker · без инструментов', profiles.worker.context],
+  ]) {
+    await tabs.filter({ hasText: label }).click()
+    assert.equal(await raw.textContent(), text)
+  }
+  await page.setViewportSize({ width: 320, height: 680 })
+  assert.equal(await tabs.first().isVisible(), false)
+  assert.equal(await select.innerText(), 'Worker · без инструментов')
+  await select.click()
+  await page.getByRole('option', { name: 'Worker · чтение', exact: true }).click()
+  assert.equal(await raw.textContent(), profiles.worker.read)
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 320)
+  await page.setViewportSize({ width: 1280, height: 800 })
+  assert.equal(await content.locator('[data-slot=segmented-control-item][data-checked]').innerText(), 'Worker · чтение')
+  await page.locator('[data-page=decisions]').click()
+  const row = content.locator('[name=record] li').first()
+  await row.click()
+  await page.keyboard.press('End')
+  await page.keyboard.insertText(' revised')
+  await builtins.click()
+  await row.getByText(/revised/).waitFor()
+  await saveRecord(page)
+  await builtins.click()
+  await content
+    .locator('article')
+    .getByText(/Keep documentation/)
+    .waitFor()
+  assert.equal(run('decisions'), initial.replace('choice', 'choice revised'))
+  await page.reload()
+  await content
+    .locator('article')
+    .getByText(/Keep documentation/)
+    .waitFor()
+})
+
+test('both decision editors offer only group and rule beside the read-only page', async () => {
   const { page, run, cwd, url } = await workspace()
   const initial = '# Решения\n\n## Работа с делами\n\n- Сохранить итог.\n  Permanent'
   await writeFile(join(cwd, '.shift/USER.md'), initial)
   await page.goto(url)
   const permanent = page.locator('[data-page=decisions]')
   await permanent.click()
-  assert.deepEqual(await permanent.locator('..').locator('button').allTextContents(), ['Постоянные', 'Временные'])
+  assert.deepEqual(await permanent.locator('..').locator('button').allTextContents(), ['Встроенные', 'Постоянные', 'Временные'])
   await page.locator('article li').click()
   const editor = page.locator('[name=record]')
   await editor.press('Control+End')
@@ -516,7 +578,7 @@ test('decision tabs guard drafts before fetching and restore editing on a failed
   const sizes = (await loaded).url().replace('decisions?view=edit', 'sizes?id=main')
   const tree = await page.evaluate(async path => (await fetch(path)).json(), sizes)
   const owner = tree.included[0].children.find(item => item.target === 'decisions')
-  assert.equal(Number(cost.match(/main (\d+)/)[1]), owner.children[0].tokens)
+  assert.equal(Number(cost.match(/main (\d+)/)[1]), owner.children.find(row => row.kind === 'ownerGroup').tokens)
   const rule = editor.locator('li p').first()
   const panel = page.locator('[data-decision-editor=permanent]')
   const { promise: pending, resolve } = Promise.withResolvers()
@@ -568,7 +630,7 @@ test('OWNER budgets measure both roles and editing a mixed group preserves each 
   const totals = page.locator('[data-owner-budget] strong')
   await totals.first().waitFor()
   const values = (await totals.allTextContents()).map(Number)
-  assert.ok(values[0] >= 3000 && values[1] < 100)
+  assert.ok(values[0] >= 3000 && values[1] < 3000)
   const first = editor.locator('[aria-haspopup=listbox]').first()
   assert.equal(await first.textContent(), 'mixed')
   assert.deepEqual(await editor.locator('[data-rule-role]').evaluateAll(items => items.map(el => el.dataset.ruleRole)), ['main', 'worker'])
@@ -603,6 +665,9 @@ test('OWNER budgets measure both roles and editing a mixed group preserves each 
   const tree = await (await result).json()
   const owner = tree.included[0].children.find(item => item.target === 'decisions')
   assert.equal(owner.tokens, saved[0])
+  assert.equal(owner.children[0].kind, 'builtins')
+  const workerTree = await (await fetch((await result).url().replace('id=main', 'id=worker'))).json()
+  assert.equal(workerTree.included[0].children.find(item => item.target === 'decisions').tokens, saved[1])
   assert.deepEqual(
     owner.children.filter(item => item.kind === 'ownerGroup').map(item => item.path),
     ['Mixed', 'Others'],

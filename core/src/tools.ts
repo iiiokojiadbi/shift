@@ -490,7 +490,7 @@ export function shownTools(
 // What the agent is told when it starts Shift, or finds it running: the word, then the doctrine and the session's
 // files as the next session start will give them, so the rest of this turn follows the same rules.
 async function sessionBlock(project: Project, word: string, host?: ContextHost, level: SupportLevel = 3): Promise<string> {
-  const files = renderSessionFiles(await sessionFiles(project, { refresh: false }), await taskCounts(project))
+  const files = renderSessionFiles(await sessionFiles(project, { refresh: false, level }), await taskCounts(project))
   const doctrine = sessionDoctrine(project.settings, level).doctrineBody
   if (host) await observeContext(project, host, project.actor, 'shift-start', { role: 'main', doctrine, files })
   return [word, doctrine, files, level === 1 && host === 'codex' ? SERVER_HINT : ''].filter(Boolean).join('\n\n')

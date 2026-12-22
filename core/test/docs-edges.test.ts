@@ -1,12 +1,14 @@
 import { expect, test } from 'bun:test'
 import { afterWrite, atPrompt, type Courier, FRESH_LOOKS, type Looks } from '../src/delivery'
 import { brokenLinks, docOutline, docsReport, docStamps, MAP_END, MAP_START, refreshDocs, settleDocs, withMap, withToc } from '../src/docs'
+import { sessionFiles } from '../src/flows'
 import { checkGlossary } from '../src/glossary'
 import { FRESH_GAUGE, type GaugeKeeper, letGoGauge, offerHint } from '../src/hint'
 import { FRESH_LOOP, type LoopState } from '../src/loop'
 import { findDate } from '../src/markdown'
 import { parseSettings } from '../src/settings'
 import { setupReport } from '../src/setup'
+import { renderSessionFiles } from '../src/texts/prompts'
 import type { Gauge } from '../src/types'
 import { R, ROOT } from './fixtures'
 import { memoryProject, memoryStore, started } from './memory'
@@ -199,7 +201,9 @@ test('shift_setup writes nothing, names what is missing, and moves its paths whe
   )
   const report = await setupReport(project, null)
   expect(await project.store.read(`${ROOT}/docs/d.md`)).toBe(doc)
-  expect(report).toContain('None yet: none of')
+  expect(report).toContain('USER.md (missing or unreadable)')
+  expect(report).toContain('- `USER.md` — ')
+  expect(await project.store.read(`${ROOT}/USER.md`)).toBeNull()
   expect(report).toContain('Moved by the settings: `.shift/USER.md` is at `USER.md` here.')
 })
 
@@ -209,7 +213,9 @@ test('shift_setup: a file tag inside a record is no file; a moved record is name
     { [`${R}/settings.toml`]: '[files]\nowner = "rules/USER.md"', [`${ROOT}/rules/USER.md`]: owner },
     ROOT,
   )
-  const loaded = `<file path="rules/USER.md">\n${owner.trim()}\n</file>`
+  const loaded = renderSessionFiles(await sessionFiles(project, { refresh: false }))
+  expect(loaded).toContain('<file path="rules/USER.md">\n## Built-in Shift rules')
+  expect(loaded).toContain(owner.trim())
   const report = await setupReport(project, loaded)
   expect(report).toContain("This session's block matches them.")
   expect(report).toContain('Moved by the settings: `.shift/USER.md` is at `rules/USER.md` here.')
@@ -256,12 +262,7 @@ test('a document a script changed gets its toc with the next prompt, once', asyn
 test('shift_setup names a file the block held that the settings no longer load, and no example inside a record', async () => {
   const owner = '# Owner decisions\n\n```\n<file path=".shift/GLOSSARY.md">\n```\n'
   const project = await memoryProject({ [`${R}/USER.md`]: owner, [`${ROOT}/extra.md`]: 'x' }, ROOT)
-  const loaded = [
-    '<shift note="loaded">',
-    `<file path=".shift/USER.md">\n${owner.trim()}\n</file>`,
-    '<file path="extra.md">\nx\n</file>',
-    '</shift>',
-  ].join('\n\n')
+  const loaded = renderSessionFiles([...(await sessionFiles(project, { refresh: false })), { path: 'extra.md', text: 'x' }])
   const report = await setupReport(project, loaded)
   expect(report).toContain("Changed or removed since this session's block was read: `extra.md`.")
 })

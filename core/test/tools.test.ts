@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test'
 import { countTokens } from 'gpt-tokenizer/encoding/o200k_base'
-import { readWorkerContext, sessionFiles, tasksView } from '../src/flows'
+import { readWorkerContext, sessionFiles, tasksView, workerMemory } from '../src/flows'
 import { ABOUT_MAX, EMPTY_BOARD, LETTER_SECTIONS } from '../src/layout'
 import { FRESH_LOOP, type Loop, type LoopState } from '../src/loop'
 import type { Project } from '../src/project'
@@ -469,9 +469,7 @@ test('the standing instructions route to small topics without repeating the cata
   const project = await memoryProject(started())
   const { doctrine } = sessionDoctrine(project.settings)
   expect(countTokens(doctrine)).toBeLessThanOrEqual(500)
-  expect(doctrine).toContain('Reuse verified findings and record how to check them')
   expect(doctrine).toContain('short working letter')
-  expect(doctrine).toContain('Record verified reusable procedures and non-obvious pitfalls as you discover them')
   expect(doctrine).toContain('user decisions and knowledge')
   expect(doctrine).not.toContain('worker instructions')
   expect(doctrine).not.toContain('## Tools')
@@ -606,7 +604,7 @@ test('workers receive shared records without extra files, board, letter or direc
   const read = (path: string, section?: string) => tool('shift_read').run({ path, section }, callOn(project, { role: 'worker' }))
   const block = await readWorkerContext(project)
   expect(block?.observation.role).toBe('worker')
-  for (const part of [map.trim(), 'Owner rule', 'Project term', 'worker instructions', 'verified procedures and pitfalls'])
+  for (const part of [map.trim(), 'Owner rule', 'Project term', 'worker instructions', 'Tell the main agent what you found'])
     expect(block?.text).toContain(part)
   for (const part of ['Loose', 'Private', 'When to shift']) expect(block?.text).not.toContain(part)
   expect((await sessionFiles(project, { refresh: false })).map(file => file.path)).toContain('extra.md')
@@ -750,7 +748,7 @@ test('Native hands off project docs even with a stale managed map, retaining sta
   expect(doctrine).not.toContain('docs_mentioning')
   expect(doctrine).toContain('skip retracing')
   expect(doctrine).toContain('Refine existing explanations in place')
-  expect(worker?.text).toContain('mechanisms worth explaining or clarifying')
+  expect(worker?.text).toContain('Tell the main agent what you found')
   expect(countTokens(doctrine)).toBeLessThanOrEqual(500)
   for (const section of ['docs', 'records', undefined]) {
     const reply = await tool('shift_guide').run({ section }, callOn(p))
@@ -868,12 +866,41 @@ test('size reports separate the private draft, mapped files and role-specific co
   expect((await contextSizes(agent, { details: false })).total).toBe((await contextSizes(agent)).total)
 })
 
+test('built-in USER instructions survive empty decisions and follow effective worker permissions on resume', async () => {
+  const path = `${R}/USER.md`
+  const project = await memoryProject({ [`${R}/BOARD.md`]: BOARD })
+  const writable = await workerMemory(project, undefined, { tools: true, editShared: true, notifyChanges: true })
+  if (!writable) throw Error('Missing worker')
+  expect(writable.text).toContain('<file path=".shift/USER.md">\n## Built-in Shift rules (read-only)')
+  expect(writable.text).toContain('Update only shared material')
+  expect(await project.store.read(path)).toBeNull()
+  const read = await workerMemory(project, writable.memory)
+  expect(read?.text).toContain('Tell the main agent what you found')
+  expect(read?.text).not.toContain('Update only shared material')
+  expect(read?.notice).toBe('')
+  const context = await workerMemory(project, read?.memory, { tools: false, editShared: true })
+  expect(context?.text).toContain('Check the supplied project context')
+  expect(context?.text).not.toMatch(/shift_record|shift_read|Update only shared material/)
+  await project.store.write(path, '- Local choice\n  Permanent')
+  const main = async () => (await sessionFiles(project)).find(file => file.path === '.shift/USER.md')!.text
+  const before = await main()
+  expect(before).toContain('Keep documentation and notes current')
+  expect(before.indexOf('Keep documentation')).toBeLessThan(before.indexOf('Local choice'))
+  await project.store.write(path, 'none')
+  expect(await main()).toBe(before.replace('- Local choice\n  Permanent', 'none'))
+  expect(await project.store.read(path)).toBe('none')
+})
+
 test('every main level maintains project knowledge even when shifts are restricted', async () => {
   const project = await memoryProject(started())
   for (const level of [1, 2, 3] as const) {
     const call = callOn(project, { level })
     const start = await startSession(project, false, false, level)
-    expect(start.doctrine).toContain('Maintain project knowledge as you work')
+    const rules = (await sessionFiles(project, { level })).find(f => f.path === '.shift/USER.md')!.text
+    expect(rules).toContain('the limits of the conclusion and how to verify it')
+    expect(rules.includes('before the host replaces history')).toBe(level === 1)
+    expect(rules.includes('when the user returns')).toBe(level === 2)
+    expect(rules.includes('latest request and actual results')).toBe(level === 3)
     expect(start.doctrine.includes('Only the main chat can shift.')).toBe(level !== 1)
     expect(start.doctrine).toContain('Workers and built-in subagents get a filtered map and limited Shift tools where available')
     expect(start.doctrine).toContain('after resume or context restoration')

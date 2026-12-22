@@ -44,6 +44,7 @@ import {
   continuePrompt,
   deliveredFiles,
   EXCLUDED,
+  fileBlock,
   renderTaskCounts,
   renderWorkerContext,
   resumePrompt,
@@ -52,7 +53,8 @@ import {
   waitContext,
 } from './texts/prompts'
 import { CONTINUING, NOT_MADE, UNCONFIRMED, UNSETTLED, WAITING } from './texts/rows'
-import type { HandedBack, PendingShift, SessionFile, Settled, ShiftInput, WaitNote, Work } from './types'
+import { userBlock, userRules } from './texts/user'
+import type { HandedBack, PendingShift, SessionFile, Settled, ShiftInput, SupportLevel, WaitNote, Work } from './types'
 import { sourceOf } from './working'
 
 // The flows that do not depend on the harness: an adapter hands them the loaded project and what only it knows.
@@ -474,14 +476,23 @@ export function takeShadowSnapshot(files: SessionFile[]) {
 // paths from the project's root; none when the mod is off here. `refresh: false` reads them as they are, writing nothing.
 export async function sessionFiles(
   project: Project,
-  { refresh = true, role = 'main' }: { refresh?: boolean; role?: 'main' | 'worker' } = {},
+  { refresh = true, role = 'main', level = 3 }: { refresh?: boolean; role?: 'main' | 'worker'; level?: SupportLevel } = {},
 ): Promise<SessionFile[]> {
   if (!project.settings.enabled || (await staleLayout(project)) !== null) return []
   if (role === 'main' && refresh) await refreshDocs(project)
   const snapshot = project.settings.docs.shadow.length ? await shadowMapIndex(project) : undefined
   const files = await sharedRecords(project, role, role === 'worker' ? workerAccess(project) : undefined, snapshot)
+  if (project.started) includeRules(project, files, userRules(role === 'worker' ? 'read' : level))
   if (snapshot) deliveredShadow.set(files, snapshot)
   return files
+}
+
+// Decorate only the copy for this recipient, never the user text watched for edits.
+function includeRules(project: Project, files: SessionFile[], rules: string) {
+  const path = project.settings.files.owner
+  const file = files.find(item => item.path === path)
+  if (file) file.text = userBlock(rules, file.text)
+  else files.push({ path, text: rules })
 }
 
 // Workers read published records without refreshing the map or loading main-only extras.
@@ -492,24 +503,31 @@ export async function readWorkerContext(project: Project, previous?: WorkerWatch
   const allowed = workerAccess(project)
   const snapshot = project.settings.docs.shadow.length ? await shadowMapIndex(project) : undefined
   const shared = await sharedRecords(project, 'worker', allowed, snapshot, reuseFiles)
+  const changes =
+    options && !options.notifyChanges
+      ? { watch: undefined, notice: '', persistWatch: false }
+      : await workerChanges(project, shared, previous, allowed, snapshot).catch(() => ({
+          watch: previous,
+          notice: '',
+          persistWatch: false,
+        }))
+  const tools = options?.tools ?? true
+  const rules = userRules(!tools ? 'context' : options?.editShared ? 'edit' : 'read')
+  includeRules(project, shared, rules)
   const block = renderWorkerContext(
     shared,
     project.settings.docs.shadow.length ? 'shadow' : project.settings.docs.dirs.length > 0,
-    options?.tools,
+    tools,
     options?.editShared,
+    project.settings.files.owner,
   )
-  if (options && !options.notifyChanges) return { ...block, watch: undefined, notice: '', persistWatch: false }
-  const changes = await workerChanges(project, shared, previous, allowed, snapshot).catch(() => ({
-    watch: previous,
-    notice: '',
-    persistWatch: false,
-  }))
-  return { ...block, ...changes }
+  return { ...block, ...changes, rules }
 }
 
 export type WorkerMemory = {
   root: string
   observation: ReturnType<typeof renderWorkerContext>['observation']
+  rulesSpan?: { start: number; end: number }
   watch?: WorkerWatch
   tools?: boolean
   editShared?: boolean
@@ -519,18 +537,33 @@ export type WorkerMemory = {
 export async function workerMemory(project: Project, saved?: WorkerMemory | WorkerWatch, options?: KnowledgeOptions) {
   const prior = saved?.root === project.root && 'observation' in saved && saved.observation.role === 'worker' ? saved : undefined
   const watch = saved && 'files' in saved ? saved : prior?.watch
-  const current = await readWorkerContext(project, watch, options, !!prior)
-  if (!current) return null
   const tools = options?.tools ?? true
   const editShared = tools && !!options?.editShared
   const sameTools = (prior?.tools ?? true) === tools && !!prior?.editShared === editShared
-  const observation = prior
-    ? { ...prior.observation, doctrine: sameTools ? prior.observation.doctrine : current.observation.doctrine }
-    : current.observation
-  const memory = { root: project.root, observation, watch: current.watch, tools, editShared }
+  const current = await readWorkerContext(project, watch, options, !!prior)
+  if (!current) return null
+  let observation = prior?.observation ?? current.observation
+  let start = prior ? prior.rulesSpan?.start : current.rulesAt
+  if (prior && !sameTools) {
+    const savedFiles = prior.observation.files ?? ''
+    const span = prior.rulesSpan
+    let files: string
+    if (span) {
+      files = savedFiles.slice(0, span.start) + current.rules + savedFiles.slice(span.end)
+    } else {
+      // Older snapshots have no generated section. Keep their decisions and map intact.
+      const block = fileBlock(project.settings.files.owner, current.rules)
+      files = savedFiles ? `${savedFiles}\n\n${block}` : block
+      start = files.length - block.length + block.indexOf('\n') + 1
+    }
+    observation = { ...current.observation, files }
+  }
+  const rulesSpan = prior && sameTools ? prior.rulesSpan : start === undefined ? undefined : { start, end: start + current.rules.length }
+  const memory = { root: project.root, observation, rulesSpan, watch: current.watch, tools, editShared }
   return {
     memory,
     text: [observation.doctrine, observation.files].filter(Boolean).join('\n\n'),
+    rules: current.rules,
     notice: current.notice,
     persistWatch: current.persistWatch,
     changed: !prior || !sameTools || current.persistWatch || (!!prior.watch && !current.watch),

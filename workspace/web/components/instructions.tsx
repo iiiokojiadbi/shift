@@ -9,6 +9,7 @@ import { article } from './reader'
 import styles from './instructions.module.css'
 
 type Preview = ReturnType<typeof instructionPreview>
+type Profiles = Pick<Preview, 'main' | 'worker'>
 const topics = {
   terms: 'guideTerms',
   board: 'guideBoard',
@@ -24,7 +25,8 @@ const topics = {
   migration: 'guideMigration',
 } as const
 
-export function renderInstructions(content: HTMLElement, data: Preview) {
+export function renderInstructions(content: HTMLElement, data: Preview | Profiles) {
+  const guides = 'guides' in data ? data.guides : undefined
   return render(() => {
     const [mode, setMode] = createSignal('startup')
     const [level, setLevel] = createSignal<keyof Preview['main']>(3)
@@ -45,9 +47,16 @@ export function renderInstructions(content: HTMLElement, data: Preview) {
         setLevel(Number(value) as keyof Preview['main'])
       }
     }
+    const profile = () => (!guide() && worker()) || String(level())
+    const source = () => (
+      <button class={styles.source} aria-pressed={raw() ? 'true' : 'false'} onClick={() => setRaw(value => !value)}>
+        {icon('code')}
+        <span class="control-label">{t('rawText')}</span>
+      </button>
+    )
     const text = createMemo(() => {
-      if (guide()) {
-        const entry = data.guides.find(row => row.section === topic())!
+      if (guide() && guides) {
+        const entry = guides.find(row => row.section === topic())!
         return typeof entry.text === 'string' ? entry.text : entry.text[level()]
       }
       const access = worker()
@@ -56,40 +65,37 @@ export function renderInstructions(content: HTMLElement, data: Preview) {
     return (
       <section class={styles.instructions}>
         <div class={styles.heading}>
-          <h2>{t('shiftInstructions')}</h2>
-          <Segments
-            label={t('instructionMode')}
-            value={mode()}
-            options={{ startup: t('startup'), guide: t('onRequest') }}
-            change={setMode}
-          />
-        </div>
-        <p>{t(guide() ? 'guidePreview' : 'startupPreview')}</p>
-        <div class={styles.controls}>
-          <div class={styles.field}>
-            <small>{t(guide() ? 'guideLevel' : 'sizeRole')}</small>
-            <Choice
-              label={t(guide() ? 'guideLevel' : 'sizeRole')}
-              value={(!guide() && worker()) || String(level())}
-              options={profiles()}
-              change={choose}
+          <h2>{t(guides ? 'shiftInstructions' : 'ownerBuiltIn')}</h2>
+          <Show when={guides} fallback={source()}>
+            <Segments
+              label={t('instructionMode')}
+              value={mode()}
+              options={{ startup: t('startup'), guide: t('onRequest') }}
+              change={setMode}
             />
+          </Show>
+        </div>
+        <p>{t(!guides ? 'builtInPreview' : guide() ? 'guidePreview' : 'startupPreview')}</p>
+        <div class={styles.controls}>
+          <div class={styles.field} data-profiles={guides ? undefined : ''}>
+            <small>{t(guide() ? 'guideLevel' : 'sizeRole')}</small>
+            <Show when={!guides}>
+              <Segments label={t('sizeRole')} value={profile()} options={profiles()} change={choose} />
+            </Show>
+            <Choice label={t(guide() ? 'guideLevel' : 'sizeRole')} value={profile()} options={profiles()} change={choose} />
           </div>
-          <Show when={guide()}>
+          <Show when={guide() && guides}>
             <div class={styles.field}>
               <small>{t('guideSection')}</small>
               <Choice
                 label={t('guideSection')}
                 value={topic()}
-                options={Object.fromEntries(data.guides.map(({ section }) => [section, t(topics[section])]))}
+                options={Object.fromEntries(guides!.map(({ section }) => [section, t(topics[section])]))}
                 change={setTopic}
               />
             </div>
           </Show>
-          <button class={styles.source} aria-pressed={raw() ? 'true' : 'false'} onClick={() => setRaw(value => !value)}>
-            {icon('code')}
-            <span class="control-label">{t('rawText')}</span>
-          </button>
+          <Show when={guides}>{source()}</Show>
         </div>
         <div lang="en">
           <Show when={raw()} fallback={article({ text: unwrap(text()) }, 'instructions')}>

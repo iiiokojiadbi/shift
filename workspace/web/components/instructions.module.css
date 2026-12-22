@@ -65,7 +65,30 @@
   background: var(--active);
   color: var(--accent);
 }
+@container (width >= 41rem) {
+  .field[data-profiles] {
+    width: 100%;
+  }
+  .field[data-profiles] [data-slot='select-trigger'] {
+    display: none;
+  }
+  .field[data-profiles] [data-slot='segmented-control'] {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .field[data-profiles] [data-slot='segmented-control-item'] {
+    padding-inline: 4px;
+    min-height: 34px;
+    height: auto;
+    text-align: center;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+}
 @container (width < 41rem) {
+  .field[data-profiles] [data-slot='segmented-control'] {
+    display: none;
+  }
   .controls {
     display: grid;
     grid-template-columns: minmax(0, 1fr);

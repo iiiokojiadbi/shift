@@ -330,6 +330,7 @@ test('resume retries only the latest knowledge instructions until they reach sur
   const retry = await resume()
   expect(retry).toContain('Knowledge placement: local.')
   expect(retry).not.toContain('Unrelated decision marker')
+  expect(retry).not.toContain('Built-in Shift rules')
   await persist(retry)
   expect(await resume()).toBe('')
   const rows = archive.query<{ id: string }[]>(root, { action: 'context-list' })
@@ -1443,6 +1444,7 @@ test('without a shared server, memory persists through compact with no shift ins
   const start = await rawHook('SessionStart')
   expect(start.systemMessage).toContain('codex app-server daemon start')
   expect(start.hookSpecificOutput.additionalContext).toContain('Shift level 1')
+  expect(start.hookSpecificOutput.additionalContext).toContain('before the host replaces history')
   expect(start.hookSpecificOutput.additionalContext).not.toContain('final hint shift now')
   expect(await rawHook('UserPromptSubmit', { prompt: '$shift:shift' })).toMatchObject({
     continue: false,
@@ -1496,6 +1498,48 @@ test('child hooks restore shared records once per completed replacement without 
   expect(await hook('UserPromptSubmit', { ...child, transcript_path: other })).toContain('worker instructions')
   expect(await hook('UserPromptSubmit', { ...child, transcript_path: other })).toBe('')
   expect(await hook('UserPromptSubmit')).not.toContain('worker instructions')
+})
+
+test('resume retries a changed permission or support level until the new instructions reach history', async () => {
+  for (const worker of [true, false]) {
+    const { root, home, transcript } = await fixture(true)
+    const dir = join(home, 'roles')
+    const file = join(dir, 'profile.json')
+    const start = async (restricted: boolean, source = 'resume') => {
+      const result = await runHook(
+        { hook_event_name: 'SessionStart', session_id: 'profile', cwd: root, transcript_path: transcript, source },
+        dir,
+        file,
+        {
+          env: name => (worker && name === 'HC_TERMINAL_ID' ? 't3' : undefined),
+          run: async () => JSON.stringify({ address: 't3', state: 'live', parent: 't1' }),
+          clients: async () => (worker && restricted ? '[clients]\ncodex = "sub"' : undefined),
+        },
+        async () => (restricted ? 1 : 3),
+      )
+      return String(result.hookSpecificOutput?.additionalContext ?? '')
+    }
+    const persist = async (text: string) =>
+      appendFile(
+        transcript,
+        JSON.stringify({ type: 'response_item', payload: { type: 'message', role: 'developer', content: [{ text }] } }) + '\n',
+      )
+    const full = await start(false, 'startup')
+    const grant = worker ? 'Update only shared material' : 'latest request and actual results'
+    const limit = worker ? 'Tell the main agent what you found' : 'before the host replaces history'
+    expect(full).toContain(grant)
+    await persist(full)
+    expect(await start(true)).toContain(limit)
+    const retry = await start(true)
+    expect(retry).toContain(limit)
+    expect(retry).not.toContain('Unrelated decision marker')
+    await persist(retry)
+    expect(await start(true)).toBe('')
+    const restored = await start(false)
+    expect(restored).toContain(grant)
+    await persist(restored)
+    expect(await start(false)).toBe('')
+  }
 })
 
 test('worker resume appends a notice only when the transcript retained the original block', async () => {

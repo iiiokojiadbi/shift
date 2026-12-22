@@ -1133,8 +1133,8 @@ const plugin: Definition = {
         if (event.type === 'session.inbox.cancelled' && data.inboxID) {
           const state = (await ctx.storage.get(workerKey(data.sessionID))) as WorkerState | undefined
           if (state?.offer?.messageID === data.inboxID) {
-            const { root, observation, watch } = state
-            await keep(workerKey(data.sessionID), { root, observation, watch })
+            const { offer: _cancelled, ...memory } = state
+            await keep(workerKey(data.sessionID), memory)
           }
         }
         return

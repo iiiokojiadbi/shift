@@ -89,7 +89,13 @@ export const HINT_ADVICE = `For hints use ${RECORD_TOOL}(action="prepare", path,
 export const NAVIGATION_ADVICE =
   'For logs use action="selective" for startup, automatic to reset. Pin only rules needed on every task. Include section and lines for pins. Check flagged hints against the source.'
 
-export function renderWorkerContext(records: readonly SessionFile[], managed: boolean | 'shadow' = true, tools = true, editShared = false) {
+export function renderWorkerContext(
+  records: readonly SessionFile[],
+  managed: boolean | 'shadow' = true,
+  tools = true,
+  editShared = false,
+  owner?: string,
+) {
   const changes =
     tools && editShared
       ? 'Use shift_record (read or list by name, then replace at the current revision) for GLOSSARY.md and knowledge/*.md.' +
@@ -97,8 +103,8 @@ export function renderWorkerContext(records: readonly SessionFile[], managed: bo
         ' ' +
         LINE_ADVICE +
         (managed === 'shadow' ? ` Use line edits for MDX and plain text. ${HINT_ADVICE} ${NAVIGATION_ADVICE}` : '') +
-        ' Reread after conflicts. Report changes and any remaining work to the main session.'
-      : 'Your Shift access is read-only. Report results, conflicts, verified procedures and pitfalls, and needed record changes to the main session. Flag mechanisms worth explaining or clarifying so the next stretch can skip retracing code.'
+        ' Reread after conflicts.'
+      : 'Your Shift access is read-only.'
   const docs =
     managed === 'shadow'
       ? 'Follow project conventions without adding Shift markup or editing the generated map.' +
@@ -114,9 +120,17 @@ ${shiftTerms(managed === 'shadow')}
 
 Follow the user's decisions. Use the project glossary for local vocabulary and agreed meanings. ${docs}${tools ? ' Open relevant knowledge and linked ↳ topics with shift_read when available.' : ''} ${changes}
 </${MOD}>`
-  const files = records.length ? records.map(each => fileBlock(each.path, each.text)).join('\n\n') : null
-  const observation = { role: 'worker' as const, doctrine, files }
-  return { observation, text: files === null ? doctrine : `${doctrine}\n\n${files}` }
+  // Record the generated span as we render. A document can itself quote the file tag or the rules.
+  let files = ''
+  let rulesAt: number | undefined
+  for (const record of records) {
+    if (files) files += '\n\n'
+    const block = fileBlock(record.path, record.text)
+    if (record.path === owner) rulesAt = files.length + block.indexOf('\n') + 1
+    files += block
+  }
+  const observation = { role: 'worker' as const, doctrine, files: files || null }
+  return { observation, rulesAt, text: files ? `${doctrine}\n\n${files}` : doctrine }
 }
 
 export function renderTaskCounts({ todo, hold, inProgress, ideas }: { todo: number; hold: number; inProgress: number; ideas: number }) {

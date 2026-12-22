@@ -508,7 +508,7 @@ export default function shift(omp: OmpPort) {
     if (!branch.current) return
     const fresh = !block
     if (!block) {
-      const files = await sessionFiles(project)
+      const files = await sessionFiles(project, { level })
       const counts = await taskCounts(project)
       const map = await initialMap(project, files)
       if (!branch.current) return

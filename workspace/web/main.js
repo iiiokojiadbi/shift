@@ -360,6 +360,7 @@ function sidebar() {
     ...groups,
     tab('code', 'codeMap', 'code'),
     group('decisions', () => t('decisions'), 'shield', [
+      tab('builtins', 'ownerBuiltIn', 'lock'),
       tab('decisions', 'ownerPermanent', 'check'),
       tab('temporary', 'ownerTemporary', 'history'),
     ]),
@@ -564,15 +565,19 @@ async function viewRequest(path, key) {
   try {
     return await request(path)
   } catch (error) {
-    if ((key === 'backup' || key === 'ideas' || key === 'instructions' || recordTabs.has(key)) && error.status === 404)
+    if (
+      (key === 'backup' || key === 'ideas' || key === 'instructions' || key === 'builtins' || recordTabs.has(key)) &&
+      error.status === 404
+    )
       return { data: null }
     throw error
   }
 }
 async function show(key) {
   const section = sectionPath(key)
-  // Both decision tabs write one revision. A pending save would stale the GET.
-  if (section === 'decisions' && content.querySelector('[data-decision-editor]') && canLeave && !canLeave()) return
+  // Guard the current draft before navigating between decision pages.
+  if ((section === 'decisions' || section === 'builtins') && content.querySelector('[data-decision-editor]') && canLeave && !canLeave())
+    return
   const result = await loadView(viewRequest(endpoint(section), key))
   if (!result) return
   const [{ data, etag }] = result
@@ -673,7 +678,7 @@ function render(key, section, data, etag) {
       },
       canOpen: row => (row.target === 'record' ? records.some(record => record.path === row.path) : !!row.target),
     })
-  } else if (key === 'instructions') {
+  } else if (key === 'instructions' || key === 'builtins') {
     if (data) dispose = renderInstructions(content, data)
     else content.append(el('p', () => t('oldServer')))
   } else if (key === 'code') {

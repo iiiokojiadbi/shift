@@ -222,6 +222,19 @@ test('the size report distinguishes startup, overflow and full navigation and op
   assert.equal(await page.locator('#content textarea').first().inputValue(), 'A standalone note.')
 })
 
+test('a worker can preview built-in rules without reading the private owner file', async () => {
+  const { page, url, cwd } = await workspace()
+  await writeFile(join(cwd, 'USER.md'), '- Hidden project rule\n  Permanent')
+  await writeFile(join(cwd, '.shift/settings.toml'), '[files]\nowner="USER.md"\nalways=["USER.md"]\n')
+  await page.goto(url)
+  await page.locator('[data-page=sizes]').click()
+  const view = page.locator('#content')
+  await view.getByText('Worker', { exact: true }).click()
+  await view.getByRole('button', { name: 'Открыть USER.md', exact: true }).click()
+  await view.getByText(/Tell the main agent what you found/).waitFor()
+  assert.doesNotMatch(await view.textContent(), /Hidden project rule/)
+})
+
 test('context size separates worker, previews and on-demand files and opens files beside the tree', async () => {
   const { page, url, cwd } = await workspace()
   await mkdir(join(cwd, 'docs'))
