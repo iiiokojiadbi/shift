@@ -2,6 +2,23 @@
 
 The adapters share the project's version number. Newest first.
 
+## 0.77.0
+
+### Upgrade note
+
+[Update the plugins and CLI together](docs/install.md#upgrade-an-existing-project), then restart clients to load the new tool definitions. If you call Shift tools directly, replace `shift_record(action="read", name="BOARD.md")` with `shift_read(name="board")` and use `letter="letter"` when requesting a shift. No records need to move. Existing history, revisions and short addresses still work.
+
+### Changed
+
+- Use [Shift names](docs/records.md#layout) such as `board`, `decisions` and `experience:build` for records, and paths for project files. The session map now shows which names to use instead of suggesting that internal records are files on disk.
+- `shift_read` can read records, documents and short addresses in one request. Set `partial=true` on a batch to keep successful results alongside errors. Use `numbered=true` to get source lines and a revision for editing.
+
+### Fixed
+
+- When a record is missing, Shift explains how to create it with the actions available to the current role.
+- In the workspace, links from the session map in **Sizes** open the intended knowledge record or topic. The reading journal keeps numbered glossary entries and batch headers separate.
+- Reading a mechanism listed in `always` now shows the same source warning as reading it by name. Numbered reads still return only the source and its header.
+
 ## 0.76.0
 
 ### Added
