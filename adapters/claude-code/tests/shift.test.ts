@@ -185,6 +185,21 @@ test('a short address cannot silently turn into a whole document preparation', a
   }
 })
 
+test('the hook preserves misplaced hint batches and short addresses for rejection', async ($, on) => {
+  stubSession(on, project())
+  const request = {
+    tool: 'mcp__shift__shift_record',
+    action: 'annotate',
+    path: 'docs/a.md',
+    revision: 'h-old',
+    replacement: 'Wrong target.',
+  }
+  const batch = await $.tool.call({ ...request, hints: [{ section: 'Usage', replacement: 'Find options.' }] } as never)
+  expect(batch.deny).toContain('targets')
+  const addressed = await $.tool.call({ ...request, ids: ['1b'] } as never)
+  expect(addressed.deny).toContain('shift_read')
+})
+
 test('batched reads through the host keep event metadata out of tool arguments', async ($, on) => {
   const files = project()
   files.delete('/proj/.shift/letter.md')

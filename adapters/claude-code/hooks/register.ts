@@ -484,8 +484,11 @@ export const register: Register = on => {
       // Keep the host envelope for role and session checks. Only registered inputs belong to the tool.
       const fields = tool.schema.properties ?? {}
       const args = Object.fromEntries(Object.entries(e).filter(([name]) => Object.hasOwn(fields, name)))
-      // Dropping a mistaken short address would turn a scoped request into a whole-file preparation.
-      if (tool.name === RECORD_TOOL && (args.action === 'prepare' || args.action === 'inspect') && 'ids' in e) args.ids = e.ids
+      // Let the core reject misplaced selectors before a request can target the whole file or save just one hint.
+      if (tool.name === RECORD_TOOL) {
+        if ('ids' in e) args.ids = e.ids
+        if ('hints' in e) args.hints = e.hints
+      }
       // A tool that throws is refused here: the mod's catch of this event answers for every hook of it, and passes on.
       const done = await registerShift({
         knowledge: {

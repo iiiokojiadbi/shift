@@ -2035,6 +2035,32 @@ test('Misrouted document requests point to a safe next step without changing the
   expect((await inspect()).counts.hints).toBe(1)
 }, 15000)
 
+test('misplaced hint targets cannot save a description or a partial batch', async () => {
+  const root = await scratch('hint-arguments')
+  await begin(root)
+  const path = 'guide.md'
+  await writeFile(join(root, '.shift/settings.toml'), '[docs]\ndirs=[]\nshadow=["guide.md"]\n')
+  await writeFile(join(root, path), '# Guide\n## Tests\nCheck the runner.\n')
+  const { revision } = JSON.parse(await edit(root, { action: 'prepare', path }))
+  const action = 'annotate'
+  const hints = [{ replacement: 'Test guide.' }, { section: 'Tests', replacement: 'Find runner options.' }]
+  const targets = [{ path, revision, hints }]
+  const single = { action, path, revision, replacement: 'Unintended description.' }
+  for (const invalid of [
+    { action, path, revision, hints },
+    { ...single, hints },
+    { action, targets, hints },
+  ])
+    await expect(edit(root, invalid)).rejects.toThrow(/replacement.*targets.*hints/)
+  await expect(edit(root, { ...single, ids: ['1b'] })).rejects.toThrow(/shift_read.*path.*heading/)
+  const inspect = async () => JSON.parse(await edit(root, { action: 'inspect', path, details: true }))
+  expect((await inspect()).description).toBe('')
+  expect(await edit(root, { action, targets })).toContain('1 updated, 0 failed')
+  const saved = await inspect()
+  expect(saved.description).toBe('Test guide.')
+  expect(saved.sections).toContainEqual(expect.objectContaining({ title: 'Guide → Tests', summary: 'Find runner options.' }))
+}, 15000)
+
 test('A late inspection cannot authorize earlier advice, even with the current navigation revision', async () => {
   const root = await scratch('prepared-hints')
   await begin(root)

@@ -448,6 +448,8 @@ An inspection revision still works for [startup selection](#selective-startup) a
 
 Prepare several documents with `shift_record(action="prepare", targets=[{path:"docs/auth.md"},{path:"docs/recovery.txt"}])`. Each result gives the source and revision or a file error. Each target can specify its own `sections`. Save a description and several hints with one revision per file.
 
+For one hint use `replacement`. For a batch, put `hints` inside each entry of `targets`, even for a single file. A top-level `hints` or `ids` passed to `shift_record` is invalid. If Shift rejects the arguments before saving, correct the request and reuse the preparation only if the source and hints are still current.
+
 ```json
 {
   "action": "annotate",

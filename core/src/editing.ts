@@ -229,6 +229,11 @@ async function editDocument(p: Project, raw: Record<string, unknown>, receipt?: 
 }
 
 export async function editRecord(p: Project, raw: Record<string, unknown>, receipt?: Receipt, worker = false): Promise<string> {
+  if (raw.hints !== undefined)
+    throw Error(
+      'Use replacement for one hint. For several, use action="annotate" with targets: [{path, revision, hints: [{section, replacement}]}].',
+    )
+  if (raw.ids !== undefined) throw Error(`For short addresses use ${READ_TOOL}(ids), then pass the document path and heading.`)
   if (raw.targets !== undefined) return recordBatch(p, raw, receipt, item => prepareRecord(p, item, receipt, worker))
   const result = await prepareRecord(p, raw, receipt, worker)
   return typeof result === 'function' ? result() : result
@@ -241,7 +246,7 @@ async function prepareRecord(
   worker: boolean,
 ): Promise<PreparedRecord> {
   const inspecting = raw.action === 'inspect' || raw.action === 'prepare'
-  if ((inspecting && raw.ids !== undefined) || (raw.action === 'prepare' && raw.path === undefined))
+  if (raw.action === 'prepare' && raw.path === undefined)
     throw Error(`Use path and optional sections. For short addresses use ${READ_TOOL}(ids), then pass its path and heading.`)
   if (raw.path !== undefined && raw.action === 'read')
     throw Error(`Read a mapped document with ${READ_TOOL}(path, section). Omit section for the whole file.`)
