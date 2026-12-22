@@ -2,6 +2,17 @@
 
 The adapters share the project's version number. Newest first.
 
+## 0.75.1
+
+### Changed
+
+- [Shadow Docs](docs/records.md#private-hints-and-virtual-sections) now guides hint authors to name related headings together, including nested ones, and keep useful search terms when revising a hint. If the current preparation already covers the source, `inspect` can supply a missing hint without returning the text again. Save with the original prepared revision.
+
+### Fixed
+
+- `shift_record` now explains how to read a mapped document, select one heading for preparation and distinguish mechanism confirmation from a hint update.
+- A misplaced `hints` list or short address passed to `shift_record` no longer silently turns a request into a single edit or a whole-file preparation. Use `shift_read` for short addresses and put `hints` inside each `targets` entry for a batch.
+
 ## 0.75.0
 
 ### Upgrade note
