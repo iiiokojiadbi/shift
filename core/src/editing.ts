@@ -5,16 +5,15 @@ import { DOCUMENT_CONFLICT, documentVersion, shadowRecord } from './documents'
 import { BOARD, DIR, GLOSSARY, NAMES, OWNER, READ_TOOL, SHIFT_FILE, storageName } from './layout'
 import { pendingMap } from './map-import'
 import { type HeadingMode, headings, sectionRange, type ShadowHints, shadowMode } from './markdown'
-import { mechanismNotice, verifyMechanism } from './mechanisms'
+import { readNotice, verifyMechanism } from './mechanisms'
 import { budgetNotice, ownerSnapshot } from './owner-budget'
 import { keepRecordsOut } from './privacy'
 import type { Project } from './project'
 import { inspectOptions, type PreparedRecord, recordBatch, requireSelection, RevisionConflict, validateEdits } from './record-batch'
 import { agentName, recordFile, recordPath } from './record-names'
-import { isMechanism, ownerForSession, recordProblem } from './records'
+import { ownerForSession, recordProblem } from './records'
 import { archiveCall } from './saved'
 import { reviewWatch, shadowPrint } from './shadow'
-import { sourceNotice } from './sources'
 import { resultHeader } from './texts/tools'
 import type { KnowledgeCall } from './tools'
 
@@ -174,21 +173,15 @@ export async function readNamed(p: Project, raw: Record<string, unknown>, call: 
   if (knowledge) await observeAddressSource(p, path, text)
   if (text === null) {
     if (!editable) throw Error('Record missing.')
-    return {
-      path,
-      text:
-        key || (name === 'glossary' && projectGlossary(p))
-          ? 'Record missing. Use checkout or replace with lines="all" and revision="new" to create it.'
-          : `Record missing. Create the configured file at ${path}.`,
-    }
+    if (!key && !(name === 'glossary' && projectGlossary(p)))
+      return { path, text: `Record missing. Create the configured file at ${path}.` }
+    if (key && !p.working?.session) return { path, text: 'Record missing. A session identity is required to edit records.' }
+    const draft = key && !worker ? 'checkout or ' : ''
+    return { path, text: `Record missing. Use ${draft}replace with revision="new", lines="all" and the complete text in replacement.` }
   }
   const prefix = revision ? `${revision}\n` : editable ? `File-backed record: ${diskPath(p, path)}\n` : ''
   const selection = readSelection(text, raw)
-  let notice = ''
-  if (!raw.numbered && (knowledge || name === 'glossary')) {
-    notice = await sourceNotice(p, path, text, selection.ranges)
-    if (isMechanism(path)) notice += await mechanismNotice(p, path, text)
-  }
+  const notice = !raw.numbered && (knowledge || name === 'glossary') ? await readNotice(p, path, text, selection.ranges) : ''
   return { path, text: prefix + notice + selection.body }
 }
 // Locate all bodies in the same source. Leave headings, summaries and boundary whitespace in place.
@@ -413,7 +406,8 @@ async function prepareRecord(
       Object.entries(all)
         .filter(([n]) => w.key(w.path(n)))
         .map(([n, r]) => `${agentName(n)} ${r.revision}`)
-        .join('\n') || 'No current records. Use checkout to create one, or import existing internal files.'
+        .join('\n') ||
+      (w.session ? 'No current records. Use checkout to create one, or import existing internal files.' : 'No current records.')
     )
   if (!file) throw Error('Supply a Shift record name.')
   const name = file

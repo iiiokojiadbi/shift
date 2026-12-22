@@ -5,7 +5,7 @@ import type { Project } from './project'
 import { agentName, recordFile } from './record-names'
 import { checkKnowledge, isMechanism, mechanismSources } from './records'
 import { archiveCall } from './saved'
-import { hasSourceProof, saveSources, sourceAccess, sourceReports } from './sources'
+import { hasSourceProof, type ReadRange, saveSources, sourceAccess, sourceNotice, sourceReports } from './sources'
 
 export type MechanismStatus = {
   state: 'unverified' | 'check' | 'match' | 'unknown'
@@ -43,9 +43,12 @@ export async function mechanismStatus(project: Project, path: string, text: stri
   }
 }
 
-export async function mechanismNotice(project: Project, path: string, text: string) {
+// The resolved source, not the selector used to open it, determines the warnings.
+export async function readNotice(project: Project, path: string, text: string, range?: ReadRange | ReadRange[]) {
+  const notice = await sourceNotice(project, path, text, range)
+  if (!isMechanism(path)) return notice
   const status = await mechanismStatus(project, path, text)
-  if (status.state === 'match') return ''
+  if (status.state === 'match') return notice
   const issues = [
     status.changed?.length && `Changed: ${status.changed.join(', ')}`,
     status.unavailable?.length && `Unavailable: ${status.unavailable.join(', ')}`,
@@ -53,7 +56,7 @@ export async function mechanismNotice(project: Project, path: string, text: stri
     .filter(Boolean)
     .join('. ')
   const reason = issues || (status.state === 'unknown' ? 'Check unavailable' : 'Unverified mechanism')
-  return `[${reason}. Recheck the explanation before relying on it.]\n\n`
+  return `${notice}[${reason}. Recheck the explanation before relying on it.]\n\n`
 }
 
 export async function verifyMechanism(project: Project, raw: Record<string, unknown>) {

@@ -6,6 +6,7 @@ import {
   codeMap,
   discardShift,
   editRecord,
+  knowledgeAddress,
   linkView,
   projectView,
   sessionPreview,
@@ -83,8 +84,11 @@ export function routes({ catalog, port, origin, archive }) {
       const section = match[2],
         id = url.searchParams.get('id')
       const editable = section === 'document' || section === 'decisions'
+      const address = section === 'document' && url.searchParams.get('address')
+      const topic = section === 'document' && url.searchParams.get('topic')
+      const selection = address || topic ? { address, topic } : undefined
       async function documentView(change) {
-        const saved = await editRecord(current, section, id, change, true)
+        const saved = await editRecord(current, section, id, change, true, change ? undefined : selection)
         if (section === 'document' && id && !saved.sourceFile) {
           const points = await codeMap(current, [id], undefined, saved.text).catch(() => [])
           if (points.length) saved.code = points
@@ -111,6 +115,8 @@ export function routes({ catalog, port, origin, archive }) {
           }
         }
         const view = url.searchParams.get('view')
+        if (selection && view !== 'edit')
+          return send(200, (await knowledgeAddress(current, id, selection, view === 'worker' ? 'worker' : 'main')).text)
         if (section === 'document' && view === 'worker')
           return send(200, await projectView(current, section, id, url.searchParams.get('heading') || undefined, 'worker'))
         if ((section === 'map' || section === 'decisions') && (view === 'main' || view === 'worker'))

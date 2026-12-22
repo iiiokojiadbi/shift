@@ -10,7 +10,7 @@ export type MapItem = {
   description: 'current' | 'review' | 'missing'
   sizes?: DocumentSizes
 }
-export type MapBudget = { complete?: string; full: string; limit: number; items: MapItem[] }
+export type MapBudget = { complete?: string; full: string; limit: number; items: MapItem[]; linkTag?: string }
 export type StartupMap = {
   text: string
   tokens: number
@@ -108,9 +108,20 @@ ${paths.length} document paths did not fit. Use doc_outline(path, filter, page) 
   return [list(paths.map(path => '- `' + path + '`')), list([...folders].map(([path, n]) => `- ${path}/ — ${n} documents`)), prompt]
 }
 
+// Only a workspace preview tags generated arrows. Preserve their identity
+// through filtering and folding, but charge exactly the model-facing text.
+export function visibleMapText(text: string, tag: string, visit?: (id: number) => void) {
+  return text.replace(/^( +↳ )(↳+)(\d+):/gm, (match, prefix, stamp, id) => {
+    if (stamp !== tag) return match
+    visit?.(Number(id))
+    return prefix
+  })
+}
+
 // Select from the visible Documents section after adding links. Entry costs
 // rank candidates. Only a count of the joined text can admit a plan.
-export function fitDocuments({ full, limit, items, complete: unfiltered }: MapBudget, count: Count): StartupMap {
+export function fitDocuments({ full, limit, items, complete: unfiltered, linkTag }: MapBudget, measure: Count): StartupMap {
+  const count = linkTag ? (text: string) => measure(visibleMapText(text, linkTag)) : measure
   const tokens = count(full)
   const fullTokens = unfiltered ? count(unfiltered) : tokens
   const complete = { text: full, tokens, fullTokens, folded: [], overflow: [], reserveUsed: 0 }

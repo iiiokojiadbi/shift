@@ -533,7 +533,7 @@ function readIndex(data) {
     (map ? [{ name: NAMES.shift }] : [])
   glossaryPath = data?.glossaryPath ?? records.find(item => item.name === NAMES.glossary)?.path
   const paths = new Set(records.map(item => item.path))
-  const files = mapLinks(map || '').filter(item => item.path && !item.section && !paths.has(item.path))
+  const files = mapLinks(map || '', data?.labels, data?.related).filter(item => item.path && !item.section && !paths.has(item.path))
   knowledge = files.filter(item => item.knowledge)
   always = files.filter(item => item.always)
   docs = files.filter(item => !item.knowledge && !item.always)
@@ -682,7 +682,7 @@ function render(key, section, data, etag) {
     if (data) dispose = renderInstructions(content, data)
     else content.append(el('p', () => t('oldServer')))
   } else if (key === 'code') {
-    dispose = renderCodeMap(content, data, endpoint('code'), path => open.document(path, undefined, undefined, 'code'))
+    dispose = renderCodeMap(content, data, endpoint('code'), path => open.document(path, undefined, { back: 'code' }))
   } else if (key === 'ideas') {
     if (!data) {
       content.append(el('p', () => t('oldServer')))
@@ -759,6 +759,8 @@ function workingCopy(data, path, key) {
       generatedToc: data.generatedToc,
       shadow: data.shadow,
       sourceFile: data.sourceFile,
+      addressHeading: data.addressHeading,
+      topic: data.topic,
       hints: data.hints,
       path: endpoint(path ? `document?id=${encodeURIComponent(path)}` : 'decisions'),
       owner: path ? undefined : key === 'temporary' ? 'temporary' : 'permanent',
@@ -773,8 +775,8 @@ async function sizeReference(href) {
   const [kind, raw, heading] = href.split('/')
   if (kind === '#doc') return sizeDocument(decodeURIComponent(raw), heading && decodeURIComponent(heading))
 }
-function sizeDocument(path, section, anchor) {
-  return open.document(path, section, anchor, 'sizes')
+function sizeDocument(path, section, options) {
+  return open.document(path, section, { ...options, back: 'sizes' })
 }
 function readDocument(data, path, section, anchor, bar) {
   if (page === 'map') markPage(path)
@@ -786,7 +788,7 @@ function readDocument(data, path, section, anchor, bar) {
     section,
     anchor,
     follow: page === 'sizes' ? sizeReference : followReference,
-    openDocument: (file, hash) => navigate(file, undefined, hash),
+    openDocument: (file, hash) => navigate(file, undefined, { anchor: hash }),
     mechanism: data.mechanism,
     code: data.code,
     codeEndpoint: endpoint('code'),
@@ -798,10 +800,12 @@ function readDocument(data, path, section, anchor, bar) {
 }
 const open = {
   reference: followReference,
-  document: (path, section, anchor, back = 'map') => {
+  document: (path, section, { anchor, address, topic, back = 'map' } = {}) => {
     const query = new URLSearchParams({ id: path })
+    if (address) query.set('address', address)
     if (back === 'sizes' && sizeRole === 'worker') query.set('view', 'worker')
-    if (section) query.set('heading', section)
+    if (topic) query.set('topic', topic)
+    else if (section && !address) query.set('heading', section)
     return detail(back, `document?${query}`, (data, bar) => readDocument(data, path, section, anchor, bar), section || path)
   },
   shift: id => {

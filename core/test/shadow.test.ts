@@ -150,7 +150,7 @@ test('the startup budget is a positive project setting with a fixed path reserve
 
 test('measure the exact joined Documents section and keep links, hints and smaller siblings', async () => {
   const { countTokens } = await import('gpt-tokenizer/encoding/o200k_base')
-  const { fitDocuments } = await import('../src/startup-map')
+  const { fitDocuments, visibleMapText } = await import('../src/startup-map')
   const headings = Array.from({ length: 120 }, (_, i) => '  - Chapter ' + i).join('\n')
   const book = '- `docs/book.md` — Read to install\n  - Setup\\\n    Check before deployment\n    ↳ runbook.md → Setup\n' + headings
   const small = '- `docs/small.md`\n  - Useful topic'
@@ -169,6 +169,17 @@ test('measure the exact joined Documents section and keep links, hints and small
   expect(plan.reserveUsed).toBe(0)
   expect(plan.tokens).toBe(countTokens(plan.text))
   expect(plan.tokens).toBeLessThanOrEqual(160)
+  // A preview must not fold an extra heading to pay for a link's identity.
+  const linkTag = '↳↳'
+  const mark = (text: string) => text.replace('↳ runbook.md', `↳ ${linkTag}21:runbook.md`)
+  for (const limit of [countTokens(full), plan.tokens]) {
+    const expected = fitDocuments({ full, items, limit }, countTokens)
+    const preview = fitDocuments(
+      { full: mark(full), items: items.map(row => ({ ...row, entry: mark(row.entry) })), limit, linkTag },
+      countTokens,
+    )
+    expect({ ...preview, text: visibleMapText(preview.text, linkTag) }).toEqual(expected)
+  }
   const prefix = '## Documents\n\n- `docs/book.md`\n  - Chapter'
   const exact = prefix + ' word'.repeat(12000 - countTokens(prefix))
   for (const source of [exact, exact + ' word']) {

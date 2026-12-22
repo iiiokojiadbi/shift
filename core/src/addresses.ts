@@ -163,8 +163,16 @@ export async function withAddresses<T>(
   if (!(await canCacheDocuments(p, 'history.db'))) throw Error(unavailableID)
   const paths = [...sources.keys()]
   const retire = new Map<string, number>()
+  // A dormant imported copy must not mask the deletion of the selected file.
+  const { always } = p.settings.files
+  const diskKnowledge = !p.working || (always.length ? always.filter(knowledgePath) : undefined)
   for (let attempt = 0; attempt < 5; attempt++) {
-    const view = await archiveCall<Registry>(p, { action: 'address-view', paths, scan: !!visible })
+    const view = await archiveCall<Registry>(p, {
+      action: 'address-view',
+      paths,
+      scan: !!visible,
+      diskKnowledge: visible ? diskKnowledge : undefined,
+    })
     const old = new Map(view.rows.map(row => [row.path, row]))
     const files = new Map<string, FileAddresses>()
     const rows: (Row & { stamp?: string; record?: string; diskHash?: number })[] = []
@@ -203,7 +211,12 @@ export async function withAddresses<T>(
       } else rows.push({ ...row, stamp: source.stamp })
     }
     if (rows.length) {
-      const status = await archiveCall<string>(p, { action: 'address-save', revision: view.revision, rows })
+      const status = await archiveCall<string>(p, {
+        action: 'address-save',
+        revision: view.revision,
+        rows,
+        diskKnowledge: retire.size ? diskKnowledge : undefined,
+      })
       if (status === 'retry') continue
       if (status === 'stale') throw new StaleAddressSource(unavailableID)
       if (status !== 'saved') break

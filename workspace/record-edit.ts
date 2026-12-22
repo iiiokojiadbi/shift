@@ -2,9 +2,11 @@
 import { createHash } from 'node:crypto'
 import { lstatSync, mkdtempSync, readdirSync, realpathSync, renameSync, rmdirSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { alwaysPath, readingPath, readMapped } from '../core/src/docs'
+import { addressTargets, knowledgePath, unavailableID } from '../core/src/addresses'
+import { addressedReads, alwaysPath, archivedKnowledge, readingPath, readMapped } from '../core/src/docs'
 import { currentHints, DOCUMENT_CONFLICT, documentVersion } from '../core/src/documents'
 import { KNOWLEDGE, OWNER } from '../core/src/layout'
+import { headings } from '../core/src/markdown'
 import { mechanismStatus } from '../core/src/mechanisms'
 import { ownerBudget } from '../core/src/owner-budget'
 import { basename, dirname, documentFile, isInside } from '../core/src/paths'
@@ -13,6 +15,7 @@ import type { Project } from '../core/src/project'
 import { checkKnowledge, checkOwner, isMechanism } from '../core/src/records'
 import { archiveCall } from '../core/src/saved'
 import { docRoots } from '../core/src/settings'
+import { knowledgeTopicRange } from './navigation'
 
 const conflict = 'Revision conflict: Markdown changed. Reread the whole document and reapply only the edits still needed.'
 // Serialize the disk store's final expected-text check and rename across CLI and web processes.
@@ -59,8 +62,10 @@ function claim(file: string) {
   }
 }
 
-function destination(project: Project, section: string, id?: string) {
+async function destination(project: Project, section: string, id?: string) {
   const { docs, files } = project.settings
+  if (section === 'document' && id?.includes(':') && (await archivedKnowledge(project, id)))
+    return { path: id, owner: false, knowledge: true, file: undefined }
   const path =
     section === 'decisions' ? files.owner : id && alwaysPath(project, id) ? id : readingPath(id || '', docRoots(docs), docs.maxDepth)
   if (
@@ -84,14 +89,41 @@ function destination(project: Project, section: string, id?: string) {
   return { path, owner, knowledge, file }
 }
 
+// The session map shows a local title. Resolve the full heading against the
+// same live, role-filtered source for the preview and the editor.
+type KnowledgeTarget = { address: string | null; topic: string | null }
+export async function knowledgeAddress(project: Project, path: string, { address, topic }: KnowledgeTarget, role: 'main' | 'worker') {
+  if (!knowledgePath(path)) throw Error(unavailableID)
+  let fullText: string
+  if (address) {
+    const [target] = await addressTargets(project, [address])
+    if (!target || target.path !== path) throw Error(unavailableID)
+    const [record] = await addressedReads(project, [target], { role })
+    if (!record) throw Error(unavailableID)
+    if (target.title) {
+      // The registry tracks the heading chain, not the Markdown level. A new
+      // H1 can inherit an old H2's chain while the actual topic moves below it.
+      const first = headings(record.text)[0]
+      if (first?.line !== 1 || first.level !== 2 || first.title !== topic) throw Error(unavailableID)
+    }
+    if (target.title || !topic) return { fullText: record.fullText, text: record.text, addressHeading: record.heading }
+    fullText = record.fullText
+  } else fullText = await readMapped(project, path, undefined, role)
+  if (!topic) throw Error(unavailableID)
+  const { first, after } = knowledgeTopicRange(fullText, topic)
+  return { fullText, text: fullText.split('\n').slice(first, after).join('\n').trimEnd(), topic }
+}
+
 export async function editRecord(
   project: Project,
   section: string,
   id?: string,
   change?: { revision: string; text: string },
   report = false,
+  selection?: KnowledgeTarget,
 ) {
-  const { path, file, owner, knowledge } = destination(project, section, id)
+  const { path, file, owner, knowledge } = await destination(project, section, id)
+  const selected = selection ? await knowledgeAddress(project, path, selection, 'main') : undefined
   if (!owner && !knowledge) {
     if (alwaysPath(project, path)) {
       const kept = await keepRecordsOut(project, true)
@@ -112,9 +144,9 @@ export async function editRecord(
     }
     return { ...saved, generatedToc: project.settings.docs.toc }
   }
-  const address = `${project.root}/${path}`
-  const base = section === 'decisions' ? await project.store.read(address) : await readMapped(project, path)
-  if (base === null && (await project.store.exists(address, 'checked'))) throw Error('Unreadable user record')
+  const location = `${project.root}/${path}`
+  const base = selected?.fullText ?? (section === 'decisions' ? await project.store.read(location) : await readMapped(project, path))
+  if (base === null && (await project.store.exists(location, 'checked'))) throw Error('Unreadable user record')
   if (base?.includes('\ufffd') || base?.includes('\0')) throw Error('Expected UTF-8 Markdown')
   const name = project.working?.key(path)
   const record = name ? (await project.working?.all())?.[name] : undefined
@@ -126,6 +158,7 @@ export async function editRecord(
   const result = async (text: string, revision: string) => ({
     text,
     revision,
+    ...(selected ? { addressHeading: selected.addressHeading, topic: selected.topic } : {}),
     ...(owner && report ? { budget: await ownerBudget(project, text, true) } : {}),
     ...(knowledge && isMechanism(path) ? { mechanism: await mechanismStatus(project, path, text) } : {}),
   })
@@ -136,11 +169,11 @@ export async function editRecord(
   const problem = owner ? checkOwner(change.text) : knowledge ? checkKnowledge({ name: basename(path), text: change.text }) : null
   if (problem) throw Error(problem)
   const text = change.text
-  const release = !record && base !== null ? claim(file) : undefined
+  const release = file && !record && base !== null ? claim(file) : undefined
   try {
     if (name && (record || base === null) && project.working)
       await project.working.put({ [name]: { revision: record?.revision ?? '', text } }, undefined, report ? 'Web' : 'CLI')
-    else await project.store.write(address, text, base)
+    else await project.store.write(location, text, base)
   } catch (error) {
     if (error instanceof Error && /changed during initialization|changed\. Reread the whole record/.test(error.message))
       throw Error(conflict)

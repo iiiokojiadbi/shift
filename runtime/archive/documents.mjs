@@ -811,10 +811,12 @@ export function currentDocumentStamp(history, store, path) {
 
 // Absence must be established independently of the visibility and read checks.
 // A link, unreadable component or directory is never proof of deletion.
-export function absentAddress(history, store, path) {
+export function absentAddress(history, store, path, diskKnowledge) {
   try {
     const knowledge = path.startsWith('.shift/knowledge/')
-    if (knowledge && store.working.get(path.slice(7))) return false
+    // A legacy key with a colon has no permissible disk counterpart.
+    if (knowledge && path.includes(':')) return !store.working.get(path.slice(7))
+    if (knowledge && diskKnowledge !== true && !diskKnowledge?.includes(path) && store.working.get(path.slice(7))) return false
     const file = physical(realpathSync(dirname(dirname(history))), path, !knowledge)
     if (file) lstatSync(file)
   } catch (error) {

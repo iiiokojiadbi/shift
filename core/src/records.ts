@@ -260,8 +260,10 @@ export function knowledgeMap(files: readonly KnowledgeFile[]): string {
       .filter(file => knowledgeGroup(file.name) === group)
       .map(({ name, text }) => {
         const about = frontmatter(text).get('about')
+        // Escape legacy keys before a Markdown delimiter can split the filename.
+        const label = /[`\p{Cc}]/u.test(name) ? agentName(`knowledge/${name}`) : `${KNOWLEDGE}/${name}`
         return [
-          `- \`${KNOWLEDGE}/${name}\` — ${[title(text), about].filter(Boolean).join(' — ')}`,
+          `- \`${label}\` — ${[title(text), about].filter(Boolean).join(' — ')}`,
           ...(group === 'mechanism' ? [] : mapSectionRows(mappedSections(text))),
         ].join('\n')
       })

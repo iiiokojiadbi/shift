@@ -2,6 +2,7 @@ import { KNOWLEDGE, knowledgeGroup } from './layout'
 import { headings } from './markdown'
 import { basename, documentFile, isInside, normalize } from './paths'
 import type { Project } from './project'
+import { agentName } from './record-names'
 import { archiveCall, hasArchive } from './saved'
 import { shadowShape, shadowTarget } from './shadow'
 
@@ -75,15 +76,29 @@ export function annotateMap(lines: string[], start: number, end: number, links: 
       current.set(heading, current.has(heading) ? -1 : i + Number(summary))
     }
   }
-  const hints = new Map<number, string[]>()
+  const hints = new Map<number, KnowledgeLink[]>()
   for (const row of links) {
     const topic = files.get(row.file)?.get(row.topic)
     const at = files.get(row.document)?.get(row.section)
     if (topic === undefined || topic < 0 || at === undefined || at < 0) continue
-    const label = `↳ ${basename(row.file)} → ${row.topic}`
     const list = hints.get(at) ?? []
-    list.push((row.section ? '    ' : '  ') + label)
+    list.push(row)
     hints.set(at, list)
   }
-  return lines.flatMap((line, i) => [line, ...(hints.get(i) ?? [])]).join('\n')
+  // Render both projections from the original edges. A filename or a topic
+  // can itself contain the separator, even the entire string ".md → ".
+  return (agent: boolean, mark?: (link: KnowledgeLink) => string) => {
+    const result: string[] = []
+    for (const [i, line] of lines.entries()) {
+      result.push(line)
+      const rows = hints.get(i)
+      if (!rows) continue
+      for (const row of rows) {
+        const file = basename(row.file)
+        const label = agent ? agentName('knowledge/' + file) : file
+        result.push(`${row.section ? '    ' : '  '}↳ ${mark?.(row) ?? ''}${label} → ${row.topic}`)
+      }
+    }
+    return result.join('\n')
+  }
 }

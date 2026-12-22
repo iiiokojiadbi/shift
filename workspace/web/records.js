@@ -1,26 +1,52 @@
 import { GLOSSARY_LABELS } from '../../core/src/glossary'
 import { GLOSSARY, NAMES } from '../../core/src/layout'
 import { fenced, frontmatter } from '../../core/src/markdown'
+import { basename } from '../../core/src/paths'
 import { mapLinks } from '../navigation'
 import { t } from './i18n'
 import { button, date, el } from './ui.js'
 
 export { mapLinks }
 
-export function renderMap(content, text, open, reader, labels) {
+export function renderMap(content, text, open, reader, labels, related) {
   const mapTargets = []
-  const presentation = mapLinks(text, labels)
-    .map(({ line, path, section, label: local }) => {
-      if (!path) {
-        const hint = /^ +↳ ([^/]+?\.md) → (.+?)\r?$/.exec(line)
-        if (!hint) return line
-        const target = mapTargets.push(() => open.document(`.shift/knowledge/${hint[1]}`, hint[2])) - 1
-        return line.replace(hint[0].trim(), label => `  [${label.replaceAll(/[\\[\]]/g, '\\$&')}](#mapped-${target})`)
-      }
-      const label = local || path
-      const target = mapTargets.push(() => open.document(path, section)) - 1
-      const link = `[${label.replaceAll(/[\\[\]]/g, '\\$&')}](#mapped-${target})`
-      return line.replace(local || `\`${path}\``, () => link)
+  const rows = mapLinks(text, labels, related)
+  // Either half of a related topic can contain an arrow. Match the complete
+  // label to a unique visible destination, including its short address.
+  const topics = new Map()
+  const ambiguous = new Set()
+  const titles = new Map()
+  let name
+  for (const row of rows) {
+    if (!row.knowledge || !row.path) continue
+    if (!row.section) {
+      name = row.label || basename(row.path)
+      titles.clear()
+      continue
+    }
+    // A title ambiguous in this snapshot cannot become a safe selector
+    // merely because one of the topics disappeared before the click.
+    const previous = titles.get(row.section)
+    if (previous) {
+      ambiguous.add(previous)
+      ambiguous.add(row)
+    } else titles.set(row.section, row)
+    const key = `↳ ${name} → ${row.section}`
+    topics.set(key, topics.has(key) ? null : row)
+  }
+  const presentation = rows
+    .map((row, i) => {
+      const { line } = row
+      const edge = related?.[i]
+      const hint = edge && line.trim()
+      const destination = hint ? topics.get(hint) : row
+      if (!destination?.path || (edge && (edge.path !== destination.path || edge.section !== destination.section))) return line
+      if (ambiguous.has(destination) && !/[a-z]/.test(destination.address ?? '')) return line
+      const { path, section } = destination
+      const label = hint || row.label || path
+      const target = mapTargets.push({ label, open: () => open.document(path, section, destination) }) - 1
+      const link = `[${target}](#mapped-${target})`
+      return line.replace(section ? label : `\`${label}\``, () => link)
     })
     .join('\n')
   return reader(content, { text, presentation, mapTargets, follow: open.reference })
@@ -35,7 +61,9 @@ const glossaryField = new RegExp(`^(${GLOSSARY_LABELS.join('|')}):`)
 function recordPresentation(path, text, glossaryPaths = [NAMES.glossary]) {
   if (path !== 'glossary' && !glossaryPaths.includes(path)) return
   const lines = text.split(/\r?\n/)
-  const numbered = /^(?:[dr]-[a-f\d-]+\r?\n)?\d+ \| /.test(text)
+  let first = /^(?:[dr]-[a-f\d-]+|File-backed record: .+)$/.test(lines[0]) ? 1 : 0
+  if (/^--- \[1\/\d+\] .+ ---$/.test(lines[first])) first++
+  const numbered = /^\d+ \| /.test(lines[first])
   const numbers = lines.map(line => (numbered && /^\d+ \| /.exec(line)?.[0]) || '')
   const body = lines.map((line, i) => line.slice(numbers[i].length))
   const protectedLines = fenced(body)
@@ -48,6 +76,7 @@ function recordPresentation(path, text, glossaryPaths = [NAMES.glossary]) {
         const end = protectedLines.has(i + 1) ? '' : '\n~~~\n'
         return `${start}${lines[i]}${end}`
       }
+      if (numbered && !numbers[i] && /^--- \[\d+\/\d+\] .+ ---$/.test(line)) return `\n${line}`
       const field = glossaryField.exec(line.trimStart())
       if (field) return `\n${numbers[i]}**${field[0]}** ${line.trimStart().slice(field[0].length).trimStart()}`
       return numbers[i] ? `\n${lines[i]}` : line
@@ -79,7 +108,7 @@ function shiftSummary(row, detail = false) {
 export function renderRecords(content, key, data, open, reader) {
   if (key === 'map') {
     const text = data.map ?? data
-    if (text) return renderMap(content, text, open, reader, data.labels)
+    if (text) return renderMap(content, text, open, reader, data.labels, data.related)
     content.append(el('pre', () => t('noMap')))
   } else if ([NAMES.board, NAMES.glossary].includes(key)) {
     if (data == null) content.append(el('p', () => t('recordUnavailable'), 'empty'))

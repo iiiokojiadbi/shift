@@ -291,6 +291,21 @@ test('glossary fields look the same in SHIFT, session files, reads and retained 
     { id: 'c-1', role: 'main', files: `<shift-record name="glossary">\n${glossary}\n</shift-record>` },
     { id: 'c-8', role: 'main', files: `<file path=".shift/GLOSSARY.md">\n${glossary}\n</file>` },
     { id: 'c-9', role: 'main', kind: 'read', path: 'terms.md', text: `r-0000000000000001\n${numbered}` },
+    { id: 'c-12', role: 'main', kind: 'read', path: '.shift/GLOSSARY.md', text: `File-backed record: .shift/GLOSSARY.md\n${numbered}` },
+    {
+      id: 'c-10',
+      role: 'main',
+      kind: 'read',
+      path: '.shift/GLOSSARY.md',
+      text: `File-backed record: .shift/GLOSSARY.md\n--- [1/2] First ---\n${numbered}\n--- [2/2] Last ---\n22 | ## Last\n23 | Means: end`,
+    },
+    {
+      id: 'c-11',
+      role: 'main',
+      kind: 'read',
+      path: 'terms.md',
+      text: `r-0000000000000002\n--- [1/2] First ---\n${numbered}\n--- [2/2] Last ---\n22 | ## Last\n23 | Means: end`,
+    },
     { id: 'c-2', role: 'worker', files: `<file path="terms.md">\n${glossary}\n</file>` },
     { id: 'c-3', role: 'main', kind: 'read', path: 'terms.md', text: glossary },
     { id: 'c-4', role: 'worker', kind: 'read', path: 'old.md', glossaryPath: 'old.md', text: numbered },
@@ -319,8 +334,14 @@ test('glossary fields look the same in SHIFT, session files, reads and retained 
     await page.locator(`[data-page=${row.kind === 'read' ? 'journal' : 'contexts'}]`).click()
     await page.locator('.entry.context', { hasText: row.id }).click()
     await page.locator('#content article', { hasText: 'Stretch' }).waitFor()
-    assert.deepEqual(await fields.allTextContents(), ['c-5', 'c-6'].includes(row.id) ? [] : labels)
-    if (row.text?.endsWith(numbered)) {
+    const batch = row.text?.includes('--- [1/2]')
+    assert.deepEqual(await fields.allTextContents(), ['c-5', 'c-6'].includes(row.id) ? [] : batch ? [...labels, 'Means:'] : labels)
+    if (batch) {
+      assert.equal(await fields.last().locator('..').textContent(), '23 | Means: end')
+      assert.deepEqual((await page.locator('#content article p').allTextContents()).slice(0, 2), row.text.split('\n', 2))
+      assert.equal(await page.locator('#content article p', { hasText: '[2/2]' }).textContent(), '--- [2/2] Last ---')
+    }
+    if (row.text?.includes(numbered)) {
       assert.equal(await fields.nth(1).locator('..').textContent(), '6 | Means: example')
       assert.equal((await page.locator('#content article pre').textContent()).trim(), '1 | ~~~\n2 | Means: literal\n3 | ~~~')
     }

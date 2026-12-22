@@ -4,13 +4,13 @@ import { Plugin, PluginKey } from '@tiptap/pm/state'
 import { Decoration, DecorationSet } from '@tiptap/pm/view'
 import { diffArrays } from 'diff'
 import { createSignal, onSettled, Show } from 'solid-js'
-import type { ShadowHints } from '../../../core/src/markdown'
-import { type HeadingMode, sectionRange, shadowMode } from '../../../core/src/markdown'
+import { exactHeadingRange } from '../../../core/src/docs'
+import { sectionRange, type ShadowHints, shadowMode } from '../../../core/src/markdown'
 import type { MechanismStatus } from '../../../core/src/mechanisms'
 import { budgetLevel, type OwnerBudget } from '../../../core/src/owner-budget'
 import { decisionPage, type Duration, groupCosts, permanentRecipients, type Recipient, saveDecisionPage } from '../../decisions'
 import { slug } from '../../heading-slug'
-import { marginNotes } from '../../navigation'
+import { knowledgeTopicRange, marginNotes } from '../../navigation'
 import { checkDecisionBlocks, ownerError } from '../composer/owner'
 import { Visual } from '../composer/visual'
 import { date, t } from '../i18n'
@@ -30,13 +30,15 @@ interface Reader {
   codeEndpoint?: string
   presentation?: string
   related?: RelatedView
-  mapTargets?: (() => Promise<void>)[]
+  mapTargets?: { label: string; open: () => Promise<void> }[]
   follow?: (href: string) => Promise<void>
   edit?: {
     path: string
     owner?: Duration
     budget?: OwnerBudget
     sourceFile?: boolean
+    addressHeading?: string
+    topic?: string
     generatedToc?: boolean
     shadow?: boolean
     hints?: ShadowHints
@@ -108,8 +110,8 @@ function navigation(node: HTMLElement, props: Reader, editor?: Editor, initial =
       const target = props.mapTargets[Number(/^#mapped-(\d+)$/.exec(link.getAttribute('href') || '')?.[1])]
       if (!target) continue
       const button = document.createElement('button')
-      button.textContent = link.textContent
-      button.onclick = () => run(target)
+      button.textContent = target.label
+      button.onclick = () => run(target.open)
       link.replaceWith(button)
     }
   }
@@ -159,8 +161,7 @@ function sourceText(base: string, value: string, original: string) {
 
 // A section is a view onto the full revision. Keep both sides, including the
 // original newlines, when the edited section is put back.
-function excerpt(source: string, heading: string, shadow: HeadingMode = false, hints?: ShadowHints) {
-  const { first, after } = sectionRange(source, heading, shadow, hints)
+function excerpt(source: string, { first, after }: ReturnType<typeof sectionRange>) {
   const lines = source.split('\n')
   const start = lines.slice(0, first).join('\n').length + (first ? 1 : 0)
   const text = lines.slice(first, after).join('\n').trimEnd()
@@ -215,7 +216,12 @@ function TextView(props: Reader) {
   function currentSection(hints?: ShadowHints) {
     if (!props.section) return
     try {
-      return excerpt(original, props.section, mode, hints)
+      const range = edit?.topic
+        ? knowledgeTopicRange(original, edit.topic)
+        : edit?.addressHeading && props.path
+          ? exactHeadingRange(original, props.path, edit.addressHeading)
+          : sectionRange(original, props.section, mode, hints)
+      return excerpt(original, range)
     } catch {
       // The map can lag a renamed or duplicated heading. Keep the full file usable.
       return undefined
@@ -314,6 +320,7 @@ function TextView(props: Reader) {
           .map(node => node.attrs.originalGroup)
         text = saveDecisionPage(original, owner, text, audience(), order)
       }
+      const knowledgeEdit = part && (edit.addressHeading || edit.topic) ? text : undefined
       if (part) text = part.replace(text)
       if (sourceEditor && original.startsWith('\uFEFF') && !text.startsWith('\uFEFF')) text = '\uFEFF' + text
       // Older workspace servers return only the saved text. Check it again
@@ -329,7 +336,12 @@ function TextView(props: Reader) {
       setPoints(result.code)
       revision = result.revision
       original = result.text
-      if (part) part = currentSection(result.hints)
+      if (part) {
+        // A knowledge save writes the exact submitted text. Keep editing
+        // those bytes, not a namesake heading that inherited the old path.
+        if (knowledgeEdit !== undefined) part = { ...part, text: knowledgeEdit, after: part.first + knowledgeEdit.split('\n').length }
+        else part = currentSection(result.hints)
+      }
       const saved = owner ? decisionPage(original, owner) : (part?.text ?? original)
       const next = saved ?? value()
       setBase(next)

@@ -30,7 +30,9 @@ export function addressedEntry(path: string, entry: string, source: AddressSourc
   const knowledge = knowledgePath(path)
   const first = !file
     ? header!
-    : header!.replace('- `' + path + '`', () => '- ' + file.id + ' `' + (knowledge ? path : basename(path)) + '`')
+    : knowledge
+      ? '- ' + file.id + ' ' + header!.slice(2)
+      : header!.replace('- `' + path + '`', () => '- ' + file.id + ' `' + basename(path) + '`')
   const visible = select && source.hints?.selection ? new Set(source.hints.selection) : null
   const pins = new Set(source.hints?.sections.filter(s => s.pin).map(s => s.title))
   const topics = source.topics ?? [
@@ -61,7 +63,9 @@ export function addressedEntry(path: string, entry: string, source: AddressSourc
       result.push(line)
       continue
     }
-    const { depth, label } = pins.has(name) ? { depth: 0, label: title } : trail(name)
+    // Knowledge is a flat list of original H2 titles. A literal arrow in an
+    // H1 must not turn the next H2 into a child or a summary of the previous one.
+    const { depth, label } = knowledge || pins.has(name) ? { depth: 0, label: title } : trail(name)
     const local = depth ? label : title
     const code = file.code(name, false)
     result.push('  '.repeat(1 + depth) + '- ' + (code || '·') + ' ' + local + (summary ? '\\' : ''))

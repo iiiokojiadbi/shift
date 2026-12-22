@@ -22,14 +22,14 @@ import { GUIDE_SECTIONS } from '../core/src/texts/tools'
 import { builtInRules, userBlock } from '../core/src/texts/user'
 import { guideText, sessionDoctrine } from '../core/src/tools'
 import type { SupportLevel } from '../core/src/types'
-import { mapLabels, mapLinks } from './navigation'
+import { mapLabels, mapLinks, type RelatedRows } from './navigation'
 import { workspaceSettings } from './settings'
 
 export { recordName, storageName } from '../core/src/layout'
 export { parseIdeaChanges } from './idea-input'
 export { changeLink, linkView } from './knowledge-links'
 export { statusValues } from './options'
-export { editRecord } from './record-edit'
+export { editRecord, knowledgeAddress } from './record-edit'
 export { workspaceSettings }
 
 const disk = {
@@ -173,18 +173,21 @@ async function currentText(project: Project, path: string) {
   }
 }
 
-async function navigationMap(project: Project, text: string | null) {
+async function navigationMap(project: Project, text: string | null, role?: 'main' | 'worker') {
   if (text === null) return { map: '' }
-  if (!project.settings.docs.shadow.length) return { map: await presentedMap(project, text) }
-  const snapshot = await shadowMapIndex(project)
-  const map = await presentedMap(project, text, undefined, false, snapshot)
-  return { map, labels: mapLabels(map, snapshot) }
+  const snapshot = !role && project.settings.docs.shadow.length ? await shadowMapIndex(project) : undefined
+  const allowed = role === 'worker' ? workerAccess(project) : undefined
+  const related: RelatedRows = {}
+  const map = await presentedMap(project, text, allowed, !!role, snapshot, false, undefined, (index, link) => {
+    related[index] = { path: link.file, section: link.topic }
+  })
+  return { map, related, labels: snapshot ? mapLabels(map, snapshot, related) : undefined }
 }
 
 export async function readableMap(project: Project) {
-  const { map, labels } = await navigationMap(project, await currentText(project, project.settings.files.shift))
+  const { map, labels, related } = await navigationMap(project, await currentText(project, project.settings.files.shift))
   return labels
-    ? mapLinks(map, labels)
+    ? mapLinks(map, labels, related)
         .map(row => row.line)
         .join('\n')
     : map
@@ -223,7 +226,7 @@ export async function sessionPreview(project: Project, section: 'map' | 'decisio
   const text = map ? await currentText(project, path) : await project.store.read(recordPath(project.root, path))
   if (map) {
     if (text === null) throw Error('Record unavailable')
-    return presentedMap(project, text, allowed, true)
+    return navigationMap(project, text, role)
   }
   return userBlock(role === 'main' ? builtInRules.main[3] : builtInRules.worker.read, text && ownerForSession(text, role))
 }

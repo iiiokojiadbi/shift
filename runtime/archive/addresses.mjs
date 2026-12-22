@@ -23,7 +23,8 @@ export function addressOperation(history, store, request) {
     const absent = []
     if (request.scan && store)
       for (const { key, value: path } of store.addressFiles()) {
-        if (!paths.has(path) && absentAddress(history, store, path)) absent.push([path, Number(key.slice('address-file:'.length))])
+        if (!paths.has(path) && absentAddress(history, store, path, request.diskKnowledge))
+          absent.push([path, Number(key.slice('address-file:'.length))])
       }
     return { ...version, rows, absent }
   }
@@ -50,7 +51,8 @@ export function addressOperation(history, store, request) {
   for (const { stamp: _stamp, record: _record, diskHash: _hash, ...row } of request.rows) {
     if (row.deleted) {
       const prior = store.proof(key(row.path))
-      if (!prior || prior.deleted || prior.number !== row.number || !absentAddress(history, store, row.path)) continue
+      if (!prior || prior.deleted || prior.number !== row.number || !absentAddress(history, store, row.path, request.diskKnowledge))
+        continue
       store.dropAddress(row.number)
     }
     changed = true

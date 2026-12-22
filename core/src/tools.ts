@@ -24,11 +24,10 @@ import {
 } from './layout'
 import { holdShift, type Loop } from './loop'
 import { sectionRange, shadowMode } from './markdown'
-import { mechanismNotice } from './mechanisms'
+import { readNotice } from './mechanisms'
 import { type ContextHost, observeContext, observeUsage } from './observed-context'
 import { type Project, startProject } from './project'
 import { recordLabel, recordPath } from './record-names'
-import { isMechanism } from './records'
 import type { ShiftRole } from './role'
 import { MAIN_SHIFT_TOOLS } from './role'
 import { historyAction, isSaved } from './saved'
@@ -36,7 +35,6 @@ import { docRoots } from './settings'
 import type { Settings } from './settings'
 import { migrationReport, setupReport } from './setup'
 import { sizeReport } from './sizes'
-import { type ReadRange, sourceNotice } from './sources'
 import { doctrine, doctrineBody, guideFor } from './texts/doctrine'
 import {
   ALREADY_STARTED,
@@ -128,8 +126,6 @@ async function readOne(project: Project, call: KnowledgeCall, raw: Record<string
   if (raw.section !== undefined && (typeof raw.section !== 'string' || !raw.section.trim())) throw Error('Name a section heading.')
 
   let result: string
-  let fullText: string | undefined
-  let range: ReadRange | undefined
   const requested = path.replace(/^\.\//, '')
   const extra = project.settings.files.always.includes(requested)
   const resolved = extra ? requested : readingPath(path, docRoots(project.settings.docs), project.settings.docs.maxDepth)
@@ -155,23 +151,22 @@ async function readOne(project: Project, call: KnowledgeCall, raw: Record<string
     }
   } else {
     const source = await mappedSource(project, path, !call.subagent && call.role === 'main' ? 'main' : 'worker')
-    fullText = source.text
-    range = raw.section === undefined ? undefined : sectionRange(source.text, raw.section, source.shadow, source.hints)
-    result = range ? source.text.split('\n').slice(range.first, range.after).join('\n').trimEnd() : source.text
+    const range = raw.section === undefined ? undefined : sectionRange(source.text, raw.section, source.shadow, source.hints)
+    const body = range ? source.text.split('\n').slice(range.first, range.after).join('\n').trimEnd() : source.text
+    result = (await readNotice(project, resolved, source.text, range)) + body
   }
-  if (!raw.numbered) result = (await sourceNotice(project, resolved, fullText, range)) + result
   return { path: resolved, text: result, ...(raw.section === undefined ? {} : { heading: raw.section }) }
 }
 
 type ReadBlock = Awaited<ReturnType<typeof readOne>> & { label?: string }
 
-async function readAddresses(project: Project, ids: string[], partial: boolean) {
+async function readAddresses(project: Project, ids: string[], partial: boolean, call: KnowledgeCall) {
   const targets = await addressTargets(project, [...new Set(ids)], partial)
-  const rows = await addressedReads(project, targets, partial)
+  const role = call.role === 'main' && !call.subagent ? 'main' : 'worker'
+  const rows = await addressedReads(project, targets, { role, partial, checkRead: call.checkRead })
   const blocks = new Map<string, ReadBlock>()
   for (const { id, label, fullText, range, ...block } of rows) {
-    if (isMechanism(block.path)) block.text = (await mechanismNotice(project, block.path, fullText)) + block.text
-    block.text = (await sourceNotice(project, block.path, fullText, range)) + block.text
+    block.text = (await readNotice(project, block.path, fullText, range)) + block.text
     blocks.set(id, { label, ...block })
   }
   return blocks
@@ -187,7 +182,7 @@ async function readDocuments(project: Project, call: KnowledgeCall, raw: Record<
   const ids = batch?.flatMap(row => (typeof row.id === 'string' ? [row.id] : [])) ?? []
   const partial = raw.partial === true
   const addressed = ids.length
-    ? await readAddresses(project, ids, partial).catch(() => {
+    ? await readAddresses(project, ids, partial, call).catch(() => {
         if (!partial) throw Error(unavailableID)
         return new Map<string, ReadBlock>()
       })

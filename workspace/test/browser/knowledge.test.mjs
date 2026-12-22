@@ -471,6 +471,26 @@ test('the section picker saves the full Shadow path even when a hint looks like 
   assert.ok(run('case', 'show', row.id).description.includes('#doc/guide.md/' + encodeURIComponent('Guide → Setup') + ')'))
 })
 
+test('the section picker keeps a literal trailing backslash before a related topic', async () => {
+  const { page, run, url, cwd } = await workspace()
+  const record = '.shift/knowledge/traps-drive.md'
+  await mkdir(join(cwd, '.shift/knowledge'))
+  await writeFile(join(cwd, record), '# Drives\n\n## Root\n\nCheck the drive.')
+  await writeFile(join(cwd, 'guide.md'), '## C:\n\nFirst.\n\n## C:\\\n\nSecond.')
+  await writeFile(join(cwd, '.shift/settings.toml'), 'commit=true\n[docs]\ndirs=[]\nshadow=["guide.md"]')
+  run('link', record, 'Root', 'guide.md', 'C:\\')
+  const row = run('case', 'create', 'Drive root')
+  await page.goto(url)
+  await page.locator('.card').click()
+  await page.locator('[contenteditable=true][name=description]').click()
+  await page.keyboard.type('/section')
+  await page.keyboard.press('Enter')
+  await page.getByRole('button', { name: 'C:\\ · guide.md', exact: true }).click()
+  await page.getByRole('button', { name: 'Сохранить', exact: true }).click()
+  await page.getByRole('dialog').waitFor({ state: 'hidden' })
+  assert.ok(run('case', 'show', row.id).description.includes('#doc/guide.md/' + encodeURIComponent('C:\\') + ')'))
+})
+
 test('Shadow Code opens only the verified selection with its explanation and checks old links again', async () => {
   const { page, cwd, url, run } = await workspace()
   await writeFile(join(cwd, '.shift/settings.toml'), 'commit=true\n[docs]\ndirs=[]\nshadow=["guide.md"]')
