@@ -177,6 +177,14 @@ test('numbered letter edits use the registered tool and return only the saved re
   expect(String((await $.tool.call({ tool, name, action: 'read' })).result)).toContain('## Where I am\nDone.')
 })
 
+test('a short address cannot silently turn into a whole document preparation', async ($, on) => {
+  stubSession(on, project())
+  for (const extra of [{}, { path: 'docs/a.md' }]) {
+    const reply = await $.tool.call({ tool: 'mcp__shift__shift_record', action: 'prepare', ids: ['1b'], ...extra } as never)
+    expect(reply.deny).toContain('shift_read')
+  }
+})
+
 test('batched reads through the host keep event metadata out of tool arguments', async ($, on) => {
   const files = project()
   files.delete('/proj/.shift/letter.md')

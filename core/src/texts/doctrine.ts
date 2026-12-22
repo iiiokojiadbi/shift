@@ -23,7 +23,7 @@ import {
 } from '../layout'
 import type { Placement, Settings } from '../settings'
 import type { SupportLevel } from '../types'
-import { ADDRESS_ADVICE, knowledgePlacement } from './prompts'
+import { ADDRESS_ADVICE, HINT_ADVICE, knowledgePlacement } from './prompts'
 import { MAIN_SHIFT, MEMORY_ONLY, SHADOW_OVERVIEW, shiftCycle, shiftTerms, termsGuide, WAIT_ONLY } from './terms'
 import { type GUIDE_SECTIONS, LINE_ADVICE, REVIEW_DESCRIPTION } from './tools'
 import { UPGRADE_GUIDE } from './upgrade-guide'
@@ -104,7 +104,7 @@ Saving never confirms. Call shift_record(action="inspect", name=...) on the save
 
 Use shift_read for warnings. Check sft sources PATH for evidence and dependents. Use sft source --help to bind selected code or settings. Set "focus":true on up to three precise sources worth opening first. Leave it out by default. Copy the returned inspection token exactly. Matching sources cannot prove behavior unchanged.`
 
-const SHADOW_START = `Update docs with code. No Shift markup or map edits. ${ADDRESS_ADVICE} Open folded topics with ${OUTLINE_TOOL}. Use line edits for MDX and plain text. Would the hint still lead here if the answer changed? Start with ${RECORD_TOOL}(action="prepare", path, sections), then annotate or action="pin" at that revision. Omit sections only for whole files. Recheck flagged hints. Use action="selective" for logs, automatic to reset. See ${GUIDE_TOOL}(section="docs").`
+const SHADOW_START = `Update docs with code. No Shift markup or map edits. ${ADDRESS_ADVICE} Open folded topics with ${OUTLINE_TOOL}. Use line edits for MDX and plain text. ${HINT_ADVICE} For hints use ${RECORD_TOOL}(action="prepare", path, sections), then annotate or action="pin" at that revision. Omit sections for whole files. Recheck flagged hints. Use action="selective" for logs, automatic to reset. See ${GUIDE_TOOL}(section="docs").`
 
 const SHADOW_DOCS = `## How Shadow Docs works
 
@@ -126,7 +126,7 @@ With the workspace CLI, run sft docs check for local links, heading paths and fe
 
 Update the document when behavior changes. Check related pages with ${MENTIONS_TOOL}(files=[...]) and verify links. If independent topics are hard to find together, propose separate pages. Keep generated files and unified references intact.
 
-Would this line still lead a reader here if the answer changed tomorrow? Name a symptom or task and keep distinctive search terms. Leave changing values, causes and instructions in the source. Skip a hint that only repeats the heading. When updating a document, ask who else would now want to find the section and by which words.
+If the right section was hard to find, which words did you search for that were missing from the map? Once you have checked the answer, use those words in a hint. Skip it if the heading already suffices. Would the hint still lead here if the answer changed tomorrow? Leave changing values, causes and instructions in the source. After an edit, consider new reasons to open the section.
 
 If you intend to write a hint, start with ${RECORD_TOOL}(action="prepare", path="docs/auth.md", sections=["Users → Refresh"]). It returns the numbered source and a revision together. Check the text. Prepare related sections together, then save their hints in one request. The revision covers only the source ranges and their nested sections. Omit sections for the whole file. Prepare again after a save or conflict. Inspection and save receipts cannot authorize a new hint.
 

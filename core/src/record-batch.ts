@@ -84,8 +84,16 @@ function annotation(input: unknown): HintEdit {
   return { section, lines, replacement }
 }
 
+function singleSectionError(section: unknown, prepare: boolean) {
+  const title = typeof section === 'string' && section.trim() ? section : 'Tests'
+  return Error(
+    `Use sections, not section, with ${prepare ? 'prepare' : 'inspect'}. For one heading pass sections: [${JSON.stringify(title)}].`,
+  )
+}
+
 export function inspectOptions(raw: Args, prepare = raw.action === 'prepare') {
   const { sections, details, allowLarge } = raw
+  if (raw.section !== undefined) throw singleSectionError(raw.section, prepare)
   if (allowLarge !== undefined && (typeof allowLarge !== 'boolean' || !prepare || sections === undefined))
     throw Error('Use allowLarge only with prepare and named sections.')
   if (details !== undefined && typeof details !== 'boolean') throw Error('Use a boolean for details.')
@@ -103,13 +111,16 @@ function targets(raw: Args) {
   if (!Array.isArray(targets) || !targets.length) throw Error('Supply a nonempty targets array.')
   const seen = new Set<string>()
   return targets.map((item: unknown) => {
+    if (reading && item && typeof item === 'object' && 'section' in item) throw singleSectionError(item.section, action === 'prepare')
     fields(
       item,
-      reading
-        ? ['path', 'sections', 'allowLarge']
-        : action === 'annotate'
-          ? ['path', 'revision', 'hints']
-          : ['name', 'path', 'revision', 'lines', 'find', 'section', 'replacement', 'edits'],
+      action === 'inspect'
+        ? ['path', 'sections']
+        : action === 'prepare'
+          ? ['path', 'sections', 'allowLarge']
+          : action === 'annotate'
+            ? ['path', 'revision', 'hints']
+            : ['name', 'path', 'revision', 'lines', 'find', 'section', 'replacement', 'edits'],
     )
     const { name, path, revision, hints } = item
     const label = name ?? path

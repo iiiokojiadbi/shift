@@ -2,7 +2,7 @@ import { addAddresses, addressSource, type AddressWatch, hasAddresses, knowledge
 import type { Receipt } from './delivery'
 import { shadowIndex, workerAccess } from './docs'
 import { DOCUMENT_CONFLICT, documentVersion, shadowRecord } from './documents'
-import { DIR, GLOSSARY, NAMES, recordName, SHIFT_FILE, storageName } from './layout'
+import { DIR, GLOSSARY, NAMES, READ_TOOL, recordName, SHIFT_FILE, storageName } from './layout'
 import { pendingMap } from './map-import'
 import { type HeadingMode, headings, sectionRange, type ShadowHints, shadowMode } from './markdown'
 import { mechanismNotice, verifyMechanism } from './mechanisms'
@@ -241,6 +241,14 @@ async function prepareRecord(
   worker: boolean,
 ): Promise<PreparedRecord> {
   const inspecting = raw.action === 'inspect' || raw.action === 'prepare'
+  if ((inspecting && raw.ids !== undefined) || (raw.action === 'prepare' && raw.path === undefined))
+    throw Error(`Use path and optional sections. For short addresses use ${READ_TOOL}(ids), then pass its path and heading.`)
+  if (raw.path !== undefined && raw.action === 'read')
+    throw Error(`Read a mapped document with ${READ_TOOL}(path, section). Omit section for the whole file.`)
+  if (raw.path !== undefined && raw.action === 'confirm')
+    throw Error(
+      'confirm checks a named mechanism, not a document hint. For a Shadow Docs hint, prepare the section, check the source, then annotate at that revision.',
+    )
   if (raw.allowLarge !== undefined && (raw.action !== 'prepare' || raw.path === undefined))
     throw Error('Use allowLarge only with prepare and named sections.')
   if (raw.details !== undefined && !(inspecting && raw.path !== undefined)) throw Error('Use details with a document inspection.')
@@ -283,7 +291,7 @@ async function prepareRecord(
       (raw.lines !== undefined && ((!pin && raw.action !== 'annotate') || !raw.section || !raw.lines)) ||
       raw.find !== undefined ||
       (raw.sections !== undefined && !inspecting) ||
-      (inspecting && (raw.section !== undefined || raw.revision !== undefined || raw.replacement !== undefined))
+      (inspecting && (raw.revision !== undefined || raw.replacement !== undefined))
     )
       throw Error('Inspect or prepare a path with optional sections. Annotate with revision, replacement and optional section.')
     return shadowRecord(
@@ -303,7 +311,7 @@ async function prepareRecord(
             ],
           },
       receipt,
-      inspectOptions(raw),
+      inspecting ? inspectOptions(raw) : undefined,
     )
   }
   if (worker) {

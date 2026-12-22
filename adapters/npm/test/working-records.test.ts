@@ -2002,6 +2002,39 @@ test('record targets prepare changes before saving and isolate stale revisions',
   expect(await edit(root, { action: 'read', name: 'BOARD.md' })).toContain('Test changes')
 }, 15000)
 
+test('Misrouted document requests point to a safe next step without changing the source or hints', async () => {
+  const root = await scratch('document-actions')
+  await begin(root)
+  const path = 'guide.md'
+  const section = 'Tests'
+  const source = '# Guide\n## Tests\nCheck the runner.'
+  await writeFile(join(root, '.shift/settings.toml'), '[docs]\ndirs=[]\nshadow=["guide.md"]\n')
+  await writeFile(join(root, path), source)
+  const inspect = async () => JSON.parse(await edit(root, { action: 'inspect', path }))
+  const { revision } = await inspect()
+  await expect(edit(root, { action: 'read', path, section })).rejects.toThrow('shift_read')
+  await expect(edit(root, { action: 'confirm', path, section, revision })).rejects.toThrow(/mechanism.*prepare.*annotate/)
+  await expect(edit(root, { action: 'prepare', ids: ['1b'] })).rejects.toThrow(/shift_read.*path.*heading/)
+  await expect(edit(root, { action: 'prepare', ids: ['1b'], path })).rejects.toThrow('shift_read')
+  for (const action of ['prepare', 'inspect']) {
+    await expect(edit(root, { action, path, section })).rejects.toThrow('sections: ["Tests"]')
+    await expect(edit(root, { action, targets: [{ path, section }] })).rejects.toThrow('sections: ["Tests"]')
+    await expect(edit(root, { action, targets: [{ path, revision }] })).rejects.toThrow(
+      action === 'inspect' ? 'only path, sections.' : 'only path, sections, allowLarge.',
+    )
+  }
+  expect(await readFile(join(root, path), 'utf8')).toBe(source)
+  expect((await inspect()).revision).toBe(revision)
+  const read = await TOOLS.find(t => t.name === 'shift_read')!.run(
+    { path, section },
+    main(() => project(root)),
+  )
+  expect(read).toMatchObject({ result: expect.stringContaining('Check the runner.') })
+  const prepared = JSON.parse(await edit(root, { action: 'prepare', path, sections: [section] }))
+  await edit(root, { action: 'annotate', path, section, revision: prepared.revision, replacement: 'Find runner options.' })
+  expect((await inspect()).counts.hints).toBe(1)
+}, 15000)
+
 test('A late inspection cannot authorize earlier advice, even with the current navigation revision', async () => {
   const root = await scratch('prepared-hints')
   await begin(root)
