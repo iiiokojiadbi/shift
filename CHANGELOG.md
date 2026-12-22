@@ -2,6 +2,18 @@
 
 The adapters share the project's version number. Newest first.
 
+## 0.76.0
+
+### Added
+
+- The [session copy of USER.md](docs/records.md#usermd-glossarymd-shiftmd) now starts with built-in rules for the main agent's support level or the worker's permissions, even in a project with no user decisions. Your saved decisions stay separate. No migration is needed.
+- In the [workspace](docs/workspace.md#edit-documentation-and-user-decisions), open **Decisions → Built-in** to preview the rules for each profile. Switching profiles changes only the preview. The USER token totals include the rules each profile receives.
+
+### Fixed
+
+- On narrow screens, decision group headings use the full line. The recipient and token count sit below the text instead of forcing words to split.
+- Restarting the [Codex source launcher](docs/adapters.md#codex) with `--stdio` and resuming a thread no longer repeats the map and user decisions when they are still in the conversation. Shift reports changes made while disconnected and restores the current context after history replacement.
+
 ## 0.75.1
 
 ### Changed
