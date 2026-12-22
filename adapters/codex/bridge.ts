@@ -1,6 +1,7 @@
 import { launchProfile, sessionRoleFor, type ShiftRole, startupRole, workerEditing } from '../../core/src'
 import { projectAt, startupPort } from '../npm/store'
 import { bindRole, checkpointRole, currentCheckpoint, forkRole, sessionState } from './hooks'
+import { LauncherContext } from './launcher-context'
 import { stateFile } from './profile'
 import { fields, type Packet, Requests } from './protocol'
 import { namespace, Session, toolSpec } from './session'
@@ -108,6 +109,9 @@ export class Bridge {
                 const active = this.binding(threadId)
                 return active?.session.root === root ? active.role : 'unverified'
               },
+              typeof thread.path === 'string' && !params.history
+                ? new LauncherContext(file, root, thread.path, method === 'thread/resume')
+                : undefined,
             ),
           })
         }

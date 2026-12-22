@@ -1,0 +1,126 @@
+import { createReadStream } from 'node:fs'
+import { stat } from 'node:fs/promises'
+import { createInterface } from 'node:readline'
+import type { MapCheckpoint, MapPrints, WorkerWatch } from '../../core/src'
+import { withSessionDb } from './handover'
+import { mapHash } from './map'
+import { contextBody, type Fields, fields } from './protocol'
+
+type Snapshot = { role: 'main'; looks: MapCheckpoint; prints: MapPrints; mapOffset?: number } | { role: 'worker'; watch?: WorkerWatch }
+
+type Proof = { offset: number; hash: string; length: number }
+type Receipt = Proof & { filesAt: number }
+type Change = Proof & { before: Snapshot }
+type Saved = { root: string; path: string; receipt: Receipt; snapshot: Snapshot; change?: Change }
+
+// The launcher sends main context through turn/start, and injected context (workers
+// and manual compaction) through thread/inject_items. Neither is a native hook message.
+function launcherText(item: Fields, role: Snapshot['role']) {
+  if (role === 'main' && item.type === 'function_call_output' && item.namespace === 'agent' && item.name === 'shift')
+    return typeof item.output === 'string' ? item.output : undefined
+  if (item.type !== 'message' || item.role !== 'user' || !Array.isArray(item.content)) return
+  const part = fields(item.content[0])
+  if (part.type !== 'input_text' || typeof part.text !== 'string') return
+  const body = contextBody(part.text)
+  if (body !== part.text) return body
+}
+
+// Store only observations and the digest of the offered prefix. Recover the exact
+// loaded files from the host's surviving copy, never from today's working tree.
+export class LauncherContext {
+  private receipt?: Receipt
+  private snapshot?: Snapshot
+  private change?: Change
+
+  constructor(
+    private readonly file: string,
+    private readonly root: string,
+    private readonly path: string,
+    private pending: boolean,
+  ) {}
+
+  async offer(text: string, initial?: { doctrine: string; files: string | null }): Promise<Receipt | Proof | undefined> {
+    if (!text) return
+    const offset = await stat(this.path).then(
+      info => info.size,
+      () => 0,
+    )
+    if (!initial) return { offset, hash: mapHash(text), length: text.length }
+    const filesAt = initial.doctrine.length + (initial.files ? 2 : 0)
+    const length = filesAt + (initial.files?.length ?? 0)
+    return { offset, hash: mapHash(text.slice(0, length)), length, filesAt }
+  }
+
+  save(snapshot: Snapshot, offered?: Receipt | Proof) {
+    this.pending = false
+    if (offered && 'filesAt' in offered) {
+      this.receipt = offered
+      this.change = undefined
+    } else if (offered && this.snapshot) {
+      // RPC success is not a rollout receipt. A lost update needs the previous
+      // comparison baseline, not a second copy of the original context.
+      this.change = { ...offered, before: this.snapshot }
+    }
+    if (!this.receipt) return
+    this.snapshot = snapshot
+    withSessionDb(this.file, db => {
+      if (offered && 'filesAt' in offered) db.exec('CREATE TABLE IF NOT EXISTS launcher (id INTEGER PRIMARY KEY, state TEXT NOT NULL)')
+      db.query(`INSERT INTO launcher VALUES (1, ?) ON CONFLICT(id) DO UPDATE SET state = excluded.state
+        WHERE launcher.state <> excluded.state`).run(
+        JSON.stringify({ root: this.root, path: this.path, receipt: this.receipt, snapshot, change: this.change }),
+      )
+    })
+  }
+
+  async restore(role: Snapshot['role']) {
+    if (!this.pending) return
+    const row = withSessionDb(this.file, db => {
+      if (!db.query("SELECT 1 FROM sqlite_master WHERE name = 'launcher'").get()) return
+      return db.query<{ state: string }, []>('SELECT state FROM launcher WHERE id = 1').get()
+    })
+    if (!row) return
+    const { root, path, receipt, snapshot, change } = JSON.parse(row.state) as Saved
+    if (root !== this.root || path !== this.path || snapshot.role !== role) return
+    const stream = createReadStream(path, { start: receipt.offset, encoding: 'utf8' })
+    let delivered: string | undefined
+    let latest: string | undefined
+    let offset = receipt.offset
+    let accepted = false
+    try {
+      for await (const line of createInterface({ input: stream, crlfDelay: Infinity })) {
+        const previous = offset
+        if (change && !accepted) offset += Buffer.byteLength(line) + 1
+        if (
+          !line.includes('<shift note=') &&
+          !line.includes('<external_shift>') &&
+          !line.includes('"compacted"') &&
+          !line.includes('"thread_rolled_back"')
+        )
+          continue
+        const row = fields(JSON.parse(line))
+        const item = fields(row.payload)
+        if (row.type === 'compacted' || (row.type === 'event_msg' && item.type === 'thread_rolled_back')) {
+          if (delivered) return
+          continue
+        }
+        if (row.type !== 'response_item') continue
+        const text = launcherText(item, role)
+        if (!text) continue
+        if (change && !accepted && previous >= change.offset && text.length === change.length && mapHash(text) === change.hash)
+          accepted = true
+        if (!delivered && text.length >= receipt.length && mapHash(text.slice(0, receipt.length)) === receipt.hash)
+          delivered = text.slice(0, receipt.length)
+        if (delivered && text.startsWith(delivered.slice(0, delivered.indexOf('\n')))) latest = text
+      }
+    } catch {
+      // A missing or incomplete rollout cannot prove the offer reached the conversation.
+      return
+    } finally {
+      stream.destroy()
+    }
+    if (!delivered) return
+    this.receipt = receipt
+    this.snapshot = change && !accepted ? change.before : snapshot
+    return { snapshot: this.snapshot, files: delivered.slice(receipt.filesAt) || null, instructions: latest ?? delivered }
+  }
+}

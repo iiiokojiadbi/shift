@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, expect, test } from 'bun:test'
-import { mkdir, writeFile } from 'node:fs/promises'
+import { appendFile, mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { cleanup, isolateClients, scratch } from '../../npm/test/scratch'
 import { Bridge } from '../bridge'
@@ -108,6 +108,119 @@ test('the source launcher binds a worker before sending a turn and carries its r
     }
   }
 })
+
+for (const worker of [false, true]) {
+  test(`launcher resumes a delivered ${worker ? 'worker' : 'main'} block, not an offer or replaced history`, async () => {
+    const root = await scratch('launcher-resume')
+    const home = await scratch('launcher-profile')
+    const path = join(root, 'rollout')
+    const owner = join(root, '.shift/USER.md')
+    await mkdir(join(root, '.shift'))
+    await writeFile(join(root, '.shift/BOARD.md'), '## Goal\nWork.')
+    await writeFile(join(root, '.shift/SHIFT.md'), '# Unique map')
+    await writeFile(owner, '- Main marker\n  Permanent main\n- Shared marker\n  Permanent')
+    await writeFile(path, '')
+    const before = { CODEX_HOME: process.env.CODEX_HOME, SHIFT_PROFILE: process.env.SHIFT_PROFILE }
+    const persist = (payload: unknown) => appendFile(path, JSON.stringify({ type: 'response_item', payload }) + '\n')
+    const warnings: string[] = []
+    const turn = async (method = 'thread/resume', rejectFirst = false) => {
+      const sent: string[] = []
+      const errors: unknown[] = []
+      const bridge = new Bridge(
+        packet => {
+          if (packet.method === 'thread/inject_items') {
+            const item = fields((packet.params!.items as unknown[])[0])
+            sent.push(fields((item.content as unknown[])[0]).text as string)
+          } else if (packet.method === 'turn/start') {
+            const context = fields(fields(packet.params?.additionalContext).shift)
+            if (typeof context.value === 'string') sent.push(context.value)
+          }
+          if (packet.id !== undefined) {
+            const response =
+              rejectFirst && sent.length === 1 && (packet.method === 'turn/start' || packet.method === 'thread/inject_items')
+                ? { error: { code: -1, message: 'Interrupted' } }
+                : { result: { thread: { id: 'same', cwd: root, path } } }
+            queueMicrotask(() => void bridge.server({ id: packet.id, ...response }))
+          }
+        },
+        packet => {
+          if (packet.error) errors.push(packet.error)
+        },
+        root,
+        text => warnings.push(text),
+      )
+      try {
+        await bridge.client({ id: 1, method, params: { threadId: 'same', cwd: root } })
+        const params = { threadId: 'same', input: [textInput('Next')] }
+        await bridge.client({ id: 2, method: 'turn/start', params })
+        if (rejectFirst) {
+          expect(errors).toHaveLength(1)
+          await bridge.client({ id: 3, method: 'turn/start', params })
+          expect(sent).toHaveLength(2)
+          expect(sent[1]).toBe(sent[0])
+        } else expect(errors).toEqual([])
+        return sent.at(-1) ?? ''
+      } finally {
+        bridge.close()
+      }
+    }
+    try {
+      Object.assign(process.env, { CODEX_HOME: home, SHIFT_PROFILE: worker ? 'sub' : 'auto' })
+      const offered = await turn('thread/start')
+      expect(offered).toContain('Shared marker')
+      await persist({ type: 'message', role: 'assistant', content: [{ text: offered }] })
+      const retry = await turn()
+      expect(retry).toContain('Shared marker')
+      const deliver = (text: string) =>
+        persist(
+          worker
+            ? { type: 'message', role: 'user', content: [{ type: 'input_text', text }] }
+            : { type: 'function_call_output', namespace: 'agent', name: 'shift', output: text },
+        )
+      await deliver(retry)
+      expect(await turn()).toBe('')
+      await writeFile(owner, '- Main marker\n  Permanent main\n- Changed while away\n  Permanent')
+      const notice = await turn()
+      expect(notice).toContain('USER.md')
+      expect(notice).not.toContain('Unique map')
+      expect(notice).not.toContain('Changed while away')
+      expect(await turn()).toBe(notice)
+      await deliver(notice)
+      expect(await turn()).toBe('')
+      const settings = join(root, '.shift/settings.toml')
+      await writeFile(settings, worker ? '[docs]\ndirs=[]' : 'knowledge="project"')
+      const update = await turn('thread/resume', true)
+      expect(update).toContain(worker ? 'Native docs' : 'Knowledge placement: project.')
+      expect(update).not.toContain('Unique map')
+      await deliver(update)
+      expect(await turn()).toBe('')
+      if (!worker) {
+        await writeFile(settings, 'enabled false')
+        await turn()
+        expect(warnings.join('\n')).toContain('line 1')
+      }
+      await appendFile(path, '{"type":"compacted","payload":{"replacement_history":[]}}\n')
+      const reset = await turn()
+      expect(reset).toContain('Changed while away')
+      expect(reset.includes('Main marker')).toBe(!worker)
+      await deliver(reset)
+      expect(await turn()).toBe('')
+      await appendFile(path, '{"type":"event_msg","payload":{"type":"thread_rolled_back"}}\n')
+      expect(await turn()).toContain('Unique map')
+      if (!worker) {
+        process.env.SHIFT_PROFILE = 'sub'
+        const restricted = await turn()
+        expect(restricted).toContain('worker instructions')
+        expect(restricted).not.toContain('Main marker')
+      }
+    } finally {
+      for (const [key, value] of Object.entries(before)) {
+        if (value === undefined) delete process.env[key]
+        else process.env[key] = value
+      }
+    }
+  })
+}
 
 test('a live connection respects a second binding and off never serves a saved worker', async () => {
   const root = await scratch('bridge-session')

@@ -302,6 +302,43 @@ test('a CLI issue number in an expiry condition keeps its whole group editable',
   assert.match(run('decisions'), /Until #123 is closed[\s\S]*Until ready now/)
 })
 
+test('narrow decision headings use the full line and keep the saved costs and recipient below the text', async () => {
+  const { page, cwd, url, run } = await workspace()
+  const title = 'Документация'
+  await writeFile(join(cwd, '.shift/USER.md'), `## ${title}\n\n- Version\n  Permanent main\n- Review\n  Until approved`)
+  await page.goto(url)
+  await page.locator('[data-page=decisions]').click()
+  const heading = page.locator('[name=record] h2')
+  const cost = heading.locator('[data-group-cost]')
+  const recipient = heading.locator('[aria-haspopup=listbox]')
+  await cost.waitFor()
+  await page.setViewportSize({ width: 320, height: 640 })
+  const lines = (start = 0) =>
+    heading.evaluate((node, offset) => {
+      const text = document.createTreeWalker(node, NodeFilter.SHOW_TEXT).nextNode()
+      const range = document.createRange()
+      range.setStart(text, offset)
+      range.setEnd(text, text.length)
+      return [...new Set(Array.from(range.getClientRects(), rect => rect.bottom))]
+    }, start)
+  assert.equal((await lines()).length, 1)
+  await heading.click({ position: { x: 10, y: 10 } })
+  await page.keyboard.press('End')
+  await page.keyboard.insertText(' приложения')
+  const wrapped = await lines()
+  assert.equal(wrapped.length, 2)
+  assert.deepEqual(await lines(title.length + 1), [wrapped[1]])
+  const label = await cost.boundingBox()
+  const button = await recipient.boundingBox()
+  assert.ok(Math.min(label.y, button.y) >= wrapped.at(-1))
+  assert.ok(label.width > 0 && label.x >= 0 && label.x + label.width <= button.x)
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 320)
+  await recipient.click()
+  await page.getByRole('option', { name: 'worker' }).click()
+  await saveRecord(page)
+  assert.match(run('decisions'), /## Документация приложения\n\n- Version\n  Permanent worker/)
+})
+
 test('permanent group recipients expand around the current choice and cover new rules', async () => {
   const { page, url, run } = await workspace()
   run('decisions', 'permanent', 'First', '--group', 'Group')

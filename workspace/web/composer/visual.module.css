@@ -170,7 +170,7 @@
 }
 .canvas .groupLabel {
   position: relative;
-  padding-inline-end: 4.75rem;
+  white-space: pre-wrap;
 }
 .recipient {
   position: absolute;
@@ -213,11 +213,16 @@
 .recipient [aria-selected="true"] {
   font-weight: 650;
 }
-.canvas .groupLabel[data-has-cost] {
-  padding-inline-end: 10.75rem;
-}
-.canvas[data-owner="temporary"] .groupLabel[data-has-cost] {
-  padding-inline-end: 6rem;
+@media (width > 520px) {
+  .canvas .groupLabel {
+    padding-inline-end: 4.75rem;
+  }
+  .canvas .groupLabel[data-has-cost] {
+    padding-inline-end: 10.75rem;
+  }
+  .canvas[data-owner="temporary"] .groupLabel[data-has-cost] {
+    padding-inline-end: 6rem;
+  }
 }
 .cost {
   position: absolute;
@@ -244,16 +249,13 @@
   padding-left: 8px;
 }
 @media (max-width: 520px) {
-  .canvas[data-owner="permanent"] .groupLabel[data-has-cost] {
-    padding-inline-end: 4.75rem;
-    min-height: 42px;
+  .canvas .groupLabel {
+    padding-block-end: 28px;
   }
-  .canvas[data-owner="permanent"] .cost {
-    right: 0;
-    top: 24px;
-    line-height: 18px;
-    min-width: 4rem;
-    text-align: center;
+  .recipient,
+  .cost {
+    top: auto;
+    bottom: 0;
   }
 }
 

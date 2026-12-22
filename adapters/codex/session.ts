@@ -16,6 +16,7 @@ import {
   docStamps,
   dropWaiting,
   FAILURE_NOTE,
+  fileBlock,
   FRESH_GAUGE,
   FRESH_LOOKS,
   FRESH_LOOP,
@@ -30,6 +31,7 @@ import {
   type Loop,
   type LoopState,
   MAIN_SHIFT_TOOLS,
+  mapCheckpoint,
   mayUseShiftTool,
   NOT_STARTED,
   type Note,
@@ -66,6 +68,7 @@ import { readOnlyActions, recentEdits } from './edits'
 import { usageReading } from './gauge'
 import { prepareHandover, readHandover, readyHandover, wakeInput, withSessionDb } from './handover'
 import { hookWrite, requireMainBinding } from './hooks'
+import type { LauncherContext } from './launcher-context'
 import { mapAtTool, mapHash, type MapPrints, observeMap } from './map'
 import { deferred, type Fields, fields, type Request, shiftContext, textInput } from './protocol'
 
@@ -130,6 +133,7 @@ export class Session {
     // The thread was created in a project that had not started Shift, so its namespace holds the start tool alone.
     private readonly createdCold = false,
     private readonly currentRole?: () => ShiftRole,
+    private readonly launcher?: LauncherContext,
   ) {
     this.loop = {
       read: async () => this.loopState,
@@ -177,11 +181,22 @@ export class Session {
       if (project.problem) this.tell(project.problem)
       return { params, delivered: async () => {} }
     }
+    const retained = await this.launcher?.restore('main')
+    if (retained?.snapshot.role === 'main') {
+      this.requireRole('main')
+      this.looks = { ...FRESH_LOOKS, ...retained.snapshot.looks }
+      this.prints = retained.snapshot.prints
+      this.mapOffset = retained.snapshot.mapOffset
+      this.loaded = retained.files
+      this.prepared = true
+    }
     const first = !this.prepared
     let initialFiles: Awaited<ReturnType<typeof sessionFiles>> | undefined
-    if (first) {
+    if (first || retained) {
       const started = await startSession(project)
       for (const row of started.rows) this.tell(row.text)
+    }
+    if (first) {
       initialFiles = await sessionFiles(project)
       this.looks.docs = await docStamps(project)
     }
@@ -190,15 +205,17 @@ export class Session {
     const block = first ? renderSessionFiles(files, await taskCounts(project)) : this.loaded
     const edits = await recentEdits(project, { session_id: this.id, transcript_path: this.path }, this.mapOffset)
     const changes = await observeMap(project, first ? undefined : this.prints, files, this.looks.docs ?? {}, edits.confirmed)
-    const doctrine = first ? sessionDoctrine(project.settings).doctrine : ''
-    const parts = [doctrine, first ? block : changes.note, ...notes.notes].filter(Boolean)
-    if (first) await observeContext(project, 'codex', this.id, 'prompt', { role: 'main', doctrine, files: block })
+    const current = first || retained ? sessionDoctrine(project.settings).doctrine : ''
+    const doctrine = retained?.instructions.startsWith(current) ? '' : current
+    const text = [doctrine, first ? block : changes.note, ...notes.notes].filter(Boolean).join('\n\n')
+    if (doctrine) await observeContext(project, 'codex', this.id, 'prompt', { role: 'main', doctrine, files: first ? block : null })
+    const offered = await this.launcher?.offer(text, first ? { doctrine, files: block } : undefined)
     const start = notes.start ?? this.starting
     this.starting = undefined
     await observeStart(project, 'codex', this.id, start, first ? { doctrine, files: block } : undefined)
     return {
-      params: parts.length
-        ? { ...params, additionalContext: { ...fields(params.additionalContext), shift: { kind: 'untrusted', value: parts.join('\n\n') } } }
+      params: text
+        ? { ...params, additionalContext: { ...fields(params.additionalContext), shift: { kind: 'untrusted', value: text } } }
         : params,
       delivered: async () => {
         await notes.delivered()
@@ -206,6 +223,7 @@ export class Session {
         this.loaded = block
         this.prints = changes.prints
         this.mapOffset = edits.offset
+        this.saveMain(offered)
       },
     }
   }
@@ -237,19 +255,34 @@ export class Session {
     return this.request(method, params)
   }
 
+  private saveMain(offered?: Awaited<ReturnType<LauncherContext['offer']>>) {
+    if (!this.launcher || !this.prints || this.currentRole?.() !== 'main') return
+    this.launcher.save({ role: 'main', looks: mapCheckpoint(this.looks), prints: this.prints, mapOffset: this.mapOffset }, offered)
+  }
+
   workerContext(replaced = false, editShared = false): Promise<void> {
-    this.observe(async () => {
-      if (replaced) this.workerContextDelivered = false
+    return this.observe(async () => {
+      const retained = !replaced ? await this.launcher?.restore('worker') : undefined
+      if (replaced || retained?.snapshot.role === 'worker') {
+        this.workerContextDelivered = !!retained
+        this.workerWatch = retained?.snapshot.role === 'worker' ? retained.snapshot.watch : undefined
+      }
       const project = await projectAt(this.root)
       const block = await registerSub(project, editShared).context(this.workerWatch)
       if (block === null) return
-      await observeContext(project, 'codex', this.id, 'worker-context', block.memory.observation)
-      const text = [this.workerContextDelivered ? '' : block.text, block.notice].filter(Boolean).join('\n\n')
+      const { doctrine, files } = block.memory.observation
+      const first = !this.workerContextDelivered
+      const changed = retained && !retained.instructions.startsWith(doctrine)
+      const update = changed ? fileBlock(project.settings.files.owner, block.rules) : null
+      const text = [first && block.text, changed && doctrine, update, block.notice].filter(Boolean).join('\n\n')
+      const offered = await this.launcher?.offer(text, first ? block.memory.observation : undefined)
       if (text) await this.inject(text, 'worker')
-      if (block.memory.watch) this.workerWatch = block.memory.watch
+      if (first || changed)
+        await observeContext(project, 'codex', this.id, 'worker-context', { role: 'worker', doctrine, files: first ? files : update })
+      this.workerWatch = block.memory.watch
       this.workerContextDelivered = true
+      if (first || changed || retained || block.persistWatch) this.launcher?.save({ role: 'worker', watch: this.workerWatch }, offered)
     })
-    return this.observation
   }
 
   private async startOwner(params: Fields) {
@@ -323,6 +356,7 @@ export class Session {
           workerReceipt: async (...args) => {
             if (this.hookFile) return hookWrite(this.hookFile, ...args)
             this.workerWatch = acknowledgeWorkerWrite(this.workerWatch, ...args)
+            this.launcher?.save({ role: 'worker', watch: this.workerWatch })
           },
         },
         memory: () => ({
@@ -340,6 +374,7 @@ export class Session {
             )
             this.prints = map
             this.looks = looks
+            this.saveMain()
           },
           loaded: async () => this.loaded,
           status: () => gaugeStatus(this.courier.gauge),
@@ -366,7 +401,9 @@ export class Session {
 
   // Observations run in event order, without blocking the RPC reader on a request to that same server.
   private observe(work: () => Promise<void>) {
-    this.observation = this.observation.then(work).catch(error => this.tell(String(error)))
+    const task = this.observation.then(work)
+    this.observation = task.catch(error => this.tell(String(error)))
+    return task
   }
 
   private async checkMap() {
@@ -384,13 +421,13 @@ export class Session {
     const id = String(item.id)
     if (!['dynamicToolCall', 'mcpToolCall', 'commandExecution', 'fileChange', 'collabAgentToolCall', 'webSearch'].includes(kind)) return
     if (method === 'item/started') {
-      this.observe(async () => {
+      void this.observe(async () => {
         if (!this.startedTools.size) await this.checkMap()
         if (kind === 'commandExecution') this.shells.add(id)
         this.startedTools.set(id, await beforeTool(this.courier))
       })
     } else if (method === 'item/completed') {
-      this.observe(async () => {
+      void this.observe(async () => {
         const notes = this.startedTools.get(id)
         if (!notes) return
         this.startedTools.delete(id)
@@ -406,6 +443,7 @@ export class Session {
         if (output) await countGrowth(this.courier.gauge, typeof item.tool === 'string' ? item.tool : kind, JSON.stringify(output).length)
         const messages = await afterTool(this.courier, notes, { own, readOnly: item.readOnlyHint === true })
         if (messages.length) await this.inject(messages.join('\n\n'))
+        this.saveMain()
       })
     }
   }
@@ -417,7 +455,7 @@ export class Session {
       if (method === 'item/completed' && (item.type === 'agentMessage' || item.type === 'userMessage')) {
         const source = item.type === 'agentMessage' ? SOURCES.responses : SOURCES.owner
         const chars = typeof item.text === 'string' ? item.text.length : JSON.stringify(item.content ?? []).length
-        this.observe(() => countGrowth(this.courier.gauge, source, chars))
+        void this.observe(() => countGrowth(this.courier.gauge, source, chars))
       }
     }
     if (method === 'turn/started') {
@@ -452,7 +490,7 @@ export class Session {
         this.prepared = false
         this.gauge = letGoGauge(true)
         if (this.enabled)
-          this.observe(async () => {
+          void this.observe(async () => {
             const project = await projectAt(this.root, this.id)
             if (!project.settings.enabled) return
             const files = await sessionFiles(project)
@@ -461,9 +499,12 @@ export class Session {
             this.mapOffset = undefined
             const doctrine = sessionDoctrine(project.settings).doctrine
             await observeContext(project, 'codex', this.id, 'compaction', { role: 'main', doctrine, files: block })
-            await this.inject([doctrine, block].filter(Boolean).join('\n\n'))
+            const text = [doctrine, block].filter(Boolean).join('\n\n')
+            const offered = await this.launcher?.offer(text, { doctrine, files: block })
+            await this.inject(text)
             this.loaded = block
             this.prepared = true
+            this.saveMain(offered)
           })
       }
     }
