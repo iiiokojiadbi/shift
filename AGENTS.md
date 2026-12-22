@@ -55,6 +55,7 @@ This project keeps internal Markdown and saved shifts in `.shift/history.db` and
 | `workspace/` | Case board, project catalog, local server and CLI |
 | `scripts/` | Plugin assembly, runtime builds, packaging and release checks |
 
+- Mark temporarily disabled code with `TEMP-DISABLED` and keep the [return condition](docs/development.md#release) on its case. Do not mark normal settings or experiments absent from the code.
 - Put behavior shared by adapters in the core over a port. Keep host wiring, state placement, measurement, the host call and delivery in the adapter.
 - A flow takes the loaded `Project`. Load it once per hook or tool call using the adapter's project helper.
 - Edit shared logic in `core/src/`, archive code in `runtime/archive/` and workspace files in `workspace/`. Run `bun run build` to prepare `dist/plugin/` and its local catalogs. Keep generated files out of Git. The [upgrade chapter](docs/records.md#upgrading-an-existing-project) supplies the bundled guide.

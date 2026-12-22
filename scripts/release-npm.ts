@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline/promises'
 import { packRelease } from './pack-npm'
+import { temporaryDisablements } from './temporary-disablements'
 
 const root = join(import.meta.dirname, '..')
 const args = process.argv.slice(2)
@@ -75,8 +76,10 @@ const tree = staged ? stagedTree() : undefined
 if (tree && tree === git('rev-parse', 'HEAD^{tree}')) throw Error('No staged release changes.')
 if (publish && !staged) requirePushedCommit()
 for (const script of ['check', 'typecheck', 'test', 'validate']) show('bun', ['run', script])
+if (tree && (tree !== stagedTree() || commit !== git('rev-parse', 'HEAD'))) throw Error('Release changed during verification.')
+const reminder = temporaryDisablements(root, tree ?? (publish ? commit : undefined))
+if (reminder) console.warn(reminder)
 if (tree) {
-  if (tree !== stagedTree() || commit !== git('rev-parse', 'HEAD')) throw Error('Release changed during verification.')
   await confirm('Checks passed. Commit and push the staged changes, then enter "ready": ', 'ready')
   commit = git('rev-parse', 'HEAD')
   if (tree !== git('rev-parse', 'HEAD^{tree}')) throw Error('Release commit differs from the verified tree.')

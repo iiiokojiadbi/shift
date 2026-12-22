@@ -63,6 +63,7 @@
     "i18next": "27.2.12",
     "lefthook": "^2.3.3",
     "playwright-core": "1.66.0",
+    "postcss": "8.5.35",
     "rehype-sanitize": "6.0.0",
     "remark-frontmatter": "5.0.0",
     "remark-gfm": "4.0.1",

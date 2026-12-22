@@ -130,6 +130,10 @@ For local marketplace installs, run `bun run build` and register the absolute pa
 
 The maintainer keeps the release procedure in the local Shift runbook **Releases**. A fresh clone includes the [catalog design](architecture.md#marketplace-catalogs) and the [release checks](../scripts/release-npm.ts). It does not include private runbooks. Obtain the procedure and publication approval from the maintainer before publishing.
 
+When temporarily disabling code, put `// TEMP-DISABLED(short-key): reason` on its own line next to the switch, or use `/* TEMP-DISABLED(short-key): reason */` in CSS. Use the same key in the title of an open case. Record the location, why the code is off, when to reconsider it and how to verify the change. Keep private case IDs out of source. Remove the marker and record the outcome when restoring or deleting the code. Keep experiments outside `main` on their cases with results and return conditions. Document ordinary opt-in settings without markers.
+
+Find markers with `rg '^\s*/[/*]\s*TEMP-DISABLED\('`. After the checks, `bun run release:npm` reports matching JavaScript, TypeScript and CSS comments in the staged tree or release commit. A dry run searches the working tree, including new files Git does not ignore. Review each key against its case. This reminder does not access the board, block a release or require another confirmation.
+
 For an approved release, stage the complete change and run `bun run release:npm --publish --staged` in a terminal. This runs the full checks once. At the first pause, commit and push from another terminal with the usual hooks. Enter `ready` after the push. The script compares the committed tree with the checked index and requires the commit at the tip of `origin/main`.
 
 At the second pause, verify the printed tarball on the target hosts. Keep a copy for comparison with the registry download. Enter its SHA-256 only after the probes pass. The script checks the commit and the package bytes again before publishing. A failed check stops publication. After upload, verify delivery and start the updated clients. Repeat functional tests only for a new candidate or to investigate a failure.
