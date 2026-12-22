@@ -25,7 +25,7 @@ Before changing shared behavior, follow the [implementation map](docs/architectu
 
 Keep the documentation usable in a fresh clone. Give pages descriptive headings and link related pages. Keep plain contents lists in sync with `##` and nested `###` headings. Leave out service markers. Check links to renamed sections. Use the table below and search the checkout for filename references when Shift is unavailable.
 
-With [Shadow Docs](docs/records.md#settings), map only `docs/`. The host supplies this guide separately. Pass changed paths together to `docs_mentioning`. Keep navigation hints private. After editing a mapped page, use `shift_record` with `inspect` to find hints needing review. For new or revised hints, `prepare` the final sections together (the whole file for a description), check the returned text and `annotate` at that revision. If a section was hard to find, add the missing search terms rather than repeating its heading. Read-only helpers report gaps to the main session.
+With [Shadow Docs](docs/records.md#settings), map only `docs/`. The host supplies this guide separately. Pass changed paths together to `docs_mentioning`. Keep navigation hints private. After editing a mapped page, check pending hints in `shift_record` with `inspect` or directly in `prepare`. Follow the [hint workflow](docs/records.md#private-hints-and-virtual-sections): prepare known targets together, including nested headings, or the whole file for a description. Check prior wording and the current source. Keep useful search terms and add missing ones. Read-only helpers report gaps to the main session.
 
 | Working on | Read |
 |---|---|

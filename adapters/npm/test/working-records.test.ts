@@ -2095,6 +2095,36 @@ test('A late inspection cannot authorize earlier advice, even with the current n
   await expect(prepare(['Tests'])).rejects.toThrow('Cannot prepare')
 }, 30000)
 
+test('A later inspection supplies a nested hint without extending or renewing the parent preparation', async () => {
+  const root = await scratch('nested-hints')
+  await begin(root)
+  const path = 'guide.md'
+  await writeFile(join(root, '.shift/settings.toml'), '[docs]\ndirs=[]\nshadow=["guide.md"]\n')
+  await writeFile(join(root, path), '# Guide\n## Users\n### Refresh\nCheck the link after a rename.\n## Roles\n')
+  const prepare = async (...sections: string[]) => JSON.parse(await edit(root, { action: 'prepare', path, sections }))
+  const inspect = async () => JSON.parse(await edit(root, { action: 'inspect', path, sections: ['Refresh'] }))
+  const save = (revision: string, replacement: string, section = 'Refresh') =>
+    edit(root, { action: 'annotate', path, section, revision, replacement })
+  const original = 'Recover after a rename.'
+  await save((await prepare('Refresh')).revision, original)
+
+  const parent = await prepare('Users')
+  const both = await prepare('Users', 'Refresh')
+  expect(both.source).toBe(parent.source)
+  expect(both.revision).toBe(parent.revision)
+  expect(both.sections[1].summary).toBe(original)
+  const details = await inspect()
+  expect(details.source).toBeUndefined()
+  expect(details.sections[0].summary).toBe(original)
+  await expect(save(details.revision, 'Find broken links.')).rejects.toThrow('prepare')
+  await expect(save(parent.revision, 'Find permissions.', 'Roles')).rejects.toThrow('Prepare the section')
+  const updated = details.sections[0].summary + ' Find broken links.'
+  await save(parent.revision, updated)
+  expect((await inspect()).sections[0].summary).toBe(updated)
+  await expect(save(both.revision, 'Overwrite the newer route.')).rejects.toThrow('Revision conflict')
+  expect((await inspect()).sections[0].summary).toBe(updated)
+}, 15000)
+
 test('Preparation checks each anchor before merging ranges and never truncates a large parent', async () => {
   const root = await scratch('large-preparation')
   await begin(root)

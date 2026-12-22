@@ -428,7 +428,13 @@ If the right section was hard to find, **which words did you search for that wer
 
 The main agent and workers with edit access can prepare a hint with `shift_record(action="prepare", path="documentation/backend/auth.md", sections=["Users → Refresh"])`. Check the numbered `source` and copy the entire `h-` revision from the same result. Use `shift_record(action="annotate", path=…, revision=…, section="Users → Refresh", replacement=…)`. The revision covers the returned ranges, including nested sections and passages entirely inside them. Omit `sections` to prepare the whole file. Only a whole-file preparation can authorize a description, saved without `section`.
 
-If you intend to annotate, start with `prepare` instead of reading the same sections twice. Prepare related sections together and save their hints in one request. Even for one heading, pass `sections` as a list. If you have a short address, use the path and full heading from `shift_read` or `doc_outline`. A folded file alone does not justify reading it all for a description.
+If you intend to annotate, start with `prepare` instead of reading the same sections twice. Even for one heading, pass `sections` as a list. If you have a short address, use the path and full heading from `shift_read` or `doc_outline`.
+
+- **You know the targets.** List them together, including nested headings: `sections=["Users", "Users → Refresh"]`. Shift returns the overlapping text once and reports both hints. Preparing just `Users` covers the nested text but may not show the hint for `Refresh`.
+- **You notice another target later.** If you still have its complete, current source from the preparation and need only its hint details, use `shift_record(action="inspect", path="docs/auth.md", sections=["Users → Refresh"])`. Use the original covering `h-` to save, not the inspection's `a-`. Inspecting does not refresh a stale preparation. Prepare again if the target is outside the range, the source is missing or the context is incomplete. Resolve any ambiguous heading or missing dependency before saving.
+- **You need the file description.** Prepare the whole file once, even to keep the same nonempty wording after a change. Check `previousDescription` and the pending hints in that response. A folded file alone does not justify reading it all for a description.
+
+Before replacing a hint, check `summary` or the `unverified` wording and the reason for review. Keep useful search terms from the old hint. For example, if a section still helps recover a renamed heading, keep that route when adding a symptom about a missing link. Save related hints together in one request.
 
 Use `shift_read` to read a mapped document. `shift_record(action="read")` reads internal records by name. Its `confirm` action checks a named mechanism, not a document hint.
 

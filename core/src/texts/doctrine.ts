@@ -104,7 +104,7 @@ Saving never confirms. Call shift_record(action="inspect", name=...) on the save
 
 Use shift_read for warnings. Check sft sources PATH for evidence and dependents. Use sft source --help to bind selected code or settings. Set "focus":true on up to three precise sources worth opening first. Leave it out by default. Copy the returned inspection token exactly. Matching sources cannot prove behavior unchanged.`
 
-const SHADOW_START = `Update docs with code. No Shift markup or map edits. ${ADDRESS_ADVICE} Open folded topics with ${OUTLINE_TOOL}. Use line edits for MDX and plain text. ${HINT_ADVICE} For hints use ${RECORD_TOOL}(action="prepare", path, sections), then annotate or action="pin" at that revision. Omit sections for whole files. Recheck flagged hints. Use action="selective" for logs, automatic to reset. See ${GUIDE_TOOL}(section="docs").`
+const SHADOW_START = `Update docs with code. No Shift markup or map edits. ${ADDRESS_ADVICE} Open folded topics with ${OUTLINE_TOOL}. Use line edits for MDX and plain text. ${HINT_ADVICE} Recheck flagged hints. Use action="selective" for logs, automatic to reset. See ${GUIDE_TOOL}(section="docs").`
 
 const SHADOW_DOCS = `## How Shadow Docs works
 
@@ -128,7 +128,9 @@ Update the document when behavior changes. Check related pages with ${MENTIONS_T
 
 If the right section was hard to find, which words did you search for that were missing from the map? Once you have checked the answer, use those words in a hint. Skip it if the heading already suffices. Would the hint still lead here if the answer changed tomorrow? Leave changing values, causes and instructions in the source. After an edit, consider new reasons to open the section.
 
-If you intend to write a hint, start with ${RECORD_TOOL}(action="prepare", path="docs/auth.md", sections=["Users → Refresh"]). It returns the numbered source and a revision together. Check the text. Prepare related sections together, then save their hints in one request. The revision covers only the source ranges and their nested sections. Omit sections for the whole file. Prepare again after a save or conflict. Inspection and save receipts cannot authorize a new hint.
+For related hints, name every target in one ${RECORD_TOOL}(action="prepare", path="docs/auth.md", sections=["Users", "Users → Refresh"]). A parent covers its children but need not show their hints. Listing both returns the shared text once and reports both hints. For a file description omit sections and check the whole file, including previousDescription if present.
+
+Before replacing a hint, check its current wording or unverified text against the source. Keep search terms that still help. If a later target is fully covered by the current preparation and only its hint details are missing, use ${RECORD_TOOL}(action="inspect", path="docs/auth.md", sections=["Users → Refresh"]). Save related hints together with the original h-, not the inspection revision. Prepare again after a save, change or conflict, or if the source or necessary context is missing. Ordinary reads and save receipts do not authorize new hints.
 
 Do not read a large file just because it folded. Skip low-value hints. For oversized sections choose smaller headings with ${OUTLINE_TOOL}. Use allowLarge=true only if you need the full parent to check nested hints or pins. It does not raise write limits.
 
@@ -146,7 +148,7 @@ When the user requests cleanup, preview sft shadow-cleanup for previously import
 
 ### Check changes
 
-After editing the source, inspect again. A file description needs review when the file changes. A section or virtual passage can stay verified when it moves and its text and context still match. If a hint needs review, open ${OUTLINE_TOOL} and compare any candidate with the current numbered source. Never assume a similar passage is the same one. An unverified virtual section cannot be read by name.
+After editing the source, check pending hints with inspect or directly in prepare if you already know what to update. A file description needs review when the file changes. A section or virtual passage can stay verified when it moves and its text and context still match. If a hint needs review, open ${OUTLINE_TOOL} and compare any candidate with the current numbered source. Never assume a similar passage is the same one. An unverified virtual section cannot be read by name.
 
 If text matches but dependencies changed, check the surrounding structure and any referenced definitions. For example, [steps] can point to ci.md instead of local.md without changing the paragraph. A returned definition is context, not permission to edit that range. If you cannot verify the destination, do not repeat the old claim.
 

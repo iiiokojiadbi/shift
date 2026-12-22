@@ -85,9 +85,9 @@ export function knowledgePlacement(knowledge: Placement | null, owner = OWNER): 
 
 export const ADDRESS_ADVICE =
   'Combine the file number with a section code at any depth. Use shift_read(ids=["125b","127c"]) or doc_outline(id="125"). Copy any trailing generation digits. If unavailable, refresh the outline or use paths.'
-export const HINT_ADVICE = 'Hard to find? Add missing search terms. Would the hint still lead here if the answer changed?'
+export const HINT_ADVICE = `For hints use ${RECORD_TOOL}(action="prepare", path, sections). List all targets together, including nested headings. Omit sections for a file description. Check prior hints. If only hint details are missing for a heading in the current prepared text, inspect it. Use the covering h- for annotate or action="pin". Keep useful search terms and add missing ones. Would the hint still lead here if the answer changed?`
 export const NAVIGATION_ADVICE =
-  'For logs use action="selective" for startup, automatic to reset. Pin only rules needed on every task with action="pin", section and lines. Check flagged hints against the source.'
+  'For logs use action="selective" for startup, automatic to reset. Pin only rules needed on every task. Include section and lines for pins. Check flagged hints against the source.'
 
 export function renderWorkerContext(records: readonly SessionFile[], managed: boolean | 'shadow' = true, tools = true, editShared = false) {
   const changes =
@@ -96,9 +96,7 @@ export function renderWorkerContext(records: readonly SessionFile[], managed: bo
         (managed ? ' For mapped documents use shift_read(numbered=true), then shift_record with path and the returned revision.' : '') +
         ' ' +
         LINE_ADVICE +
-        (managed === 'shadow'
-          ? ` Use line edits for MDX and plain text. For hints use shift_record(action="prepare", path, sections), then annotate or pin at that revision. Omit sections for whole files. ${HINT_ADVICE} ${NAVIGATION_ADVICE}`
-          : '') +
+        (managed === 'shadow' ? ` Use line edits for MDX and plain text. ${HINT_ADVICE} ${NAVIGATION_ADVICE}` : '') +
         ' Reread after conflicts. Report changes and any remaining work to the main session.'
       : 'Your Shift access is read-only. Report results, conflicts, verified procedures and pitfalls, and needed record changes to the main session. Flag mechanisms worth explaining or clarifying so the next stretch can skip retracing code.'
   const docs =
