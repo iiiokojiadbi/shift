@@ -10,12 +10,10 @@ import {
   afterToolRecords,
   archivedWait,
   beforeTool,
-  builtInRules,
   containsOffer,
   deliveryStatus,
   docRoots,
   docStamps,
-  fileBlock,
   FRESH_LOOKS,
   isNotice,
   isSaved,
@@ -86,7 +84,6 @@ type HookState = {
   childPath?: string
   originChecked?: boolean
   watch?: WorkerWatch
-  rulesLevel?: 1 | 3
   looks: Looks
   mapOffset?: number
   editOffset?: number
@@ -112,7 +109,6 @@ async function retainedContext(path: string, receipt: ContextReceipt, marker: st
   const escapedMarker = JSON.stringify(marker).slice(1, -1)
   let retained = false
   let current = false
-  let rulesLevel: 1 | 3 | undefined
   try {
     for await (const line of createInterface({ input: stream, crlfDelay: Infinity })) {
       if (!line.includes(escapedMarker) && !line.includes('"compacted"') && !line.includes('"thread_rolled_back"')) continue
@@ -132,15 +128,10 @@ async function retainedContext(path: string, receipt: ContextReceipt, marker: st
         if (start < 0) continue
         if (!retained && containsOffer(text, marker, receipt.length, receipt.hash, fingerprint)) retained = true
         // A later instruction-only update supersedes the original one, even when the setting changes back.
-        if (retained && doctrine) {
-          current = text.startsWith(doctrine, start)
-          // A knowledge-only update leaves the last delivered level's rules in effect.
-          if (text.includes(builtInRules.main[1], start)) rulesLevel = 1
-          else if (text.includes(builtInRules.main[3], start)) rulesLevel = 3
-        }
+        if (retained && doctrine) current = text.startsWith(doctrine, start)
       }
     }
-    return retained ? { current, rulesLevel } : undefined
+    return retained ? { current } : undefined
   } catch {
     return undefined
   } finally {
@@ -258,7 +249,7 @@ async function contextFor(input: Fields, project: Project, state: HookState, res
   const alreadyReported = problem && (state.reportedProblem === problem || recordNotes.some(note => note.includes(problem)))
   const notes = changedWarnings.filter(row => fresh || !problem || !alreadyReported || !row.includes(problem))
   state.reportedProblem = problem
-  const files = await sessionFiles(project, { refresh: 'observe', level: state.level })
+  const files = await sessionFiles(project, { refresh: 'observe' })
   const { confirmed } = await mapEdits()
   state.mapOffset = nextMapOffset
   const reset = fresh && !state.mapOnly
@@ -286,22 +277,15 @@ async function contextFor(input: Fields, project: Project, state: HookState, res
     notes.unshift(block)
   } else {
     if (kept ? !kept.current : state.doctrineHash !== undefined && state.doctrineHash !== doctrineHash) {
-      const level = state.level ?? 3
-      const rules =
-        (kept ? kept.rulesLevel : state.rulesLevel) === level
-          ? null
-          : fileBlock(project.settings.files.owner, builtInRules.main[level], 'decisions')
-      if (rules) notes.unshift(rules)
       notes.unshift(start.doctrine)
       await observeContext(project, 'codex', project.actor, resume ? 'session-start' : 'prompt', {
         role: 'main',
         doctrine: start.doctrine,
-        files: rules,
+        files: null,
       })
     }
     notes.push(changes.note)
   }
-  state.rulesLevel = state.level ?? 3
   state.doctrineHash = doctrineHash
   notes.push(...recordNotes)
   return { notes, waiting: records.waiting, letter: records.recovery, initial: records.initial, prepared }
@@ -655,9 +639,8 @@ export async function runHook(
           event === 'SubagentStart' ? 'subagent-start' : child ? 'compaction' : 'session-start',
           block.memory.observation,
         )
-      const rules = permissions && fileBlock(project.settings.files.owner, block.rules, 'decisions')
-      if (rules) await observeContext(project, 'codex', identifier, 'session-start', { ...block.memory.observation, files: rules })
-      const additionalContext = [fresh && block.text, permissions && block.memory.observation.doctrine, rules, block.notice]
+      if (permissions) await observeContext(project, 'codex', identifier, 'session-start', { ...block.memory.observation, files: null })
+      const additionalContext = [fresh && block.text, permissions && block.memory.observation.doctrine, block.notice]
         .filter(Boolean)
         .join('\n\n')
       if (additionalContext) return { hookSpecificOutput: { hookEventName: event, additionalContext } }

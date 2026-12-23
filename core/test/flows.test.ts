@@ -384,7 +384,13 @@ test('large owner records stay valid and notify only when a role crosses a budge
     state = await changedRecords(p, state.seen, 'other')
     return state.body
   }
+  const key = '.shift/USER.md'
+  const offline = { ...state.seen, [key]: state.seen[key]!.replace('"decisionBudget":', '"budget":') }
   expect(await write(2999)).not.toContain('tokens')
+  const saved = JSON.parse(JSON.stringify(state.seen))
+  saved[key] = saved[key].replace('"decisionBudget":{"main":2999', '"budget":{"main":3123')
+  state = await changedRecords(p, saved, 'other')
+  expect(state.body).toBeNull()
   expect(await write(3000)).toContain('main 3000 · worker 12 tokens')
   expect(await write(4999)).not.toContain('tokens')
   expect(await write(5000)).toContain('main 5000 · worker 12 tokens')
@@ -392,7 +398,10 @@ test('large owner records stay valid and notify only when a role crosses a budge
   expect(await write(3001, 'worker')).toBeNull()
   expect(await write(5000, 'worker')).toContain('worker 5000 tokens')
   expect((await changedRecords(p, JSON.parse(JSON.stringify(state.seen)), 'other')).body).toBeNull()
-  expect(measurements).toBe(7)
+  expect(measurements).toBe(8)
+  const resumed = await changedRecords(p, offline, 'other')
+  expect(resumed.body).toContain('worker 5000 tokens')
+  expect((await changedRecords(p, resumed.seen, 'other')).body).toBeNull()
   expect(await setupReport(p, null)).toContain('main 12, worker 5000')
   expect(await accepted(p)).toBeDefined()
 })

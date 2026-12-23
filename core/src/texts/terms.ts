@@ -13,23 +13,21 @@ export const SHADOW_OVERVIEW =
 // Helpers need the vocabulary even when they have no tools. Only main gets instructions for a shift.
 export function shiftTerms(shadow: boolean) {
   return `## Shift terms
-- A shift gives the main chat fresh context for the same task. A stretch is the work between shifts.
-- The board holds shared goals and focus. Before shifting, the main chat writes itself a letter with progress and next steps. The letter returns with project records. Hold tells the host what to keep.
+- A shift gives the main chat fresh context for the same task. A stretch is the work between shifts. The board holds goals; the letter carries progress and next steps. Hold tells the host what to keep.
+- Use runbook:topic for steps and expected results, experience:topic for a symptom, cause and remedy.
 - ${shadow ? SHADOW_OVERVIEW : 'Shadow Docs can map selected documents with private navigation hints.'}
-- Shadow Code uses mechanism records to explain how code works. Optional source bindings flag claims to recheck after edits.`
+- Shadow Code: mechanism records (mechanism:topic) explain how code works and how to check it. Optional source bindings flag claims to recheck after edits.`
 }
 
 export function shiftCycle(level: SupportLevel) {
   if (level === 1) return MEMORY_ONLY
-  return `Shift only on a hint or user request. A soft hint allows a shift between stages. At the final hint shift now. Call ${TOOL}(action="prepare") alone. Review ${REVIEW_SCOPE}. Update records, finish the letter (${GUIDE_TOOL}(section="letter")) and call ${TOOL} with review. ${level === 2 ? WAIT_ONLY : 'Use after="wait" for user input or "continue" to resume automatically.'}`
+  return `Shift only on request or a hint. A soft hint allows a shift between stages. At the final hint shift now. Call ${TOOL}(action="prepare") alone. Review ${REVIEW_SCOPE}. Update records, finish the letter (${GUIDE_TOOL}(section="letter")) and call ${TOOL} alone with letter, after and review. ${level === 2 ? WAIT_ONLY : 'Use after="wait" for input or "continue" to resume automatically.'} End the turn immediately on acceptance.`
 }
 
 export function termsGuide(level: SupportLevel, shadow: boolean) {
   return `${shiftTerms(shadow)}
 
-Sessions include the map, rules and glossary. Runbooks give steps; experience explains pitfalls. Cases track tasks; ideas capture possibilities.
-
 ${shiftCycle(level)}${level === 1 ? '' : ' Use review="updated" for edits to those records this stretch, otherwise "no_changes_needed". The letter alone does not count.'}
 
-Write progress in Where I am, actions in Next, checks in Unverified and constraints in Hold. Check Next against the board and latest request on return.`
+Letter sections: Where I am, Next, Unverified, Hold. Check Next against the board and latest request.`
 }

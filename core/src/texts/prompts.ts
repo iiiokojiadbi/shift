@@ -22,6 +22,7 @@ import type { Placement } from '../settings'
 import type { HandedBack, HistoryEntry, PendingShift, Recent, SessionFile, ShiftAfter, SupportLevel, Work } from '../types'
 import { MAIN_SHIFT, MEMORY_ONLY, shiftTerms } from './terms'
 import { LINE_ADVICE, REVIEW_SCOPE } from './tools'
+import { builtInRules } from './user'
 
 export { MAIN_SHIFT, MEMORY_ONLY, SHADOW_OVERVIEW, WAIT_ONLY } from './terms'
 
@@ -78,18 +79,13 @@ export function knowledgePlacement(knowledge: Placement | null): string {
 }
 
 export const ADDRESS_ADVICE =
-  'Combine the file number with a section code at any depth. Use shift_read(ids=["125b","127c"]) or doc_outline(id="125"). Copy any trailing generation digits. If unavailable, refresh the outline or use paths.'
-export const HINT_ADVICE = `For hints use ${RECORD_TOOL}(action="prepare", path, sections). List all targets together, including nested headings. Omit sections for a file description. Check prior hints. If only hint details are missing for a heading in the current prepared text, inspect it. Use the covering h- for annotate or action="pin". Keep useful search terms and add missing ones. Would the hint still lead here if the answer changed?`
+  'File number + target code: a under b in file 1 is 1a, not 1ba. Keep suffix digits. Use shift_read(ids=["1a"]) or doc_outline(id="1"). Otherwise use paths.'
+export const HINT_ADVICE = `${RECORD_TOOL}(action="prepare", path, sections): include nested targets together; omit sections for file descriptions. Check prior hints. Keep useful search terms, add missing ones. Use the prepared h- revision for annotate or action="pin".`
 export const NAVIGATION_ADVICE =
   'For logs use action="selective" for startup, automatic to reset. Pin only rules needed on every task. Include section and lines for pins. Check flagged hints against the source.'
 
-export function renderWorkerContext(
-  records: readonly SessionFile[],
-  managed: boolean | 'shadow' = true,
-  tools = true,
-  editShared = false,
-  owner?: string,
-) {
+export function renderWorkerContext(records: readonly SessionFile[], managed: boolean | 'shadow' = true, tools = true, editShared = false) {
+  const rules = builtInRules.worker[!tools ? 'context' : editShared ? 'edit' : 'read']
   const changes =
     tools && editShared
       ? 'Read with shift_read(name), then use shift_record to replace glossary and knowledge at the current revision.' +
@@ -108,23 +104,17 @@ export function renderWorkerContext(
         ? 'Follow the project style and use the map for managed docs.'
         : 'Native docs: use project tools and conventions without adding Shift markup.'
   const doctrine = `<${MOD} note="worker instructions">
-${MAIN_SHIFT} After resume or context restoration, follow your current worker permissions.
+${rules}
+
+${MAIN_SHIFT} After resume or context restoration, follow your current worker permissions. ${changes}
 
 ${shiftTerms(managed === 'shadow')}
 
-Follow the user's decisions. Use the project glossary for local vocabulary and agreed meanings. ${docs}${tools ? ' Open relevant knowledge and linked ↳ topics with shift_read when available.' : ''} ${changes}
+Follow decisions (user rules) and the glossary (project terms). ${docs}${tools ? ' Use shift_read for topics and ↳ links on the map.' : ''}
 </${MOD}>`
-  // Record the generated span as we render. A document can itself quote the file tag or the rules.
-  let files = ''
-  let rulesAt: number | undefined
-  for (const record of records) {
-    if (files) files += '\n\n'
-    const block = fileBlock(record.path, record.text, record.name)
-    if (record.path === owner) rulesAt = files.length + block.indexOf('\n') + 1
-    files += block
-  }
+  const files = records.map(record => fileBlock(record.path, record.text, record.name)).join('\n\n')
   const observation = { role: 'worker' as const, doctrine, files: files || null }
-  return { observation, rulesAt, text: files ? `${doctrine}\n\n${files}` : doctrine }
+  return { observation, text: files ? `${doctrine}\n\n${files}` : doctrine }
 }
 
 export function renderTaskCounts({ todo, hold, inProgress, ideas }: { todo: number; hold: number; inProgress: number; ideas: number }) {

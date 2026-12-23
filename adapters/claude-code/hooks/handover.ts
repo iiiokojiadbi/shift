@@ -22,7 +22,6 @@ export async function takeStart($: EngineInterface) {
 }
 
 const loop = atom({ plugin: 'shift', key: 'loop' } as const, FRESH_LOOP)
-const doctrineText = atom({ plugin: 'shift', key: 'doctrine' } as const, null)
 // The message the compaction's replacement history takes, and its token readings: the compact hook reads
 // the first and writes the second while this let-go runs.
 const carry = atom({ plugin: 'shift', key: 'carry' } as const, null as { text: string; instructions: string } | null)
@@ -129,7 +128,6 @@ async function compactWithMessage($: EngineInterface, instructions: string, mess
 // is exposed to queued turns, and again once the shift settled.
 async function refresh($: EngineInterface, project: Project): Promise<void> {
   // The tocs are not refreshed here: a document a script changed gets its toc with the next prompt's note.
-  await loadFiles($, project, false)
   const start = await startSession(project, true, false)
-  await update($, doctrineText, () => start.doctrine)
+  await loadFiles($, project, start.doctrine, false)
 }

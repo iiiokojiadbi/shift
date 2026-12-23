@@ -22,6 +22,7 @@ import { ADDRESS_ADVICE, HINT_ADVICE, knowledgePlacement } from './prompts'
 import { MAIN_SHIFT, MEMORY_ONLY, SHADOW_OVERVIEW, shiftCycle, shiftTerms, termsGuide, WAIT_ONLY } from './terms'
 import { type GUIDE_SECTIONS, LINE_ADVICE, REVIEW_DESCRIPTION } from './tools'
 import { UPGRADE_GUIDE } from './upgrade-guide'
+import { builtInRules } from './user'
 
 // A list of sections in their order, each with what goes in it: a section without its text does not compile.
 function described<Name extends string>(names: readonly Name[], texts: Record<Name, string>): string {
@@ -99,7 +100,9 @@ Saving never confirms. Call shift_record(action="inspect", name=...) on the save
 
 Use shift_read for warnings. Check sft sources PATH for evidence and dependents. Use sft source --help to bind selected code or settings. Set "focus":true on up to three precise sources worth opening first. Leave it out by default. Copy the returned inspection token exactly. Matching sources cannot prove behavior unchanged.`
 
-const SHADOW_START = `Update docs with code. No Shift markup or map edits. ${ADDRESS_ADVICE} Open folded topics with ${OUTLINE_TOOL}. Use line edits for MDX and plain text. ${HINT_ADVICE} Recheck flagged hints. Use action="selective" for logs, automatic to reset. See ${GUIDE_TOOL}(section="docs").`
+const SHADOW_START = `${ADDRESS_ADVICE} Update docs with code. No map edits or Shift markup. Use line edits for MDX and plain text.
+
+Skip clear headings. Would a private hint still help you find this passage if the answer changed? ${HINT_ADVICE} Recheck flagged hints. See ${GUIDE_TOOL}(section="docs").`
 
 const SHADOW_DOCS = `## How Shadow Docs works
 
@@ -181,26 +184,29 @@ export function doctrineBody(tools: readonly string[], knowledge: Placement = 'l
       : NATIVE_DOCS
   return `# Shift
 
-${level === 1 ? '' : MAIN_SHIFT + ' '}Workers and subagents keep a filtered map and limited Shift tools on resume. Subagents are read-only in Shift.
+${builtInRules.main[level]}
 
 ${shiftTerms(shadow)}
 
-At startup use ${READ_TOOL}(name="board") unless supplied. Create missing boards. Keep a short working letter. Check Next against the board.
-${shiftCycle(level)}
+## Find and use knowledge
+\`decisions\` holds project-wide user rules. Read it in full before editing. Remove expired rules. See \`glossary\` for project terms.
+Use ${READ_TOOL}(name="board") unless supplied. Create missing boards. Check Next against the board. Open map entries and ↳ links with ${READ_TOOL} for warnings. Refresh with ${READ_TOOL}(name="map"). Read project files with any tool. ${docs}
 
-Use the supplied map. Refresh with ${READ_TOOL}(name="map"). Shift names are not file paths. ${knowledgePlacement(knowledge)} Open relevant sections and ↳ links with ${READ_TOOL} to see warnings. ${docs}
-Under ## in ${managed ? 'managed docs, ' : ''}runbooks and experience add \`<!-- shift:summary When to open. -->\`. Save verified pitfalls as experience and non-obvious code behavior as mechanisms. Refine existing explanations in place.
+## Keep what helps
+${knowledgePlacement(knowledge)} Under ## in ${managed ? 'managed docs, ' : ''}runbooks and experience add \`<!-- shift:summary When to open. -->\`.
+Read records by name, not path. Use ${RECORD_TOOL}(action="replace", name, revision, lines, replacement) at that revision. On conflict reread the whole item. ${GUIDE_TOOL}() repeats this introduction. For formats use ${GUIDE_TOOL}(section="knowledge"), "mechanism" or "editing".
 
-\`decisions\` holds project-wide user rules. This copy includes built-in rules. Edit only stored decisions. Read it in full before editing. Remove expired rules. See \`glossary\` for project terms.
-Edit with ${RECORD_TOOL} at the ${READ_TOOL} revision. On conflict reread the whole item. See ${GUIDE_TOOL}(section="terms").
+Optional sft: capture ideas with sft idea; track work with sft case list and sft case show ID --json. Check cases.language (sft settings --json). Save results at the card revision (sft case edit --help).
 
-Optional cases and ideas: check cases.language (sft settings --json). Run sft case list then sft case show ID --json. Save decisions and results at that revision (sft case edit --help).`
+## Continue the task
+${level === 1 ? '' : MAIN_SHIFT + ' '}Workers and subagents keep a filtered map and limited Shift tools on resume. Subagents are read-only in Shift.
+Keep a short working letter. ${shiftCycle(level)}`
 }
 
 // In a tag that names the mod: the agent tells this section from the owner's own instructions.
-export function doctrine(tools: readonly string[], knowledge: Placement = 'local', level: SupportLevel = 3, shadow = false): string {
+export function doctrine(body: string): string {
   return `<${MOD} note="how the ${MOD} mod works: records and when to shift">
-${doctrineBody(tools, knowledge, level, shadow)}
+${body}
 </${MOD}>`
 }
 
@@ -282,7 +288,6 @@ ${letterRules(level)} After acceptance send your final answer immediately, witho
 List saved shifts with shift_history. For an older page, pass the oldest listed ID as before. Use its stable IDs to read a record, compare any pair, export or delete a completed entry. Search saved records locally with action="search" and query. The history window retains [history] full + brief shifts. Completed shifts supply the earlier descriptions and full letters, in that order. Use only the letter for the requested shift. If it is missing, report that and stop automatic work. Read any retained letter by ID. An explicit wait expires after a full window of later completions. Pending shifts remain protected. For a missed restore use action="take" once with the offered ID. Check Next against the current board and the user's request. The original chat keeps its wait.`
 }
 export const GUIDE_FLOW = flow(3)
-export const GUIDE = `${termsGuide(3, false)}\n\n${GUIDE_FLOW.trimEnd()}\n\n${GUIDE_RECORDS}\n\n${UPGRADE_GUIDE}`
 
 export const GUIDES: Record<(typeof GUIDE_SECTIONS)[number], string> = {
   terms: termsGuide(3, false),
@@ -301,19 +306,16 @@ export const GUIDES: Record<(typeof GUIDE_SECTIONS)[number], string> = {
 
 // Upgrade steps refer to literal destinations even when a configured source lives elsewhere.
 export function guideFor(
-  section: (typeof GUIDE_SECTIONS)[number] | undefined,
+  section: (typeof GUIDE_SECTIONS)[number],
   managed: boolean | 'shadow',
   files?: Settings['files'],
   level: SupportLevel = 3,
 ): string {
-  const migration = UPGRADE_GUIDE
-  if (section === 'migration') return migration
+  if (section === 'migration') return UPGRADE_GUIDE
   const place = (text: string) => (files ? atPlaces(text, files) : text)
   if (section === 'terms') return termsGuide(level, managed === 'shadow')
   if (section === 'letter') return place(letterRules(level))
   if (section === 'flow') return place(flow(level))
-  if (!section)
-    return [termsGuide(level, managed === 'shadow'), place(flow(level).trimEnd()), place(recordGuide(managed)), migration].join('\n\n')
   if (managed === 'shadow') {
     if (section === 'docs') return place(SHADOW_DOCS)
     if (section === 'records') return place(recordGuide(managed))

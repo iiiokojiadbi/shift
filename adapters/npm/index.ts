@@ -270,7 +270,7 @@ export default function shift(pi: ExtensionAPI): void {
   // The documents' tocs and the map are refreshed at the first run of a session, before anything looks at them.
   let mapFile: SessionFile | null | undefined
   let counts = ''
-  let others: SessionFile[] = []
+  let records: SessionFile[] = []
   let doctrine = ''
   let loadedBlock: string | null = null
   const mapEntry = `${MOD}:map`
@@ -359,6 +359,7 @@ export default function shift(pi: ExtensionAPI): void {
           map: SessionFile | null
           counts?: string
           others?: SessionFile[]
+          mapIndex?: number
           doctrine?: string
         } | null
         if (!saved?.others || !saved.doctrine || saved.root !== ctx.cwd) {
@@ -366,9 +367,10 @@ export default function shift(pi: ExtensionAPI): void {
           break
         }
         doctrine = saved.doctrine
-        others = saved.others
         counts = saved.counts ?? ''
         mapFile = saved.map
+        // Earlier branches always delivered the map first.
+        records = mapFile ? saved.others.toSpliced(saved.mapIndex ?? 0, 0, mapFile) : saved.others
         break
       }
     }
@@ -651,13 +653,14 @@ export default function shift(pi: ExtensionAPI): void {
     const fresh = mapFile === undefined
     if (fresh) {
       doctrine = sessionDoctrine(loadedProject.settings).doctrineBody
-      const files = await sessionFiles(loadedProject)
-      mapFile = files.find(file => file.path === loadedProject.settings.files.shift) ?? null
-      looks = { ...looks, map: await initialMap(loadedProject, files, carried ?? looks.map?.suggested), mapNotes: [] }
+      records = await sessionFiles(loadedProject)
+      const mapIndex = records.findIndex(file => file.path === loadedProject.settings.files.shift)
+      mapFile = records[mapIndex] ?? null
+      looks = { ...looks, map: await initialMap(loadedProject, records, carried ?? looks.map?.suggested), mapNotes: [] }
       carried = undefined
       counts = await taskCounts(loadedProject)
-      others = files.filter(file => file.path !== loadedProject.settings.files.shift)
-      pi.appendEntry(fileEntry, { root: ctx.cwd, map: mapFile, counts, others, doctrine })
+      const others = mapFile ? records.toSpliced(mapIndex, 1) : records
+      pi.appendEntry(fileEntry, { root: ctx.cwd, map: mapFile, mapIndex, counts, others, doctrine })
       pi.appendEntry(mapEntry, mapCheckpoint(looks))
     }
     // Records changed between runs — by the owner's hand or another session — a hint, and after a wait the letter.
@@ -674,9 +677,9 @@ export default function shift(pi: ExtensionAPI): void {
     event.systemPromptOptions.sections[MOD] = doctrine
     // pi wraps contextFiles as project paths. Only real extras and previously delivered
     // legacy entries belong there. Preserve the saved representation until compaction.
-    const files = mapFile ? [mapFile, ...others] : others
+    const files = records
     loadedBlock = renderSessionFiles(files, counts)
-    const extras = others.filter(file => !file.name)
+    const extras = files.filter(file => file !== mapFile && !file.name)
     const block = extras.length
       ? renderSessionFiles(
           files.filter(file => file === mapFile || file.name),

@@ -1158,6 +1158,7 @@ test('the whole main block survives edits, a dropped prompt and branch reload', 
   const root = await project({
     '.shift/USER.md': 'Original rule',
     '.shift/GLOSSARY.md': 'First term',
+    '.shift/SHIFT.md': '# First map',
     'details.md': 'Initial file',
     '.shift/settings.toml': '[files]\nalways=["details.md"]\n',
   })
@@ -1173,6 +1174,11 @@ test('the whole main block survives edits, a dropped prompt and branch reload', 
   expect(first.systemPromptOptions.sections).toMatchObject({ shift_map: expect.stringContaining('<shift-record name="decisions">') })
   expect(first.systemPromptOptions.sections).toMatchObject({ shift_map: expect.stringContaining('<shift-record name="glossary">') })
   expect(JSON.stringify(first.systemPromptOptions.sections)).toContain('Original rule')
+  const order = JSON.stringify(first.systemPromptOptions.sections)
+  expect(order.indexOf('## Working with Shift')).toBeLessThan(order.indexOf('Original rule'))
+  expect(order.indexOf('Original rule')).toBeLessThan(order.indexOf('First term'))
+  expect(order.indexOf('First term')).toBeLessThan(order.indexOf('<shift-record name=\\"map'))
+  expect(await pi.call('shift_guide')).toBe((first.systemPromptOptions.sections as { shift: string }).shift)
   expect(first.systemPromptOptions.contextFiles).toEqual([{ path: 'details.md', content: 'Initial file' }])
   const legacy = structuredClone(pi.saved)
   const snapshot = legacy.find(row => (row as { customType: string }).customType === 'shift:map-file') as {

@@ -3141,7 +3141,7 @@ test('loose decisions import from the legacy name and stay at their original pat
   await mkdir(join(root, '.shift'))
   await writeFile(legacy, 'none')
   const user = (await sessionFiles(await project(root))).find(row => row.path === '.shift/USER.md')
-  expect(user?.text).toMatch(/^## Working with Shift[^]*\n---\n\nnone$/)
+  expect(user?.text).toBe('none')
   expect(await edit(root, { action: 'import' })).toContain('decisions')
   await applyText(root, 'decisions', '- Private\n  Permanent main')
   expect(await readFile(legacy, 'utf8')).toBe('none')

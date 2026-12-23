@@ -197,7 +197,7 @@ In Markdown, choose a margin icon to bring the full note alongside the passage. 
 
 While editing, you can read the saved notes. Navigation pauses until you save or discard the draft. Check the warnings after saving. A dashed line in the Markdown margin marks a possible location to [review a changed hint](records.md#review-a-changed-hint). You can compare the suggested lines with the text. Shift keeps navigation to that passage disabled until you verify it.
 
-**Decisions → Built-in** shows the read-only rules Shift places first in the [session copy of USER.md](records.md#usermd-glossarymd-shiftmd). Select the main agent's support level or a worker's access to see the exact rules for that profile. This changes only the preview. Use **Source text** for Markdown.
+**Decisions → Built-in** shows a read-only excerpt from the [startup instructions](#read-the-context). These rules are separate from [USER.md](records.md#usermd-glossarymd-shiftmd) and its token totals. Select the main agent's support level or a worker's access to see the exact rules for that profile. This changes only the preview. Use **Source text** for Markdown.
 
 **Permanent** and **Temporary** edit the same user record. A group can have rules on both pages. Editing or deleting a group on one page leaves the other page's rules in place. Open the appropriate page and use `/h2` for a group and `/bullet` for a rule. A plain paragraph also becomes a rule on save. On Temporary, click the question under each rule or press Shift+Enter, then describe the event that ends it. The workspace writes the duration line automatically. A legacy free-form record remains readable under Permanent. Convert it with the record tools before using the two editors.
 
@@ -222,7 +222,7 @@ The browser validates [user decisions](records.md#usermd-glossarymd-shiftmd) and
 
 ## Read the context
 
-Open **Shift → Instructions** to preview the built-in text for the current project settings. **At startup** shows the main agent’s instructions at the selected [support level](../README.md#support-levels) or a worker’s instructions with read access, shared edits or no tools. **On request** shows the sections the main agent can ask for through `shift_guide`. Use **Source text** to see the original text, including any message wrapper.
+Open **Shift → Instructions** to preview the built-in text for the current project settings. **At startup** shows the main agent’s instructions at the selected [support level](../README.md#support-levels) or a worker’s instructions with read access, shared edits or no tools. **On request** opens with `shift_guide()`, the same main instructions without the startup wrapper. Select a section to see the detailed guide for that topic. Use **Source text** to see the original text, including any message wrapper.
 
 The selectors change only the preview. For the block prepared for a particular session, open **Session context**. For the start after a particular shift, open **Shifts**.
 

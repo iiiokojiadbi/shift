@@ -45,7 +45,6 @@ import {
   continuePrompt,
   deliveredFiles,
   EXCLUDED,
-  fileBlock,
   renderTaskCounts,
   renderWorkerContext,
   resumePrompt,
@@ -54,8 +53,7 @@ import {
   waitContext,
 } from './texts/prompts'
 import { CONTINUING, NOT_MADE, UNCONFIRMED, UNSETTLED, WAITING } from './texts/rows'
-import { userBlock, userRules } from './texts/user'
-import type { HandedBack, PendingShift, SessionFile, Settled, ShiftInput, SupportLevel, WaitNote, Work } from './types'
+import type { HandedBack, PendingShift, SessionFile, Settled, ShiftInput, WaitNote, Work } from './types'
 import { sourceOf } from './working'
 
 // The flows that do not depend on the harness: an adapter hands them the loaded project and what only it knows.
@@ -90,10 +88,12 @@ export function recordFingerprint(project: Project, path: string, text: string):
 export function recordPrint(project: Project, path: string, text: string, stamp: string, budget?: OwnerTotals) {
   const files = project.settings.files
   const body = path === files.owner ? ownerForSession(text, 'main') : path === files.shift ? withMap(text, '').trim() : text
-  return `${stamp}#${JSON.stringify({ ...outlinePrint(body, knowledgePath(path) && hasAddresses(project)), budget })}#${recordFingerprint(project, path, text)}`
+  return `${stamp}#${JSON.stringify({ ...outlinePrint(body, knowledgePath(path) && hasAddresses(project)), decisionBudget: budget })}#${recordFingerprint(project, path, text)}`
 }
 
-function priorOutline(entry: string): (OutlinePrint & { budget?: OwnerTotals }) | undefined {
+// Legacy totals included the instructions. They can establish a previous low
+// watermark for a change while disconnected, but must never be cached again.
+function priorOutline(entry: string): (OutlinePrint & { decisionBudget?: OwnerTotals; budget?: OwnerTotals }) | undefined {
   const start = entry.indexOf('#')
   const end = entry.lastIndexOf('#')
   if (start >= 0 && start < end) return JSON.parse(entry.slice(start + 1, end))
@@ -137,10 +137,11 @@ export async function changedRecords(
     }
     let budget: OwnerTotals | undefined
     if (path === project.settings.files.owner) {
-      const previous = priorOutline(was)?.budget
+      const previous = priorOutline(was)
       const same = was.slice(at + 1) === recordFingerprint(project, path, text)
-      budget = same && previous ? previous : await ownerSnapshot(project, text)
-      if (seen && !same && budget) warning = budgetNotice(was ? previous : { main: 0, worker: 0 }, budget)
+      budget = same && previous?.decisionBudget ? previous.decisionBudget : await ownerSnapshot(project, text)
+      if (seen && !same && budget)
+        warning = budgetNotice(was ? (previous?.decisionBudget ?? previous?.budget) : { main: 0, worker: 0 }, budget)
     }
     const entry = recordPrint(project, path, text, stamp, budget)
     now[path] = entry
@@ -472,28 +473,19 @@ export function takeShadowSnapshot(files: SessionFile[]) {
   return snapshot
 }
 
-// What comes into every session: SHIFT.md with a fresh map of the docs, USER.md, GLOSSARY.md, with
+// What comes into every session: decisions, glossary, map and extra project files, with
 // paths from the project's root; none when the mod is off here. A preview
 // (false) never retires hints. Hosts that already refreshed use 'observe'.
 export async function sessionFiles(
   project: Project,
-  { refresh = true, role = 'main', level = 3 }: { refresh?: boolean | 'observe'; role?: 'main' | 'worker'; level?: SupportLevel } = {},
+  { refresh = true, role = 'main' }: { refresh?: boolean | 'observe'; role?: 'main' | 'worker' } = {},
 ): Promise<SessionFile[]> {
   if (!project.settings.enabled || (await staleLayout(project)) !== null) return []
   if (role === 'main' && refresh === true) await refreshDocs(project)
   const snapshot = project.settings.docs.shadow.length ? await shadowMapIndex(project, undefined, refresh ? 'observe' : 'map') : undefined
   const files = await sharedRecords(project, role, role === 'worker' ? workerAccess(project) : undefined, snapshot)
-  if (project.started) includeRules(project, files, userRules(role === 'worker' ? 'read' : level))
   if (snapshot) deliveredShadow.set(files, snapshot)
   return files
-}
-
-// Decorate only the copy for this recipient, never the user text watched for edits.
-function includeRules(project: Project, files: SessionFile[], rules: string) {
-  const path = project.settings.files.owner
-  const file = files.find(item => item.path === path)
-  if (file) file.text = userBlock(rules, file.text)
-  else files.push({ path, text: rules, name: 'decisions' })
 }
 
 // Workers read published records without refreshing the map or loading main-only extras.
@@ -513,21 +505,19 @@ export async function readWorkerContext(project: Project, previous?: WorkerWatch
           persistWatch: false,
         }))
   const tools = options?.tools ?? true
-  const rules = userRules(!tools ? 'context' : options?.editShared ? 'edit' : 'read')
-  includeRules(project, shared, rules)
   const block = renderWorkerContext(
     shared,
     project.settings.docs.shadow.length ? 'shadow' : project.settings.docs.dirs.length > 0,
     tools,
     options?.editShared,
-    project.settings.files.owner,
   )
-  return { ...block, ...changes, rules }
+  return { ...block, ...changes }
 }
 
 export type WorkerMemory = {
   root: string
   observation: ReturnType<typeof renderWorkerContext>['observation']
+  // Before rules moved into the instructions, the snapshot marked their exact span in the files.
   rulesSpan?: { start: number; end: number }
   watch?: WorkerWatch
   tools?: boolean
@@ -544,27 +534,28 @@ export async function workerMemory(project: Project, saved?: WorkerMemory | Work
   const current = await readWorkerContext(project, watch, options, !!prior)
   if (!current) return null
   let observation = prior?.observation ?? current.observation
-  let start = prior ? prior.rulesSpan?.start : current.rulesAt
   if (prior && !sameTools) {
-    const savedFiles = prior.observation.files ?? ''
+    // Refresh permissions without rereading or replacing the delivered project data.
+    let files = prior.observation.files
     const span = prior.rulesSpan
-    let files: string
-    if (span) {
-      files = savedFiles.slice(0, span.start) + current.rules + savedFiles.slice(span.end)
-    } else {
-      // Older snapshots have no generated section. Keep their decisions and map intact.
-      const block = fileBlock(project.settings.files.owner, current.rules, 'decisions')
-      files = savedFiles ? `${savedFiles}\n\n${block}` : block
-      start = files.length - block.length + block.indexOf('\n') + 1
+    if (span && files) {
+      const divider = '\n\n---\n\n'
+      const end = files.startsWith(divider, span.end) ? span.end + divider.length : span.end
+      files = files.slice(0, span.start) + files.slice(end)
     }
     observation = { ...current.observation, files }
   }
-  const rulesSpan = prior && sameTools ? prior.rulesSpan : start === undefined ? undefined : { start, end: start + current.rules.length }
-  const memory = { root: project.root, observation, rulesSpan, watch: current.watch, tools, editShared }
+  const memory = {
+    root: project.root,
+    observation,
+    rulesSpan: sameTools ? prior?.rulesSpan : undefined,
+    watch: current.watch,
+    tools,
+    editShared,
+  }
   return {
     memory,
     text: [observation.doctrine, observation.files].filter(Boolean).join('\n\n'),
-    rules: current.rules,
     notice: current.notice,
     persistWatch: current.persistWatch,
     changed: !prior || !sameTools || current.persistWatch || (!!prior.watch && !current.watch),
@@ -581,7 +572,7 @@ async function sharedRecords(
   const { store, root, settings } = project
   const { shift, owner, glossary } = settings.files
   const extras = role === 'main' ? await alwaysFiles(project, undefined, true) : new Map<string, string>()
-  const paths = [...new Set([shift, owner, glossary, ...extras.keys()])]
+  const paths = [...new Set([owner, glossary, shift, ...extras.keys()])]
   const loaded = await Promise.all(
     paths.map(async path => {
       if (allowed && !(await allowed(path, false))) return { path, text: null }

@@ -31,7 +31,7 @@ export function renderInstructions(content: HTMLElement, data: Preview | Profile
     const [mode, setMode] = createSignal('startup')
     const [level, setLevel] = createSignal<keyof Preview['main']>(3)
     const [worker, setWorker] = createSignal<keyof Preview['worker']>()
-    const [topic, setTopic] = createSignal('terms')
+    const [topic, setTopic] = createSignal('intro')
     const [raw, setRaw] = createSignal(false)
     const guide = () => mode() === 'guide'
     const profiles = () => ({
@@ -56,6 +56,7 @@ export function renderInstructions(content: HTMLElement, data: Preview | Profile
     )
     const text = createMemo(() => {
       if (guide() && guides) {
+        if (topic() === 'intro') return unwrap(data.main[level()])
         const entry = guides.find(row => row.section === topic())!
         return typeof entry.text === 'string' ? entry.text : entry.text[level()]
       }
@@ -90,7 +91,7 @@ export function renderInstructions(content: HTMLElement, data: Preview | Profile
               <Choice
                 label={t('guideSection')}
                 value={topic()}
-                options={Object.fromEntries(guides!.map(({ section }) => [section, t(topics[section])]))}
+                options={{ intro: 'shift_guide()', ...Object.fromEntries(guides!.map(({ section }) => [section, t(topics[section])])) }}
                 change={setTopic}
               />
             </div>

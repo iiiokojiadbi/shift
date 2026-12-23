@@ -222,17 +222,18 @@ test('the size report distinguishes startup, overflow and full navigation and op
   assert.equal(await page.locator('#content textarea').first().inputValue(), 'A standalone note.')
 })
 
-test('a worker can preview built-in rules without reading the private owner file', async () => {
+test('a worker sees instructions but not a private owner file in the size tree', async () => {
   const { page, url, cwd } = await workspace()
   await writeFile(join(cwd, 'USER.md'), '- Hidden project rule\n  Permanent')
   await writeFile(join(cwd, '.shift/settings.toml'), '[files]\nowner="USER.md"\nalways=["USER.md"]\n')
   await page.goto(url)
   await page.locator('[data-page=sizes]').click()
   const view = page.locator('#content')
+  const response = page.waitForResponse('**/sizes?id=worker')
   await view.getByText('Worker', { exact: true }).click()
-  await view.getByRole('button', { name: 'Открыть USER.md', exact: true }).click()
-  await view.getByText(/Tell the main agent what you found/).waitFor()
-  assert.doesNotMatch(await view.textContent(), /Hidden project rule/)
+  const tree = await (await response).json()
+  assert.ok(tree.included[0].children.some(row => row.kind === 'doctrine' && row.tokens > 0))
+  assert.doesNotMatch(JSON.stringify(tree), /USER.md|Hidden project rule/)
 })
 
 test('context size separates worker, previews and on-demand files and opens files beside the tree', async () => {

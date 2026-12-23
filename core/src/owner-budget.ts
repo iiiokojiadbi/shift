@@ -2,7 +2,6 @@ import type { Project } from './project'
 import { ownerForSession } from './records'
 import { archiveCall } from './saved'
 import { fileBlock } from './texts/prompts'
-import { builtInRules, userBlock } from './texts/user'
 
 export const OWNER_REVIEW = 3000
 export const OWNER_HIGH = 5000
@@ -43,9 +42,7 @@ export async function ownerBudget(project: Project, text: string, details = fals
   const path = project.settings.files.owner
   const roles = ['main', 'worker'] as const
   const delivered = roles.map(role => ownerForSession(text, role))
-  const texts = delivered.map((body, i) =>
-    fileBlock(path, userBlock(i === 0 ? builtInRules.main[3] : builtInRules.worker.read, body), 'decisions'),
-  )
+  const texts = delivered.map(body => fileBlock(path, body, 'decisions'))
   const groups = details ? ownerGroups(text) : []
   for (const group of groups) {
     // Omitting even one rule normalizes spacing across the entire delivered file.
@@ -66,8 +63,7 @@ export function budgetNotice(before: OwnerTotals | undefined, after: OwnerTotals
 // Observation checkpoints need only the two totals. Even at one token per
 // UTF-8 byte, small records cannot cross the first threshold.
 export async function ownerSnapshot(project: Project, text: string): Promise<OwnerTotals | undefined> {
-  const overhead = Math.max(builtInRules.main[3].length, builtInRules.worker.read.length) + 40
-  if ((text.length + project.settings.files.owner.length) * 3 + overhead < OWNER_REVIEW) return { main: 0, worker: 0 }
+  if (text.length * 3 + fileBlock('', '', 'decisions').length < OWNER_REVIEW) return { main: 0, worker: 0 }
   const { main, worker, estimated } = await ownerBudget(project, text)
   return estimated ? undefined : { main, worker }
 }

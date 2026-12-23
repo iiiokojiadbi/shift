@@ -16,7 +16,6 @@ import {
   renderWorkerContext,
   waitContext,
 } from './texts/prompts'
-import { USER_DIVIDER, userRules } from './texts/user'
 import { sessionDoctrine } from './tools'
 import type { SupportLevel } from './types'
 
@@ -32,7 +31,6 @@ const labels = {
   framing: 'Message framing',
   map: 'Documentation and knowledge map',
   rules: 'Project rules and framing',
-  builtins: 'Built-in rules',
   ownerGroup: 'Ungrouped rules',
   documentation: 'Documentation',
   runbook: 'Runbooks',
@@ -169,7 +167,7 @@ async function measure(
 }
 
 export async function contextSizes(project: Project, { level, role = 'main', details = true }: Options = {}): Promise<SizeTree> {
-  const files = await sessionFiles(project, { refresh: false, role, level })
+  const files = await sessionFiles(project, { refresh: false, role })
   const shadow = takeShadowSnapshot(files)
   const documents = shadow ? documentsReport(shadow, project.settings.docs) : undefined
   const worker =
@@ -192,10 +190,8 @@ export async function contextSizes(project: Project, { level, role = 'main', det
     if (target) file.target = target
     else if (role === 'main' && alwaysPath(project, path)) file.target = 'document'
     if (path === paths.owner && details) {
-      const rules = userRules(role === 'worker' ? 'read' : (level ?? 3))
-      const groups = ownerGroups(text.slice(rules.length + USER_DIVIDER.length))
-      file.children = [{ kind: 'builtins', text: rules }]
-      for (const group of groups) {
+      file.children = []
+      for (const group of ownerGroups(text)) {
         if (group.text) file.children.push({ kind: 'ownerGroup', path: group.heading, text: group.text })
       }
       file.remainder = 'framing'

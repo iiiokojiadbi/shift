@@ -16,7 +16,7 @@ import { changedFields, startDraft } from '../web/draft'
 import en from '../web/locales/en'
 import ru from '../web/locales/ru'
 import { markdown, markdownBlocks } from '../web/markdown'
-import { contextFiles, mapLinks, sessionParts } from '../web/records.js'
+import { contextFiles, mapLinks, sessionParts, unwrap } from '../web/records.js'
 import type readerStyles from '../web/components/reader.module.css'
 
 test('CSS module types expose local classes and exclude global selectors', () => {
@@ -50,6 +50,11 @@ test('instruction previews match startup and every requested guide section witho
     for (const level of [1, 2, 3] as const) {
       expect(preview.main[level]).toEqual(sessionDoctrine(project.settings, level).doctrine)
       expect(preview.main[level]).toContain('`decisions`')
+      const intro = await guide.run(
+        {},
+        { project: async () => project, role: 'main', level, loaded: async () => null, status: async () => '' },
+      )
+      expect(intro).toEqual({ result: unwrap(preview.main[level]) })
       for (const { section, text } of preview.guides) {
         const reply = await guide.run(
           { section },

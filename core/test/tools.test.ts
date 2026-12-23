@@ -384,7 +384,6 @@ test('the main session and guides name the effective knowledge placement before 
     const call = callOn(p)
     const immediate = await tool('shift_start').run({}, call)
     if ('deny' in immediate) throw Error(immediate.deny)
-    expect(countTokens(start.doctrine)).toBeLessThanOrEqual(500)
     for (const text of [start.doctrine, start.doctrineBody, immediate.result]) expect(text).toContain(expected)
     for (const section of ['knowledge', 'records', undefined]) {
       const guide = await tool('shift_guide').run({ section }, call)
@@ -418,11 +417,18 @@ test('a fresh project supplies Shift terms once to every role without writing a 
     expect(terms.toLowerCase()).toContain(cue.toLowerCase())
   for (const text of [first.result, main.doctrine, main.doctrineBody]) {
     expect(text.split(terms)).toHaveLength(2)
-    expect(text).toContain('shift_guide(section="terms")')
+    expect(text).toContain('shift_guide()')
+    expect(text.split('## Working with Shift')).toHaveLength(2)
   }
+  const advice = await tool('shift_guide').run({}, callOn(project))
+  expect(advice).toEqual({ result: main.doctrineBody })
+  expect(first.result.indexOf(main.doctrineBody)).toBeGreaterThanOrEqual(0)
+  expect(first.result.indexOf(main.doctrineBody)).toBeLessThan(first.result.indexOf('<shift-record'))
   for (const options of [{ tools: false }, { tools: true }, { tools: true, editShared: true }]) {
     const helper = (await readWorkerContext(project, undefined, options))!
     expect(helper.text.split(terms)).toHaveLength(2)
+    expect(helper.observation.doctrine).toContain('Save yourself a second investigation')
+    expect(helper.observation.files).not.toContain('## Working with Shift')
     expect(helper.text).not.toMatch(/shift_guide|call shift with|after="|final hint|letter\.md/)
   }
   expect(await store.read(`${ROOT}/GLOSSARY.md`)).toBeNull()
@@ -434,14 +440,16 @@ test('the terms guide matches the current documentation mode and shift level', a
     const project = await memoryProject(started({ [`${R}/settings.toml`]: `knowledge = "split"\n[docs]\n${docs}` }))
     const shadow = !!project.settings.docs.shadow.length
     for (const level of [1, 2, 3] as const) {
-      const { doctrine } = sessionDoctrine(project.settings, level)
-      if (!shadow) expect(countTokens(doctrine)).toBeLessThanOrEqual(500)
+      const { doctrine, doctrineBody } = sessionDoctrine(project.settings, level)
+      // Includes the role rules previously charged to the decisions record.
+      expect(countTokens(doctrine)).toBeLessThanOrEqual(shadow ? 800 : 625)
       const call = callOn(project, { level })
       const terms = await tool('shift_guide').run({ section: 'terms' }, call)
       const full = await tool('shift_guide').run({}, call)
       if ('deny' in terms || 'deny' in full) throw Error('Guide unavailable')
       expect(countTokens(terms.result)).toBeLessThanOrEqual(300)
-      expect(full.result.split(terms.result)).toHaveLength(2)
+      expect(full.result).toBe(doctrineBody)
+      expect(full.result.includes('1a, not 1ba')).toBe(shadow)
       expect(terms.result.includes('builds the map from selected files')).toBe(shadow)
       expect(terms.result.includes('Do not call shift')).toBe(level === 1)
       expect(terms.result.includes('no_changes_needed')).toBe(level > 1)
@@ -479,13 +487,14 @@ test('Shadow Docs explains the map at startup and teaches navigation on demand',
     expect(text).not.toContain('docs/auth.md')
   }
   for (const text of [doctrine, worker]) {
-    expect(text).toContain('action="selective"')
+    expect(text).toContain('action="prepare"')
     expect(text).toContain('action="pin"')
   }
+  expect(worker).toContain('action="selective"')
   expect(sub).toContain('Report missing descriptions')
   expect(sub).not.toMatch(/annotate|action="pin"|action="selective"/)
   expect(doctrine).toContain('shift_guide(section="docs")')
-  for (const section of ['docs', 'records', undefined]) {
+  for (const section of ['docs', 'records']) {
     const reply = await tool('shift_guide').run({ section }, callOn(project))
     if ('deny' in reply) throw Error(reply.deny)
     expect(reply.result).toContain('without a background watcher')
@@ -536,7 +545,6 @@ test('size table shows only sizes and the three newest available letters', async
 test('the standing instructions route to small topics without repeating the catalog or requiring a full guide', async () => {
   const project = await memoryProject(started())
   const { doctrine } = sessionDoctrine(project.settings)
-  expect(countTokens(doctrine)).toBeLessThanOrEqual(500)
   expect(doctrine).toContain('short working letter')
   expect(doctrine).toContain('user decisions and knowledge')
   expect(doctrine).not.toContain('worker instructions')
@@ -585,10 +593,9 @@ test('the standing instructions route to small topics without repeating the cata
       expect(result.result).toContain(`${ABOUT_MAX} characters`)
     }
   }
-  const full = await guide.run({}, callOn(project))
-  if (!('result' in full)) throw Error(full.deny)
-  for (const heading of ['## How to shift', '## What goes where', '## Upgrading an existing project'])
-    expect(full.result).toContain(heading)
+  const intro = await guide.run({}, callOn(project))
+  if (!('result' in intro)) throw Error(intro.deny)
+  expect(intro.result).not.toMatch(/## How to shift|## What goes where|## Upgrading an existing project/)
   expect(await guide.run({ section: 'invalid' }, callOn(project))).toHaveProperty('deny')
   expect(await guide.run({ section: 'owner' }, callOn(project, { role: 'worker' }))).toHaveProperty('deny')
 })
@@ -821,7 +828,7 @@ test('Native hands off project docs even with a stale managed map, retaining sta
     }),
   )
   const managed = await loadProject(store, ROOT)
-  const map = (await sessionFiles(managed))[0]?.text ?? ''
+  const map = (await sessionFiles(managed)).find(file => file.name === 'map')?.text ?? ''
   expect(map).toContain('docs/old.md')
   expect(map.match(/mechanism:resume/g)).toHaveLength(1)
   expect(store.files.get(path)).toBe(text)
@@ -832,7 +839,7 @@ test('Native hands off project docs even with a stale managed map, retaining sta
   const worker = await readWorkerContext(p)
   const native = await tool('shift_read').run({ name: 'map' }, callOn(p))
   if ('deny' in native) throw Error(native.deny)
-  for (const block of [worker?.text, native.result, (await sessionFiles(p))[0]?.text]) {
+  for (const block of [worker?.text, native.result, (await sessionFiles(p)).find(file => file.name === 'map')?.text]) {
     expect(block).toContain('### Mechanisms')
     expect(block).toContain('Letter delivery — Retry safety')
     expect(block).not.toMatch(/secret-path|Entry points|Verification|old.md|Obsolete/)
@@ -841,10 +848,9 @@ test('Native hands off project docs even with a stale managed map, retaining sta
   const doctrine = sessionDoctrine(p.settings).doctrine
   expect(doctrine).toContain('Native documentation')
   expect(doctrine).not.toContain('docs_mentioning')
-  expect(doctrine).toMatch(/verified pitfalls as experience.*code behavior as mechanisms/)
-  expect(doctrine).toContain('Refine existing explanations in place')
+  expect(doctrine).toContain('experience:topic')
+  expect(doctrine).toContain('mechanism:topic')
   expect(worker?.text).toContain('Tell the main agent what you found')
-  expect(countTokens(doctrine)).toBeLessThanOrEqual(500)
   for (const section of ['docs', 'records', undefined]) {
     const reply = await tool('shift_guide').run({ section }, callOn(p))
     if ('deny' in reply) throw Error(reply.deny)
@@ -908,11 +914,9 @@ test('migration setup compares the shared import sources and hidden glossary wit
   expect(result.result).not.toContain('private')
   expect(result.result).not.toContain('tracker rules in .shift/SHIFT.md')
   expect(result.result).not.toContain('## Settings')
-  for (const args of [section, {}]) {
-    const guide = await tool('shift_guide').run(args, callOn(p))
-    if ('deny' in guide) throw Error(guide.deny)
-    expect(guide.result).toContain('stage a verified copy at `.shift/GLOSSARY.md`')
-  }
+  const guide = await tool('shift_guide').run(section, callOn(p))
+  if ('deny' in guide) throw Error(guide.deny)
+  expect(guide.result).toContain('stage a verified copy at `.shift/GLOSSARY.md`')
   expect(await setup.run({}, callOn(p))).toMatchObject({ result: expect.stringContaining('Stored GLOSSARY.md is inactive') })
   for (const extra of [{ subagent: true }, { role: 'worker' as const }])
     expect(await setup.run(section, callOn(p, extra))).toHaveProperty('deny')
@@ -961,12 +965,12 @@ test('size reports separate the private draft, mapped files and role-specific co
   expect((await contextSizes(agent, { details: false })).total).toBe((await contextSizes(agent)).total)
 })
 
-test('built-in USER instructions survive empty decisions and follow effective worker permissions on resume', async () => {
+test('startup rules survive empty decisions and follow effective worker permissions on resume', async () => {
   const path = `${R}/USER.md`
   const project = await memoryProject({ [`${R}/BOARD.md`]: BOARD })
   const writable = await workerMemory(project, undefined, { tools: true, editShared: true, notifyChanges: true })
   if (!writable) throw Error('Missing worker')
-  expect(writable.text).toContain('<shift-record name="decisions">\n## Working with Shift')
+  expect(writable.text).not.toContain('<shift-record name="decisions">')
   expect(writable.text).toContain('Update only shared material')
   expect(await project.store.read(path)).toBeNull()
   const read = await workerMemory(project, writable.memory)
@@ -978,12 +982,28 @@ test('built-in USER instructions survive empty decisions and follow effective wo
   expect(context?.text).not.toMatch(/shift_record|shift_read|Update only shared material/)
   await project.store.write(path, '- Local choice\n  Permanent')
   const main = async () => (await sessionFiles(project)).find(file => file.path === '.shift/USER.md')!.text
-  const before = await main()
-  expect(before).toContain('Use Shift as part of the task')
-  expect(before.indexOf('Use Shift as part of the task')).toBeLessThan(before.indexOf('Local choice'))
+  expect(await main()).toBe('- Local choice\n  Permanent')
   await project.store.write(path, 'none')
-  expect(await main()).toBe(before.replace('- Local choice\n  Permanent', 'none'))
+  expect(await main()).toBe('none')
   expect(await project.store.read(path)).toBe('none')
+})
+
+test('a permission change retires only the generated rules from an older worker snapshot', async () => {
+  const project = await memoryProject(started())
+  const prior = (await workerMemory(project, undefined, { tools: true, editShared: true }))!.memory
+  const old = 'Old permission to edit'
+  const head = '<shift-record name="decisions">\n'
+  const tail = 'User quoting: ' + old + '\n</shift-record>'
+  prior.observation.files = head + old + '\n\n---\n\n' + tail
+  prior.rulesSpan = { start: head.length, end: head.length + old.length }
+  const same = (await workerMemory(project, prior, { tools: true, editShared: true }))!
+  expect(same.memory.observation.files).toBe(prior.observation.files)
+  const restricted = (await workerMemory(project, same.memory))!
+  expect(restricted.memory.observation.files).toBe(head + tail)
+  expect(restricted.text).not.toContain('shift_record')
+  const restored = (await workerMemory(project, restricted.memory, { tools: true, editShared: true }))!
+  expect(restored.memory.observation.files).toBe(head + tail)
+  expect(restored.text).toContain('shift_record')
 })
 
 test('every main level maintains project knowledge even when shifts are restricted', async () => {
@@ -991,10 +1011,9 @@ test('every main level maintains project knowledge even when shifts are restrict
   for (const level of [1, 2, 3] as const) {
     const call = callOn(project, { level })
     const start = await startSession(project, false, false, level)
-    const rules = (await sessionFiles(project, { level })).find(f => f.path === '.shift/USER.md')!.text
-    expect(rules).toContain(
-      'State where it applies and how to check it. Skip duplicates. The next person may have the project but none of this conversation.',
-    )
+    const rules = start.doctrineBody
+    expect(rules).toContain('Save yourself a second investigation')
+    expect(rules).toContain('when it applies and how to check it')
     expect(rules.includes('before the host replaces history')).toBe(level === 1)
     expect(rules.includes('when the user returns')).toBe(level === 2)
     expect(rules.includes('latest request and actual results')).toBe(level === 3)

@@ -758,6 +758,34 @@ test('session hooks keep per-chat map changes across plugin reload and refresh t
   await upgraded.close()
 })
 
+test('reload keeps a saved introduction paired with its decisions until history replacement', async () => {
+  const root = await scratch('opencode-intro')
+  const storage = new Map<string, unknown>()
+  const host = await setup(root, storage)
+  await host.tools.get('shift_start')!.execute({}, { sessionID: 'reader' })
+  await host.context('reader')
+  await host.close()
+  const saved = storage.get('context:reader') as { block: { doctrine: string; files: string } }
+  saved.block.doctrine = 'Earlier introduction'
+  saved.block.files = '<shift-record name="decisions">\n## Working with Shift\nPrevious rules\n</shift-record>'
+  const reopened = await setup(root, storage)
+  try {
+    const restored = await reopened.context('reader')
+    expect(restored).toContain('Earlier introduction')
+    expect(restored).toContain('Previous rules')
+    expect(restored.split('## Working with Shift')).toHaveLength(2)
+    const guide = await reopened.tools.get('shift_guide')!.execute({}, { sessionID: 'reader' })
+    expect(guide.content).toContain('Save yourself a second investigation')
+    expect(await reopened.context('reader')).toBe(restored)
+    await reopened.notify('session.compaction.ended', 'reader')
+    const fresh = await reopened.context('reader')
+    expect(fresh).toContain('Save yourself a second investigation')
+    expect(fresh).not.toContain('Previous rules')
+  } finally {
+    await reopened.close()
+  }
+})
+
 test('the shift tool refuses an invalid review before creating a pending archive entry', async () => {
   const root = await scratch('opencode-review')
   await mkdir(join(root, '.shift'))

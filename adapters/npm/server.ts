@@ -420,9 +420,12 @@ const plugin: Definition = {
         }
       }
       const old = !!saved?.block && saved.version !== SESSION_FILES_VERSION
-      const files = old
-        ? renderSessionFiles(await sessionFiles(current, { refresh: false }), await taskCounts(current))
-        : saved?.block?.files
+      const block = old
+        ? {
+            doctrine: begun.doctrine,
+            files: renderSessionFiles(await sessionFiles(current, { refresh: false }), await taskCounts(current)),
+          }
+        : saved?.block
       const removed = pending && begun.enabled && (await discarded(current, pending))
       const restored = removed
         ? { ...FRESH_LOOP, received, note: note ?? { dir: pending.dir, files: [], context: '' } }
@@ -450,7 +453,7 @@ const plugin: Definition = {
         hold: undefined,
         letGo: undefined,
         endedRuns: 0,
-        block: saved?.block && { files: files ?? null, doctrine: begun.doctrine },
+        block,
       }
       if (old) await saveContext(sessionID, fresh)
       return fresh

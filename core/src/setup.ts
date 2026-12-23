@@ -31,7 +31,7 @@ export async function setupReport(project: Project, loaded: string | null, level
   })
 
   // Read as they are: a report writes nothing, not even the docs' tocs and map.
-  const files = await sessionFiles(project, { refresh: false, level })
+  const files = await sessionFiles(project, { refresh: false })
   const doctrineChars = sessionDoctrine(settings, level).doctrine.length
   // The files the block held, each tag where a block starts — after the block's opening or a file's end — so a
   // record's own example of a tag is no file.

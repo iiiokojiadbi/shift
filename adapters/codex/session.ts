@@ -15,7 +15,6 @@ import {
   docStamps,
   dropWaiting,
   FAILURE_NOTE,
-  fileBlock,
   FRESH_GAUGE,
   FRESH_LOOKS,
   FRESH_LOOP,
@@ -275,12 +274,11 @@ export class Session {
       const { doctrine, files } = block.memory.observation
       const first = !this.workerContextDelivered
       const changed = retained && !retained.instructions.startsWith(doctrine)
-      const update = changed ? fileBlock(project.settings.files.owner, block.rules, 'decisions') : null
-      const text = [first && block.text, changed && doctrine, update, block.notice].filter(Boolean).join('\n\n')
+      const text = [first && block.text, changed && doctrine, block.notice].filter(Boolean).join('\n\n')
       const offered = await this.launcher?.offer(text, first ? block.memory.observation : undefined)
       if (text) await this.inject(text, 'worker')
       if (first || changed)
-        await observeContext(project, 'codex', this.id, 'worker-context', { role: 'worker', doctrine, files: first ? files : update })
+        await observeContext(project, 'codex', this.id, 'worker-context', { role: 'worker', doctrine, files: first ? files : null })
       this.workerWatch = block.memory.watch
       this.workerContextDelivered = true
       if (first || changed || retained || block.persistWatch) this.launcher?.save({ role: 'worker', watch: this.workerWatch }, offered)

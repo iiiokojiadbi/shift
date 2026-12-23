@@ -40,7 +40,7 @@ export const GUIDE_SECTIONS = [
   'migration',
 ] as const
 export const GUIDE_DESCRIPTION =
-  'Use terms for Shift concepts and the work cycle, glossary for project vocabulary, docs for the current documentation mode and navigation examples, editing for revisions and line ranges, mechanism to save and verify how code works, letter for preparation and letter format, flow for the full shift procedure, refusals and history, records for the detailed reference or migration for upgrades.'
+  'Get the Shift startup instructions for your current project and level. Choose a section for details, e.g. docs for navigation, editing for revisions, letter for handover, flow for history or migration for upgrades.'
 
 export const LINE_ADVICE = 'After a save that moves lines, reread with numbered=true before using line numbers again.'
 
@@ -91,7 +91,7 @@ export const MENTIONS_SCHEMA = {
 export const GUIDE_SCHEMA = {
   type: 'object',
   properties: {
-    section: { type: 'string', enum: [...GUIDE_SECTIONS], description: 'Optional part to read. Omit for the complete guide.' },
+    section: { type: 'string', enum: [...GUIDE_SECTIONS], description: 'Omit for the startup instructions.' },
   },
 }
 

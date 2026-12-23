@@ -1,6 +1,6 @@
 import type { TestBody } from 'claude-code/testing'
 import { expect, mock, test } from 'claude-code/testing'
-import { doctrine, growthOf, MOD_HOST, SHIFT_NOW, shiftFill } from '../../../core/src/index'
+import { growthOf, MOD_HOST, SHIFT_NOW, shiftFill } from '../../../core/src/index'
 import { archiveFixture, emptyArchive } from '../../../core/test/archive-fixture'
 import { BOARD, LETTER, OWNER, TRAPS } from '../../../core/test/data'
 import { claudeStore, projectOf } from '../hooks/disk'
@@ -709,7 +709,6 @@ test("wait: the letter rides along with the user's next prompt, once", async ($,
   expect(String(contexts[1])).toContain('<letter shift=')
   expect(String(contexts[1])).toContain('<shift-record name="board">')
   expect(String(contexts[1]).trimEnd().endsWith('</shift>')).toBe(true)
-  expect(doctrine(['shift']).startsWith('<shift note=')).toBe(true)
   expect(String(contexts[1])).not.toContain('tasks/tests')
   const handed = String(contexts[1])
   expect(handed).toContain('No earlier shifts.')
@@ -960,7 +959,8 @@ test('the history and guide tools answer', async ($, on) => {
   on('turn.complete', () => ({ text: '' }))
 
   const guide = await $.tool.call({ tool: 'mcp__shift__shift_guide' })
-  expect(String(guide.result)).toContain('four nonempty sections')
+  expect(String(guide.result)).toContain('Save yourself a second investigation')
+  expect(String(guide.result)).not.toContain('four nonempty sections')
 
   await $.tool.call({ tool: 'mcp__shift__shift', letter: 'letter', after: 'wait', review: 'no_changes_needed', about: 'ABOUT' })
   await $.turn.complete({ turnId: 't1', answer: 'ok', durationMs: 1, isAborted: false, reason: 'answer' })
@@ -1758,6 +1758,20 @@ test('a restored chat gets one section delta, the writer stays quiet, and replac
 
   const key = 'context:reader /proj'
   const cached = saved.get(key) as { version?: number; files: string; checkpoint: { mapNotes: string[] } }
+  const oldFiles = '<shift-record name="decisions">\n## Working with Shift\nPrior rules\n</shift-record>'
+  saved.set(key, { version: 8, files: oldFiles, checkpoint: cached.checkpoint })
+  await start()
+  const resumed = await $.prompt.compose({ model: 'm', promptModel: 'm', surfaces: [], tools: [], outputStyle: null, traits: [] } as never)
+  const instruction = resumed.sections.find(s => s.id === 'shift:doctrine')?.text
+  expect(instruction).toContain('This copy includes built-in rules')
+  expect(instruction).not.toContain('## Working with Shift')
+  expect(await full()).toBe(oldFiles)
+  const guide = await $.tool.call({ tool: 'mcp__shift__shift_guide' })
+  expect(String(guide.result)).toContain('Save yourself a second investigation')
+  expect(await full()).toBe(oldFiles)
+  await $.session.compact({ trigger: 'auto', messages: [{ role: 'user', text: 'old', toolUses: [] }] })
+  expect(await full()).not.toContain('Prior rules')
+  expect((saved.get(key) as { doctrine: string }).doctrine).toContain('Save yourself a second investigation')
   saved.set(key, {
     files: `${cached.files}\n<file path="beads:claimed">stale task card</file>`,
     checkpoint: { ...cached.checkpoint, mapNotes: ['Queued before the interrupted upgrade.'] },
@@ -1986,9 +2000,10 @@ for (const first of ['name', 'terminal'])
     expect(restored).not.toContain('# Named map')
     const contexts = archive.contexts.filter(row => row.kind !== 'read')
     expect(contexts).toHaveLength(4)
-    expect(contexts[2]?.files).toContain('Tell the main agent what you found')
-    expect(contexts[3]?.files).toContain('Update only shared material')
-    expect(contexts[3]?.files).not.toContain('# Named map')
+    expect(contexts[2]?.doctrine).toContain('Tell the main agent what you found')
+    expect(contexts[3]?.doctrine).toContain('Update only shared material')
+    expect(contexts[2]?.files).toBeNull()
+    expect(contexts[3]?.files).toBeNull()
   })
 
 test('a cached threshold cannot outlive invalidation during the last model lookup', async ($, on) => {

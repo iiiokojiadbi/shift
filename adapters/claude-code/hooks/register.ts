@@ -13,7 +13,6 @@ import {
   clientPolicy,
   type Courier,
   documentBatch,
-  fileBlock,
   FRESH_GAUGE,
   FRESH_LOOKS,
   HELD,
@@ -208,12 +207,8 @@ async function workerUpdate($: EngineInterface, event: object) {
         ? { ...block.memory, classic: true }
         : block.memory
     if (!full && !block.changed) return
-    const observation = full
-      ? memory.observation
-      : permissions
-        ? { ...memory.observation, files: fileBlock(project.settings.files.owner, block.rules, 'decisions') }
-        : undefined
-    const text = [full ? block.text : observation?.doctrine, !full && observation?.files, block.notice].filter(Boolean).join('\n\n')
+    const observation = full ? memory.observation : permissions ? { ...memory.observation, files: null } : undefined
+    const text = [full ? block.text : observation?.doctrine, block.notice].filter(Boolean).join('\n\n')
     if (!text) {
       await $.store.set(key, memory).catch(() => undefined)
       return
@@ -276,16 +271,15 @@ async function begin($: EngineInterface, project: Project, settle = true): Promi
   for (const row of start.rows) $.ui.log(row.text)
   await update($, enabled, () => start.enabled)
   await update($, started, () => start.started)
-  await update($, doctrineText, () => start.doctrine)
   for (const tool of start.tools) {
     await $.tool.register({ name: tool.name, description: tool.description, inputSchema: tool.schema, isDeferred: false })
   }
   if (!start.enabled) {
-    await loadFiles($, project)
+    await loadFiles($, project, start.doctrine)
     return
   }
   await registerCommands($)
-  await loadFiles($, project, resume, settle)
+  await loadFiles($, project, start.doctrine, resume, settle)
 }
 
 // The project as it is now, or the answer a command typed where Shift does not run gets. The project itself says so,
@@ -788,7 +782,8 @@ async function resetHistory($: EngineInterface, automatic: boolean) {
   await update($, autoBoundary, () => null)
   await forgetLimit($)
   await update($, gauge, () => letGoGauge(automatic))
-  await loadFiles($, await projectOf($), false)
+  const project = await projectOf($)
+  await loadFiles($, project, sessionDoctrine(project.settings).doctrine, false)
 }
 
 // Who a row came from, as the hint names it; rows outside the model's history are not counted.

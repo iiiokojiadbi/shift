@@ -61,8 +61,9 @@ export function mayUseShiftTool(name: string, role: ShiftRole, editShared = fals
 
 // The workspace can preview the same reply without recording a tool invocation.
 export function guideText(settings: Settings, section: (typeof GUIDE_SECTIONS)[number] | undefined, level: SupportLevel = 3) {
+  if (!section) return sessionInstructions(settings, level)
   const guide = guideFor(section, settings.docs.shadow.length ? 'shadow' : settings.docs.dirs.length > 0, settings.files, level)
-  const showPlacement = !section || section === 'knowledge' || section === 'records'
+  const showPlacement = section === 'knowledge' || section === 'records'
   const prefix = showPlacement ? `${knowledgePlacement(settings.knowledge)}\n\n` : ''
   return prefix + guide.trimEnd()
 }
@@ -507,9 +508,9 @@ export function shownTools(
 // What the agent is told when it starts Shift, or finds it running: the word, then the doctrine and the session's
 // files as the next session start will give them, so the rest of this turn follows the same rules.
 async function sessionBlock(project: Project, word: string, { host, level = 3, mapHash }: ToolCall) {
-  const loaded = await sessionFiles(project, { refresh: 'observe', level })
+  const loaded = await sessionFiles(project, { refresh: 'observe' })
   const files = renderSessionFiles(loaded, await taskCounts(project))
-  const doctrine = sessionDoctrine(project.settings, level).doctrineBody
+  const doctrine = sessionInstructions(project.settings, level)
   if (host) await observeContext(project, host, project.actor, 'shift-start', { role: 'main', doctrine, files })
   const result = [word, doctrine, files, level === 1 && host === 'codex' ? SERVER_HINT : ''].filter(Boolean).join('\n\n')
   if (project.settings.docs.shadow.length && host && host !== 'claude-code') {
@@ -533,15 +534,15 @@ export type SessionStart = {
 // A broken settings file is told and leaves the mod on; records in an older layout are named; records the project's
 // git would take in are kept out before the first shift too. `settle` false brings a session up to date with a
 // project that runs — the tools, the commands, the doctrine — without what a session's start does to the project.
-// The doctrine with the tools the project shows, at the places its settings give: in its tag, and the body alone for a
-// harness that puts it under a heading of its own. An adapter that has none kept yet builds it here, not from the table.
-export function sessionDoctrine(settings: Settings, level: SupportLevel = 3): { doctrine: string; doctrineBody: string } {
+function sessionInstructions(settings: Settings, level: SupportLevel) {
   const names = shownTools(settings, true, 'main', level).map(tool => tool.name)
+  return atPlaces(doctrineBody(names, settings.knowledge, level, !!settings.docs.shadow.length), settings.files)
+}
 
-  return {
-    doctrine: atPlaces(doctrine(names, settings.knowledge, level, !!settings.docs.shadow.length), settings.files),
-    doctrineBody: atPlaces(doctrineBody(names, settings.knowledge, level, !!settings.docs.shadow.length), settings.files),
-  }
+// Hosts that supply their own heading and the on-demand guide use the unwrapped body.
+export function sessionDoctrine(settings: Settings, level: SupportLevel = 3): { doctrine: string; doctrineBody: string } {
+  const body = sessionInstructions(settings, level)
+  return { doctrine: doctrine(body), doctrineBody: body }
 }
 
 export async function startSession(project: Project, settle = true, openWorkspace = true, level: SupportLevel = 3): Promise<SessionStart> {

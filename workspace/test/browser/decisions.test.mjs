@@ -702,7 +702,7 @@ test('OWNER budgets measure both roles and editing a mixed group preserves each 
   const tree = await (await result).json()
   const owner = tree.included[0].children.find(item => item.target === 'decisions')
   assert.equal(owner.tokens, saved[0])
-  assert.equal(owner.children[0].kind, 'builtins')
+  assert.ok(owner.children.every(row => row.kind !== 'builtins'))
   const workerTree = await (await fetch((await result).url().replace('id=main', 'id=worker'))).json()
   assert.equal(workerTree.included[0].children.find(item => item.target === 'decisions').tokens, saved[1])
   assert.deepEqual(
