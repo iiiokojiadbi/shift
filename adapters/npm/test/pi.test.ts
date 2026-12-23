@@ -1133,7 +1133,7 @@ test.each(['wait', 'continue'])('a late %s result cannot change the new pi branc
   })
   const pi = load(root)
   await pi.on('session_start')
-  expect(await pi.call('shift', { letter: 'letter', after, review: 'updated' })).toContain('Shift accepted')
+  expect(await pi.call('shift', { after, review: 'updated' })).toContain('Shift accepted')
   const callback = Promise.withResolvers<Parameters<typeof pi.ctx.compact>[0]>()
   pi.ctx.compact = callback.resolve
   const settling = pi.on('agent_settled', { aborted: false })

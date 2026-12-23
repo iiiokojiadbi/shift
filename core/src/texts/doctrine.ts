@@ -1,9 +1,6 @@
-import { TOC_END, TOC_START } from '../docs'
 import {
   ABOUT_MAX,
   atPlaces,
-  BOARD_MAX_LINES,
-  BOARD_SECTIONS,
   GUIDE_TOOL,
   KINDS,
   KNOWLEDGE_MAX_LINES,
@@ -18,52 +15,23 @@ import {
 import type { Placement, Settings } from '../settings'
 import type { SupportLevel } from '../types'
 import { ADDRESS_ADVICE, knowledgePlacement } from './prompts'
-import { MAIN_SHIFT, MEMORY_ONLY, SHADOW_OVERVIEW, shiftCycle, shiftTerms, WAIT_ONLY } from './terms'
+import { BOARD_FORMAT, MAIN_SHIFT, MEMORY_ONLY, SHADOW_OVERVIEW, shiftCycle, shiftTerms, WAIT_ONLY } from './terms'
 import { type GUIDE_SECTIONS, LINE_ADVICE, REVIEW_DESCRIPTION } from './tools'
 import { UPGRADE_GUIDE } from './upgrade-guide'
 import { builtInRules } from './user'
 
-// A list of sections in their order, each with what goes in it: a section without its text does not compile.
-function described<Name extends string>(names: readonly Name[], texts: Record<Name, string>): string {
-  return names.map((name, at) => `- "${name}" — ${texts[name]}${at === names.length - 1 ? '.' : ';'}`).join('\n')
-}
-
-const BOARD_RULES = `The board returns in full after each shift. Keep only current state:
-- rewrite in place when focus changes. Remove completed work and expired conditions. Leave outcomes on the case and release history in the changelog;
-- keep dates off the board; each shift records its own time;
-- no more than ${BOARD_MAX_LINES} lines.
-
-Sections, as \`##\` headings, all required (an empty one says "none"):
-${described(BOARD_SECTIONS, {
-  Goal: 'the outcomes this stage should achieve. Default to an unordered list, one outcome per bullet, even for a single goal',
-  'Current focus':
-    'what the project is doing now to reach those goals. Mention concurrent directions and temporary conditions when another chat would act differently. Remove a condition when it expires',
-})}
-
-Example board:
-## Goal
-- Let warehouse staff record counts offline.
-- Sync their counts when connectivity returns.
-
-## Current focus
-We are checking what happens when a device retries a sync. Keep the original count IDs during the trial so the receiving system can recognize a retry.
-
-When revising an older board, read its Decisions and Dead ends. Keep an active constraint in Current focus. Preserve durable design in the appropriate document and reusable lessons according to the project's knowledge rules. Keep user policy in the user record. Earlier boards remain available in saved shifts.`
-
 const REVIEW_OWNER =
-  'Before a shift or when a decision changes, review affected rules only. Revise in place. Remove rules once their conditions are clearly met. Ask about ambiguity only if it affects your next action.'
-const TASK_TRACKING =
-  'Track cases and ideas in Shift with the sft CLI. Check cases.language with sft settings --json. Find work with sft case list, read sft case show ID --json, then update the card with its current revision and record the verified result. Use sft idea for thoughts before committing to work. For one list item use sft case item or sft idea item. Writes return a short receipt. Request --json only when you need the full result. Run sft for the command map and sft case edit --help for flags and examples.'
+  'Before a shift or when a decision changes, review affected rules only. Revise in place. Case closure expires a rule only if its condition names that closure. Keep uncertain rules and ask if the next action depends on them.'
 const OWNER_PLACEMENT = `\`decisions\` holds project-wide user rules. Record what the user requires. Omit explanations of Shift defaults. Never copy built-in rules into this record. Keep case decisions and evidence on the card.`
 const OWNER_FORMAT =
   'Read the full record before editing. The session copy is filtered. Follow each bullet with Permanent (all) or Until <observable outcome>. For targeted groups repeat Permanent main or Permanent worker per rule. Keep older mixed recipients unless explicitly changed. Optionally prefix that line with [tasks ID, ID] · to link cards.'
 const CLOSE_CASE = `When closing a case, preserve any lasting project rule in \`decisions\` and useful knowledge according to the project's documentation rules. Remove expired rules and empty groups without separate approval.`
 const SECTION_SUMMARIES = `When you create or edit a \`##\` section in an active mapped document or a local runbook or experience file, put a one-line summary on the next nonblank line after the heading. Use \`<!-- shift:summary Read before changing delivery during a shift. -->\` and say when to open the section. When revising a section, check the summary against the finished text and update it if the meaning changed. When a section matches your situation, open it with \`${READ_TOOL}\` before acting.`
-const NEXT_CONTENT = 'the known result so far, the next concrete action and how to tell when that action is complete'
+const NEXT_CONTENT = 'the current result, the next concrete action and how to tell when it is complete'
 
 const OWNER_RULES = `${OWNER_PLACEMENT}
 
-Group rules under ## headings. Keep one independent requirement per bullet. Remove exact duplicates. Never combine unrelated rules to meet a token budget. Preserve all active rules for their recipients. Follow knowledge placement for procedures (Runbooks), pitfalls (Experience) and explanations (Mechanisms). Keep shared project contracts in project docs. Write "none" when empty. Quote wording that determines the rule. ${OWNER_FORMAT}
+Use ## headings and one requirement per bullet. Keep all active rules for their recipients. Convert legacy free-form decisions in full on edit. Follow knowledge placement for procedures (Runbooks), pitfalls (Experience) and explanations (Mechanisms). Keep shared project contracts in project docs. Write "none" when empty. Quote wording that determines the rule. ${OWNER_FORMAT}
 
 \`\`\`md
 ## Project tools
@@ -76,8 +44,6 @@ Group rules under ## headings. Keep one independent requirement per bullet. Remo
 \`\`\`
 
 ${CLOSE_CASE} ${REVIEW_OWNER}`
-
-const OWNER_LEGACY = `A closed case settles an expiry condition when the rule names that closure. Keep an uncertain rule in force until it is clarified. Remove exact duplicates of standing instructions. Keep one-off requests in the letter or on the case card. An existing free-form record can cross its first shift and later shifts while it matches the latest saved decisions. Convert the whole record on edit.`
 
 const KNOWLEDGE_RULES = `At first verification, record what you would otherwise rediscover. Update an existing topic first. Keep one-offs on the case, hypotheses in Unverified, private details local and terms in \`glossary\`.
 
@@ -185,14 +151,6 @@ Unconfirmed: Do temporary collection points count?
 
 Write an article when a term comes up. Use one line per field. Means defines the term in one or two sentences. Add Variants for other spellings, Avoid for misleading names and Where for scope. Use English labels and the term's own language for its meaning. Flag an inferred meaning with Unconfirmed, ask the user and remove that line once confirmed.`
 
-const SHIFT_RULES = `\`map\` is how this project keeps its knowledge: rules written on the user's word — where each kind of knowledge goes, how the documents are kept — and a map of the documents the mod writes between its markers. The map lists each document the settings name — a folder of them, or one such as \`AGENTS.md\` — with its \`description:\` (frontmatter: what is in the file and when to open it) and its \`##\` sections. With \`archived: true\` in its frontmatter, the entry shows its path, archive status, description and pins. Use \`${OUTLINE_TOOL}\` for its sections. A document without a description shows as such — give it one. A folder or a document of the settings with nothing to list is named in the map as \`no such folder\`, \`no documents\` or \`no such file\`: the project has no docs there, do not go searching. With \`[docs] dirs = []\` project documentation is off. Local knowledge topics remain in the map and can be read with \`${READ_TOOL}\`.
-
-${SECTION_SUMMARIES}
-
-A \`> [!IMPORTANT]\` block in one of those documents is pinned: the map shows it under its document with its section, so it is in front of you in every session without opening the document. Pin only what you would get wrong in any task without it, in a line or two; change it in the document, never in the map. Nothing is pinned until you pin it. Past \`[docs] max_pinned\` the map says so and still shows every block — unpin what is not needed in every task.
-
-Those documents the mod keeps as you write them. After an Edit or a Write the map follows at once; with \`[docs] toc = true\` each document carries a toc between \`${TOC_START}\` and \`${TOC_END}\` under its \`# \` title, written by the mod from its \`##\` and \`###\` and the \`> \` line under a heading — never edit it by hand. The rest waits until the run is over, so a set of documents can be written in any order: with the next message the mod writes the tocs of the files you wrote — by any tool, a script's change is found by its file's stamp — and checks them, in one note — the tocs it wrote, so read such a file again before editing it, and the remarks: no description, a description or a file over the limits the settings set, a link to a document that is not there. The documents with remarks also come after a shift. Use \`${SETUP_TOOL}\` to list missing map summaries.`
-
 const FIND_KNOWLEDGE = `## When you start or return to a task
 
 The records after this introduction belong to the project. Use what is already in front of you. You do not need to read every file or request this guide before starting.
@@ -200,7 +158,7 @@ The records after this introduction belong to the project. Use what is already i
 - \`decisions\` holds project-wide user rules. Follow the rules for your role. If the user changes a standing requirement, revise the existing rule rather than adding a conflicting one. Read it in full before editing: the startup copy can be filtered. Remove expired rules. Keep one-off requests out of it. See ${GUIDE_TOOL}(section="user").
 - \`glossary\` explains what words mean here. If a familiar term has several possible meanings, check the agreed definition before choosing. Record a new project meaning when it is settled, not every technical term you encounter. See ${GUIDE_TOOL}(section="glossary").
 - \`map\` is an index of documents and reusable knowledge, not a list of everything you must read. Start with the symptom or decision in the request. Look at headings, the hints beside them and related topics marked ↳. A hint tells you where to look; open the source to find out what is true.
-- \`board\` holds shared goals and current focus. Use ${READ_TOOL}(name="board") unless supplied. Create missing boards with the format in ${GUIDE_TOOL}(section="board"). Keep the board short and current. Your next private step belongs in your letter, not on the shared board.
+- \`board\` holds shared goals and current focus. Use ${READ_TOOL}(name="board") unless supplied. ${BOARD_FORMAT} Your next private step belongs in your letter, not on the shared board.
 
 ### Open the part you need
 
@@ -248,7 +206,16 @@ Check the result against the request. Can the next reader find the corrected ins
 
 ### If the project uses cases and ideas
 
-An idea is a possibility to explore later. Use sft idea. A case tracks a piece of work, its acceptance criteria, decisions and verified result. Check cases.language with sft settings --json. Find the case with sft case list and read it with sft case show ID --json. Use the current card revision to save changes. Run sft for the command map or sft case edit --help for examples. Shift works without the CLI or a case.`
+An idea is a possibility to explore later. Use sft idea. A case tracks a piece of work, its acceptance criteria, decisions and verified result. Check cases.language with sft settings --json. Use sft case list, then sft case show ID --json. Save at the current revision. Use sft web --no-open for a workspace URL. Run sft for the command map or sft case edit --help for examples. Shift works without the CLI or a case.`
+
+export const LETTER_FORMAT = `Use four ## headings. Write "none" for empty sections.
+
+- **${LETTER_SECTIONS[0]}:** open with 2–3 short sentences on results and evidence in one paragraph (up to ${ABOUT_MAX} characters). This becomes the history description.
+- **${LETTER_SECTIONS[1]}:** ${NEXT_CONTENT}, with the case ID if applicable.
+- **${LETTER_SECTIONS[2]}:** what is still a hypothesis or has not been checked.
+- **${LETTER_SECTIONS[3]}:** constraints or details you cannot afford to lose.
+
+If needed, get the revision with ${RECORD_TOOL}(action="list", name="letter"). Save with ${RECORD_TOOL}(action="replace", name="letter", revision=…, lines="all", replacement=…). Use revision="new" for a missing internal letter. On conflict reread and reconcile. Edit file-backed letters directly.`
 
 function continueWork(level: SupportLevel) {
   const instructions =
@@ -258,19 +225,16 @@ function continueWork(level: SupportLevel) {
 
 Preparation is a checklist, not the shift itself. Check what you learned even if you changed no documents. Use review="updated" if you changed the reviewed material during this stretch, otherwise "no_changes_needed". Editing only the letter does not count.
 
-Example: if a shift is due, you corrected a procedure and you need the user to choose what happens next, save the letter, then call shift(letter="letter", after="wait", review="updated") alone. If refused, resolve the reported issue before trying again. After acceptance, send ${level === 2 ? 'your complete reply' : 'one line for continue or your complete reply for wait'} without further tool calls.
+Example: if a shift is due, you corrected a procedure and you need the user to choose what happens next, save the letter, then call shift(after="wait", review="updated") alone. If refused, resolve the reported issue before trying again. After acceptance, send ${level === 2 ? 'your complete reply' : 'one line for continue or your complete reply for wait'} without further tool calls.
 
 If asked to resume a specific shift, use only its matching letter. If it is missing, report the problem and stop automatic work.`
   return `## When the task outlasts this conversation
 
 ${level === 1 ? '' : MAIN_SHIFT + ' '}Workers and subagents keep a filtered map and limited Shift tools on resume. Subagents are read-only in Shift. Check what a helper reports before acting on it.
 
-Keep a short working letter when it would be hard to reconstruct your next step. Write it for yourself, assuming you will not have the conversation. The board tells you what the project is trying to achieve; the letter tells you where to pick up this task. Save it with ${RECORD_TOOL} and name="letter". For a draft before a shift is due, ${GUIDE_TOOL}(section="letter") gives the format. Give each of these four sections a ## heading:
+Keep a short working letter when it would be hard to reconstruct your next step. Write it for yourself, assuming you will not have the conversation.
 
-- **Where I am:** the result so far and what supports it.
-- **Next:** the next concrete action, the case ID if any and how to tell when you are done.
-- **Unverified:** what is still a hypothesis or has not been checked.
-- **Hold:** constraints or details you cannot afford to lose.
+${LETTER_FORMAT}
 
 ${instructions}
 
@@ -311,15 +275,7 @@ ${body}
 </${MOD}>`
 }
 
-const DOC_WRITING = `When you change what someone using or maintaining the project needs to know, update the relevant document in the same change, before taking the next item. When you encounter stale guidance, check the implementation and correct it within the project's knowledge rules. Keep descriptions and headings accurate so you can find the details again after a shift.
-
-1. Name the reader's question. If a message can arrive during a shift, for example, the reader needs to know whether the agent receives its letter before answering. Use the map to find the document that explains that behavior. Where enabled, use \`${MENTIONS_TOOL}\` once with all changed paths in \`files\` to catch other documents naming those files. A document can explain the behavior without naming the file.
-2. Rewrite the affected passage in place. Say what happens, under which conditions, and why the distinction matters. Put exact commands and limits with the interface they belong to. For example, attach a character limit to the specific field and file. Link other mentions to that passage. Create a document when a distinct topic has no home. Give it a short \`description:\` saying what question it answers and when to open it. For example: "Which message reaches the agent first. Read before changing delivery during a shift." Use \`##\` headings a reader can choose from the map, such as "Messages received during a shift". Verify any command, field name or limit you publish against its source.
-3. Keep durable behavior in its document. Update Current focus when the change affects what other chats should do during this stage. For example, while two adapters still deliver messages in different orders, say which adapter needs the ordering check. Retire the line once both pass.
-4. When the user gives a decision, find earlier wording on the same subject. Name the scope (project, harness, task or field), fold refinements into the existing rule, and keep a quote where its wording matters. Recover an ambiguous reference from its source when possible. Ask if the evidence leaves two meanings that would lead to different actions.
-5. When a design is superseded and its rationale is still useful, mark the reference \`archived: true\` and describe when to consult it. Keep current instructions in the active document. Read the resulting map entry as a new agent would: can you find the right document and tell when its instructions apply? Edit the description, heading or section summary that needs clarification.`
-
-export const GRAPH_LAYOUT = `Default internal Markdown records live in .shift/history.db. Each chat writes its own letter. Use Shift names for records, paths for project documents. An explicit project file source, or commit = true, stays file-backed. .shift/history.db stores letters and versioned project records for retained shifts. Copy the whole project with all writers stopped to transfer both stores and configured files.`
+export const GRAPH_LAYOUT = `Default internal Markdown records live in the SQLite archive at .shift/history.db. Each chat writes its own letter. Use Shift names for records, paths for project documents. An explicit project file source, or commit = true, stays file-backed. .shift/history.db stores letters and versioned project records for retained shifts. Copy the whole project with all writers stopped to transfer both stores and configured files.`
 
 function editingRules(managed: boolean) {
   const mapped = managed ? ` For existing mapped documents use ${READ_TOOL}(path, numbered=true).` : ''
@@ -333,52 +289,19 @@ For a draft use checkout, edit the returned file, then apply with its revision. 
 }
 const DOC_FORMAT = `Managed documentation. Follow the knowledge rules in \`map\`. Give each mapped document a frontmatter description saying when to open it. Group topics under ## headings. ${SECTION_SUMMARIES}
 
-Update the relevant passage when behavior changes. Verify commands and limits. Where enabled, pass all changed paths to ${MENTIONS_TOOL} in one files array. Keep pins (> [!IMPORTANT]) brief and essential. Shift generates the map and any enabled table of contents. Leave both to Shift. Use ${SETUP_TOOL} for missing summaries and the records section for detailed writing guidance. If the user requests a switch to Shadow Docs with cleanup, preview sft shadow-import --clean and review the plan before applying it with --revision.`
-
-function recordGuide(managed: boolean | 'shadow') {
-  return [
-    '## What goes where',
-    GRAPH_LAYOUT,
-    editingRules(!!managed),
-    `Write the next step in the letter. ${TASK_TRACKING}`,
-    BOARD_RULES,
-    OWNER_RULES,
-    OWNER_LEGACY,
-    GLOSSARY_RULES,
-    KNOWLEDGE_RULES,
-    MECHANISM_RULES,
-    ...(managed === 'shadow' ? [SHADOW_DOCS] : managed ? [SHIFT_RULES, DOC_WRITING] : [NATIVE_DOCS]),
-  ].join('\n\n')
-}
-export const GUIDE_RECORDS = recordGuide(true)
-const LETTER_FORMAT = `Write the letter with four nonempty sections under ## headings. Write "none" where empty.
-${described(LETTER_SECTIONS, {
-  'Where I am': `open with 2–3 short sentences in one paragraph (up to ${ABOUT_MAX} characters) describing the work, evidence and current state. It becomes the history description`,
-  Next: `include the case ID if applicable, ${NEXT_CONTENT}`,
-  Unverified: 'what still needs evidence',
-  Hold: 'details and constraints to keep through the shift',
-})}
-
-Use the latest revision of your working letter or get it with shift_record(action="list", name="letter"). Save with shift_record(action="replace", name="letter", revision=…, lines="all", replacement=…). Use revision="new" for a missing internal letter. On conflict reread and reconcile. Edit file-backed letters directly.`
-function letterRules(level: SupportLevel) {
-  if (level === 1)
-    return `${LETTER_FORMAT}
-
-${MEMORY_ONLY}`
-  return LETTER_FORMAT
-}
+Update the relevant passage when behavior changes. Verify commands and limits. Where enabled, pass all changed paths to ${MENTIONS_TOOL} in one files array. A > [!IMPORTANT] block in the document appears on every startup map. Keep pins brief and essential. Check max_pinned warnings. Shift generates the map and any enabled table of contents. Leave both to Shift. Use ${SETUP_TOOL} for missing summaries. With toc enabled, reread changed files after Shift updates their contents lists. Mark superseded references archived: true and explain when to consult them. Use ${OUTLINE_TOOL} to browse their headings. If the user requests a switch to Shadow Docs with cleanup, preview sft shadow-import --clean and review the plan before applying it with --revision.`
 
 export function preparedLetter(level: 2 | 3) {
   const mode = level === 2 ? WAIT_ONLY : "Choose continue for autonomous work and wait for the user's input."
   return `${LETTER_FORMAT}
 
-Call shift alone with letter="letter", after and review. ${REVIEW_DESCRIPTION} ${mode} After acceptance send ${level === 2 ? 'your complete answer' : 'one line for continue or your complete answer for wait'} immediately, without further tools.`
+Shift uses this working letter. Call shift alone with after and review. ${REVIEW_DESCRIPTION} ${mode} After acceptance send ${level === 2 ? 'your complete answer' : 'one line for continue or your complete answer for wait'} immediately, without further tools.`
 }
 function flow(level: SupportLevel) {
   if (level === 1)
     return `## Working memory
 
-${MEMORY_ONLY} For the working letter format see ${GUIDE_TOOL}(section="letter").
+${MEMORY_ONLY}
 
 Check Next against the current board and the user's request after a reset. Use shift_history to inspect existing saved shifts.`
   return `## Recovery and saved shifts
@@ -392,16 +315,13 @@ List saved shifts with shift_history. For an older page, pass the oldest listed 
 export const GUIDE_FLOW = flow(3)
 
 export const GUIDES: Record<(typeof GUIDE_SECTIONS)[number], string> = {
-  board: BOARD_RULES,
   user: OWNER_RULES,
   glossary: GLOSSARY_RULES,
   knowledge: KNOWLEDGE_RULES,
   mechanism: MECHANISM_RULES,
   docs: DOC_FORMAT,
   editing: editingRules(true),
-  letter: LETTER_FORMAT,
   flow: GUIDE_FLOW,
-  records: GUIDE_RECORDS,
   migration: UPGRADE_GUIDE,
 }
 
@@ -414,16 +334,13 @@ export function guideFor(
 ): string {
   if (section === 'migration') return UPGRADE_GUIDE
   const place = (text: string) => (files ? atPlaces(text, files) : text)
-  if (section === 'letter') return place(letterRules(level))
   if (section === 'flow') return place(flow(level))
   if (managed === 'shadow') {
     if (section === 'docs') return place(SHADOW_DOCS)
-    if (section === 'records') return place(recordGuide(managed))
   }
   if (!managed) {
     if (section === 'docs') return place(NATIVE_DOCS)
     if (section === 'editing') return place(editingRules(false))
-    if (section === 'records') return place(recordGuide(false))
   }
   return place(GUIDES[section])
 }

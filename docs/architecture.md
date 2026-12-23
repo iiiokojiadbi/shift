@@ -113,7 +113,7 @@ sequenceDiagram
   participant T as tools.ts
   participant L as loop.ts
   participant F as flows.ts
-  A->>H: shift(letter, after, review)
+  A->>H: shift(after, review)
   H->>T: run(raw, call)
   T->>F: acceptShift(project) — checks, snapshot, about.md pending
   F-->>T: { result, shift }
@@ -141,7 +141,7 @@ The diagram shows a successful shift. `afterTurn` claims the accepted ID and sta
 
 A host that can take input back uses `holdOwner` to preserve the text and attachments together. A prompt hook that can wait uses `awaitShift` to carry the letter on the user's turn. A durable hook can park a wait before settlement through `parkWait`. For continue, the core distinguishes synchronous admission, queued delivery with a later receipt and a separate prompt hook that can claim the letter before a wake. An unsuccessful turn start leaves the completed snapshot intact. The host stores the offer in its own session or branch and supplies matching admission evidence before Shift clears the corresponding wait.
 
-For a shift using the chat’s private working letter, acceptance binds the snapshot to that letter’s channel, revision and content hash. Delivery may use a different key, for example after a branch change. When preparing the return message, the archive compares the snapshot with the current private letter while listing earlier shifts. A different content hash on the same channel prompts the agent to read its working letter. The response carries only the comparison result. A different channel, shared fallback or missing source gives no evidence of an edit.
+The [input parser](../core/src/input.ts) resolves an omitted letter to the working letter, just as it does for the older explicit name. The adapter applies the same project boundary check to the resolved path. A legacy path still selects that exact file. For a shift using the chat’s private working letter, acceptance binds the snapshot to that letter’s channel, revision and content hash. Delivery may use a different key, for example after a branch change. When preparing the return message, the archive compares the snapshot with the current private letter while listing earlier shifts. A different content hash on the same channel prompts the agent to read its working letter. The response carries only the comparison result. A different channel, shared fallback or missing source gives no evidence of an edit.
 
 Only a matching acknowledgement or a completed shift that carried the letter advances the channel’s comparison baseline. Use the accepted version even if the agent edited its working letter in the meantime. The baseline survives history rotation. See [unassisted recovery](hints.md#the-rule).
 

@@ -21,13 +21,19 @@ function optional(raw: Record<string, unknown>, key: string): string | null {
   return text(raw, key) === '' ? null : text(raw, key)
 }
 
-export function parseShiftInput(raw: Record<string, unknown>): ShiftInput | string {
+// Older histories can still supply a name or a project path. Only omission selects the default.
+export function shiftLetterPath(raw: Record<string, unknown>): string {
+  if (raw.letter === undefined) return LETTER
   const requested = text(raw, 'letter')
-  const letter = requested === 'letter' ? LETTER : requested
+  return requested === 'letter' ? LETTER : requested
+}
+
+export function parseShiftInput(raw: Record<string, unknown>): ShiftInput | string {
+  const letter = shiftLetterPath(raw)
   const after = raw.after
   const review = raw.review
   if (!isShiftReview(review)) return SHIFT_REVIEW_REQUIRED
-  if (letter === '') return `letter is empty: write your working letter and pass letter="letter".`
+  if (letter === '') return `Invalid letter. Save your working letter and retry with after and review.`
   if (!isOneOf(AFTER, after)) return `after must be ${quote(AFTER, ' or ')}.`
   if (raw.about !== undefined && typeof raw.about !== 'string') return 'about must be a string.'
   const about = raw.about?.trim()

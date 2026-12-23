@@ -84,6 +84,8 @@ test('built-in instructions separate startup profiles from the main guide withou
   await view.getByRole('button', { name: 'Исходный текст' }).click()
   const source = view.locator('pre')
   assert.equal(await source.textContent(), preview.main[3])
+  assert.match(await source.textContent(), /## Current focus/)
+  assert.match(await source.textContent(), /Where I am/)
   await choose(0, 'Main · уровень 2')
   assert.match(await source.textContent(), /after="wait" only/)
   await choose(0, 'Worker · чтение')
@@ -97,19 +99,17 @@ test('built-in instructions separate startup profiles from the main guide withou
   assert.equal(await source.textContent(), preview.main[2].split('\n').slice(1, -1).join('\n'))
   await choose(0, 'Main · уровень 3')
   assert.equal(
-    preview.guides.some(row => row.section === 'terms'),
+    preview.guides.some(row => ['terms', 'letter', 'board', 'records'].includes(row.section)),
     false,
   )
   await choices.last().click()
   const topics = await page.getByRole('option').allInnerTexts()
   assert.ok(topics.every(label => label.trim()))
-  assert.ok(!topics.includes('Термины Shift'))
+  for (const hidden of ['Термины Shift', 'Цели и текущая работа', 'Письмо', 'Справочник по записям']) assert.ok(!topics.includes(hidden))
   await page.getByRole('option', { name: 'Восстановление и история', exact: true }).click()
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 320)
   assert.match(await source.textContent(), /shift_history/)
   assert.doesNotMatch(await source.textContent(), /Where I am/)
-  await choose(1, 'Письмо')
-  assert.match(await source.textContent(), /Where I am/)
   await choose(1, 'Знания')
   assert.match(await source.textContent(), /^Knowledge placement: split\./)
   assert.match(await source.textContent(), /runbook:<subject>/)

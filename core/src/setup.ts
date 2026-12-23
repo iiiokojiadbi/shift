@@ -1,6 +1,6 @@
 import { docsReport } from './docs'
 import { currentWorkProblem, sessionFiles, staleLayout } from './flows'
-import { GUIDE_TOOL, MOD, SETTINGS } from './layout'
+import { MOD, SETTINGS } from './layout'
 import { formatK } from './markdown'
 import { migrationChecks, migrationInventory } from './migration'
 import { OWNER_HIGH, OWNER_REVIEW, ownerBudget } from './owner-budget'
@@ -9,6 +9,7 @@ import { DEFAULT_SETTINGS, SETTING_KEYS, settingValue } from './settings'
 import { readRecords } from './store'
 import { GRAPH_LAYOUT } from './texts/doctrine'
 import { fileBlock } from './texts/prompts'
+import { BOARD_FORMAT } from './texts/terms'
 import { sessionDoctrine } from './tools'
 import type { SupportLevel } from './types'
 
@@ -124,7 +125,7 @@ async function recordsState(project: Project): Promise<string> {
   const stale = await staleLayout(project)
   if (stale !== null) return stale
   const work = await readRecords(project)
-  if (work === null) return `No board yet: create the board using ${GUIDE_TOOL}(section="board") before the first shift.`
+  if (work === null) return `No board yet: create the board before the first shift. ${BOARD_FORMAT}`
   const problem = await currentWorkProblem(project, work)
   return problem === null
     ? 'They pass every check a shift makes of the records, but whether anything changed since the last shift; the letter is checked by the shift itself.'

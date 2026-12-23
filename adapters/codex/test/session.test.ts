@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, expect, test } from 'bun:test'
-import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, symlink, unlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { BOARD, LETTER, OWNER } from '../../../core/test/data'
 import { nodeStore } from '../../npm/store'
@@ -63,6 +63,11 @@ test('a scripted edit refreshes pins in the map and names only the affected sect
   expect(mixed).toContain(reply)
   await expect(session.tool('shift', { letter: '../outside', review: 'no_changes_needed' }, 'turn')).rejects.toThrow('inside this project')
   await expect(session.tool('shift', { letter: 'letter', after: 'wait' }, 'turn')).rejects.toThrow('Pass review')
+  const outside = join(await scratch('outside'), 'letter.md')
+  await writeFile(outside, LETTER)
+  await symlink(outside, join(records, 'letter.md'))
+  await expect(session.tool('shift', { after: 'wait', review: 'updated' }, 'turn')).rejects.toThrow('inside this project')
+  await unlink(join(records, 'letter.md'))
   await writeFile(join(records, 'settings.toml'), 'enabled = false')
   await session.ownerRequest('turn/start', { input: [] })
   expect(calls[2]?.additionalContext).toBeUndefined()
@@ -135,7 +140,7 @@ test('interruption releases the owner request without compacting and a retry del
     () => {},
   )
   try {
-    const args = { letter: 'letter', after: 'continue', review: 'updated' }
+    const args = { after: 'continue', review: 'updated' }
     session.event('turn/started', { turn: { id: 'first' } })
     await session.tool('shift', args, 'first')
     const input = [

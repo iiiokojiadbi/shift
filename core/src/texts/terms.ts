@@ -1,6 +1,8 @@
-import { TOOL } from '../layout'
+import { BOARD_MAX_LINES, BOARD_SECTIONS, TOOL } from '../layout'
 import type { SupportLevel } from '../types'
 import { REVIEW_SCOPE } from './tools'
+
+export const BOARD_FORMAT = `List outcomes under ## ${BOARD_SECTIONS[0]}. Under ## ${BOARD_SECTIONS[1]} keep only active work and conditions that affect other chats. Record results on the case before removing finished work. No dates, at most ${BOARD_MAX_LINES} lines. Write "none" for empty sections.`
 
 export const MAIN_SHIFT = 'Only the main chat can shift.'
 export const MEMORY_ONLY =
@@ -21,5 +23,5 @@ export function shiftTerms(shadow: boolean) {
 
 export function shiftCycle(level: SupportLevel) {
   if (level === 1) return MEMORY_ONLY
-  return `Shift only on request or a hint. A soft hint allows a shift between stages. At the final hint shift now. Call ${TOOL}(action="prepare") alone. Review ${REVIEW_SCOPE}. Update records, use the returned format to finish the letter and call ${TOOL} alone with letter, after and review. ${level === 2 ? WAIT_ONLY : 'Use after="wait" for input or "continue" to resume automatically.'} End the turn immediately on acceptance.`
+  return `Shift only on request or a hint. A soft hint allows a shift between stages. At the final hint shift now. Call ${TOOL}(action="prepare") alone. Review ${REVIEW_SCOPE}. Update records, use the returned format to finish the letter and call ${TOOL} alone with after and review. ${level === 2 ? WAIT_ONLY : 'Use after="wait" for input or "continue" to resume automatically.'} End the turn immediately on acceptance.`
 }

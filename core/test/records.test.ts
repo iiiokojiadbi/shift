@@ -9,6 +9,7 @@ import {
   FRESH_GAUGE,
   frontmatter,
   knowledgeMap,
+  LETTER as WORKING_LETTER,
   LETTER_SECTIONS,
   OUTCOME,
   parseHistoryCount,
@@ -28,6 +29,15 @@ import { checkOwner } from '../src/records'
 import { BOARD, boardWith, check, LETTER, OWNER, TRAPS, WORK } from './fixtures'
 
 // The checks of the records, about.md and the history, the hint rule and the texts: pure logic over plain values.
+
+test('a shift uses the working letter unless an older caller supplied a path', () => {
+  const input = { after: 'wait', review: 'updated' } as const
+  const normal = { ...input, letter: WORKING_LETTER }
+  expect(parseShiftInput(input)).toEqual(normal)
+  expect(parseShiftInput({ ...input, letter: 'letter' })).toEqual(normal)
+  expect(parseShiftInput({ ...input, letter: null })).toContain('letter')
+  expect(parseShiftInput({ ...input, letter: 3 })).toContain('letter')
+})
 
 test('parseShiftInput refuses an empty letter, an unknown after and a bad about', () => {
   expect(parseShiftInput({ letter: ' ', after: 'wait', review: 'updated', about: 'a' })).toContain('letter')

@@ -62,9 +62,7 @@ for (const mode of ['continue', 'wait', 'continue twice', 'continue with owner',
                   call_id: `fixture-call-${step}`,
                   namespace: 'mcp__shift',
                   name: shiftCall ? 'shift' : 'shift_status',
-                  arguments: JSON.stringify(
-                    shiftCall ? { after: mode.startsWith('wait') ? 'wait' : 'continue', letter: 'letter', review: 'updated' } : {},
-                  ),
+                  arguments: JSON.stringify(shiftCall ? { after: mode.startsWith('wait') ? 'wait' : 'continue', review: 'updated' } : {}),
                 }
               : {
                   type: 'message',

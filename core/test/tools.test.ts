@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test'
 import { countTokens } from 'gpt-tokenizer/encoding/o200k_base'
 import { readWorkerContext, sessionFiles, tasksView, workerMemory } from '../src/flows'
-import { ABOUT_MAX, EMPTY_BOARD, LETTER_SECTIONS } from '../src/layout'
+import { ABOUT_MAX, BOARD_MAX_LINES, BOARD_SECTIONS, EMPTY_BOARD, LETTER_SECTIONS } from '../src/layout'
 import { FRESH_LOOP, type Loop, type LoopState } from '../src/loop'
 import type { Project } from '../src/project'
 import { loadProject } from '../src/project'
@@ -58,14 +58,17 @@ test('every row has its texts; the docs tools only where the mod keeps docs, non
 
 test('simplified schemas keep old inputs out of new menus', async () => {
   const properties = (name: string) => tool(name).schema.properties as Record<string, { enum?: string[] }>
-  expect(properties('shift_guide').section?.enum).not.toContain('terms')
-  expect(properties('shift_setup').section?.enum).not.toContain('sbd')
+  for (const hidden of ['terms', 'board', 'letter', 'records']) expect(properties('shift_guide').section?.enum).not.toContain(hidden)
+  expect(properties('shift_setup').section?.enum).toEqual(['backup', 'migration'])
+  expect(properties('shift').action?.enum).toEqual(['prepare'])
+  expect(properties('shift')).not.toHaveProperty('letter')
   expect(properties('shift')).not.toHaveProperty('about')
   expect(properties('docs_mentioning')).not.toHaveProperty('file')
   const call = callOn(await memoryProject(started()))
   const setup = tool('shift_setup')
   const tasks = await setup.run({ section: 'tasks' }, call)
   expect(tasks).toHaveProperty('result')
+  expect(await setup.run({ section: 'runtime' }, call)).toEqual({ result: 'SQLite archive' })
   expect(await setup.run({ section: 'sbd' }, call)).toEqual(tasks)
 })
 
@@ -158,7 +161,7 @@ test('a run parses its arguments and refuses; only the main agent shifts, once a
 })
 
 test('blank legacy descriptions use the checked opening paragraph while explicit descriptions take precedence', async () => {
-  const input = { letter: 'letter', after: 'wait', review: 'updated' }
+  const input = { after: 'wait', review: 'updated' }
   const project = (letter = LETTER) => memoryProject(started({ [`${R}/letter.md`]: letter, [`${R}/USER.md`]: OWNER }))
   for (const [extra, expected] of [
     [{}, 'fixing tests'],
@@ -263,6 +266,7 @@ test('the shift schema, refusal and preparation share the same scope for review'
     const prepared = await shift.run({ action: 'prepare' }, context)
     if ('deny' in guide || 'deny' in prepared || 'deny' in flow) throw Error('Missing shift guidance')
     expect(prepared.result).toContain(guide.result)
+    expect(prepared.result).not.toContain('letter="letter"')
     expect(prepared.result).toContain(review.description)
     expect(prepared.result).not.toContain('shift_guide')
     expect(prepared.result.includes('after="wait" only')).toBe(level === 2)
@@ -474,6 +478,14 @@ test('the introduction matches the current documentation mode and shift level', 
       const full = await tool('shift_guide').run({}, call)
       if ('deny' in terms || 'deny' in full) throw Error('Guide unavailable')
       expect(terms).toEqual(full)
+      expect(await tool('shift_guide').run({ section: 'records' }, call)).toEqual(full)
+      for (const heading of BOARD_SECTIONS) expect(full.result).toContain(`## ${heading}`)
+      expect(full.result).toContain(`${BOARD_MAX_LINES} lines`)
+      expect(full.result).toContain(`${ABOUT_MAX} characters`)
+      expect(full.result).toContain('sft web --no-open')
+      expect(full.result).toContain('lines="all"')
+      expect(full.result).not.toMatch(/section="(terms|board|records|letter|runtime|tasks)"|letter="letter"|action="execute"/)
+      if (level > 1) expect(full.result).toContain('shift(after="wait", review="updated")')
       expect(full.result).toBe(doctrineBody)
       expect(full.result.includes('shift(action="prepare")')).toBe(level !== 1)
       expect(full.result.includes('"continue"')).toBe(level === 3)
@@ -503,6 +515,7 @@ test('role instructions explain Shift access without any project decisions', asy
   const guide = await tool('shift_guide').run({ section: 'user' }, callOn(project))
   if ('deny' in guide) throw Error(guide.deny)
   expect(guide.result).toContain('Record what the user requires. Omit explanations of Shift defaults.')
+  expect(guide.result).toContain('only if its condition names that closure')
 })
 
 test('Shadow Docs explains the map at startup and teaches navigation on demand', async () => {
@@ -524,14 +537,12 @@ test('Shadow Docs explains the map at startup and teaches navigation on demand',
   expect(sub).toContain('Report missing descriptions')
   expect(sub).not.toMatch(/annotate|action="pin"|action="selective"/)
   expect(doctrine).toContain('shift_guide(section="docs")')
-  for (const section of ['docs', 'records']) {
-    const reply = await tool('shift_guide').run({ section }, callOn(project))
-    if ('deny' in reply) throw Error(reply.deny)
-    expect(reply.result).toContain('without a background watcher')
-    expect(reply.result).toContain('section="Users → Refresh"')
-    expect(reply.result).toContain('lines="remove"')
-    expect(reply.result).not.toContain('links to managed docs')
-  }
+  const reply = await tool('shift_guide').run({ section: 'docs' }, callOn(project))
+  if ('deny' in reply) throw Error(reply.deny)
+  expect(reply.result).toContain('without a background watcher')
+  expect(reply.result).toContain('section="Users → Refresh"')
+  expect(reply.result).toContain('lines="remove"')
+  expect(reply.result).not.toContain('links to managed docs')
 })
 
 test('line edit guidance distinguishes a single batch from consecutive saves', async () => {
@@ -564,12 +575,8 @@ test('size table shows only sizes and the three newest available letters', async
   expect(report.result).not.toContain('Private sample')
   expect(report.result).not.toContain('s-0000000000000001')
   expect(report.result).toContain('Session + continue')
-  for (const section of ['flow', 'records']) {
-    const result = await tool('shift_guide').run({ section }, callOn(project))
-    if (!('result' in result)) throw Error('missing guide')
-    expect(result.result.includes('## Recovery and saved shifts')).toBe(section === 'flow')
-    expect(result.result.includes('## What goes where')).toBe(section === 'records')
-  }
+  const flow = await tool('shift_guide').run({ section: 'flow' }, callOn(project))
+  expect(flow).toMatchObject({ result: expect.stringContaining('## Recovery and saved shifts') })
 })
 
 test('the standing instructions route to small topics without repeating the catalog or requiring a full guide', async () => {
@@ -589,13 +596,11 @@ test('the standing instructions route to small topics without repeating the cata
     expect(text).not.toMatch(/once per project|before your first shift/i)
   }
   const topics = {
-    board: 'Current focus',
     user: 'Permanent worker',
     glossary: 'Variants:',
     knowledge: 'runbook',
     docs: '<!-- shift:summary',
     editing: 'lines="7-12"',
-    letter: 'lines="all"',
   }
   const schema = guide.schema as { properties: { section: { enum: string[] } } }
   for (const [section, detail] of Object.entries(topics)) {
@@ -616,10 +621,6 @@ test('the standing instructions route to small topics without repeating the cata
         '**Do.**',
       ])
         expect(result.result).toContain(cue)
-    }
-    if (section === 'letter') {
-      for (const heading of LETTER_SECTIONS) expect(result.result).toContain(heading)
-      expect(result.result).toContain(`${ABOUT_MAX} characters`)
     }
   }
   const intro = await guide.run({}, callOn(project))
@@ -1055,7 +1056,7 @@ test('every main level maintains project knowledge even when shifts are restrict
     const guide = await tool('shift_guide').run({ section: 'letter' }, call)
     if (!('result' in guide)) throw Error(guide.deny)
     expect(guide.result).toContain('Where I am')
-    expect(guide.result.includes('Do not call shift')).toBe(level === 1)
+    expect(start.doctrine).toContain(guide.result)
     if (level === 3) continue
     expect(start.doctrine).toContain('Shift level ' + level)
     const input = { letter: 'letter', review: 'updated', after: 'continue' }

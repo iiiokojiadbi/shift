@@ -15,6 +15,7 @@ import {
   initialMap,
   loadProject,
   type Looks,
+  parseShiftInput,
   type Project,
   readMapped,
   readWorkerContext,
@@ -198,6 +199,28 @@ test('fresh records survive a shift with the task workspace offline and no loose
   expect(await readdir(join(root, '.shift/drafts'))).toEqual([])
   expect(await edit(root, { name: 'letter' }, 'other')).toContain('Record missing')
 }, 15_000)
+test('omitting the letter uses the active chat even when another chat saved more recently', async () => {
+  const root = await scratch('private-letters')
+  await begin(root)
+  await applyText(root, 'board', BOARD)
+  const input = parseShiftInput({ after: 'wait', review: 'updated' })
+  if (typeof input === 'string') throw Error(input)
+  for (const actor of ['first', 'second']) {
+    await edit(
+      root,
+      { action: 'replace', name: 'letter', revision: 'new', lines: 'all', replacement: LETTER.replace('HOLD-THIS', actor) },
+      actor,
+    )
+  }
+  for (const actor of ['first', 'second']) {
+    const p = await project(root, actor)
+    const accepted = await acceptShift(p, { input, sessionId: actor, at: 1 })
+    if ('deny' in accepted) throw Error(accepted.deny)
+    expect(accepted.shift.hold).toBe(actor)
+    await settleShift(p, { shift: accepted.shift, before: 100, after: 1 })
+  }
+})
+
 test.each([false, true])('manual restore keeps an unimported letter readable with commit = %p', async commit => {
   const root = await scratch('file-letter')
   const dir = join(root, '.shift')

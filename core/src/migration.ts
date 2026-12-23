@@ -128,7 +128,7 @@ export async function migrationChecks(project: Project, rows: string[]) {
   const work = await readRecords(project)
   if (!work) return 'Missing board. Recover current goals and focus before shifting.'
   const { files } = project.settings
-  if (checkBoard(work.board)) return 'Review board format with shift_guide(section="board").'
+  if (checkBoard(work.board)) return 'Review the board format in the shift_guide() introduction.'
   if (checkGlossary(work.glossary, files.glossary))
     return `Review glossary format at ${files.glossary} with shift_guide(section="glossary").`
   const invalid = work.knowledge.filter(file => checkKnowledge(file)).map(file => file.name)

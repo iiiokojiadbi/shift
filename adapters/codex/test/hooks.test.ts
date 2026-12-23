@@ -1140,9 +1140,12 @@ test('direct calls with a daemon preserve worker restrictions and independent no
   })
   try {
     const shared = await mcp({ id: 1, method: 'tools/list' })
-    expect(shared.tools.find((tool: { name: string }) => tool.name === 'shift').inputSchema).toMatchObject({
-      properties: { action: { enum: ['prepare', 'execute'] }, review: { enum: ['updated', 'no_changes_needed'] } },
-    })
+    const schema = (name: string) => shared.tools.find((tool: { name: string }) => tool.name === name).inputSchema.properties
+    expect(schema('shift').action.enum).toEqual(['prepare'])
+    expect(schema('shift').review.enum).toEqual(['updated', 'no_changes_needed'])
+    expect(schema('shift')).not.toHaveProperty('letter')
+    expect(schema('shift_setup').section.enum).toEqual(['backup', 'migration'])
+    for (const old of ['letter', 'board', 'records']) expect(schema('shift_guide').section.enum).not.toContain(old)
     expect((await mcp(call('shift_status'))).isError).toBeUndefined()
     expect(await mcp(call('shift_record', { action: 'import' }, 'child', 'scope'))).toMatchObject({ isError: true })
     expect((await mcp(call('doc_outline', { path: 'docs/example.md' }, 'child', 'scope'))).content[0].text).toContain('A fixture')
@@ -1569,31 +1572,30 @@ test('child hooks restore shared records once per completed replacement without 
   expect(await hook('UserPromptSubmit')).not.toContain('worker instructions')
 })
 
-test('an editable worker sees new mapped documents on ordinary hooks, but a restricted worker does not', async () => {
-  for (const restricted of [true, false]) {
-    const { root, home, transcript } = await fixture(true)
-    await writeFile(join(root, '.shift/settings.toml'), '[docs]\ndirs=[]\nshadow=["docs"]')
-    const dir = join(home, 'roles')
-    const observe = async (event: string) => {
-      const result = await runHook(
-        { hook_event_name: event, session_id: 'profile', cwd: root, transcript_path: transcript, tool_name: 'Bash' },
-        dir,
-        join(dir, 'profile.json'),
-        {
-          env: name => (name === 'HC_TERMINAL_ID' ? 't3' : undefined),
-          run: async () => JSON.stringify({ address: 't3', state: 'live', parent: 't1' }),
-          clients: async () => (restricted ? '[clients]\ncodex = "sub"' : undefined),
-        },
-      )
-      return String(result.hookSpecificOutput?.additionalContext ?? '')
-    }
-    await observe('SessionStart')
-    await writeFile(join(root, 'docs/new.md'), '# New')
-    const update = await observe('PreToolUse')
-    expect(update).toContain('docs/new.md')
-    expect(update.includes('New: docs/new.md')).toBe(!restricted)
-    expect(await observe('UserPromptSubmit')).not.toContain('New: docs/new.md')
+test.each(['restricted', 'editable'])('%s worker observes new mapped documents on ordinary hooks', async access => {
+  const restricted = access === 'restricted'
+  const { root, home, transcript } = await fixture(true)
+  await writeFile(join(root, '.shift/settings.toml'), '[docs]\ndirs=[]\nshadow=["docs"]')
+  const dir = join(home, 'roles')
+  const observe = async (event: string) => {
+    const result = await runHook(
+      { hook_event_name: event, session_id: 'profile', cwd: root, transcript_path: transcript, tool_name: 'Bash' },
+      dir,
+      join(dir, 'profile.json'),
+      {
+        env: name => (name === 'HC_TERMINAL_ID' ? 't3' : undefined),
+        run: async () => JSON.stringify({ address: 't3', state: 'live', parent: 't1' }),
+        clients: async () => (restricted ? '[clients]\ncodex = "sub"' : undefined),
+      },
+    )
+    return String(result.hookSpecificOutput?.additionalContext ?? '')
   }
+  await observe('SessionStart')
+  await writeFile(join(root, 'docs/new.md'), '# New')
+  const update = await observe('PreToolUse')
+  expect(update).toContain('docs/new.md')
+  expect(update.includes('New: docs/new.md')).toBe(!restricted)
+  expect(await observe('UserPromptSubmit')).not.toContain('New: docs/new.md')
 })
 
 test('resume retries a changed permission or support level until the new instructions reach history', async () => {

@@ -15,21 +15,7 @@ import {
   workerAccess,
 } from './docs'
 import { renderHistory } from './history'
-import {
-  ABOUT_MAX,
-  BOARD,
-  BOARD_KEY,
-  DIR,
-  GUIDE_TOOL,
-  HOLD,
-  KNOWLEDGE,
-  LEGACY_USER,
-  LETTER,
-  LETTER_SECTIONS,
-  NAMES,
-  OWNER,
-  SETTINGS,
-} from './layout'
+import { ABOUT_MAX, BOARD, BOARD_KEY, DIR, HOLD, KNOWLEDGE, LEGACY_USER, LETTER, LETTER_SECTIONS, NAMES, OWNER, SETTINGS } from './layout'
 import { formatK, frontmatter, openingParagraph, sections, textFingerprint } from './markdown'
 import { budgetNotice, ownerSnapshot, type OwnerTotals } from './owner-budget'
 import { basename, dirname, join, resolvePath } from './paths'
@@ -53,6 +39,7 @@ import {
   waitContext,
 } from './texts/prompts'
 import { CONTINUING, NOT_MADE, UNCONFIRMED, UNSETTLED, WAITING } from './texts/rows'
+import { BOARD_FORMAT } from './texts/terms'
 import type { HandedBack, PendingShift, SessionFile, Settled, ShiftInput, WaitNote, Work } from './types'
 import { sourceOf } from './working'
 
@@ -243,7 +230,8 @@ export async function acceptShift(project: Project, call: ShiftCall): Promise<{ 
   const stale = await staleLayout(project)
   if (stale !== null) return { deny: stale }
   const letter = await store.read(resolvePath(root, input.letter))
-  if (letter === null) return { deny: `No letter found. Write the letter using ${GUIDE_TOOL}(section="letter") and call again.` }
+  if (letter === null)
+    return { deny: `No letter found. Save your working letter using the format from shift(action="prepare") and try again.` }
   const letterProblem = checkLetter(letter)
   if (letterProblem !== null) return { deny: letterProblem }
 
@@ -258,7 +246,7 @@ export async function acceptShift(project: Project, call: ShiftCall): Promise<{ 
   if ('deny' in kept) return kept
   if (settings.enabled) await refreshDocs(project)
   const work = await readRecords(project)
-  if (work === null) return { deny: `No board: create the board using ${GUIDE_TOOL}(section="board") and call again.` }
+  if (work === null) return { deny: `No board. Create it before retrying. ${BOARD_FORMAT}` }
   const entries = await savedEntries(project)
   const workProblem = await currentWorkProblem(project, work, entries)
   if (workProblem !== null) return { deny: workProblem }

@@ -23,23 +23,12 @@ export function resultHeader(label: string, index: number, count: number) {
 export const REVIEW_SCOPE = 'affected documentation, section summaries, user decisions and knowledge'
 export const REVIEW_DESCRIPTION = `Review ${REVIEW_SCOPE}, including procedures and pitfalls or mechanisms verified this stretch. Use updated for changes this stretch, otherwise no_changes_needed. The letter alone does not count.`
 
-export const TOOL_DESCRIPTION = `Call shift(action="prepare") alone for the review list and letter format. Check the records and save the letter. To shift, pass letter, after and review. After acceptance end the turn with one line for continue or your full answer for wait.`
+export const SHIFT_INSTRUCTIONS = `Call shift(action="prepare") alone for the review list and letter format. Check the records and save the letter. To shift with your working letter, omit action and pass after and review.`
+export const TOOL_DESCRIPTION = `${SHIFT_INSTRUCTIONS} After acceptance end the turn with one line for continue or your full answer for wait.`
 
-export const GUIDE_SECTIONS = [
-  'board',
-  'user',
-  'glossary',
-  'knowledge',
-  'mechanism',
-  'docs',
-  'editing',
-  'letter',
-  'flow',
-  'records',
-  'migration',
-] as const
+export const GUIDE_SECTIONS = ['user', 'glossary', 'knowledge', 'mechanism', 'docs', 'editing', 'flow', 'migration'] as const
 export const GUIDE_DESCRIPTION =
-  'Get the Shift startup instructions for your current project and level. Choose a section for details, e.g. docs for navigation, editing for revisions, letter for handover, flow for history or migration for upgrades.'
+  'Get the Shift startup instructions for your current project and level. Choose a section for details, e.g. docs for navigation, editing for revisions, flow for recovery and history or migration for upgrades.'
 
 export const LINE_ADVICE = 'After a save that moves lines, reread with numbered=true before using line numbers again.'
 
@@ -120,12 +109,8 @@ export const TOOL_SCHEMA = {
   properties: {
     action: {
       type: 'string',
-      enum: ['prepare', 'execute'],
-      description: 'prepare alone: review without shifting. execute (default): requires letter, after and review.',
-    },
-    letter: {
-      type: 'string',
-      description: `Use "letter" for the current working letter, or an explicit project file path. Open "Where I am" with 2–3 short sentences about the work and its outcome. Shift uses that paragraph in history.`,
+      enum: ['prepare'],
+      description: 'Use prepare alone for a read-only checklist. Omit action when submitting the shift.',
     },
     after: {
       type: 'string',
@@ -309,8 +294,8 @@ export const TOOL_TEXTS: Record<string, ToolText> = {
   },
   [SETUP_TOOL]: {
     label: 'Shift setup',
-    description: `${SETUP_DESCRIPTION} Use backup for backup health, migration for a read-only upgrade check, runtime for archive information or tasks for Shift board commands.`,
-    schema: { type: 'object', properties: { section: { type: 'string', enum: ['backup', 'migration', 'runtime', 'tasks'] } } },
+    description: `${SETUP_DESCRIPTION} Use backup for backup health or migration for a read-only upgrade check.`,
+    schema: { type: 'object', properties: { section: { type: 'string', enum: ['backup', 'migration'] } } },
   },
   [OUTLINE_TOOL]: {
     label: 'Document outline',

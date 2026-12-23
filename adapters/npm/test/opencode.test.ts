@@ -833,7 +833,7 @@ test.each(['loading', 'saving'])('an interruption while %s a shift cannot queue 
         return native.run(path, input)
       }
     }
-    await host.tools.get('shift')?.execute({ letter: 'letter', after: 'wait', review: 'updated' }, { sessionID: 'main' })
+    await host.tools.get('shift')?.execute({ after: 'wait', review: 'updated' }, { sessionID: 'main' })
     for (let i = 0; i < 40 && !host.synthetic.length; i++) await Bun.sleep(10)
     expect(native.latest(root)?.state).toBe('failed')
     expect(host.synthetic).toMatchObject([{ sessionID: 'main', resume: false, delivery: 'steer' }])
@@ -1044,7 +1044,7 @@ test.each(['manual', 'foreign first', 'closed'])('the active shift needs its own
   try {
     await host.notify('session.execution.started', 'main')
     await host.notify('session.step.ended', 'main', { tokens: { input: 80000 } })
-    await host.tools.get('shift')?.execute({ letter: 'letter', after: 'wait', review: 'updated' }, { sessionID: 'main' })
+    await host.tools.get('shift')?.execute({ after: 'wait', review: 'updated' }, { sessionID: 'main' })
     await host.notify('session.execution.succeeded', 'main')
     if (scenario === 'closed') {
       await host.close()

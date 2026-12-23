@@ -20,7 +20,7 @@ import {
 } from '../layout'
 import type { Placement } from '../settings'
 import type { HandedBack, HistoryEntry, PendingShift, Recent, SessionFile, ShiftAfter, SupportLevel, Work } from '../types'
-import { MAIN_SHIFT, MEMORY_ONLY, shiftTerms } from './terms'
+import { BOARD_FORMAT, MAIN_SHIFT, MEMORY_ONLY, shiftTerms } from './terms'
 import { LINE_ADVICE, REVIEW_SCOPE } from './tools'
 import { builtInRules } from './user'
 
@@ -29,7 +29,7 @@ export { MAIN_SHIFT, MEMORY_ONLY, SHADOW_OVERVIEW, WAIT_ONLY } from './terms'
 export const SERVER_HINT =
   'For level 3, start the shared App Server with `codex app-server daemon start`, then reopen the terminal without options that force embedded mode (e.g. --no-daemon, --profile or --strict-config).'
 export const UPGRADE_NOTE =
-  'Before other work, run shift_setup(section="migration") and shift_guide(section="migration"). Reconcile any waiting letter with the board. Complete the safe migration steps now. Once verified, write a fresh letter preserving the original request and shift with review, even before a hint.'
+  'Before other work, run shift_setup(section="migration") and shift_guide(section="migration"). Reconcile any waiting letter with the board. Complete the safe migration steps now. Once verified, prepare the shift, save a fresh letter preserving the original request and shift with after and review even before a hint.'
 
 export function documentationSwitch(mode: string) {
   return mode === 'Native'
@@ -263,11 +263,11 @@ export function resumeGo(id?: string) {
 }
 
 const CHECK_RECORDS = `Call shift(action="prepare") alone first. Check the board and ${REVIEW_SCOPE}. Update records. Write the letter with ## headings (${LETTER_SECTIONS.join(', ')}). Open with 2–3 sentences on results (up to ${ABOUT_MAX} characters). In Next include the case ID if applicable, next action and completion check. Use "none" for empty sections.`
-export const SHIFT_CHECKLIST = `${CHECK_RECORDS} Call \`${TOOL}\` with letter="letter", \`review\` (updated or no_changes_needed) and \`after\` (continue independently or wait for the user).`
+export const SHIFT_CHECKLIST = `${CHECK_RECORDS} Call \`${TOOL}\` with \`review\` (updated or no_changes_needed) and \`after\` (continue independently or wait for the user).`
 
 export function checklist(level: SupportLevel = 3) {
   if (level === 1) return MEMORY_ONLY
-  return level === 2 ? `${CHECK_RECORDS} Call shift with letter="letter", review and after="wait".` : SHIFT_CHECKLIST
+  return level === 2 ? `${CHECK_RECORDS} Call shift with review and after="wait".` : SHIFT_CHECKLIST
 }
 
 // The owner's /shift: their word to shift now, the first hint or not, with what they typed after the command.
@@ -304,7 +304,7 @@ export const ALREADY_STARTED =
   'Shift is already running in this project; the start wrote nothing. Its instructions and current records follow.'
 
 // A project of its own without a board: the board is the agent's to write, not a start's to invent.
-export const NO_BOARD = `Shift is already running in this project, and it has no board; the start wrote nothing. Create the board with the current goal and focus — the format is in ${GUIDE_TOOL}(section="board") — then go on. Its instructions and current records follow.`
+export const NO_BOARD = `Shift is already running in this project, and it has no board; the start wrote nothing. Create the board before continuing. ${BOARD_FORMAT} Its instructions and current records follow.`
 
 // A tool a harness still offers in a project the owner turned off.
 export const DISABLED = `Shift is off in this project: ${SETTINGS} has enabled = false.`

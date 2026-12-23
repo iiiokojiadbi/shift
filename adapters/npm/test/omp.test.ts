@@ -252,7 +252,7 @@ async function terminal(level = 3) {
     options.onComplete(compactEntry)
   }
   await h.emit('session_start')
-  const request = (after = 'wait') => h.execute('shift', { review: 'no_changes_needed', after, letter: 'letter' })
+  const request = (after = 'wait') => h.execute('shift', { review: 'no_changes_needed', after })
   const end = async () => {
     await h.emit('session_stop', stop())
     await h.emit('agent_end')

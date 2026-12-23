@@ -37,7 +37,7 @@ import { docRoots } from './settings'
 import type { Settings } from './settings'
 import { migrationReport, setupReport } from './setup'
 import { sizeReport } from './sizes'
-import { doctrine, doctrineBody, guideFor } from './texts/doctrine'
+import { doctrine, doctrineBody, guideFor, LETTER_FORMAT } from './texts/doctrine'
 import {
   ALREADY_STARTED,
   DISABLED,
@@ -52,7 +52,8 @@ import {
   STARTED,
   WAIT_ONLY,
 } from './texts/prompts'
-import { GUIDE_SECTIONS, resultHeader, TOOL_SCHEMA, TOOL_TEXTS, type ToolText } from './texts/tools'
+import { BOARD_FORMAT } from './texts/terms'
+import { GUIDE_SECTIONS, resultHeader, SHIFT_INSTRUCTIONS, TOOL_SCHEMA, TOOL_TEXTS, type ToolText } from './texts/tools'
 import type { Reading, SupportLevel } from './types'
 
 export function mayUseShiftTool(name: string, role: ShiftRole, editShared = false): boolean {
@@ -63,7 +64,7 @@ export function mayUseShiftTool(name: string, role: ShiftRole, editShared = fals
 export function guideText(settings: Settings, section: (typeof GUIDE_SECTIONS)[number] | undefined, level: SupportLevel = 3) {
   if (!section) return sessionInstructions(settings, level)
   const guide = guideFor(section, settings.docs.shadow.length ? 'shadow' : settings.docs.dirs.length > 0, settings.files, level)
-  const showPlacement = section === 'knowledge' || section === 'records'
+  const showPlacement = section === 'knowledge'
   const prefix = showPlacement ? `${knowledgePlacement(settings.knowledge)}\n\n` : ''
   return prefix + guide.trimEnd()
 }
@@ -255,8 +256,12 @@ const ROWS: readonly Row[] = [
   {
     name: GUIDE_TOOL,
     run: async (raw, call) => {
-      const section = GUIDE_SECTIONS.find(candidate => candidate === (raw.section === 'owner' ? 'user' : raw.section))
-      if (raw.section !== undefined && raw.section !== 'terms' && !section)
+      // Older sessions keep their original tool definitions until history replacement.
+      if (raw.section === 'board') return { result: BOARD_FORMAT }
+      if (raw.section === 'letter') return { result: LETTER_FORMAT }
+      const requested = raw.section === 'owner' ? 'user' : raw.section
+      const section = GUIDE_SECTIONS.find(candidate => candidate === requested)
+      if (requested !== undefined && requested !== 'terms' && requested !== 'records' && !section)
         return { deny: `section must be one of ${GUIDE_SECTIONS.join(', ')}.` }
       const project = await call.project()
       return { result: guideText(project.settings, section, call.level) }
@@ -273,7 +278,8 @@ const ROWS: readonly Row[] = [
           return { deny: 'Use shift(action="prepare") alone. No shift requested.' }
         return { result: await prepareShift(await call.project(), call.reading, call.level) }
       }
-      if (raw.action !== undefined && raw.action !== 'execute') return { deny: 'Use prepare or execute.' }
+      if (raw.action !== undefined && raw.action !== 'execute')
+        return { deny: 'Use prepare alone or omit action and pass after and review.' }
       if (!call.loop) return { deny: MEMORY_ONLY }
       if (call.level === 2 && raw.after !== 'wait') return { deny: WAIT_ONLY }
       const input = parseShiftInput(raw)
@@ -352,7 +358,7 @@ const ROWS: readonly Row[] = [
       if (raw.section === 'migration') return { result: await migrationReport(project) }
       if (raw.section === 'tasks' || raw.section === 'sbd') return { result: await tasksView(project) }
       if (raw.section === 'runtime') return { result: 'SQLite archive' }
-      return { deny: 'Expected section backup, migration, runtime or tasks.' }
+      return { deny: 'Expected section backup or migration.' }
     },
   },
   {
@@ -493,7 +499,7 @@ export function shownTools(
     tool.name === TOOL
       ? {
           ...tool,
-          description: `${tool.description} ${WAIT_ONLY}`,
+          description: `${SHIFT_INSTRUCTIONS} ${WAIT_ONLY}`,
           schema: { ...TOOL_SCHEMA, properties: { ...properties, after: { ...properties.after, enum: ['wait'], description: WAIT_ONLY } } },
           run: (raw, call) => tool.run(raw, 'loop' in call && call.loop && call.level !== 1 ? { ...call, level: 2 } : call),
         }

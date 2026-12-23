@@ -11,16 +11,13 @@ import styles from './instructions.module.css'
 type Preview = ReturnType<typeof instructionPreview>
 type Profiles = Pick<Preview, 'main' | 'worker'>
 const topics = {
-  board: 'guideBoard',
   user: 'guideUser',
   glossary: 'guideGlossary',
   knowledge: 'guideKnowledge',
   mechanism: 'guideMechanism',
   docs: 'guideDocs',
   editing: 'guideEditing',
-  letter: 'guideLetter',
   flow: 'guideFlow',
-  records: 'guideRecords',
   migration: 'guideMigration',
 } as const
 
