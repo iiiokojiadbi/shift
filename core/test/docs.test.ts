@@ -140,10 +140,10 @@ test('the setup report: every key with its value here and its version, and which
   expect(fresh).toContain('- `enabled` = true — default, since 0.2.9:')
   const user = (await sessionFiles(project, { refresh: false })).find(file => file.path === '.shift/USER.md')!
   const length = `<shift-record name="decisions">\n${user.text}\n</shift-record>`.length
-  expect(fresh).toContain(`- \`decisions\` — ${formatK(length)} characters, ~${Math.round(length / 4)} tokens`)
+  expect(fresh).toContain(`- \`decisions\` — ${formatK(length)} characters, ~${formatK(Math.round(length / 4))} tokens`)
   const chars = sessionDoctrine(project.settings).doctrine.length
   expect(fresh).toContain(
-    `- the doctrine, the system prompt's "Shift" section — ${formatK(chars)} characters, ~${Math.round(chars / 4)} tokens`,
+    `- the doctrine, the system prompt's "Shift" section — ${formatK(chars)} characters, ~${formatK(Math.round(chars / 4))} tokens`,
   )
   expect(fresh).toMatch(/- in all — \d+K characters/)
   expect(fresh).toContain("This session's block matches them.")

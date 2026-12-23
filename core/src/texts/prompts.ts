@@ -79,7 +79,7 @@ export function knowledgePlacement(knowledge: Placement | null): string {
 }
 
 export const ADDRESS_ADVICE =
-  'File number + target code: a under b in file 1 is 1a, not 1ba. Keep suffix digits. Use shift_read(ids=["1a"]) or doc_outline(id="1"). Otherwise use paths.'
+  'For example, heading a under b in file 1 is 1a, not 1ba. Keep any digits after the code. Read it with shift_read(ids=["1a"]) or expand the file with doc_outline(id="1"). If the address is unavailable, use the path.'
 export const HINT_ADVICE = `${RECORD_TOOL}(action="prepare", path, sections): include nested targets together; omit sections for file descriptions. Check prior hints. Keep useful search terms, add missing ones. Use the prepared h- revision for annotate or action="pin".`
 export const NAVIGATION_ADVICE =
   'For logs use action="selective" for startup, automatic to reset. Pin only rules needed on every task. Include section and lines for pins. Check flagged hints against the source.'
@@ -88,12 +88,12 @@ export function renderWorkerContext(records: readonly SessionFile[], managed: bo
   const rules = builtInRules.worker[!tools ? 'context' : editShared ? 'edit' : 'read']
   const changes =
     tools && editShared
-      ? 'Read with shift_read(name), then use shift_record to replace glossary and knowledge at the current revision.' +
-        (managed ? ' For mapped documents use shift_read(numbered=true), then shift_record with path and the returned revision.' : '') +
+      ? 'To correct shared knowledge or the glossary, get the current text and revision with shift_read(name="experience:imports", numbered=true), using the actual record name. Use shift_record with action="replace", that name and revision, the original lines and the replacement text.' +
+        (managed ? ' For editable mapped documents use path instead of name in both calls.' : '') +
         ' ' +
         LINE_ADVICE +
         (managed === 'shadow' ? ` Use line edits for MDX and plain text. ${HINT_ADVICE} ${NAVIGATION_ADVICE}` : '') +
-        ' Reread after conflicts.'
+        ' On conflict reread the whole item and preserve the other change.'
       : 'Your Shift access is read-only.'
   const docs =
     managed === 'shadow'
@@ -106,11 +106,21 @@ export function renderWorkerContext(records: readonly SessionFile[], managed: bo
   const doctrine = `<${MOD} note="worker instructions">
 ${rules}
 
-${MAIN_SHIFT} After resume or context restoration, follow your current worker permissions. ${changes}
+${MAIN_SHIFT} After resume or context restoration, follow your current worker permissions. The main agent owns the board, user decisions and handover. ${changes}
 
 ${shiftTerms(managed === 'shadow')}
 
-Follow decisions (user rules) and the glossary (project terms). ${docs}${tools ? ' Use shift_read for topics and ↳ links on the map.' : ''}
+## Use the project records
+
+Follow the decisions addressed to you. Check the glossary if a familiar word has a special meaning here. The map is an index, not a reading assignment. Look for the symptom or action you were asked about and open only relevant sources. A heading or hint can tell you where to look, but it is not proof.${tools ? ' Follow ↳ links with shift_read. For example, shift_read(name="runbook:imports", section="Recovery") opens one topic. Use the actual names from the map.' : ' Work from the supplied records. Tell the main agent if you need evidence you cannot access.'}
+
+${docs}
+
+## Leave something another reader can use
+
+For example, if a timed-out import can still commit, explain what you verified and how to distinguish a missing reply from a confirmed failure. A safe recovery procedure belongs in a runbook; the misleading symptom and remedy belong in experience. A mechanism explains why the code permits that outcome. Choose the useful one, not all three.
+
+${tools && editShared ? 'Update an existing shared explanation when possible. Identify the scope and a repeatable check. Do not confirm mechanisms yourself. Tell the main agent what you changed and what remains unverified.' : 'Report the finding, the evidence and any stale guidance to the main agent. Do not save Shift records yourself.'} If nothing reusable changed, no new note is needed.
 </${MOD}>`
   const files = records.map(record => fileBlock(record.path, record.text, record.name)).join('\n\n')
   const observation = { role: 'worker' as const, doctrine, files: files || null }

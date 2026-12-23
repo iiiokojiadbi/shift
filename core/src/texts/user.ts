@@ -1,10 +1,15 @@
-const lookup = 'Check the map first. Verify that advice still applies.'
+const lookup =
+  'Before starting from scratch, check the map for a relevant explanation or a known trap. Verify that it still applies to this task.'
 const author =
-  'Use Shift as part of the task. Save reusable findings as you verify them. Improve existing notes first. Say when it applies and how to check it. Skip duplicates.'
+  'Use Shift as part of the task. As soon as you verify a useful finding, improve the closest existing document or note. Say when it applies and how to check it. If the answer is already easy to find and correct, leave it alone.'
 const report = 'Tell the main agent what you found, where it applies, how to check it and what needs updating.'
 
 function rules(body: string) {
-  return `## Working with Shift\n\nSave yourself a second investigation. Your next session or another agent may have the project but none of this conversation.\n\n${body}`
+  return `## Working with Shift
+
+Save yourself a second investigation. Shift helps you reuse what you have already learned about this project, even if you come back in a new chat. Your next session or another agent may have the project but none of this conversation.
+
+${body}`
 }
 const main = `${lookup} ${author}\n\n`
 

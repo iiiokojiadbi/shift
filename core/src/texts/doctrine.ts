@@ -18,7 +18,7 @@ import {
 import type { Placement, Settings } from '../settings'
 import type { SupportLevel } from '../types'
 import { PREPARE_FIRST } from './preparation'
-import { ADDRESS_ADVICE, HINT_ADVICE, knowledgePlacement } from './prompts'
+import { ADDRESS_ADVICE, knowledgePlacement } from './prompts'
 import { MAIN_SHIFT, MEMORY_ONLY, SHADOW_OVERVIEW, shiftCycle, shiftTerms, termsGuide, WAIT_ONLY } from './terms'
 import { type GUIDE_SECTIONS, LINE_ADVICE, REVIEW_DESCRIPTION } from './tools'
 import { UPGRADE_GUIDE } from './upgrade-guide'
@@ -96,13 +96,26 @@ Save mechanism:<subject> with kind: mechanism and about in frontmatter. Give it 
 
 In ## Flow explain steps or components and what must hold, e.g. a lost letter retries until acknowledged. Under ## Verification give a check and expected result. No links or section hints.
 
-Saving never confirms. Call shift_record(action="inspect", name=...) on the saved explanation. Review the full text against the sources and perform its check. If correct, call shift_record(action="confirm", name=..., revision="m-...") with the inspection token. On conflict reread, inspect and verify again. Edit file-backed Markdown directly and use the same two calls.
+Saving never confirms. Call shift_record(action="inspect", name=...) on the saved explanation. Review the full text against the sources and perform its check. If correct, use shift_record with action="confirm", the same name and the exact revision from inspect, including its prefix. On conflict reread, inspect and verify again. Edit file-backed Markdown directly and use the same two calls.
 
 Use shift_read for warnings. Check sft sources PATH for evidence and dependents. Use sft source --help to bind selected code or settings. Set "focus":true on up to three precise sources worth opening first. Leave it out by default. Copy the returned inspection token exactly. Matching sources cannot prove behavior unchanged.`
 
-const SHADOW_START = `${ADDRESS_ADVICE} Update docs with code. No map edits or Shift markup. Use line edits for MDX and plain text.
+const SHADOW_START = `### Read from the Shadow Docs map
 
-Skip clear headings. Would a private hint still help you find this passage if the answer changed? ${HINT_ADVICE} Recheck flagged hints. See ${GUIDE_TOOL}(section="docs").`
+The map lists files with numbers and headings with short codes. Indentation shows which topics belong together. The address uses just the number and the code printed beside the heading you want. Do not concatenate parent codes. ${ADDRESS_ADVICE}
+
+If part of the map was folded to save space, use ${OUTLINE_TOOL}(path="./") to browse folders before deciding the answer is missing. If a short address no longer works, look up the current one or use the path and title. For repeated headings you can specify a full heading path, for example section="Imports → HTTP responses". Use file paths in shared documents: another checkout may have different numbers.
+
+### Leave a better route when the heading is not enough
+
+Suppose you looked for “repeat import” and found the answer under “HTTP responses”. A useful private hint might be “Before repeating an import after a timeout, check how to tell whether the first attempt took effect.” This gives a reader the missing search words and a reason to open the section. It does not copy the answer. If the retry policy changed tomorrow, would the hint still lead you to the right place?
+
+- Skip obvious headings. Keep helpful words from an existing hint. Never edit the generated map or add Shift markup to project files.
+- Check the passage and its prior hint with ${RECORD_TOOL}(action="prepare", path="docs/import.md", sections=["HTTP responses"]). Include related headings together, including nested ones. Omit sections to prepare the file description.
+- Save with action="annotate", the same path, section="HTTP responses", the returned h- revision and your hint as replacement. For several hints on a file, prepare and save them together. Ordinary reads and save receipts do not authorize a new hint.
+- Shift checks for changes during work, regardless of how you read a file. If a hint is flagged, compare it with the current source before relying on it. A notice calls for judgment, not a mandatory rewrite.
+
+A hint points to a passage. If every task needs the exact wording of a rule, action="pin" can put the passage itself on the map. For a long log, action="selective" can limit the headings shown at startup. See ${GUIDE_TOOL}(section="docs") before using either. Use line edits for MDX and plain text.`
 
 const SHADOW_DOCS = `## How Shadow Docs works
 
@@ -175,12 +188,93 @@ A \`> [!IMPORTANT]\` block in one of those documents is pinned: the map shows it
 
 Those documents the mod keeps as you write them. After an Edit or a Write the map follows at once; with \`[docs] toc = true\` each document carries a toc between \`${TOC_START}\` and \`${TOC_END}\` under its \`# \` title, written by the mod from its \`##\` and \`###\` and the \`> \` line under a heading — never edit it by hand. The rest waits until the run is over, so a set of documents can be written in any order: with the next message the mod writes the tocs of the files you wrote — by any tool, a script's change is found by its file's stamp — and checks them, in one note — the tocs it wrote, so read such a file again before editing it, and the remarks: no description, a description or a file over the limits the settings set, a link to a document that is not there. The documents with remarks also come after a shift. Use \`${SETUP_TOOL}\` to list missing map summaries.`
 
+const FIND_KNOWLEDGE = `## When you start or return to a task
+
+The records after this introduction belong to the project. Use what is already in front of you. You do not need to read every file or request this guide before starting.
+
+- \`decisions\` holds project-wide user rules. Follow the rules for your role. If the user changes a standing requirement, revise the existing rule rather than adding a conflicting one. Read it in full before editing: the startup copy can be filtered. Remove expired rules. Keep one-off requests out of it. See ${GUIDE_TOOL}(section="user").
+- \`glossary\` explains what words mean here. If “batch” could mean either a file or a single submission, check the agreed definition before choosing. Record a new project meaning when it is settled, not every technical term you encounter. See ${GUIDE_TOOL}(section="glossary").
+- \`map\` is an index of documents and reusable knowledge, not a list of everything you must read. Start with the symptom or decision in the request. Look at headings, the hints beside them and related topics marked ↳. A hint tells you where to look; open the source to find out what is true.
+- \`board\` holds shared goals and current focus. Use ${READ_TOOL}(name="board") unless supplied. Create missing boards with the format in ${GUIDE_TOOL}(section="board"). Keep the board short and current. Your next private step belongs in your letter, not on the shared board.
+
+### Open the part you need
+
+Use ${READ_TOOL} with a name from the map. For example, ${READ_TOOL}(name="runbook:imports", section="Recovery") opens one topic and its children. Omit section for the whole record. The examples here illustrate the syntax; use names that actually exist in this project. A Shift name is not a file path.
+
+Read project files with any suitable tool. Use ${READ_TOOL} for Shift records. An ordinary read can warn you that the sources behind an explanation have changed. A numbered read is for editing, not for checking those warnings. If a procedure looks relevant, check its prerequisites against your situation before following it. If the map has no useful lead, search the project normally.
+
+The startup copy stays in the conversation. Later changes arrive as notices. If a relevant record changed, read its current version. Use ${READ_TOOL}(name="map") for a fresh map. ${GUIDE_TOOL}() returns these instructions for your current settings and access level, not your project data.`
+
+const MAPPED_START = `You can also open a mapped document by path: ${READ_TOOL}(path="docs/import.md", section="HTTP responses"). ${OUTLINE_TOOL}(path="docs/import.md") shows the headings and line numbers. If a title occurs twice, read a unique parent section or the whole file. To edit with ${RECORD_TOOL}, use path instead of name and the revision from ${READ_TOOL}(path="docs/import.md", numbered=true).
+
+Update shared documentation when you change behavior. Keep it useful in a fresh checkout without Shift. Pass changed paths together to ${MENTIONS_TOOL}(files=["src/import.ts", "src/receipts.ts"]) to find pages that mention those filenames. Also check the page that explains the behavior, even if it never names a source file.`
+
+const CHOOSE_KNOWLEDGE = `## When you learn something worth keeping
+
+Ask yourself: “If I came back tomorrow without this conversation, what would I have to work out again?” Save that, not a transcript of what you tried. Keep a fact in one place. Correct the source if it is wrong; a hint pointing at a wrong answer is not a fix.
+
+Imagine a user asks whether it is safe to repeat an import after a timeout. You discover that the server can save a batch before the client loses the reply. You verify how to distinguish that case from a failed import. What would help you next time?
+
+- **Runbook — how do I do this safely?** If recovery takes several steps, give the starting condition, the steps in order and what success looks like. For example: locate the submission ID, check the recorded outcome and decide whether to retry. Say when to stop if the outcome is uncertain.
+- **Experience — what could mislead me?** If the costly part was discovering that a timeout does not prove failure, explain why and what to check before repeating the action. Include a limit: a confirmed rollback is not the same as a missing reply.
+- **Mechanism — why does the system behave this way?** If you had to trace several files to understand the result, explain where the write happens, how the receipt reaches the caller and what must be true for a retry to be safe. Give entry points and a check someone else can repeat.
+
+Choose the most useful form. Do not create three records just because there are three examples. If the existing guide already explains recovery, you may only need to improve its wording or the route to it. Do not turn a guess into project knowledge. Keep an open question with the current work until you can verify it.`
+
+const SAVE_KNOWLEDGE = `### Read, change and check the result
+
+1. Read the current record. For example, ${READ_TOOL}(name="experience:imports", numbered=true) gives you line numbers and the revision identifying the text you saw. Never infer a revision from the map.
+2. Change only the passage that needs it. For example, if line 7 contains an unsafe retry instruction, use ${RECORD_TOOL}(action="replace", name="experience:imports", revision=…, lines="7", replacement="Check the submission ID before retrying."). Substitute the actual revision and line number. Lines start at 1; a revision or result header is not part of the text.
+3. Look for the saved name and new revision. On conflict reread the whole item and reconcile the other change. After a save that moves lines, read the numbered text again. Do not reuse old line numbers with a newer revision. If Shift reports that a record is file-backed, edit its source file instead.
+
+For a genuinely missing record, use revision="new", lines="all" and the complete text. Before creating one, check the format with ${GUIDE_TOOL}(section="knowledge"). For a runbook or experience note, use a short subject, set kind and about in the frontmatter, and put a hint such as \`<!-- shift:summary When to open. -->\` under each ## topic. For other ways to edit, including batches, see ${GUIDE_TOOL}(section="editing").
+
+### Check an explanation against the code
+
+With Shadow Code, saving a mechanism and verifying it are separate steps. Read ${GUIDE_TOOL}(section="mechanism") for the structure. After saving, use ${RECORD_TOOL}(action="inspect", name="mechanism:imports"). Compare the full explanation with the current sources and perform its check. Only if it holds, confirm with action="confirm", the same name and the exact revision from that inspection. Keep its prefix: the token differs for a mechanism with bound sources. If the evidence changed, inspect and verify again.
+
+When the optional CLI is available, sft sources PATH shows claims tied to a changed source. Use sft source --help to bind an explanation to the code that supports it. A changed binding asks for a review; it does not mean the explanation is false. An unchanged binding does not prove it is still true.`
+
+const TRACK_WORK = `## Before you move on
+
+Check the result against the request. Can the next reader find the corrected instruction and tell when it applies? If your change invalidated an old warning, correct or remove it. Update the board if the shared focus changed. If you only used existing knowledge and it still holds, there is nothing to rewrite.
+
+### If the project uses cases and ideas
+
+An idea is a possibility to explore later. Use sft idea. A case tracks a piece of work, its acceptance criteria, decisions and verified result. Check cases.language with sft settings --json. Find the case with sft case list and read it with sft case show ID --json. Use the current card revision to save changes. Run sft for the command map or sft case edit --help for examples. Shift works without the CLI or a case.`
+
+function continueWork(level: SupportLevel) {
+  const instructions =
+    level === 1
+      ? MEMORY_ONLY
+      : `${shiftCycle(level)}
+
+Preparation is a checklist, not the shift itself. Check what you learned even if you changed no documents. Use review="updated" if you changed the reviewed material during this stretch, otherwise "no_changes_needed". Editing only the letter does not count.
+
+For example, if you corrected the recovery procedure and need the user to choose what happens next, save the letter, then call shift(letter="letter", after="wait", review="updated") alone. If refused, resolve the reported issue before trying again. After acceptance, send ${level === 2 ? 'your complete reply' : 'one line for continue or your complete reply for wait'} without further tool calls.
+
+If asked to resume a specific shift, use only its matching letter. If it is missing, report the problem and stop automatic work.`
+  return `## When the task outlasts this conversation
+
+${level === 1 ? '' : MAIN_SHIFT + ' '}Workers and subagents keep a filtered map and limited Shift tools on resume. Subagents are read-only in Shift. Check what a helper reports before acting on it.
+
+Keep a short working letter when it would be hard to reconstruct your next step. Write it for yourself, assuming you will not have the conversation. The board tells you what the project is trying to achieve; the letter tells you where to pick up this task. Use ${GUIDE_TOOL}(section="letter") for the exact format and ${RECORD_TOOL} with name="letter" to save it. Give each of these four sections a ## heading:
+
+- **Where I am:** the result so far and what supports it.
+- **Next:** the next concrete action, the case ID if any and how to tell when you are done.
+- **Unverified:** what is still a hypothesis or has not been checked.
+- **Hold:** constraints or details you cannot afford to lose.
+
+${instructions}
+
+On return, check Next against the board, the latest user request and the actual result of the previous step. If a letter says “publish” but the release already exists, verify what is still missing instead of publishing again. Use ${GUIDE_TOOL}(section="flow") for recovery and saved history.`
+}
+
 export function doctrineBody(tools: readonly string[], knowledge: Placement = 'local', level: SupportLevel = 3, shadow = false): string {
-  const managed = !shadow && tools.includes(MENTIONS_TOOL)
   const docs = shadow
-    ? SHADOW_START
-    : managed
-      ? `Managed docs change with code. Pass changed paths together to ${MENTIONS_TOOL}.`
+    ? `${MAPPED_START}\n\n${SHADOW_START}`
+    : tools.includes(MENTIONS_TOOL)
+      ? `${MAPPED_START}\n\nManaged docs use a frontmatter description and topic summaries in the document. Keep the generated map and table of contents out of your edits. See ${GUIDE_TOOL}(section="docs").`
       : NATIVE_DOCS
   return `# Shift
 
@@ -188,19 +282,19 @@ ${builtInRules.main[level]}
 
 ${shiftTerms(shadow)}
 
-## Find and use knowledge
-\`decisions\` holds project-wide user rules. Read it in full before editing. Remove expired rules. See \`glossary\` for project terms.
-Use ${READ_TOOL}(name="board") unless supplied. Create missing boards. Check Next against the board. Open map entries and ↳ links with ${READ_TOOL} for warnings. Refresh with ${READ_TOOL}(name="map"). Read project files with any tool. ${docs}
+${FIND_KNOWLEDGE}
 
-## Keep what helps
-${knowledgePlacement(knowledge)} Under ## in ${managed ? 'managed docs, ' : ''}runbooks and experience add \`<!-- shift:summary When to open. -->\`.
-Read records by name, not path. Use ${RECORD_TOOL}(action="replace", name, revision, lines, replacement) at that revision. On conflict reread the whole item. ${GUIDE_TOOL}() repeats this introduction. For formats use ${GUIDE_TOOL}(section="knowledge"), "mechanism" or "editing".
+${docs}
 
-Optional sft: capture ideas with sft idea; track work with sft case list and sft case show ID --json. Check cases.language (sft settings --json). Save results at the card revision (sft case edit --help).
+${CHOOSE_KNOWLEDGE}
 
-## Continue the task
-${level === 1 ? '' : MAIN_SHIFT + ' '}Workers and subagents keep a filtered map and limited Shift tools on resume. Subagents are read-only in Shift.
-Keep a short working letter. ${shiftCycle(level)}`
+${knowledgePlacement(knowledge)}
+
+${SAVE_KNOWLEDGE}
+
+${TRACK_WORK}
+
+${continueWork(level)}`
 }
 
 // In a tag that names the mod: the agent tells this section from the owner's own instructions.

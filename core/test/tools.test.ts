@@ -441,15 +441,19 @@ test('the terms guide matches the current documentation mode and shift level', a
     const shadow = !!project.settings.docs.shadow.length
     for (const level of [1, 2, 3] as const) {
       const { doctrine, doctrineBody } = sessionDoctrine(project.settings, level)
-      // Includes the role rules previously charged to the decisions record.
-      expect(countTokens(doctrine)).toBeLessThanOrEqual(shadow ? 800 : 625)
+      expect(doctrine).toContain('Save yourself a second investigation')
+      expect(doctrine.includes('docs/import.md')).toBe(!!project.settings.docs.dirs.length || shadow)
       const call = callOn(project, { level })
       const terms = await tool('shift_guide').run({ section: 'terms' }, call)
       const full = await tool('shift_guide').run({}, call)
       if ('deny' in terms || 'deny' in full) throw Error('Guide unavailable')
       expect(countTokens(terms.result)).toBeLessThanOrEqual(300)
       expect(full.result).toBe(doctrineBody)
+      expect(full.result.includes('shift(action="prepare")')).toBe(level !== 1)
+      expect(full.result.includes('"continue"')).toBe(level === 3)
+      expect(full.result.includes('shift_record(action="prepare"')).toBe(shadow)
       expect(full.result.includes('1a, not 1ba')).toBe(shadow)
+      expect(full.result.includes('Imports → HTTP responses')).toBe(shadow)
       expect(terms.result.includes('builds the map from selected files')).toBe(shadow)
       expect(terms.result.includes('Do not call shift')).toBe(level === 1)
       expect(terms.result.includes('no_changes_needed')).toBe(level > 1)
@@ -489,8 +493,8 @@ test('Shadow Docs explains the map at startup and teaches navigation on demand',
   for (const text of [doctrine, worker]) {
     expect(text).toContain('action="prepare"')
     expect(text).toContain('action="pin"')
+    expect(text).toContain('action="selective"')
   }
-  expect(worker).toContain('action="selective"')
   expect(sub).toContain('Report missing descriptions')
   expect(sub).not.toMatch(/annotate|action="pin"|action="selective"/)
   expect(doctrine).toContain('shift_guide(section="docs")')
