@@ -24,6 +24,7 @@ import {
   registerSub,
   resumeShift,
   sessionFiles,
+  sessionSnapshot,
   settingsDocument,
   settleShift,
   startProject,
@@ -454,7 +455,7 @@ test.each(['Shadow Docs', 'Managed'])(
     if (mode === 'Managed') await writeFile(join(root, '.shift/settings.toml'), 'schema_version = 3\n[docs]\ndirs = ["docs"]\n')
     await writeFile(join(root, path), '# Guide\n\n## Rules\nFirst.\n')
     const main = await project(root)
-    const baseline = await initialMap(main, await sessionFiles(main))
+    const baseline = await initialMap(main, await sessionSnapshot(main))
     const workers = await Promise.all(['left', 'right'].map(async id => (await readWorkerContext(await project(root, id)))?.watch))
     const read = TOOLS.find(t => t.name === 'shift_read')
     if (!read) throw Error('missing read tool')
@@ -1087,6 +1088,32 @@ test('Shadow Docs keeps Git clean and fences private annotations by source, revi
   expect(await readFile(file, 'utf8')).toBe(source.replace('See [guide].', 'New instructions'))
 }, 30000)
 
+test('a copied startup block and a second checkpoint keep the delivered Shadow Docs version', async () => {
+  const root = await scratch('map-snapshot')
+  await begin(root)
+  await writeFile(join(root, '.shift/settings.toml'), '[docs]\ndirs=[]\nshadow=["docs"]\n')
+  await mkdir(join(root, 'docs'))
+  const file = join(root, 'docs/example.md')
+  await writeFile(file, '# Guide\n## Before\nBody')
+  const p = await project(root)
+  const archive = p.store.archive!
+  let scans = 0
+  p.store.archive = async (root, request) => {
+    if (JSON.parse(request).action === 'shadow-list') scans++
+    return archive(root, request)
+  }
+  const delivered = await sessionSnapshot(p)
+  expect(delivered.files.find(row => row.name === 'map')?.text).toContain('Before')
+  await writeFile(file, '# Guide\n## After\nNew text')
+  const baseline = await initialMap(p, { ...delivered, files: structuredClone(delivered.files) })
+  expect(await initialMap(p, delivered)).toEqual(baseline)
+  expect(await initialMap(p, delivered)).toEqual(baseline)
+  expect(scans).toBe(1)
+  const changed = await currentMap(await project(root), baseline)
+  expect(changed.note).toContain('After')
+  expect((await currentMap(await project(root), changed.prints)).note).toBe('')
+})
+
 test('Shadow Docs projects private hints without Git and notifies each reader on an annotation alone', async () => {
   const root = await scratch('shadow-files')
   const path = 'manual.md'
@@ -1107,10 +1134,11 @@ test('Shadow Docs projects private hints without Git and notifies each reader on
   expect(race.filter(r => r.status === 'fulfilled')).toHaveLength(1)
   expect(race.filter(r => r.status === 'rejected')).toHaveLength(1)
   const p = await project(root)
-  const delivered = await sessionFiles(p)
+  const delivered = await sessionSnapshot(p)
   const worker = await readWorkerContext(p)
   await annotate((await inspect()).revision, 'Replacement hint')
-  const prints = await initialMap(p, delivered)
+  const prints = await initialMap(p, { ...delivered, files: [...delivered.files] })
+  expect(await initialMap(p, delivered)).toEqual(prints)
   const main = await currentMap(await project(root), prints)
   expect(main.note).toContain(path)
   expect((await currentMap(await project(root), main.prints)).note).toBe('')
@@ -1437,7 +1465,7 @@ test('Shadow Docs keeps review candidates separate from reads and notifies each 
   await annotate({ replacement: 'Report help' })
   await annotate({ section, lines: '2', replacement: 'Compare report pages' })
   const p = await project(root)
-  let prints = await initialMap(p, await sessionFiles(p))
+  let prints = await initialMap(p, await sessionSnapshot(p))
   let worker = await readWorkerContext(p)
   const observe = async () => {
     const current = await currentMap(await project(root), prints)
@@ -1682,8 +1710,7 @@ test('Short addresses accompany edits and navigation receipts without acknowledg
   await mkdir(join(root, 'docs'))
   await writeFile(join(root, path), '# Guide\n## Start\nFirst')
   const p = await project(root)
-  const files = await sessionFiles(p)
-  let map = await initialMap(p, files)
+  let map = await initialMap(p, await sessionSnapshot(p))
   const worker = (await readWorkerContext(p))!
   const inspect = async () => JSON.parse(await edit(root, { action: 'prepare', path, details: true }))
   const tool = TOOLS.find(t => t.name === 'shift_record')!
@@ -1756,8 +1783,8 @@ test('a confirmed deletion retires every local version once, even for an identic
   await annotate('Start')
   await write(body)
   const p = await project(root)
-  const first = await sessionFiles(p)
-  expect(first.find(f => f.name === 'map')?.text).toContain('Old introduction')
+  const first = await sessionSnapshot(p)
+  expect(first.files.find(f => f.name === 'map')?.text).toContain('Old introduction')
   const main = await initialMap(p, first)
   const worker = await readWorkerContext(p)
   await rm(file)
@@ -2046,7 +2073,7 @@ test('Short addresses reconcile confirmed edits, failed batches and folder views
   await write('# A\nOne')
   await writeFile(other, '# Other')
   const p = await project(root)
-  const start = await initialMap(p, await sessionFiles(p))
+  const start = await initialMap(p, await sessionSnapshot(p))
   await write('# B')
   const own = await currentMap(await project(root), start, () => true)
   expect(own.note).toContain('Edited: docs/guide.md')
@@ -2110,7 +2137,7 @@ test('Short addresses return only affected hints and the latest retired generati
   expect(reply).toContain('~1c C')
   expect(reply).not.toContain('1b B')
   const p = await project(root)
-  const previous = await initialMap(p, await sessionFiles(p))
+  const previous = await initialMap(p, await sessionSnapshot(p))
   const worker = (await readWorkerContext(await project(root)))!
   await write(lines.join('\n'))
   expect((await currentMap(await project(root), previous)).note).toContain('-1a2 Z')
@@ -2157,7 +2184,7 @@ test('Short address removals refer to the generation observed by each reader', a
   const { root, write, outline } = await addressing('lagging-reader')
   await write('# A')
   const p = await project(root)
-  const main = await initialMap(p, await sessionFiles(p))
+  const main = await initialMap(p, await sessionSnapshot(p))
   const worker = (await readWorkerContext(p))!
   for (const title of ['B', 'A', 'B']) {
     await write('# ' + title)
@@ -2206,7 +2233,7 @@ test('Short address receipts advance the writer across multiple heading changes'
   const { root, path, write } = await addressing('writer-generation')
   await write('# A')
   const p = await project(root)
-  let map = await initialMap(p, await sessionFiles(p))
+  let map = await initialMap(p, await sessionSnapshot(p))
   let watch = (await readWorkerContext(p))!.watch
   const tool = TOOLS.find(t => t.name === 'shift_record')!
   for (const title of ['B', 'A']) {
@@ -2316,7 +2343,7 @@ test('a blocked sibling cannot hide a subsequent edit and a read cannot consume 
   await map()
   await annotate('Guide → Start')
   const p = await project(root)
-  let looks: Looks = { ...FRESH_LOOKS, map: await initialMap(p, await sessionFiles(p)) }
+  let looks: Looks = { ...FRESH_LOOKS, map: await initialMap(p, await sessionSnapshot(p)) }
   const courier: RecordCourier = {
     project: async () => p,
     looks: async () => looks,
@@ -2369,7 +2396,7 @@ test('preparation points to pending hints without confirming them and partial re
   expect(report).toContain('1 records to check')
   expect(report).toContain('Sources: 1 changed')
   expect(await registry()).toEqual(before)
-  let cursor = await initialMap(p, await sessionFiles(p))
+  let cursor = await initialMap(p, await sessionSnapshot(p))
   const reader = TOOLS.find(t => t.name === 'shift_read')!
   const call = main(async () => p)
   const batch = { reads: [{ id: '1b' }, { path: 'docs/absent.md' }, { path }] }
@@ -2594,6 +2621,53 @@ test('source bindings for runbook and experience topics stay outside the map and
     expect(result.result).not.toContain(reason)
   }
 }, 15000)
+
+test('a malformed last selection leaves earlier documents and their cache untouched', async () => {
+  const root = await scratch('selection-preflight')
+  await mkdir(join(root, 'docs'))
+  await mkdir(join(root, '.shift'))
+  await writeFile(join(root, '.shift/settings.toml'), 'commit=true\n[docs]\ndirs=["docs"]\n')
+  await writeFile(join(root, '.shift/BOARD.md'), BOARD)
+  await writeFile(join(root, 'docs/first.md'), 'Original')
+  const targets = [
+    { path: 'docs/first.md', revision: 'stale', lines: '1', replacement: 'changed' },
+    { path: 'docs/second.md', revision: 'stale', lines: '3-2', replacement: 'incorrect' },
+  ]
+  await expect(edit(root, { action: 'replace', targets })).rejects.toThrow('Invalid lines')
+  expect(await readdir(join(root, '.shift'))).not.toContain('documents.db')
+  expect(await readFile(join(root, 'docs/first.md'), 'utf8')).toBe('Original')
+})
+
+test('single and batched replacements reject malformed selections before checking a stale revision', async () => {
+  const root = await scratch('replacement-selection')
+  await begin(root)
+  const name = 'board'
+  const revision = 'stale'
+  const changes = [
+    { find: 'none', edits: [{ lines: '1', replacement: 'test' }] },
+    { lines: '3-2', replacement: 'test' },
+    { lines: '1', section: 'Goal', replacement: 'test' },
+    {
+      edits: [
+        { lines: '1-2', replacement: '' },
+        { lines: '2', replacement: '' },
+      ],
+    },
+  ]
+  const message = async (args: object) =>
+    edit(root, { action: 'replace', ...args }).then(
+      () => {
+        throw Error('Expected invalid request')
+      },
+      error => String(error).split(' See shift_guide')[0],
+    )
+  for (const change of changes) {
+    const item = { name, revision, ...change }
+    const single = await message(item)
+    expect(single).not.toMatch(/Record changed|conflict/i)
+    expect(await message({ targets: [item] })).toBe(single)
+  }
+})
 
 test('record targets prepare changes before saving and isolate stale revisions', async () => {
   const root = await scratch('record-targets')
@@ -2997,7 +3071,7 @@ test('Shadow targets inspect selectively and commit all hints of a file in one r
   expect(virtual.sections[0]).toMatchObject({ title: 'Recovery', lines: '1', state: 'verified' })
   expect(await readFile(join(root, path), 'utf8')).toBe(body)
   const p = await project(root)
-  let prints = await initialMap(p, await sessionFiles(p))
+  let prints = await initialMap(p, await sessionSnapshot(p))
   let worker = await readWorkerContext(p)
   const observe = async () => {
     const current = await currentMap(await project(root), prints)

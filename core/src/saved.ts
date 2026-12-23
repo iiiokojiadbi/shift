@@ -1,13 +1,13 @@
-import { BOARD, BOARD_KEY, DIR, LETTER, logicalRecords, NAMES, storageName } from './layout'
+import { BOARD, BOARD_KEY, DIR, isSaved, LETTER, logicalRecords, NAMES, storageName } from './layout'
 import type { Project } from './project'
 import { agentName, recordFile } from './record-names'
 import { historyWindow } from './settings'
 import type { Work } from './types'
 
+export { isSaved } from './layout'
 export const ARCHIVE_DB = `${DIR}/history.db`
 // Native IDs start at one. Reserve zero for the size report's prospective shift.
 export const NEXT_SAVED = 's-0000000000000000'
-export const isSaved = (id: string) => /^s-[a-f0-9]{16}$/.test(id)
 export const hasArchive = (p: Project) => p.store.exists(`${p.root}/${ARCHIVE_DB}`)
 
 export type SavedEntry = {

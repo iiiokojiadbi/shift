@@ -187,10 +187,11 @@ ${instructions}
 On return, check Next against the board, the latest user request and the actual result of the previous step. Example: if the letter calls for an action that may already have succeeded, verify the outcome before doing it again. Use shift_history to list saved shifts. Open ${GUIDE_TOOL}(section="flow") for a missed restore or before searching, comparing, exporting or deleting saved shifts.`
 }
 
-export function doctrineBody(tools: readonly string[], knowledge: Placement = 'local', level: SupportLevel = 3, shadow = false): string {
+export function doctrineBody(mode: boolean | 'shadow', knowledge: Placement = 'local', level: SupportLevel = 3): string {
+  const shadow = mode === 'shadow'
   const docs = shadow
     ? `${MAPPED_START}\n\n${SHADOW_START}`
-    : tools.includes(MENTIONS_TOOL)
+    : mode
       ? `${MAPPED_START}\n\nIn Managed docs, write a frontmatter description and a \`<!-- shift:summary When to open. -->\` line below each ## heading. Keep the generated map and table of contents out of your edits. Open ${GUIDE_TOOL}(section="docs") before pinning passages or changing contents lists.`
       : NATIVE_DOCS
   return `# Shift

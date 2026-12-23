@@ -1,5 +1,6 @@
 import { docsReport } from './docs'
-import { currentWorkProblem, sessionFiles, staleLayout } from './flows'
+import { currentWorkProblem, sessionSnapshot, staleLayout } from './flows'
+import { sessionDoctrine } from './instructions'
 import { MOD, SETTINGS } from './layout'
 import { formatK } from './markdown'
 import { migrationChecks, migrationInventory } from './migration'
@@ -10,7 +11,6 @@ import { readRecords } from './store'
 import { GRAPH_LAYOUT } from './texts/doctrine'
 import { fileBlock } from './texts/prompts'
 import { BOARD_FORMAT } from './texts/terms'
-import { sessionDoctrine } from './tools'
 import type { SupportLevel } from './types'
 
 // How the mod is set up in this project: every setting with its value here and the version it came in, the files of
@@ -32,7 +32,7 @@ export async function setupReport(project: Project, loaded: string | null, level
   })
 
   // Read as they are: a report writes nothing, not even the docs' tocs and map.
-  const files = await sessionFiles(project, { refresh: false })
+  const { files, shadow } = await sessionSnapshot(project, { refresh: false })
   const doctrineChars = sessionDoctrine(settings, level).doctrine.length
   // The files the block held, each tag where a block starts — after the block's opening or a file's end — so a
   // record's own example of a tag is no file.
@@ -109,7 +109,7 @@ export async function setupReport(project: Project, loaded: string | null, level
     '',
     '## Documents',
     '',
-    (await docsReport(project, 'setup')) ?? 'No remarks.',
+    (await docsReport(project, 'setup', shadow)) ?? 'No remarks.',
     '',
     `## Files`,
     '',

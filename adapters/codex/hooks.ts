@@ -41,7 +41,7 @@ import {
   retainPending,
   savedShiftRole,
   SERVER_HINT,
-  sessionFiles,
+  sessionSnapshot,
   SHIFT_COMMAND,
   SHIFT_NOW,
   SHIFT_REVIEW_REQUIRED,
@@ -249,11 +249,11 @@ async function contextFor(input: Fields, project: Project, state: HookState, res
   const alreadyReported = problem && (state.reportedProblem === problem || recordNotes.some(note => note.includes(problem)))
   const notes = changedWarnings.filter(row => fresh || !problem || !alreadyReported || !row.includes(problem))
   state.reportedProblem = problem
-  const files = await sessionFiles(project, { refresh: 'observe' })
+  const session = await sessionSnapshot(project, { refresh: 'observe' })
   const { confirmed } = await mapEdits()
   state.mapOffset = nextMapOffset
   const reset = fresh && !state.mapOnly
-  const changes = await observeMap(project, reset ? undefined : state.map, files, state.looks.docs ?? {}, confirmed, legacyStamps)
+  const changes = await observeMap(project, reset ? undefined : state.map, session, state.looks.docs ?? {}, confirmed, legacyStamps)
   await records.delivered()
   if (reset && state.map?.suggested) changes.prints.suggested = retainPending(state.map.suggested, changes.prints.documents)
   if (state.mapOnly && changes.note) notes.push(changes.note)
@@ -262,7 +262,7 @@ async function contextFor(input: Fields, project: Project, state: HookState, res
   let prepared: { doctrine: string; files: string | null } | undefined
   if (fresh) {
     // A parked letter may wait for days before the next model turn.
-    const loaded = renderSessionFiles(files, restoring || isSaved(records.waiting) ? '' : await taskCounts(project))
+    const loaded = renderSessionFiles(session.files, restoring || isSaved(records.waiting) ? '' : await taskCounts(project))
     const block = [start.doctrine, loaded].filter(Boolean).join('\n\n')
     const source = event === 'SessionStart' ? 'session-start' : 'prompt'
     prepared = { doctrine: start.doctrine, files: loaded }

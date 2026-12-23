@@ -41,7 +41,7 @@ import {
   gaugeStatus,
   HELD_NOTE,
   hintOptions,
-  initialMap,
+  initialSession,
   isSaved,
   isShiftReview,
   launchProfile,
@@ -919,14 +919,14 @@ const plugin: Definition = {
       for (const row of session.rows.splice(0)) await tell(event.sessionID, row.text, row.level)
       if (session.block === undefined) {
         if (!(await staleLayout(project))) await refreshDocs(project, { tocs: false })
-        const files = await sessionFiles(project, { refresh: 'observe' })
+        const { files, map } = await initialSession(project, session.carried ?? session.looks.map?.suggested, 'observe')
         session.block = {
           doctrine: sessionDoctrine(project.settings).doctrine,
           files: renderSessionFiles(files, await taskCounts(project)),
         }
         session.looks = {
           ...session.looks,
-          map: await initialMap(project, files, session.carried ?? session.looks.map?.suggested),
+          map,
         }
         delete session.carried
         await saveContext(event.sessionID, session)
@@ -1046,7 +1046,7 @@ const plugin: Definition = {
           }
           if (!session.looks.map && session.looks.mapNotes?.length) {
             const p = await project()
-            session.looks.map = await initialMap(p, await sessionFiles(p), session.carried)
+            session.looks.map = (await initialSession(p, session.carried)).map
             delete session.carried
           }
           const courier = courierOf(sessionID, project)

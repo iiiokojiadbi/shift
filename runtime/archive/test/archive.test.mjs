@@ -33,6 +33,45 @@ const begin = key => ({ action: 'begin', key, about: key, files: { 'board.md': '
 const outcome = (id, options) => ({ action: 'finish', id, about: 'complete', state: 'complete', limit: 1, ...options })
 const write = (file, text, revision = '', session = '') => ({ action: 'working-write', session, changes: { [file]: { text, revision } } })
 
+test('history reads and incomplete writes never initialize a missing archive', async () => {
+  const path = join(dirname(temporary()), 'private', 'history.db')
+  const call = request => archiveCall(path, request)
+  for (const [action, empty] of [
+    ['working-list', {}],
+    ['page', { entries: [], total: 0 }],
+    ['list', []],
+    ['links-list', []],
+    ['search', []],
+    ['letter-state', 'missing'],
+  ])
+    assert.deepEqual(await call({ action }), empty)
+  for (const action of ['waiting', 'read']) await assert.rejects(call({ action }), /no saved shifts/)
+  for (const action of ['begin', 'finish', 'working-delete', 'link-remove'])
+    await assert.rejects(call({ action }), /missing initial records/)
+  await assert.rejects(call({ action: 'invalid-operation' }), /unknown archive operation/)
+  const draft = { file: 'board.md', session: 'reader' }
+  assert.deepEqual(await call({ ...draft, action: 'draft-list' }), {})
+  await assert.rejects(call({ ...draft, action: 'draft-read' }), /draft unavailable/)
+  await assert.rejects(call({ ...draft, action: 'draft-unknown' }), /unknown draft operation/)
+  await assert.rejects(call({ action: 'shadow-unknown' }), /unknown archive operation/)
+  assert.equal(existsSync(dirname(path)), false)
+  await call(write('board.md', 'first'))
+  assert.equal((await call({ action: 'working-list' }))['board.md'].text, 'first')
+  await assert.rejects(call({ action: 'invalid-operation' }), /unknown archive operation/)
+})
+
+test('a failed first transaction leaves empty history usable by the next writer', async () => {
+  const path = temporary()
+  const call = request => archiveCall(path, request)
+  await assert.rejects(call(write('board.md', 'stale', 'invalid')), /changed/)
+  assert.equal(existsSync(path), true)
+  assert.deepEqual(await call({ action: 'working-list' }), {})
+  assert.deepEqual(await call({ action: 'list' }), [])
+  await assert.rejects(call({ action: 'working-delete', file: 'knowledge/test.md' }), /no saved shift/)
+  const id = await call(begin('valid'))
+  assert.equal((await call({ action: 'read', id })).id, id)
+})
+
 test('working batches and snapshot acceptance use the same revision rules', async () => {
   const path = temporary()
   const call = r => archiveCall(path, r)

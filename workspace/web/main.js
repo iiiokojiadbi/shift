@@ -36,6 +36,7 @@ import {
   tool,
   translateLabels,
 } from './ui'
+import { viewLifecycle } from './view-lifecycle'
 
 const content = $('content'),
   nav = $('nav'),
@@ -46,8 +47,6 @@ const narrow = matchMedia('(max-width: 800px)')
 let known = [],
   selected,
   page,
-  generation = 0,
-  live,
   filters = {}
 const mapPath = 'map?view=index'
 const recordTabs = new Map([
@@ -159,10 +158,10 @@ function dismissMenu() {
 }
 async function openSettings() {
   dismissMenu()
-  const token = ++generation
   const path = endpoint('cases')
-  const { prefix } = await api(`${path}?view=prefix`)
-  if (token !== generation) return
+  const result = await views.overlay(() => api(`${path}?view=prefix`))
+  if (!result) return
+  const { prefix } = result
   if (!prefix) throw Error(t('oldServer'))
   projectSettings(overlay, path, prefix)
 }
@@ -369,35 +368,38 @@ function sidebar() {
 document.addEventListener('keydown', e => {
   if (e.key === 'Escape' && !currentDraft && !e.defaultPrevented) dismissMenu()
 })
-let dispose, canLeave
+let dispose
+const views = viewLifecycle({
+  editor: () => content.querySelector('[data-decision-editor]'),
+  editing: () => !!currentDraft,
+  hidden: () => document.visibilityState !== 'visible',
+  dragging: () => !!document.querySelector('.drop'),
+  fetchView: (section, options) => request(endpoint(section), undefined, options),
+  publish(view, { data, etag }) {
+    if (view.board) {
+      view.board.update(data)
+      view.etag = etag
+      index(page, data)
+    } else if (view.signature === JSON.stringify(visibleRecords(page, data))) {
+      view.etag = etag
+    } else {
+      clearContent()
+      render(page, view.section, data, etag)
+    }
+  },
+})
+const { watch, refresh: refreshVisible } = views
 function clearContent() {
   dispose?.()
   dispose = undefined
-  canLeave = undefined
+  views.guard(undefined)
   content.classList.remove('reading')
   content.replaceChildren()
 }
-async function loadView(...requests) {
-  const token = ++generation
+function loadView(start) {
   dismissMenu()
-  // Prevent edits in the old decision editor while loading its replacement.
-  const editor = content.querySelector('[data-decision-editor]')
-  if (editor) {
-    editor.inert = true
-    editor.dataset.loading = String(token)
-  }
   $('error').textContent = ''
-  try {
-    const values = await Promise.all(requests)
-    if (token === generation && (!canLeave || canLeave())) return values
-  } catch (error) {
-    if (token === generation) throw error
-  } finally {
-    if (editor?.dataset.loading === String(token)) {
-      editor.inert = false
-      delete editor.dataset.loading
-    }
-  }
+  return views.load(start)
 }
 
 function resetView() {
@@ -423,7 +425,7 @@ function setDialog(draft, links, candidates) {
   disposeEditor?.()
   disposeEditor = undefined
   currentDraft = draft
-  watch(live)
+  watch()
   if (!draft) return
   const project = selected,
     path = endpoint('cases'),
@@ -444,7 +446,7 @@ function setDialog(draft, links, candidates) {
       })
       if (selected !== project || currentDraft !== draft) return
       setDialog(null)
-      if (live?.board) await refreshVisible(true)
+      if (views.active?.board) await refreshVisible(true)
       if (!['cases', 'list'].includes(page)) {
         const active = await api(`${path}?view=board`)
         if (project === selected) index('cases', active)
@@ -454,10 +456,10 @@ function setDialog(draft, links, candidates) {
 }
 function close() {
   setDialog(null)
-  if (live) void run(refreshVisible)
+  if (views.active) void run(refreshVisible)
 }
-async function overview(projects = api('projects')) {
-  const result = await loadView(projects, loadSettings('settings'))
+async function overview(projects) {
+  const result = await loadView(() => Promise.all([projects ?? api('projects'), loadSettings('settings')]))
   if (!result) return
   const [items, settings] = result
   setDialog(null)
@@ -503,13 +505,15 @@ async function activate(id) {
   const path = suffix => `project/${id}/${suffix}`
   // Do not change the active project or its handlers while the next view is loading.
   const section = sectionPath(key)
-  const pending = viewRequest(path(section), key)
-  const forIndex = name => (name === section ? pending.then(result => result?.data) : api(path(name)).catch(() => null))
-  const result = await loadView(loadSettings(path('settings')), pending, forIndex(mapPath), forIndex(boardPath))
+  const result = await loadView(() => {
+    const pending = viewRequest(path(section), key)
+    const forIndex = name => (name === section ? pending.then(result => result?.data) : api(path(name)).catch(() => null))
+    return Promise.all([loadSettings(path('settings')), pending, forIndex(mapPath), forIndex(boardPath)])
+  })
   if (!result) return
   const [settings, view, map, active] = result
   setDialog(null)
-  const board = boards.includes(key) && live?.board
+  const board = boards.includes(key) && views.active?.board
   if (!board) resetView()
   selected = id
   sizeRole = 'main'
@@ -575,18 +579,15 @@ async function viewRequest(path, key) {
 }
 async function show(key) {
   const section = sectionPath(key)
-  // Guard the current draft before navigating between decision pages.
-  if ((section === 'decisions' || section === 'builtins') && content.querySelector('[data-decision-editor]') && canLeave && !canLeave())
-    return
-  const result = await loadView(viewRequest(endpoint(section), key))
+  const result = await loadView(() => viewRequest(endpoint(section), key))
   if (!result) return
-  const [{ data, etag }] = result
+  const { data, etag } = result
   remember(key)
   markPage()
   index(key, data)
-  if (live?.board && boards.includes(key)) {
+  if (views.active?.board && boards.includes(key)) {
     window.scrollTo(0, 0)
-    const { board } = live
+    const { board } = views.active
     watch({ section, etag, board })
     board.setPage(key)
     board.update(data)
@@ -619,7 +620,7 @@ function render(key, section, data, etag) {
       move: async (row, status) => {
         const id = selected
         const saved = await api(`project/${id}/cases`, { action: 'update', input: { id: row.id, revision: row.revision, status } })
-        if (selected !== id || live?.board !== board) return
+        if (selected !== id || views.active?.board !== board) return
         board.moved(saved)
       },
     })
@@ -692,9 +693,7 @@ function render(key, section, data, etag) {
     dispose = renderIdeas(content, {
       items: data,
       follow: followReference,
-      guard: check => {
-        canLeave = check
-      },
+      guard: views.guard,
       write: async changes => {
         try {
           return await api(path, { action: 'save', input: changes })
@@ -710,19 +709,17 @@ function render(key, section, data, etag) {
   } else dispose = renderRecords(content, key, data, open, reader)
 }
 async function detail(key, path, render, label) {
-  const token = ++generation
-  let data
-  try {
-    data =
-      key === 'map' || ((key === 'sizes' || key === 'code') && path.startsWith('document?') && !path.includes('&view=worker'))
-        ? (await recordRequest(endpoint(path))).data
-        : await api(endpoint(path))
-  } catch (error) {
-    if (token !== generation) return
-    if (path.startsWith('history?') && error.status === 400) throw Error(t('missedShift'))
-    throw error
-  }
-  if (token !== generation || (canLeave && !canLeave())) return
+  const data = await views.load(async () => {
+    try {
+      if (key === 'map' || ((key === 'sizes' || key === 'code') && path.startsWith('document?') && !path.includes('&view=worker')))
+        return (await recordRequest(endpoint(path))).data
+      return await api(endpoint(path))
+    } catch (error) {
+      if (path.startsWith('history?') && error.status === 400) throw Error(t('missedShift'))
+      throw error
+    }
+  })
+  if (data === undefined) return
   dismissMenu()
   resetView()
   page = key
@@ -764,9 +761,7 @@ function workingCopy(data, path, key) {
       hints: data.hints,
       path: endpoint(path ? `document?id=${encodeURIComponent(path)}` : 'decisions'),
       owner: path ? undefined : key === 'temporary' ? 'temporary' : 'permanent',
-      guard: check => {
-        canLeave = check
-      },
+      guard: views.guard,
     },
   }
 }
@@ -815,7 +810,7 @@ const open = {
       'history',
       path,
       data => {
-        const token = generation
+        const current = views.current()
         return renderShift(
           content,
           data,
@@ -823,7 +818,7 @@ const open = {
           reader,
           async () => {
             await api(target, { action: 'discard', input: { revision: data.cleanup } })
-            if (token === generation) await show('history')
+            if (current()) await show('history')
           },
           shiftCleanup,
         )
@@ -835,57 +830,15 @@ const open = {
 }
 async function edit(id) {
   dismissMenu()
-  const token = ++generation
-  const result = await api(endpoint(`cases?view=editor${id ? `&id=${encodeURIComponent(id)}` : ''}`))
-  if (token !== generation) return
+  const result = await views.overlay(() => api(endpoint(`cases?view=editor${id ? `&id=${encodeURIComponent(id)}` : ''}`)))
+  if (result === undefined) return
   // A running server from before hierarchies returns the case or the list directly.
   const row = 'row' in result ? result.row : id ? result : null
   setDialog(startDraft(row, preferences.initial), result.links, result.candidates)
 }
-let refreshTimer
-function watch(view) {
-  clearInterval(refreshTimer)
-  const paused = currentDraft || document.visibilityState !== 'visible'
-  if (live?.pending?.poll && (view !== live || paused)) {
-    live.pending.poll.abort()
-    live.pending = null
-  }
-  live = view
-  if (view && !paused) refreshTimer = setInterval(() => refreshVisible().catch(() => {}), 15000)
-}
-async function refreshVisible(force = false) {
-  const view = live
-  if (!view || currentDraft || document.querySelector('.drop')) return
-  if (!force && (document.visibilityState !== 'visible' || view.pending)) return
-  // Do not cancel the explicit reload after a save when the tab goes into the background.
-  const pending = { poll: force ? null : new AbortController() }
-  view.pending = pending
-  try {
-    const signal = pending.poll && AbortSignal.any([pending.poll.signal, AbortSignal.timeout(15000)])
-    const result = await request(endpoint(view.section), undefined, { etag: view.etag, signal })
-    if (!result || view !== live || view.pending !== pending || currentDraft || document.querySelector('.drop')) return
-    if (view.board) {
-      view.board.update(result.data)
-      view.etag = result.etag
-      index(page, result.data)
-      return
-    }
-    if (view.signature === JSON.stringify(visibleRecords(page, result.data))) {
-      view.etag = result.etag
-      return
-    }
-    view.pending = null
-    clearContent()
-    render(page, view.section, result.data, result.etag)
-  } catch (error) {
-    if (!pending.poll?.signal.aborted) throw error
-  } finally {
-    if (view.pending === pending) view.pending = null
-  }
-}
 document.addEventListener('visibilitychange', () => {
   scheduleHealth(true)
-  watch(live)
+  watch()
   void refreshVisible().catch(() => {})
 })
 async function initialView() {
@@ -901,7 +854,7 @@ async function initialView() {
 }
 mountConnection($('connection'), missingView, async () => {
   if (missingView()) return initialView()
-  if (live && !currentDraft) return refreshVisible()
+  if (views.active && !currentDraft) return refreshVisible()
   await checkHealth()
 })
 scheduleHealth()

@@ -1,7 +1,7 @@
-import { keepRecordsOut, staleLayout } from './flows'
 import { BOARD, BOARD_KEY, DIR, EMPTY_BOARD, GLOSSARY, KINDS, KNOWLEDGE, NAMES, OWNER, SETTINGS, USER_KEY } from './layout'
 import { pendingMap, prepareMapImport } from './map-import'
 import { basename, isInside, normalize } from './paths'
+import { keepRecordsOut, staleLayout } from './privacy'
 import { ARCHIVE_DB, archiveCall } from './saved'
 import {
   DEFAULT_SETTINGS,

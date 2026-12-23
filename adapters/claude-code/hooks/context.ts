@@ -2,7 +2,7 @@ import type { EngineInterface } from 'claude-code'
 import { atom, read, update } from 'claude-code'
 import {
   FRESH_LOOKS,
-  initialMap,
+  initialSession,
   mapCheckpoint,
   type Project,
   refreshDocs,
@@ -66,8 +66,8 @@ export async function loadFiles($: EngineInterface, project: Project, doctrine: 
     return
   }
   if (refresh && !resume && project.settings.enabled && !(await staleLayout(project))) await refreshDocs(project, { tocs: false })
-  const loaded = await sessionFiles(project, { refresh: refresh && resume ? true : 'observe' })
-  const map = await initialMap(project, loaded, resume ? saved?.checkpoint.map?.suggested : (await read($, looks)).map?.suggested)
+  const suggested = resume ? saved?.checkpoint.map?.suggested : (await read($, looks)).map?.suggested
+  const { files: loaded, map } = await initialSession(project, suggested, refresh && resume ? true : 'observe')
   await update($, doctrineText, () => doctrine)
   await update($, files, () => renderSessionFiles(loaded))
   await update($, countsPending, () => true)

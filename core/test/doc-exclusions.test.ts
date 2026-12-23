@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test'
 import { omitted } from '../src/doc-exclusions'
 import { docOutline, docsMentioning, docsReport, docStamps, readMapped, settleDocs } from '../src/docs'
 import { documentPath } from '../src/documents'
-import { sessionFiles, workerMemory } from '../src/flows'
+import { sessionFiles, sessionSnapshot, workerMemory } from '../src/flows'
 import { currentMap, initialMap } from '../src/map'
 import { settingsDocument } from '../src/settings'
 import { contextSizes } from '../src/sizes'
@@ -51,8 +51,7 @@ for (const shadow of [true, false])
         ...Object.fromEntries(hidden.map(path => ['/p/' + path, '# Other\n## Translation\nSee translated.ts'])),
       }),
     )
-    const files = await sessionFiles(p)
-    const main = await initialMap(p, files)
+    const main = await initialMap(p, await sessionSnapshot(p))
     const before = (await workerMemory(p))!
     expect(before.text).toContain('docs/fr/intro.md')
     p.settings.docs.exclude = rules
@@ -104,7 +103,7 @@ test('a stale Managed map cannot reintroduce an excluded tree or report its file
       '/p/docs/guide.md': '## English',
     }),
   )
-  const main = await initialMap(p, await sessionFiles(p))
+  const main = await initialMap(p, await sessionSnapshot(p))
   expect(main.map[name]).toBeDefined()
   p.settings.docs.exclude = ['docs/fr']
   p.store.git = async () => ({ code: 128, stdout: '', stderr: 'cannot update map' })
@@ -135,7 +134,7 @@ for (const shadow of [true, false])
     )
     let looks: import('../src/delivery').Looks = {
       ...FRESH_LOOKS,
-      map: await initialMap(p, await sessionFiles(p)),
+      map: await initialMap(p, await sessionSnapshot(p)),
       docs: await docStamps(p),
     }
     const courier: import('../src/delivery').RecordCourier = {

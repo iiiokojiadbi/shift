@@ -4,10 +4,11 @@ import type { Receipt } from './delivery'
 import { addressedReads, docOutline, docsMentioning, mappedSource, readingPath, readMapped, workerAccess } from './docs'
 import { documentVersion } from './documents'
 import { editRecord, numberedText, readBatch, readNamed } from './editing'
-import { acceptShift, keepRecordsOut, sessionFiles, shiftHistory, staleLayout, taskCounts, tasksView } from './flows'
+import { acceptShift, keepRecordsOut, sessionSnapshot, shiftHistory, staleLayout, taskCounts, tasksView } from './flows'
+import { guideText, sessionDoctrine } from './instructions'
+export { guideText, sessionDoctrine } from './instructions'
 import { parseHistoryCount, parsePath, parseShiftInput } from './input'
 import {
-  atPlaces,
   DIR,
   GUIDE_TOOL,
   HISTORY_TOOL,
@@ -37,7 +38,7 @@ import { docRoots } from './settings'
 import type { Settings } from './settings'
 import { migrationReport, setupReport } from './setup'
 import { sizeReport } from './sizes'
-import { doctrine, doctrineBody, guideFor, LETTER_FORMAT, OWNER_FORMAT } from './texts/doctrine'
+import { LETTER_FORMAT, OWNER_FORMAT } from './texts/doctrine'
 import {
   ALREADY_STARTED,
   DISABLED,
@@ -67,13 +68,6 @@ import type { Reading, SupportLevel } from './types'
 
 export function mayUseShiftTool(name: string, role: ShiftRole, editShared = false): boolean {
   return role === 'main' || (role === 'worker' && (WORKER_TOOLS.has(name) || (editShared && name === RECORD_TOOL)))
-}
-
-// The workspace can preview the same reply without recording a tool invocation.
-export function guideText(settings: Settings, section: (typeof GUIDE_SECTIONS)[number] | undefined, level: SupportLevel = 3) {
-  if (!section) return sessionInstructions(settings, level)
-  const guide = guideFor(section, settings.docs.shadow.length ? 'shadow' : settings.docs.dirs.length > 0, settings.files, level)
-  return guide.trimEnd()
 }
 
 // The mod's tools as one table: an adapter registers every row the project shows and hands each call to its `run`.
@@ -525,9 +519,9 @@ export function shownTools(
 // What the agent is told when it starts Shift, or finds it running: the word, then the doctrine and the session's
 // files as the next session start will give them, so the rest of this turn follows the same rules.
 async function sessionBlock(project: Project, word: string, { host, level = 3, mapHash }: ToolCall) {
-  const loaded = await sessionFiles(project, { refresh: 'observe' })
-  const files = renderSessionFiles(loaded, await taskCounts(project))
-  const doctrine = sessionInstructions(project.settings, level)
+  const loaded = await sessionSnapshot(project, { refresh: 'observe' })
+  const files = renderSessionFiles(loaded.files, await taskCounts(project))
+  const doctrine = sessionDoctrine(project.settings, level).doctrineBody
   if (host) await observeContext(project, host, project.actor, 'shift-start', { role: 'main', doctrine, files })
   const result = [word, doctrine, files, level === 1 && host === 'codex' ? SERVER_HINT : ''].filter(Boolean).join('\n\n')
   if (project.settings.docs.shadow.length && host && host !== 'claude-code') {
@@ -551,17 +545,6 @@ export type SessionStart = {
 // A broken settings file is told and leaves the mod on; records in an older layout are named; records the project's
 // git would take in are kept out before the first shift too. `settle` false brings a session up to date with a
 // project that runs — the tools, the commands, the doctrine — without what a session's start does to the project.
-function sessionInstructions(settings: Settings, level: SupportLevel) {
-  const names = shownTools(settings, true, 'main', level).map(tool => tool.name)
-  return atPlaces(doctrineBody(names, settings.knowledge, level, !!settings.docs.shadow.length), settings.files)
-}
-
-// Hosts that supply their own heading and the on-demand guide use the unwrapped body.
-export function sessionDoctrine(settings: Settings, level: SupportLevel = 3): { doctrine: string; doctrineBody: string } {
-  const body = sessionInstructions(settings, level)
-  return { doctrine: doctrine(body), doctrineBody: body }
-}
-
 export async function startSession(project: Project, settle = true, openWorkspace = true, level: SupportLevel = 3): Promise<SessionStart> {
   const { settings, problem } = project
   const rows: SessionStart['rows'] = []

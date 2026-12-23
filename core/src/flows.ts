@@ -1,25 +1,13 @@
 import { OUTCOME, readAbout, renderAbout, shiftFill } from './about'
 import { addAddresses, type AddressNotices, addressSource, hasAddresses, knowledgePath } from './addresses'
-import { contentCheck, describeChange, type OutlinePrint, outlinePrint, workerChanges, type WorkerWatch } from './changes'
-import {
-  alwaysFiles,
-  docsReport,
-  excludedDoc,
-  isDoc,
-  presentedMap,
-  refreshDocs,
-  type ShadowIndex,
-  shadowMapIndex,
-  withMap,
-  withToc,
-  workerAccess,
-} from './docs'
+import { contentCheck, describeChange, type OutlinePrint, outlinePrint } from './changes'
+import { docsReport, excludedDoc, isDoc, refreshDocs, withMap, withToc } from './docs'
 import { renderHistory } from './history'
 import { ABOUT_MAX, BOARD, BOARD_KEY, DIR, HOLD, KNOWLEDGE, LEGACY_USER, LETTER, LETTER_SECTIONS, NAMES, OWNER, SETTINGS } from './layout'
 import { formatK, frontmatter, openingParagraph, sections, textFingerprint } from './markdown'
 import { budgetNotice, ownerSnapshot, type OwnerTotals } from './owner-budget'
 import { basename, dirname, join, resolvePath } from './paths'
-import { keepRecordsOut } from './privacy'
+import { keepRecordsOut, staleLayout } from './privacy'
 import type { Project } from './project'
 import { recordLabel } from './record-names'
 import { checkLetter, checkWork, checkWritten, ownerForSession, ownerRevisionProblem } from './records'
@@ -32,7 +20,6 @@ import {
   deliveredFiles,
   EXCLUDED,
   renderTaskCounts,
-  renderWorkerContext,
   resumePrompt,
   retiredLetter,
   sinceLetter,
@@ -40,7 +27,7 @@ import {
 } from './texts/prompts'
 import { CONTINUING, NOT_MADE, UNCONFIRMED, UNSETTLED, WAITING } from './texts/rows'
 import { BOARD_FORMAT } from './texts/terms'
-import type { HandedBack, PendingShift, SessionFile, Settled, ShiftInput, WaitNote, Work } from './types'
+import type { HandedBack, PendingShift, Settled, ShiftInput, WaitNote, Work } from './types'
 import { sourceOf } from './working'
 
 // The flows that do not depend on the harness: an adapter hands them the loaded project and what only it knows.
@@ -448,146 +435,16 @@ export async function shiftBase(project: Project, sessionId: string): Promise<nu
   return last ? shiftFill(last.about, sessionId) : null
 }
 
-// Rebuild older cached blocks that could contain an unpublished documentation map.
-export const SESSION_FILES_VERSION = 8
-
-// The observer must checkpoint exactly the files used to render the block.
-// Never serialize document bodies into host session state.
-const deliveredShadow = new WeakMap<SessionFile[], ShadowIndex>()
-
-export function takeShadowSnapshot(files: SessionFile[]) {
-  const snapshot = deliveredShadow.get(files)
-  deliveredShadow.delete(files)
-  return snapshot
-}
-
-// What comes into every session: decisions, glossary, map and extra project files, with
-// paths from the project's root; none when the mod is off here. A preview
-// (false) never retires hints. Hosts that already refreshed use 'observe'.
-export async function sessionFiles(
-  project: Project,
-  { refresh = true, role = 'main' }: { refresh?: boolean | 'observe'; role?: 'main' | 'worker' } = {},
-): Promise<SessionFile[]> {
-  if (!project.settings.enabled || (await staleLayout(project)) !== null) return []
-  if (role === 'main' && refresh === true) await refreshDocs(project)
-  const snapshot = project.settings.docs.shadow.length ? await shadowMapIndex(project, undefined, refresh ? 'observe' : 'map') : undefined
-  const files = await sharedRecords(project, role, role === 'worker' ? workerAccess(project) : undefined, snapshot)
-  if (snapshot) deliveredShadow.set(files, snapshot)
-  return files
-}
-
-// Workers read published records without refreshing the map or loading main-only extras.
-export type KnowledgeOptions = { tools?: boolean; notifyChanges?: boolean; editShared?: boolean }
-
-export async function readWorkerContext(project: Project, previous?: WorkerWatch, options?: KnowledgeOptions, reuseFiles = false) {
-  if (!project.started || !project.settings.enabled || (await staleLayout(project)) !== null) return null
-  const allowed = workerAccess(project)
-  const snapshot = project.settings.docs.shadow.length ? await shadowMapIndex(project, undefined, 'observe') : undefined
-  const shared = await sharedRecords(project, 'worker', allowed, snapshot, reuseFiles)
-  const changes =
-    options && !options.notifyChanges
-      ? { watch: undefined, notice: '', persistWatch: false }
-      : await workerChanges(project, shared, previous, allowed, snapshot, options?.editShared && options.tools !== false).catch(() => ({
-          watch: previous,
-          notice: '',
-          persistWatch: false,
-        }))
-  const tools = options?.tools ?? true
-  const block = renderWorkerContext(
-    shared,
-    project.settings.docs.shadow.length ? 'shadow' : project.settings.docs.dirs.length > 0,
-    tools,
-    options?.editShared,
-  )
-  return { ...block, ...changes }
-}
-
-export type WorkerMemory = {
-  root: string
-  observation: ReturnType<typeof renderWorkerContext>['observation']
-  // Before rules moved into the instructions, the snapshot marked their exact span in the files.
-  rulesSpan?: { start: number; end: number }
-  watch?: WorkerWatch
-  tools?: boolean
-  editShared?: boolean
-}
-
-// The rendered files belong to the history. Advance the watch separately, only when the host accepts a notice.
-export async function workerMemory(project: Project, saved?: WorkerMemory | WorkerWatch, options?: KnowledgeOptions) {
-  const prior = saved?.root === project.root && 'observation' in saved && saved.observation.role === 'worker' ? saved : undefined
-  const watch = saved && 'files' in saved ? saved : prior?.watch
-  const tools = options?.tools ?? true
-  const editShared = tools && !!options?.editShared
-  const sameTools = (prior?.tools ?? true) === tools && !!prior?.editShared === editShared
-  const current = await readWorkerContext(project, watch, options, !!prior)
-  if (!current) return null
-  let observation = prior?.observation ?? current.observation
-  if (prior && !sameTools) {
-    // Refresh permissions without rereading or replacing the delivered project data.
-    let files = prior.observation.files
-    const span = prior.rulesSpan
-    if (span && files) {
-      const divider = '\n\n---\n\n'
-      const end = files.startsWith(divider, span.end) ? span.end + divider.length : span.end
-      files = files.slice(0, span.start) + files.slice(end)
-    }
-    observation = { ...current.observation, files }
-  }
-  const memory = {
-    root: project.root,
-    observation,
-    rulesSpan: sameTools ? prior?.rulesSpan : undefined,
-    watch: current.watch,
-    tools,
-    editShared,
-  }
-  return {
-    memory,
-    text: [observation.doctrine, observation.files].filter(Boolean).join('\n\n'),
-    notice: current.notice,
-    persistWatch: current.persistWatch,
-    changed: !prior || !sameTools || current.persistWatch || (!!prior.watch && !current.watch),
-  }
-}
-
-async function sharedRecords(
-  project: Project,
-  role: 'main' | 'worker',
-  allowed?: ReturnType<typeof workerAccess>,
-  snapshot?: ShadowIndex,
-  reuseFiles = false,
-): Promise<SessionFile[]> {
-  const { store, root, settings } = project
-  const { shift, owner, glossary } = settings.files
-  const extras = role === 'main' ? await alwaysFiles(project, undefined, true) : new Map<string, string>()
-  const paths = [...new Set([owner, glossary, shift, ...extras.keys()])]
-  const loaded = await Promise.all(
-    paths.map(async path => {
-      if (allowed && !(await allowed(path, false))) return { path, text: null }
-      const text = extras.get(path) ?? (await store.read(`${root}/${path}`))
-      // A restored worker keeps its delivered files. Its watch compares only
-      // the rules outside the map and the individual document fingerprints.
-      if (path === shift && snapshot && reuseFiles) return { path, text: withMap(text || null, '') }
-      if (path === shift && (text !== null || settings.docs.shadow.length || extras.size))
-        return { path, text: await presentedMap(project, text ?? '', allowed, true, snapshot, false, extras) }
-      return { path, text: path === owner && text !== null ? ownerForSession(text, role) : text }
-    }),
-  )
-  const result: SessionFile[] = []
-  for (const { path, text } of loaded) {
-    if (text === null) continue
-    result.push(extras.has(path) ? { path, text } : { path, text, name: recordLabel(path, settings.files) })
-  }
-  return result
-}
-// Avoid writing the documentation map into another tool’s workspace at the same path.
-export async function staleLayout({ store, root }: Project): Promise<string | null> {
-  if ((await store.exists(`${root}/${DIR}/sessions`)) && !(await store.exists(`${root}/${BOARD}`))) {
-    return `${DIR}/ here is the shift skill's: it has sessions/ and no board. Check the project root before using Shift here.`
-  }
-
-  return null
-}
+export {
+  type KnowledgeOptions,
+  readWorkerContext,
+  SESSION_FILES_VERSION,
+  sessionFiles,
+  type SessionSnapshot,
+  sessionSnapshot,
+  type WorkerMemory,
+  workerMemory,
+} from './session'
 
 // Sample only when preparing the main session block. The optional board must never block a shift.
 export async function taskCounts(project: Project): Promise<string> {
@@ -604,4 +461,4 @@ export async function tasksView(_project: Project): Promise<string> {
   return 'Run sft case list in the project to see your cases or sft web to open the Shift board. For help, run sft case --help or sft idea --help.'
 }
 
-export { keepRecordsOut } from './privacy'
+export { keepRecordsOut, staleLayout } from './privacy'

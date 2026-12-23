@@ -95,12 +95,21 @@ export function draftOperation(db, r) {
   if (!validRecord(r.file) || !r.session) throw new Error('a record name and session are required')
   if (r.revision && !validRevision.test(r.revision)) throw new Error('invalid working revision')
   const root = join(dirname(db), 'drafts')
-  try {
-    mkdirSync(root, { mode: 0o700 })
-  } catch (error) {
-    if (error.code !== 'EEXIST') throw error
+  if (!['draft-list', 'draft-open', 'draft-read', 'draft-remove'].includes(r.action))
+    throw new Error(`unknown draft operation ${JSON.stringify(r.action)}`)
+  if (r.action === 'draft-open') {
+    try {
+      mkdirSync(root, { mode: 0o700 })
+    } catch (error) {
+      if (error.code !== 'EEXIST') throw error
+    }
   }
-  if (!lstatSync(root).isDirectory()) throw new Error('expected a private drafts directory')
+  const directory = lstatSync(root, { throwIfNoEntry: false })
+  if (!directory) {
+    if (r.action === 'draft-list') return {}
+    throw new Error('draft unavailable; use drafts to locate it')
+  }
+  if (!directory.isDirectory()) throw new Error('expected a private drafts directory')
 
   const prefix = `${contentID(`${r.session}\x00${r.file}`)}-`
   if (r.action === 'draft-list') {
@@ -115,7 +124,6 @@ export function draftOperation(db, r) {
   if (!lstatSync(path, { throwIfNoEntry: false })?.isFile()) throw new Error('draft unavailable; use drafts to locate it')
   if (r.action === 'draft-open') return path
   if (r.action === 'draft-read') return readFileSync(path, 'utf8')
-  if (r.action !== 'draft-remove') throw new Error(`unknown draft operation ${JSON.stringify(r.action)}`)
 
   // Claim the name before comparing. A concurrent replacement stays at the original path.
   const claimed = `${path.slice(0, -3)}.recovery-${randomUUID()}.md`

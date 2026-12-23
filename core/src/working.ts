@@ -29,6 +29,39 @@ export async function sourceOf(project: Project, path: string, previous: string,
   }
 }
 type Current = Record<string, CurrentRecord>
+type Origin = 'Main' | 'Worker' | 'Web' | 'CLI'
+type WorkingView = { records: Current; links: KnowledgeLink[]; upgrade?: boolean; sources?: SourceEntry[] }
+
+export type MigrationView = {
+  format: 'SQLite'
+  converted: boolean
+  records: Record<string, CurrentRecord>
+  waiting: number
+  pending: number
+}
+
+// Each request determines its response. Older archives return just the records
+// for a linked view, and an absent archive can return an empty object.
+export function workingCall(
+  p: Project,
+  request: { action: 'working-list'; key: 'with-links'; session: string },
+): Promise<Current | WorkingView>
+export function workingCall(p: Project, request: { action: 'working-list'; key: 'migration' }): Promise<MigrationView>
+export function workingCall(p: Project, request: { action: 'working-list'; key: 'upgrade' }): Promise<boolean>
+export function workingCall(p: Project, request: { action: 'working-list'; session: string; key?: never }): Promise<Current>
+export function workingCall(
+  p: Project,
+  request: { action: 'working-write'; session: string; changes: Current; origin?: Origin },
+): Promise<Current>
+export function workingCall(p: Project, request: { action: 'working-delete'; file: string; revision: string }): Promise<string>
+export function workingCall(p: Project, request: Record<string, unknown>): Promise<unknown> {
+  return archiveCall(p, request)
+}
+
+function linkedView(view: Current | WorkingView): view is WorkingView {
+  return 'records' in view && Array.isArray(view.links)
+}
+
 const names: string[] = [BOARD, LETTER, OWNER, GLOSSARY, SHIFT_FILE]
 const fileKeys: Record<string, 'owner' | 'glossary'> = {
   [OWNER]: 'owner',
@@ -52,21 +85,18 @@ export class WorkingRecords {
     this.loaded ??= this.disk.exists(`${this.project.root}/${ARCHIVE_DB}`).then(async exists => {
       if (!exists) return {}
       // Read private links and working Markdown in one transaction and one process.
-      const view = await archiveCall<Current | { records: Current; links: KnowledgeLink[]; upgrade?: boolean; sources?: SourceEntry[] }>(
-        this.project,
-        {
-          action: 'working-list',
-          session: this.session,
-          key: 'with-links',
-        },
-      )
-      if ('records' in view && Array.isArray(view.links)) {
+      const view = await workingCall(this.project, {
+        action: 'working-list',
+        session: this.session,
+        key: 'with-links',
+      })
+      if (linkedView(view)) {
         this.links = view.links
         this.sources = Array.isArray(view.sources) ? view.sources : []
         this.upgrade = view.upgrade === true
-        return logicalRecords(view.records as Current)
+        return logicalRecords(view.records)
       }
-      return logicalRecords(view as Current)
+      return logicalRecords(view)
     })
     return this.loaded
   }
@@ -99,10 +129,10 @@ export class WorkingRecords {
   }
 
   saved = new Map<string, string>()
-  async put(changes: Current, session = this.session, origin?: 'Main' | 'Worker' | 'Web' | 'CLI') {
+  async put(changes: Current, session = this.session, origin?: Origin) {
     const before = await this.all()
     const stored = Object.fromEntries(Object.entries(changes).map(([name, value]) => [storageName(name), value]))
-    const updated = logicalRecords(await archiveCall<Current>(this.project, { action: 'working-write', session, changes: stored, origin }))
+    const updated = logicalRecords(await workingCall(this.project, { action: 'working-write', session, changes: stored, origin }))
     for (const name of Object.keys(changes)) if (updated[name]) this.saved.set(name, updated[name].revision)
     this.loaded =
       session === this.session
@@ -112,7 +142,7 @@ export class WorkingRecords {
   }
 
   async remove(file: string, revision: string) {
-    await archiveCall(this.project, { action: 'working-delete', file, revision })
+    await workingCall(this.project, { action: 'working-delete', file, revision })
     this.loaded = undefined
   }
 
@@ -122,7 +152,7 @@ export class WorkingRecords {
       ...names.map(path => (path === OWNER ? this.path(NAMES.owner) : path)),
       ...(await this.disk.list(`${root}/${KNOWLEDGE}`, 'file')).map(n => `${KNOWLEDGE}/${n}`),
     ]
-    const current = logicalRecords(await archiveCall<Current>(this.project, { action: 'working-list', session: '' }))
+    const current = logicalRecords(await workingCall(this.project, { action: 'working-list', session: '' }))
     const changes: Current = {}
     for (const path of paths) {
       const name = this.key(path)

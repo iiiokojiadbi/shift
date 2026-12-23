@@ -1,26 +1,16 @@
 import { addAddresses, type AddressNotices, type AddressWatch } from './addresses'
 import { changedFormat, contentCheck, describeChange, type MapMode, mapMode, outlinePrint, sameDocumentBody } from './changes'
 import { omitted } from './doc-exclusions'
-import {
-  docStamps,
-  mapForObservation,
-  mapParts,
-  refreshDocs,
-  savedHeader,
-  shadowIndex,
-  shadowMapIndex,
-  shadowPresentation,
-  workerAccess,
-} from './docs'
-import { type ConfirmedEdit, recordFingerprint, staleLayout, takeShadowSnapshot } from './flows'
+import { docStamps, mapForObservation, mapParts, refreshDocs, savedHeader, shadowIndex, shadowMapIndex, workerAccess } from './docs'
+import { type ConfirmedEdit, recordFingerprint, staleLayout } from './flows'
 import { KNOWLEDGE } from './layout'
 import { frontmatter, mappedSections, mapSectionRows, shadowMode, textFingerprint, withoutToc } from './markdown'
 import type { Project } from './project'
 import { recordLabel } from './record-names'
+import { type SessionSnapshot, sessionSnapshot } from './session'
 import { reviewChanges, type ReviewWatch, reviewWatch, shadowPrint, type ShadowShape, shadowShape } from './shadow'
 import { changeSuggestions, type DocumentEvents, retainPending, shownReviews, type SuggestionCursor, type Suggestions } from './suggestions'
 import { documentationSwitch } from './texts/prompts'
-import type { SessionFile } from './types'
 
 // Store fingerprints of private text; names identify the parts removed since the last delivery.
 type Part = { name: string; hash: string }
@@ -192,7 +182,7 @@ function recordPath(project: Project, path: string) {
 export async function observeMap(
   project: Project,
   previous: MapPrints | undefined,
-  files: SessionFile[] | undefined,
+  session: SessionSnapshot | undefined,
   stamps: Record<string, string>,
   confirmed?: ConfirmedEdit,
   legacyStamps?: Record<string, string>,
@@ -201,16 +191,16 @@ export async function observeMap(
 ): Promise<{ prints: MapPrints; note: string }> {
   const path = project.settings.files.shift
   const snapshot = project.settings.docs.shadow.length
-    ? ((files && takeShadowSnapshot(files)) ?? (await shadowMapIndex(project, undefined, 'observe')))
+    ? (session?.shadow ?? (await shadowMapIndex(project, undefined, 'observe')))
     : undefined
   if (snapshot) stamps = await docStamps(project, snapshot)
   // Always is a main-only presentation group. Compare the same unadorned
   // Managed map at delivery and at later tool boundaries.
   let source =
     (snapshot
-      ? (shadowPresentation.get(snapshot)?.source ?? (await mapForObservation(project, snapshot)))
-      : files && !project.settings.files.always.length
-        ? files.find(file => file.path === path)?.text
+      ? (session?.presentation?.source ?? (await mapForObservation(project, snapshot)))
+      : session && !project.settings.files.always.length
+        ? session.files.find(file => file.path === path)?.text
         : await mapForObservation(project)) ?? ''
   const mode = mapMode(project)
   const switched = previous && switchedMode(previous, mode)
@@ -389,11 +379,16 @@ export async function observeMap(
   return { prints, note: changes.join('\n') }
 }
 
-export async function initialMap(project: Project, files: SessionFile[], suggested?: SuggestionCursor['suggested'], fingerprint?: Hash) {
+export async function initialMap(
+  project: Project,
+  session: SessionSnapshot,
+  suggested?: SuggestionCursor['suggested'],
+  fingerprint?: Hash,
+) {
   const { prints } = await observeMap(
     project,
     undefined,
-    files,
+    session,
     project.settings.docs.shadow.length ? {} : await docStamps(project),
     undefined,
     undefined,
@@ -401,6 +396,17 @@ export async function initialMap(project: Project, files: SessionFile[], suggest
   )
   if (suggested) prints.suggested = retainPending(suggested, prints.documents)
   return prints
+}
+
+// The host keeps only the delivered files and their compact checkpoint.
+export async function initialSession(
+  project: Project,
+  suggested?: SuggestionCursor['suggested'],
+  refresh: true | 'observe' = true,
+  fingerprint?: Hash,
+) {
+  const session = await sessionSnapshot(project, { refresh })
+  return { files: session.files, map: await initialMap(project, session, suggested, fingerprint) }
 }
 
 export async function currentMap(

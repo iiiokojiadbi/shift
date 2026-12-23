@@ -49,7 +49,7 @@ import {
   HELD,
   hintOptions,
   holdOwner,
-  initialMap,
+  initialSession,
   isNotice,
   isSaved,
   isShiftReview,
@@ -73,7 +73,6 @@ import {
   RESUME_DESCRIPTION,
   resumeWithInput,
   sessionDoctrine,
-  sessionFiles,
   sessionRoleFor,
   SETTINGS,
   SHIFT_COMMAND,
@@ -653,10 +652,11 @@ export default function shift(pi: ExtensionAPI): void {
     const fresh = mapFile === undefined
     if (fresh) {
       doctrine = sessionDoctrine(loadedProject.settings).doctrineBody
-      records = await sessionFiles(loadedProject)
+      const { files, map } = await initialSession(loadedProject, carried ?? looks.map?.suggested)
+      records = files
       const mapIndex = records.findIndex(file => file.path === loadedProject.settings.files.shift)
       mapFile = records[mapIndex] ?? null
-      looks = { ...looks, map: await initialMap(loadedProject, records, carried ?? looks.map?.suggested), mapNotes: [] }
+      looks = { ...looks, map, mapNotes: [] }
       carried = undefined
       counts = await taskCounts(loadedProject)
       const others = mapFile ? records.toSpliced(mapIndex, 1) : records

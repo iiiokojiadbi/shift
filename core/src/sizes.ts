@@ -1,5 +1,6 @@
-import { alwaysPath, mapBounds, mapParts, readMapped, shadowChecks, type ShadowIndex, shadowPresentation } from './docs'
-import { handBack, sessionFiles, takeShadowSnapshot, taskCounts } from './flows'
+import { alwaysPath, mapBounds, mapParts, readMapped, shadowChecks, type ShadowIndex, type ShadowPresentation } from './docs'
+import { handBack, sessionSnapshot, taskCounts } from './flows'
+import { sessionDoctrine, workerContext, type WorkerProfile } from './instructions'
 import { BOARD, KNOWLEDGE, KNOWLEDGE_GROUPS, knowledgeGroup, LETTER, NAMES } from './layout'
 import { ownerGroups, textCounts } from './owner-budget'
 import type { Project } from './project'
@@ -7,16 +8,7 @@ import { recordLabel } from './record-names'
 import { archiveCall, hasArchive, NEXT_SAVED, type SavedEntry } from './saved'
 import { characterCount, type DocumentSizes, type TextSize } from './shadow'
 import { PATH_RESERVE } from './startup-map'
-import {
-  continuePrompt,
-  fileBlock,
-  renderHistoryEntry,
-  renderRecent,
-  renderSessionFiles,
-  renderWorkerContext,
-  waitContext,
-} from './texts/prompts'
-import { sessionDoctrine } from './tools'
+import { continuePrompt, fileBlock, renderHistoryEntry, renderRecent, renderSessionFiles, waitContext } from './texts/prompts'
 import type { SupportLevel } from './types'
 
 const labels = {
@@ -43,7 +35,7 @@ const labels = {
 }
 type Kind = keyof typeof labels
 type Role = 'main' | 'worker'
-type Options = { level?: SupportLevel; role?: Role; details?: boolean }
+type Options = { level?: SupportLevel; role?: Role; workerProfile?: WorkerProfile; details?: boolean }
 type Source = {
   kind: Kind
   text?: string
@@ -77,9 +69,11 @@ type DocumentsReport = {
   rows: DocumentRow[]
 }
 
-function documentsReport(snapshot: ShadowIndex, docs: Project['settings']['docs']): DocumentsReport | undefined {
-  const presentation = shadowPresentation.get(snapshot)
-  if (!presentation) return
+function documentsReport(
+  snapshot: ShadowIndex,
+  presentation: ShadowPresentation,
+  docs: Project['settings']['docs'],
+): DocumentsReport | undefined {
   const { plan } = presentation
   const folded = new Set(plan.folded)
   const overflow = new Set(plan.overflow)
@@ -166,14 +160,13 @@ async function measure(
   }
 }
 
-export async function contextSizes(project: Project, { level, role = 'main', details = true }: Options = {}): Promise<SizeTree> {
-  const files = await sessionFiles(project, { refresh: false, role })
-  const shadow = takeShadowSnapshot(files)
-  const documents = shadow ? documentsReport(shadow, project.settings.docs) : undefined
-  const worker =
-    role === 'worker'
-      ? renderWorkerContext(files, project.settings.docs.shadow.length ? 'shadow' : project.settings.docs.dirs.length > 0)
-      : null
+export async function contextSizes(
+  project: Project,
+  { level, role = 'main', workerProfile = 'read', details = true }: Options = {},
+): Promise<SizeTree> {
+  const { files, shadow, presentation } = await sessionSnapshot(project, { refresh: false, role })
+  const documents = shadow && presentation ? documentsReport(shadow, presentation, project.settings.docs) : undefined
+  const worker = role === 'worker' ? workerContext(project.settings, files, workerProfile) : null
   const doctrine = worker?.observation.doctrine ?? sessionDoctrine(project.settings, level).doctrine
   const session = worker?.text ?? [doctrine, renderSessionFiles(files, await taskCounts(project))].filter(Boolean).join('\n\n')
   const rows: Source[] = [

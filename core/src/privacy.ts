@@ -1,6 +1,15 @@
-import { DIR } from './layout'
+import { BOARD, DIR } from './layout'
 import type { Project } from './project'
 import { NOT_IGNORED } from './texts/prompts'
+
+// Avoid writing the documentation map into another tool’s workspace at the same path.
+export async function staleLayout({ store, root }: Project): Promise<string | null> {
+  if ((await store.exists(`${root}/${DIR}/sessions`)) && !(await store.exists(`${root}/${BOARD}`))) {
+    return `${DIR}/ here is the shift skill's: it has sessions/ and no board. Check the project root before using Shift here.`
+  }
+
+  return null
+}
 
 // Unless the owner lets the project commit them, the records stay out of its git: when they are not ignored, the mod
 // adds them to the repository's own exclude file. The exclude file's path when it did; null when nothing was needed.

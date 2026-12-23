@@ -22,6 +22,7 @@ import {
   gaugeStatus,
   handoverModules,
   hintOptions,
+  initialSession,
   isSaved,
   isShiftReview,
   letGoGauge,
@@ -46,7 +47,7 @@ import {
   resumeShift,
   retainPending,
   sessionDoctrine,
-  sessionFiles,
+  sessionSnapshot,
   SHIFT_REVIEW_REQUIRED,
   shiftBase,
   shiftLetterPath,
@@ -191,20 +192,20 @@ export class Session {
       this.prepared = true
     }
     const first = !this.prepared
-    let initialFiles: Awaited<ReturnType<typeof sessionFiles>> | undefined
+    let initial: Awaited<ReturnType<typeof sessionSnapshot>> | undefined
     if (first || retained) {
       const started = await startSession(project)
       for (const row of started.rows) this.tell(row.text)
     }
     if (first) {
-      initialFiles = await sessionFiles(project)
-      this.looks.docs = await docStamps(project)
+      initial = await sessionSnapshot(project)
+      this.looks.docs = await docStamps(project, initial.shadow)
     }
     const notes = await atPrompt(this.courier, { runStarts: true, owner })
-    const files = initialFiles ?? (await sessionFiles(project, { refresh: 'observe' }))
-    const block = first ? renderSessionFiles(files, await taskCounts(project)) : this.loaded
+    const session = initial ?? (await sessionSnapshot(project, { refresh: 'observe' }))
+    const block = first ? renderSessionFiles(session.files, await taskCounts(project)) : this.loaded
     const edits = await recentEdits(project, { session_id: this.id, transcript_path: this.path }, this.mapOffset)
-    const changes = await observeMap(project, first ? undefined : this.prints, files, this.looks.docs ?? {}, edits.confirmed)
+    const changes = await observeMap(project, first ? undefined : this.prints, session, this.looks.docs ?? {}, edits.confirmed)
     if (first && this.prints?.suggested) changes.prints.suggested = retainPending(this.prints.suggested, changes.prints.documents)
     const current = first || retained ? sessionDoctrine(project.settings).doctrine : ''
     const doctrine = retained?.instructions.startsWith(current) ? '' : current
@@ -496,10 +497,8 @@ export class Session {
           void this.observe(async () => {
             const project = await projectAt(this.root, this.id)
             if (!project.settings.enabled) return
-            const files = await sessionFiles(project)
+            const { files, map: prints } = await initialSession(project, this.prints?.suggested, true, mapHash)
             const block = renderSessionFiles(files, await taskCounts(project))
-            const { prints } = await observeMap(project, undefined, files, await docStamps(project))
-            if (this.prints?.suggested) prints.suggested = retainPending(this.prints.suggested, prints.documents)
             this.prints = prints
             this.mapOffset = undefined
             const doctrine = sessionDoctrine(project.settings).doctrine

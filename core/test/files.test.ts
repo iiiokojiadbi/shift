@@ -14,6 +14,20 @@ const docsOf = (dirs: string[]) => ({ ...DEFAULT_SETTINGS.docs, dirs })
 
 const at = (store: Store) => loadProject(store, ROOT)
 const withDocs = async (store: Store, docs: DocsSettings) => ({ ...(await at(store)), settings: { ...DEFAULT_SETTINGS, docs } })
+test('an older working-list reply supplies records without links or source metadata', async () => {
+  const store = memoryStore({ [`${R}/history.db`]: 'existing' })
+  store.nativeRecords = true
+  const record = { text: BOARD, revision: 'r-0000000000000001' }
+  store.archive = async (_root, input) => {
+    expect(JSON.parse(input)).toMatchObject({ action: 'working-list', key: 'with-links' })
+    return JSON.stringify({ 'board.md': record })
+  }
+  const project = await loadProject(store, ROOT, 'reader')
+  expect((await project.working?.all())?.['BOARD.md']).toEqual(record)
+  expect(project.working?.links).toEqual([])
+  expect(project.working?.sources).toEqual([])
+})
+
 test('the glossary: one article a word, Means present, an avoided word used nowhere', () => {
   const where = 'GLOSSARY.md'
   const good =

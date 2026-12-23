@@ -8,7 +8,7 @@ import {
   type Project,
   refreshDocs,
   sameDocumentStamps,
-  type SessionFile,
+  type SessionSnapshot,
   staleLayout,
   wrap,
 } from '../../core/src'
@@ -22,12 +22,12 @@ export const mapHash = (text: string) => createHash('sha256').update(text).diges
 export async function observeMap(
   project: Project,
   previous: MapPrints | undefined,
-  files: SessionFile[] | undefined,
+  session: SessionSnapshot | undefined,
   stamps: Record<string, string>,
   confirmed?: ConfirmedEdit,
   legacyStamps?: Record<string, string>,
 ) {
-  const update = await compareMap(project, previous, files, stamps, confirmed, legacyStamps, mapHash)
+  const update = await compareMap(project, previous, session, stamps, confirmed, legacyStamps, mapHash)
   return { prints: update.prints, note: update.note && wrap({ kind: 'map', body: update.note }) }
 }
 

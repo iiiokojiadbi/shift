@@ -1,7 +1,7 @@
 import { type AddressSource, reviewAddresses } from './addresses'
 import type { ShadowIndex } from './docs'
-import { staleLayout } from './flows'
 import { textFingerprint } from './markdown'
+import { staleLayout } from './privacy'
 import type { Project } from './project'
 import { documentAdvice, reviewList } from './texts/suggestions'
 

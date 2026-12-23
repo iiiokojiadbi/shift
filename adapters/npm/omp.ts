@@ -13,7 +13,7 @@ import {
   type Gauge,
   gaugeStatus,
   hintOptions,
-  initialMap,
+  initialSession,
   isSaved,
   letGoGauge,
   type Level,
@@ -41,7 +41,6 @@ import {
   resumeGo,
   resumeWithInput,
   sessionDoctrine,
-  sessionFiles,
   SHIFT_COMMAND,
   SHIFT_NOW,
   SHIFT_NOW_DESCRIPTION,
@@ -540,9 +539,8 @@ export default function shift(omp: OmpPort) {
     if (!branch.current) return
     const fresh = !block
     if (!block) {
-      const files = await sessionFiles(project)
+      const { files, map } = await initialSession(project, carried ?? looks.map?.suggested)
       const counts = await taskCounts(project)
-      const map = await initialMap(project, files, carried ?? looks.map?.suggested)
       if (!branch.current) return
       carried = undefined
       block = {

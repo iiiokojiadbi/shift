@@ -4,6 +4,7 @@ import { renderMap } from '../../core/src/docs'
 import { readWorkerContext } from '../../core/src/flows'
 import { DEFAULT_SETTINGS } from '../../core/src/settings'
 import { shadowSections, shadowShape } from '../../core/src/shadow'
+import { contextSizes } from '../../core/src/sizes'
 import { GUIDE_SECTIONS } from '../../core/src/texts/tools'
 import { sessionDoctrine, TOOLS } from '../../core/src/tools'
 import { memoryProject, started } from '../../core/test/memory'
@@ -73,6 +74,10 @@ test('instruction previews match startup and every requested guide section witho
       const worker = await readWorkerContext(project, undefined, { tools: access !== 'context', editShared: access === 'edit' })
       if (!worker) throw Error('Missing worker context')
       expect(preview.worker[access]).toEqual(worker.observation.doctrine)
+      const report = await contextSizes(project, { role: 'worker', workerProfile: access })
+      const size = report.included[0]?.children?.find(row => row.kind === 'doctrine')
+      expect(size?.characters).toBe(Array.from(worker.observation.doctrine).length)
+      if (access === 'read') expect((await contextSizes(project, { role: 'worker' })).total).toBe(report.total)
     }
   }
 })

@@ -450,7 +450,11 @@ export async function settleDocs(project: Project, paths: readonly string[]): Pr
 // The documents with remarks and the root's Markdown files with a broken link, short enough to read after a shift:
 // documents without a description as one line with a count, the other remarks for the first few documents and a count
 // of the rest. Null when there are none.
-export async function docsReport(project: Project, scope: 'shift' | 'setup' | 'migration' = 'shift'): Promise<string | null> {
+export async function docsReport(
+  project: Project,
+  scope: 'shift' | 'setup' | 'migration' = 'shift',
+  preview?: ShadowIndex,
+): Promise<string | null> {
   const { store, root, settings } = project
   const docs = settings.docs
   const docsOff = !docRoots(docs).length
@@ -458,7 +462,7 @@ export async function docsReport(project: Project, scope: 'shift' | 'setup' | 'm
   const offNote = 'Off: `[docs] dirs = []`, the mod leaves the documents alone.'
   if (!settings.enabled) return docsOff && scope === 'setup' ? offNote : null
   if ((docsOff || (shadow && !docs.toc && !docs.maxDescription && !docs.maxLines)) && scope === 'shift') return null
-  const index = shadow && scope !== 'migration' ? await shadowMapIndex(project).catch(() => null) : {}
+  const index = shadow && scope !== 'migration' ? (preview ?? (await shadowMapIndex(project).catch(() => null))) : {}
   if (!index) return 'Shadow Docs checks unavailable. Retry with sft docs check.'
   const checks = shadowRemarks(index, docs, scope === 'setup')
   if (shadow && scope === 'shift') return checks.join('\n') || null
@@ -719,7 +723,7 @@ export async function mappedSource(project: Project, input: string, role?: 'main
   if (shadow || knowledge) await observeAddressSource(project, path, source, shadow?.[path]?.hints, shadow?.[path]?.stamp)
   if (source === null) throw new Error(shadow ? SHADOW_PATH_ERROR : `Not found: ${recordLabel(path, project.settings.files)}.`)
   const text = map
-    ? await presentedMap(project, source, allowed, false, undefined, true)
+    ? (await presentedMap(project, source, { allowed, agent: true })).text
     : role && path === project.settings.files.owner
       ? ownerForSession(source, role)
       : source
@@ -1201,7 +1205,8 @@ function mapHeading(lines: string[], heading: string, start: number, end: number
 
 // Keep the complete projection for the initial checkpoint and the size report.
 // Neither the full projection nor the index belongs in the persisted session.
-export const shadowPresentation = new WeakMap<ShadowIndex, { source: string; full: string; plan: StartupMap }>()
+export type ShadowPresentation = { source: string; full: string; plan: StartupMap }
+type MapView = { text: string; presentation?: ShadowPresentation }
 
 function mainKnowledge(project: Project, path: string) {
   return knowledgePath(path) && (path.includes(':') ? !!project.working?.key(path) : alwaysPath(project, path, true))
@@ -1214,7 +1219,7 @@ async function startupDocuments(
   knowledgeFiles: KnowledgeFile[],
   session: boolean,
   linkTag?: string,
-) {
+): Promise<MapView> {
   // Charge the labels the reader will see. The observer still needs canonical paths and link text.
   const entries = mapParts(display).entries
   const sources = addressSources(entries.keys(), snapshot, knowledgeFiles)
@@ -1225,11 +1230,11 @@ async function startupDocuments(
         project,
         sources,
         async files => {
-          const text = await projectDocuments(project, source, snapshot, entries, sources, files, session, linkTag)
-          const lines = text.split('\n')
+          const view = await projectDocuments(project, source, snapshot, entries, sources, files, session, linkTag)
+          const lines = view.text.split('\n')
           const { start, end } = mapBounds(lines)
           retainAddresses(lines.slice(start + 1, end).join('\n'), files)
-          return { text, files }
+          return { view, files }
         },
         // A deletion observed on the main map also retires main-only addresses.
         async path => (!worker && mainKnowledge(project, path)) || shared(path),
@@ -1238,12 +1243,12 @@ async function startupDocuments(
         const entry = snapshot[path]
         if (entry && file.delivered) entry.addressVersion = file.version
       }
-      return rendered.text
+      return rendered.view
     } catch {
       // Read-only projects and older archive runtimes keep path navigation.
     }
   }
-  return session ? projectDocuments(project, source, snapshot, entries, sources, new Map(), true, linkTag) : source
+  return session ? projectDocuments(project, source, snapshot, entries, sources, new Map(), true, linkTag) : { text: source }
 }
 
 async function projectDocuments(
@@ -1255,12 +1260,12 @@ async function projectDocuments(
   files: Map<string, FileAddresses>,
   session: boolean,
   linkTag?: string,
-) {
+): Promise<MapView> {
   const lines = source.split('\n')
   const { start, end } = mapBounds(lines)
-  if (end < 0) return source
+  if (end < 0) return { text: source }
   const first = mapHeading(lines, '## Documents', start, end)
-  if (first < 0) return source
+  if (first < 0) return { text: source }
   const knowledge = mapHeading(lines, '## Knowledge', first, end)
   const after = knowledge >= 0 ? knowledge : end
   const formatted = new Map<string, string>()
@@ -1301,7 +1306,7 @@ async function projectDocuments(
   const full = projectRows(first, after, formatted)
   const tail = projectRows(after, end, formatted)
   const joined = (body: string) => [...lines.slice(0, first), body, '', ...(tail ? [tail, ''] : []), ...lines.slice(end)].join('\n')
-  if (!session) return joined(full)
+  if (!session) return { text: joined(full) }
   const startup = projectRows(first, after, selected)
   const budget = {
     full: startup,
@@ -1325,8 +1330,7 @@ async function projectDocuments(
       estimated: true,
     }
   }
-  shadowPresentation.set(snapshot, { source, full, plan })
-  return joined(plan.text)
+  return { text: joined(plan.text), presentation: { source, full, plan } }
 }
 
 // Stored Managed entries can predate a rule change, even after a refresh
@@ -1350,23 +1354,26 @@ async function managedKnowledge(project: Project, raw: string) {
 
 export async function mapForObservation(project: Project, snapshot?: ShadowIndex) {
   const raw = await project.store.read(`${project.root}/${project.settings.files.shift}`)
-  if (project.settings.docs.shadow.length) return presentedMap(project, raw ?? '', undefined, false, snapshot, false, new Map())
+  if (project.settings.docs.shadow.length) return (await presentedMap(project, raw ?? '', { snapshot, extras: new Map() })).text
   if (!raw) return raw
   const text = await managedKnowledge(project, raw)
   const allowed = managedFilter(project.settings)
   return allowed ? workerMap(text, allowed) : text
 }
 
+type MapOptions = {
+  allowed?: ReturnType<typeof workerAccess>
+  session?: boolean
+  snapshot?: ShadowIndex
+  agent?: boolean
+  extras?: Map<string, string>
+  arrow?: (index: number, link: KnowledgeLink) => void
+}
 export async function presentedMap(
   project: Project,
   raw: string,
-  allowed?: ReturnType<typeof workerAccess>,
-  session = false,
-  snapshot?: ShadowIndex,
-  agent = false,
-  extras?: Map<string, string>,
-  arrow?: (index: number, link: KnowledgeLink) => void,
-) {
+  { allowed, session = false, snapshot, agent = false, extras, arrow }: MapOptions = {},
+): Promise<MapView> {
   let knowledgeFiles: KnowledgeFile[] = []
   const targets: LinkTarget[] = []
   // A worker or the workspace may open the previous map before the next main refresh.
@@ -1406,10 +1413,13 @@ export async function presentedMap(
     while (text.includes('↳ ' + linkTag)) linkTag += linkTag
   }
   const display = linked?.(session || agent, links ? row => `${linkTag}${links.push(row) - 1}:` : undefined) ?? text
+  let presentation: ShadowPresentation | undefined
   let result = display
   if ((session || agent) && snapshot) {
     const source = session && linked ? linked(false) : display
-    result = await startupDocuments(project, { source, display, worker }, snapshot, knowledgeFiles, session, linkTag)
+    const view = await startupDocuments(project, { source, display, worker }, snapshot, knowledgeFiles, session, linkTag)
+    result = view.text
+    presentation = view.presentation
   }
   if (session || agent) result = agentMap(result)
   if (!worker && project.settings.files.always.length) {
@@ -1422,12 +1432,12 @@ export async function presentedMap(
       result = lines.join('\n')
     }
   }
-  if (!arrow || !links?.length || !linkTag) return result
+  if (!arrow || !links?.length || !linkTag) return { text: result, presentation }
   const lines = result.split('\n')
   for (const [i, line] of lines.entries()) {
     if (/^ +↳ /.test(line)) lines[i] = visibleMapText(line, linkTag, id => arrow(i, links[id]!))
   }
-  return lines.join('\n')
+  return { text: lines.join('\n'), presentation }
 }
 
 // Only generated headers change. Preserve the authored rules outside the map.

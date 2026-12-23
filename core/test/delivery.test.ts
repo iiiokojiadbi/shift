@@ -13,7 +13,7 @@ import {
   runEnded,
 } from '../src/delivery'
 import { docStamps, MAP_END, MAP_START, refreshDocs } from '../src/docs'
-import { acceptShift, readWorkerContext, sessionFiles, settleShift } from '../src/flows'
+import { acceptShift, readWorkerContext, sessionFiles, sessionSnapshot, settleShift } from '../src/flows'
 import type { GaugeKeeper } from '../src/hint'
 import { FRESH_LOOP, type Loop, type LoopState } from '../src/loop'
 import { initialMap } from '../src/map'
@@ -75,7 +75,7 @@ async function setUp(reading: Reading = { tokens: 20_000, window: 1_000_000, thr
 
 test('tool activity alone never requests another map checkpoint, including after a cold restore', async () => {
   const { project, courier, kept } = await setUp()
-  kept.looks = { ...kept.looks, map: await initialMap(project, await sessionFiles(project)) }
+  kept.looks = { ...kept.looks, map: await initialMap(project, await sessionSnapshot(project)) }
   await (await atPrompt(courier, { owner: true, runStarts: true })).delivered()
   kept.looks = { ...FRESH_LOOKS, ...structuredClone(mapCheckpoint(kept.looks)) }
   const worker = await readWorkerContext(project)
@@ -136,7 +136,7 @@ test('parallel named writes acknowledge their own files and retain an external s
   const paths = ['a', 'b', 'c'].map(name => `${ROOT}/docs/${name}.md`)
   const body = (section: string) => `---\ndescription: Guide\n---\n# Guide\n## ${section}\nBefore\n`
   for (const path of paths) await project.store.write(path, body('Usage'))
-  kept.looks = { ...kept.looks, map: await initialMap(project, await sessionFiles(project)) }
+  kept.looks = { ...kept.looks, map: await initialMap(project, await sessionSnapshot(project)) }
   await Promise.all([beforeTool(courier), beforeTool(courier)])
   const content = body('Usage').replace('Before', 'After')
   for (const path of paths) await project.store.write(path, content)
@@ -158,7 +158,7 @@ test('a deferred read from an older checkpoint neither prompts nor hides a subse
   const { project, courier, kept } = await setUp()
   project.settings.docs.dirs = []
   project.settings.docs.shadow = ['docs']
-  const map = await initialMap(project, await sessionFiles(project))
+  const map = await initialMap(project, await sessionSnapshot(project))
   kept.looks = { ...FRESH_LOOKS, map, mapNotes: [{ note: '', events: [['docs/a.md', 'read']] }] }
   const prompt = () => atPrompt(courier, { owner: true, runStarts: true })
   const resumed = await prompt()
@@ -180,7 +180,7 @@ test('a parallel batch delivers only the deletion and later writes survive reatt
   const paths = Array.from({ length: 7 }, (_, i) => `${ROOT}/docs/${i}.md`)
   const removed = `${ROOT}/docs/removed.md`
   for (const path of [...paths, `${ROOT}/docs/private.md`, `${ROOT}/RUNBOOK.md`, removed]) await project.store.write(path, '# Roadmap')
-  kept.looks = { ...kept.looks, map: await initialMap(project, await sessionFiles(project)) }
+  kept.looks = { ...kept.looks, map: await initialMap(project, await sessionSnapshot(project)) }
   await (await atPrompt(courier, { owner: true, runStarts: true })).delivered()
   const read = async () => afterTool(courier, await beforeTool(courier), { ...TOOL, readOnly: true })
   expect(await afterTool(courier, await beforeTool(courier), { ...TOOL, shellWrite: true })).toEqual([])
@@ -218,7 +218,7 @@ test('a blocked sibling preserves only creation advice and rechecks deleted targ
   const { project, courier, kept } = await setUp()
   project.settings.docs.dirs = []
   project.settings.docs.shadow = ['docs']
-  kept.looks = { ...kept.looks, map: await initialMap(project, await sessionFiles(project)) }
+  kept.looks = { ...kept.looks, map: await initialMap(project, await sessionSnapshot(project)) }
   const prompt = () => atPrompt(courier, { owner: true, runStarts: true })
   await (await prompt()).delivered()
   for (let i = 0; i < 3; i++) await beforeTool(courier)
@@ -245,7 +245,7 @@ test('Shadow batches filter excluded changes on retry and compare every named wr
   const { project, courier, kept } = await setUp()
   project.settings.docs.dirs = []
   project.settings.docs.shadow = ['docs']
-  kept.looks = { ...kept.looks, map: await initialMap(project, await sessionFiles(project)) }
+  kept.looks = { ...kept.looks, map: await initialMap(project, await sessionSnapshot(project)) }
   await (await atPrompt(courier, { owner: true, runStarts: true })).delivered()
   await beforeTool(courier)
   await beforeTool(courier)
@@ -300,7 +300,7 @@ test('a live prompt refreshes a legacy map with unchanged source stamps and pres
   ].join('\n')
   await put('SHIFT.md', olderMap)
   const file = { path: project.settings.files.shift, text: olderMap }
-  const prints = await initialMap(project, [file])
+  const prints = await initialMap(project, { files: [file] })
   // Exercise the older checkpoint that contains entry hashes only.
   delete prints.documents
   const stamps = await docStamps(project)
@@ -514,7 +514,7 @@ test('a cancelled tool and a dropped prompt leave the same quiet knowledge chang
   const { courier, project, kept, rows, put } = await setUp()
   const path = 'knowledge/traps.md'
   await put(path, TRAPS)
-  kept.looks = { ...kept.looks, map: await initialMap(project, await sessionFiles(project)) }
+  kept.looks = { ...kept.looks, map: await initialMap(project, await sessionSnapshot(project)) }
   const prompt = () => atPrompt(courier, { runStarts: true, owner: true })
   await (await prompt()).delivered()
   await put(path, `${TRAPS}\n\n## New topic\nConfidential content.\n`)
@@ -537,7 +537,7 @@ test('one session can acknowledge only its own exact write and each worker keeps
   const { courier, project, kept, put } = await setUp()
   const path = 'docs/a.md'
   const file = `${ROOT}/${path}`
-  kept.looks = { ...kept.looks, map: await initialMap(project, await sessionFiles(project)) }
+  kept.looks = { ...kept.looks, map: await initialMap(project, await sessionSnapshot(project)) }
   const prompt = () => atPrompt(courier, { runStarts: true, owner: true })
   await (await prompt()).delivered()
   const worker = await readWorkerContext(project)
@@ -602,7 +602,7 @@ test('active observers verify unchanged stamps after 20 seconds, independently a
       await pending.delivered()
       return pending.notes.join('\n')
     }
-    kept.looks = { ...kept.looks, map: await initialMap(project, await sessionFiles(project)) }
+    kept.looks = { ...kept.looks, map: await initialMap(project, await sessionSnapshot(project)) }
     await check()
     const first = await worker()
     const second = await worker()
@@ -667,7 +667,7 @@ test('document receipts advance section fingerprints before another edit or a re
   const path = 'docs/a.md'
   const file = `${ROOT}/${path}`
   await project.store.write(file, '# Guide\n\n## One\nFirst\n\n## Two\nSecond\n')
-  kept.looks = { ...kept.looks, map: await initialMap(project, await sessionFiles(project)) }
+  kept.looks = { ...kept.looks, map: await initialMap(project, await sessionSnapshot(project)) }
   const source = project.files.get(file) as string
   const edit = source.replace('First', 'Saved')
   const acknowledged = acknowledgeWrite(kept.looks, project, path, source, edit)

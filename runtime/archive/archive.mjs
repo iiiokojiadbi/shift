@@ -5,35 +5,11 @@ import { commitWrite, report, retryIfNeeded } from './backup.mjs'
 import { contextCall } from './context.mjs'
 import { checkoutGuard, documentCall, glossaryText, publishCleanup, shadowMap, shadowOperation, shadowRecords } from './documents.mjs'
 import { prepareMechanism } from './mechanisms.mjs'
-import { mayCreate, missingArchive, readActions, transact } from './operations.mjs'
+import { historyAccess, missingArchive, transact } from './operations.mjs'
 import { draftOperation } from './records.mjs'
 import { prepareSource, sourceIndex, sourceReport } from './sources.mjs'
 import { requireReady } from './sqlite.mjs'
 import { archiveStore, openStore, publishArchive, readStore } from './store.mjs'
-
-const writeActions = new Set([
-  'source-save',
-  'address-save',
-  'begin',
-  'finish',
-  'received',
-  'delete',
-  'discard',
-  'take',
-  'working-write',
-  'working-delete',
-  'mechanism-confirm',
-  'shadow-write',
-  'shadow-annotate',
-  'shadow-confirm',
-  'shadow-pin',
-  'shadow-select',
-  'shadow-retire',
-  'shadow-import',
-  'shadow-clean',
-  'link-add',
-  'link-remove',
-])
 
 function request(raw) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('expected an archive request object')
@@ -130,7 +106,7 @@ async function withAnnotations(history, paths, use, scan = false) {
       return !!current
     }
     const missing = scan ? [] : undefined
-    const records = await onArchive(history, { action: 'shadow-list' }, true, store => shadowRecords(store, paths, missing))
+    const records = await onArchive(history, { action: 'shadow-list' }, store => shadowRecords(store, paths, missing))
     sameDirectory()
     return await use(records, sameDirectory, missing)
   } finally {
@@ -202,21 +178,21 @@ export async function archiveCall(path, raw) {
   if (raw?.action === 'context-put' && raw.kind === 'start') {
     if (!/^s-[a-f0-9]{16}$/.test(raw.shift)) return null
     // The history can be replaced independently of the local context database.
-    const initial = await onArchive(path, { action: 'read' }, true, store => store?.shifts.get(raw.shift)?.initial)
+    const initial = await onArchive(path, { action: 'read' }, store => store?.shifts.get(raw.shift)?.initial)
     if (!initial || raw.initial !== initial) return null
     return contextCall(path, raw)
   }
   if (['context-put', 'context-list', 'context-read', 'context-start'].includes(raw?.action)) return contextCall(path, raw)
   if (raw?.action === 'address-view' || raw?.action === 'address-save')
-    return onArchive(path, raw, true, store => addressOperation(path, store, raw))
-  if (raw?.action === 'source-index') return onArchive(path, raw, true, sourceIndex)
-  if (raw?.action === 'source-report') return onArchive(path, raw, true, store => sourceReport(path, store, raw))
+    return onArchive(path, raw, store => addressOperation(path, store, raw))
+  if (raw?.action === 'source-index') return onArchive(path, raw, sourceIndex)
+  if (raw?.action === 'source-report') return onArchive(path, raw, store => sourceReport(path, store, raw))
   if (raw?.action === 'source-preview' || raw?.action === 'source-save') {
     return withAnnotations(path, [], async (_, sameDirectory) => {
-      const plan = await onArchive(path, { action: 'source-preview' }, true, store => prepareSource(path, store, raw))
+      const plan = await onArchive(path, { action: 'source-preview' }, store => prepareSource(path, store, raw))
       if (raw.action === 'source-preview') return plan.preview
       sameDirectory()
-      return onArchive(path, raw, true, store => {
+      return onArchive(path, raw, store => {
         sameDirectory()
         return plan.publish(store)
       })
@@ -231,14 +207,14 @@ export async function archiveCall(path, raw) {
       throw Error('Invalid document selection')
     r.checkout = checkoutGuard(path, raw.missing)
     if (!r.checkout()) return 0
-    return onArchive(path, r, true, store => shadowOperation(path, store, { ...r, missing: raw.missing }))
+    return onArchive(path, r, store => shadowOperation(path, store, { ...r, missing: raw.missing }))
   }
-  if (r.action.startsWith('shadow-') && writeActions.has(r.action)) r.checkout = checkoutGuard(path)
+  if (r.action.startsWith('shadow-') && !historyAccess(r).readOnly) r.checkout = checkoutGuard(path)
   function inspection({ file, sections, prepare, explain, allowLarge }) {
     return { ...r, file, sections, prepare: prepare === true, explain: explain !== false, allowLarge: allowLarge === true }
   }
   if (r.action.startsWith('draft-')) {
-    privateDirectory(dirname(path), true)
+    privateDirectory(dirname(path), r.action === 'draft-open')
     return draftOperation(path, r)
   }
   if (['mechanism-confirm', 'mechanism-inspect', 'mechanism-status'].includes(r.action)) {
@@ -258,7 +234,7 @@ export async function archiveCall(path, raw) {
     )
       throw Error('Supply one target per file.')
     if (r.action === 'shadow-inspect')
-      return onArchive(path, r, true, store =>
+      return onArchive(path, r, store =>
         targets.map(target => {
           try {
             return shadowOperation(path, store, inspection(target))
@@ -274,7 +250,7 @@ export async function archiveCall(path, raw) {
     const results = []
     for (const write of writes) {
       try {
-        results.push(await onArchive(path, r, true, store => shadowOperation(path, store, write)))
+        results.push(await onArchive(path, r, store => shadowOperation(path, store, write)))
       } catch (error) {
         results.push({ error: error.message })
       }
@@ -284,7 +260,7 @@ export async function archiveCall(path, raw) {
   if (r.action === 'shadow-review' || r.action === 'shadow-confirm') {
     if (!Array.isArray(raw.paths) || !raw.paths.every(file => typeof file === 'string')) throw Error('Invalid document selection')
     if (r.action === 'shadow-review')
-      return onArchive(path, r, true, store => {
+      return onArchive(path, r, store => {
         const documents = [],
           unavailable = []
         for (const file of raw.paths) {
@@ -313,7 +289,7 @@ export async function archiveCall(path, raw) {
       try {
         if (!allowed.has(file)) throw Error('Choose a visible Shadow Docs path.')
         confirmed.push(
-          await onArchive(path, r, true, store => shadowOperation(path, store, { ...r, file, selection, revision: selection.revision })),
+          await onArchive(path, r, store => shadowOperation(path, store, { ...r, file, selection, revision: selection.revision })),
         )
       } catch (error) {
         conflicts.push({ path: file, reason: error.message })
@@ -322,18 +298,6 @@ export async function archiveCall(path, raw) {
     return { confirmed, conflicts }
   }
   const cleanup = r.action === 'shadow-clean' || r.action === 'shadow-clean-preview'
-  const shadow =
-    cleanup ||
-    [
-      'shadow-list',
-      'shadow-inspect',
-      'shadow-write',
-      'shadow-annotate',
-      'shadow-pin',
-      'shadow-select',
-      'shadow-import',
-      'shadow-preview',
-    ].includes(r.action)
   if (r.action === 'shadow-inspect') Object.assign(r, inspection(raw), { details: raw.details !== false && !raw.sections })
   if (r.action === 'shadow-annotate') {
     if (!Array.isArray(raw.hints) || !raw.hints.length) throw Error('Supply navigation hints.')
@@ -360,20 +324,21 @@ export async function archiveCall(path, raw) {
   if (r.action === 'shadow-clean') {
     // Commit both versions before replacing any files. Reacquire the writer
     // and check the receipt so a concurrent annotation cannot be lost.
-    const plan = await onArchive(path, r, true, store => shadowOperation(path, store, r))
-    return onArchive(path, r, true, store => publishCleanup(path, store, plan))
+    const plan = await onArchive(path, r, store => shadowOperation(path, store, r))
+    return onArchive(path, r, store => publishCleanup(path, store, plan))
   }
-  return onArchive(path, r, shadow, store => (shadow ? shadowOperation(path, store, r) : transact(store, r)))
+  if (r.action.startsWith('shadow-')) return onArchive(path, r, store => shadowOperation(path, store, r))
+  return onArchive(path, r)
 }
 
-async function onArchive(path, r, shadow, run) {
-  const readOnly = readActions.has(r.action)
-  if (!readOnly && !writeActions.has(r.action)) throw new Error('unknown archive operation')
-  privateDirectory(dirname(path), Boolean(mayCreate(r)))
+async function onArchive(path, r, operation) {
+  const { readOnly, create } = historyAccess(r)
+  const run = operation ?? (store => transact(store, r))
+  privateDirectory(dirname(path), create)
   for (;;) {
     if (!lstatSync(path, { throwIfNoEntry: false })) {
-      if (readOnly) return shadow ? run(null) : missingArchive(r.action)
-      if (!mayCreate(r)) throw new Error('no saved shift or missing initial records')
+      if (readOnly) return operation ? run(null) : missingArchive(r.action)
+      if (!create) throw new Error('no saved shift or missing initial records')
       await publishArchive(path)
       continue
     }

@@ -1,6 +1,8 @@
 // The mod's name: the tag its texts in the model's context are wrapped in name it.
 export const MOD = 'shift'
 
+export const isSaved = (id: string) => /^s-[a-f0-9]{16}$/.test(id)
+
 export const TOOL = 'shift'
 
 // The one tool a project that has not started Shift shows.

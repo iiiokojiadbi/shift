@@ -5,9 +5,9 @@ import { BOARD, BOARD_KEY, DIR, GLOSSARY, KNOWLEDGE, logicalRecords, NAMES, OWNE
 import { frontmatter, sections } from './markdown'
 import type { Project } from './project'
 import { checkBoard, checkKnowledge, checkOwner } from './records'
-import { archiveCall, hasArchive } from './saved'
+import { hasArchive } from './saved'
 import { readRecords } from './store'
-import type { MigrationView } from './upgrade'
+import { workingCall } from './working'
 
 // Report sources, never their contents. The shared import view can differ from
 // both the active session's letter and the records selected by [files].
@@ -16,7 +16,7 @@ export async function migrationInventory(project: Project) {
   const disk = working?.disk ?? project.store
   const read = (path: string) => disk.read(`${root}/${path}`)
   const exists = (path: string) => disk.exists(`${root}/${path}`, 'checked')
-  const view = (await hasArchive(project)) ? await archiveCall<MigrationView>(project, { action: 'working-list', key: 'migration' }) : null
+  const view = (await hasArchive(project)) ? await workingCall(project, { action: 'working-list', key: 'migration' }) : null
   if (view && !view.format) throw Error('Reload the matching archive runtime before migration.')
   const shared = logicalRecords(view?.records ?? {})
   const rows = [

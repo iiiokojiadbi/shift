@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test'
 import { docOutline, docsMentioning, docsReport, docStamps, followWrite, readMapped, settleDocs } from '../src/docs'
-import { readWorkerContext, sessionFiles } from '../src/flows'
+import { readWorkerContext, sessionFiles, sessionSnapshot } from '../src/flows'
 import { parseSettings } from '../src/settings'
 import { sessionDoctrine, shownTools } from '../src/tools'
 import { memoryProject, started } from './memory'
@@ -116,12 +116,12 @@ test('Shadow startup keeps its complete observation when folders overflow', asyn
   const p = await fixture()
   for (let i = 0; i < 300; i++) p.files.set('/p/documentation/service-' + i + '.md', auth)
   p.settings.docs.startupTokens = 180
-  const files = await sessionFiles(p)
-  const startup = files.find(row => row.path === '.shift/SHIFT.md')!.text
+  const session = await sessionSnapshot(p)
+  const startup = session.files.find(row => row.path === '.shift/SHIFT.md')!.text
   expect(startup).toContain('Outside the startup budget')
   expect(startup).toContain('documentation/ — ')
   expect(startup).not.toMatch(/service-299.md|excluded.md/)
-  const main = await initialMap(p, files)
+  const main = await initialMap(p, session)
   const worker = await workerMemory(p)
   expect(Object.keys(main.documents!)).toHaveLength(302)
   const budget = (await contextSizes(p, { role: 'worker' })).documents!
@@ -228,7 +228,7 @@ test('an unnamed boundary keeps later changes out of the previous section for bo
   const p = await fixture()
   const source = '# Auth\n## Users\nBody\n##\nKeep'
   await p.store.write('/p/' + path, source)
-  const main = await initialMap(p, await sessionFiles(p))
+  const main = await initialMap(p, await sessionSnapshot(p))
   const worker = await readWorkerContext(p)
   expect(await readMapped(p, path, 'Users')).toBe('## Users\nBody')
   await p.store.write('/p/' + path, source + ' changed')
@@ -245,7 +245,7 @@ test('restored Shadow observations use the legacy body fingerprints for both rec
   const p = await fixture()
   const source = '# Guide\n## Intro\nStart\n## End\nFinish'
   await p.store.write('/p/' + path, source)
-  const main = await initialMap(p, await sessionFiles(p))
+  const main = await initialMap(p, await sessionSnapshot(p))
   const worker = await readWorkerContext(p)
   const outline = {
     hash: textFingerprint(source),
@@ -442,7 +442,7 @@ test('a mode switch keeps equal-stamp edits and skips differences in headings, g
     }),
   )
   p.settings.docs.toc = false
-  let main = await initialMap(p, await sessionFiles(p))
+  let main = await initialMap(p, await sessionSnapshot(p))
   let worker = (await workerMemory(p))!
   const delivered = worker.text
   for (const mode of ['Shadow Docs', 'Managed'] as const) {
@@ -486,7 +486,7 @@ test('saved observations before the mode field compare unchanged source in both 
   const p = await memoryProject(started({ '/p/docs/book.md': '# Book\n\n## Users\nBody' }))
   p.settings.docs.toc = true
   for (const shadow of [true, false]) {
-    const main = structuredClone(await initialMap(p, await sessionFiles(p)))
+    const main = structuredClone(await initialMap(p, await sessionSnapshot(p)))
     const worker = structuredClone((await workerMemory(p))!.memory)
     delete main.mode
     delete worker.watch!.mode
@@ -507,7 +507,7 @@ test('a switch reports added and removed files without naming paths leaving the 
   const { initialMap, currentMap } = await import('../src/map')
   const { workerMemory } = await import('../src/flows')
   const p = await fixture()
-  const main = await initialMap(p, await sessionFiles(p))
+  const main = await initialMap(p, await sessionSnapshot(p))
   const worker = (await workerMemory(p))!
   p.settings.docs.shadow = []
   p.settings.docs.dirs = ['documentation']
@@ -548,7 +548,7 @@ test('receipts before a mode check cover only the author’s edit, including in 
       p.settings.docs.shadow = active ? ['docs'] : []
     }
     switchTo(!shadow)
-    const observed = await initialMap(p, await sessionFiles(p))
+    const observed = await initialMap(p, await sessionSnapshot(p))
     const watch = (await readWorkerContext(p))!.watch!
     delete observed.mode
     delete watch.mode
@@ -571,7 +571,7 @@ test('receipts before a mode check cover only the author’s edit, including in 
 test('a worker observing rollback first ignores a generated map but still sees new rules', async () => {
   const { initialMap, currentMap } = await import('../src/map')
   const p = await fixture()
-  const main = await initialMap(p, await sessionFiles(p))
+  const main = await initialMap(p, await sessionSnapshot(p))
   const first = await readWorkerContext(p)
   p.settings.docs.shadow = []
   p.settings.docs.dirs = ['documentation']
@@ -589,7 +589,7 @@ test('a separate map observer sees the published Managed map on rollback without
   const { initialMap, observeMap, currentMap } = await import('../src/map')
   const p = await fixture()
   p.files.delete('/p/documentation/extra.md')
-  const previous = await initialMap(p, await sessionFiles(p))
+  const previous = await initialMap(p, await sessionSnapshot(p))
   const docs = await docStamps(p)
   for (const key of Object.keys(docs)) docs[key] += '#revision'
   let looks: import('../src/delivery').Looks = { ...FRESH_LOOKS, docs }
@@ -606,8 +606,8 @@ test('a separate map observer sees the published Managed map on rollback without
     },
     true,
   )
-  const files = await sessionFiles(p, { refresh: false })
-  const next = await observeMap(p, previous, files, looks.docs!)
+  const session = await sessionSnapshot(p, { refresh: false })
+  const next = await observeMap(p, previous, session, looks.docs!)
   expect(next.note).toContain('switched to Managed')
   expect(next.prints.map[path]).toBeDefined()
   expect(p.files.get('/p/' + path)).toBe(auth)
@@ -619,7 +619,7 @@ test('entry-only observations report pending reviews on a switch even with a mat
   const key = 'docs/book.md'
   const text = '## Users\nFirst'
   const p = await memoryProject(started({ ['/p/' + key]: text }))
-  const previous = await initialMap(p, await sessionFiles(p))
+  const previous = await initialMap(p, await sessionSnapshot(p))
   delete previous.documents
   const stamps = await docStamps(p)
   p.settings.docs.shadow = ['docs']
@@ -649,7 +649,7 @@ test('a receipt after enabling Managed tocs matches the original Shadow source',
   const p = await memoryProject(started({ '/p/docs/book.md': before }))
   p.settings.docs.shadow = ['docs']
   p.settings.docs.dirs = []
-  const map = await initialMap(p, await sessionFiles(p))
+  const map = await initialMap(p, await sessionSnapshot(p))
   p.settings.docs.shadow = []
   p.settings.docs.dirs = ['docs']
   p.settings.docs.toc = true

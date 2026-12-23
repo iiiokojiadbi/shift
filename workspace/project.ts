@@ -9,6 +9,7 @@ import { nodeStore } from '../adapters/npm/store'
 import { presentedMap, shadowIndex, shadowMapIndex, workerAccess } from '../core/src/docs'
 import { checkGlossary } from '../core/src/glossary'
 import { join as recordPath, loadProject, type Project, readMapped } from '../core/src/index'
+import { guideText, sessionDoctrine, workerContext, type WorkerProfile } from '../core/src/instructions'
 import { BOARD, decisionPaths, GLOSSARY, LETTER, NAMES, recordName, SETTINGS } from '../core/src/layout'
 import { keepRecordsOut } from '../core/src/privacy'
 import { visibleMap } from '../core/src/project'
@@ -17,10 +18,8 @@ import { archiveCall, isSaved, readSaved, savedEntries } from '../core/src/saved
 import { parseSettings, projectGlossarySettings } from '../core/src/settings'
 import { contextSizes } from '../core/src/sizes'
 import { codeMap } from '../core/src/sources'
-import { renderWorkerContext } from '../core/src/texts/prompts'
 import { GUIDE_SECTIONS } from '../core/src/texts/tools'
 import { builtInRules } from '../core/src/texts/user'
-import { guideText, sessionDoctrine } from '../core/src/tools'
 import type { SupportLevel } from '../core/src/types'
 import { mapLabels, mapLinks, type RelatedRows } from './navigation'
 import { workspaceSettings } from './settings'
@@ -178,8 +177,13 @@ async function navigationMap(project: Project, text: string | null, role?: 'main
   const snapshot = !role && project.settings.docs.shadow.length ? await shadowMapIndex(project) : undefined
   const allowed = role === 'worker' ? workerAccess(project) : undefined
   const related: RelatedRows = {}
-  const map = await presentedMap(project, text, allowed, !!role, snapshot, false, undefined, (index, link) => {
-    related[index] = { path: link.file, section: link.topic }
+  const { text: map } = await presentedMap(project, text, {
+    allowed,
+    session: !!role,
+    snapshot,
+    arrow(index, link) {
+      related[index] = { path: link.file, section: link.topic }
+    },
   })
   return { map, related, labels: snapshot ? mapLabels(map, snapshot, related) : undefined }
 }
@@ -200,7 +204,7 @@ async function currentView(project: Project, section: string, key?: string) {
     const item = records.find(record => record.name === recordName(name))
     const text = item ? await currentText(project, item.path) : null
     if (text === null && section === 'records') throw Error('Unknown Shift record. Run sft records to list available names.')
-    return name === NAMES.shift && text !== null ? presentedMap(project, text) : (text ?? '')
+    return name === NAMES.shift && text !== null ? (await presentedMap(project, text)).text : (text ?? '')
   }
   const texts = await Promise.all(records.map(item => currentText(project, item.path)))
   const available = records.filter((_, index) => texts[index] !== null)
@@ -230,12 +234,11 @@ export async function sessionPreview(project: Project, section: 'map' | 'decisio
 
 // A preview uses only the current settings. It never starts a session or reads its records.
 export function instructionPreview({ settings }: Project) {
-  const mode = settings.docs.shadow.length ? 'shadow' : settings.docs.dirs.length > 0
-  const worker = (tools: boolean, edit: boolean) => renderWorkerContext([], mode, tools, edit).observation.doctrine
+  const worker = (profile: WorkerProfile) => workerContext(settings, [], profile).observation.doctrine
   const levels = (text: (level: SupportLevel) => string) => ({ 1: text(1), 2: text(2), 3: text(3) })
   return {
     main: levels(level => sessionDoctrine(settings, level).doctrine),
-    worker: { read: worker(true, false), edit: worker(true, true), context: worker(false, false) },
+    worker: { read: worker('read'), edit: worker('edit'), context: worker('context') },
     guides: GUIDE_SECTIONS.map(section => {
       const texts = levels(level => guideText(settings, section, level))
       // Most sections, including the upgrade guide, are identical across levels.

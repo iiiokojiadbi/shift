@@ -69,7 +69,7 @@ When a read returns several text blocks, each starts with its position and sourc
 
 Use `find` with `replacement` for one exact match in a named record. For several changes within one revision, use `edits` with either disjoint line ranges or distinct leaf sections throughout. Convert mixed changes to ranges from the same numbered read.
 
-To replace several records or mapped files, put one entry per target in `shift_record(action="replace", targets=[…])`. Each entry accepts the same revision and edit fields as a single replacement. For example, the following request combines a change to the board with two changes to a document.
+To replace several records or mapped files, put one entry per target in `shift_record(action="replace", targets=[…])`. Each entry accepts the same revision and edit fields as a single replacement. Shift checks the selection before the revision in both forms. If both are invalid, correct the selection and reread the record before retrying. For example, the following request combines a change to the board with two changes to a document.
 
 ```json
 {

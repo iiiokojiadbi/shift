@@ -12,12 +12,14 @@ import { mappedSource, shadowIndex, workerAccess } from './docs'
 import { DOCUMENT_CONFLICT, documentVersion, shadowRecord } from './documents'
 import { BOARD, DIR, GLOSSARY, NAMES, OWNER, READ_TOOL, SHIFT_FILE, storageName } from './layout'
 import { pendingMap } from './map-import'
-import { type HeadingMode, headings, sectionRange, type ShadowHints, shadowMode } from './markdown'
+import { type HeadingMode, sectionRange, type ShadowHints, shadowMode } from './markdown'
 import { readNotice, verifyMechanism } from './mechanisms'
 import { budgetNotice, ownerSnapshot } from './owner-budget'
 import { keepRecordsOut } from './privacy'
 import type { Project } from './project'
-import { inspectOptions, type PreparedRecord, recordBatch, requireSelection, RevisionConflict, validateEdits } from './record-batch'
+import { inspectOptions, type PreparedRecord, recordBatch, RevisionConflict } from './record-batch'
+import { parseReplacement, recordLines, type Replacement } from './replacement'
+export { editBatch, replaceLines, replacePassage } from './replacement'
 import { agentName, recordFile, recordPath } from './record-names'
 import { ownerForSession, recordProblem } from './records'
 import { archiveCall } from './saved'
@@ -29,51 +31,6 @@ function field(raw: Record<string, unknown>, name: string): string {
   const value = raw[name]
   if (typeof value !== 'string') throw new Error(`Expected a string for ${name}.`)
   return value
-}
-
-// Keep each terminator with its line. A trailing newline adds no selectable row.
-function recordLines(text: string) {
-  return text.match(/[^\n]*\n|[^\n]+$/g) ?? []
-}
-
-export function replaceLines(text: string, lines: string, replacement: string) {
-  if (lines === 'all') return replacement
-  const rows = recordLines(text)
-  const { start, end, value } = lineChange(rows, lines, replacement)
-  return rows.slice(0, start).join('') + value + rows.slice(end).join('')
-}
-
-function lineChange(rows: string[], lines: string, replacement: string) {
-  const range = /^([1-9]\d*)(?:-([1-9]\d*))?$/.exec(lines)
-  if (!range) throw new Error('Expected lines like "7", "7-12" or "all".')
-  const first = Number(range[1])
-  const last = Number(range[2] ?? range[1])
-  if (last < first || last > rows.length)
-    throw new Error(`Invalid lines for this record (${rows.length} lines). Read with numbered=true and retry.`)
-  const end = rows[last - 1] ?? ''
-  const start = rows[first - 1] ?? ''
-  const sample = start.endsWith('\n') ? start : rows[first - 2]
-  const eol = sample?.endsWith('\r\n') ? '\r\n' : '\n'
-  const body = replacement.replace(/\r?\n/g, eol)
-  const suffix = body && !body.endsWith('\n') && end.endsWith('\n') ? eol : ''
-  return { start: first - 1, end: last, value: body + suffix }
-}
-
-export function replacePassage(text: string, find: string, replacement: string, section?: string) {
-  let start = 0,
-    end = text.length
-  if (section !== undefined) {
-    const { first, after } = sectionRange(text, section)
-    const lines = text.split('\n')
-    const offset = (index: number) => lines.slice(0, index).reduce((sum, line) => sum + line.length + 1, 0)
-    start = Math.min(text.length, offset(first + 1))
-    if (after !== undefined) end = offset(after)
-  }
-  const body = text.slice(start, end)
-  const at = body.indexOf(find)
-  if (!find || at < 0 || body.indexOf(find, at + 1) >= 0)
-    throw new Error('Expected one exact match. Read the record and include more context.')
-  return text.slice(0, start + at) + replacement + text.slice(start + at + find.length)
 }
 
 export function numberedText(text: string, section?: string, shadow: HeadingMode = false, hints?: ShadowHints) {
@@ -201,81 +158,12 @@ export async function readNamed(p: Project, raw: Record<string, unknown>, call: 
   const notice = !raw.numbered && (knowledge || name === 'glossary') ? await readNotice(p, path, text, selection.ranges) : ''
   return { path, text: prefix + notice + selection.body }
 }
-// Locate all bodies in the same source. Leave headings, summaries and boundary whitespace in place.
-export function editBatch(text: string, edits: unknown, shadow: HeadingMode = false) {
-  validateEdits(edits)
-  const rows = recordLines(text)
-  if (edits.some(edit => edit?.lines !== undefined)) {
-    const ranges = edits
-      .map(edit => {
-        return lineChange(rows, field(edit, 'lines'), field(edit, 'replacement'))
-      })
-      .sort((a, b) => b.start - a.start)
-    for (const { start, end, value } of ranges) rows.splice(start, end - start, value)
-    return rows.join('')
-  }
-  if (shadow === 'txt' || shadow === 'mdx') throw Error('Use line ranges to edit plain text or MDX.')
-  const outline = headings(text, shadow)
-  const changes = edits
-    .map(edit => {
-      const { first, after = rows.length } = sectionRange(text, field(edit, 'section'), shadow)
-      if (outline.some(h => h.line > first + 1 && h.line <= after)) throw Error('Choose a nested section or use lines to edit a parent.')
-      const append = edit.append !== undefined
-      const body = field(edit, append ? 'append' : 'replacement')
-      const before = rows.slice(0, first + 1).join('')
-      if (before.lastIndexOf('<!--') > before.lastIndexOf('-->') || /<!--|-->/.test(body))
-        throw Error('Use lines for changes involving comments.')
-      let start = first + 1
-      while (start < after && !rows[start]?.trim()) start++
-      if (start < after && rows[start]?.trim().startsWith('<!-- shift:summary')) {
-        if (!rows[start]?.trim().endsWith('-->')) throw Error('Use lines to edit a multiline summary.')
-        start++
-        while (start < after && !rows[start]?.trim()) start++
-      }
-      let end = after
-      while (end > start && !rows[end - 1]?.trim()) end--
-      if (rows.slice(start, end).some(row => /<!--|-->/.test(row))) throw Error('Use lines to preserve embedded comments.')
-      if (append) start = end
-      const last = rows[end - 1] ?? ''
-      const eol = (rows[first]?.endsWith('\n') ? rows[first] : rows[first - 1])?.endsWith('\r\n') ? '\r\n' : '\n'
-      const prefix = start === end && !last.endsWith('\n') ? eol : ''
-      const suffix = last.endsWith('\n') && !body.endsWith('\n') ? eol : ''
-      const value = body ? prefix + body.replace(/\r?\n/g, eol) + suffix : ''
-      return { first, start, end, value }
-    })
-    .sort((a, b) => b.first - a.first)
-  if (new Set(changes.map(c => c.first)).size !== changes.length) throw Error('Edit each section only once.')
-  for (const { start, end, value } of changes) rows.splice(start, end - start, value)
-  const next = rows.join('')
-  const updated = headings(next, shadow)
-  if (outline.length !== updated.length || outline.some((h, i) => h.title !== updated[i]?.title || h.level !== updated[i]?.level))
-    throw Error('Section edits must preserve headings. Use lines for structural changes.')
-  return next
-}
-
-function replacementText(text: string, raw: Record<string, unknown>, shadow: HeadingMode = false) {
-  if (raw.edits !== undefined) {
-    if (['replacement', 'lines', 'find', 'section'].some(k => raw[k] !== undefined))
-      throw Error('Use edits without lines, find, section or replacement at the top level.')
-    return editBatch(text, raw.edits, shadow)
-  }
-  requireSelection(raw)
-  const replacement = field(raw, 'replacement')
-  if (raw.lines !== undefined) {
-    if (raw.find !== undefined || raw.section !== undefined) throw Error('Use lines without find or section.')
-    return replaceLines(text, field(raw, 'lines'), replacement)
-  }
-  return replacePassage(text, field(raw, 'find'), replacement, raw.section === undefined ? undefined : field(raw, 'section'))
-}
-
-async function editDocument(p: Project, raw: Record<string, unknown>, receipt?: Receipt) {
+async function editDocument(p: Project, raw: Record<string, unknown>, replace: Replacement, receipt?: Receipt) {
   const path = field(raw, 'path')
-  if (raw.action !== 'replace' || raw.name !== undefined || raw.find !== undefined || raw.section !== undefined)
-    throw Error('Use path with replace, revision and either lines with replacement or edits.')
   const revision = field(raw, 'revision')
   const current = await documentVersion(p, path, undefined, hasAddresses(p))
   if (current.revision !== revision) throw new RevisionConflict(DOCUMENT_CONFLICT)
-  let text = replacementText(current.text, raw, p.settings.docs.shadow.length ? shadowMode(path) : false)
+  let text = replace(current.text, p.settings.docs.shadow.length ? shadowMode(path) : false)
   if (raw.lines !== 'all' && current.text.startsWith('\uFEFF') && !text.startsWith('\uFEFF')) text = '\uFEFF' + text
   return async () => {
     const saved = await documentVersion(p, path, { revision, text })
@@ -310,7 +198,7 @@ export async function editRecord(p: Project, raw: Record<string, unknown>, recei
     )
   if (raw.ids !== undefined) throw Error(`For short addresses use ${READ_TOOL}(ids), then pass the document path and heading.`)
   if (raw.targets !== undefined)
-    return recordBatch(p, raw, receipt, item => prepareRecord(p, item, receipt, worker), worker ? '' : recordHelp(raw))
+    return recordBatch(p, raw, receipt, (item, apply) => prepareRecord(p, item, receipt, worker, apply), worker ? '' : recordHelp(raw))
   const result = await prepareRecord(p, raw, receipt, worker)
   return typeof result === 'function' ? result() : result
 }
@@ -320,6 +208,7 @@ async function prepareRecord(
   raw: Record<string, unknown>,
   receipt: Receipt | undefined,
   worker: boolean,
+  prepared?: Replacement,
 ): Promise<PreparedRecord> {
   const inspecting = raw.action === 'inspect' || raw.action === 'prepare'
   if (raw.action === 'prepare' && raw.path === undefined)
@@ -399,9 +288,13 @@ async function prepareRecord(
   }
   if (raw.sections !== undefined) throw Error('Use sections with shift_read or document inspection.')
   if (raw.edits !== undefined && raw.action !== 'replace') throw Error('Use edits with replace.')
-  if (raw.path !== undefined) return editDocument(p, raw, receipt)
+  const replace = prepared ?? (raw.action === 'replace' ? parseReplacement(raw) : undefined)
+  if (raw.path !== undefined) {
+    if (!replace) throw Error('Use path with replace, revision and either lines with replacement or edits.')
+    return editDocument(p, raw, replace, receipt)
+  }
   if (raw.action === 'inspect' || raw.action === 'confirm') return verifyMechanism(p, raw)
-  if (file === NAMES.glossary && projectGlossary(p)) return editProjectGlossary(p, raw, receipt)
+  if (file === NAMES.glossary && projectGlossary(p)) return editProjectGlossary(p, raw, replace, receipt)
   const w = p.working
   if (!w)
     throw new Error(
@@ -462,14 +355,15 @@ async function prepareRecord(
     await draft('remove', revision, body)
     return 'Discarded draft.'
   }
-  if (action !== 'apply' && action !== 'replace') throw new Error('Unknown record action.')
+
   let next: string
   if (action === 'apply') {
     next = await draft<string>('read', revision)
   } else {
+    if (!replace) throw new Error('Unknown record action.')
     if (!version || revision !== r.revision)
       throw new RevisionConflict('Record changed. Read the whole record, review the changes and reapply only the edits still needed.')
-    next = replacementText(r.text, raw)
+    next = replace(r.text)
   }
   const bad = recordProblem(name, next)
   if (bad) throw new Error(bad)
@@ -520,14 +414,14 @@ async function glossaryVersion(p: Project) {
   return archiveCall<{ revision: string; text: string | null }>(p, { action: 'document-read', file })
 }
 
-async function editProjectGlossary(p: Project, raw: Record<string, unknown>, receipt?: Receipt) {
+async function editProjectGlossary(p: Project, raw: Record<string, unknown>, replace: Replacement | undefined, receipt?: Receipt) {
   const file = p.settings.files.glossary
   const current = await glossaryVersion(p)
   const revision = current.text === null ? 'new' : current.revision
   if (raw.action === 'list') return `glossary ${revision}`
-  if (raw.action !== 'replace') throw Error('Use shift_read or replace for a project glossary.')
+  if (!replace) throw Error('Use shift_read or replace for a project glossary.')
   if (raw.revision !== revision) throw new RevisionConflict(DOCUMENT_CONFLICT)
-  const text = replacementText(current.text ?? '', raw)
+  const text = replace(current.text ?? '')
   const problem = recordProblem(NAMES.glossary, text)
   if (problem) throw Error(problem)
   return async () => {

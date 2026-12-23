@@ -2,52 +2,70 @@ import { mechanismOperation } from './mechanisms.mjs'
 import { contentID, currentRecords, recordKey, workingOperation } from './records.mjs'
 import { sourceIndex } from './sources.mjs'
 
-export const readActions = new Set([
-  'source-index',
-  'source-report',
-  'source-preview',
-  'address-view',
-  'letter-state',
-  'mechanism-status',
-  'page',
-  'links-list',
-  'shadow-list',
-  'shadow-inspect',
-  'shadow-review',
-  'shadow-preview',
-  'shadow-clean-preview',
-  'working-list',
-  'list',
-  'read',
-  'waiting',
-  'search',
-])
+// History transactions only. An absent database is distinct from an existing
+// one without saved shifts. Document and source readers can also run over null.
+const read = { readOnly: true, create: false }
+const write = { readOnly: false, create: false }
+const create = { readOnly: false, create: true }
+const initialize = { ...create, initialize: true }
+const emptyList = { ...read, empty: () => [] }
 
-export function missingArchive(action) {
-  if (action === 'letter-state') return 'missing'
-  if (action === 'mechanism-status') return { state: 'unverified' }
-  if (action === 'links-list' || action === 'search') return []
-  if (action === 'working-list') return {}
-  if (action === 'page') return { entries: [], total: 0 }
-  if (action === 'list') return []
-  throw new Error('no saved shifts')
+function completeShift(r) {
+  return r.key && r.about && r.files['letter.md'] && r.files['board.md']
 }
 
-export function mayCreate(r) {
-  return (
-    r.action === 'source-save' ||
-    r.action === 'address-save' ||
-    r.action === 'mechanism-confirm' ||
-    r.action === 'link-add' ||
-    r.action === 'shadow-write' ||
-    r.action === 'shadow-annotate' ||
-    r.action === 'shadow-pin' ||
-    r.action === 'shadow-select' ||
-    r.action === 'shadow-import' ||
-    r.action === 'shadow-clean' ||
-    r.action === 'working-write' ||
-    (r.action === 'begin' && r.key && r.about && r.files['letter.md'] && r.files['board.md'])
-  )
+const access = {
+  'source-index': read,
+  'source-report': read,
+  'source-preview': read,
+  'source-save': create,
+  'address-view': read,
+  'address-save': create,
+  'letter-state': { ...read, empty: () => 'missing' },
+  'mechanism-status': { ...read, empty: () => ({ state: 'unverified' }) },
+  'mechanism-confirm': create,
+  'links-list': emptyList,
+  'link-add': create,
+  'link-remove': write,
+  'shadow-list': read,
+  'shadow-inspect': read,
+  'shadow-review': read,
+  'shadow-preview': read,
+  'shadow-clean-preview': read,
+  'shadow-write': create,
+  'shadow-annotate': create,
+  'shadow-confirm': write,
+  'shadow-pin': create,
+  'shadow-select': create,
+  'shadow-retire': write,
+  'shadow-import': create,
+  'shadow-clean': create,
+  'working-list': { ...read, empty: () => ({}) },
+  'working-write': initialize,
+  'working-delete': write,
+  page: { ...read, empty: () => ({ entries: [], total: 0 }) },
+  list: emptyList,
+  search: emptyList,
+  read,
+  waiting: read,
+  begin: initialize,
+  finish: write,
+  received: write,
+  delete: write,
+  discard: write,
+  take: write,
+}
+
+export function historyAccess(r) {
+  if (!Object.hasOwn(access, r.action)) throw Error('unknown archive operation')
+  if (r.action === 'begin' && !completeShift(r)) return { ...initialize, create: false }
+  return access[r.action]
+}
+
+export function missingArchive(action) {
+  const { empty } = historyAccess({ action })
+  if (!empty) throw new Error('no saved shifts')
+  return empty()
 }
 
 const byteOrder = (a, b) => Buffer.compare(Buffer.from(a), Buffer.from(b))
@@ -299,7 +317,7 @@ function withoutDigestCount(about) {
 }
 
 function begin(store, r) {
-  if (!mayCreate(r)) throw new Error('missing shift records')
+  if (!completeShift(r)) throw new Error('missing shift records')
   const initial = initialID(r)
   const channel = r.session && contentID(recordKey('letter.md', r.session))
   const about = withoutDigestCount(r.about)
@@ -541,8 +559,9 @@ export function transact(store, r) {
   }
   if (r.action === 'waiting' || r.action === 'received') return receipt(store, r)
   if (!store.initialized) {
-    if (r.action === 'working-list' || r.action === 'page' || r.action === 'list' || r.action === 'search') return missingArchive(r.action)
-    if (r.action !== 'begin' && r.action !== 'working-write') throw new Error('no saved shift')
+    const policy = historyAccess(r)
+    if (policy.empty) return policy.empty()
+    if (!policy.initialize) throw new Error('no saved shift')
     store.initialize()
   }
   switch (r.action) {

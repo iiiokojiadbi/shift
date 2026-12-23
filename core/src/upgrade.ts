@@ -1,16 +1,8 @@
 import { BOARD, DIR, NAMES } from './layout'
 import { keepRecordsOut } from './privacy'
 import type { Project } from './project'
-import { archiveCall, hasArchive } from './saved'
-import type { CurrentRecord } from './working'
-
-export type MigrationView = {
-  format: 'SQLite'
-  converted: boolean
-  records: Record<string, CurrentRecord>
-  waiting: number
-  pending: number
-}
+import { hasArchive } from './saved'
+import { workingCall } from './working'
 
 // Keep the upgrade receipt independent of the archive under review.
 export const UPGRADE_MARK = 'history.db.upgrade'
@@ -29,7 +21,7 @@ export async function queueUpgrade(project: Project, oldSettings: boolean) {
       const records = await working.all()
       upgrade = working.upgrade || (oldSettings && !!records[NAMES.board])
     } else {
-      upgrade = (await archiveCall<boolean>(project, { action: 'working-list', key: 'upgrade' })) === true
+      upgrade = (await workingCall(project, { action: 'working-list', key: 'upgrade' })) === true
     }
   }
   if (!upgrade) return

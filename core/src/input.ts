@@ -56,3 +56,8 @@ export function parseHistoryCount(raw: Record<string, unknown>): number | string
 export function parsePath(raw: Record<string, unknown>, key: 'path' | 'file'): string | null {
   return optional(raw, key)
 }
+
+export function fields(input: unknown, allowed: string[]): asserts input is Record<string, unknown> {
+  if (!input || typeof input !== 'object' || Array.isArray(input) || Object.keys(input).some(k => !allowed.includes(k)))
+    throw Error('Expected an object with only ' + allowed.join(', ') + '.')
+}

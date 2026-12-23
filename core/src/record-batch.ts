@@ -1,84 +1,13 @@
 import type { Receipt } from './delivery'
 import { type HintEdit, shadowRecords } from './documents'
+import { fields } from './input'
 import type { Project } from './project'
 import { recordPath } from './record-names'
+import { parseReplacement, type Replacement, span } from './replacement'
 
 type Args = Record<string, unknown>
 export type PreparedRecord = string | (() => Promise<string>)
 export class RevisionConflict extends Error {}
-
-function fields(input: unknown, allowed: string[]): asserts input is Args {
-  if (!input || typeof input !== 'object' || Array.isArray(input) || Object.keys(input).some(k => !allowed.includes(k)))
-    throw Error('Expected an object with only ' + allowed.join(', ') + '.')
-}
-
-function span(lines: unknown) {
-  const match = typeof lines === 'string' && /^([1-9]\d*)(?:-([1-9]\d*))?$/.exec(lines)
-  if (!match) throw Error('Expected lines like "7" or "7-12".')
-  const start = Number(match[1])
-  const end = Number(match[2] ?? match[1])
-  if (end < start || !Number.isSafeInteger(end)) throw Error('Invalid lines.')
-  return { start, end }
-}
-
-export function validateEdits(edits: unknown): asserts edits is Args[] {
-  if (!Array.isArray(edits) || !edits.length) throw Error('Supply a nonempty edits array.')
-  if (edits.some(edit => edit?.find !== undefined))
-    throw Error('Use find and replacement on a named record outside edits. For several matches use disjoint line ranges in edits.')
-  if (edits.some(edit => edit?.lines !== undefined)) {
-    if (edits.some(edit => edit?.section !== undefined || edit?.append !== undefined))
-      throw Error('Do not mix line and section edits. Use lines and replacement for every range, or edit only leaf sections.')
-    const ranges = edits
-      .map(edit => {
-        fields(edit, ['lines', 'replacement'])
-        if (typeof edit.replacement !== 'string') throw Error('Use a replacement for every line range.')
-        return span(edit.lines)
-      })
-      .sort((a, b) => a.start - b.start)
-    if (ranges.some((range, i) => i && range.start <= ranges[i - 1]!.end)) throw Error('Batch ranges overlap.')
-    return
-  }
-  const names = new Set<string>()
-  for (const edit of edits) {
-    fields(edit, ['section', 'replacement', 'append'])
-    if (
-      typeof edit.section !== 'string' ||
-      !edit.section.trim() ||
-      (edit.replacement === undefined) === (edit.append === undefined) ||
-      typeof (edit.append === undefined ? edit.replacement : edit.append) !== 'string'
-    )
-      throw Error('Each edit needs a section and either replacement or append.')
-    if (names.has(edit.section)) throw Error('Edit each section only once.')
-    names.add(edit.section)
-  }
-}
-
-export function requireSelection(item: Args) {
-  if (item.lines !== undefined || item.find !== undefined || item.edits !== undefined) return
-  if (item.revision === 'new') throw Error('To create a record, use revision="new", lines="all" and replacement with the complete text.')
-  throw Error('Choose lines, edits or a unique find for a named record. Use lines="all" to replace the whole text.')
-}
-
-function validateReplacement(item: Args) {
-  const { edits, lines, replacement, find, section } = item
-  if (edits !== undefined) {
-    if ([lines, replacement, find, section].some(value => value !== undefined)) throw Error('Use edits alone.')
-    validateEdits(edits)
-    return
-  }
-  requireSelection(item)
-  if (typeof replacement !== 'string') throw Error('Supply a replacement.')
-  if (lines !== undefined) {
-    if (find !== undefined || section !== undefined) throw Error('Use lines without find or section.')
-    if (lines !== 'all') span(lines)
-  } else if (
-    item.path !== undefined ||
-    typeof find !== 'string' ||
-    !find ||
-    (section !== undefined && (typeof section !== 'string' || !section.trim()))
-  )
-    throw Error('Supply lines or a named record with an exact find string.')
-}
 
 function annotation(input: unknown): HintEdit {
   fields(input, ['section', 'lines', 'replacement'])
@@ -148,8 +77,8 @@ function targets(project: Project, raw: Args) {
       if (new Set(edits.map(row => row.section)).size !== edits.length) throw Error('Edit each hint only once.')
       return { label, change: { revision, hints: edits } }
     }
-    validateReplacement(item)
-    return { label, replace: { ...item, action } }
+    // Validate every selection before any target can open a document cache.
+    return { label, replace: { args: { ...item, action }, apply: parseReplacement(item) } }
   })
 }
 
@@ -159,7 +88,7 @@ export async function recordBatch(
   project: Project,
   raw: Args,
   receipt: Receipt | undefined,
-  prepare: (args: Args) => Promise<PreparedRecord>,
+  prepare: (args: Args, apply: Replacement) => Promise<PreparedRecord>,
   failureHint: string,
 ) {
   const batch = targets(project, raw)
@@ -174,7 +103,8 @@ export async function recordBatch(
     const saves: (() => Promise<string>)[] = []
     for (const { replace } of batch) {
       try {
-        const save = await prepare(replace!)
+        if (!replace) throw Error('Expected a replacement.')
+        const save = await prepare(replace.args, replace.apply)
         if (typeof save !== 'function') throw Error('Expected a replacement.')
         saves.push(save)
       } catch (error) {
