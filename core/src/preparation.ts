@@ -5,7 +5,7 @@ import { sourceInventory } from './mechanisms'
 import type { Project } from './project'
 import { recordLabel } from './record-names'
 import { reviewTargets } from './suggestions'
-import { PREPARE_REVIEW, remainingAdvice } from './texts/preparation'
+import { missingDescriptions, PREPARE_REVIEW, remainingAdvice } from './texts/preparation'
 import type { Reading } from './types'
 
 async function documents(p: Project) {
@@ -43,7 +43,7 @@ async function documents(p: Project) {
     `Documents: ${count}${unavailable ? ` (${unavailable} unavailable). Counts below cover readable documents only` : ''}.`,
     unavailable && unavailable === count
       ? 'Descriptions and review counts unavailable.'
-      : `Without description: ${missing} (optional).\nReview: ${pending.length} documents, ${descriptions} descriptions, ${sections} section hints.`,
+      : `${missingDescriptions(missing)}\nReview: ${pending.length} documents, ${descriptions} descriptions, ${sections} section hints.`,
     targets && `${targets}\nUse doc_outline for details. Check the current passage before keeping advice.`,
   ]
     .filter(Boolean)

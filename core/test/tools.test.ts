@@ -184,7 +184,7 @@ test('preparation is a repeatable main-only review, not consent to a shift', asy
     expect(reply.result).toContain(`~${Math.max(0, remaining)} tokens`)
     expect(reply.result).toContain(remaining < 20_000 ? 'Prioritize the letter' : 'Take time')
     expect(reply.result).toContain('Board: empty')
-    expect(reply.result).toContain('Without description: 7')
+    expect(reply.result).toMatch(/Without description: 7\..*find the right document next time\?/)
     expect(reply.result).toContain('Review: 0 documents')
     expect(reply.result).toContain('even if you edited no docs')
   }
@@ -207,7 +207,7 @@ test('preparation is a repeatable main-only review, not consent to a shift', asy
   const list = p.store.list
   p.store.list = async (dir, kind) => (dir === `${ROOT}/docs` ? [] : list(dir, kind))
   const empty = await shift.run({ action: 'prepare' }, call)
-  expect(empty).toMatchObject({ result: expect.stringContaining('Review: 0 documents') })
+  expect(empty).toMatchObject({ result: expect.stringContaining('Without description: 0.\nReview: 0 documents') })
   p.store.listing = async dir => (dir === ROOT ? 'ok' : 'denied')
   const denied = await shift.run({ action: 'prepare' }, call)
   if ('deny' in denied) throw Error(denied.deny)
