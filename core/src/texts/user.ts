@@ -1,7 +1,7 @@
 const lookup =
   'Before starting from scratch, check the map for a relevant explanation or a known trap. Verify that it still applies to this task.'
 const author =
-  'Use Shift as part of the task. As soon as you verify a useful finding, improve the closest existing document or note. Say when it applies and how to check it. If the answer is already easy to find and correct, leave it alone.'
+  'Use Shift as part of the task. As soon as you verify a useful finding, improve the closest existing document or note. Say when it applies and how to check it. Leave a correct, easy-to-find answer alone. If the answer depends on several passages, check whether the next reader could tell that they apply together.'
 const report = 'Tell the main agent what you found, where it applies, how to check it and what needs updating.'
 
 function rules(body: string) {

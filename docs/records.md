@@ -438,6 +438,8 @@ When you work on a large or folded document, explain what it contains and when t
 
 If the right section was hard to find, **which words did you search for that were missing from the map?** Once you have checked the answer, use those words in a hint. Skip the hint if the heading already suffices.
 
+Sometimes two sections are easy to find, but it is hard to see that both apply. If you had to put them together to answer a question, consider how the next reader would find both from the same symptom. Use that symptom where it is missing and say what each section helps check. Each hint should make sense on its own. If the headings or existing hints already show the connection, leave them alone.
+
 **If the answer changes tomorrow but this is still the right section, will the hint help someone find it?** Name a symptom or task. Keep distinctive search terms such as `E[42]`. Prefer “Session ends on retry? Check token renewal and reuse.” to “Retrying an old token ends the session.” Leave the current cause and instructions in the source. After an edit, consider new reasons to open the section even if the old hint is still true.
 
 The main agent and workers with edit access can prepare a hint with `shift_record(action="prepare", path="documentation/backend/auth.md", sections=["Users → Refresh"])`. Check the numbered `source` and copy the entire `h-` revision from the same result. Use `shift_record(action="annotate", path=…, revision=…, section="Users → Refresh", replacement=…)`. The revision covers the returned ranges, including nested sections and passages entirely inside them. Omit `sections` to prepare the whole file. Only a whole-file preparation can authorize a description, saved without `section`.

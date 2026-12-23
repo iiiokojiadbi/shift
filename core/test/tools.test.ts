@@ -442,7 +442,7 @@ test('the terms guide matches the current documentation mode and shift level', a
     for (const level of [1, 2, 3] as const) {
       const { doctrine, doctrineBody } = sessionDoctrine(project.settings, level)
       expect(doctrine).toContain('Save yourself a second investigation')
-      expect(doctrine.includes('docs/import.md')).toBe(!!project.settings.docs.dirs.length || shadow)
+      expect(doctrine.includes('shift_read(path=')).toBe(!!project.settings.docs.dirs.length || shadow)
       const call = callOn(project, { level })
       const terms = await tool('shift_guide').run({ section: 'terms' }, call)
       const full = await tool('shift_guide').run({}, call)
@@ -453,7 +453,7 @@ test('the terms guide matches the current documentation mode and shift level', a
       expect(full.result.includes('"continue"')).toBe(level === 3)
       expect(full.result.includes('shift_record(action="prepare"')).toBe(shadow)
       expect(full.result.includes('1a, not 1ba')).toBe(shadow)
-      expect(full.result.includes('Imports → HTTP responses')).toBe(shadow)
+      expect(/section="[^"]+ → [^"]+"/.test(full.result)).toBe(shadow)
       expect(terms.result.includes('builds the map from selected files')).toBe(shadow)
       expect(terms.result.includes('Do not call shift')).toBe(level === 1)
       expect(terms.result.includes('no_changes_needed')).toBe(level > 1)

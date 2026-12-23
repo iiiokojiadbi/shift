@@ -104,15 +104,19 @@ const SHADOW_START = `### Read from the Shadow Docs map
 
 The map lists files with numbers and headings with short codes. Indentation shows which topics belong together. The address uses just the number and the code printed beside the heading you want. Do not concatenate parent codes. ${ADDRESS_ADVICE}
 
-If part of the map was folded to save space, use ${OUTLINE_TOOL}(path="./") to browse folders before deciding the answer is missing. If a short address no longer works, look up the current one or use the path and title. For repeated headings you can specify a full heading path, for example section="Imports → HTTP responses". Use file paths in shared documents: another checkout may have different numbers.
+If part of the map was folded to save space, use ${OUTLINE_TOOL}(path="./") to browse folders before deciding the answer is missing. If a short address no longer works, look up the current one or use the path and title. For repeated headings you can specify a full heading path, for example section="Example → Checks". Use file paths in shared documents: another checkout may have different numbers.
 
 ### Leave a better route when the heading is not enough
 
-Suppose you looked for “repeat import” and found the answer under “HTTP responses”. A useful private hint might be “Before repeating an import after a timeout, check how to tell whether the first attempt took effect.” This gives a reader the missing search words and a reason to open the section. It does not copy the answer. If the retry policy changed tomorrow, would the hint still lead you to the right place?
+Ask yourself what words you searched for that were missing from the map. A private hint gives the reader those words and a reason to open the passage. If the answer changed tomorrow, would the hint still lead you to the right place?
 
-- Skip obvious headings. Keep helpful words from an existing hint. Never edit the generated map or add Shift markup to project files.
-- Check the passage and its prior hint with ${RECORD_TOOL}(action="prepare", path="docs/import.md", sections=["HTTP responses"]). Include related headings together, including nested ones. Omit sections to prepare the file description.
-- Save with action="annotate", the same path, section="HTTP responses", the returned h- revision and your hint as replacement. For several hints on a file, prepare and save them together. Ordinary reads and save receipts do not authorize a new hint.
+Even if you changed no files, you may have needed two correct, easy-to-find passages to answer one question. If a reader could miss that connection, add the same symptom to the hints where it is missing. Say what each passage helps check. Each hint should still make sense on its own. Do not copy the conclusion or add hints just because you read two pages.
+
+**Example (illustrative only).** A check passes on its own but fails in a group. You found the relevant conditions in one section and the procedure for reproducing the failure in another. Two possible hints: “Fails only in a group? Check which conditions differ” and “Fails only in a group? Find the steps to reproduce it”. Use the actual symptom and what you verified in each passage.
+
+- Skip hints when the headings already give a clear route. Keep helpful words from an existing hint. Never edit the generated map or add Shift markup to project files.
+- Example: check the passage and its prior hint with ${RECORD_TOOL}(action="prepare", path="docs/example.md", sections=["Checks"]). Include related headings together, including nested ones. Omit sections to prepare the file description.
+- Save with action="annotate", the same path, section="Checks" in this example, the returned h- revision and your hint as replacement. For several hints on a file, prepare and save them together. Ordinary reads and save receipts do not authorize a new hint.
 - Shift checks for changes during work, regardless of how you read a file. If a hint is flagged, compare it with the current source before relying on it. A notice calls for judgment, not a mandatory rewrite.
 
 A hint points to a passage. If every task needs the exact wording of a rule, action="pin" can put the passage itself on the map. For a long log, action="selective" can limit the headings shown at startup. See ${GUIDE_TOOL}(section="docs") before using either. Use line edits for MDX and plain text.`
@@ -138,6 +142,8 @@ With the workspace CLI, run sft docs check for local links, heading paths and fe
 Update the document when behavior changes. Check related pages with ${MENTIONS_TOOL}(files=[...]) and verify links. If independent topics are hard to find together, propose separate pages. Keep generated files and unified references intact.
 
 If the right section was hard to find, which words did you search for that were missing from the map? Once you have checked the answer, use those words in a hint. Skip it if the heading already suffices. Would the hint still lead here if the answer changed tomorrow? Leave changing values, causes and instructions in the source. After an edit, consider new reasons to open the section.
+
+If two sections need to be read together but the connection is easy to miss, use the same symptom in both hints. Add it only where missing. Give each reader a reason to open that particular section, not a copy of the other section's conclusion.
 
 For related hints, name every target in one ${RECORD_TOOL}(action="prepare", path="docs/auth.md", sections=["Users", "Users → Refresh"]). A parent covers its children but need not show their hints. Listing both returns the shared text once and reports both hints. For a file description omit sections and check the whole file, including previousDescription if present.
 
@@ -193,45 +199,47 @@ const FIND_KNOWLEDGE = `## When you start or return to a task
 The records after this introduction belong to the project. Use what is already in front of you. You do not need to read every file or request this guide before starting.
 
 - \`decisions\` holds project-wide user rules. Follow the rules for your role. If the user changes a standing requirement, revise the existing rule rather than adding a conflicting one. Read it in full before editing: the startup copy can be filtered. Remove expired rules. Keep one-off requests out of it. See ${GUIDE_TOOL}(section="user").
-- \`glossary\` explains what words mean here. If “batch” could mean either a file or a single submission, check the agreed definition before choosing. Record a new project meaning when it is settled, not every technical term you encounter. See ${GUIDE_TOOL}(section="glossary").
+- \`glossary\` explains what words mean here. If a familiar term has several possible meanings, check the agreed definition before choosing. Record a new project meaning when it is settled, not every technical term you encounter. See ${GUIDE_TOOL}(section="glossary").
 - \`map\` is an index of documents and reusable knowledge, not a list of everything you must read. Start with the symptom or decision in the request. Look at headings, the hints beside them and related topics marked ↳. A hint tells you where to look; open the source to find out what is true.
 - \`board\` holds shared goals and current focus. Use ${READ_TOOL}(name="board") unless supplied. Create missing boards with the format in ${GUIDE_TOOL}(section="board"). Keep the board short and current. Your next private step belongs in your letter, not on the shared board.
 
 ### Open the part you need
 
-Use ${READ_TOOL} with a name from the map. For example, ${READ_TOOL}(name="runbook:imports", section="Recovery") opens one topic and its children. Omit section for the whole record. The examples here illustrate the syntax; use names that actually exist in this project. A Shift name is not a file path.
+Use ${READ_TOOL} with a name from the map. A Shift name is not a file path. Examples in this introduction illustrate how to use Shift, not facts about this project. Get real names and headings from the map and check the project's own sources before acting.
+
+**Example:** ${READ_TOOL}(name="runbook:example", section="Checks") opens one topic and its children. Omit section for the whole record.
 
 Read project files with any suitable tool. Use ${READ_TOOL} for Shift records. An ordinary read can warn you that the sources behind an explanation have changed. A numbered read is for editing, not for checking those warnings. If a procedure looks relevant, check its prerequisites against your situation before following it. If the map has no useful lead, search the project normally.
 
 The startup copy stays in the conversation. Later changes arrive as notices. If a relevant record changed, read its current version. Use ${READ_TOOL}(name="map") for a fresh map. ${GUIDE_TOOL}() returns these instructions for your current settings and access level, not your project data.`
 
-const MAPPED_START = `You can also open a mapped document by path: ${READ_TOOL}(path="docs/import.md", section="HTTP responses"). ${OUTLINE_TOOL}(path="docs/import.md") shows the headings and line numbers. If a title occurs twice, read a unique parent section or the whole file. To edit with ${RECORD_TOOL}, use path instead of name and the revision from ${READ_TOOL}(path="docs/import.md", numbered=true).
+const MAPPED_START = `**Example: a mapped document.** Open a section by path with ${READ_TOOL}(path="docs/example.md", section="Checks"). ${OUTLINE_TOOL}(path="docs/example.md") shows the headings and line numbers. If a title occurs twice, read a unique parent section or the whole file. To edit with ${RECORD_TOOL}, use path instead of name and the revision from ${READ_TOOL}(path="docs/example.md", numbered=true).
 
-Update shared documentation when you change behavior. Keep it useful in a fresh checkout without Shift. Pass changed paths together to ${MENTIONS_TOOL}(files=["src/import.ts", "src/receipts.ts"]) to find pages that mention those filenames. Also check the page that explains the behavior, even if it never names a source file.`
+Update shared documentation when you change behavior. Keep it useful in a fresh checkout without Shift. Pass changed paths together to find pages that mention those filenames, for example ${MENTIONS_TOOL}(files=["src/a.ts", "src/b.ts"]). Also check the page that explains the behavior, even if it never names a source file.`
 
 const CHOOSE_KNOWLEDGE = `## When you learn something worth keeping
 
 Ask yourself: “If I came back tomorrow without this conversation, what would I have to work out again?” Save that, not a transcript of what you tried. Keep a fact in one place. Correct the source if it is wrong; a hint pointing at a wrong answer is not a fix.
 
-Imagine a user asks whether it is safe to repeat an import after a timeout. You discover that the server can save a batch before the client loses the reply. You verify how to distinguish that case from a failed import. What would help you next time?
+**Example: investigating an unfamiliar error.** You found a cause that was not obvious from the symptom and verified a fix. Think about what took the effort. What would save you that work next time?
 
-- **Runbook — how do I do this safely?** If recovery takes several steps, give the starting condition, the steps in order and what success looks like. For example: locate the submission ID, check the recorded outcome and decide whether to retry. Say when to stop if the outcome is uncertain.
-- **Experience — what could mislead me?** If the costly part was discovering that a timeout does not prove failure, explain why and what to check before repeating the action. Include a limit: a confirmed rollback is not the same as a missing reply.
-- **Mechanism — why does the system behave this way?** If you had to trace several files to understand the result, explain where the write happens, how the receipt reaches the caller and what must be true for a retry to be safe. Give entry points and a check someone else can repeat.
+- **Experience — what could mislead me?** If finding the cause was the hard part, put the symptom in the topic title or summary so you can find it again. Record when it occurs, how you identified the cause and the remedy you verified. Say how to tell this case from similar failures. The next time you see the symptom, you can check whether the diagnosis fits instead of repeating the investigation.
+- **Runbook — how do I do this safely?** If the hard part was getting several steps right, give the starting conditions, the steps in order and what success looks like. Include any checks that determine whether to proceed, stop or undo a step.
+- **Mechanism — why does the system behave this way?** If tracing the behavior across files was the hard part, explain where to start reading, how the parts interact and what must hold for the explanation to apply. Give a check someone else can repeat and the result they should see.
 
-Choose the most useful form. Do not create three records just because there are three examples. If the existing guide already explains recovery, you may only need to improve its wording or the route to it. Do not turn a guess into project knowledge. Keep an open question with the current work until you can verify it.`
+Choose the most useful form. Do not create three records for one finding. If the existing guide already explains the issue, you may only need to improve its wording or the route to it. Do not turn a guess into project knowledge. Keep an open question with the current work until you can verify it.`
 
 const SAVE_KNOWLEDGE = `### Read, change and check the result
 
-1. Read the current record. For example, ${READ_TOOL}(name="experience:imports", numbered=true) gives you line numbers and the revision identifying the text you saw. Never infer a revision from the map.
-2. Change only the passage that needs it. For example, if line 7 contains an unsafe retry instruction, use ${RECORD_TOOL}(action="replace", name="experience:imports", revision=…, lines="7", replacement="Check the submission ID before retrying."). Substitute the actual revision and line number. Lines start at 1; a revision or result header is not part of the text.
+1. Read the current record. For example, ${READ_TOOL}(name="experience:example", numbered=true) gives you line numbers and the revision identifying the text you saw. Never infer a revision from the map.
+2. Change only the passage that needs it. Example: ${RECORD_TOOL}(action="replace", name="experience:example", revision=…, lines="7", replacement="Check the conditions before applying the fix."). Substitute the real name, revision, line number and verified advice. Lines start at 1; a revision or result header is not part of the text.
 3. Look for the saved name and new revision. On conflict reread the whole item and reconcile the other change. After a save that moves lines, read the numbered text again. Do not reuse old line numbers with a newer revision. If Shift reports that a record is file-backed, edit its source file instead.
 
 For a genuinely missing record, use revision="new", lines="all" and the complete text. Before creating one, check the format with ${GUIDE_TOOL}(section="knowledge"). For a runbook or experience note, use a short subject, set kind and about in the frontmatter, and put a hint such as \`<!-- shift:summary When to open. -->\` under each ## topic. For other ways to edit, including batches, see ${GUIDE_TOOL}(section="editing").
 
 ### Check an explanation against the code
 
-With Shadow Code, saving a mechanism and verifying it are separate steps. Read ${GUIDE_TOOL}(section="mechanism") for the structure. After saving, use ${RECORD_TOOL}(action="inspect", name="mechanism:imports"). Compare the full explanation with the current sources and perform its check. Only if it holds, confirm with action="confirm", the same name and the exact revision from that inspection. Keep its prefix: the token differs for a mechanism with bound sources. If the evidence changed, inspect and verify again.
+With Shadow Code, saving a mechanism and verifying it are separate steps. Read ${GUIDE_TOOL}(section="mechanism") for the structure. After saving, inspect the record. Example: ${RECORD_TOOL}(action="inspect", name="mechanism:example"). Compare the full explanation with the current sources and perform its check. Only if it holds, confirm with action="confirm", the same name and the exact revision from that inspection. Keep its prefix: the token differs for a mechanism with bound sources. If the evidence changed, inspect and verify again.
 
 When the optional CLI is available, sft sources PATH shows claims tied to a changed source. Use sft source --help to bind an explanation to the code that supports it. A changed binding asks for a review; it does not mean the explanation is false. An unchanged binding does not prove it is still true.`
 
@@ -251,7 +259,7 @@ function continueWork(level: SupportLevel) {
 
 Preparation is a checklist, not the shift itself. Check what you learned even if you changed no documents. Use review="updated" if you changed the reviewed material during this stretch, otherwise "no_changes_needed". Editing only the letter does not count.
 
-For example, if you corrected the recovery procedure and need the user to choose what happens next, save the letter, then call shift(letter="letter", after="wait", review="updated") alone. If refused, resolve the reported issue before trying again. After acceptance, send ${level === 2 ? 'your complete reply' : 'one line for continue or your complete reply for wait'} without further tool calls.
+Example: if a shift is due, you corrected a procedure and you need the user to choose what happens next, save the letter, then call shift(letter="letter", after="wait", review="updated") alone. If refused, resolve the reported issue before trying again. After acceptance, send ${level === 2 ? 'your complete reply' : 'one line for continue or your complete reply for wait'} without further tool calls.
 
 If asked to resume a specific shift, use only its matching letter. If it is missing, report the problem and stop automatic work.`
   return `## When the task outlasts this conversation
@@ -267,7 +275,7 @@ Keep a short working letter when it would be hard to reconstruct your next step.
 
 ${instructions}
 
-On return, check Next against the board, the latest user request and the actual result of the previous step. If a letter says “publish” but the release already exists, verify what is still missing instead of publishing again. Use ${GUIDE_TOOL}(section="flow") for recovery and saved history.`
+On return, check Next against the board, the latest user request and the actual result of the previous step. Example: if the letter calls for an action that may already have succeeded, verify the outcome before doing it again. Use ${GUIDE_TOOL}(section="flow") for recovery and saved history.`
 }
 
 export function doctrineBody(tools: readonly string[], knowledge: Placement = 'local', level: SupportLevel = 3, shadow = false): string {
