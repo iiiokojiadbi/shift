@@ -1623,7 +1623,17 @@ test('Short addresses span Shadow Docs and knowledge, survive folding and reject
   expect(partial.result).toContain('pattern matched twice')
   for (const invalid of [{ id: '1a', path }, { id: '1a', section: 'Start' }, { id: '1a', numbered: true }, {}])
     expect(await tool('shift_read', { reads: [{ path }, invalid], partial: true })).toHaveProperty('deny')
-  expect(await tool('shift_read', { ids: ['1a'], partial: true })).toHaveProperty('deny')
+  const ids = ['1a', '1a1', '2a', '1a']
+  expect(await tool('shift_read', { ids, partial: true })).toEqual(
+    await tool('shift_read', { reads: ids.map(id => ({ id })), partial: true }),
+  )
+  expect(await tool('shift_read', { ids, partial: false })).toHaveProperty('deny')
+  for (const invalid of [{ ids, reads }, { ids, section: 'Start' }, { ids: ['1a', 42] }, { ids: [] }])
+    expect(await tool('shift_read', { ...invalid, partial: true })).toHaveProperty('deny')
+  expect(await tool('shift_read', { ids, partial: 'yes' })).toHaveProperty('deny')
+  expect(await tool('shift_read', { reads: [{ id: '1a', section: 'Start' }] })).toMatchObject({
+    deny: expect.stringContaining('use path with section'),
+  })
   expect(await read('1a', '1a1')).toHaveProperty('deny')
   expect(await tool('shift_read', { ids: ['1a'], path })).toHaveProperty('deny')
   await rm(join(root, '.shift/documents.db'), { force: true })
@@ -2584,6 +2594,12 @@ test('record targets prepare changes before saving and isolate stale revisions',
   )
   if ('deny' in read) throw Error(read.deny)
   const doc = { path, revision: read.result.split('\n')[0], edits: [{ lines: '2', replacement: 'Updated' }] }
+  await expect(replace(doc, { name: 'board', revision, edits: [{ find: 'none', replacement: 'changed' }] })).rejects.toThrow(
+    'outside edits',
+  )
+  await expect(replace(board, { ...doc, edits: [...doc.edits, { section: 'Example', append: 'text' }] })).rejects.toThrow('Do not mix')
+  expect(await edit(root, { action: 'list', name: 'board' })).toContain(revision)
+  expect(await readFile(join(root, path), 'utf8')).toContain('Welcome')
   const received: string[] = []
   const tool = TOOLS.find(t => t.name === 'shift_record')!
   const refused = await tool.run(

@@ -36,7 +36,7 @@ export function normalizeReadInput(name: string, args: Record<string, unknown>) 
     if (!single.ids.length && (single.name || single.path || Array.isArray(reads))) delete single.ids
     else if (
       single.ids.length &&
-      single.partial === undefined &&
+      (single.partial === undefined || single.partial === true) &&
       (!Array.isArray(reads) ? reads === undefined : !reads.length) &&
       single.path === undefined &&
       single.name === undefined &&
@@ -44,7 +44,7 @@ export function normalizeReadInput(name: string, args: Record<string, unknown>) 
       (single.section === '' || single.section === undefined) &&
       (single.numbered === false || single.numbered === undefined)
     )
-      return { ids: single.ids }
+      return single.partial ? { ids: single.ids, partial: true } : { ids: single.ids }
   }
   if (single.section === '') delete single.section
   if (!Array.isArray(reads)) return reads === undefined ? single : args

@@ -24,6 +24,7 @@ import {
   lookupPath,
   MAIN_SHIFT_TOOLS,
   mayUseShiftTool,
+  MENTIONS_TOOL,
   MOD_HOST,
   observeContext,
   observeStart,
@@ -511,6 +512,9 @@ export const register: Register = on => {
       // Keep the host envelope for role and session checks. Only registered inputs belong to the tool.
       const fields = tool.schema.properties ?? {}
       const args = Object.fromEntries(Object.entries(e).filter(([name]) => Object.hasOwn(fields, name)))
+      // Older sessions can still submit fields from the tool definitions they received.
+      if (tool.name === TOOL && 'about' in e) args.about = e.about
+      if (tool.name === MENTIONS_TOOL && 'file' in e) args.file = e.file
       // Let the core reject misplaced selectors before a request can target the whole file or save just one hint.
       if (tool.name === HISTORY_TOOL && 'file' in e) args.file = e.file
       if (tool.name === RECORD_TOOL) {

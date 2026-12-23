@@ -5,6 +5,7 @@ import { sourceInventory } from './mechanisms'
 import type { Project } from './project'
 import { recordLabel } from './record-names'
 import { reviewTargets } from './suggestions'
+import { preparedLetter } from './texts/doctrine'
 import { missingDescriptions, PREPARE_REVIEW, remainingAdvice } from './texts/preparation'
 import type { Reading } from './types'
 
@@ -97,7 +98,7 @@ async function sources(p: Project) {
 
 // Only an explicit preparation inspects the project. It cannot accept a shift,
 // advance an observer, change a hint or confirm an explanation.
-export async function prepareShift(p: Project, reading?: () => Promise<Reading>) {
+export async function prepareShift(p: Project, reading?: () => Promise<Reading>, level: 2 | 3 = 3) {
   const sample = await reading?.().catch(() => undefined)
   const threshold = sample && measuredThreshold(sample.window, sample.threshold ?? undefined)
   const tokens = sample?.tokens
@@ -114,5 +115,5 @@ export async function prepareShift(p: Project, reading?: () => Promise<Reading>)
     lines.push(await knowledge(p).catch(() => 'Knowledge count unavailable.'))
     lines.push(await sources(p).catch(() => 'Source check unavailable.'))
   }
-  return [...lines, PREPARE_REVIEW].filter(Boolean).join('\n')
+  return [...lines, PREPARE_REVIEW, preparedLetter(level)].filter(Boolean).join('\n')
 }

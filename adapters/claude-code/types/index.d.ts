@@ -90,24 +90,10 @@ export type LoopState = {
 declare module 'claude-code' {
   // The mod's own tools, as `tools/list` gives them. The generated MCP entry is left out of tsconfig: it is a snapshot of whatever servers were connected at its last save.
   interface McpToolInputs {
-    mcp__shift__shift:
-      | { action: 'prepare' }
-      | { action?: 'execute'; letter: string; after: ShiftAfter; review: ShiftReview; about?: string }
+    mcp__shift__shift: { action: 'prepare' } | { action?: 'execute'; letter: string; after: ShiftAfter; review: ShiftReview }
     mcp__shift__shift_start: { language?: 'ru' | 'en'; sources?: string[] }
     mcp__shift__shift_guide: {
-      section?:
-        | 'terms'
-        | 'board'
-        | 'user'
-        | 'glossary'
-        | 'knowledge'
-        | 'mechanism'
-        | 'docs'
-        | 'editing'
-        | 'letter'
-        | 'flow'
-        | 'records'
-        | 'migration'
+      section?: 'board' | 'user' | 'glossary' | 'knowledge' | 'mechanism' | 'docs' | 'editing' | 'letter' | 'flow' | 'records' | 'migration'
     }
     mcp__shift__shift_sizes: { role?: 'main' | 'worker'; details?: boolean }
     mcp__shift__shift_record: {
@@ -146,11 +132,11 @@ declare module 'claude-code' {
       query?: string
     }
     mcp__shift__shift_status: Record<never, never>
-    mcp__shift__shift_setup: { section?: 'backup' | 'migration' | 'runtime' | 'tasks' | 'sbd' }
+    mcp__shift__shift_setup: { section?: 'backup' | 'migration' | 'runtime' | 'tasks' }
     mcp__shift__shift_read:
       | { path: string; section?: string; numbered?: boolean }
       | { name: string; section?: string; sections?: string[]; numbered?: boolean }
-      | { ids: string[] }
+      | { ids: string[]; partial?: boolean }
       | {
           reads: Array<
             { id: string } | { name: string; section?: string; numbered?: boolean } | { path: string; section?: string; numbered?: boolean }
@@ -158,7 +144,7 @@ declare module 'claude-code' {
           partial?: boolean
         }
     mcp__shift__doc_outline: { name?: string; path?: string; id?: string; section?: string; filter?: string; page?: number }
-    mcp__shift__docs_mentioning: { file: string } | { files: string[] }
+    mcp__shift__docs_mentioning: { files: string[] }
   }
 
   interface PluginState {

@@ -252,7 +252,7 @@ export function resumePrompt(letter: string, back: HandedBack, outcome: string |
     }`,
     letter,
     back,
-    [`Past shifts — ${HISTORY_TOOL}; archived cases — sft case list --archive; how a shift works — ${GUIDE_TOOL}(section="flow").`],
+    [`Past shifts — ${HISTORY_TOOL}; archived cases — sft case list --archive; recovery and saved shifts — ${GUIDE_TOOL}(section="flow").`],
   )
 }
 

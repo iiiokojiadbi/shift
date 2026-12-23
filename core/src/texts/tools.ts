@@ -23,10 +23,9 @@ export function resultHeader(label: string, index: number, count: number) {
 export const REVIEW_SCOPE = 'affected documentation, section summaries, user decisions and knowledge'
 export const REVIEW_DESCRIPTION = `Review ${REVIEW_SCOPE}, including procedures and pitfalls or mechanisms verified this stretch. Use updated for changes this stretch, otherwise no_changes_needed. The letter alone does not count.`
 
-export const TOOL_DESCRIPTION = `First call shift(action="prepare") alone for a read-only review list. Review records and write the letter with ${GUIDE_TOOL}(section="letter"). To shift, pass letter, after and review. After acceptance end the turn with one line for continue or your full answer for wait.`
+export const TOOL_DESCRIPTION = `Call shift(action="prepare") alone for the review list and letter format. Check the records and save the letter. To shift, pass letter, after and review. After acceptance end the turn with one line for continue or your full answer for wait.`
 
 export const GUIDE_SECTIONS = [
-  'terms',
   'board',
   'user',
   'glossary',
@@ -78,13 +77,12 @@ export const OUTLINE_SCHEMA = {
 }
 
 export const MENTIONS_DESCRIPTION =
-  'Pass changed paths together in files. Returns only documents that mention a filename as a whole word, ignoring folders. Use files or file, never both.'
+  'Pass changed paths together in files. Returns only documents that mention a filename as a whole word, ignoring folders. For one path use a one-item array.'
 
 export const MENTIONS_SCHEMA = {
   type: 'object',
   properties: {
     files: { type: 'array', items: { type: 'string' }, minItems: 1, description: 'Changed paths or filenames.' },
-    file: { type: 'string', description: 'Single path or filename.' },
   },
 }
 
@@ -135,10 +133,6 @@ export const TOOL_SCHEMA = {
       description: 'continue — you go on right after the shift; wait — you wait for the user.',
     },
     review: { type: 'string', enum: [...SHIFT_REVIEWS], description: REVIEW_DESCRIPTION },
-    about: {
-      type: 'string',
-      description: `Optional legacy description. Omit when using the opening paragraph of the letter.`,
-    },
   },
 }
 
@@ -227,7 +221,7 @@ export const TOOL_TEXTS: Record<string, ToolText> = {
           ...entries({ id: textField, name: recordName, path: textField, ...readFields }),
           description: 'Mix id alone, name or path with optional section and numbered. No top-level selectors.',
         },
-        partial: { ...flag, description: 'With reads, return successful blocks and errors in order.' },
+        partial: { ...flag, description: 'With ids or reads, keep successes and errors in request order.' },
       },
     },
   },
@@ -272,7 +266,7 @@ export const TOOL_TEXTS: Record<string, ToolText> = {
           description:
             'Use the current numbered text. One-based "7" or "7-12" inclusive. For replace also "all", without find or section. For annotate use a section title, or "remove" with its title and empty replacement to delete a virtual section.',
         },
-        find: { type: 'string' },
+        find: { type: 'string', description: 'One exact match in a named record. Use with replacement outside edits.' },
         replacement: { type: 'string', description: 'New Markdown, or a one-line hint for annotate. Empty clears the selection or hint.' },
         section: { type: 'string' },
         sections: {
@@ -284,7 +278,7 @@ export const TOOL_TEXTS: Record<string, ToolText> = {
         edits: {
           ...edits,
           description:
-            'Atomic edits. Use disjoint original line ranges with replacement or unique leaf sections with replacement or append.',
+            'Choose one format for all edits. Use lines with replacement for disjoint ranges, or section with replacement or append for unique leaf headings.',
         },
         targets,
       },
@@ -316,7 +310,7 @@ export const TOOL_TEXTS: Record<string, ToolText> = {
   [SETUP_TOOL]: {
     label: 'Shift setup',
     description: `${SETUP_DESCRIPTION} Use backup for backup health, migration for a read-only upgrade check, runtime for archive information or tasks for Shift board commands.`,
-    schema: { type: 'object', properties: { section: { type: 'string', enum: ['backup', 'migration', 'runtime', 'tasks', 'sbd'] } } },
+    schema: { type: 'object', properties: { section: { type: 'string', enum: ['backup', 'migration', 'runtime', 'tasks'] } } },
   },
   [OUTLINE_TOOL]: {
     label: 'Document outline',

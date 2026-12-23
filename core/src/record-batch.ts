@@ -23,7 +23,11 @@ function span(lines: unknown) {
 
 export function validateEdits(edits: unknown): asserts edits is Args[] {
   if (!Array.isArray(edits) || !edits.length) throw Error('Supply a nonempty edits array.')
+  if (edits.some(edit => edit?.find !== undefined))
+    throw Error('Use find and replacement on a named record outside edits. For several matches use disjoint line ranges in edits.')
   if (edits.some(edit => edit?.lines !== undefined)) {
+    if (edits.some(edit => edit?.section !== undefined || edit?.append !== undefined))
+      throw Error('Do not mix line and section edits. Use lines and replacement for every range, or edit only leaf sections.')
     const ranges = edits
       .map(edit => {
         fields(edit, ['lines', 'replacement'])

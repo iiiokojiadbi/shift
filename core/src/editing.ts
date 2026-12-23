@@ -1,4 +1,12 @@
-import { addAddresses, addressSource, type AddressWatch, hasAddresses, knowledgePath, observeAddressSource } from './addresses'
+import {
+  addAddresses,
+  addressSource,
+  type AddressWatch,
+  hasAddresses,
+  knowledgePath,
+  observeAddressSource,
+  unavailableID,
+} from './addresses'
 import type { Receipt } from './delivery'
 import { mappedSource, shadowIndex, workerAccess } from './docs'
 import { DOCUMENT_CONFLICT, documentVersion, shadowRecord } from './documents'
@@ -77,10 +85,19 @@ export function numberedText(text: string, section?: string, shadow: HeadingMode
 }
 
 export function readBatch(raw: Record<string, unknown>): Record<string, unknown>[] | undefined {
-  if (raw.reads === undefined) return
+  if (raw.partial !== undefined && typeof raw.partial !== 'boolean') throw Error('Use a boolean for partial.')
+  if (raw.ids !== undefined) {
+    if (Object.keys(raw).some(key => key !== 'ids' && key !== 'partial' && raw[key] !== undefined))
+      throw Error('Use ids with optional partial. For a mixed batch put each selector in reads.')
+    if (!Array.isArray(raw.ids) || !raw.ids.length || raw.ids.some(id => typeof id !== 'string' || !id.trim())) throw Error(unavailableID)
+    return raw.ids.map(id => ({ id }))
+  }
+  if (raw.reads === undefined) {
+    if (raw.partial !== undefined) throw Error('Use partial only with ids or reads.')
+    return
+  }
   if (
     Object.keys(raw).some(k => raw[k] !== undefined && k !== 'reads' && k !== 'partial') ||
-    (raw.partial !== undefined && typeof raw.partial !== 'boolean') ||
     !Array.isArray(raw.reads) ||
     !raw.reads.length
   )
@@ -88,7 +105,7 @@ export function readBatch(raw: Record<string, unknown>): Record<string, unknown>
   return raw.reads.map(row => {
     if (row?.id !== undefined) {
       if (typeof row.id !== 'string' || !row.id.trim() || Object.keys(row).some(k => k !== 'id' && row[k] !== undefined))
-        throw Error('Supply id alone in a read.')
+        throw Error('An id selects the whole addressed passage. Use id alone or use path with section or numbered.')
       return row
     }
     const key = row?.name === undefined ? 'path' : 'name'

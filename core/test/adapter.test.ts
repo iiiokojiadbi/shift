@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { registerShift } from '../src/adapter'
+import { normalizeReadInput, registerShift } from '../src/adapter'
 import { FRESH_LOOP, type LoopState } from '../src/loop'
 import { launchProfile, startupRole } from '../src/role'
 import { clientProfile } from '../src/settings'
@@ -18,6 +18,13 @@ const fixture = async () =>
       [R + '/SHIFT.md']: '# Shared map',
     }),
   )
+
+test('address batches preserve partial results when clients populate unused fields', () => {
+  const batch = { ids: ['1a', 'bad'], partial: true }
+  expect(normalizeReadInput('shift_read', { ...batch, i: 'Check', section: '', numbered: false, reads: [] })).toEqual(batch)
+  const conflict = { ...batch, path: 'docs/other.md' }
+  expect(normalizeReadInput('shift_read', conflict)).toEqual(conflict)
+})
 
 test('knowledge alone needs only a role and project, including for a host without tools or notices', async () => {
   const project = await fixture()

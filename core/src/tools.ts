@@ -178,12 +178,7 @@ async function readAddresses(project: Project, ids: string[], partial: boolean, 
 }
 
 async function readDocuments(project: Project, call: KnowledgeCall, raw: Record<string, unknown>) {
-  const strict = raw.ids !== undefined
-  if (strict && Object.keys(raw).some(key => key !== 'ids' && raw[key] !== undefined)) throw Error('Supply ids alone.')
-  if (raw.partial !== undefined && raw.reads === undefined) throw Error('Use partial only with reads.')
-  const requests = readBatch(raw)
-  if (strict && (!Array.isArray(raw.ids) || !raw.ids.length || raw.ids.some(id => typeof id !== 'string'))) throw Error(unavailableID)
-  const batch: Record<string, unknown>[] | undefined = Array.isArray(raw.ids) ? raw.ids.map(id => ({ id })) : requests
+  const batch = readBatch(raw)
   const ids = batch?.flatMap(row => (typeof row.id === 'string' ? [row.id] : [])) ?? []
   const partial = raw.partial === true
   const addressed = ids.length
@@ -261,7 +256,8 @@ const ROWS: readonly Row[] = [
     name: GUIDE_TOOL,
     run: async (raw, call) => {
       const section = GUIDE_SECTIONS.find(candidate => candidate === (raw.section === 'owner' ? 'user' : raw.section))
-      if (raw.section !== undefined && !section) return { deny: `section must be one of ${GUIDE_SECTIONS.join(', ')}.` }
+      if (raw.section !== undefined && raw.section !== 'terms' && !section)
+        return { deny: `section must be one of ${GUIDE_SECTIONS.join(', ')}.` }
       const project = await call.project()
       return { result: guideText(project.settings, section, call.level) }
     },
@@ -275,7 +271,7 @@ const ROWS: readonly Row[] = [
       if (raw.action === 'prepare') {
         if (raw.after !== undefined || raw.review !== undefined || raw.letter !== undefined || raw.about !== undefined)
           return { deny: 'Use shift(action="prepare") alone. No shift requested.' }
-        return { result: await prepareShift(await call.project(), call.reading) }
+        return { result: await prepareShift(await call.project(), call.reading, call.level) }
       }
       if (raw.action !== undefined && raw.action !== 'execute') return { deny: 'Use prepare or execute.' }
       if (!call.loop) return { deny: MEMORY_ONLY }
@@ -406,7 +402,7 @@ const ROWS: readonly Row[] = [
           !files.length ||
           files.some(file => typeof file !== 'string' || !file.trim())
         )
-          return { deny: 'Pass files as a nonempty array of paths, or file alone for one path.' }
+          return { deny: 'Pass files as a nonempty array of paths.' }
         return {
           result: await docsMentioning(
             await call.project(),
@@ -416,7 +412,7 @@ const ROWS: readonly Row[] = [
         }
       }
       const file = parsePath(raw, 'file')
-      if (!file) return { deny: 'Pass the changed paths in files or one path in file.' }
+      if (!file) return { deny: 'Pass the changed paths in files, even for one path.' }
       return { result: await docsMentioning(await call.project(), file, call.role !== 'main') }
     },
   },

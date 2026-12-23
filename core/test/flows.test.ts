@@ -185,6 +185,7 @@ test('resume restores the saved letter last', async () => {
   expect(resumed.text).toContain(shift.dir)
   expect(resumed.prompt).toContain(LETTER)
   expect(resumed.prompt).not.toContain('review:')
+  expect(resumed.prompt).toContain('recovery and saved shifts — shift_guide(section="flow")')
   expect(resumed.prompt?.indexOf('<shift-record name="board">')).toBeLessThan(resumed.prompt?.indexOf('<letter shift=') ?? 0)
 })
 test('after the let-go: continue goes on from the letter, however many came before; a wait leaves the note', async () => {

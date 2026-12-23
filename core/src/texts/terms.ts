@@ -1,4 +1,4 @@
-import { GUIDE_TOOL, TOOL } from '../layout'
+import { TOOL } from '../layout'
 import type { SupportLevel } from '../types'
 import { REVIEW_SCOPE } from './tools'
 
@@ -21,13 +21,5 @@ export function shiftTerms(shadow: boolean) {
 
 export function shiftCycle(level: SupportLevel) {
   if (level === 1) return MEMORY_ONLY
-  return `Shift only on request or a hint. A soft hint allows a shift between stages. At the final hint shift now. Call ${TOOL}(action="prepare") alone. Review ${REVIEW_SCOPE}. Update records, finish the letter (${GUIDE_TOOL}(section="letter")) and call ${TOOL} alone with letter, after and review. ${level === 2 ? WAIT_ONLY : 'Use after="wait" for input or "continue" to resume automatically.'} End the turn immediately on acceptance.`
-}
-
-export function termsGuide(level: SupportLevel, shadow: boolean) {
-  return `${shiftTerms(shadow)}
-
-${shiftCycle(level)}${level === 1 ? '' : ' Use review="updated" for edits to those records this stretch, otherwise "no_changes_needed". The letter alone does not count.'}
-
-Letter sections: Where I am, Next, Unverified, Hold. Check Next against the board and latest request.`
+  return `Shift only on request or a hint. A soft hint allows a shift between stages. At the final hint shift now. Call ${TOOL}(action="prepare") alone. Review ${REVIEW_SCOPE}. Update records, use the returned format to finish the letter and call ${TOOL} alone with letter, after and review. ${level === 2 ? WAIT_ONLY : 'Use after="wait" for input or "continue" to resume automatically.'} End the turn immediately on acceptance.`
 }
