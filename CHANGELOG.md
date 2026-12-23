@@ -2,6 +2,23 @@
 
 The adapters share the project's version number. Newest first.
 
+## 0.79.0
+
+### Upgrade note
+
+[Update the plugins and CLI](docs/install.md#upgrade-an-existing-project), then restart clients. Start a fresh chat to see the new introduction. Existing conversations keep their earlier instructions until the host replaces the history. No records need to move.
+
+### Changed
+
+- A new chat gets [one introduction before the project records](docs/concept.md#how-the-model-sees-it). Examples show how to check an earlier finding, save a useful diagnosis and help readers find related passages. Helpers get instructions for their own permissions.
+- In the main chat, `shift_guide()` now repeats that introduction for the current settings and support level instead of returning the full reference. Use a section such as `shift_guide(section="editing")` for details. The [workspace](docs/workspace.md#read-the-context) previews both views. Built-in rules no longer count toward the size of user decisions.
+- Read project files with any tool. [Shadow Docs](docs/records.md#shadow-docs) no longer asks for navigation hints just because someone opened a file. It still reports changes and flags hints that need review. An empty map shows the sources visible to the reader.
+- When preparing a shift, the main chat sees a question about the value of a short description only if some documents lack one. The count is not a writing target.
+
+### Fixed
+
+- After a confirmed deletion, recreating the document at the same path no longer brings back its old annotations. Switching branches still lets you recover hints when the original document returns. Shift keeps annotations when it cannot establish what happened.
+
 ## 0.78.0
 
 ### Upgrade note
