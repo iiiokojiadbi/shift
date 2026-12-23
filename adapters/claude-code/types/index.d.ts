@@ -93,7 +93,7 @@ declare module 'claude-code' {
     mcp__shift__shift: { action: 'prepare' } | { after: ShiftAfter; review: ShiftReview }
     mcp__shift__shift_start: { language?: 'ru' | 'en'; sources?: string[] }
     mcp__shift__shift_guide: {
-      section?: 'user' | 'glossary' | 'knowledge' | 'mechanism' | 'docs' | 'editing' | 'flow' | 'migration'
+      section?: 'docs' | 'editing' | 'flow' | 'migration'
     }
     mcp__shift__shift_sizes: { role?: 'main' | 'worker'; details?: boolean }
     mcp__shift__shift_record: {

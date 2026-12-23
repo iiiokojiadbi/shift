@@ -37,7 +37,7 @@ import { docRoots } from './settings'
 import type { Settings } from './settings'
 import { migrationReport, setupReport } from './setup'
 import { sizeReport } from './sizes'
-import { doctrine, doctrineBody, guideFor, LETTER_FORMAT } from './texts/doctrine'
+import { doctrine, doctrineBody, guideFor, LETTER_FORMAT, OWNER_FORMAT } from './texts/doctrine'
 import {
   ALREADY_STARTED,
   DISABLED,
@@ -52,8 +52,17 @@ import {
   STARTED,
   WAIT_ONLY,
 } from './texts/prompts'
-import { BOARD_FORMAT } from './texts/terms'
-import { GUIDE_SECTIONS, resultHeader, SHIFT_INSTRUCTIONS, TOOL_SCHEMA, TOOL_TEXTS, type ToolText } from './texts/tools'
+import { BOARD_FORMAT, GLOSSARY_FORMAT, KNOWLEDGE_FORMAT, MECHANISM_FORMAT } from './texts/terms'
+import {
+  GUIDE_SECTIONS,
+  guideHint,
+  recordHelp,
+  resultHeader,
+  SHIFT_INSTRUCTIONS,
+  TOOL_SCHEMA,
+  TOOL_TEXTS,
+  type ToolText,
+} from './texts/tools'
 import type { Reading, SupportLevel } from './types'
 
 export function mayUseShiftTool(name: string, role: ShiftRole, editShared = false): boolean {
@@ -64,9 +73,7 @@ export function mayUseShiftTool(name: string, role: ShiftRole, editShared = fals
 export function guideText(settings: Settings, section: (typeof GUIDE_SECTIONS)[number] | undefined, level: SupportLevel = 3) {
   if (!section) return sessionInstructions(settings, level)
   const guide = guideFor(section, settings.docs.shadow.length ? 'shadow' : settings.docs.dirs.length > 0, settings.files, level)
-  const showPlacement = section === 'knowledge'
-  const prefix = showPlacement ? `${knowledgePlacement(settings.knowledge)}\n\n` : ''
-  return prefix + guide.trimEnd()
+  return guide.trimEnd()
 }
 
 // The mod's tools as one table: an adapter registers every row the project shows and hands each call to its `run`.
@@ -259,7 +266,13 @@ const ROWS: readonly Row[] = [
       // Older sessions keep their original tool definitions until history replacement.
       if (raw.section === 'board') return { result: BOARD_FORMAT }
       if (raw.section === 'letter') return { result: LETTER_FORMAT }
-      const requested = raw.section === 'owner' ? 'user' : raw.section
+      if (raw.section === 'owner' || raw.section === 'user') return { result: OWNER_FORMAT }
+      if (raw.section === 'glossary') return { result: GLOSSARY_FORMAT }
+      if (raw.section === 'mechanism' || raw.section === 'knowledge') {
+        const { settings } = await call.project()
+        return { result: `${knowledgePlacement(settings.knowledge)}\n\n${KNOWLEDGE_FORMAT}\n\n${MECHANISM_FORMAT}` }
+      }
+      const requested = raw.section
       const section = GUIDE_SECTIONS.find(candidate => candidate === requested)
       if (requested !== undefined && requested !== 'terms' && requested !== 'records' && !section)
         return { deny: `section must be one of ${GUIDE_SECTIONS.join(', ')}.` }
@@ -305,7 +318,9 @@ const ROWS: readonly Row[] = [
           if (raw.action === 'take' && (await call.loop?.read())?.pending) return { deny: 'A shift is already pending here.' }
           return { result: await historyAction(await call.project(), raw) }
         } catch (error) {
-          return { deny: String(error) }
+          const help =
+            typeof raw.action === 'string' && ['compare', 'export', 'delete', 'take'].includes(raw.action) ? ` ${guideHint('flow')}` : ''
+          return { deny: String(error) + help }
         }
       }
       const before = raw.before
@@ -324,7 +339,7 @@ const ROWS: readonly Row[] = [
         const stale = await staleLayout(project)
         return stale ? { deny: stale } : { result: await editRecord(project, raw, call.receipt) }
       } catch (error) {
-        return { deny: String(error) }
+        return { deny: String(error) + recordHelp(raw) }
       }
     },
   },

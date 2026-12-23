@@ -2,6 +2,18 @@
 
 The adapters share the project's version number. Newest first.
 
+## 0.80.0
+
+### Changed
+
+- The [startup instructions](docs/concept.md#how-the-model-sees-it) include the formats for decisions, glossary entries, knowledge, the board and the working letter. Helpers with shared edits get the formats they can use. The [workspace](docs/workspace.md#read-the-context) and `shift_guide` offer four topics for advanced document operations, editing, recovery and project upgrades. Errors point to the relevant topic when a procedure needs more explanation.
+- Use `shift(action="prepare")` for the review checklist and letter format. After saving the letter, pass `after` and `review` to shift. Shift selects the [working letter for this chat](docs/records.md#saved-shifts) and uses its opening paragraph for history. Older calls still work.
+- `shift_setup()` shows project settings and status. Its two topics cover backups and migration. Use `sft case list` for cases. Pass changed paths together in `files` when calling `docs_mentioning`.
+
+### Fixed
+
+- `shift_read` accepts `partial=true` with `ids` to keep successful reads when a short address fails. Editing instructions explain how to use a single `find` or several disjoint edits.
+
 ## 0.79.0
 
 ### Upgrade note

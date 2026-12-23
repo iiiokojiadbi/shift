@@ -5,7 +5,6 @@ import {
   BOARD_MAX_LINES,
   BOARD_SECTIONS,
   DIR,
-  GUIDE_TOOL,
   KINDS,
   KNOWLEDGE,
   KNOWLEDGE_GROUPS,
@@ -221,7 +220,7 @@ export function checkKnowledge({ name, text }: KnowledgeFile): string | null {
   const meta = frontmatter(text)
   const kind = meta.get('kind') ?? ''
   if (kind === 'glossary')
-    return `${where} is a glossary: terms live in glossary now, one article each — see ${GUIDE_TOOL}(section="glossary"). Move them there and remove the file.`
+    return `${where} is a glossary: terms live in glossary now, one ## heading and a Means: line per term. Move them there and remove the file.`
   if (!isKind(kind)) return `${where} needs a frontmatter "kind": one of ${Object.keys(KINDS).join(', ')}.`
   if (name !== `${kind}.md` && !name.startsWith(`${kind}-`)) {
     return `${where} is of kind "${kind}": use ${kind} or ${kind}:<topic>.`
@@ -238,7 +237,7 @@ export function checkKnowledge({ name, text }: KnowledgeFile): string | null {
       mechanismSources(text)
       return null
     } catch (error) {
-      return `${where} ${String(error)} See shift_guide(section="mechanism").`
+      return `${where} ${String(error)}`
     }
   }
   const fields: readonly string[] = KINDS[kind]

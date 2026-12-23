@@ -1145,7 +1145,7 @@ test('direct calls with a daemon preserve worker restrictions and independent no
     expect(schema('shift').review.enum).toEqual(['updated', 'no_changes_needed'])
     expect(schema('shift')).not.toHaveProperty('letter')
     expect(schema('shift_setup').section.enum).toEqual(['backup', 'migration'])
-    for (const old of ['letter', 'board', 'records']) expect(schema('shift_guide').section.enum).not.toContain(old)
+    expect(schema('shift_guide').section.enum).toEqual(['docs', 'editing', 'flow', 'migration'])
     expect((await mcp(call('shift_status'))).isError).toBeUndefined()
     expect(await mcp(call('shift_record', { action: 'import' }, 'child', 'scope'))).toMatchObject({ isError: true })
     expect((await mcp(call('doc_outline', { path: 'docs/example.md' }, 'child', 'scope'))).content[0].text).toContain('A fixture')

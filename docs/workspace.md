@@ -222,7 +222,7 @@ The browser validates [user decisions](records.md#usermd-glossarymd-shiftmd) and
 
 ## Read the context
 
-Open **Shift → Instructions** to preview the built-in text for the current project settings. **At startup** shows the main agent’s instructions at the selected [support level](../README.md#support-levels) or a worker’s instructions with read access, shared edits or no tools. **On request** opens with `shift_guide()`, the same main instructions without the startup wrapper. Look there for the board and letter formats. Select a topic for more detail on editing, recovery or another task. Use **Source text** to see the original text, including any message wrapper.
+Open **Shift → Instructions** to preview the built-in text for the current project settings. **At startup** shows the main agent’s instructions at the selected [support level](../README.md#support-levels) or a worker’s instructions with read access, shared edits or no tools. **On request** opens with `shift_guide()`, the same main instructions without the startup wrapper. Look there for the record formats. The four topics cover document controls, advanced edits, recovery and saved history, and project upgrades. Use **Source text** to see the original text, including any message wrapper.
 
 The selectors change only the preview. For the block prepared for a particular session, open **Session context**. For the start after a particular shift, open **Shifts**.
 

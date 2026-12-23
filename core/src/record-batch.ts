@@ -160,6 +160,7 @@ export async function recordBatch(
   raw: Args,
   receipt: Receipt | undefined,
   prepare: (args: Args) => Promise<PreparedRecord>,
+  failureHint: string,
 ) {
   const batch = targets(project, raw)
   const results: (string | Error)[] = []
@@ -167,7 +168,7 @@ export async function recordBatch(
     results.push(...(await shadowRecords(project, batch, receipt)))
     if (raw.action === 'inspect' || raw.action === 'prepare')
       return JSON.stringify(
-        results.map((row, i) => (row instanceof Error ? { path: batch[i]!.label, error: String(row) } : JSON.parse(row))),
+        results.map((row, i) => (row instanceof Error ? { path: batch[i]!.label, error: String(row) + failureHint } : JSON.parse(row))),
       )
   } else {
     const saves: (() => Promise<string>)[] = []
@@ -187,5 +188,6 @@ export async function recordBatch(
   }
   const failed = results.filter(row => row instanceof Error).length
   const lines = results.map((row, i) => (row instanceof Error ? `ERROR [${i + 1}] ${batch[i]!.label}: ${String(row)}` : row))
+  if (failed && failureHint) lines.push(failureHint.trim())
   return [`${results.length - failed} updated, ${failed} failed`, ...lines].join('\n')
 }

@@ -98,35 +98,40 @@ test('built-in instructions separate startup profiles from the main guide withou
   assert.equal(await choices.last().innerText(), 'shift_guide()')
   assert.equal(await source.textContent(), preview.main[2].split('\n').slice(1, -1).join('\n'))
   await choose(0, 'Main · уровень 3')
-  assert.equal(
-    preview.guides.some(row => ['terms', 'letter', 'board', 'records'].includes(row.section)),
-    false,
+  assert.deepEqual(
+    preview.guides.map(row => row.section),
+    ['docs', 'editing', 'flow', 'migration'],
   )
+  for (const format of ['Until <observable outcome>', 'Means:', '**Shows.**', '## Entry points'])
+    assert.ok((await source.textContent()).includes(format))
   await choices.last().click()
-  const topics = await page.getByRole('option').allInnerTexts()
-  assert.ok(topics.every(label => label.trim()))
-  for (const hidden of ['Термины Shift', 'Цели и текущая работа', 'Письмо', 'Справочник по записям']) assert.ok(!topics.includes(hidden))
+  assert.deepEqual(await page.getByRole('option').allInnerTexts(), [
+    'shift_guide()',
+    'Документация',
+    'Правка записей',
+    'Восстановление и история',
+    'Обновление проекта',
+  ])
   await page.getByRole('option', { name: 'Восстановление и история', exact: true }).click()
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 320)
   assert.match(await source.textContent(), /shift_history/)
   assert.doesNotMatch(await source.textContent(), /Where I am/)
-  await choose(1, 'Знания')
-  assert.match(await source.textContent(), /^Knowledge placement: split\./)
-  assert.match(await source.textContent(), /runbook:<subject>/)
+  await choose(1, 'Правка записей')
+  assert.match(await source.textContent(), /targets=/)
   const raw = view.getByRole('button', { name: 'Исходный текст' })
   await raw.click()
   const article = view.locator('article')
-  assert.match(await article.innerText(), /runbook:<subject>/)
-  await choose(1, 'Решения пользователя')
+  assert.match(await article.innerText(), /targets=/)
+  await choose(1, 'shift_guide()')
   assert.match(await article.innerText(), /Until <observable outcome>/)
   await page.evaluate(() => (document.documentElement.style.fontSize = '32px'))
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 320)
   await page.evaluate(() => document.documentElement.style.removeProperty('font-size'))
-  await choose(1, 'Знания')
+  await choose(1, 'Правка записей')
   await raw.click()
-  assert.match(await source.textContent(), /runbook:<subject>/)
+  assert.match(await source.textContent(), /targets=/)
   await page.getByRole('button', { name: 'English' }).click()
-  assert.equal(await choices.last().innerText(), 'Knowledge')
+  assert.equal(await choices.last().innerText(), 'Editing records')
   await choose(1, 'Recovery and history')
   assert.match(await source.textContent(), /Recovery and saved shifts/)
   assert.equal(await nav.innerText(), 'Instructions')

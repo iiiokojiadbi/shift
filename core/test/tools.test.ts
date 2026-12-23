@@ -510,11 +510,13 @@ test('role instructions explain Shift access without any project decisions', asy
     expect(doctrine).toContain('After resume or context restoration')
     expect(doctrine.includes('read-only')).toBe(!options.editShared)
     expect(doctrine.includes('shift_record')).toBe(!!options.editShared)
+    for (const format of ['Means:', '**Shows.**', '## Entry points']) expect(doctrine.includes(format)).toBe(!!options.editShared)
+    expect(doctrine).not.toMatch(/Permanent worker|shift_guide|action="confirm"/)
     expect(doctrine.includes('shift_read')).toBe(options.tools)
   }
   const guide = await tool('shift_guide').run({ section: 'user' }, callOn(project))
   if ('deny' in guide) throw Error(guide.deny)
-  expect(guide.result).toContain('Record what the user requires. Omit explanations of Shift defaults.')
+  expect(guide.result).toContain('Keep built-in rules and Shift defaults out.')
   expect(guide.result).toContain('only if its condition names that closure')
 })
 
@@ -595,39 +597,74 @@ test('the standing instructions route to small topics without repeating the cata
   for (const text of [doctrine, guide.description, tool('shift').description]) {
     expect(text).not.toMatch(/once per project|before your first shift/i)
   }
+  const publicSections = ['docs', 'editing', 'flow', 'migration']
+  const schema = guide.schema as { properties: { section: { enum: string[] } } }
+  expect(schema.properties.section.enum).toEqual(publicSections)
+  for (const section of publicSections) {
+    expect(guide.description).toContain(section)
+    expect(doctrine).toContain(`shift_guide(section="${section}")`)
+  }
+  expect(doctrine).not.toMatch(/shift_guide\(section="(user|glossary|knowledge|mechanism)"/)
+  for (const format of [
+    'Permanent worker',
+    'Until <observable outcome>',
+    'Means:',
+    'Unconfirmed:',
+    '**Steps.**',
+    '**Shows.**',
+    '**Why.**',
+    '**Do.**',
+    '## Entry points',
+    '## Flow',
+    '## Verification',
+  ])
+    expect(doctrine).toContain(format)
   const topics = {
     user: 'Permanent worker',
     glossary: 'Variants:',
-    knowledge: 'runbook',
+    knowledge: '**Shows.**',
+    mechanism: '## Verification',
     docs: '<!-- shift:summary',
     editing: 'lines="7-12"',
   }
-  const schema = guide.schema as { properties: { section: { enum: string[] } } }
   for (const [section, detail] of Object.entries(topics)) {
-    expect(schema.properties.section.enum).toContain(section)
     const result = await guide.run({ section }, callOn(project))
     if (!('result' in result)) throw Error(result.deny)
     expect(result.result).toContain(detail)
     expect(countTokens(result.result)).toBeLessThanOrEqual(300)
-    if (section === 'knowledge') {
-      for (const cue of [
-        'first verification',
-        'existing topic',
-        'Unverified',
-        'Knowledge placement: local.',
-        'private',
-        '**Shows.**',
-        '**Why.**',
-        '**Do.**',
-      ])
-        expect(result.result).toContain(cue)
-    }
   }
   const intro = await guide.run({}, callOn(project))
   if (!('result' in intro)) throw Error(intro.deny)
   expect(intro.result).not.toMatch(/## Recovery and saved shifts|## What goes where|## Upgrading an existing project/)
   expect(await guide.run({ section: 'invalid' }, callOn(project))).toHaveProperty('deny')
   expect(await guide.run({ section: 'owner' }, callOn(project, { role: 'worker' }))).toHaveProperty('deny')
+})
+
+test('complex failures point main to the relevant guide and leave ordinary corrections inline', async () => {
+  const project = await memoryProject(started({ [`${R}/settings.toml`]: '[docs]\ndirs = []\nshadow = ["docs"]' }))
+  const call = callOn(project)
+  const record = tool('shift_record')
+  for (const [name, args, section] of [
+    ['shift_record', { action: 'pin' }, 'docs'],
+    ['shift_record', { action: 'inspect', targets: [{ path: 'docs/a.md', section: 'Checks' }] }, 'docs'],
+    ['shift_record', { action: 'replace', targets: [] }, 'editing'],
+    ['shift_record', { action: 'apply' }, 'editing'],
+    ['shift_history', { action: 'compare' }, 'flow'],
+  ] as const)
+    expect(await tool(name).run(args, call)).toMatchObject({ deny: expect.stringContaining(`shift_guide(section="${section}")`) })
+  for (const args of [{ action: 'replace' }, { action: 'prepare', section: 'Missing' }])
+    expect(await record.run(args, call)).toMatchObject({ deny: expect.not.stringContaining('shift_guide') })
+  const memory = callOn(project, { level: 1 })
+  const flow = await tool('shift_guide').run({ section: 'flow' }, memory)
+  if ('deny' in flow) throw Error(flow.deny)
+  expect(flow.result).toContain('Do not call shift.')
+  expect(flow.result).toContain('shift_history(action="take"')
+  expect(await tool('shift_guide').run({}, memory)).toMatchObject({ result: expect.stringContaining('for a missed restore') })
+  const editor = callOn(project, { role: 'worker', editShared: true })
+  expect(await record.run({ action: 'pin' }, editor)).toMatchObject({ deny: expect.not.stringContaining('shift_guide') })
+  expect(await tool('shift_setup').run({ section: 'migration' }, call)).toMatchObject({
+    result: expect.stringContaining('shift_guide(section="migration")'),
+  })
 })
 
 test('opening task help leaves legacy task data alone', async () => {
@@ -889,8 +926,9 @@ test('Native hands off project docs even with a stale managed map, retaining sta
   }
   const guide = await tool('shift_guide').run({ section: 'mechanism' }, callOn(p))
   if ('deny' in guide) throw Error(guide.deny)
-  expect(guide.result).toContain('Save yourself a second investigation')
-  expect(guide.result).toContain('refine it in place and recheck it')
+  expect(guide.result).toContain('kind and about in frontmatter')
+  expect(guide.result).toContain('## Entry points')
+  expect(guide.result).toContain('## Verification')
   expect(countTokens(guide.result)).toBeLessThanOrEqual(300)
   const setup = await tool('shift_setup').run({}, callOn(p))
   if ('deny' in setup) throw Error(setup.deny)

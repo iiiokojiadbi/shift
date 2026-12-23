@@ -129,12 +129,10 @@ export async function migrationChecks(project: Project, rows: string[]) {
   if (!work) return 'Missing board. Recover current goals and focus before shifting.'
   const { files } = project.settings
   if (checkBoard(work.board)) return 'Review the board format in the shift_guide() introduction.'
-  if (checkGlossary(work.glossary, files.glossary))
-    return `Review glossary format at ${files.glossary} with shift_guide(section="glossary").`
+  if (checkGlossary(work.glossary, files.glossary)) return `Review glossary format at ${files.glossary} with shift_guide().`
   const invalid = work.knowledge.filter(file => checkKnowledge(file)).map(file => file.name)
   if (invalid.length) return `Review knowledge format before import: ${invalid.join(', ')}.`
-  if (checkOwner(work.owner) || (await currentWorkProblem(project, work)))
-    return `Review ${files.owner} against shift_guide(section="user").`
+  if (checkOwner(work.owner) || (await currentWorkProblem(project, work))) return `Review ${files.owner} against shift_guide().`
   if (rows.some(row => /incomplete|unreadable/i.test(row))) return 'Resolve inaccessible sources before shifting.'
   return 'Active record formats pass. Verify the letter and compare sources before shifting.'
 }

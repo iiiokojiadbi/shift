@@ -22,7 +22,7 @@ import { agentName, recordFile, recordPath } from './record-names'
 import { ownerForSession, recordProblem } from './records'
 import { archiveCall } from './saved'
 import { reviewWatch, shadowPrint } from './shadow'
-import { resultHeader } from './texts/tools'
+import { recordHelp, resultHeader } from './texts/tools'
 import type { KnowledgeCall } from './tools'
 
 function field(raw: Record<string, unknown>, name: string): string {
@@ -309,7 +309,8 @@ export async function editRecord(p: Project, raw: Record<string, unknown>, recei
       'Use replacement for one hint. For several, use action="annotate" with targets: [{path, revision, hints: [{section, replacement}]}].',
     )
   if (raw.ids !== undefined) throw Error(`For short addresses use ${READ_TOOL}(ids), then pass the document path and heading.`)
-  if (raw.targets !== undefined) return recordBatch(p, raw, receipt, item => prepareRecord(p, item, receipt, worker))
+  if (raw.targets !== undefined)
+    return recordBatch(p, raw, receipt, item => prepareRecord(p, item, receipt, worker), worker ? '' : recordHelp(raw))
   const result = await prepareRecord(p, raw, receipt, worker)
   return typeof result === 'function' ? result() : result
 }

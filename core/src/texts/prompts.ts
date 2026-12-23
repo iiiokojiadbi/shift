@@ -20,7 +20,7 @@ import {
 } from '../layout'
 import type { Placement } from '../settings'
 import type { HandedBack, HistoryEntry, PendingShift, Recent, SessionFile, ShiftAfter, SupportLevel, Work } from '../types'
-import { BOARD_FORMAT, MAIN_SHIFT, MEMORY_ONLY, shiftTerms } from './terms'
+import { BOARD_FORMAT, GLOSSARY_FORMAT, KNOWLEDGE_FORMAT, MAIN_SHIFT, MECHANISM_FORMAT, MEMORY_ONLY, shiftTerms } from './terms'
 import { LINE_ADVICE, REVIEW_SCOPE } from './tools'
 import { builtInRules } from './user'
 
@@ -122,7 +122,17 @@ ${docs}
 
 ${changes}
 
-${canEdit ? 'Update an existing shared explanation when possible. Identify the scope and a repeatable check. Do not confirm mechanisms yourself. Tell the main agent what you changed and what remains unverified. If unsure whether you may edit, pass the finding to the main agent. ' : ''}If nothing reusable changed, no new note is needed.
+${
+  canEdit
+    ? `${GLOSSARY_FORMAT}
+
+${KNOWLEDGE_FORMAT}
+
+${MECHANISM_FORMAT}
+
+Update an existing shared explanation when possible. Identify the scope and a repeatable check. Do not confirm mechanisms yourself. Tell the main agent what you changed and what remains unverified. If unsure whether you may edit, pass the finding to the main agent. `
+    : ''
+}If nothing reusable changed, no new note is needed.
 </${MOD}>`
   const files = records.map(record => fileBlock(record.path, record.text, record.name)).join('\n\n')
   const observation = { role: 'worker' as const, doctrine, files: files || null }

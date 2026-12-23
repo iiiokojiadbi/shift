@@ -2653,6 +2653,7 @@ test('record targets prepare changes before saving and isolate stale revisions',
     await expect(replace(knowledge, invalid)).rejects.toThrow()
   const retry = await replace(doc, knowledge, board)
   expect(retry).toContain('1 updated, 2 failed')
+  expect(retry).toContain('shift_guide(section="editing")')
   expect(retry).toMatch(/ERROR \[1\].*Revision conflict[\s\S]*traps:demo r-[\s\S]*ERROR \[3\].*changed/)
   expect(await edit(root, { name: 'board' })).toContain('Test changes')
 }, 15000)
@@ -2756,7 +2757,9 @@ test('A late inspection cannot authorize earlier advice, even with the current n
   await expect(edit(root, { action: 'annotate', path, revision, replacement: 'File' })).rejects.toThrow('whole file')
   const save = (hints: unknown[]) => edit(root, { action: 'annotate', targets: [{ path, revision, hints }] })
   const local = { section: 'Local', replacement: 'Find local test rules.' }
-  expect(await save([local, { section: 'Other', replacement: 'See other rules.' }])).toContain('0 updated, 1 failed')
+  const failed = await save([local, { section: 'Other', replacement: 'See other rules.' }])
+  expect(failed).toContain('0 updated, 1 failed')
+  expect(failed).toContain('shift_guide(section="docs")')
   expect(await map()).not.toContain(local.replacement)
   const route = 'Check when browser tests run.'
   expect(await save([local, { section: 'Tests', replacement: route }])).toContain('1 updated')

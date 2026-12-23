@@ -26,9 +26,31 @@ export const REVIEW_DESCRIPTION = `Review ${REVIEW_SCOPE}, including procedures 
 export const SHIFT_INSTRUCTIONS = `Call shift(action="prepare") alone for the review list and letter format. Check the records and save the letter. To shift with your working letter, omit action and pass after and review.`
 export const TOOL_DESCRIPTION = `${SHIFT_INSTRUCTIONS} After acceptance end the turn with one line for continue or your full answer for wait.`
 
-export const GUIDE_SECTIONS = ['user', 'glossary', 'knowledge', 'mechanism', 'docs', 'editing', 'flow', 'migration'] as const
+export const GUIDE_SECTIONS = ['docs', 'editing', 'flow', 'migration'] as const
+export function guideHint(section: (typeof GUIDE_SECTIONS)[number]) {
+  return `See ${GUIDE_TOOL}(section="${section}").`
+}
+
+// Only main can open guides. Keep ordinary corrections inline.
+export function recordHelp(raw: Record<string, unknown>) {
+  const action = raw.action
+  if (action === 'import') return ` ${guideHint('migration')}`
+  if (
+    action === 'pin' ||
+    action === 'selective' ||
+    action === 'automatic' ||
+    (action === 'annotate' && raw.lines !== undefined) ||
+    (action === 'prepare' && raw.allowLarge) ||
+    (raw.targets !== undefined && (action === 'inspect' || action === 'prepare' || action === 'annotate'))
+  )
+    return ` ${guideHint('docs')}`
+  if (raw.targets !== undefined || (typeof action === 'string' && ['checkout', 'apply', 'drafts', 'discard', 'delete'].includes(action)))
+    return ` ${guideHint('editing')}`
+  return ''
+}
+
 export const GUIDE_DESCRIPTION =
-  'Get the Shift startup instructions for your current project and level. Choose a section for details, e.g. docs for navigation, editing for revisions, flow for recovery and history or migration for upgrades.'
+  'Get the Shift startup instructions for your current project and level. Use docs for pins, selective maps and virtual sections, editing for batches, drafts, imports and deletion, flow for recovery and saved history, migration for project upgrades.'
 
 export const LINE_ADVICE = 'After a save that moves lines, reread with numbered=true before using line numbers again.'
 
@@ -212,7 +234,7 @@ export const TOOL_TEXTS: Record<string, ToolText> = {
   },
   [RECORD_TOOL]: {
     label: 'Working records',
-    description: `Read with shift_read first or list revisions here. Replace at that revision using lines, unique find or edits. For mapped edits use path and the shift_read(numbered=true) revision. For hints start with prepare. ${LINE_ADVICE} On conflict reread or prepare again. See shift_guide for editing and mechanism checks.`,
+    description: `Read with shift_read first or list revisions here. Replace at that revision using lines, unique find or edits. For mapped edits use path and the shift_read(numbered=true) revision. For hints start with prepare. ${LINE_ADVICE} On conflict reread or prepare again.`,
     schema: {
       type: 'object',
       properties: {

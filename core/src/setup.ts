@@ -160,6 +160,6 @@ export async function migrationReport(project: Project, focused = true): Promise
     rows.push('For upgrade steps use shift_guide(section="migration").')
     return rows.join('\n')
   } catch {
-    return 'Migration check incomplete. Check archive and file access. Preserve all sources.'
+    return 'Migration check incomplete. Check archive and file access. Preserve all sources. See shift_guide(section="migration").'
   }
 }
