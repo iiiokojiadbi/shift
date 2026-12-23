@@ -258,6 +258,434 @@ test('a native child loses owner tools at the first prompt and cannot claim the 
   }
 })
 
+test('a completed file read appends one suggestion to its own chat and keeps it across reload', async () => {
+  const root = await scratch('read-advice')
+  const storage = new Map<string, unknown>()
+  const filePath = join(root, 'docs/guide.md')
+  await mkdir(join(root, 'docs'))
+  await writeFile(filePath, 'Guide')
+  let host = await setup(root, storage)
+  await host.tools.get('shift_start')!.execute({ sources: ['docs'] }, { sessionID: 'reader' })
+  const read = async (sessionID: string, firstBlock = true) => {
+    if (firstBlock) await host.context(sessionID)
+    const call = { sessionID, tool: 'read', id: 'read', input: { filePath } }
+    await host.send('execute.before', call)
+    const done = { ...call, status: 'completed', result: { content: 'Guide' } }
+    await host.send('execute.after', done)
+    return JSON.stringify(done.result.content)
+  }
+  expect(await read('reader', false)).toContain('No navigation hints: docs/guide.md')
+  await host.close()
+  host = await setup(root, storage)
+  expect(await read('reader')).not.toContain('navigation hints:')
+  await host.notify('session.compaction.ended', 'reader')
+  await host.close()
+  host = await setup(root, storage)
+  expect(await read('reader')).not.toContain('navigation hints:')
+  expect(await read('other')).toContain('No navigation hints: docs/guide.md')
+  expect((await host.tools.get('shift')!.execute({ action: 'prepare' }, { sessionID: 'reader' })).content).toContain(
+    'Without description: 1',
+  )
+  await host.close()
+})
+
+async function cancelledReview(host: Awaited<ReturnType<typeof setup>>, root: string) {
+  const sessionID = 'review-before-admission'
+  const path = 'docs/restore.md'
+  const original = '# Restore\n## Start\nRun this'
+  await writeFile(join(root, path), original)
+  const record = (input: object) => host.tools.get('shift_record')!.execute(input, { sessionID })
+  const revision = JSON.parse((await record({ action: 'prepare', path })).content).revision
+  await record({ action: 'annotate', path, revision, section: 'Restore → Start', replacement: 'Check the first step.' })
+  await host.context(sessionID)
+  await writeFile(join(root, path), '# Restore\n## Start\nStop here')
+  const prompt = { text: 'go' }
+  await host.send('prompt', { sessionID, messageID: 'held-review', prompt })
+  expect(prompt.text).toContain('needs review')
+  expect(prompt.text).toContain('not necessarily this conversation')
+  await host.enqueue(sessionID, 'held-review', prompt.text)
+  await writeFile(join(root, path), original)
+  const call = { sessionID, tool: 'shell', id: 'verify', input: {} }
+  await host.send('execute.before', call)
+  const done = { ...call, status: 'completed', result: { content: 'ok' } }
+  await host.send('execute.after', done)
+  expect(JSON.stringify(done.result.content)).toContain('verified')
+  expect(JSON.stringify(done.result.content)).not.toContain('not necessarily this conversation')
+  await host.notify('session.inbox.cancelled', sessionID, { inboxID: 'held-review' })
+  await writeFile(join(root, 'docs/fresh.md'), '# New')
+  const fresh = await host.prompt(sessionID)
+  expect(fresh).toContain('New: docs/fresh.md')
+  expect(fresh).not.toContain('needs review')
+  expect(fresh).toContain('not necessarily this conversation')
+  await writeFile(join(root, path), original + '\n## Extra\nDetails')
+  const edited = await host.prompt(sessionID)
+  expect(edited).toContain('Edited: docs/restore.md')
+  expect(edited).not.toContain('not necessarily this conversation')
+}
+
+async function queuedSections(host: Awaited<ReturnType<typeof setup>>, root: string) {
+  const sessionID = 'sections'
+  const path = 'docs/sections.md'
+  const first = 'Check the local service configuration before starting the job or assigning a new port.'
+  const second = 'Upload the finished archive only after comparing the installed files with the original package.'
+  const third = 'Keep the original snapshot until a second process has verified the restored data in full.'
+  const write = (a: string, b: string, c = third) =>
+    writeFile(join(root, path), `# Guide\n## Start\n${a}\n## Finish\n${b}\n## Cleanup\n${c}`)
+  const annotate = async (section: string) => {
+    const record = (input: object) => host.tools.get('shift_record')!.execute(input, { sessionID: 'other-writer' })
+    const revision = JSON.parse((await record({ action: 'prepare', path })).content).revision
+    await record({ action: 'annotate', path, revision, section, replacement: 'Check this step.' })
+  }
+  const queue = async (messageID: string) => {
+    const prompt = { text: 'go' }
+    await host.send('prompt', { sessionID, messageID, prompt })
+    await host.enqueue(sessionID, messageID, prompt.text)
+    return prompt.text
+  }
+  const read = async () => {
+    const call = { sessionID, tool: 'read', id: 'read', input: { filePath: path } }
+    await host.send('execute.before', call)
+    const done = { ...call, status: 'completed', result: { content: 'ok' } }
+    await host.send('execute.after', done)
+    return JSON.stringify(done.result.content)
+  }
+  await write(first, second)
+  await annotate('Guide → Start')
+  await annotate('Guide → Finish')
+  await annotate('Guide → Cleanup')
+  await host.context(sessionID)
+  await write('Stop here.', second)
+  const start = await queue('start')
+  expect(start).toContain('Start — needs review')
+  expect(start).not.toContain('Finish — needs review')
+  await write('Stop here.', 'Do not upload.')
+  expect(await read()).toContain('Finish — needs review')
+  await host.notify('session.inbox.cancelled', sessionID, { inboxID: 'start' })
+  const retry = await host.prompt(sessionID)
+  expect(retry).toContain('Guide → Start')
+  expect(retry).not.toContain('Guide → Finish')
+  expect(await read()).not.toMatch(/Hints to review|needs review/)
+  await annotate('Guide → Start')
+  expect(await queue('verified')).toContain('verified')
+  await write('Start the service.', 'Do not upload.')
+  expect(await read()).toContain('Start — needs review')
+  await host.notify('session.inbox.cancelled', sessionID, { inboxID: 'verified' })
+  expect(await host.prompt(sessionID)).not.toContain('verified')
+
+  // The earlier offer can also be cancelled before the next tool sees
+  // the second edit. Both headings must reach that tool, exactly once.
+  await write(first, second)
+  await host.prompt(sessionID)
+  await write('Pause here.', second)
+  expect(await queue('earlier')).toContain('Start — needs review')
+  await write('Pause here.', 'Store locally.')
+  await host.notify('session.inbox.cancelled', sessionID, { inboxID: 'earlier' })
+  const both = await read()
+  expect(both).toContain('Guide → Start')
+  expect(both).toContain('Finish — needs review')
+  expect(both).not.toContain('sections.md → Guide → Finish')
+  expect(await read()).not.toMatch(/Hints to review|needs review/)
+
+  await write(first, second)
+  await host.prompt(sessionID)
+  await write('Review the plan.', second)
+  expect(await queue('pending')).toContain('Start — needs review')
+  await write('Review the plan.', 'No deployment.')
+  expect(await read()).toContain('Finish — needs review')
+  await host.notify('session.inbox.cancelled', sessionID, { inboxID: 'pending' })
+  await write('Review the plan.', 'No deployment.', 'Wait for a backup.')
+  const merged = await read()
+  expect(merged.match(/sections\.md → Guide → Start/g)).toHaveLength(1)
+  expect(merged.match(/Cleanup — needs review/g)).toHaveLength(1)
+  expect(merged).not.toMatch(/Finish — needs review|sections\.md → Guide → Finish/)
+  expect(await read()).not.toMatch(/Hints to review|needs review/)
+}
+
+async function firstReminder(host: Awaited<ReturnType<typeof setup>>, root: string, sessionID: string) {
+  const send = async (messageID: string) => {
+    const prompt = { text: 'go' }
+    await host.send('prompt', { sessionID, messageID, prompt })
+    await host.enqueue(sessionID, messageID, prompt.text)
+    return prompt.text
+  }
+  const cancel = (inboxID: string) => host.notify('session.inbox.cancelled', sessionID, { inboxID })
+  const read = async (filePath: string, blocked = false) => {
+    const call = { sessionID, tool: 'read', id: filePath, input: { filePath } }
+    const other = { sessionID, tool: 'shell', id: 'other', input: {} }
+    await host.send('execute.before', call)
+    if (blocked) await host.send('execute.before', other)
+    const result = { ...call, status: 'completed', result: { content: 'ok' } }
+    await host.send('execute.after', result)
+    if (blocked) await host.send('execute.after', { ...other, status: 'failed' })
+    return JSON.stringify(result.result.content)
+  }
+  await writeFile(join(root, 'docs/new-first.md'), '# New')
+  expect(await send('first')).toContain('New: docs/new-first.md')
+  const delivered = await read('docs/first.md')
+  expect(delivered).toContain('No navigation hints: docs/first.md')
+  expect(delivered).toContain('not necessarily this conversation')
+  await cancel('first')
+  const retry = await host.prompt(sessionID)
+  expect(retry).toContain('New: docs/new-first.md')
+  expect(retry).not.toContain('not necessarily this conversation')
+  expect(await read('docs/retry-read.md', true)).not.toContain('navigation hints:')
+  expect(await send('deferred')).toContain('No navigation hints: docs/retry-read.md')
+  expect(await read('docs/first.md')).not.toContain('navigation hints:')
+  await cancel('deferred')
+  expect(await host.prompt(sessionID)).toContain('No navigation hints: docs/retry-read.md')
+  expect(await host.prompt(sessionID)).not.toContain('navigation hints:')
+  expect(await read('docs/retry-read.md')).not.toContain('navigation hints:')
+  await writeFile(join(root, 'docs/old-read.md'), '# Old read')
+  await host.notify('session.compaction.ended', sessionID)
+  await host.context(sessionID)
+  await read('docs/old-read.md', true)
+  expect(await send('before-compact')).toContain('No navigation hints: docs/old-read.md')
+  await cancel('before-compact')
+  await host.notify('session.compaction.ended', sessionID)
+  await host.context(sessionID)
+  expect(await host.prompt(sessionID)).not.toContain('No navigation hints: docs/old-read.md')
+  expect(await read('docs/old-read.md')).toContain('No navigation hints: docs/old-read.md')
+}
+
+async function queuedDocuments(
+  host: Awaited<ReturnType<typeof setup>>,
+  root: string,
+  sessionID: string,
+  history: Map<string, OwnerMessage[]>,
+) {
+  const send = async (messageID: string) => {
+    const prompt = { text: 'go' }
+    await host.send('prompt', { sessionID, messageID, prompt })
+    return prompt.text
+  }
+  const path = 'docs/review.md'
+  await writeFile(join(root, path), '# Guide\n## Start\nRun this')
+  const record = (input: object) => host.tools.get('shift_record')!.execute(input, { sessionID })
+  const revision = JSON.parse((await record({ action: 'prepare', path })).content).revision
+  await record({ action: 'annotate', path, revision, section: 'Guide → Start', replacement: 'Check the first step.' })
+  await host.prompt(sessionID)
+  await host.notify('session.execution.started', sessionID)
+  await writeFile(join(root, 'docs/held.md'), '# Held')
+  const held = await send('held')
+  expect(held).toContain('New: docs/held.md')
+  await host.enqueue(sessionID, 'held', held)
+  const read = async (filePath: string) => {
+    const call = { sessionID, tool: 'read', id: filePath, input: { filePath } }
+    await host.send('execute.before', call)
+    const done = { ...call, status: 'completed', result: { content: 'ok' } }
+    await host.send('execute.after', done)
+    return JSON.stringify(done.result.content)
+  }
+  expect(await read('docs/held.md')).not.toContain('No navigation hints')
+  await writeFile(join(root, 'docs/held.md'), '# Held\nChanged after enqueue')
+  const changed = await read('docs/held.md')
+  expect(changed).toContain('held.md')
+  expect(changed).not.toMatch(/No navigation hints:|Edited:|New:/)
+  await writeFile(join(root, path), '# Guide\n## Start\nStop here')
+  const warning = await read(path)
+  expect(warning).toContain('needs review')
+  expect(warning).toContain('Compare the flagged hints')
+  expect(warning).not.toContain('held.md')
+  await writeFile(join(root, 'docs/next.md'), '# Next')
+  const next = await send('next')
+  expect(next).toContain('New: docs/next.md')
+  expect(next).not.toContain('held.md')
+  await host.enqueue(sessionID, 'next', next)
+  history.set(sessionID, [ownerMessage('next', next)])
+  await host.context(sessionID)
+  await host.notify('session.inbox.cancelled', sessionID, { inboxID: 'held' })
+  const retry = await host.prompt(sessionID)
+  expect(retry).toContain('New: docs/held.md')
+  expect(retry).not.toMatch(/next\.md|needs review/)
+  expect(await read('docs/held.md')).not.toMatch(/No navigation hints:|Edited:|New:/)
+  await host.notify('session.compaction.ended', sessionID)
+  await host.context(sessionID)
+  expect(await read(path)).not.toMatch(/Hints to review|Compare the flagged hints/)
+  expect(await read('docs/next.md')).not.toContain('No navigation hints')
+
+  for (const cancel of [true, false]) {
+    const key = cancel ? 'retry' : 'accept'
+    const file = `docs/${key}.md`
+    await writeFile(join(root, file), '# New')
+    const first = await send(key)
+    const second = await send(key + '-second')
+    expect(first).toContain('New: ' + file)
+    expect(second).not.toContain('New: ')
+    expect(second).not.toContain('not necessarily this conversation')
+    await host.enqueue(sessionID, key, first)
+    await host.enqueue(sessionID, key + '-second', second)
+    if (cancel) {
+      await host.notify('session.inbox.cancelled', sessionID, { inboxID: key })
+      const retry = await send('again')
+      expect(retry).toContain('New: ' + file)
+      history.set(sessionID, [ownerMessage(key + '-second', second), ownerMessage('again', retry)])
+    } else history.set(sessionID, [ownerMessage(key, first), ownerMessage(key + '-second', second)])
+    await host.context(sessionID)
+    expect(await send(key + '-third')).not.toContain('New: ')
+  }
+}
+
+async function compactQueuedDocuments(root: string, sessionID: string, serverArgv?: string[]) {
+  const storage = new Map<string, unknown>()
+  const history = new Map<string, OwnerMessage[]>()
+  const open = () => setup(root, storage, 0, { history, serverArgv })
+  let host = await open()
+  try {
+    await host.context(sessionID)
+    for (const cancel of [false, true]) {
+      const messageID = cancel ? 'cancel' : 'accept'
+      const filePath = `docs/compact-${messageID}.md`
+      await writeFile(join(root, filePath), '# New')
+      const prompt = { text: 'go' }
+      await host.send('prompt', { sessionID, messageID, prompt })
+      expect(prompt.text).toContain('New: ' + filePath)
+      await host.enqueue(sessionID, messageID, prompt.text)
+      await host.notify('session.compaction.ended', sessionID)
+      await host.close()
+      host = await open()
+      if (cancel) await host.notify('session.inbox.cancelled', sessionID, { inboxID: messageID })
+      else history.set(sessionID, [ownerMessage(messageID, prompt.text)])
+      await host.context(sessionID)
+      const retry = await host.prompt(sessionID)
+      expect(retry.includes('New: ' + filePath)).toBe(cancel)
+      expect(retry).not.toContain('not necessarily this conversation')
+      const call = { sessionID, tool: 'read', id: 'read', input: { filePath } }
+      await host.send('execute.before', call)
+      const done = { ...call, status: 'completed', result: { content: 'ok' } }
+      await host.send('execute.after', done)
+      expect(JSON.stringify(done.result.content)).not.toContain('navigation hints:')
+      expect(await host.prompt(sessionID)).not.toContain('New: ' + filePath)
+    }
+
+    const path = 'docs/compact-review.md'
+    await writeFile(join(root, path), '# Deploy\n## Check\nStart here')
+    const record = (input: object) => host.tools.get('shift_record')!.execute(input, { sessionID })
+    const revision = JSON.parse((await record({ action: 'prepare', path })).content).revision
+    await record({ action: 'annotate', path, revision, section: 'Deploy → Check', replacement: 'Verify the deployment.' })
+    await host.prompt(sessionID)
+    await writeFile(join(root, path), '# Deploy\n## Check\nStop here')
+    const prompt = { text: 'go' }
+    await host.send('prompt', { sessionID, messageID: 'review', prompt })
+    expect(prompt.text).toContain('needs review')
+    await host.enqueue(sessionID, 'review', prompt.text)
+    await host.notify('session.compaction.ended', sessionID)
+    await host.close()
+    host = await open()
+    await host.notify('session.inbox.cancelled', sessionID, { inboxID: 'review' })
+    await host.context(sessionID)
+    const retry = await host.prompt(sessionID)
+    expect(retry).toContain('docs/compact-review.md → Deploy → Check')
+    expect(retry).toContain('Compare the flagged hints')
+    const call = { sessionID, tool: 'read', id: 'recheck', input: { filePath: path } }
+    await host.send('execute.before', call)
+    const done = { ...call, status: 'completed', result: { content: 'Stop here' } }
+    await host.send('execute.after', done)
+    expect(JSON.stringify(done.result.content)).not.toMatch(/Hints to review|Compare the flagged hints/)
+  } finally {
+    await host.close()
+  }
+}
+
+test.each(['accept', 'cancel'])('a queued document reminder survives reload before admission: %s', async outcome => {
+  const root = await scratch('queued-reload')
+  await mkdir(join(root, 'docs'))
+  const history = new Map<string, OwnerMessage[]>()
+  const storage = new Map<string, unknown>()
+  let host = await setup(root, storage, 0, { history })
+  try {
+    const sessionID = 'main'
+    await host.tools.get('shift_start')!.execute({ sources: ['docs'] }, { sessionID })
+    await host.context(sessionID)
+    await writeFile(join(root, 'docs/new.md'), '# New')
+    const prompt = { text: 'go' }
+    await host.send('prompt', { sessionID, messageID: 'one', prompt })
+    expect(prompt.text).toContain('New: docs/new.md')
+    await host.enqueue(sessionID, 'one', prompt.text)
+    await host.close()
+    host = await setup(root, storage, 0, { history })
+    if (outcome === 'cancel') await host.notify('session.inbox.cancelled', sessionID, { inboxID: 'one' })
+    else history.set(sessionID, [ownerMessage('one', prompt.text)])
+    await host.context(sessionID)
+    const next = await host.prompt(sessionID)
+    expect(next.includes('New: docs/new.md')).toBe(outcome === 'cancel')
+    expect(next.includes('not necessarily this conversation')).toBe(outcome === 'cancel')
+    expect(await host.prompt(sessionID)).not.toContain('New: docs/new.md')
+  } finally {
+    await host.close()
+  }
+})
+
+test('a queued document reminder belongs to one main input until acceptance or cancellation', async () => {
+  const root = await scratch('queued-docs')
+  await mkdir(join(root, 'docs'))
+  await writeFile(join(root, 'docs/first.md'), '# First')
+  await writeFile(join(root, 'docs/retry-read.md'), '# Retry')
+  const history = new Map<string, OwnerMessage[]>()
+  const host = await setup(root, new Map(), 0, { history })
+  try {
+    await host.tools.get('shift_start')!.execute({ sources: ['docs'] }, { sessionID: 'main' })
+    await host.context('main')
+    await firstReminder(host, root, 'main')
+    await queuedDocuments(host, root, 'main', history)
+    await cancelledReview(host, root)
+    await queuedSections(host, root)
+  } finally {
+    await host.close()
+  }
+  await compactQueuedDocuments(root, 'main')
+}, 15000)
+
+test.skipIf(process.platform === 'win32')(
+  'editor compaction restores the document baseline before another prompt',
+  async () => {
+    const root = await scratch('editor-restore')
+    const bin = await scratch('editor-bin')
+    await mkdir(join(root, 'docs'))
+    await writeFile(join(root, 'docs/first.md'), '# First')
+    await writeFile(join(root, 'docs/retry-read.md'), '# Retry')
+    await mkdir(join(root, '.shift'))
+    await writeFile(join(root, '.shift/BOARD.md'), BOARD)
+    await writeFile(join(root, '.shift/settings.toml'), '[docs]\ndirs=[]\nshadow=["docs"]')
+    await writeFile(join(root, 'docs/a.md'), '# A')
+    await writeFile(join(bin, 'hc'), `#!/bin/sh\necho '{"address":"t2","parent":"t1","state":"live"}'\n`, { mode: 0o755 })
+    const saved = { PATH: process.env.PATH, HC_TERMINAL_ID: process.env.HC_TERMINAL_ID, HC_PARENT: process.env.HC_PARENT }
+    onTestFinished(() => {
+      for (const [key, value] of Object.entries(saved))
+        if (value === undefined) delete process.env[key]
+        else process.env[key] = value
+    })
+    Object.assign(process.env, { PATH: bin + ':' + saved.PATH, HC_TERMINAL_ID: 't2', HC_PARENT: 't1' })
+    const history = new Map<string, OwnerMessage[]>()
+    const serverArgv = ['bun', 'opencode', 'serve', '--stdio', '--port', '0']
+    const host = await setup(root, new Map(), 0, { history, serverArgv })
+    try {
+      const sessionID = 'editor'
+      const tool = async (name: string, filePath: string) => {
+        const call = { sessionID, tool: name, id: name, input: { filePath } }
+        await host.send('execute.before', call)
+        const event = { ...call, status: 'completed', result: { content: 'ok' } }
+        await host.send('execute.after', event)
+        return JSON.stringify(event.result)
+      }
+      await host.context(sessionID)
+      await firstReminder(host, root, sessionID)
+      expect(await tool('read', 'docs/a.md')).toContain('No navigation hints: docs/a.md')
+      await host.notify('session.compaction.ended', sessionID, { reason: 'auto' })
+      await host.context(sessionID)
+      await writeFile(join(root, 'docs/b.md'), '# B')
+      expect(await tool('write', 'docs/b.md')).toContain('New: docs/b.md')
+      expect(await tool('read', 'docs/a.md')).not.toContain('No navigation hints:')
+      await queuedDocuments(host, root, sessionID, history)
+      await cancelledReview(host, root)
+      await queuedSections(host, root)
+    } finally {
+      await host.close()
+    }
+    await compactQueuedDocuments(root, 'editor', serverArgv)
+  },
+  15000,
+)
+
 test('session hooks keep per-chat map changes across plugin reload and refresh the block on compaction', async () => {
   const root = await scratch('opencode')
   const storage = new Map<string, unknown>()

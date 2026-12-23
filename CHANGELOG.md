@@ -2,6 +2,17 @@
 
 The adapters share the project's version number. Newest first.
 
+## 0.78.0
+
+### Upgrade note
+
+[Update the plugins and CLI](docs/install.md#upgrade-an-existing-project) and restart clients to load the new tool definition. Existing shift calls and saved records need no changes.
+
+### Added
+
+- Before writing a letter, the main chat can call [`shift(action="prepare")`](docs/concept.md#the-loop) to see pending reviews, knowledge and source checks without starting a shift. When the host reports an automatic compaction threshold, the estimate helps the agent decide what to check first.
+- [Shadow Docs](docs/records.md#project-records-and-settings) can ask when a new or edited document is worth opening, or flag missing navigation hints on a direct read. Creating, editing and rereading the same file share one reminder. A new review warning still reaches the agent.
+
 ## 0.77.0
 
 ### Upgrade note

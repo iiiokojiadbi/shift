@@ -53,7 +53,9 @@ Once the host confirms an automatic replacement, the agent can receive the recov
 
 A hint goes with a tool's result — in Claude Code as the result's `context`, in pi as a text block — or between turns with the next message, in a `<shift note="a hint from the mod, …">` tag. It stays in the history, so each milestone is delivered once per stretch. The user sees what the agent is told. In [opencode](adapters.md#opencode) the terminal shows the prepared prompt or a notification for a tool result. Other hosts can display a separate row. No hint while a shift is pending.
 
-The final hint and the user's `/shift` command include the same checklist. It covers the review, the letter headings and opening limit, and how to choose the next action. The soft hint stays brief. An agent choosing to shift then can request `shift_guide(section="letter")` for the format.
+The final hint and the user's `/shift` command include the same checklist. The soft hint stays brief. When preparing to shift, call `shift(action="prepare")` alone, then use `shift_guide(section="letter")` for the format. Preparation neither accepts a shift nor replaces history. The existing call with `letter`, `after` and `review` still works on its own.
+
+Preparation reports the estimated tokens left before automatic compaction only when the host supplies both usage and a valid automatic threshold. The window alone is not a deadline. Below 20,000 remaining tokens, prioritize critical checks and the letter. Carry unfinished checks in **Unverified**. With more room, take time to check the evidence. The estimate can change while you work.
 
 `shift_status` reports the fill and window, whether the automatic threshold is known, unknown or disabled, the growth since the last shift, the next reminders and the largest sources of growth.
 

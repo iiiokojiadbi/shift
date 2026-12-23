@@ -5,7 +5,7 @@ import { BOARD, LETTER, OWNER } from '../../../core/test/data'
 import { nodeStore } from '../../npm/store'
 import { cleanup, isolateWorkspace, scratch } from '../../npm/test/scratch'
 import { bindRole } from '../hooks'
-import { type Fields, fields } from '../protocol'
+import { deferred, type Fields, fields } from '../protocol'
 import { Session } from '../session'
 
 beforeAll(isolateWorkspace)
@@ -68,6 +68,56 @@ test('a scripted edit refreshes pins in the map and names only the affected sect
   expect(calls[2]?.additionalContext).toBeUndefined()
   await expect(session.tool('shift_guide', {}, 'turn')).rejects.toThrow('disabled')
 })
+
+test('a launcher read racing a map notice retains both receipts and explains them only once', async () => {
+  const root = await scratch('launcher-read')
+  await mkdir(join(root, '.shift'))
+  await mkdir(join(root, 'docs'))
+  await writeFile(join(root, '.shift/settings.toml'), '[docs]\ndirs=[]\nshadow=["docs"]')
+  await writeFile(join(root, 'docs/a.md'), '# Existing')
+  const sent = deferred<string>()
+  const accepted = deferred<void>()
+  const session = new Session(
+    'thread',
+    root,
+    undefined,
+    async (method, params) => {
+      if (method === 'thread/inject_items') {
+        sent.resolve(JSON.stringify(params.items))
+        await accepted.promise
+      }
+      return {}
+    },
+    message => sent.reject(Error(message)),
+  )
+  const archive = nodeStore.archive!
+  try {
+    await session.ownerRequest('turn/start', { input: [] })
+    await writeFile(join(root, 'docs/b.md'), '# Added')
+    session.event('item/started', { item: { id: 'batch', type: 'dynamicToolCall' } })
+    expect(await sent.promise).toContain('New: docs/b.md')
+    // Let the read finish inspecting both files before the server accepts the notice.
+    nodeStore.archive = async (dir, request) => {
+      const result = await archive(dir, request)
+      const query = JSON.parse(request)
+      if (dir === root && query.action === 'shadow-list' && query.metadata && query.paths.length === 2)
+        setImmediate(() => accepted.resolve())
+      return result
+    }
+    const reads = [{ path: 'docs/a.md' }, { path: 'docs/b.md' }]
+    const read = () => session.tool('shift_read', { reads }, 'turn')
+    const first = await read()
+    expect(first).toContain('# Existing')
+    expect(first).toContain('# Added')
+    expect(first).toContain('No navigation hints: docs/a.md.')
+    expect(first).not.toContain('The next agent')
+    expect(await read()).not.toContain('No navigation hints:')
+  } finally {
+    accepted.resolve()
+    nodeStore.archive = archive
+    session.close()
+  }
+}, 10000)
 
 test('interruption releases the owner request without compacting and a retry delivers only the new letter', async () => {
   const root = await scratch('codex-interrupted')

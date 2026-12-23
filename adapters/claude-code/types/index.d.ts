@@ -39,6 +39,7 @@ export type DocumentPrint = {
   outline?: { hash: number; sections?: [string, number][]; rows?: number[] }
 }
 export type MapPrints = {
+  suggested?: Record<string, number[]>
   text: string
   map: Record<string, string>
   notices: string
@@ -48,8 +49,11 @@ export type MapPrints = {
 export type Looks = {
   seen: Record<string, string> | null
   running: number
+  reads?: string[]
+  scanAfterBatch?: boolean
+  batchWrites?: Record<string, string>
   map?: MapPrints
-  mapNotes?: string[]
+  mapNotes?: (string | { note: string; events: [string, 'read' | 'review' | 'added' | 'edited' | 'status', string?, number[]?][] })[]
   written?: readonly string[]
   docs?: Record<string, string>
 }
@@ -86,7 +90,9 @@ export type LoopState = {
 declare module 'claude-code' {
   // The mod's own tools, as `tools/list` gives them. The generated MCP entry is left out of tsconfig: it is a snapshot of whatever servers were connected at its last save.
   interface McpToolInputs {
-    mcp__shift__shift: { letter: string; after: ShiftAfter; review: ShiftReview; about?: string }
+    mcp__shift__shift:
+      | { action: 'prepare' }
+      | { action?: 'execute'; letter: string; after: ShiftAfter; review: ShiftReview; about?: string }
     mcp__shift__shift_start: { language?: 'ru' | 'en'; sources?: string[] }
     mcp__shift__shift_guide: {
       section?:
@@ -172,6 +178,7 @@ declare module 'claude-code' {
       enabled: boolean
       nonTerminal: boolean
       sendingNamed: boolean
+      documentReads: string[]
       launchAgent: { name: string | null; pending: boolean }
       workerEditing: boolean
       restoringChildren: string[]

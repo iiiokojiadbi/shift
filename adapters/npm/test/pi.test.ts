@@ -123,6 +123,55 @@ function load(root: string, chars = 200_000, entries?: () => unknown[]) {
   }
 }
 
+test('pi carries document advice after a successful read, not the failed attempt or a second read', async () => {
+  const root = await project({
+    '.shift/BOARD.md': BOARD,
+    '.shift/settings.toml': '[docs]\ndirs=[]\nshadow=["docs"]',
+    'docs/guide.md': '# First',
+  })
+  const h = load(root)
+  await h.on('session_start')
+  await h.on('before_agent_start', { systemPromptOptions: { sections: {}, contextFiles: [] }, messageType: 'user' })
+  const event = { toolName: 'read', toolCallId: 'file', input: { path: 'docs/guide.md' }, content: [{ type: 'text', text: 'First' }] }
+  const result = async (isError: boolean) => {
+    await h.on('tool_call', event)
+    return JSON.stringify((await h.on('tool_result', { ...event, isError })) ?? '')
+  }
+  expect(await result(true)).not.toContain('navigation hints:')
+  expect(await result(false)).toContain('No navigation hints: docs/guide.md')
+  expect(await result(false)).not.toContain('navigation hints:')
+  const blocked = { toolName: 'bash', toolCallId: 'blocked', input: {} }
+  for (let i = 0; i < 2; i++) {
+    await h.on('tool_call', blocked)
+    expect(await result(false)).not.toContain('navigation hints:')
+    await h.on('tool_execution_end', blocked)
+  }
+  expect(await result(false)).not.toContain('navigation hints:')
+  expect(JSON.stringify(h.saved)).not.toContain('["docs/guide.md","read"]')
+  expect(await h.call('shift', { action: 'prepare' })).toContain('Without description: 1')
+  const parent = { toolName: 'parallel', toolCallId: 'batch', input: {}, content: [] }
+  await h.on('tool_call', parent)
+  for (const file of ['docs/ours.md', 'docs/replaced.md']) {
+    const content = '# Ours'
+    await writeFile(join(root, file), content)
+    await h.on('tool_result', {
+      toolName: 'write',
+      input: { path: file, content },
+      toolCallId: file,
+      parentToolCallId: 'batch',
+      isError: false,
+    })
+  }
+  await writeFile(join(root, 'docs/replaced.md'), '# Another author')
+  const combined = JSON.stringify(await h.on('tool_result', { ...parent, isError: false }))
+  expect(combined).toContain('New: docs/ours.md')
+  expect(combined).not.toContain('`docs/ours.md` (new)')
+  expect(combined).toContain('`docs/replaced.md` (new)')
+  await h.on('session_compact', { reason: 'manual' })
+  await h.on('before_agent_start', { systemPromptOptions: { sections: {}, contextFiles: [] }, messageType: 'user' })
+  expect(await result(false)).not.toContain('navigation hints:')
+})
+
 test.each(['rpc', 'print', 'json'])('pi %s leaves tools and context to the host', async mode => {
   const root = await project({})
   const pi = load(root)
@@ -708,6 +757,41 @@ test('a pi child process receives the map while keeping its own tools and system
   } finally {
     if (saved === undefined) delete process.env.SHIFT_PI_MAIN
     else process.env.SHIFT_PI_MAIN = saved
+  }
+})
+
+test.skipIf(process.platform === 'win32')('a blocked sibling leaves the editor read for delivery, not system composition', async () => {
+  const root = await project({ '.shift/BOARD.md': BOARD, '.shift/settings.toml': '[docs]\ndirs=[]\nshadow=["docs"]', 'docs/a.md': '# A' })
+  const bin = await scratch('pi-worker')
+  await writeFile(join(bin, 'hc'), `#!/bin/sh\necho '{"address":"t2","parent":"t1","state":"live"}'\n`, { mode: 0o755 })
+  const saved = {
+    PATH: process.env.PATH,
+    HC_TERMINAL_ID: process.env.HC_TERMINAL_ID,
+    HC_PARENT: process.env.HC_PARENT,
+    SHIFT_PI_MAIN: process.env.SHIFT_PI_MAIN,
+  }
+  try {
+    Object.assign(process.env, { PATH: bin + ':' + saved.PATH, HC_TERMINAL_ID: 't2', HC_PARENT: 't1' })
+    const h = load(root)
+    await h.on('session_start')
+    const messages = [{ role: 'system', content: 'Original prompt', timestamp: 0 }]
+    await h.on('before_agent_start', { systemPromptOptions: { sections: {}, contextFiles: [] }, messageType: 'user' })
+    await h.on('context_with_system', { messages })
+    const read = { toolName: 'read', toolCallId: 'file', input: { path: 'docs/a.md' }, content: [] }
+    const other = { toolName: 'bash', toolCallId: 'blocked', input: {}, content: [] }
+    await h.on('tool_call', read)
+    await h.on('tool_call', other)
+    expect(await h.on('tool_result', read)).toBeUndefined()
+    await h.on('tool_execution_end', other)
+    await h.on('context_with_system', { messages })
+    const next = { ...other, toolCallId: 'next' }
+    await h.on('tool_call', next)
+    expect(JSON.stringify(await h.on('tool_result', next))).toContain('No navigation hints: docs/a.md')
+    await h.on('session_shutdown')
+  } finally {
+    for (const [key, value] of Object.entries(saved))
+      if (value === undefined) delete process.env[key]
+      else process.env[key] = value
   }
 })
 

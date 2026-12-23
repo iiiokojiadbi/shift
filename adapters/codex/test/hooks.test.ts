@@ -1140,8 +1140,7 @@ test('direct calls with a daemon preserve worker restrictions and independent no
   try {
     const shared = await mcp({ id: 1, method: 'tools/list' })
     expect(shared.tools.find((tool: { name: string }) => tool.name === 'shift').inputSchema).toMatchObject({
-      required: ['letter', 'after', 'review'],
-      properties: { review: { enum: ['updated', 'no_changes_needed'] } },
+      properties: { action: { enum: ['prepare', 'execute'] }, review: { enum: ['updated', 'no_changes_needed'] } },
     })
     expect((await mcp(call('shift_status'))).isError).toBeUndefined()
     expect(await mcp(call('shift_record', { action: 'import' }, 'child', 'scope'))).toMatchObject({ isError: true })
@@ -1458,6 +1457,68 @@ test('without a shared server, memory persists through compact with no shift ins
   expect(archive.latest(root)).toBeUndefined()
 })
 
+test('a cold start observes reads and creations before the first session block', async () => {
+  const { root, home, hook } = await fixture()
+  await rm(join(root, '.shift'), { recursive: true })
+  await hook('SessionStart')
+  const { file } = stateFile('scope', join(home, 'plugins/data/shift-sessions'))
+  const session = new Session(
+    'scope',
+    root,
+    undefined,
+    async () => {
+      throw Error('No server')
+    },
+    () => {},
+    file,
+  )
+  await session.tool('shift_start', { sources: ['docs'] }, '', 'main', 1)
+  const read = () => session.tool('shift_read', { path: 'docs/example.md' }, '', 'main', 1)
+  expect(await read()).toContain('No navigation hints: docs/example.md')
+  expect(await hook('PreToolUse', { tool_name: 'Bash' })).not.toContain('docs/example.md')
+  await writeFile(join(root, 'docs/new.md'), '# New')
+  expect(await hook('PostToolUse', { tool_name: 'Bash' })).toContain('New: docs/new.md')
+  const first = await hook('UserPromptSubmit', { prompt: 'Next' })
+  expect(first).toContain('## Working with Shift')
+  expect(first).not.toContain('New: docs/new.md')
+  expect(await read()).not.toContain('No navigation hints:')
+  expect(await hook('UserPromptSubmit', { prompt: 'Again' })).not.toContain('## Working with Shift')
+})
+
+test('a cold start retires cleared review receipts on replacement without another read', async () => {
+  const { root, home, hook, doc } = await fixture()
+  await rm(join(root, '.shift'), { recursive: true })
+  await hook('SessionStart')
+  const { file } = stateFile('scope', join(home, 'plugins/data/shift-sessions'))
+  const session = new Session(
+    'scope',
+    root,
+    undefined,
+    async () => {
+      throw Error('No server')
+    },
+    () => {},
+    file,
+  )
+  const call = (name: string, args: Record<string, unknown>) => session.tool(name, args, '', 'main', 1)
+  const path = 'docs/example.md'
+  await writeFile(doc, '# Guide\n## Start\nOriginal')
+  await call('shift_start', { sources: ['docs'] })
+  const revision = JSON.parse(await call('shift_record', { action: 'prepare', path })).revision
+  await call('shift_record', { action: 'annotate', path, section: 'Guide → Start', revision, replacement: 'Check the startup procedure.' })
+  const compact = () => hook('SessionStart', { source: 'compact' })
+  await hook('UserPromptSubmit', { prompt: 'Read the guide.' })
+  await writeFile(doc, '# Guide\n## Start\nChanged')
+  await compact()
+  expect(await call('shift_read', { path })).toContain('Hints to review')
+  await writeFile(doc, '# Guide\n## Start\nOriginal')
+  await compact()
+  await writeFile(doc, '# Guide\n## Start\nChanged again')
+  await compact()
+  expect(await call('shift_read', { path })).toContain('Hints to review')
+  expect(await call('shift_read', { path })).not.toContain('Hints to review')
+}, 15000)
+
 test('a project started mid-turn discovers memory-only support before the first usage sample', async () => {
   const { root, transcript, hook } = await fixture()
   await rm(join(root, '.shift'), { recursive: true })
@@ -1498,6 +1559,33 @@ test('child hooks restore shared records once per completed replacement without 
   expect(await hook('UserPromptSubmit', { ...child, transcript_path: other })).toContain('worker instructions')
   expect(await hook('UserPromptSubmit', { ...child, transcript_path: other })).toBe('')
   expect(await hook('UserPromptSubmit')).not.toContain('worker instructions')
+})
+
+test('an editable worker sees new mapped documents on ordinary hooks, but a restricted worker does not', async () => {
+  for (const restricted of [true, false]) {
+    const { root, home, transcript } = await fixture(true)
+    await writeFile(join(root, '.shift/settings.toml'), '[docs]\ndirs=[]\nshadow=["docs"]')
+    const dir = join(home, 'roles')
+    const observe = async (event: string) => {
+      const result = await runHook(
+        { hook_event_name: event, session_id: 'profile', cwd: root, transcript_path: transcript, tool_name: 'Bash' },
+        dir,
+        join(dir, 'profile.json'),
+        {
+          env: name => (name === 'HC_TERMINAL_ID' ? 't3' : undefined),
+          run: async () => JSON.stringify({ address: 't3', state: 'live', parent: 't1' }),
+          clients: async () => (restricted ? '[clients]\ncodex = "sub"' : undefined),
+        },
+      )
+      return String(result.hookSpecificOutput?.additionalContext ?? '')
+    }
+    await observe('SessionStart')
+    await writeFile(join(root, 'docs/new.md'), '# New')
+    const update = await observe('PreToolUse')
+    expect(update).toContain('docs/new.md')
+    expect(update.includes('New: docs/new.md')).toBe(!restricted)
+    expect(await observe('UserPromptSubmit')).not.toContain('New: docs/new.md')
+  }
 })
 
 test('resume retries a changed permission or support level until the new instructions reach history', async () => {

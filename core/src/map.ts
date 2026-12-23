@@ -18,6 +18,7 @@ import { frontmatter, mappedSections, mapSectionRows, shadowMode, textFingerprin
 import type { Project } from './project'
 import { recordLabel } from './record-names'
 import { reviewChanges, type ReviewWatch, reviewWatch, shadowPrint, type ShadowShape, shadowShape } from './shadow'
+import { changeSuggestions, type DocumentEvents, retainPending, shownReviews, type SuggestionCursor, type Suggestions } from './suggestions'
 import { documentationSwitch } from './texts/prompts'
 import type { SessionFile } from './types'
 
@@ -26,6 +27,7 @@ type Part = { name: string; hash: string }
 type DocumentPrint = ReviewWatch &
   AddressWatch & {
     stamp: string
+    edited?: boolean
     navigation?: number
     outline?: ReturnType<typeof outlinePrint>
     archived: boolean
@@ -34,7 +36,7 @@ type DocumentPrint = ReviewWatch &
     intro: string
     sections: Part[]
   }
-export type MapPrints = {
+export type MapPrints = SuggestionCursor & {
   mode?: MapMode
   text: string
   map: Record<string, string>
@@ -195,7 +197,8 @@ export async function observeMap(
   confirmed?: ConfirmedEdit,
   legacyStamps?: Record<string, string>,
   fingerprint: Hash = text => String(textFingerprint(text)),
-) {
+  deferred?: DocumentEvents,
+): Promise<{ prints: MapPrints; note: string }> {
   const path = project.settings.files.shift
   const snapshot = project.settings.docs.shadow.length
     ? ((files && takeShadowSnapshot(files)) ?? (await shadowMapIndex(project)))
@@ -248,6 +251,8 @@ export async function observeMap(
     .filter(line => /^(Pinned:|off:)/.test(line))
     .join('\n')
   const prints: MapPrints = { mode, text, map: Object.create(null), notices: fingerprint(notices), documents }
+  const events: DocumentEvents = deferred ?? new Map()
+  let shown: Suggestions | undefined
   if (previous && prints.notices !== previous.notices && (previous.documents || fingerprint(other) !== previous.notices)) {
     if (notices) changes.push('Documentation map notices changed.')
     else if (previous.documents) changes.push('Documentation map notices cleared.')
@@ -289,6 +294,15 @@ export async function observeMap(
       current?.print.navigation !== undefined && old?.navigation !== undefined && old.navigation !== current.print.navigation
     const legacySwitch = switched && !previous.documents && was !== undefined
     const reviews = shape && (old || legacySwitch) ? reviewChanges(old ?? {}, hints) : []
+    // A matched write suppresses the change echo, not the navigation question.
+    if (shape && !switched) {
+      if (old && hints?.reviews?.some(row => !old.pending?.includes(row.title))) {
+        events.set(key, 'review')
+        if (!deferred) (shown ??= {})[key] = shownReviews(old.pending, documents[key]?.pending)!
+      } else if (!old && previous.documents) events.set(key, 'added')
+      else if (old && (old.edited || old.outline?.hash !== shape.hash)) events.set(key, 'edited')
+      else if (deferred && reviews.length) events.set(key, 'status')
+    }
     if (confirmed && !navigationChanged && !reviews.length) {
       if (!shape) {
         if (confirmed(key, body, old?.content)) continue
@@ -366,18 +380,39 @@ export async function observeMap(
     }
   }
   await addAddresses(project, changes, addresses)
+  if (previous?.suggested) prints.suggested = retainPending(previous.suggested, documents)
+  if (!deferred && snapshot && events.size) {
+    const advice = await changeSuggestions(project, prints, snapshot, events, shown)
+    if (advice) changes.push(advice)
+  }
   check.finish(prints)
   return { prints, note: changes.join('\n') }
 }
 
-export async function initialMap(project: Project, files: SessionFile[]) {
-  return (await observeMap(project, undefined, files, project.settings.docs.shadow.length ? {} : await docStamps(project))).prints
+export async function initialMap(project: Project, files: SessionFile[], suggested?: SuggestionCursor['suggested'], fingerprint?: Hash) {
+  const { prints } = await observeMap(
+    project,
+    undefined,
+    files,
+    project.settings.docs.shadow.length ? {} : await docStamps(project),
+    undefined,
+    undefined,
+    fingerprint,
+  )
+  if (suggested) prints.suggested = retainPending(suggested, prints.documents)
+  return prints
 }
 
-export async function currentMap(project: Project, previous: MapPrints, confirmed?: ConfirmedEdit, legacyStamps?: Record<string, string>) {
+export async function currentMap(
+  project: Project,
+  previous: MapPrints,
+  confirmed?: ConfirmedEdit,
+  legacyStamps?: Record<string, string>,
+  deferred?: DocumentEvents,
+) {
   const stamps = await docStamps(project)
   const same = sameDocumentStamps(project, previous, stamps)
   if ((same && !contentCheck(previous).due) || (await staleLayout(project))) return { prints: previous, note: '' }
   if (!same) await refreshDocs(project, { tocs: false })
-  return observeMap(project, previous, undefined, stamps, confirmed, legacyStamps)
+  return observeMap(project, previous, undefined, stamps, confirmed, legacyStamps, undefined, deferred)
 }

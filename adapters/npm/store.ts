@@ -1,8 +1,8 @@
 import { execFile } from 'node:child_process'
-import { existsSync, type Stats } from 'node:fs'
+import { constants, existsSync, type Stats } from 'node:fs'
 import { access, chmod, link, mkdir, readdir, readFile, readlink, realpath, rename, stat, unlink, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { basename, delimiter, dirname, isAbsolute, resolve } from 'node:path'
+import { basename, delimiter, dirname, isAbsolute, posix, resolve, win32 } from 'node:path'
 import { promisify } from 'node:util'
 import {
   CLIENT_FILE,
@@ -89,6 +89,8 @@ export const nodeStore: Store = {
   listing: async path => {
     try {
       await readdir(path)
+      // Reading directory entries is not permission to stat them.
+      if (process.platform !== 'win32') await access(path, constants.X_OK)
       return 'ok'
     } catch (error) {
       const code = (error as NodeJS.ErrnoException).code
@@ -145,6 +147,15 @@ export const nodeStore: Store = {
         done(typeof code === 'number' ? { code, stdout, stderr } : null)
       })
     }),
+}
+
+// Keep the project's root identity, but pass slash-separated document
+// keys to the shared observer, including for native drive and UNC paths.
+export function toolPath(root: string, file: string) {
+  const paths = /^(?:[a-z]:[\\/]|\\\\)/i.test(root) ? win32 : posix
+  const local = paths.relative(root, paths.resolve(root, file))
+  if (!local || local === '..' || local.startsWith('..' + paths.sep) || paths.isAbsolute(local)) return
+  return `${root}/${paths === win32 ? local.replaceAll('\\', '/') : local}`
 }
 
 // The project at `root`, loaded once for the event or tool call at hand.

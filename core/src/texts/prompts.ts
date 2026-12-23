@@ -260,7 +260,7 @@ export function resumeGo(id?: string) {
   return `<${MOD} note="from the mod after /${RESUME_COMMAND}">${instruction}</${MOD}>`
 }
 
-const CHECK_RECORDS = `Check the board and ${REVIEW_SCOPE}. Update records. Write the letter with ## headings (${LETTER_SECTIONS.join(', ')}). Open with 2–3 sentences on results (up to ${ABOUT_MAX} characters). In Next include the case ID if applicable, next action and completion check. Use "none" for empty sections.`
+const CHECK_RECORDS = `Call shift(action="prepare") alone first. Check the board and ${REVIEW_SCOPE}. Update records. Write the letter with ## headings (${LETTER_SECTIONS.join(', ')}). Open with 2–3 sentences on results (up to ${ABOUT_MAX} characters). In Next include the case ID if applicable, next action and completion check. Use "none" for empty sections.`
 export const SHIFT_CHECKLIST = `${CHECK_RECORDS} Call \`${TOOL}\` with letter="letter", \`review\` (updated or no_changes_needed) and \`after\` (continue independently or wait for the user).`
 
 export function checklist(level: SupportLevel = 3) {

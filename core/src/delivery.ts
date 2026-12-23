@@ -3,7 +3,7 @@ import { backupNotice } from './backup'
 import type { NavigationReceipt } from './changes'
 import { outlinePrint } from './changes'
 import { omitted } from './doc-exclusions'
-import { docStamps, followWrite, MAP_START, mapBounds, refreshDocs, settleDocs } from './docs'
+import { docStamps, followWrite, MAP_START, mapBounds, refreshDocs, settleDocs, shadowMapIndex } from './docs'
 import {
   type ChangedBy,
   changedRecords,
@@ -24,6 +24,17 @@ import { fromRoot } from './paths'
 import type { Project } from './project'
 import { archiveCall, deliveryStatus, missedShift, noticeId, readSaved } from './saved'
 import { reviewWatch } from './shadow'
+import {
+  changeSuggestions,
+  type DocumentEvent,
+  type DocumentEvents,
+  mappedReads,
+  mergeClaims,
+  pendingReadEvents,
+  readSuggestions,
+  retainPending,
+  shownReviews,
+} from './suggestions'
 import { continuePrompt, NOTE_KINDS, type NoteKind, retiredLetter, sinceLetter, UPGRADE_NOTE, waitContext } from './texts/prompts'
 import { TOLD } from './texts/rows'
 import type { SupportLevel } from './types'
@@ -37,11 +48,18 @@ import { upgradeOffer } from './upgrade'
 // What the mod last saw of the records and how many of the main agent's tools run now: a change seen while one runs
 // may be that tool's own. `written`: the files written since the docs were last settled, from the project's root.
 // `docs`: the documents' stamps as the last prompt saw them, so one a script changed is settled like one written.
+type MapNote = string | { note: string; events: [path: string, event: DocumentEvent | 'status', stamp?: string, shown?: number[]][] }
+
 export type Looks = {
   seen: Seen | null
   running: number
+  // Only while sibling results are outstanding. Never checkpoint read inputs.
+  reads?: string[]
+  scanAfterBatch?: boolean
+  // Temporary exact write evidence, never part of a saved checkpoint.
+  batchWrites?: Record<string, string>
   map?: MapPrints
-  mapNotes?: string[]
+  mapNotes?: MapNote[]
   written?: readonly string[]
   docs?: Record<string, string>
   ownerStarted?: boolean
@@ -77,6 +95,7 @@ export function checkpointChanged(before: Looks, after: Looks): boolean {
 
 export type RecordCourier = {
   level?: SupportLevel
+  mapReservations?: readonly MapReceipt[]
   confirmedEdit?: ConfirmedEdit
   project(): Promise<Project>
   looks(): Promise<Looks>
@@ -97,6 +116,9 @@ export type ToolEnd = {
   recordSource?: ChangedBy
   // A tool that ran read-only changed nothing: no look after it.
   readOnly: boolean
+  // The host supplies a later, explicit end-of-batch event.
+  deferMap?: boolean
+  read?: string
   // The file it wrote, absolute, when it wrote one and did not fail: the docs follow it, settled with the next prompt.
   written?: string
   // A matched shell tool may write arbitrary paths.
@@ -145,6 +167,7 @@ export function acknowledgeWrite(
     if (doc.navigation === undefined) delete saved.navigation
     else {
       saved.content = String(textFingerprint(after))
+      if (before !== after || doc.edited) saved.edited = true
       saved.navigation = doc.navigation
       if (navigation?.addressVersion) saved.addressVersion = navigation.addressVersion
       saved.header = doc.header
@@ -161,7 +184,9 @@ export function acknowledgeWrite(
       }
     }
     const documents = { ...map.documents, [path]: saved }
-    return { ...looks, map: { ...map, documents } }
+    const next = { ...map, documents }
+    if (map.suggested && navigation?.previous !== undefined) next.suggested = retainPending(map.suggested, { [path]: saved })
+    return { ...looks, map: next, ...(saved.edited ? { scanAfterBatch: true } : {}) }
   }
   if (!looks.seen || looks.seen[path]?.split('#').pop() !== previous) return looks
   const seen = { ...looks.seen }
@@ -232,26 +257,126 @@ export async function afterTool(
   return notes.map(wrap)
 }
 
+async function suggestReads(courier: RecordCourier, project: Project, paths: string[]) {
+  return readSuggestions(project, paths, change =>
+    courier.updateLooks(current => {
+      if (!current.map) return current
+      const map = change(current.map)
+      return map === current.map ? current : { ...current, map }
+    }),
+  ).catch(() => '')
+}
+
+// The outer result carries one note for parallel and nested direct reads.
+export async function documentRead(courier: RecordCourier, project: Project, files: string[]) {
+  const paths = mappedReads(project, files)
+  if (!paths.length) return ''
+  let queued = false
+  await courier.updateLooks(current => {
+    queued = current.running > 0
+    return queued ? { ...current, reads: current.reads ? current.reads.concat(paths) : paths } : current
+  })
+  if (queued) return ''
+  return courier.mapReservations?.length
+    ? finishDocuments(courier, await courier.looks(), project, paths)
+    : suggestReads(courier, project, paths)
+}
+
 export async function afterToolRecords(courier: RecordCourier, before: readonly Note[], done: ToolEnd | null): Promise<Note[]> {
-  await courier.updateLooks(current => ({ ...current, running: Math.max(0, current.running - 1) }))
-  if (done === null) return []
+  const project = done?.read || done?.written ? await courier.project() : undefined
+  const paths = project && done?.read ? mappedReads(project, [done.read]) : []
+  const shadowWrite = project?.settings.docs.shadow.length && done?.written
+  let reads: string[] | undefined
+  let scan = false
+  let writes: Looks['batchWrites']
+  let last = false
+  await courier.updateLooks(current => {
+    const running = Math.max(0, current.running - 1)
+    last = running === 0
+    const batch = paths.length ? (current.reads ? current.reads.concat(paths) : paths) : current.reads
+    const changed = !!(current.scanAfterBatch || shadowWrite || done?.shellWrite)
+    if (running) {
+      const batchWrites =
+        shadowWrite && done?.content !== undefined && project
+          ? { ...current.batchWrites, [fromRoot(project.root, shadowWrite)]: done.content }
+          : current.batchWrites
+      return { ...current, running, reads: batch, scanAfterBatch: changed, batchWrites }
+    }
+    reads = batch
+    writes = current.batchWrites
+    scan = changed
+    return { ...current, running, reads: undefined, scanAfterBatch: undefined, batchWrites: undefined }
+  })
+  // A failed last sibling cannot carry the batch's reminders.
+  if (last && reads?.length && !done) {
+    const pending = await pendingReadEvents(project ?? (await courier.project()), reads).catch(() => undefined)
+    if (pending)
+      await courier.updateLooks(current => {
+        if (!current.map) return current
+        const events = pending(current.map).filter(
+          ([path]) =>
+            !current.mapNotes?.some(
+              item => typeof item !== 'string' && item.events.some(([queued, event]) => queued === path && event === 'read'),
+            ),
+        )
+        return events.length ? { ...current, mapNotes: [...(current.mapNotes ?? []), { note: '', events }] } : current
+      })
+  }
+  if (done === null) {
+    if (last && scan) await checkMap(courier, undefined, writes)
+    return []
+  }
   const notes = [...before]
   const observed = before[0]?.observed
   if (observed) await remember(courier, observed)
-  const update = done.readOnly || (await courier.looks()).running ? null : await look(courier, done.recordSource ?? 'unknown')
+  const update = done.readOnly || !last || (await courier.looks()).running ? null : await look(courier, done.recordSource ?? 'unknown')
   if (update !== null) await remember(courier, update)
   if (update?.body) notes.push({ kind: 'records', body: update.body })
   if (done.written !== undefined) await follow(courier, done.written)
-  if (done.written || done.shellWrite) await checkMap(courier, done)
-  if ((await courier.looks()).mapNotes?.length) {
-    let claimed: readonly string[] = []
-    await courier.updateLooks(current => {
-      claimed = current.running ? [] : (current.mapNotes ?? [])
-      return claimed.length ? { ...current, mapNotes: [] } : current
-    })
-    if (claimed.length) notes.push(...visibleMapNotes(await courier.project(), claimed))
-  }
+  if ((last && scan) || (done.written && !shadowWrite)) await checkMap(courier, done, writes)
+  // Only the callback which closed the batch owns its queue. Another
+  // sibling can observe running=0 after awaiting its own result.
+  if (!last) return notes
+  const current = await courier.looks()
+  if (done.deferMap && current.map?.mode === 'Shadow Docs') return notes
+  const advice = await finishDocuments(courier, current, project, reads)
+  if (advice) notes.push({ kind: 'map', body: advice })
   return notes
+}
+
+async function finishDocuments(courier: RecordCourier, current: Looks, project?: Project, reads?: string[]) {
+  if (!current.running && (current.mapNotes?.length || (reads?.length && courier.mapReservations?.length))) {
+    const offer = await mapOffer(courier, project ?? (await courier.project()), current, reads)
+    return (await offer.accept()) ? offer.body : ''
+  }
+  return reads?.length ? suggestReads(courier, project ?? (await courier.project()), reads) : ''
+}
+
+export async function documentBatch(courier: RecordCourier, files: string[]) {
+  const current = await courier.looks()
+  if (!files.length && !current.mapNotes?.length) return ''
+  const project = await courier.project()
+  return finishDocuments(courier, current, project, mappedReads(project, files))
+}
+
+// A nested result is evidence for its parent, not another top-level
+// completion. Compare the supplied bytes only once all siblings have ended.
+export async function nestedResult(courier: RecordCourier, done: Pick<ToolEnd, 'read' | 'written' | 'content' | 'shellWrite'>) {
+  if (!done.read && !done.written && !done.shellWrite) return
+  const project = await courier.project()
+  if (done.read) await documentRead(courier, project, [done.read])
+  if (done.written) await follow(courier, done.written)
+  const path = done.written && mappedReads(project, [done.written])[0]
+  if (!path && !done.shellWrite) return
+  await courier.updateLooks(current =>
+    current.running
+      ? {
+          ...current,
+          scanAfterBatch: true,
+          batchWrites: path && done.content !== undefined ? { ...current.batchWrites, [path]: done.content } : current.batchWrites,
+        }
+      : current,
+  )
 }
 
 // A file written by a subagent: the docs follow it, settled with the main agent's next prompt.
@@ -276,7 +401,8 @@ export async function atPrompt(
   notes: string[]
   attachments?: readonly unknown[] | undefined
   hint?: { text: string; confirm(): Promise<void>; cancel(): Promise<void> }
-  delivered(includeLetter?: boolean): Promise<void>
+  mapOffer?: MapReceipt
+  delivered(includeLetter?: boolean, includeMap?: boolean): Promise<void>
 }> {
   const records = await promptRecords(courier, runStarts, false)
   const notes = records.notes
@@ -307,14 +433,15 @@ export async function atPrompt(
 
   return {
     ...(offered && { hint: offered }),
+    ...(records.mapOffer && { mapOffer: records.mapOffer }),
     waiting: letter?.dir,
     start: letter?.start,
     attachments: letter?.attachments,
     notes: [...notes.map(wrap), ...(offered ? [offered.text] : []), ...(letter === null ? [] : [letter.context])],
-    delivered: async (includeLetter = true) => {
+    delivered: async (includeLetter = true, includeMap = true) => {
       // A failed checkpoint write cannot undo an already delivered reminder.
       await hint?.take()
-      await records.delivered()
+      await records.delivered(includeMap)
       if (first) await ownerStarted(courier)
       if (!promptVisible) {
         for (const note of notes) if (tellOwner(note)) courier.loop.tell(TOLD(note.body), 'info')
@@ -333,7 +460,8 @@ export async function promptRecords(
   alreadyDelivered?: string,
   cached?: string,
 ) {
-  if (runStarts) await courier.updateLooks(current => ({ ...current, running: 0 }))
+  if (runStarts)
+    await courier.updateLooks(current => ({ ...current, running: 0, reads: undefined, scanAfterBatch: undefined, batchWrites: undefined }))
   const notes: Note[] = []
   const { running, upgradeDelivered, backupIssue } = await courier.looks()
   const project = await courier.project()
@@ -375,8 +503,9 @@ export async function promptRecords(
   if (outside?.body === null) await remember(courier, outside)
   if (outside?.body != null) notes.push({ kind: 'records', body: outside.body })
   if (running === 0) await checkMap(courier)
-  const mapNotes = running === 0 ? ((await courier.looks()).mapNotes ?? []) : []
-  notes.push(...visibleMapNotes(project, mapNotes))
+  const snapshot = running === 0 ? await courier.looks() : undefined
+  const offer = snapshot?.mapNotes?.length ? await mapOffer(courier, project, snapshot) : undefined
+  if (offer?.body) notes.push({ kind: 'map', body: offer.body })
   if (running === 0) await scripted(courier)
   const docs = running === 0 ? await settle(courier) : null
   if (docs !== null) notes.push({ kind: 'docs', body: docs.body })
@@ -385,11 +514,12 @@ export async function promptRecords(
     waiting,
     initial,
     recovery,
-    delivered: async () => {
+    mapOffer: offer?.body ? offer.receipt : undefined,
+    delivered: async (includeMap = true) => {
       if (issue && issue !== backupIssue) await courier.updateLooks(current => ({ ...current, backupIssue: issue }))
       if (acknowledge && !upgradeDelivered)
         await acknowledge().catch(() => courier.updateLooks(current => ({ ...current, upgradeDelivered: true })))
-      if (mapNotes.length) await takeMapNotes(courier, mapNotes)
+      if (offer && (includeMap || !offer.body)) await offer.accept()
       // Kept unless a look since has kept newer records: putting back the older ones would tell their change again.
       if (outside?.body != null) await remember(courier, outside)
       if (docs !== null) {
@@ -404,11 +534,13 @@ export async function promptRecords(
 
 // The run is over: no tool of it runs any more, whatever a process that ended mid-tool left counted.
 export async function runEnded(courier: Courier): Promise<void> {
-  await courier.updateLooks(current => (current.running === 0 ? current : { ...current, running: 0 }))
+  await courier.updateLooks(current =>
+    current.running === 0 ? current : { ...current, running: 0, reads: undefined, scanAfterBatch: undefined, batchWrites: undefined },
+  )
 }
 
 // Advance this observer only. Queue external changes until a successful tool result or prompt can carry them.
-async function checkMap(courier: RecordCourier, done?: ToolEnd): Promise<void> {
+async function checkMap(courier: RecordCourier, done?: ToolEnd, writes?: Looks['batchWrites']): Promise<void> {
   const { map: previous, docs } = await courier.looks()
   if (!previous) return
   const project = await courier.project()
@@ -416,15 +548,20 @@ async function checkMap(courier: RecordCourier, done?: ToolEnd): Promise<void> {
   let confirmedFile = false
   const confirmed: ConfirmedEdit = (path, text) => {
     if (path === file && done?.content !== undefined && done.content === text) confirmedFile = true
-    return (path === file && confirmedFile) || !!courier.confirmedEdit?.(path, text, previous.documents?.[path]?.content)
+    return (
+      (path === file && confirmedFile) ||
+      (!!writes && writes[path] === text) ||
+      !!courier.confirmedEdit?.(path, text, previous.documents?.[path]?.content)
+    )
   }
-  const evidence = (file && done?.content !== undefined) || courier.confirmedEdit
-  const changed = await currentMap(project, previous, evidence ? confirmed : undefined, docs).catch(() => null)
+  const evidence = (file && done?.content !== undefined) || writes || courier.confirmedEdit
+  const events: DocumentEvents = new Map()
+  const changed = await currentMap(project, previous, evidence ? confirmed : undefined, docs, events).catch(() => null)
   if (!changed || changed.prints === previous) return
   await courier.updateLooks(current => {
     // A parallel writer may have completed another file already. Only acknowledge this tool's path.
     // The first idle observation checks every remaining path against its own previous contents.
-    if (file && done && !done.shellWrite) {
+    if (file && done && !done.shellWrite && !project.settings.docs.shadow.length) {
       const next = changed.prints.documents?.[file]
       const map = current.map
       if (!confirmedFile || !next || !map?.documents || map.documents[file]?.stamp !== previous.documents?.[file]?.stamp) return current
@@ -434,36 +571,109 @@ async function checkMap(courier: RecordCourier, done?: ToolEnd): Promise<void> {
       }
     }
     if (JSON.stringify(previous) !== JSON.stringify(current.map)) return current
-    const body = changed.note
+    const body: MapNote = events.size
+      ? {
+          note: changed.note,
+          events: Array.from(events, ([path, event]) => {
+            const doc = changed.prints.documents?.[path]
+            if (event !== 'review') return [path, event, doc?.stamp]
+            return [path, event, doc?.stamp, shownReviews(previous.documents?.[path]?.pending, doc?.pending)]
+          }),
+        }
+      : changed.note
     return { ...current, map: changed.prints, mapNotes: body ? [...(current.mapNotes ?? []), body] : current.mapNotes }
   })
 }
 
-// A cancelled tool can leave whole notices queued across a settings change.
-// Keep each path with its indented details and acknowledge the original queue.
-function visibleMapNotes(project: Project, pending: readonly string[]): Note[] {
-  const { exclude } = project.settings.docs
-  const notes: Note[] = []
-  for (let body of pending) {
-    if (exclude.length) {
-      body = body
-        .split(/\n(?=\S)/)
-        .filter(row => {
-          const path = /^- `([^`]+)`/.exec(row)?.[1]
-          return !path || !omitted(exclude, path.replace(/\/$/, ''), path.endsWith('/'))
-        })
-        .join('\n')
-    }
-    if (body) notes.push({ kind: 'map', body })
-  }
-  return notes
+// Move only the offered prefix out of the queue while its prompt is
+// cancellable. Later notices can be delivered and acknowledged independently.
+export type MapReceipt = { text: string; pending: MapNote[]; claims: Record<string, number[]> }
+export function takeMapNotes(current: Looks, { pending }: MapReceipt): Looks {
+  const queued = current.mapNotes ?? []
+  if (!pending.every((item, i) => queued[i] === item || JSON.stringify(queued[i]) === JSON.stringify(item))) return current
+  return { ...current, mapNotes: queued.slice(pending.length) }
 }
 
-async function takeMapNotes(courier: RecordCourier, delivered: readonly string[]): Promise<void> {
-  await courier.updateLooks(current => {
-    const pending = current.mapNotes ?? []
-    return delivered.every((body, index) => pending[index] === body) ? { ...current, mapNotes: pending.slice(delivered.length) } : current
-  })
+export function acceptMapReceipt(current: Looks, receipt: MapReceipt): Looks {
+  const map = current.map
+  if (!map || !Object.keys(receipt.claims).length) return current
+  // A newer review may already have reached a tool before this older prompt.
+  const suggested = mergeClaims(map.suggested, retainPending(receipt.claims, map.documents)!)
+  return { ...current, map: { ...map, suggested } }
+}
+
+// A prompt can be cancelled or repeated. Resolve the whole batch just
+// before offering it and commit its receipts only on actual admission.
+async function mapOffer(courier: RecordCourier, project: Project, snapshot: Looks, reads?: string[]) {
+  const pending = snapshot.mapNotes ?? []
+  const events: DocumentEvents = new Map()
+  let shown: MapReceipt['claims'] | undefined
+  const lines: string[] = []
+  for (const item of pending) {
+    const body = typeof item === 'string' ? item : item.note
+    let stale: Set<string> | undefined
+    if (typeof item !== 'string')
+      for (const [path, event, stamp, titles] of item.events) {
+        // A later tool can deliver a newer observation while this prompt
+        // waits in the inbox. Keep unrelated rows and rebuild live advice.
+        if (body && stamp !== undefined && stamp !== snapshot.map?.documents?.[path]?.stamp) (stale ??= new Set()).add(path)
+        if (event === 'status') continue
+        const prior = events.get(path)
+        if (event === 'review') {
+          // A fresh row for one heading does not cover an older, undelivered
+          // review in the same file. Count only headings in surviving rows.
+          shown ??= {}
+          if (body && !stale?.has(path) && titles) (shown[path] ??= []).push(...titles)
+        }
+        if (!prior || prior === 'read' || event === 'review' || (event === 'added' && prior === 'edited')) events.set(path, event)
+      }
+    if (body) {
+      const exclude = project.settings.docs.exclude
+      if (!exclude.length && !stale) lines.push(body)
+      else
+        for (const row of body.split(/\n(?=\S)/)) {
+          const path = /^- `([^`]+)`/.exec(row)?.[1]
+          if (!path || (!stale?.has(path) && !omitted(exclude, path.replace(/\/$/, ''), path.endsWith('/')))) lines.push(row)
+        }
+    }
+  }
+  if (reads) for (const path of reads) if (!events.has(path)) events.set(path, 'read')
+  let prior = snapshot.map?.suggested
+  if (courier.mapReservations?.length && events.size) {
+    for (const held of courier.mapReservations) if (Object.keys(held.claims).length) prior = mergeClaims(prior, held.claims)
+  }
+  const cursor = { suggested: prior, introPending: !snapshot.map?.suggested }
+  if (snapshot.map && events.size) {
+    const paths = mappedReads(project, [...events.keys()])
+    const index = paths.length ? await shadowMapIndex(project, paths).catch(() => undefined) : undefined
+    if (index) {
+      const advice = await changeSuggestions(project, cursor, index, events, shown)
+      if (advice) lines.push(advice)
+    }
+  }
+  const claims: MapReceipt['claims'] = {}
+  if (cursor.suggested && cursor.suggested !== prior) {
+    for (const path of events.keys()) {
+      const value = cursor.suggested[path]
+      const known = prior?.[path]
+      if (value && value !== known) claims[path] = known?.length ? value.filter(title => !known.includes(title)) : value
+    }
+  }
+  const receipt = { text: lines.join('\n'), pending, claims }
+  return {
+    body: receipt.text,
+    receipt,
+    accept: async () => {
+      let accepted = false
+      await courier.updateLooks(current => {
+        const next = takeMapNotes(current, receipt)
+        accepted = next !== current
+        if (!accepted || !next.map || !Object.keys(claims).length) return next
+        return { ...next, map: { ...next.map, suggested: mergeClaims(next.map.suggested, claims) } }
+      })
+      return accepted
+    },
+  }
 }
 
 // The records changed since the last look and what they are now, kept by `remember`; the first look finds nothing to

@@ -12,9 +12,11 @@ import {
   CLIENT_FILE,
   clientPolicy,
   type Courier,
+  documentBatch,
   fileBlock,
   FRESH_GAUGE,
   FRESH_LOOKS,
+  fromRoot,
   HELD,
   HISTORY_TOOL,
   holdOwner,
@@ -33,6 +35,7 @@ import {
   RECORD_TOOL,
   registerShift,
   registerSub,
+  replacedWatch,
   RESUME_COMMAND,
   RESUME_DESCRIPTION,
   resumeGo,
@@ -92,6 +95,7 @@ const nonTerminal = atom({ plugin: 'shift', key: 'nonTerminal' } as const, false
 const restoring = atom({ plugin: 'shift', key: 'restoringChildren' } as const, [] as string[])
 const editor = atom({ plugin: 'shift', key: 'workerEditing' } as const, false)
 const sendingNamed = atom({ plugin: 'shift', key: 'sendingNamed' } as const, false)
+const documentReads = atom({ plugin: 'shift', key: 'documentReads' } as const, [] as string[])
 const launchAgent = atom({ plugin: 'shift', key: 'launchAgent' } as const, { name: null as string | null, pending: false })
 const launchRole = atom({ plugin: 'shift', key: 'launchRole' } as const, null as ShiftRole | 'off' | null)
 
@@ -158,7 +162,9 @@ async function storedWorker($: EngineInterface, key: string, id: string) {
 
 async function resetWorker($: EngineInterface, agent?: string) {
   const key = await workerKey($, agent)
-  await $.store.set(key, null).catch(() => undefined)
+  const prior = agent ? undefined : await storedWorker($, key, await $.session.id())
+  const saved = prior && replacedWatch('observation' in prior ? prior.watch : prior)
+  await $.store.set(key, saved ?? null).catch(() => undefined)
   if (agent) await update($, restoring, keys => [...keys.filter(k => k !== key), key])
 }
 
@@ -172,7 +178,7 @@ async function claimRestore($: EngineInterface, key: string) {
   return claimed
 }
 
-async function workerUpdate($: EngineInterface, event: object) {
+async function workerUpdate($: EngineInterface, event: object, paths?: string[]) {
   const child = childEvent(event)
   const named = !child && !!(await read($, launchAgent)).name
   if (named) {
@@ -192,7 +198,9 @@ async function workerUpdate($: EngineInterface, event: object) {
     const restore = child && (await read($, restoring)).includes(key)
     if (!saved && !restore && !named) return
     const project = await projectOf($)
-    const block = await registerSub(project, !child && (await read($, editor))).context(restore ? undefined : saved)
+    const editable = !child && (await read($, editor))
+    const reads = editable ? paths?.map(path => fromRoot(project.root, path)) : undefined
+    const block = await registerSub(project, editable).context(restore ? undefined : saved, reads)
     if (!block) return
     const prior = saved && 'observation' in saved ? saved : undefined
     const full = restore || (named && (!prior || !('named' in prior)))
@@ -208,7 +216,7 @@ async function workerUpdate($: EngineInterface, event: object) {
       : permissions
         ? { ...memory.observation, files: fileBlock(project.settings.files.owner, block.rules, 'decisions') }
         : undefined
-    const text = full ? block.text : [observation?.doctrine, observation?.files, block.notice].filter(Boolean).join('\n\n')
+    const text = [full ? block.text : observation?.doctrine, !full && observation?.files, block.notice].filter(Boolean).join('\n\n')
     if (!text) {
       await $.store.set(key, memory).catch(() => undefined)
       return
@@ -426,6 +434,31 @@ export const register: Register = on => {
     return { ...composed, sections: [...composed.sections, ...own] }
   })
 
+  // A streamed response can run its tools in several waves. Only the
+  // host's batch boundary covers every successful read in that response.
+  on('classic.PostToolBatch', async ($, e, next) => {
+    const done = await next(e)
+    if (e.agent_id) return done
+    let paths: string[] = []
+    if ((await read($, documentReads)).length)
+      await update($, documentReads, pending => {
+        paths = pending
+        return []
+      })
+    const role = await roleOf($)
+    if (role === 'main' && (await read($, enabled))) {
+      const advice = await documentBatch(courierOf($), paths)
+      if (advice) return { ...done, additionalContext: [...(done.additionalContext ?? []), ...pieces(advice)] }
+    } else if (role === 'worker' && (await read($, editor))) {
+      const change = await workerUpdate($, e, paths)
+      if (change) {
+        await finishWorkerUpdate($, change, true)
+        return { ...done, additionalContext: [...(done.additionalContext ?? []), ...change.entries] }
+      }
+    }
+    return done
+  })
+
   // Registered before the table's tools, so it wraps them too: a hook registered later runs inside it, and the mod's own
   // tools answer without passing the call on.
   // Every note to the agent mid-turn goes with a tool's result: what changed in the records around a tool of the main
@@ -437,8 +470,13 @@ export const register: Register = on => {
     if (e.tool.startsWith(prefix) && !mayUseShiftTool(e.tool.slice(prefix.length), role, !childEvent(e) && (await read($, editor))))
       return { deny: MAIN_SHIFT_TOOLS }
     if (role === 'worker') {
-      const done = await next(e)
+      const editable = !childEvent(e) && (await read($, editor))
       const path = 'file_path' in e && typeof e.file_path === 'string' ? e.file_path : undefined
+      const done = await next(e)
+      if (editable && path && e.tool === 'Read' && done.deny === undefined && !done.isError && !heldForReview(done)) {
+        await update($, documentReads, paths => [...paths, path])
+        return done
+      }
       if (
         launch === 'main' &&
         path &&
@@ -448,14 +486,15 @@ export const register: Register = on => {
         !heldForReview(done)
       )
         await afterWrite(courierOf($), path)
-      if (done.deny !== undefined || heldForReview(done)) return done
+      if (editable || done.deny !== undefined || heldForReview(done)) return done
       const change = await workerUpdate($, e)
       if (!change) return done
       await finishWorkerUpdate($, change, true)
       return { ...done, context: [...(done.context ?? []), ...change.entries] }
     }
     if (role !== 'main' || !(await read($, enabled))) return next(e)
-    if (e.tool === `${prefix}${TOOL}` && !isShiftReview('review' in e ? e.review : undefined)) return { deny: SHIFT_REVIEW_REQUIRED }
+    if (e.tool === `${prefix}${TOOL}` && !('action' in e && e.action === 'prepare') && !isShiftReview('review' in e ? e.review : undefined))
+      return { deny: SHIFT_REVIEW_REQUIRED }
     const courier = courierOf($)
     const before = await beforeTool(courier)
     let done: Awaited<ReturnType<typeof next>>
@@ -470,8 +509,11 @@ export const register: Register = on => {
       (e.tool === 'Edit' || e.tool === 'Write') && done.deny === undefined && done.isError !== true && !heldForReview(done)
         ? path
         : undefined
+    if (path && e.tool === 'Read' && done.deny === undefined && !done.isError && !heldForReview(done))
+      await update($, documentReads, paths => [...paths, path])
     const notes = await afterTool(courier, before, {
       own: e.tool.startsWith(prefix),
+      deferMap: true,
       // The main call that ran a subagent can include the subagent's writes.
       readOnly: done.isReadOnly === true && !SPAWNS.has(e.tool),
       written,
@@ -506,6 +548,7 @@ export const register: Register = on => {
           role,
           project: () => projectOf($),
           editShared: !childEvent(e) && (await read($, editor)),
+          documentRead: (_p, paths) => update($, documentReads, pending => pending.concat(paths)).then(() => ''),
           workerReceipt: async (...args) => {
             if (args[0].actor !== (await $.session.id())) return
             const key = await workerKey($)
@@ -519,6 +562,7 @@ export const register: Register = on => {
           receipt: (project, path, before, after, budget, navigation) =>
             courierOf($).updateLooks(looks => acknowledgeWrite(looks, project, path, before, after, undefined, budget, navigation)),
           loaded: () => read($, files),
+          reading: () => keeperOf($).reading(),
           status: () => statusText($),
         }),
         shift: () => ({ sessionId: () => $.session.id(), now: () => $.clock.now(), loop: loopOf($) }),
@@ -528,7 +572,7 @@ export const register: Register = on => {
         .catch((error: unknown) => ({ deny: `${PLUGIN}: ${tool.name} broke (${String(error)}); nothing was let go.` }))
       // A shift interrupted while it was accepted: its turn may have ended already, so it is not made, never one of a
       // later turn.
-      if (tool.name === TOOL && next.signal.aborted && !('deny' in done)) {
+      if (tool.name === TOOL && args.action !== 'prepare' && next.signal.aborted && !('deny' in done)) {
         const dir = await endingShift($, true)
         if (dir) $.clock.after(300, () => void handOver($, dir))
       }
@@ -609,6 +653,7 @@ export const register: Register = on => {
 
   on('turn.complete', async ($, e, next) => {
     const ended = await next(e)
+    if (!childEvent(e) && (await read($, documentReads)).length) await update($, documentReads, () => [])
     if ((await roleOf($, e)) !== 'main') return ended
 
     const aborted = e.reason === 'aborted'

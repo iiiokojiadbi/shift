@@ -265,6 +265,27 @@ export async function addressTargets(project: Project, ids: unknown, partial = f
   return targets
 }
 
+// A review can point to a current address, but must never allocate one or
+// revive an old binding just to display a reminder.
+export async function reviewAddresses(project: Project, sources: Map<string, AddressSource>) {
+  const codes = new Map<string, Map<string, string>>()
+  if (!sources.size || !hasAddresses(project) || !(await canCacheDocuments(project, 'history.db'))) return codes
+  const view = await archiveCall<Registry>(project, { action: 'address-view', paths: [...sources.keys()] })
+  for (const row of view.rows) {
+    const source = sources.get(row.path)
+    if (!source || row.deleted) continue
+    const file = new FileAddresses(row.path, source, row.number, row)
+    const ids = new Map([['', file.id]])
+    for (const { title } of source.hints?.reviews ?? []) {
+      if (!title) continue
+      const id = file.id + file.code(title, false)
+      if (id !== file.id && file.matches({ path: row.path, id, title })) ids.set(title, id)
+    }
+    codes.set(row.path, ids)
+  }
+  return codes
+}
+
 export function knowledgePath(path: string) {
   return dirname(path) === KNOWLEDGE
 }

@@ -21,9 +21,9 @@ export function resultHeader(label: string, index: number, count: number) {
 }
 
 export const REVIEW_SCOPE = 'affected documentation, section summaries, user decisions and knowledge'
-export const REVIEW_DESCRIPTION = `Review ${REVIEW_SCOPE}. Check for missed procedures and pitfalls or hard-won explanations of mechanisms verified this stretch. Use updated if you added or revised any of these during the stretch, otherwise no_changes_needed. The letter alone does not count.`
+export const REVIEW_DESCRIPTION = `Review ${REVIEW_SCOPE}, including procedures and pitfalls or mechanisms verified this stretch. Use updated for changes this stretch, otherwise no_changes_needed. The letter alone does not count.`
 
-export const TOOL_DESCRIPTION = `Shift the main session after reviewing records and writing the letter. For the format use ${GUIDE_TOOL}(section="letter"). After acceptance end the turn with one line for continue or your full answer for wait.`
+export const TOOL_DESCRIPTION = `First call shift(action="prepare") alone for a read-only review list. Review records and write the letter with ${GUIDE_TOOL}(section="letter"). To shift, pass letter, after and review. After acceptance end the turn with one line for continue or your full answer for wait.`
 
 export const GUIDE_SECTIONS = [
   'terms',
@@ -40,7 +40,7 @@ export const GUIDE_SECTIONS = [
   'migration',
 ] as const
 export const GUIDE_DESCRIPTION =
-  'Use terms for Shift concepts and the work cycle, glossary for project vocabulary, docs for the current documentation mode and navigation examples, editing for revisions and line ranges, mechanism to save and verify how code works, letter for a shift, flow for refusals and history, records for the detailed reference or migration for upgrades.'
+  'Use terms for Shift concepts and the work cycle, glossary for project vocabulary, docs for the current documentation mode and navigation examples, editing for revisions and line ranges, mechanism to save and verify how code works, letter for preparation and letter format, flow for the full shift procedure, refusals and history, records for the detailed reference or migration for upgrades.'
 
 export const LINE_ADVICE = 'After a save that moves lines, reread with numbered=true before using line numbers again.'
 
@@ -120,6 +120,11 @@ export const HISTORY_SCHEMA = {
 export const TOOL_SCHEMA = {
   type: 'object',
   properties: {
+    action: {
+      type: 'string',
+      enum: ['prepare', 'execute'],
+      description: 'prepare alone: review without shifting. execute (default): requires letter, after and review.',
+    },
     letter: {
       type: 'string',
       description: `Use "letter" for the current working letter, or an explicit project file path. Open "Where I am" with 2–3 short sentences about the work and its outcome. Shift uses that paragraph in history.`,
@@ -135,7 +140,6 @@ export const TOOL_SCHEMA = {
       description: `Optional legacy description. Omit when using the opening paragraph of the letter.`,
     },
   },
-  required: ['letter', 'after', 'review'],
 }
 
 // The host label and the description and argument schema offered to the model.

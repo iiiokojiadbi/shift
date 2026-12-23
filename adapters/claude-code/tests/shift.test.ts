@@ -101,6 +101,11 @@ function stubSession(
   on('process.spawn', async function* (_$, request) {
     if (!request.argv.some(arg => arg.endsWith('/archive/cli.mjs'))) throw new Error('Unexpected native process.')
     const input = JSON.parse(request.input ?? '{}') as Record<string, unknown>
+    if (input.action === 'shadow-list') {
+      const entries = Object.fromEntries((input.paths as string[]).map(path => [path, { stamp: '1', text: files.get('/proj/' + path) }]))
+      yield { stream: 'stdout', text: JSON.stringify({ entries }) }
+      return { value: { code: 0, signal: null } }
+    }
     if (input.action === 'letter-state') {
       yield { stream: 'stdout', text: JSON.stringify(archive.letterState) }
       return { value: { code: 0, signal: null } }
@@ -244,6 +249,9 @@ test('the shift tool snapshots the letter and the project records, and accepts o
   const archive = stubSession(on, files)
   mock.clock(on, { now: AT })
 
+  const plan = await $.tool.call({ tool: 'mcp__shift__shift', action: 'prepare' })
+  expect(String(plan.result)).toContain('Shift preparation only')
+  expect(archive.entries).toHaveLength(0)
   const invalid = await $.tool.call({ tool: 'mcp__shift__shift', letter: 'letter', after: 'continue' } as never)
   expect(invalid.deny).toContain('Pass review')
   expect(archive.entries).toHaveLength(0)
@@ -1843,6 +1851,51 @@ test('a dropped child prompt leaves one restore for the next parallel tool resul
   expect(await read()).toBeUndefined()
 })
 
+test('one editor notification covers all waves of a tool batch', async ($, on) => {
+  const files = project()
+  files.set('/user/.shift/clients.toml', `[${MOD_HOST}.roles]\nwriter="worker"`)
+  files.set('/proj/.shift/settings.toml', '[docs]\ndirs=[]\nshadow=["docs"]')
+  for (const name of ['one', 'two', 'failed']) files.set(`/proj/docs/${name}.md`, '# Guide')
+  stubSession(on, files, [], undefined, undefined, undefined, undefined, undefined, 'manual', { env: { HOME: '/user' } })
+  stubRoleStore(on)
+  on('session.start', (_$, e) => e)
+  on('classic.SessionStart', () => ({}))
+  on('classic.PostToolBatch', () => ({}))
+  on('tool.register', () => ({ value: undefined as never }))
+  on('tool.call', { tool: 'Read' }, (_$, e) => (e.file_path.endsWith('failed.md') ? { deny: 'Denied' } : ({ result: 'Guide' } as never)))
+  on('tool.call', { tool: 'Write' }, (_$, e) => {
+    files.set(e.file_path, e.content)
+    return { result: 'Saved' } as never
+  })
+  on('prompt.submit', (_$, e) => ({ text: e.text, context: e.context }))
+  await $.session.start({ cwd: '/proj', surface: 'terminal', isInteractive: true })
+  await $.classic.SessionStart({ source: 'startup', agent_type: 'writer', session_id: 'sess' })
+  await $.prompt.submit({ text: 'work', origin: { kind: 'composer' }, wait: false })
+  const batch = async () => {
+    const tool_calls = []
+    for (const name of ['one', 'two', 'failed']) {
+      const tool_input = { file_path: `/proj/docs/${name}.md` }
+      const reply = await $.tool.call({ tool: 'Read', ...tool_input })
+      expect(String(reply.context)).not.toContain('No navigation hints')
+      tool_calls.push({ tool_name: 'Read', tool_use_id: name, tool_input })
+    }
+    const written = { file_path: '/proj/docs/new.md', content: '# New' }
+    const write = await $.tool.call({ tool: 'Write', ...written })
+    expect(String(write.context)).not.toContain('New: docs/new.md')
+    tool_calls.push({ tool_name: 'Write', tool_use_id: 'write', tool_input: written })
+    return String((await $.classic.PostToolBatch({ session_id: 'sess', tool_calls })).additionalContext)
+  }
+  const first = await batch()
+  expect(first).toContain('New: docs/new.md')
+  expect(
+    first
+      .split('No navigation hints: ')
+      .slice(1)
+      .map(line => line.split('. If')[0]),
+  ).toEqual(['docs/one.md, docs/two.md'])
+  expect(await batch()).not.toContain('No navigation hints')
+})
+
 for (const first of ['name', 'terminal'])
   test('a named worker waits for both startup events, first ' + first, async ($, on) => {
     const files = project()
@@ -1860,6 +1913,7 @@ for (const first of ['name', 'terminal'])
     on('session.start', (_$, e) => e)
     on('classic.SessionStart', () => ({}))
     on('classic.PostCompact', () => ({}))
+    on('classic.PostToolBatch', () => ({}))
     let drop = true
     on('prompt.submit', (_$, e) => {
       if (drop) return first === 'name' ? { drop: 'Cancelled' } : { text: e.text }
@@ -1903,9 +1957,15 @@ for (const first of ['name', 'terminal'])
     drop = false
     const read = async () => (await $.tool.call({ tool: 'mcp__shift__shift_read', name: 'map' } as never)).context
     const results = await Promise.all([read(), read()])
-    expect(results.filter(Boolean)).toHaveLength(1)
-    expect(JSON.stringify(results)).toContain('# Named map')
-    expect(JSON.stringify(results)).toContain('use shift_record')
+    const tool_calls = ['one', 'two'].map(tool_use_id => ({
+      tool_use_id,
+      tool_name: 'mcp__shift__shift_read',
+      tool_input: { name: 'map' },
+    }))
+    const batch = await $.classic.PostToolBatch({ session_id: 'sess', tool_calls })
+    const delivered = JSON.stringify([...results, batch.additionalContext])
+    expect(delivered.split('# Named map')).toHaveLength(2)
+    expect(delivered).toContain('use shift_record')
     expect(archive.contexts.filter(row => row.kind !== 'read')).toHaveLength(2)
     const resume = async (access: string) => {
       files.set('/user/.shift/clients.toml', `[${MOD_HOST}.roles]\nwriter="${access}"`)

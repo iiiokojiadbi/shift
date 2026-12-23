@@ -496,7 +496,7 @@ function includeRules(project: Project, files: SessionFile[], rules: string) {
 }
 
 // Workers read published records without refreshing the map or loading main-only extras.
-export type KnowledgeOptions = { tools?: boolean; notifyChanges?: boolean; editShared?: boolean }
+export type KnowledgeOptions = { tools?: boolean; notifyChanges?: boolean; editShared?: boolean; reads?: string[] }
 
 export async function readWorkerContext(project: Project, previous?: WorkerWatch, options?: KnowledgeOptions, reuseFiles = false) {
   if (!project.started || !project.settings.enabled || (await staleLayout(project)) !== null) return null
@@ -506,7 +506,15 @@ export async function readWorkerContext(project: Project, previous?: WorkerWatch
   const changes =
     options && !options.notifyChanges
       ? { watch: undefined, notice: '', persistWatch: false }
-      : await workerChanges(project, shared, previous, allowed, snapshot).catch(() => ({
+      : await workerChanges(
+          project,
+          shared,
+          previous,
+          allowed,
+          snapshot,
+          options?.editShared && options.tools !== false,
+          options?.reads,
+        ).catch(() => ({
           watch: previous,
           notice: '',
           persistWatch: false,

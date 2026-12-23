@@ -1,5 +1,4 @@
 import { createHash } from 'node:crypto'
-import { resolve } from 'node:path'
 import type { Plugin } from '@opencode/plugin'
 import type {
   Courier,
@@ -10,6 +9,7 @@ import type {
   Looks,
   Loop,
   LoopState,
+  MapReceipt,
   Note,
   PendingShift,
   Project,
@@ -17,6 +17,7 @@ import type {
   WaitNote,
 } from '../../core/src/index'
 import {
+  acceptMapReceipt,
   acknowledgeWorkerWrite,
   acknowledgeWrite,
   addGrowth,
@@ -34,9 +35,11 @@ import {
   contentChars,
   countGrowth,
   discarded,
+  documentRead,
   FRESH_GAUGE,
   FRESH_LOOKS,
   FRESH_LOOP,
+  fromRoot,
   gaugeStatus,
   HELD_NOTE,
   hintOptions,
@@ -48,21 +51,25 @@ import {
   MAIN_SHIFT_TOOLS,
   mapCheckpoint,
   mayUseShiftTool,
+  mergeClaims,
   MOD,
   observeContext,
   observeStart,
   OWNER_NOT_STARTED,
   ownerStarted,
+  readSuggestions,
   refreshDocs,
   registerShift,
   registerSub,
   renderSessionFiles,
+  replacedWatch,
   type Replacement,
   type ReportReplacement,
   restoredLoop,
   RESUME_COMMAND,
   RESUME_DESCRIPTION,
   resumeWithInput,
+  retainPending,
   runEnded,
   SESSION_FILES_VERSION,
   sessionDoctrine,
@@ -82,6 +89,8 @@ import {
   startSession,
   startupRole,
   startWithCounts,
+  type Suggestions,
+  takeMapNotes,
   taskCounts,
   TASKS_COMMAND,
   TASKS_DESCRIPTION,
@@ -89,13 +98,14 @@ import {
   TOOL,
   TOOLS,
   unassistedInstructions,
+  WorkerBatch,
   workerEditing,
   type WorkerMemory,
   type WorkerWatch,
 } from '../../core/src/index'
 import { hasArchive } from '../../core/src/saved'
 import { limitRpc, modelKey, sessionLimits } from './opencode-limits'
-import { projectAt, startupPort } from './store'
+import { projectAt, startupPort, toolPath } from './store'
 
 type Definition = Plugin.Plugin
 
@@ -114,7 +124,122 @@ const HOLD_LIMIT = 10 * 60_000
 // Attachment preparation may fail without an inbox event. Recheck history before retrying.
 const ADMISSION_WAIT = 10_000
 
-type WorkerState = WorkerMemory & { offer?: { messageID: string; notice: string; watch?: WorkerWatch } }
+type WorkerPatch = {
+  files: Record<string, WorkerWatch['files'][string] | null>
+  suggested: Suggestions
+  mode?: WorkerWatch['mode']
+  sources?: WorkerWatch['sources'] | null
+}
+type WorkerOffer = {
+  messageID: string
+  notice: string
+  patch: WorkerPatch
+  reservedUntil?: number
+  reads?: string[]
+  added?: string[]
+  edited?: string[]
+}
+type WorkerCarry = WorkerWatch & { offers?: WorkerOffer[] }
+type WorkerState = WorkerMemory & { offers?: WorkerOffer[]; retryReads?: string[] }
+
+// Unlike a change on disk, a read cannot be rediscovered by the next scan.
+function retryWorkerReads(state: WorkerState, offer: WorkerOffer) {
+  const reads = offer.reads?.filter(path => Object.hasOwn(offer.patch.suggested, path))
+  if (reads?.length) state.retryReads = state.retryReads ? state.retryReads.concat(reads) : reads
+  const files = state.watch?.files
+  if (!files) return
+  for (const path of offer.added ?? []) if (offer.patch.suggested[path]) delete files[path]
+  for (const path of offer.edited ?? []) {
+    const file = files[path]
+    if (file && offer.patch.suggested[path]) files[path] = { ...file, edited: true }
+  }
+}
+
+// Compaction replaces the baseline, not the inbox. Keep the reminder
+// claims and how to retry them, never an old file snapshot.
+function workerCarry(saved?: WorkerState): WorkerCarry | undefined {
+  const watch = saved?.watch
+  if (!watch) return
+  const carry = replacedWatch(watch)
+  if (!saved.offers?.length) return carry
+  const offers: WorkerOffer[] = []
+  for (const offer of saved.offers ?? []) {
+    const { suggested } = offer.patch
+    if (Object.keys(suggested).length) offers.push({ ...offer, patch: { files: {}, suggested } })
+  }
+  return { ...(carry ?? { root: watch.root, files: {}, replaced: true }), offers }
+}
+
+function workerReads(state: WorkerState, reads?: string[]) {
+  return state.retryReads && reads ? state.retryReads.concat(reads) : (state.retryReads ?? reads)
+}
+
+// Compare against offered changes, but persist only the paths each prompt
+// owns. A cancelled prompt cannot roll back a later tool's observation.
+function workerPatch(state: WorkerState, before: WorkerWatch, after: WorkerWatch) {
+  const patch: WorkerPatch = { files: {}, suggested: {} }
+  for (const [path, value] of Object.entries(after.files)) {
+    const old = before.files[path]
+    if (old !== value && (!old || JSON.stringify(value) !== JSON.stringify(old))) patch.files[path] = value
+  }
+  for (const path in before.files) if (!Object.hasOwn(after.files, path)) patch.files[path] = null
+  if (after.suggested !== before.suggested) {
+    // A retired review title belongs to the receipt that already held it.
+    // Shrinking a reservation must not create an accepted reminder.
+    if (state.watch?.suggested) state.watch.suggested = retainPending(state.watch.suggested, after.files)
+    for (const offer of state.offers ?? []) offer.patch.suggested = retainPending(offer.patch.suggested, after.files)!
+    for (const [path, titles] of Object.entries(after.suggested ?? {})) {
+      const prior = before.suggested?.[path]
+      if (!prior) patch.suggested[path] = titles
+      else if (prior !== titles) {
+        const added = titles.filter(title => !prior.includes(title))
+        if (added.length) patch.suggested[path] = added
+      }
+    }
+  }
+  if (after.mode !== before.mode) patch.mode = after.mode
+  if (after.sources !== before.sources && JSON.stringify(after.sources) !== JSON.stringify(before.sources))
+    patch.sources = after.sources ?? null
+  return patch
+}
+
+function applyWorkerPatch(watch: WorkerWatch, patch: WorkerPatch) {
+  const files = { ...watch.files }
+  for (const [path, value] of Object.entries(patch.files)) {
+    if (value) files[path] = value
+    else delete files[path]
+  }
+  const next = { ...watch, files }
+  if (Object.keys(patch.suggested).length) next.suggested = mergeClaims(watch.suggested, patch.suggested)
+  if (patch.mode) next.mode = patch.mode
+  if (patch.sources !== undefined) next.sources = patch.sources ?? undefined
+  return next
+}
+
+function workerView(state: WorkerState) {
+  let watch = state.watch
+  for (const offer of state.offers ?? []) if (watch && offer.reservedUntil !== undefined) watch = applyWorkerPatch(watch, offer.patch)
+  if (watch?.suggested && !state.watch?.suggested) watch.introPending = true
+  return watch
+}
+
+function commitWorkerPatch(state: WorkerState, patch: WorkerPatch, through?: WorkerOffer) {
+  if (state.watch) state.watch = applyWorkerPatch(state.watch, patch)
+  for (const older of state.offers ?? []) {
+    if (older === through) break
+    for (const path in patch.files) delete older.patch.files[path]
+    // An older prompt can still own a different title in the same file.
+    for (const path in patch.suggested) if (!older.patch.suggested[path]?.length) delete older.patch.suggested[path]
+    if (patch.mode) delete older.patch.mode
+    if (patch.sources !== undefined) delete older.patch.sources
+  }
+}
+
+function workerUpdate(saved: WorkerState, before: WorkerWatch | undefined, memory: WorkerMemory) {
+  if (!before || !memory.watch || !saved.offers?.length) return memory
+  commitWorkerPatch(saved, workerPatch(saved, before, memory.watch))
+  return { ...memory, watch: saved.watch, offers: saved.offers }
+}
 const workerKey = (id: string) => `worker-block:${id}`
 type WaitOffer = {
   start?: ShiftStart
@@ -147,10 +272,12 @@ type Session = {
   admitted: WaitOffer | null
   starting?: ShiftStart | undefined
   pendingNotes?: PendingNotes
+  queuedMaps: (MapReceipt & { id: string; expires?: number })[]
   queuedHint?: PendingHint
   receiving: Promise<void>
   gauge: Gauge
   looks: Looks
+  carried?: Suggestions
   // The last step's prompt size: the history as the model read it.
   fill: number | undefined
   // Preserve the end reason while a prompt can race the terminal event's I/O.
@@ -249,6 +376,8 @@ const plugin: Definition = {
         .catch(() => undefined)
     }
     const outside = new Map<string, Note[]>()
+    const editorBatches = new Map<string, WorkerBatch>()
+    const workerPrompts = new Map<string, Promise<void>>()
     let stopped = false
 
     // A session's state, its waiting letter read back from the plugin's storage the first time: it outlives a restart.
@@ -271,7 +400,13 @@ const plugin: Definition = {
       // A shift accepted before the plugin reloaded lets go at the next run's end.
       const pending = ((await ctx.storage.get(pendingKey(sessionID))) ?? null) as PendingShift | null
       const saved = (await ctx.storage.get(`context:${sessionID}`)) as
-        | { version?: number; block: Session['block']; checkpoint: ReturnType<typeof mapCheckpoint> }
+        | {
+            version?: number
+            block: Session['block']
+            checkpoint: ReturnType<typeof mapCheckpoint>
+            carried?: Suggestions
+            queuedMaps?: Session['queuedMaps']
+          }
         | undefined
       const current = await projectAt(root, sessionID, undefined, 'start')
       const begun = await startSession(current)
@@ -307,6 +442,8 @@ const plugin: Definition = {
         receiving: Promise.resolve(),
         gauge: FRESH_GAUGE,
         looks: { ...FRESH_LOOKS, ...saved?.checkpoint },
+        ...(saved?.carried ? { carried: saved.carried } : {}),
+        queuedMaps: saved?.queuedMaps ?? [],
         fill: undefined,
         run: 'idle',
         hold: undefined,
@@ -534,15 +671,32 @@ const plugin: Definition = {
           const session = await state(sessionID)
           const previous = session.looks
           session.looks = change(previous)
+          if (previous.map?.documents !== session.looks.map?.documents)
+            for (const map of session.queuedMaps) map.claims = retainPending(map.claims, session.looks.map?.documents)!
           if (checkpointChanged(previous, session.looks)) await saveContext(sessionID, session)
         },
       }
     }
 
+    function finishMap(session: Session, map: Session['queuedMaps'][number], accepted: boolean) {
+      session.queuedMaps = session.queuedMaps.filter(item => item !== map)
+      const looks = session.looks
+      if (accepted && !looks.map) {
+        if (Object.keys(map.claims).length) session.carried = mergeClaims(session.carried, map.claims)
+      } else session.looks = accepted ? acceptMapReceipt(looks, map) : { ...looks, mapNotes: map.pending.concat(looks.mapNotes ?? []) }
+    }
+
     async function confirmNotes(sessionID: string, session: Session) {
-      if (!session.pendingNotes && !session.queuedHint) return
+      if (!session.pendingNotes && !session.queuedHint && !session.queuedMaps.length) return
       const messages = await ctx.session.context({ sessionID }).catch(() => undefined)
       if (!messages) return
+      const queuedMaps = session.queuedMaps
+      for (const map of queuedMaps) {
+        const message = messages.find(m => m.type === 'user' && m.id === map.id)
+        if (message?.type === 'user') finishMap(session, map, message.text.includes(map.text))
+        else if (map.expires !== undefined && Date.now() >= map.expires) finishMap(session, map, false)
+      }
+      if (queuedMaps !== session.queuedMaps) await saveContext(sessionID, session)
       const queued = session.queuedHint
       if (queued) {
         const message = messages.find(m => m.type === 'user' && m.id === queued.id)
@@ -568,35 +722,64 @@ const plugin: Definition = {
       return session.block ? taskCounts(project) : ''
     }
 
+    async function updateWorker(sessionID: string, work: () => Promise<void>) {
+      const previous = workerPrompts.get(sessionID)
+      const task = previous ? previous.then(work, work) : work()
+      workerPrompts.set(sessionID, task)
+      try {
+        await task
+      } finally {
+        if (workerPrompts.get(sessionID) === task) workerPrompts.delete(sessionID)
+      }
+    }
+
     // Enqueued inputs are still cancellable. Only advance the watch when the notice appears in history.
     async function workerState(sessionID: string): Promise<WorkerState | undefined> {
-      const state = (await ctx.storage.get(workerKey(sessionID))) as WorkerState | undefined
+      let state = (await ctx.storage.get(workerKey(sessionID))) as WorkerState | undefined
       if (!state) {
-        const old = (await ctx.storage.get(`worker-watch:${sessionID}`)) as WorkerWatch | undefined
-        if (old?.root === root) {
-          const first = await registerSub(await projectAt(root, sessionID), await canEdit(sessionID)).context(old)
-          if (first) {
-            const saved = { ...first.memory, watch: old }
-            await keep(workerKey(sessionID), saved)
-            return saved
-          }
-        }
-        return
+        const old = (await ctx.storage.get(`worker-watch:${sessionID}`)) as WorkerCarry | undefined
+        if (old?.root !== root) return
+        const first = await registerSub(await projectAt(root, sessionID), await canEdit(sessionID)).context(old)
+        if (!first) return
+        const watch = old.replaced ? first.memory.watch : old
+        for (const offer of old.offers ?? []) offer.patch.suggested = retainPending(offer.patch.suggested, watch?.files)!
+        state = { ...first.memory, watch, offers: old.offers }
+        await keep(workerKey(sessionID), state)
+        await keep(`worker-watch:${sessionID}`, null)
       }
-      if (!state.offer) return state
-      const { offer, ...prior } = state
-      const messages = await ctx.session.context({ sessionID }).catch(() => [])
-      if (!messages.some(m => m.type === 'user' && m.id === offer.messageID && m.text.includes(offer.notice))) return state
-      const accepted = { ...prior, watch: offer.watch }
-      await keep(workerKey(sessionID), accepted)
-      return accepted
+      if (!state.offers?.length) return state
+      const messages = await ctx.session.context({ sessionID }).catch(() => undefined)
+      if (!messages) return state
+      const remaining = state.offers.filter(offer => {
+        const message = messages.find(m => m.type === 'user' && m.id === offer.messageID)
+        if (!message && (!offer.reservedUntil || Date.now() < offer.reservedUntil)) return true
+        if (message?.type === 'user' && message.text.includes(offer.notice)) commitWorkerPatch(state, offer.patch, offer)
+        else retryWorkerReads(state, offer)
+        return false
+      })
+      if (remaining.length !== state.offers.length) {
+        state.offers = remaining
+        await keep(workerKey(sessionID), state)
+      }
+      return state
     }
 
     async function saveContext(sessionID: string, session: Session) {
+      // A mid-turn start can deliver a reminder before the first system block.
+      const carried = session.looks.map?.suggested ?? session.carried
       const value = session.block
-        ? { version: SESSION_FILES_VERSION, block: session.block, checkpoint: mapCheckpoint(session.looks) }
-        : session.looks.ownerStarted
-          ? { checkpoint: { ownerStarted: true } }
+        ? {
+            version: SESSION_FILES_VERSION,
+            block: session.block,
+            checkpoint: mapCheckpoint(session.looks),
+            ...(session.queuedMaps.length ? { queuedMaps: session.queuedMaps } : {}),
+          }
+        : session.looks.ownerStarted || carried || session.queuedMaps.length || session.looks.mapNotes?.length
+          ? {
+              checkpoint: { ownerStarted: session.looks.ownerStarted, mapNotes: session.looks.mapNotes },
+              ...(carried ? { carried } : {}),
+              ...(session.queuedMaps.length ? { queuedMaps: session.queuedMaps } : {}),
+            }
           : null
       const saving = session.updating.then(() => keep(`context:${sessionID}`, value ?? null))
       session.updating = saving.catch(() => undefined)
@@ -727,7 +910,8 @@ const plugin: Definition = {
       const session = await state(event.sessionID)
       const project = await refresh(event.sessionID, session)
       if (!session.enabled) return
-      if (session.pendingNotes || session.queuedHint) await receive(session, () => confirmNotes(event.sessionID, session))
+      if (session.pendingNotes || session.queuedHint || session.queuedMaps.length)
+        await receive(session, () => confirmNotes(event.sessionID, session))
       for (const row of session.rows.splice(0)) await tell(event.sessionID, row.text, row.level)
       if (session.block === undefined) {
         if (!(await staleLayout(project))) await refreshDocs(project, { tocs: false })
@@ -736,7 +920,11 @@ const plugin: Definition = {
           doctrine: sessionDoctrine(project.settings).doctrine,
           files: renderSessionFiles(files, await taskCounts(project)),
         }
-        session.looks = { ...session.looks, map: await initialMap(project, files), mapNotes: [] }
+        session.looks = {
+          ...session.looks,
+          map: await initialMap(project, files, session.carried ?? session.looks.map?.suggested),
+        }
+        delete session.carried
         await saveContext(event.sessionID, session)
       }
       // Loading the session can overlap a restriction saved by another connection.
@@ -784,18 +972,38 @@ const plugin: Definition = {
         const project = await projectAt(root, sessionID)
         await refreshCatalog(project)
         if (role !== 'worker') return
-        const saved = await workerState(sessionID)
-        if (!saved) return
-        const block = await registerSub(project, await canEdit(sessionID)).context(saved)
-        if (!block) return
-        if (block.notice) {
-          event.prompt.text += '\n\n' + block.notice
-          await keep(workerKey(sessionID), {
-            ...saved,
-            offer: { messageID: event.messageID, notice: block.notice, watch: block.memory.watch },
-          })
-        } else if (block.changed) await keep(workerKey(sessionID), block.memory)
-        return
+        const offer = async () => {
+          const saved = await workerState(sessionID)
+          if (!saved) return
+          const batch = editorBatches.get(sessionID)
+          const pending = batch?.pending()
+          const reads = workerReads(saved, pending)
+          const watch = workerView(saved)
+          const editor = await canEdit(sessionID)
+          const block = await registerSub(project, editor).context({ ...saved, watch }, reads)
+          if (!block) return
+          if (block.notice && event.messageID && watch && block.memory.watch) {
+            const offers = saved.offers?.filter(o => o.reservedUntil !== undefined) ?? []
+            const patch = workerPatch(saved, watch, block.memory.watch)
+            // A later edit may take over the file observation without
+            // delivering this reminder. Keep its retry independent of the file.
+            const proposal: WorkerOffer = { messageID: event.messageID, notice: block.notice, patch }
+            if (editor) proposal.reservedUntil = Date.now() + ADMISSION_WAIT
+            for (const [path, titles] of Object.entries(patch.suggested)) {
+              const old = watch.files[path]
+              const file = patch.files[path]
+              if (file && !old) (proposal.added ??= []).push(path)
+              else if (file && old && !titles.length && (old.edited || old.print.hash !== file.print.hash))
+                (proposal.edited ??= []).push(path)
+              else (proposal.reads ??= []).push(path)
+            }
+            offers.push(proposal)
+            await keep(workerKey(sessionID), { ...saved, offers, retryReads: undefined })
+          } else if (block.changed || saved.retryReads) await keep(workerKey(sessionID), workerUpdate(saved, watch, block.memory))
+          if (block.notice) event.prompt.text += '\n\n' + block.notice
+          if (pending && editorBatches.get(sessionID)?.pending() === pending) editorBatches.delete(sessionID)
+        }
+        return updateWorker(sessionID, offer)
       }
       const session = await state(sessionID)
       const turn = session.prompting.then(async () => {
@@ -837,7 +1045,13 @@ const plugin: Definition = {
             const offer = await promotedOffer(sessionID, session)
             if (offer) await confirmWait(sessionID, session, offer, await project())
           }
+          if (!session.looks.map && session.looks.mapNotes?.length) {
+            const p = await project()
+            session.looks.map = await initialMap(p, await sessionFiles(p), session.carried)
+            delete session.carried
+          }
           const courier = courierOf(sessionID, project)
+          courier.mapReservations = session.queuedMaps
           await countGrowth(courier.gauge, SOURCES.owner, event.prompt.text.length)
           const told = await atPrompt(courier, {
             runStarts: session.run !== 'running',
@@ -872,12 +1086,23 @@ const plugin: Definition = {
               })
               await saveWaitOffers(sessionID, session, offers)
             } else if (session.waitOffers.length) await saveWaitOffers(sessionID, session, [])
+            if (event.messageID && told.mapOffer) {
+              const map = { ...told.mapOffer, id: event.messageID, expires: Date.now() + ADMISSION_WAIT }
+              session.looks = takeMapNotes(session.looks, map)
+              session.queuedMaps = [...session.queuedMaps, map]
+              try {
+                await saveContext(sessionID, session)
+              } catch (error) {
+                finishMap(session, map, false)
+                throw error
+              }
+            }
             // Leave the host's input untouched if saving the offer fails.
             event.prompt.text = held ? `${text}\n\n${HELD_NOTE([event.prompt.text])}` : `${event.prompt.text}\n\n${text}`
             const files = told.attachments as typeof event.prompt.files
             if (files?.length) event.prompt.files = [...files, ...(event.prompt.files ?? [])]
             if (event.messageID) {
-              const pending = { id: event.messageID, text, confirm: () => told.delivered(false) }
+              const pending = { id: event.messageID, text, confirm: () => told.delivered(false, false) }
               // Another prompt can be prepared before the first enqueue event reaches us.
               if (told.hint) session.queuedHint = { ...pending, hint: told.hint, expires: Date.now() + ADMISSION_WAIT }
               else session.pendingNotes = pending
@@ -899,13 +1124,30 @@ const plugin: Definition = {
     // Every note to the agent mid-run goes with a tool's result: what changed in the records around a tool of the agent,
     // the docs after a write, a hint. A subagent's write gets only the docs.
     await ctx.tool.hook('execute.before', async event => {
-      if (event.tool === TOOL && !isShiftReview((event.input as Record<string, unknown>).review)) return
-      if (await apart(event.sessionID)) return
+      if (
+        event.tool === TOOL &&
+        (event.input as Record<string, unknown>).action !== 'prepare' &&
+        !isShiftReview((event.input as Record<string, unknown>).review)
+      )
+        return
+      if (await apart(event.sessionID)) {
+        if (await canEdit(event.sessionID)) {
+          const batch = editorBatches.get(event.sessionID) ?? new WorkerBatch()
+          batch.begin(event.id)
+          editorBatches.set(event.sessionID, batch)
+        }
+        return
+      }
       outside.set(event.id, await beforeTool(courierOf(event.sessionID)))
     })
 
     await ctx.tool.hook('execute.after', async event => {
-      if (event.tool === TOOL && !isShiftReview((event.input as Record<string, unknown>).review)) return
+      if (
+        event.tool === TOOL &&
+        (event.input as Record<string, unknown>).action !== 'prepare' &&
+        !isShiftReview((event.input as Record<string, unknown>).review)
+      )
+        return
       const { sessionID } = event
       const done = event.status === 'completed' ? event.result : null
       function appendNotes(added: string[], shiftNotice?: string) {
@@ -920,19 +1162,29 @@ const plugin: Definition = {
           }
         }
       }
-      const path = done !== null && WRITING.has(event.tool) ? (event.input as { path?: unknown }).path : undefined
-      const written = typeof path === 'string' ? resolve(root, path) : undefined
+      const input = event.input as { path?: unknown; filePath?: unknown }
+      const source = input.path ?? input.filePath
+      const file = done && event.tool === 'read' && typeof source === 'string' ? toolPath(root, source) : undefined
+      const path = done !== null && WRITING.has(event.tool) ? source : undefined
+      const written = typeof path === 'string' ? toolPath(root, path) : undefined
       const role = await sessionRole(sessionID)
       if (role !== 'main') {
-        if (role === 'worker' && event.status === 'completed') {
-          const saved = await workerState(sessionID)
-          if (saved && !saved.offer) {
-            const block = await registerSub(await projectAt(root, sessionID), await canEdit(sessionID)).context(saved)
-            if (block?.notice) {
-              appendNotes([block.notice])
-              await keep(workerKey(sessionID), block.memory)
-            }
-          }
+        const batch = editorBatches.get(sessionID)
+        const last = !batch || batch.end(event.id, file ? fromRoot(root, file) : undefined)
+        if (role === 'worker' && last && event.status === 'completed') {
+          editorBatches.delete(sessionID)
+          const reads = batch ? batch.take() : file ? [fromRoot(root, file)] : undefined
+          await updateWorker(sessionID, async () => {
+            const saved = await workerState(sessionID)
+            if (!saved) return
+            const watch = workerView(saved)
+            const block = await registerSub(await projectAt(root, sessionID), await canEdit(sessionID)).context(
+              { ...saved, watch },
+              workerReads(saved, reads),
+            )
+            if (block?.notice) appendNotes([block.notice])
+            if (block && (block.changed || saved.retryReads)) await keep(workerKey(sessionID), workerUpdate(saved, watch, block.memory))
+          })
         }
         if (written !== undefined && (await parentOf(sessionID))) {
           const owner = await mainOf(sessionID)
@@ -942,8 +1194,6 @@ const plugin: Definition = {
       }
       const session = await state(sessionID)
       if (!session.enabled) return
-      if (done && session.queuedHint?.expires !== undefined && Date.now() >= session.queuedHint.expires)
-        await receive(session, () => confirmNotes(sessionID, session))
       const courier = courierOf(sessionID)
       if (done !== null) await countGrowth(courier.gauge, event.tool, contentChars(done.content))
       const matched = outside.has(event.id)
@@ -954,6 +1204,7 @@ const plugin: Definition = {
           ? null
           : {
               own: OURS.has(event.tool),
+              read: file,
               readOnly: READING.has(event.tool),
               written,
               shellWrite: matched && event.tool === 'shell',
@@ -962,10 +1213,15 @@ const plugin: Definition = {
       // A synthetic display row is another prompt and can be cancelled separately.
       // Keep all notes in order in the result; only the terminal reads the display text.
       let notice = ''
-      const added = await afterTool(courier, before, end, row => {
-        notice = notice ? `${notice}\n${row}` : row
+      await receive(session, async () => {
+        if (done && (session.queuedMaps.length || (session.queuedHint?.expires !== undefined && Date.now() >= session.queuedHint.expires)))
+          await confirmNotes(sessionID, session)
+        courier.mapReservations = session.queuedMaps
+        const added = await afterTool(courier, before, end, row => {
+          notice = notice ? `${notice}\n${row}` : row
+        })
+        if (added.length && (await sessionRole(sessionID)) === 'main') appendNotes(added, notice)
       })
-      if (added.length && (await sessionRole(sessionID)) === 'main') appendNotes(added, notice)
     })
 
     await ctx.agent.transform(agents => {
@@ -992,7 +1248,8 @@ const plugin: Definition = {
             const editShared = role === 'worker' && (await canEdit(call.sessionID))
             if (!mayUseShiftTool(tool.name, role, editShared)) throw new Error(MAIN_SHIFT_TOOLS)
             const raw = input as Record<string, unknown>
-            if (tool.name === TOOL && !isShiftReview(raw.review)) throw new Error(SHIFT_REVIEW_REQUIRED)
+            const shifting = tool.name === TOOL && raw.action !== 'prepare'
+            if (shifting && !isShiftReview(raw.review)) throw new Error(SHIFT_REVIEW_REQUIRED)
             const session = role === 'main' ? await state(call.sessionID) : undefined
             // A tool can be the first evidence of a run after reload. Capture
             // it before project I/O so an interruption during that read wins.
@@ -1010,11 +1267,29 @@ const plugin: Definition = {
                 role,
                 editShared,
                 project: async () => project,
-                workerReceipt: async (...args) => {
-                  const saved = await workerState(call.sessionID)
-                  if (saved && !saved.offer)
-                    await keep(workerKey(call.sessionID), { ...saved, watch: acknowledgeWorkerWrite(saved.watch, ...args) })
-                },
+                documentRead: (p, paths) =>
+                  role === 'main'
+                    ? documentRead({ ...courierOf(call.sessionID, async () => p), mapReservations: session!.queuedMaps }, p, paths)
+                    : editorBatches.get(call.sessionID)?.defer(paths)
+                      ? Promise.resolve('')
+                      : readSuggestions(p, paths, change =>
+                          updateWorker(call.sessionID, async () => {
+                            const saved = await workerState(call.sessionID)
+                            if (!saved?.watch) return
+                            const before = workerView(saved)!
+                            const watch = change(before)
+                            if (watch !== before) await keep(workerKey(call.sessionID), workerUpdate(saved, before, { ...saved, watch }))
+                          }),
+                        ),
+                workerReceipt: (...args) =>
+                  updateWorker(call.sessionID, async () => {
+                    const saved = await workerState(call.sessionID)
+                    if (saved) {
+                      const before = workerView(saved)
+                      const watch = acknowledgeWorkerWrite(before, ...args)
+                      if (watch !== before) await keep(workerKey(call.sessionID), workerUpdate(saved, before, { ...saved, watch }))
+                    }
+                  }),
               },
               memory: () => ({
                 receipt: (project, path, before, after, budget, navigation) =>
@@ -1022,6 +1297,7 @@ const plugin: Definition = {
                     acknowledgeWrite(looks, project, path, before, after, undefined, budget, navigation),
                   ),
                 loaded: async () => (await state(call.sessionID)).block?.files ?? null,
+                reading: () => keeperOf(call.sessionID, async () => project).reading(),
                 status: () => gaugeStatus(keeperOf(call.sessionID)),
               }),
               shift: () => ({ sessionId: async () => call.sessionID, now: async () => Date.now(), loop: loopOf(call.sessionID) }),
@@ -1030,13 +1306,14 @@ const plugin: Definition = {
             if ('deny' in done) throw new Error(done.deny)
             // This chat has Shift from here on; the registries follow at the next request, before the model sees them.
             if (done.started === true && session) {
+              if (done.startMap && !session.looks.map) session.looks = { ...session.looks, map: done.startMap }
               session.started = true
               session.enabled = true
               session.block = undefined
             }
             // A shift accepted after its run ended — interrupted while it was written — is not made, never one of a later
             // turn.
-            if (tool.name === TOOL && session?.loop.pending && session.endedRuns !== run)
+            if (shifting && session?.loop.pending && session.endedRuns !== run)
               settle(project, call.sessionID, true, session.loop.pending.dir)
 
             if (role === 'main' && (await sessionRole(call.sessionID)) !== 'main') throw Error(MAIN_SHIFT_TOOLS)
@@ -1126,17 +1403,25 @@ const plugin: Definition = {
       if (typeof data.sessionID !== 'string') return
       if (['session.model.selected', 'session.deleted', 'session.moved'].includes(event.type)) reports.invalidate(data.sessionID)
       if ((await sessionRole(data.sessionID)) === 'worker') {
-        if (event.type === 'session.compaction.ended' || event.type === 'session.revert.committed') {
-          await keep(workerKey(data.sessionID), null)
-          await keep(`worker-watch:${data.sessionID}`, null)
-        }
-        if (event.type === 'session.inbox.cancelled' && data.inboxID) {
-          const state = (await ctx.storage.get(workerKey(data.sessionID))) as WorkerState | undefined
-          if (state?.offer?.messageID === data.inboxID) {
-            const { offer: _cancelled, ...memory } = state
-            await keep(workerKey(data.sessionID), memory)
-          }
-        }
+        if (event.type === 'session.compaction.ended' || event.type === 'session.revert.committed')
+          await updateWorker(data.sessionID, async () => {
+            const saved = event.type === 'session.compaction.ended' ? await workerState(data.sessionID) : undefined
+            editorBatches.delete(data.sessionID)
+            await keep(workerKey(data.sessionID), null)
+            await keep(`worker-watch:${data.sessionID}`, workerCarry(saved) ?? null)
+          })
+        if ((event.type === 'session.inbox.cancelled' || event.type === 'session.inbox.enqueued') && data.inboxID)
+          await updateWorker(data.sessionID, async () => {
+            const state = await workerState(data.sessionID)
+            const offer = state?.offers?.find(item => item.messageID === data.inboxID)
+            if (state?.offers && offer) {
+              if (event.type === 'session.inbox.cancelled' || !data.item?.payload?.text?.includes(offer.notice)) {
+                retryWorkerReads(state, offer)
+                state.offers = state.offers.filter(item => item !== offer)
+              } else if (offer.reservedUntil) offer.reservedUntil = 0
+              await keep(workerKey(data.sessionID), state)
+            }
+          })
         return
       }
       if (await apart(data.sessionID)) return
@@ -1154,6 +1439,22 @@ const plugin: Definition = {
         await receive(session, async () => {
           const all = event.type !== 'session.inbox.cancelled'
           if (all || session.pendingNotes?.id === data.inboxID) session.pendingNotes = undefined
+          if (event.type === 'session.revert.committed') session.queuedMaps = []
+          else if (event.type === 'session.compaction.ended') {
+            if (session.queuedMaps.length) await confirmNotes(data.sessionID, session)
+            for (const map of session.queuedMaps)
+              map.pending = map.pending.flatMap(item => {
+                if (typeof item === 'string') return []
+                const events = item.events.filter(([path]) => Object.hasOwn(map.claims, path))
+                return events.length ? [{ note: '', events }] : []
+              })
+          } else {
+            const map = session.queuedMaps.find(item => item.id === data.inboxID)
+            if (map) {
+              finishMap(session, map, false)
+              await saveContext(data.sessionID, session)
+            }
+          }
           const queued = session.queuedHint
           if (queued && (all || queued.id === data.inboxID)) {
             session.queuedHint = undefined
@@ -1169,6 +1470,12 @@ const plugin: Definition = {
           if (text === undefined || data.inboxID === undefined) return
           const { sessionID, inboxID } = data
           await receive(session, async () => {
+            const map = session.queuedMaps.find(item => item.id === inboxID)
+            if (map) {
+              if (text.includes(map.text)) delete map.expires
+              else finishMap(session, map, false)
+              await saveContext(sessionID, session)
+            }
             // An admitted prompt can wait behind running tools and still be cancelled.
             // Keep its reservation separate while preparing the next user message.
             const queued = session.queuedHint
@@ -1208,6 +1515,8 @@ const plugin: Definition = {
           session.fill = undefined
           session.starting = undefined
           session.block = undefined
+          const suggested = session.looks.map?.suggested
+          if (suggested) session.carried = suggested
           session.looks = { ...session.looks, map: undefined, mapNotes: [] }
           if (data.reason === 'manual') {
             const before = session.letGo?.before
@@ -1221,6 +1530,7 @@ const plugin: Definition = {
         case 'session.revert.committed':
           session.starting = undefined
           session.block = undefined
+          delete session.carried
           session.looks = { ...FRESH_LOOKS, ownerStarted: session.looks.ownerStarted }
           await saveContext(data.sessionID, session)
           return

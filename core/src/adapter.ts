@@ -84,9 +84,9 @@ export function registerShift(modules: ShiftModules) {
     role,
     level,
     continueWith: level === 3 ? modules.continue : undefined,
-    async context(saved?: WorkerMemory | WorkerWatch) {
+    async context(saved?: WorkerMemory | WorkerWatch, reads?: string[]) {
       if (role !== 'worker') return null
-      return workerMemory(await call.project(), saved, { tools, notifyChanges, editShared })
+      return workerMemory(await call.project(), saved, { tools, notifyChanges, editShared, reads })
     },
     async tools() {
       if (role !== 'main' && (role !== 'worker' || !tools)) return []
@@ -98,8 +98,8 @@ export function registerShift(modules: ShiftModules) {
       if (!level || !memory) return tools ? tool.run(raw, { ...call, role, editShared }) : { deny: MAIN_SHIFT_TOOLS }
       if (mayUseShiftTool(tool.name, 'worker')) return tool.run(raw, call)
       // Structural port implementations may also carry a different caller or level.
-      const { receipt, loaded, status } = memory()
-      const ports = { ...call, receipt, loaded, status, level }
+      const { receipt, loaded, status, reading } = memory()
+      const ports = { ...call, receipt, loaded, status, reading, level }
       if (!shift || !tool.needsShift?.(raw)) return tool.run(raw, ports)
       const { loop, sessionId, now, cannotLetGo } = shift()
       return tool.run(raw, { ...ports, loop, sessionId, now, cannotLetGo })

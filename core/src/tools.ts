@@ -23,9 +23,11 @@ import {
   TOOL,
 } from './layout'
 import { holdShift, type Loop } from './loop'
+import { initialMap, type MapPrints } from './map'
 import { sectionRange, shadowMode } from './markdown'
 import { readNotice } from './mechanisms'
 import { type ContextHost, observeContext, observeUsage } from './observed-context'
+import { prepareShift } from './preparation'
 import { type Project, startProject } from './project'
 import { recordLabel, recordPath } from './record-names'
 import type { ShiftRole } from './role'
@@ -51,7 +53,7 @@ import {
   WAIT_ONLY,
 } from './texts/prompts'
 import { GUIDE_SECTIONS, resultHeader, TOOL_SCHEMA, TOOL_TEXTS, type ToolText } from './texts/tools'
-import type { SupportLevel } from './types'
+import type { Reading, SupportLevel } from './types'
 
 export function mayUseShiftTool(name: string, role: ShiftRole, editShared = false): boolean {
   return role === 'main' || (role === 'worker' && (WORKER_TOOLS.has(name) || (editShared && name === RECORD_TOOL)))
@@ -71,9 +73,11 @@ export function guideText(settings: Settings, section: (typeof GUIDE_SECTIONS)[n
 // What a call knows beyond its arguments; the adapter fills it from the harness. What costs a read is asked for
 // only by the tool that needs it: the guide uses configured paths, the status reads no files.
 export type KnowledgeCall = {
+  documentRead?: import('./suggestions').ReadReceipt
   project: () => Promise<Project>
   role: ShiftRole
   host?: ContextHost
+  mapHash?: (text: string) => string
   checkRead?: (path: string) => Promise<void>
   editShared?: boolean
   workerReceipt?: Receipt
@@ -83,6 +87,7 @@ export type KnowledgeCall = {
 
 export type MemoryPorts = {
   receipt?: Receipt
+  reading?: () => Promise<Reading>
   loaded: () => Promise<string | null>
   status: () => Promise<string>
 }
@@ -99,7 +104,7 @@ export type ToolCall = KnowledgeCall & MemoryPorts & ((ShiftPorts & { level?: Su
 // A refusal, or the result. `started`: the call found or started Shift where the adapter may still hold the project
 // as not started, so it shows the mod's other tools and the session's block from here on. `created`: this call
 // started the project — an adapter may settle it as at a session's start; without it the project is left as it is.
-export type ToolDone = { deny: string } | { result: string; started?: true; created?: boolean }
+export type ToolDone = { deny: string } | { result: string; started?: true; created?: boolean; startMap?: MapPrints }
 
 export type Tool = ToolText & {
   name: string
@@ -223,6 +228,11 @@ async function readDocuments(project: Project, call: KnowledgeCall, raw: Record<
         : (label ?? recordLabel(block.path, project.settings.files))
     results.push(batch ? `${header}\n${block.text}` : block.text)
   }
+  if (call.documentRead && !call.subagent && (call.role === 'main' || call.editShared) && project.settings.docs.shadow.length) {
+    const paths = rows.flatMap(row => (typeof row === 'string' ? [] : [row.path]))
+    const note = await call.documentRead(project, paths).catch(() => '')
+    if (note) results.push(note)
+  }
   return results.join('\n\n')
 }
 
@@ -246,7 +256,7 @@ const ROWS: readonly Row[] = [
       const word = 'noBoard' in started ? NO_BOARD : started.created ? STARTED : ALREADY_STARTED
 
       return {
-        result: await sessionBlock(started.project, word, call.host, call.level),
+        ...(await sessionBlock(started.project, word, call)),
         started: true,
         created: 'noBoard' in started ? false : started.created,
       }
@@ -264,9 +274,16 @@ const ROWS: readonly Row[] = [
   {
     name: TOOL,
     writes: true,
-    needsShift: () => true,
+    needsShift: raw => raw.action !== 'prepare',
     run: async (raw, call) => {
-      if (call.level === 1 || !call.loop) return { deny: MEMORY_ONLY }
+      if (call.level === 1) return { deny: MEMORY_ONLY }
+      if (raw.action === 'prepare') {
+        if (raw.after !== undefined || raw.review !== undefined || raw.letter !== undefined || raw.about !== undefined)
+          return { deny: 'Use shift(action="prepare") alone. No shift requested.' }
+        return { result: await prepareShift(await call.project(), call.reading) }
+      }
+      if (raw.action !== undefined && raw.action !== 'execute') return { deny: 'Use prepare or execute.' }
+      if (!call.loop) return { deny: MEMORY_ONLY }
       if (call.level === 2 && raw.after !== 'wait') return { deny: WAIT_ONLY }
       const input = parseShiftInput(raw)
       if (typeof input === 'string') return { deny: input }
@@ -485,7 +502,7 @@ export function shownTools(
     tool.name === TOOL
       ? {
           ...tool,
-          description: WAIT_ONLY,
+          description: `${tool.description} ${WAIT_ONLY}`,
           schema: { ...TOOL_SCHEMA, properties: { ...properties, after: { ...properties.after, enum: ['wait'], description: WAIT_ONLY } } },
           run: (raw, call) => tool.run(raw, 'loop' in call && call.loop && call.level !== 1 ? { ...call, level: 2 } : call),
         }
@@ -495,11 +512,16 @@ export function shownTools(
 
 // What the agent is told when it starts Shift, or finds it running: the word, then the doctrine and the session's
 // files as the next session start will give them, so the rest of this turn follows the same rules.
-async function sessionBlock(project: Project, word: string, host?: ContextHost, level: SupportLevel = 3): Promise<string> {
-  const files = renderSessionFiles(await sessionFiles(project, { refresh: false, level }), await taskCounts(project))
+async function sessionBlock(project: Project, word: string, { host, level = 3, mapHash }: ToolCall) {
+  const loaded = await sessionFiles(project, { refresh: false, level })
+  const files = renderSessionFiles(loaded, await taskCounts(project))
   const doctrine = sessionDoctrine(project.settings, level).doctrineBody
   if (host) await observeContext(project, host, project.actor, 'shift-start', { role: 'main', doctrine, files })
-  return [word, doctrine, files, level === 1 && host === 'codex' ? SERVER_HINT : ''].filter(Boolean).join('\n\n')
+  const result = [word, doctrine, files, level === 1 && host === 'codex' ? SERVER_HINT : ''].filter(Boolean).join('\n\n')
+  if (project.settings.docs.shadow.length && host && host !== 'claude-code') {
+    return { result, startMap: await initialMap(project, loaded, undefined, mapHash) }
+  }
+  return { result }
 }
 
 // What a session starts with: whether the mod is on, the rows for the owner, the tools to register and the doctrine.

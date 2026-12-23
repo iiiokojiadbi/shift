@@ -154,6 +154,136 @@ test('parallel named writes acknowledge their own files and retain an external s
   expect((await prompt()).notes.join('\n')).not.toContain('Usage (changed)')
 })
 
+test('a successful read in a stale layout does not spend the next valid reminder', async () => {
+  const { project, courier, kept } = await setUp()
+  project.settings.docs.dirs = []
+  project.settings.docs.shadow = ['docs']
+  project.files.delete(`${R}/BOARD.md`)
+  await project.store.write(`${R}/sessions/old`, 'Other workspace')
+  kept.looks = { ...FRESH_LOOKS, map: await initialMap(project, await sessionFiles(project)) }
+  const read = async () => (await afterTool(courier, await beforeTool(courier), { ...TOOL, readOnly: true, read: 'docs/a.md' })).join('')
+  expect(await read()).not.toContain('No navigation hints')
+  project.files.delete(`${R}/sessions/old`)
+  expect(await read()).toContain('No navigation hints: docs/a.md')
+})
+
+test('one question covers a parallel batch and survives reattachment without retaining a read log', async () => {
+  const { project, courier, kept } = await setUp()
+  const { docs } = project.settings
+  docs.dirs = []
+  docs.shadow = ['docs']
+  docs.exclude = ['docs/private.md']
+  const paths = Array.from({ length: 7 }, (_, i) => `${ROOT}/docs/${i}.md`)
+  const removed = `${ROOT}/docs/removed.md`
+  for (const path of [...paths, `${ROOT}/docs/private.md`, `${ROOT}/RUNBOOK.md`, removed]) await project.store.write(path, '# Roadmap')
+  kept.looks = { ...kept.looks, map: await initialMap(project, await sessionFiles(project)) }
+  await (await atPrompt(courier, { owner: true, runStarts: true })).delivered()
+  const read = async (path: string) => afterTool(courier, await beforeTool(courier), { ...TOOL, readOnly: true, read: path })
+  for (const path of ['docs/private.md', `${ROOT}/RUNBOOK.md`, '/outside/docs/0.md', '../docs/0.md']) expect(await read(path)).toEqual([])
+  expect(await afterTool(courier, await beforeTool(courier), { ...TOOL, shellWrite: true })).toEqual([])
+  project.files.delete(removed)
+  const calls = await Promise.all(paths.map(() => beforeTool(courier)))
+  const notes = (await Promise.all(paths.map((read, i) => afterTool(courier, calls[i]!, { ...TOOL, readOnly: true, read })))).flat()
+  expect(notes).toHaveLength(1)
+  expect(notes[0]).toContain('`docs/removed.md` (deleted)')
+  expect(notes[0]).toContain('not necessarily this conversation')
+  for (let i = 0; i < 7; i++) expect(notes[0]).toContain(`docs/${i}.md`)
+  expect(notes[0]).not.toMatch(/private|RUNBOOK/)
+  const saved = structuredClone(mapCheckpoint(kept.looks))
+  expect(saved).not.toHaveProperty('reads')
+  kept.looks = { ...FRESH_LOOKS, ...saved }
+  expect(await read('docs/0.md')).toEqual([])
+  const create = async (name: string) => {
+    const written = `${ROOT}/${name}`,
+      content = '# New'
+    const before = await beforeTool(courier)
+    await project.store.write(written, content)
+    return (await afterTool(courier, before, { ...TOOL, written, content })).join('')
+  }
+  expect(await create('outside.md')).not.toContain('outside.md')
+  const created = await create('docs/new.md')
+  expect(created).toContain('New: docs/new.md')
+  expect(created).not.toContain('not necessarily this conversation')
+  expect(await read('docs/new.md')).toEqual([])
+  const before = await beforeTool(courier)
+  await project.store.write(`${ROOT}/docs/new.md`, '# New\nChanged')
+  const changed = (await afterTool(courier, before, { ...TOOL, shellWrite: true })).join('')
+  expect(changed).toContain('docs/new.md')
+  expect(changed).not.toContain('Do the hints still help')
+  expect(await read('docs/new.md')).toEqual([])
+})
+
+test('a blocked sibling merges creation and read advice and rechecks deleted targets', async () => {
+  const { project, courier, kept } = await setUp()
+  project.settings.docs.dirs = []
+  project.settings.docs.shadow = ['docs']
+  kept.looks = { ...kept.looks, map: await initialMap(project, await sessionFiles(project)) }
+  const prompt = () => atPrompt(courier, { owner: true, runStarts: true })
+  await (await prompt()).delivered()
+  for (let i = 0; i < 3; i++) await beforeTool(courier)
+  await afterTool(courier, [], { ...TOOL, readOnly: true, read: 'docs/a.md' })
+  const written = `${ROOT}/docs/b.md`,
+    content = '# B'
+  await project.store.write(written, content)
+  await afterTool(courier, [], { ...TOOL, written, content })
+  await afterTool(courier, [], null)
+  const offer = await prompt()
+  const advice = offer.notes.filter(note => note.includes('New:') || note.includes('No navigation hints:'))
+  expect(advice).toHaveLength(1)
+  expect(advice[0]).toContain('New: docs/b.md')
+  expect(advice[0]).toContain('No navigation hints: docs/a.md')
+  project.files.delete(`${ROOT}/docs/a.md`)
+  const retried = await prompt()
+  expect(retried.notes.join('')).not.toContain('No navigation hints: docs/a.md')
+  expect(retried.notes.join('')).toContain('New: docs/b.md')
+  await retried.delivered()
+  expect((await prompt()).notes.join('')).not.toContain('New: docs/b.md')
+})
+
+test('Shadow batches retain successful reads on failure and compare every named write with the final text', async () => {
+  const { project, courier, kept } = await setUp()
+  project.settings.docs.dirs = []
+  project.settings.docs.shadow = ['docs']
+  kept.looks = { ...kept.looks, map: await initialMap(project, await sessionFiles(project)) }
+  await (await atPrompt(courier, { owner: true, runStarts: true })).delivered()
+  await beforeTool(courier)
+  await beforeTool(courier)
+  expect(await afterTool(courier, [], { ...TOOL, readOnly: true, read: 'docs/a.md' })).toEqual([])
+  expect(await afterTool(courier, [], null)).toEqual([])
+  const interrupted = kept.looks
+  kept.looks = { ...FRESH_LOOKS, map: await initialMap(project, await sessionFiles(project), interrupted.map?.suggested) }
+  const retry = await afterTool(courier, await beforeTool(courier), { ...TOOL, readOnly: true, read: 'docs/a.md' })
+  expect(retry.join('')).toContain('No navigation hints: docs/a.md')
+  kept.looks = interrupted
+  project.settings.docs.exclude = ['docs/unrelated.md']
+  const next = await atPrompt(courier, { owner: true, runStarts: true })
+  expect(next.notes.join('')).toContain('No navigation hints: docs/a.md')
+  await next.delivered()
+  expect((await atPrompt(courier, { owner: true, runStarts: true })).notes.join('')).not.toContain('No navigation hints')
+  kept.looks = interrupted
+  project.settings.docs.exclude = ['docs/a.md']
+  const hidden = await atPrompt(courier, { owner: true, runStarts: true })
+  expect(hidden.notes.join('')).not.toContain('docs/a.md')
+  await hidden.delivered()
+  project.settings.docs.exclude = []
+  expect((await afterTool(courier, await beforeTool(courier), { ...TOOL, readOnly: true, read: 'docs/a.md' })).join('')).toMatch(
+    /(New|No navigation hints): docs\/a\.md/,
+  )
+  for (let i = 0; i < 3; i++) await beforeTool(courier)
+  for (const name of ['b', 'c']) {
+    const written = `${ROOT}/docs/${name}.md`,
+      content = '# New'
+    await project.store.write(written, content)
+    expect(await afterTool(courier, [], { ...TOOL, written, content })).toEqual([])
+  }
+  await project.store.write(`${ROOT}/docs/c.md`, '# Replaced')
+  const last = await afterTool(courier, [], { ...TOOL, readOnly: true, read: 'docs/a.md' })
+  expect(last).toHaveLength(1)
+  expect(last[0]).toContain('New: docs/b.md')
+  expect(last[0]).not.toContain('`docs/b.md` (new)')
+  expect(last[0]).toContain('`docs/c.md` (new)')
+})
+
 test('a live prompt refreshes a legacy map with unchanged source stamps and preserves the user text', async () => {
   const { project, courier, kept, put } = await setUp()
   const path = `${ROOT}/docs/a.md`

@@ -106,9 +106,9 @@ export async function verifyMechanism(project: Project, raw: Record<string, unkn
 }
 // Include older mechanisms in explicit reverse lookups without creating
 // bindings, inventing a verification reason or changing their baselines.
-export async function sourceInventory(project: Project, query: string | string[] = []) {
+export async function sourceInventory(project: Project, query: string | string[] = [], cli = true) {
   const paths = new Set(typeof query === 'string' ? [query] : query)
-  const rows = await sourceReports(project, paths, true)
+  const rows = await sourceReports(project, paths, cli)
   if (project.problem || !project.settings.enabled) return rows
   const visible = workerAccess(project)
   const allowed = sourceAccess(project)

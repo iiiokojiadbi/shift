@@ -40,11 +40,14 @@ import {
   observeUsage,
   type Project,
   type Reading,
+  readSuggestions,
   registerShift,
   registerSub,
   renderSessionFiles,
+  replacedWatch,
   type ReportReplacement,
   resumeShift,
+  retainPending,
   sessionDoctrine,
   sessionFiles,
   SHIFT_REVIEW_REQUIRED,
@@ -66,7 +69,7 @@ import { projectAt } from '../npm/store'
 import { readOnlyActions, recentEdits } from './edits'
 import { usageReading } from './gauge'
 import { prepareHandover, readHandover, readyHandover, wakeInput, withSessionDb } from './handover'
-import { hookWrite, requireMainBinding } from './hooks'
+import { hookRead, hookStarted, hookWrite, requireMainBinding } from './hooks'
 import type { LauncherContext } from './launcher-context'
 import { mapAtTool, mapHash, type MapPrints, observeMap } from './map'
 import { deferred, type Fields, fields, type Request, shiftContext, textInput } from './protocol'
@@ -204,6 +207,7 @@ export class Session {
     const block = first ? renderSessionFiles(files, await taskCounts(project)) : this.loaded
     const edits = await recentEdits(project, { session_id: this.id, transcript_path: this.path }, this.mapOffset)
     const changes = await observeMap(project, first ? undefined : this.prints, files, this.looks.docs ?? {}, edits.confirmed)
+    if (first && this.prints?.suggested) changes.prints.suggested = retainPending(this.prints.suggested, changes.prints.documents)
     const current = first || retained ? sessionDoctrine(project.settings).doctrine : ''
     const doctrine = retained?.instructions.startsWith(current) ? '' : current
     const text = [doctrine, first ? block : changes.note, ...notes.notes].filter(Boolean).join('\n\n')
@@ -264,7 +268,7 @@ export class Session {
       const retained = !replaced ? await this.launcher?.restore('worker') : undefined
       if (replaced || retained?.snapshot.role === 'worker') {
         this.workerContextDelivered = !!retained
-        this.workerWatch = retained?.snapshot.role === 'worker' ? retained.snapshot.watch : undefined
+        this.workerWatch = retained?.snapshot.role === 'worker' ? retained.snapshot.watch : replacedWatch(this.workerWatch)
       }
       const project = await projectAt(this.root)
       const block = await registerSub(project, editShared).context(this.workerWatch)
@@ -298,7 +302,8 @@ export class Session {
 
   tool(name: string, raw: Fields, turn: string, role: ShiftRole = 'main', level: 1 | 3 = 3, editShared = false) {
     if (!mayUseShiftTool(name, role, editShared)) return Promise.reject(new Error(MAIN_SHIFT_TOOLS))
-    if (name === TOOL && !isShiftReview(raw.review)) return Promise.reject(new Error(SHIFT_REVIEW_REQUIRED))
+    const shifting = name === TOOL && raw.action !== 'prepare'
+    if (shifting && !isShiftReview(raw.review)) return Promise.reject(new Error(SHIFT_REVIEW_REQUIRED))
     const checkRole = () => this.requireRole(role)
     const run = this.toolsDone.then(async () => {
       checkRole()
@@ -329,50 +334,80 @@ export class Session {
         if (isAbsolute(local) || local === '..' || local.startsWith(`..${sep}`)) throw new Error('The file must be inside this project.')
         checkRole()
       }
-      if (name === 'shift' && typeof raw.letter === 'string') {
+      if (shifting && typeof raw.letter === 'string') {
         const letter = raw.letter.trim()
         await checkRead(letter === 'letter' ? LETTER : letter)
       }
       checkRole()
-      if (name === 'shift' && !this.barrier) this.barrier = deferred<void>()
+      if (shifting && !this.barrier) this.barrier = deferred<void>()
       const done = await registerShift({
         knowledge: {
           host: 'codex',
+          mapHash,
           tools: true,
           role,
           editShared,
           project: async () => project,
           checkRead,
+          documentRead: (p, paths) =>
+            readSuggestions(p, paths, async change => {
+              checkRole()
+              if (this.hookFile) return hookRead(this.hookFile, p, role, change)
+              // A launcher map notice may still be awaiting its RPC acknowledgement.
+              // Claim against the accepted snapshot, not the one it will replace.
+              await this.observe(async () => {
+                checkRole()
+                if (role === 'worker' && this.workerWatch) {
+                  this.workerWatch = change(this.workerWatch)
+                  this.launcher?.save({ role: 'worker', watch: this.workerWatch })
+                } else if (role === 'main' && this.prints) {
+                  this.prints = change(this.prints)
+                  this.saveMain()
+                }
+              })
+            }),
           workerReceipt: async (...args) => {
             if (this.hookFile) return hookWrite(this.hookFile, ...args)
-            this.workerWatch = acknowledgeWorkerWrite(this.workerWatch, ...args)
-            this.launcher?.save({ role: 'worker', watch: this.workerWatch })
+            await this.observe(async () => {
+              checkRole()
+              this.workerWatch = acknowledgeWorkerWrite(this.workerWatch, ...args)
+              this.launcher?.save({ role: 'worker', watch: this.workerWatch })
+            })
           },
         },
         memory: () => ({
           receipt: async (project, path, before, after, budget, navigation) => {
             if (this.hookFile) return hookWrite(this.hookFile, project, path, before, after, budget, navigation)
-            const { map, ...looks } = acknowledgeWrite(
-              { ...this.looks, map: this.prints },
-              project,
-              path,
-              before,
-              after,
-              mapHash,
-              budget,
-              navigation,
-            )
-            this.prints = map
-            this.looks = looks
-            this.saveMain()
+            await this.observe(async () => {
+              checkRole()
+              const { map, ...looks } = acknowledgeWrite(
+                { ...this.looks, map: this.prints },
+                project,
+                path,
+                before,
+                after,
+                mapHash,
+                budget,
+                navigation,
+              )
+              this.prints = map
+              this.looks = looks
+              this.saveMain()
+            })
           },
           loaded: async () => this.loaded,
+          reading: () => this.courier.gauge.reading(),
           status: () => gaugeStatus(this.courier.gauge),
         }),
         ...handoverModules(level, () => ({ sessionId: async () => this.id, now: async () => Date.now(), loop: this.loop }), this.resume),
       }).run(tool, raw)
       if ('deny' in done) throw new Error(done.deny)
-      if (name === 'shift') {
+      if (done.startMap) {
+        checkRole()
+        if (this.hookFile) hookStarted(this.hookFile, project, done.startMap)
+        else this.prints ??= done.startMap
+      }
+      if (shifting) {
         if (this.activeTurn === turn) this.acceptingTurn = turn
         else await this.settle(true)
       }
@@ -380,7 +415,7 @@ export class Session {
       return name === START_TOOL && this.createdCold ? `${done.result}\n\n${COLD_THREAD}` : done.result
     })
     this.toolsDone = run.catch(() => {
-      if (name === 'shift' && !this.loopState.pending && !this.loopState.letting && !this.transition) {
+      if (shifting && !this.loopState.pending && !this.loopState.letting && !this.transition) {
         this.barrier?.resolve()
         this.barrier = undefined
       }
@@ -423,6 +458,7 @@ export class Session {
         this.startedTools.delete(id)
         if (this.shells.delete(id) && (!this.shells.size || !readOnlyActions(item.commandActions))) await this.checkMap()
         if (kind === 'fileChange' && item.status === 'completed' && Array.isArray(item.changes)) {
+          await this.checkMap()
           for (const change of item.changes) {
             const path = fields(change).path
             if (typeof path === 'string') await afterWrite(this.courier, path)
@@ -485,7 +521,9 @@ export class Session {
             if (!project.settings.enabled) return
             const files = await sessionFiles(project)
             const block = renderSessionFiles(files, await taskCounts(project))
-            this.prints = (await observeMap(project, undefined, files, await docStamps(project))).prints
+            const { prints } = await observeMap(project, undefined, files, await docStamps(project))
+            if (this.prints?.suggested) prints.suggested = retainPending(this.prints.suggested, prints.documents)
+            this.prints = prints
             this.mapOffset = undefined
             const doctrine = sessionDoctrine(project.settings).doctrine
             await observeContext(project, 'codex', this.id, 'compaction', { role: 'main', doctrine, files: block })

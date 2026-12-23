@@ -812,23 +812,34 @@ async function walkDocDirs(
   visit: (dir: string) => Promise<void>,
   exclude: readonly string[],
   physicalRoot?: string,
+  strict = false,
   ancestors = new Set<string>(),
 ): Promise<void> {
   if (omitted(exclude, dir, true)) return
   const path = `${root}/${dir}`
   if (physicalRoot) {
-    if ((await store.realPath?.(path)) !== `${physicalRoot}/${dir}`) return
+    const actual = await store.realPath?.(path)
+    if (strict && !actual) await checkDirectory(store, path)
+    if (actual !== `${physicalRoot}/${dir}`) return
   }
   const identity = store.directoryIdentity ? await store.directoryIdentity(path) : path
+  if (strict && identity === null) await checkDirectory(store, path)
   if (identity === null || ancestors.has(identity)) return
   ancestors.add(identity)
   await visit(dir)
   if (remaining > 0) {
     for (const name of await store.list(path, 'dir')) {
-      if (!name.startsWith('.')) await walkDocDirs(store, root, `${dir}/${name}`, remaining - 1, visit, exclude, physicalRoot, ancestors)
+      if (!name.startsWith('.'))
+        await walkDocDirs(store, root, `${dir}/${name}`, remaining - 1, visit, exclude, physicalRoot, strict, ancestors)
     }
   }
   ancestors.delete(identity)
+}
+
+// A best-effort map may skip a directory. An explicit review must not
+// report it as empty, even when resolution failed before the first listing.
+async function checkDirectory(store: Store, path: string) {
+  if ((await store.listing?.(path)) === 'denied') throw Error('Document directory unavailable.')
 }
 
 // Every document the settings name, from the project's root, sorted: each .md file under a folder — a missing folder
@@ -839,8 +850,18 @@ export async function docPaths(
   dirs: readonly string[],
   maxDepth = DOCS_MAX_DEPTH,
   exclude: readonly string[] = [],
+  strict = false,
 ): Promise<string[]> {
-  return docCandidates(store, root, dirs, maxDepth, { exclude, exists: async entry => (await store.read(`${root}/${entry}`)) !== null })
+  return docCandidates(store, root, dirs, maxDepth, {
+    exclude,
+    strict,
+    exists: async entry => {
+      const path = `${root}/${entry}`
+      if ((await store.read(path)) !== null) return true
+      if (strict && (await store.exists(path, 'checked'))) throw Error('Document unavailable.')
+      return false
+    },
+  })
 }
 
 // A caller that reads the contents itself can check named documents in the same pass.
@@ -853,21 +874,24 @@ async function docCandidates(
     exists,
     physicalRoot,
     shadow = false,
+    strict = false,
     exclude,
   }: {
     exists?: (entry: string) => Promise<boolean>
     physicalRoot?: string | undefined
     shadow?: boolean
+    strict?: boolean
     exclude: readonly string[]
   },
 ): Promise<string[]> {
   const paths = new Set<string>()
   const visit = async (dir: string): Promise<void> => {
-    for (const name of await store.list(`${root}/${dir}`, 'file'))
-      if (documentFile(name, shadow) && !omitted(exclude, `${dir}/${name}`)) paths.add(`${dir}/${name}`)
+    const names = await store.list(`${root}/${dir}`, 'file')
+    if (strict && !names.length) await checkDirectory(store, `${root}/${dir}`)
+    for (const name of names) if (documentFile(name, shadow) && !omitted(exclude, `${dir}/${name}`)) paths.add(`${dir}/${name}`)
   }
   for (const entry of dirs.map(trimDir)) {
-    if (!documentFile(entry, shadow)) await walkDocDirs(store, root, entry, maxDepth, visit, exclude, physicalRoot)
+    if (!documentFile(entry, shadow)) await walkDocDirs(store, root, entry, maxDepth, visit, exclude, physicalRoot, strict)
     else if (!omitted(exclude, entry) && (!exists || (await exists(entry)))) paths.add(entry)
   }
 
@@ -876,9 +900,9 @@ async function docCandidates(
 
 // Apply the same visibility ceiling to every Shadow Docs consumer, including main.
 // Real stores verify independent regular files together, without a process per path.
-export async function shadowIndex(project: Project, selection?: string[], mode: 'source' | 'stamps' | 'map' = 'source') {
+export async function shadowIndex(project: Project, selection?: string[], mode: 'source' | 'stamps' | 'map' | 'review' = 'source') {
   const stampsOnly = mode === 'stamps'
-  const metadata = mode === 'map'
+  const metadata = mode === 'map' || mode === 'review'
   const {
     root,
     store,
@@ -889,7 +913,12 @@ export async function shadowIndex(project: Project, selection?: string[], mode: 
   const dirs = docs.shadow.filter(dir => !dir.split('/').some(part => /^\.(git|shift)$/i.test(part)))
   const candidates =
     selection ??
-    (await docCandidates(store, root, dirs, docs.maxDepth, { physicalRoot: base ?? undefined, shadow: true, exclude: docs.exclude }))
+    (await docCandidates(store, root, dirs, docs.maxDepth, {
+      physicalRoot: base ?? undefined,
+      shadow: true,
+      exclude: docs.exclude,
+      strict: mode === 'review',
+    }))
   const allowed = workerAccess(project)
   const paths: string[] = []
   for (const path of candidates) {
@@ -925,8 +954,8 @@ export async function shadowIndex(project: Project, selection?: string[], mode: 
 }
 type ShadowEntry = AddressWatch & { stamp: string; text?: string; hints?: ShadowHints; shape?: ShadowShape; sizes?: DocumentSizes }
 
-export async function shadowMapIndex(project: Project, selection?: string[]) {
-  const snapshot = await shadowIndex(project, selection, 'map')
+export async function shadowMapIndex(project: Project, selection?: string[], mode: 'map' | 'review' = 'map') {
+  const snapshot = await shadowIndex(project, selection, mode)
   for (const [path, row] of Object.entries(snapshot)) {
     if (!row.shape && row.text !== undefined) row.shape = shadowShape(row.text, row.hints?.managed, shadowMode(path))
   }

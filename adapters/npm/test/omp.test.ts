@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { BOARD, LETTER } from '../../../core/test/data'
 import shift, { type OmpPort } from '../omp'
 import type { CompactOptions, Entry } from '../omp-turn'
-import { nodeStore } from '../store'
+import { nodeStore, toolPath } from '../store'
 import { cleanup, isolateClients, scratch } from './scratch'
 
 beforeAll(isolateClients)
@@ -135,11 +135,23 @@ test('OMP can start mid-session and closes observations for denied tools', async
   expect(h.active()).toEqual(['another_plugin', 'shift_start'])
   expect(await h.prompt()).toBe('')
   await writeFile(join(root, 'quickstart.txt'), 'First steps')
-  const started = JSON.stringify(await h.execute('shift_start', { language: 'en', sources: ['quickstart.txt'] }))
+  const started = JSON.stringify(await h.execute('shift_start', { language: 'en', sources: ['quickstart.txt', 'docs'] }))
   expect(started).toContain('Shift level 1')
   expect(started).toContain('before the host replaces history')
   expect(started).toContain('quickstart.txt')
   expect(h.active()).toContain('shift_record')
+  const write = { toolName: 'write', toolCallId: 'start-write', input: { path: 'docs/new.md', content: '# New' } }
+  await h.emit('tool_call', write)
+  await mkdir(join(root, 'docs'), { recursive: true })
+  await writeFile(join(root, 'docs/new.md'), write.input.content)
+  expect(JSON.stringify(await h.emit('tool_result', { ...write, isError: false }))).toContain('New: docs/new.md')
+  const resumed = host(root)
+  resumed.entries.push(...h.entries)
+  await resumed.emit('session_start')
+  await resumed.prompt()
+  const read = { toolName: 'read', toolCallId: 'after-start', input: { path: write.input.path } }
+  await resumed.emit('tool_call', read)
+  expect(JSON.stringify((await resumed.emit('tool_result', { ...read, isError: false })) ?? '')).not.toContain('No navigation hints')
   await h.prompt()
   await h.emit('tool_call', { toolCallId: 'a', toolName: 'bash' })
   await h.emit('tool_execution_end', { toolCallId: 'a' })
@@ -251,6 +263,92 @@ async function terminal(level = 3) {
     h.entries.push({ ...JSON.parse('{"type":"custom_message"}'), ...message })
   return { ...h, sent, calls, request, end, parked, record, commit, replace }
 }
+
+test('OMP preparation bypasses the shift barrier and leaves level 2 available for a later wait', async () => {
+  const h = await terminal(2)
+  Object.assign(h.ctx, { getContextBreakdown: async () => ({ contextWindow: 100000, thresholdTokens: 25000 }) })
+  const output = JSON.stringify(await h.execute('shift', { action: 'prepare' }))
+  expect(output).toContain('~20000 tokens')
+  await h.end()
+  expect(h.calls).toHaveLength(0)
+  await expect(h.request('continue')).rejects.toThrow('level 2')
+  expect(JSON.stringify(await h.request())).toContain('Shift accepted')
+})
+
+test('range reads use slash-separated project keys on drives and shares without accepting other roots', () => {
+  const root = 'C:\\project'
+  expect(toolPath(root, 'docs\\a.md')).toBe(root + '/docs/a.md')
+  expect(toolPath(root, 'c:/project/docs/a.md')).toBe(root + '/docs/a.md')
+  expect(toolPath(root, '..\\docs\\a.md')).toBeUndefined()
+  expect(toolPath(root, 'D:\\project\\docs\\a.md')).toBeUndefined()
+  const unc = '\\\\server\\share\\repo'
+  expect(toolPath(unc, unc + '\\docs\\x.md')).toBe(unc + '/docs/x.md')
+  expect(toolPath('/p', '/p2/docs/x.md')).toBeUndefined()
+  expect(toolPath('/p', 'docs/a\\b.md')).toBe('/p/docs/a\\b.md')
+})
+
+test('OMP range reads share one receipt with nested results and Shift batches but not errors or shell calls', async () => {
+  const root = await project('Range')
+  await writeFile(join(root, '.shift/settings.toml'), '[docs]\ndirs=[]\nshadow=["docs"]\n')
+  const h = host(root)
+  await h.emit('session_start')
+  const prefix = await h.prompt()
+  const path = 'docs/example.md'
+  const result = async (toolName: string, isError = false) => {
+    const event = { toolName, toolCallId: 'id', input: { path: path + ':2-3:raw' } }
+    await h.emit('tool_call', event)
+    return JSON.stringify((await h.emit('tool_result', { ...event, isError })) ?? '')
+  }
+  expect(await result('read', true)).not.toContain('navigation hints:')
+  expect(await result('bash')).not.toContain('navigation hints:')
+  const parent = { toolName: 'parallel', toolCallId: 'batch', input: {} }
+  await h.emit('tool_call', parent)
+  await h.emit('tool_result', {
+    toolName: 'read',
+    input: { path: path + ':raw:1-3' },
+    toolCallId: 'one',
+    parentToolCallId: 'batch',
+    isError: false,
+  })
+  expect(JSON.stringify(await h.emit('tool_result', { ...parent, isError: false }))).toContain('No navigation hints: docs/example.md')
+  expect(await result('read')).not.toContain('navigation hints:')
+  const blocked = { toolCallId: 'blocked', toolName: 'bash', input: {} }
+  for (let i = 0; i < 2; i++) {
+    await h.emit('tool_call', blocked)
+    expect(await result('read')).not.toContain('navigation hints:')
+    await h.emit('tool_execution_end', blocked)
+  }
+  expect(await result('read')).not.toContain('navigation hints:')
+  expect(JSON.stringify(h.entries)).not.toContain('["docs/example.md","read"]')
+  expect(JSON.stringify(await h.execute('shift_read', { reads: [{ path }, { path }] }))).not.toContain('navigation hints:')
+  await h.emit('tool_call', parent)
+  for (const file of ['docs/ours.md', 'docs/replaced.md']) {
+    const content = '# Ours'
+    await writeFile(join(root, file), content)
+    await h.emit('tool_result', {
+      toolName: 'write',
+      input: { path: file, content },
+      toolCallId: file,
+      parentToolCallId: 'batch',
+      isError: false,
+    })
+  }
+  await writeFile(join(root, 'docs/replaced.md'), '# Another author')
+  const combined = JSON.stringify(await h.emit('tool_result', { ...parent, isError: false }))
+  expect(combined).toContain('New: docs/ours.md')
+  expect(combined).not.toContain('`docs/ours.md` (new)')
+  expect(combined).toContain('`docs/replaced.md` (new)')
+  expect(await h.prompt()).toBe(prefix)
+  h.ctx.compact = async () => {}
+  await h.emit('session_start')
+  expect(await h.prompt()).toContain('Shift level 2')
+  expect(await result('read')).not.toContain('navigation hints:')
+  h.entries.push(JSON.parse('{"type":"compaction"}'))
+  await h.emit('session_compact')
+  await h.emit('session_start')
+  await h.prompt()
+  expect(await result('read')).not.toContain('navigation hints:')
+})
 
 test('level 2 waits after clear, retries an uncommitted offer and confirms only the exact branch message', async () => {
   const h = await terminal(2)
@@ -729,11 +827,49 @@ echo '{"address":"t2","parent":"t1","state":"live"}'
     process.env.PATH = bin + ':' + path
     process.env.HC_TERMINAL_ID = 't2'
     process.env.HC_PARENT = 't1'
+    await writeFile(join(root, '.shift/settings.toml'), '[docs]\ndirs=[]\nshadow=["docs"]')
+    await writeFile(join(root, 'docs/other.md'), 'Another topic')
+    await writeFile(join(root, 'docs/retry.md'), '# Retry')
     const h = host(root)
     await h.emit('session_start')
     expect(h.active()).toContain('shift_record')
     expect(h.active()).not.toContain('shift')
     expect(await h.prompt()).toContain('shift_record')
+    await h.emit('context', { messages: [] })
+    const batch = async () => {
+      const parent = { toolName: 'parallel', toolCallId: 'many', input: {} }
+      await h.emit('tool_call', parent)
+      const children = await Promise.all(
+        ['docs/example.md', 'docs/other.md'].map(path =>
+          h.emit('tool_result', {
+            toolName: 'read',
+            toolCallId: path,
+            parentToolCallId: 'many',
+            input: { path },
+            isError: false,
+          }),
+        ),
+      )
+      expect(children).toEqual([undefined, undefined])
+      return JSON.stringify((await h.emit('tool_result', { ...parent, isError: false })) ?? '')
+    }
+    const firstBatch = await batch()
+    expect(firstBatch).toContain('No navigation hints: docs/example.md, docs/other.md')
+    expect(firstBatch).not.toContain('Project knowledge updated')
+    const successful = { toolCallId: 'a', toolName: 'read', input: { path: 'docs/retry.md' } }
+    await h.emit('tool_call', successful)
+    await h.emit('tool_call', { toolCallId: 'b', toolName: 'bash', input: {} })
+    await h.emit('tool_result', { ...successful, isError: false })
+    await h.emit('tool_execution_end', { toolCallId: 'b' })
+    const expected = 'No navigation hints: docs/retry.md'
+    expect(await h.note()).toContain(expected)
+    expect(await h.note()).toContain(expected)
+    await h.emit('context', { messages: [] })
+    expect(await h.note()).not.toContain(expected)
+    await h.emit('session_compact')
+    await h.prompt()
+    await h.emit('context', { messages: [] })
+    expect(await batch()).not.toContain('No navigation hints')
     const write = { action: 'replace', name: 'glossary', revision: 'new', lines: 'all', replacement: '## Test\nMeans: Working' }
     expect(JSON.stringify(await h.execute('shift_record', write))).toContain('glossary r-')
     await expect(h.execute('shift_read', { name: 'board' })).rejects.toThrow()

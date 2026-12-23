@@ -37,6 +37,10 @@ A record describes current state. Its sections, line limit and date check keep i
 
 The main session receives the work rules at startup. Use `shift_guide(section="terms")` to review [Shift vocabulary and the current work cycle](concept.md#how-the-model-sees-it). Use `shift_guide(section="glossary")` to write a term specific to the project. Other short sections cover `board`, `user`, `knowledge`, `mechanism`, `docs`, `editing` (revisions and drafts) and `letter`. Ordinary reads return the requested content without a guide.
 
+With Shadow Docs, a new document, a text edit or a successful read of a document without annotations can prompt a navigation question. Would the next agent know when to open it? The heading alone may suffice. Shift groups reads in a batch and shares one reminder per path across these events in the session checkpoint. Only agents allowed to annotate the document receive it. Excluded paths, extra startup files and files outside the configured sources do not qualify.
+
+Opening a document with pending hints can instead show the affected headings and existing short addresses. Use the path and heading if there is no usable code. A new review warning still gets through after an earlier reminder. Compare the advice with the current source before trusting or changing it. Neither a read nor [shift preparation](concept.md#the-loop) confirms a hint. Preparation counts missing descriptions separately from pending reviews and lists knowledge and source checks. These counts are not writing targets.
+
 For more detail, `records` covers record formats and documentation, `flow` covers the shift procedure, refusals and history, and `migration` contains the upgrade instructions below. Calling `shift_guide` without a section still returns the entire guide.
 
 ## Layout

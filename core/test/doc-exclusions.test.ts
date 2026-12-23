@@ -149,7 +149,7 @@ for (const shadow of [true, false])
     await p.store.write('/p/docs/fr/guide.md', '## French\nSecond')
     await afterToolRecords(courier, await beforeTool(courier), null)
     const pending = looks
-    expect(pending.mapNotes?.join('')).toContain('French')
+    expect(JSON.stringify(pending.mapNotes)).toContain('French')
     p.settings.docs.exclude = ['docs/fr']
     const records = await promptRecords(courier, true)
     await records.delivered()

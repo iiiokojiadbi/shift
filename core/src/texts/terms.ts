@@ -21,7 +21,7 @@ export function shiftTerms(shadow: boolean) {
 
 export function shiftCycle(level: SupportLevel) {
   if (level === 1) return MEMORY_ONLY
-  return `History growth triggers shift hints. Wait for a hint or user request before starting a context shift. A soft hint allows a shift between stages. At the final hint shift now. Review ${REVIEW_SCOPE}. Update records, finish the letter (${GUIDE_TOOL}(section="letter")) and call ${TOOL} with review. ${level === 2 ? WAIT_ONLY : 'Use after="wait" for user input or "continue" to resume automatically.'}`
+  return `Shift only on a hint or user request. A soft hint allows a shift between stages. At the final hint shift now. Call ${TOOL}(action="prepare") alone. Review ${REVIEW_SCOPE}. Update records, finish the letter (${GUIDE_TOOL}(section="letter")) and call ${TOOL} with review. ${level === 2 ? WAIT_ONLY : 'Use after="wait" for user input or "continue" to resume automatically.'}`
 }
 
 export function termsGuide(level: SupportLevel, shadow: boolean) {

@@ -215,7 +215,8 @@ async function serve() {
           if (!id) throw new Error('Missing calling thread from the host.')
           const name = String(params.name)
           const args = fields(params.arguments)
-          if (name === TOOL && !isShiftReview(args.review)) throw new Error(SHIFT_REVIEW_REQUIRED)
+          const shifting = name === TOOL && args.action !== 'prepare'
+          if (shifting && !isShiftReview(args.review)) throw new Error(SHIFT_REVIEW_REQUIRED)
           let thread: Fields | undefined
           if (await daemonSocketAvailable()) {
             if (!daemon || daemon.disconnected) daemon = new Daemon()
@@ -291,7 +292,7 @@ async function serve() {
           let session = attached?.root === root ? attached : sessions.get(id)
           if (session?.root !== root) session = undefined
           let turn = ''
-          if (name === 'shift') {
+          if (shifting) {
             if (!daemon || daemon.disconnected) daemon = new Daemon()
             try {
               session = await daemon.attach(id, root, file)

@@ -17,6 +17,7 @@ import {
 } from '../layout'
 import type { Placement, Settings } from '../settings'
 import type { SupportLevel } from '../types'
+import { PREPARE_FIRST } from './preparation'
 import { ADDRESS_ADVICE, HINT_ADVICE, knowledgePlacement } from './prompts'
 import { MAIN_SHIFT, MEMORY_ONLY, SHADOW_OVERVIEW, shiftCycle, shiftTerms, termsGuide, WAIT_ONLY } from './terms'
 import { type GUIDE_SECTIONS, LINE_ADVICE, REVIEW_DESCRIPTION } from './tools'
@@ -180,7 +181,7 @@ export function doctrineBody(tools: readonly string[], knowledge: Placement = 'l
       : NATIVE_DOCS
   return `# Shift
 
-${level === 1 ? '' : MAIN_SHIFT + ' '}Workers and built-in subagents get a filtered map and limited Shift tools where available, including after resume or context restoration. Subagents are read-only in Shift.
+${level === 1 ? '' : MAIN_SHIFT + ' '}Workers and subagents keep a filtered map and limited Shift tools on resume. Subagents are read-only in Shift.
 
 ${shiftTerms(shadow)}
 
@@ -188,7 +189,7 @@ At startup use ${READ_TOOL}(name="board") unless supplied. Create missing boards
 ${shiftCycle(level)}
 
 Use the supplied map. Refresh with ${READ_TOOL}(name="map"). Shift names are not file paths. ${knowledgePlacement(knowledge)} Open relevant sections and ↳ links with ${READ_TOOL} to see warnings. ${docs}
-Under ## in ${managed ? 'managed docs, ' : ''}runbooks and experience add \`<!-- shift:summary When to open. -->\`. Save mechanisms to skip retracing code. Refine existing explanations in place.
+Under ## in ${managed ? 'managed docs, ' : ''}runbooks and experience add \`<!-- shift:summary When to open. -->\`. Save verified pitfalls as experience and non-obvious code behavior as mechanisms. Refine existing explanations in place.
 
 \`decisions\` holds project-wide user rules. This copy includes built-in rules. Edit only stored decisions. Read it in full before editing. Remove expired rules. See \`glossary\` for project terms.
 Edit with ${RECORD_TOOL} at the ${READ_TOOL} revision. On conflict reread the whole item. See ${GUIDE_TOOL}(section="terms").
@@ -251,19 +252,18 @@ ${described(LETTER_SECTIONS, {
   Hold: 'details and constraints to keep through the shift',
 })}
 
-Start fresh this stretch. Use shift_record(action="list", name="letter") for the revision, then replace with lines="all". Reuse the receipt revision and update changed sections with edits. Check all four before shifting. On conflict reread and reconcile. Edit file-backed letters directly.`
+Start fresh. Get the revision with shift_record(action="list", name="letter"), then replace with lines="all". Reuse the new revision for edits. On conflict reread and reconcile. Edit file-backed letters directly.`
 function letterRules(level: SupportLevel) {
   if (level === 1)
     return `${LETTER_FORMAT}
 
 ${MEMORY_ONLY}`
-  if (level === 2)
-    return `${LETTER_FORMAT}
+  const mode = level === 2 ? WAIT_ONLY : "Choose continue for autonomous work and wait for the user's input."
+  return `${PREPARE_FIRST}
 
-Call shift with letter="letter", after and review. ${REVIEW_DESCRIPTION} ${WAIT_ONLY}`
-  return `${LETTER_FORMAT}
+${LETTER_FORMAT}
 
-Call shift with letter="letter", after and review. ${REVIEW_DESCRIPTION} Choose continue for autonomous work and wait for the user's input.`
+Call shift with letter="letter", after and review. ${REVIEW_DESCRIPTION} ${mode}`
 }
 const LETTER_RULES = letterRules(3)
 function flow(level: SupportLevel) {

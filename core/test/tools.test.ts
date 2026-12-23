@@ -163,6 +163,74 @@ test('blank legacy descriptions use the checked opening paragraph while explicit
   expect((await call.loop.read()).pending).toBeNull()
 })
 
+test('preparation is a repeatable main-only review, not consent to a shift', async () => {
+  const p = await memoryProject(
+    started({
+      [`${R}/settings.toml`]: '[docs]\ndirs=[]\nshadow=["docs"]\nexclude=["docs/private.md"]',
+      [`${ROOT}/docs/private.md`]: 'Not in the map',
+      [`${ROOT}/RUNBOOK.md`]: 'Outside',
+      ...Object.fromEntries(Array.from({ length: 7 }, (_, i) => [`${ROOT}/docs/${i}.md`, '# Topic'])),
+    }),
+  )
+  const shift = tool('shift')
+  const call = callOn(p)
+  const before = [...p.files]
+  for (const remaining of [19_999, 20_000, 55_000, -1]) {
+    const reply = await shift.run(
+      { action: 'prepare' },
+      { ...call, reading: async () => ({ tokens: 80_000 - remaining, window: 200_000, threshold: 80_000 }) },
+    )
+    if ('deny' in reply) throw Error(reply.deny)
+    expect(reply.result).toContain(`~${Math.max(0, remaining)} tokens`)
+    expect(reply.result).toContain(remaining < 20_000 ? 'Prioritize the letter' : 'Take time')
+    expect(reply.result).toContain('Board: empty')
+    expect(reply.result).toContain('Without description: 7')
+    expect(reply.result).toContain('Review: 0 documents')
+    expect(reply.result).toContain('even if you edited no docs')
+  }
+  for (const [threshold, tokens] of [
+    [undefined, 0],
+    [null, 40_000],
+    [300_000, 1],
+    [90_000, undefined],
+  ] as const) {
+    const reply = await shift.run({ action: 'prepare' }, { ...call, reading: async () => ({ tokens, window: 200_000, threshold }) })
+    if ('deny' in reply) throw Error(reply.deny)
+    expect(reply.result).not.toMatch(/compaction|tokens|threshold|working context/i)
+  }
+  for (const extra of [{ letter: 'letter' }, { after: 'wait' }, { review: 'updated' }, { about: 'old' }])
+    expect(await shift.run({ action: 'prepare', ...extra }, call)).toHaveProperty('deny')
+  expect(await shift.run({ action: 'prepare' }, { ...call, level: 1 })).toHaveProperty('deny')
+  expect(await shift.run({ action: 'prepare' }, { ...call, role: 'worker' })).toHaveProperty('deny')
+  expect(await call.loop.read()).toEqual(FRESH_LOOP)
+  expect([...p.files]).toEqual(before)
+  const list = p.store.list
+  p.store.list = async (dir, kind) => (dir === `${ROOT}/docs` ? [] : list(dir, kind))
+  const empty = await shift.run({ action: 'prepare' }, call)
+  expect(empty).toMatchObject({ result: expect.stringContaining('Review: 0 documents') })
+  p.store.listing = async dir => (dir === ROOT ? 'ok' : 'denied')
+  const denied = await shift.run({ action: 'prepare' }, call)
+  if ('deny' in denied) throw Error(denied.deny)
+  expect(denied.result).toContain('Document check unavailable')
+  expect(denied.result).toContain('Knowledge count unavailable')
+  expect(denied.result).not.toContain('Review: 0')
+  p.settings.docs.shadow = ['private/docs']
+  p.store.realPath = async path => (path === ROOT ? path : null)
+  expect(await shift.run({ action: 'prepare' }, call)).toMatchObject({ result: expect.stringContaining('Document check unavailable') })
+  p.settings.docs.exclude = ['private/docs']
+  expect(await shift.run({ action: 'prepare' }, call)).toMatchObject({ result: expect.stringContaining('Review: 0 documents') })
+  p.settings.docs.exclude = []
+  p.store.listing = async () => 'missing'
+  expect(await shift.run({ action: 'prepare' }, call)).toMatchObject({ result: expect.stringContaining('Review: 0 documents') })
+  p.settings.docs.shadow = []
+  p.settings.docs.dirs = ['README.md']
+  expect(await shift.run({ action: 'prepare' }, call)).toMatchObject({ result: expect.stringContaining('Managed documents: 0') })
+  await p.store.write(`${ROOT}/README.md`, '# Private')
+  const read = p.store.read
+  p.store.read = async path => (path === `${ROOT}/README.md` ? null : read(path))
+  expect(await shift.run({ action: 'prepare' }, call)).toMatchObject({ result: expect.stringContaining('Document check unavailable') })
+})
+
 test('the shift schema, refusal and letter guide share the same scope for review', async () => {
   const call = callOn(await memoryProject(started()))
   const shift = tool('shift')
@@ -773,7 +841,7 @@ test('Native hands off project docs even with a stale managed map, retaining sta
   const doctrine = sessionDoctrine(p.settings).doctrine
   expect(doctrine).toContain('Native documentation')
   expect(doctrine).not.toContain('docs_mentioning')
-  expect(doctrine).toContain('skip retracing')
+  expect(doctrine).toMatch(/verified pitfalls as experience.*code behavior as mechanisms/)
   expect(doctrine).toContain('Refine existing explanations in place')
   expect(worker?.text).toContain('Tell the main agent what you found')
   expect(countTokens(doctrine)).toBeLessThanOrEqual(500)
@@ -931,8 +999,8 @@ test('every main level maintains project knowledge even when shifts are restrict
     expect(rules.includes('when the user returns')).toBe(level === 2)
     expect(rules.includes('latest request and actual results')).toBe(level === 3)
     expect(start.doctrine.includes('Only the main chat can shift.')).toBe(level !== 1)
-    expect(start.doctrine).toContain('Workers and built-in subagents get a filtered map and limited Shift tools where available')
-    expect(start.doctrine).toContain('after resume or context restoration')
+    expect(start.doctrine).toMatch(/Workers and subagents.*filtered map.*limited Shift tools.*resume/)
+    expect(start.doctrine).toContain('Subagents are read-only in Shift')
     const shift = start.tools.find(t => t.name === 'shift')
     expect(start.tools.some(t => t.name === 'shift_record')).toBe(true)
     expect(!!shift).toBe(level !== 1)

@@ -40,11 +40,13 @@ import {
   checkpointChanged,
   contentChars,
   countGrowth,
+  documentRead,
   dropWaiting,
   formatK,
   FRESH_GAUGE,
   FRESH_LOOKS,
   FRESH_LOOP,
+  fromRoot,
   gaugeStatus,
   HELD,
   hintOptions,
@@ -60,13 +62,16 @@ import {
   mayUseShiftTool,
   measuredThreshold,
   MOD,
+  nestedResult,
   normalizeReadInput,
   observeContext,
   observeStart,
   OWNER_NOT_STARTED,
   ownerStarted,
+  readSuggestions,
   registerShift,
   renderSessionFiles,
+  replacedWatch,
   RESUME_COMMAND,
   RESUME_DESCRIPTION,
   resumeWithInput,
@@ -86,16 +91,19 @@ import {
   startSession,
   startupRole,
   startWithCounts,
+  type Suggestions,
   taskCounts,
   TASKS_COMMAND,
   TASKS_DESCRIPTION,
   tasksView,
   TOOL,
   TOOLS,
+  WorkerBatch,
   workerEditing,
   type WorkerMemory,
+  type WorkerWatch,
 } from '../../core/src/index'
-import { projectAt, startupPort } from './store'
+import { projectAt, startupPort, toolPath } from './store'
 
 const OURS: ReadonlySet<string> = new Set(TOOLS.map(tool => tool.name))
 // pi's tools that only read: nothing to look at after them.
@@ -128,7 +136,10 @@ export default function shift(pi: ExtensionAPI): void {
   let role: ShiftRole = 'unverified'
   let editShared = false
   const profile = launchProfile('pi', startupPort(process.cwd()))
-  async function knowledge(project: Project, saved?: WorkerMemory) {
+  let carried: Suggestions | undefined
+  let carriedWorker: WorkerWatch | undefined
+  let workerBatch = new WorkerBatch()
+  async function knowledge(project: Project, saved?: WorkerMemory, reads?: string[]) {
     return registerShift({
       knowledge: {
         role: child ? 'worker' : role,
@@ -137,9 +148,14 @@ export default function shift(pi: ExtensionAPI): void {
         tools: !child,
         notifyChanges: true,
       },
-    }).context(saved)
+    }).context(saved ?? carriedWorker, reads)
   }
   const workerEntry = `${MOD}:worker-watch`
+  const suggestionEntry = `${MOD}:document-receipts`
+  function receipts(ctx: ExtensionContext, data: unknown) {
+    const saved = data as { session: string; root: string; role: ShiftRole; suggested: Suggestions }
+    if (saved.session === ctx.sessionManager.getSessionId() && saved.root === ctx.cwd && saved.role === role) return saved.suggested
+  }
   let memory: WorkerMemory | undefined
   let workerSession = ''
   let pendingWorker: WorkerMemory | undefined
@@ -148,9 +164,16 @@ export default function shift(pi: ExtensionAPI): void {
     const id = ctx.sessionManager.getSessionId()
     if (workerSession !== id) {
       workerSession = id
+      carriedWorker = undefined
+      workerBatch = new WorkerBatch()
       pendingWorker = memory = undefined
       for (const entry of ctx.sessionManager.getBranch().toReversed()) {
         if (entry.type === 'compaction') break
+        if (entry.type === 'custom' && entry.customType === suggestionEntry) {
+          const suggested = receipts(ctx, entry.data)
+          if (suggested) carriedWorker = { root: ctx.cwd, files: {}, suggested, replaced: true }
+          break
+        }
         if (entry.type === 'custom' && entry.customType === workerEntry) {
           memory = entry.data as WorkerMemory
           break
@@ -164,7 +187,7 @@ export default function shift(pi: ExtensionAPI): void {
   }
   async function workerPrompt(ctx: ExtensionContext, project?: Project) {
     restoreWorker(ctx)
-    const block = await knowledge(project ?? (await branchProject(ctx)), memory)
+    const block = await knowledge(project ?? (await branchProject(ctx)), memory, workerBatch.pending())
     pendingWorker = block?.changed ? block.memory : undefined
     if (block?.notice) return { message: { customType: MOD, content: block.notice, display: false } }
   }
@@ -181,13 +204,17 @@ export default function shift(pi: ExtensionAPI): void {
     const project = await branchProject(ctx)
     const block = await knowledge(project, pendingWorker ?? memory)
     if (!block) return
-    if (pendingWorker) rememberWorker(pendingWorker)
-    else if (!block.notice && block.changed) rememberWorker(block.memory)
+    if (pendingWorker) {
+      workerBatch.take()
+      rememberWorker(pendingWorker)
+    } else if (!block.notice && block.changed) rememberWorker(block.memory)
     pendingWorker = undefined
     await observeContext(project, 'pi', workerSession, 'prompt', block.memory.observation)
     return { messages: [{ ...first, sections: { ...first.sections, shift_map: block.text } }, ...event.messages.slice(1)] }
   })
   function clearWorker() {
+    carriedWorker = replacedWatch(memory?.watch ?? carriedWorker)
+    workerBatch = new WorkerBatch()
     pendingWorker = memory = undefined
   }
   function withNotes(event: ToolResultEvent, added: string[]) {
@@ -198,7 +225,12 @@ export default function shift(pi: ExtensionAPI): void {
   }
   async function workerTool(event: ToolResultEvent, ctx: ExtensionContext) {
     restoreWorker(ctx)
-    const block = await knowledge(await branchProject(ctx), memory)
+    const file =
+      event.toolName === 'read' && !event.isError && typeof event.input.path === 'string' && editShared && !child
+        ? toolPath(ctx.cwd, event.input.path)
+        : undefined
+    if (!workerBatch.end(event.toolCallId, file ? fromRoot(ctx.cwd, file) : undefined)) return
+    const block = await knowledge(await branchProject(ctx), memory, workerBatch.take())
     if (!block?.changed) return
     rememberWorker(block.memory)
     if (block.notice) return withNotes(event, [block.notice])
@@ -317,6 +349,7 @@ export default function shift(pi: ExtensionAPI): void {
     const offered = ctx.sessionManager.getBranch().findLast(entry => entry.type === 'custom' && entry.customType === OFFER_ENTRY)
     offer = offered?.type === 'custom' ? (offered.data as LetterOffer | null) : null
     looks = FRESH_LOOKS
+    carried = undefined
     mapFile = undefined
     counts = ''
     loadedBlock = null
@@ -324,6 +357,10 @@ export default function shift(pi: ExtensionAPI): void {
     for (const entry of ctx.sessionManager.getBranch().toReversed()) {
       if (entry.type === 'compaction') break
       if (entry.type !== 'custom') continue
+      if (entry.customType === suggestionEntry) {
+        carried = receipts(ctx, entry.data)
+        break
+      }
       if (entry.customType === mapEntry && !looks.map) looks = { ...looks, ...(entry.data as ReturnType<typeof mapCheckpoint>) }
       if (entry.customType === fileEntry) {
         const saved = entry.data as {
@@ -382,6 +419,20 @@ export default function shift(pi: ExtensionAPI): void {
             role,
             editShared,
             project: () => branchProject(ctx),
+            documentRead: (p, paths) =>
+              role === 'main'
+                ? documentRead(
+                    courierOf(ctx, async () => p),
+                    p,
+                    paths,
+                  )
+                : workerBatch.defer(paths)
+                  ? Promise.resolve('')
+                  : readSuggestions(p, paths, async change => {
+                      if (!memory?.watch || workerSession !== actor) return
+                      const watch = change(memory.watch)
+                      if (watch !== memory.watch) rememberWorker({ ...memory, watch })
+                    }),
             workerReceipt: async (...args) => {
               if (memory && workerSession === actor) rememberWorker({ ...memory, watch: acknowledgeWorkerWrite(memory.watch, ...args) })
             },
@@ -390,6 +441,7 @@ export default function shift(pi: ExtensionAPI): void {
             receipt: (project, path, before, after, budget, navigation) =>
               courierOf(ctx).updateLooks(looks => acknowledgeWrite(looks, project, path, before, after, undefined, budget, navigation)),
             loaded: async () => loadedBlock,
+            reading: () => keeperOf(ctx, () => branchProject(ctx)).reading(),
             status: () => gaugeStatus(keeperOf(ctx, () => branchProject(ctx))),
           }),
           shift: () => ({
@@ -403,7 +455,10 @@ export default function shift(pi: ExtensionAPI): void {
         if ('deny' in done) throw new Error(done.deny)
         // The project has Shift now — started here or found started: its tools are active from here on, and its
         // doctrine comes with the next run.
-        if (done.started === true) await follow(ctx)
+        if (done.started === true) {
+          await follow(ctx)
+          if (done.startMap && !looks.map) looks = { ...looks, map: done.startMap }
+        }
 
         return text(done.result)
       },
@@ -621,7 +676,8 @@ export default function shift(pi: ExtensionAPI): void {
       doctrine = sessionDoctrine(loadedProject.settings).doctrineBody
       const files = await sessionFiles(loadedProject)
       mapFile = files.find(file => file.path === loadedProject.settings.files.shift) ?? null
-      looks = { ...looks, map: await initialMap(loadedProject, files), mapNotes: [] }
+      looks = { ...looks, map: await initialMap(loadedProject, files, carried ?? looks.map?.suggested), mapNotes: [] }
+      carried = undefined
       counts = await taskCounts(loadedProject)
       others = files.filter(file => file.path !== loadedProject.settings.files.shift)
       pi.appendEntry(fileEntry, { root: ctx.cwd, map: mapFile, counts, others, doctrine })
@@ -682,20 +738,32 @@ export default function shift(pi: ExtensionAPI): void {
   // the docs after a write, a hint. A nested tool's write gets only the docs.
   pi.on('tool_call', async (event, ctx) => {
     if (OURS.has(event.toolName) && !mayUseShiftTool(event.toolName, role, editShared)) return { block: true, reason: MAIN_SHIFT_TOOLS }
-    if (event.toolName === TOOL && !isShiftReview(event.input.review)) return { block: true, reason: SHIFT_REVIEW_REQUIRED }
-    if (!enabled || event.parentToolCallId !== undefined) return
+    if (event.toolName === TOOL && event.input.action !== 'prepare' && !isShiftReview(event.input.review))
+      return { block: true, reason: SHIFT_REVIEW_REQUIRED }
+    if (event.parentToolCallId !== undefined) return
+    if (role === 'worker' && editShared) {
+      restoreWorker(ctx)
+      workerBatch.begin(event.toolCallId)
+      return
+    }
+    if (!enabled) return
     outside.set(event.toolCallId, await beforeTool(courierOf(ctx, once(ctx))))
   })
 
   pi.on('tool_result', async (event, ctx) => {
     if (role === 'worker') return workerTool(event, ctx)
     if (!enabled) return
-    if (event.toolName === TOOL && !isShiftReview(event.input.review)) return
+    if (event.toolName === TOOL && event.input.action !== 'prepare' && !isShiftReview(event.input.review)) return
     const path = (event.toolName === 'edit' || event.toolName === 'write') && !event.isError ? event.input.path : undefined
-    const written = typeof path === 'string' ? resolve(ctx.cwd, path) : undefined
+    const written = typeof path === 'string' ? toolPath(ctx.cwd, path) : undefined
     const courier = courierOf(ctx, once(ctx))
+    const file =
+      event.toolName === 'read' && !event.isError && typeof event.input.path === 'string' ? toolPath(ctx.cwd, event.input.path) : undefined
+    const content = typeof event.input.content === 'string' ? event.input.content : undefined
     if (event.parentToolCallId !== undefined) {
-      if (written !== undefined) await afterWrite(courier, written)
+      if (outside.has(event.parentToolCallId))
+        await nestedResult(courier, { read: file, written, content, shellWrite: event.toolName === 'bash' && !event.isError })
+      else if (written !== undefined) await afterWrite(courier, written)
       return
     }
     const matched = outside.has(event.toolCallId)
@@ -703,9 +771,10 @@ export default function shift(pi: ExtensionAPI): void {
     outside.delete(event.toolCallId)
     const added = await afterTool(courier, before, {
       own: OURS.has(event.toolName),
+      read: file,
       readOnly: READING.has(event.toolName),
       written,
-      content: typeof event.input.content === 'string' ? event.input.content : undefined,
+      content,
       shellWrite: matched && event.toolName === 'bash' && !event.isError,
     })
     if (added.length === 0) return
@@ -715,6 +784,10 @@ export default function shift(pi: ExtensionAPI): void {
 
   // A call blocked before it ran has no result: it ends here, so the tools after it still know what runs.
   pi.on('tool_execution_end', async (event, ctx) => {
+    if (role === 'worker') {
+      workerBatch.end(event.toolCallId)
+      return
+    }
     if (!enabled || !outside.has(event.toolCallId)) return
     outside.delete(event.toolCallId)
     await afterTool(courierOf(ctx), [], null)
@@ -748,12 +821,15 @@ export default function shift(pi: ExtensionAPI): void {
   })
 
   // Any compaction starts a new stretch; one the agent did not ask for is told to it at its next look.
-  pi.on('session_compact', event => {
+  pi.on('session_compact', (event, ctx) => {
     admitted = undefined
     acceptPrompt = undefined
+    const suggested = role === 'worker' ? (memory?.watch?.suggested ?? carriedWorker?.suggested) : (looks.map?.suggested ?? carried)
+    if (suggested) pi.appendEntry(suggestionEntry, { root: ctx.cwd, session: ctx.sessionManager.getSessionId(), role, suggested })
     if (role === 'worker') clearWorker()
     if (!enabled) return
     gauge = letGoGauge(event.reason !== 'manual')
+    carried = suggested
     mapFile = undefined
     looks = { ...looks, map: undefined, mapNotes: [] }
   })

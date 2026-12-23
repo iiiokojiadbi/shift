@@ -6,6 +6,7 @@ import type { Project } from './project'
 import { recordLabel } from './record-names'
 import { reviewChanges, type ReviewWatch, reviewWatch, shadowPrint, shadowShape } from './shadow'
 import { observeSources, type SourceWatch } from './sources'
+import { changeSuggestions, type DocumentEvents, retainPending, shownReviews, type SuggestionCursor, type Suggestions } from './suggestions'
 import { documentationSwitch } from './texts/prompts'
 import type { SessionFile } from './types'
 import { sourceOf } from './working'
@@ -95,11 +96,18 @@ export function sameDocumentBody(before: OutlinePrint, after: OutlinePrint) {
 }
 
 export type NavigationReceipt = AddressWatch & ({ previous: number; next: number; hints: ShadowHints } | { previous?: undefined })
-export type WorkerWatch = {
+export type WorkerWatch = SuggestionCursor & {
   root: string
+  replaced?: true
   mode?: MapMode
   sources?: SourceWatch
-  files: Record<string, ReviewWatch & AddressWatch & { stamp: string; print: OutlinePrint; navigation?: number }>
+  files: Record<string, ReviewWatch & AddressWatch & { stamp: string; print: OutlinePrint; navigation?: number; edited?: boolean }>
+}
+
+// Discard the previous history's map and observations, not the session's
+// reminder receipts. A new project or a new session starts without either.
+export function replacedWatch(watch?: WorkerWatch): WorkerWatch | undefined {
+  return watch?.suggested ? { root: watch.root, files: {}, replaced: true, suggested: watch.suggested } : undefined
 }
 
 // A successful write advances only the matching file in the writer's watch.
@@ -126,11 +134,15 @@ export function acknowledgeWorkerWrite(
   const stamp = key ? (project.working?.saved.get(key) ?? '') : ''
   return {
     ...watch,
+    ...(navigation?.previous !== undefined && watch.suggested
+      ? { suggested: retainPending(watch.suggested, { [path]: reviewWatch(navigation.hints) }) }
+      : {}),
     files: {
       ...watch.files,
       [path]: {
         ...old,
         stamp,
+        ...(shadow && before !== after ? { edited: true } : {}),
         print: outlinePrint(after, shadow || (hasAddresses(project) && knowledgePath(path))),
         addressVersion: navigation?.addressVersion,
         ...(navigation?.previous !== undefined
@@ -154,8 +166,11 @@ export async function workerChanges(
   previous?: WorkerWatch,
   allowed = workerAccess(project),
   current?: ShadowIndex,
+  editor = false,
+  reads?: string[],
 ) {
-  const old = previous?.root === project.root ? previous.files : undefined
+  const sameProject = previous?.root === project.root
+  const old = sameProject && !previous.replaced ? previous.files : undefined
   const files: WorkerWatch['files'] = Object.create(null)
   const check = contentCheck(old)
   const snapshot = project.settings.docs.shadow.length ? (current ?? (await shadowMapIndex(project))) : undefined
@@ -196,6 +211,9 @@ export async function workerChanges(
   const mode = mapMode(project)
   const rows: string[] = []
   const addresses: AddressNotices = []
+  const events: DocumentEvents = new Map()
+  let shown: Suggestions | undefined
+  if (editor && snapshot && reads) for (const path of reads) if (snapshot[path]?.shape) events.set(path, 'read')
   if (old) {
     const switched = previous?.mode
       ? previous.mode !== mode
@@ -220,6 +238,14 @@ export async function workerChanges(
         )
       } else if (prior.navigation !== undefined && prior.navigation !== entry.navigation)
         rows.push(`~ ${recordLabel(path, settings)} — navigation changed`)
+      if (editor && !switched && snapshot?.[path]?.shape) {
+        const titles = prior && shownReviews(prior.pending, entry.pending)
+        if (titles?.length) {
+          events.set(path, 'review')
+          ;(shown ??= {})[path] = titles
+        } else if (!prior) events.set(path, 'added')
+        else if (prior.edited || prior.print.hash !== entry.print.hash) events.set(path, 'edited')
+      }
       if (prior && snapshot?.[path]?.shape) {
         for (const change of reviewChanges(prior, snapshot[path]?.hints)) rows.push(`~ ${recordLabel(path, settings)} — ${change}`)
       }
@@ -251,12 +277,18 @@ export async function workerChanges(
     }
   }
   await addAddresses(project, rows, addresses)
+  const watch: WorkerWatch = { root: project.root, files, mode }
+  if (sameProject && previous.suggested) watch.suggested = retainPending(previous.suggested, files)
+  if (sameProject && previous.introPending) watch.introPending = true
+  const advice = snapshot && events.size ? await changeSuggestions(project, watch, snapshot, events, shown) : ''
   const priorSources = old ? previous?.sources : undefined
   const sources = check.due ? await observeSources(project, old ? (priorSources ?? {}) : undefined, rows) : priorSources
   check.finish(files)
   // An unchanged rewrite only updates the fast path in memory. A previously
   // visible path that became private must still be retired from the checkpoint.
   const persistWatch =
+    !!advice ||
+    watch.suggested !== previous?.suggested ||
     !old ||
     rows.length > 0 ||
     JSON.stringify(priorSources ?? {}) !== JSON.stringify(sources ?? {}) ||
@@ -266,10 +298,8 @@ export async function workerChanges(
     check.finish(old)
     return { watch: previous, notice: '', persistWatch }
   }
-  const notice = rows.length ? `Project knowledge updated. Reread affected sections before acting.\n${rows.join('\n')}` : ''
-  return {
-    watch: { root: project.root, files, mode, ...(sources && Object.keys(sources).length ? { sources } : {}) } satisfies WorkerWatch,
-    notice,
-    persistWatch,
-  }
+  const changes = rows.length ? `Project knowledge updated. Reread affected sections before acting.\n${rows.join('\n')}` : ''
+  const notice = changes && advice ? `${changes}\n${advice}` : changes || advice
+  if (sources && Object.keys(sources).length) watch.sources = sources
+  return { watch, notice, persistWatch }
 }

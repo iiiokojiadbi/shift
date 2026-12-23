@@ -1,0 +1,118 @@
+import { docPaths, shadowMapIndex, workerAccess } from './docs'
+import { measuredThreshold } from './hint'
+import { BOARD, EMPTY_BOARD, KNOWLEDGE, knowledgeGroup } from './layout'
+import { sourceInventory } from './mechanisms'
+import type { Project } from './project'
+import { recordLabel } from './record-names'
+import { reviewTargets } from './suggestions'
+import { PREPARE_REVIEW, remainingAdvice } from './texts/preparation'
+import type { Reading } from './types'
+
+async function documents(p: Project) {
+  const { docs } = p.settings
+  if (!docs.shadow.length) {
+    if (!docs.dirs.length) return 'Documents: no mapped sources.'
+    const paths = await docPaths(p.store, p.root, docs.dirs, docs.maxDepth, docs.exclude, true)
+    const visible = workerAccess(p)
+    let count = 0
+    for (const path of paths) if (await visible(path)) count++
+    return `Managed documents: ${count}.`
+  }
+  const index = await shadowMapIndex(p, undefined, 'review')
+  let count = 0,
+    missing = 0,
+    descriptions = 0,
+    sections = 0,
+    unavailable = 0
+  const pending: string[] = []
+  for (const [path, { hints, shape }] of Object.entries(index)) {
+    count++
+    if (!shape) {
+      unavailable++
+      continue
+    }
+    const reviews = hints?.reviews ?? []
+    if (reviews.length) pending.push(path)
+    const description = reviews.some(row => !row.title)
+    if (description) descriptions++
+    else if (!hints?.description) missing++
+    sections += reviews.length - Number(description)
+  }
+  const targets = await reviewTargets(p, index, pending)
+  return [
+    `Documents: ${count}${unavailable ? ` (${unavailable} unavailable). Counts below cover readable documents only` : ''}.`,
+    unavailable && unavailable === count
+      ? 'Descriptions and review counts unavailable.'
+      : `Without description: ${missing} (optional).\nReview: ${pending.length} documents, ${descriptions} descriptions, ${sections} section hints.`,
+    targets && `${targets}\nUse doc_outline for details. Check the current passage before keeping advice.`,
+  ]
+    .filter(Boolean)
+    .join('\n')
+}
+
+async function knowledge(p: Project) {
+  const counts = { runbook: 0, experience: 0, mechanism: 0 }
+  const visible = workerAccess(p)
+  if ((await p.store.listing?.(`${p.root}/${KNOWLEDGE}`)) === 'denied') return 'Knowledge count unavailable.'
+  for (const name of await p.store.list(`${p.root}/${KNOWLEDGE}`, 'file')) {
+    if (name.endsWith('.md') && (await visible(`${KNOWLEDGE}/${name}`))) counts[knowledgeGroup(name)]++
+  }
+  return `Knowledge: ${counts.runbook} runbooks, ${counts.experience} experience records, ${counts.mechanism} mechanisms.`
+}
+
+async function sources(p: Project) {
+  if (!p.store.nativeRecords) return ''
+  const rows = await sourceInventory(p, [], false)
+  if (!rows.length) return ''
+  const changed = new Set<string>(),
+    unavailable = new Set<string>()
+  const checks = new Set<string>()
+  const unmeasured = new Set<string>()
+  let unverified = 0
+  let measured = false
+  for (const row of rows) {
+    if (row.state === 'match') {
+      measured = true
+      continue
+    }
+    if (row.state === 'unverified') unverified++
+    checks.add(recordLabel(row.path, p.settings.files))
+    for (const source of row.sources) {
+      if (source.state === 'unverified') {
+        unmeasured.add(source.path)
+        continue
+      }
+      measured = true
+      if (source.state === 'unavailable') unavailable.add(source.path)
+      else if (source.state !== 'match' && source.state !== 'moved') changed.add(source.path)
+    }
+  }
+  const focus = [...checks].slice(0, 3).join(', ')
+  const counts = `${changed.size} changed, ${unavailable.size} unavailable.`
+  const summary = unmeasured.size
+    ? `Unmeasured source paths: ${unmeasured.size}.${measured ? ` Measured sources only: ${counts}` : ''}`
+    : `Sources: ${counts}`
+  return `Source checks: ${rows.length} bindings, ${checks.size} records to check, ${unverified} unverified bindings. ${summary}${focus ? ` Start with ${focus}.` : ''}`
+}
+
+// Only an explicit preparation inspects the project. It cannot accept a shift,
+// advance an observer, change a hint or confirm an explanation.
+export async function prepareShift(p: Project, reading?: () => Promise<Reading>) {
+  const sample = await reading?.().catch(() => undefined)
+  const threshold = sample && measuredThreshold(sample.window, sample.threshold ?? undefined)
+  const tokens = sample?.tokens
+  const remaining =
+    threshold !== undefined && tokens !== undefined && Number.isFinite(tokens) && tokens >= 0
+      ? Math.max(0, Math.floor(threshold - tokens))
+      : undefined
+  const lines = ['Shift preparation only. No shift requested.', remaining === undefined ? '' : remainingAdvice(remaining)]
+  if (p.problem) lines.push('Check project settings before reviewing records.')
+  else {
+    const board = await p.store.read(`${p.root}/${BOARD}`).catch(() => null)
+    lines.push(`Board: ${board === null ? 'missing or unavailable' : board.trim() === EMPTY_BOARD.trim() ? 'empty' : 'present'}.`)
+    lines.push(await documents(p).catch(() => 'Document check unavailable.'))
+    lines.push(await knowledge(p).catch(() => 'Knowledge count unavailable.'))
+    lines.push(await sources(p).catch(() => 'Source check unavailable.'))
+  }
+  return [...lines, PREPARE_REVIEW].filter(Boolean).join('\n')
+}

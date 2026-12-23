@@ -34,12 +34,14 @@ import {
   PROGRESS_PREFIX,
   type Project,
   promptRecords,
+  type ReadUpdate,
   type RecordCourier,
   refreshDocs,
   registerSub,
   renderSessionFiles,
   RESUME_COMMAND,
   resumeShift,
+  retainPending,
   savedShiftRole,
   SERVER_HINT,
   sessionFiles,
@@ -95,6 +97,7 @@ type HookState = {
   shells?: string[]
   turn?: string
   map?: MapPrints
+  mapOnly?: true
   docsSettings?: string
   warnings?: string[]
   reportedProblem?: string | null
@@ -217,7 +220,7 @@ async function contextFor(input: Fields, project: Project, state: HookState, res
     transcript &&
     state.context &&
     (await retainedContext(transcript, state.context, start.doctrine.slice(0, start.doctrine.indexOf('\n')), start.doctrine))
-  const fresh = !state.map || (event === 'SessionStart' && !kept)
+  const fresh = !state.map || state.mapOnly || (event === 'SessionStart' && !kept)
   const doctrineHash = fingerprint(start.doctrine)
   // A cached command skips the probe. Retain its last warning until the next probe.
   const warnings = start.rows.map(row => row.text)
@@ -259,8 +262,12 @@ async function contextFor(input: Fields, project: Project, state: HookState, res
   const files = await sessionFiles(project, { refresh: false, level: state.level })
   const { confirmed } = await mapEdits()
   state.mapOffset = nextMapOffset
-  const changes = await observeMap(project, fresh ? undefined : state.map, files, state.looks.docs ?? {}, confirmed, legacyStamps)
+  const reset = fresh && !state.mapOnly
+  const changes = await observeMap(project, reset ? undefined : state.map, files, state.looks.docs ?? {}, confirmed, legacyStamps)
   await records.delivered()
+  if (reset && state.map?.suggested) changes.prints.suggested = retainPending(state.map.suggested, changes.prints.documents)
+  if (state.mapOnly && changes.note) notes.push(changes.note)
+  delete state.mapOnly
   state.map = changes.prints
   let prepared: { doctrine: string; files: string | null } | undefined
   if (fresh) {
@@ -312,15 +319,10 @@ export function hookWrite(
   budget?: OwnerTotals,
   navigation?: NavigationReceipt,
 ) {
-  const db = new Database(`${file}.sqlite`, { readwrite: true })
-  try {
-    db.exec('PRAGMA busy_timeout = 10000')
-    db.exec('BEGIN IMMEDIATE')
-    const state = checkpoint(db)
-    if (state && state.root === project.root && checkpointRole(state) === 'worker') {
+  updateCheckpoint(file, project, state => {
+    if (checkpointRole(state) === 'worker') {
       state.watch = acknowledgeWorkerWrite(state.watch, project, path, before, after, budget, navigation)
-      saveCheckpoint(db, state)
-    } else if (state && state.root === project.root && checkpointRole(state) === 'main') {
+    } else if (checkpointRole(state) === 'main') {
       const { map, ...looks } = acknowledgeWrite(
         { ...state.looks, map: state.map },
         project,
@@ -331,7 +333,39 @@ export function hookWrite(
         budget,
         navigation,
       )
-      saveCheckpoint(db, { ...state, map, looks })
+      state.map = map
+      state.looks = looks
+    }
+  })
+}
+
+// A mid-turn start supplies the map baseline for subsequent tools, not
+// evidence of the first session block in the hook's own delivery channel.
+export function hookStarted(file: string, project: Project, prints: MapPrints) {
+  updateCheckpoint(file, project, state => {
+    if (checkpointRole(state) !== 'main' || state.map) return
+    state.map = prints
+    state.mapOnly = true
+  })
+}
+
+export function hookRead(file: string, project: Project, role: ShiftRole, change: Parameters<ReadUpdate>[0]) {
+  updateCheckpoint(file, project, state => {
+    if (checkpointRole(state) !== role) return
+    if (role === 'main' && state.map) state.map = change(state.map)
+    if (role === 'worker' && state.watch) state.watch = change(state.watch)
+  })
+}
+
+function updateCheckpoint(file: string, project: Project, change: (state: HookState) => void) {
+  const db = new Database(`${file}.sqlite`, { readwrite: true })
+  try {
+    db.exec('PRAGMA busy_timeout = 10000')
+    db.exec('BEGIN IMMEDIATE')
+    const state = checkpoint(db)
+    if (state?.root === project.root) {
+      change(state)
+      saveCheckpoint(db, state)
     }
     db.exec('COMMIT')
   } finally {
@@ -540,7 +574,7 @@ export async function runHook(
       role === 'worker' &&
       !child &&
       !known?.parentSession &&
-      (opening || tool === prefix + 'shift_record') &&
+      (opening || event === 'UserPromptSubmit' || event === 'PreToolUse') &&
       (await workerEditing(port, profile))
     if (input.hook_event_name === 'PreToolUse' && tool.startsWith(prefix) && !mayUseShiftTool(tool.slice(prefix.length), role, editor))
       return {
@@ -663,12 +697,14 @@ export async function runHook(
       ? await support(command === SHIFT_COMMAND || !known?.level || known.root !== root)
       : undefined
   const level = detected ?? (known?.root === root ? known.level : undefined) ?? (support ? 1 : 3)
-  if (shifting && (detected === 1 || !isShiftReview(fields(input.tool_input).review))) {
+  const preparing = shifting && fields(input.tool_input).action === 'prepare'
+  if (shifting && (detected === 1 || (!preparing && !isShiftReview(fields(input.tool_input).review)))) {
     return {
       hookSpecificOutput: {
         hookEventName: event,
         permissionDecision: 'deny',
-        permissionDecisionReason: isShiftReview(fields(input.tool_input).review) ? MEMORY_ONLY + ' ' + SERVER_HINT : SHIFT_REVIEW_REQUIRED,
+        permissionDecisionReason:
+          preparing || isShiftReview(fields(input.tool_input).review) ? MEMORY_ONLY + ' ' + SERVER_HINT : SHIFT_REVIEW_REQUIRED,
       },
     }
   }
@@ -765,7 +801,7 @@ export async function runHook(
         }
       }
     }
-    const firstSubmit = submit && !state.map
+    const firstSubmit = submit && (!state.map || state.mapOnly)
     const delivery = project.settings.enabled
       ? await contextFor(
           input,
