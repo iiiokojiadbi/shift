@@ -1,5 +1,5 @@
 import { workerAccess } from './docs'
-import { DIR, KNOWLEDGE } from './layout'
+import { DIR, GLOSSARY, KNOWLEDGE } from './layout'
 import { keepRecordsOut } from './privacy'
 import type { Project } from './project'
 import { agentName, recordFile } from './record-names'
@@ -45,6 +45,7 @@ export async function mechanismStatus(project: Project, path: string, text: stri
 
 // The resolved source, not the selector used to open it, determines the warnings.
 export async function readNotice(project: Project, path: string, text: string, range?: ReadRange | ReadRange[]) {
+  if (!path.startsWith(KNOWLEDGE + '/') && path !== GLOSSARY) return ''
   const notice = await sourceNotice(project, path, text, range)
   if (!isMechanism(path)) return notice
   const status = await mechanismStatus(project, path, text)

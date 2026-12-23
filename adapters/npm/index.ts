@@ -40,13 +40,11 @@ import {
   checkpointChanged,
   contentChars,
   countGrowth,
-  documentRead,
   dropWaiting,
   formatK,
   FRESH_GAUGE,
   FRESH_LOOKS,
   FRESH_LOOP,
-  fromRoot,
   gaugeStatus,
   HELD,
   hintOptions,
@@ -68,7 +66,6 @@ import {
   observeStart,
   OWNER_NOT_STARTED,
   ownerStarted,
-  readSuggestions,
   registerShift,
   renderSessionFiles,
   replacedWatch,
@@ -98,7 +95,6 @@ import {
   tasksView,
   TOOL,
   TOOLS,
-  WorkerBatch,
   workerEditing,
   type WorkerMemory,
   type WorkerWatch,
@@ -138,8 +134,8 @@ export default function shift(pi: ExtensionAPI): void {
   const profile = launchProfile('pi', startupPort(process.cwd()))
   let carried: Suggestions | undefined
   let carriedWorker: WorkerWatch | undefined
-  let workerBatch = new WorkerBatch()
-  async function knowledge(project: Project, saved?: WorkerMemory, reads?: string[]) {
+  const workerBatch = new Set<string>()
+  async function knowledge(project: Project, saved?: WorkerMemory) {
     return registerShift({
       knowledge: {
         role: child ? 'worker' : role,
@@ -148,7 +144,7 @@ export default function shift(pi: ExtensionAPI): void {
         tools: !child,
         notifyChanges: true,
       },
-    }).context(saved ?? carriedWorker, reads)
+    }).context(saved ?? carriedWorker)
   }
   const workerEntry = `${MOD}:worker-watch`
   const suggestionEntry = `${MOD}:document-receipts`
@@ -165,7 +161,7 @@ export default function shift(pi: ExtensionAPI): void {
     if (workerSession !== id) {
       workerSession = id
       carriedWorker = undefined
-      workerBatch = new WorkerBatch()
+      workerBatch.clear()
       pendingWorker = memory = undefined
       for (const entry of ctx.sessionManager.getBranch().toReversed()) {
         if (entry.type === 'compaction') break
@@ -187,7 +183,7 @@ export default function shift(pi: ExtensionAPI): void {
   }
   async function workerPrompt(ctx: ExtensionContext, project?: Project) {
     restoreWorker(ctx)
-    const block = await knowledge(project ?? (await branchProject(ctx)), memory, workerBatch.pending())
+    const block = await knowledge(project ?? (await branchProject(ctx)), memory)
     pendingWorker = block?.changed ? block.memory : undefined
     if (block?.notice) return { message: { customType: MOD, content: block.notice, display: false } }
   }
@@ -204,17 +200,15 @@ export default function shift(pi: ExtensionAPI): void {
     const project = await branchProject(ctx)
     const block = await knowledge(project, pendingWorker ?? memory)
     if (!block) return
-    if (pendingWorker) {
-      workerBatch.take()
-      rememberWorker(pendingWorker)
-    } else if (!block.notice && block.changed) rememberWorker(block.memory)
+    if (pendingWorker) rememberWorker(pendingWorker)
+    else if (!block.notice && block.changed) rememberWorker(block.memory)
     pendingWorker = undefined
     await observeContext(project, 'pi', workerSession, 'prompt', block.memory.observation)
     return { messages: [{ ...first, sections: { ...first.sections, shift_map: block.text } }, ...event.messages.slice(1)] }
   })
   function clearWorker() {
     carriedWorker = replacedWatch(memory?.watch ?? carriedWorker)
-    workerBatch = new WorkerBatch()
+    workerBatch.clear()
     pendingWorker = memory = undefined
   }
   function withNotes(event: ToolResultEvent, added: string[]) {
@@ -225,12 +219,9 @@ export default function shift(pi: ExtensionAPI): void {
   }
   async function workerTool(event: ToolResultEvent, ctx: ExtensionContext) {
     restoreWorker(ctx)
-    const file =
-      event.toolName === 'read' && !event.isError && typeof event.input.path === 'string' && editShared && !child
-        ? toolPath(ctx.cwd, event.input.path)
-        : undefined
-    if (!workerBatch.end(event.toolCallId, file ? fromRoot(ctx.cwd, file) : undefined)) return
-    const block = await knowledge(await branchProject(ctx), memory, workerBatch.take())
+    workerBatch.delete(event.toolCallId)
+    if (workerBatch.size) return
+    const block = await knowledge(await branchProject(ctx), memory)
     if (!block?.changed) return
     rememberWorker(block.memory)
     if (block.notice) return withNotes(event, [block.notice])
@@ -419,20 +410,6 @@ export default function shift(pi: ExtensionAPI): void {
             role,
             editShared,
             project: () => branchProject(ctx),
-            documentRead: (p, paths) =>
-              role === 'main'
-                ? documentRead(
-                    courierOf(ctx, async () => p),
-                    p,
-                    paths,
-                  )
-                : workerBatch.defer(paths)
-                  ? Promise.resolve('')
-                  : readSuggestions(p, paths, async change => {
-                      if (!memory?.watch || workerSession !== actor) return
-                      const watch = change(memory.watch)
-                      if (watch !== memory.watch) rememberWorker({ ...memory, watch })
-                    }),
             workerReceipt: async (...args) => {
               if (memory && workerSession === actor) rememberWorker({ ...memory, watch: acknowledgeWorkerWrite(memory.watch, ...args) })
             },
@@ -743,7 +720,7 @@ export default function shift(pi: ExtensionAPI): void {
     if (event.parentToolCallId !== undefined) return
     if (role === 'worker' && editShared) {
       restoreWorker(ctx)
-      workerBatch.begin(event.toolCallId)
+      workerBatch.add(event.toolCallId)
       return
     }
     if (!enabled) return
@@ -757,12 +734,10 @@ export default function shift(pi: ExtensionAPI): void {
     const path = (event.toolName === 'edit' || event.toolName === 'write') && !event.isError ? event.input.path : undefined
     const written = typeof path === 'string' ? toolPath(ctx.cwd, path) : undefined
     const courier = courierOf(ctx, once(ctx))
-    const file =
-      event.toolName === 'read' && !event.isError && typeof event.input.path === 'string' ? toolPath(ctx.cwd, event.input.path) : undefined
     const content = typeof event.input.content === 'string' ? event.input.content : undefined
     if (event.parentToolCallId !== undefined) {
       if (outside.has(event.parentToolCallId))
-        await nestedResult(courier, { read: file, written, content, shellWrite: event.toolName === 'bash' && !event.isError })
+        await nestedResult(courier, { written, content, shellWrite: event.toolName === 'bash' && !event.isError })
       else if (written !== undefined) await afterWrite(courier, written)
       return
     }
@@ -771,7 +746,6 @@ export default function shift(pi: ExtensionAPI): void {
     outside.delete(event.toolCallId)
     const added = await afterTool(courier, before, {
       own: OURS.has(event.toolName),
-      read: file,
       readOnly: READING.has(event.toolName),
       written,
       content,
@@ -785,7 +759,7 @@ export default function shift(pi: ExtensionAPI): void {
   // A call blocked before it ran has no result: it ends here, so the tools after it still know what runs.
   pi.on('tool_execution_end', async (event, ctx) => {
     if (role === 'worker') {
-      workerBatch.end(event.toolCallId)
+      workerBatch.delete(event.toolCallId)
       return
     }
     if (!enabled || !outside.has(event.toolCallId)) return

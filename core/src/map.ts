@@ -201,7 +201,7 @@ export async function observeMap(
 ): Promise<{ prints: MapPrints; note: string }> {
   const path = project.settings.files.shift
   const snapshot = project.settings.docs.shadow.length
-    ? ((files && takeShadowSnapshot(files)) ?? (await shadowMapIndex(project)))
+    ? ((files && takeShadowSnapshot(files)) ?? (await shadowMapIndex(project, undefined, 'observe')))
     : undefined
   if (snapshot) stamps = await docStamps(project, snapshot)
   // Always is a main-only presentation group. Compare the same unadorned
@@ -372,7 +372,7 @@ export async function observeMap(
       !recordPath(project, key) &&
       !omitted(project.settings.docs.exclude, key) &&
       !Object.hasOwn(prints.map, key) &&
-      (!visible || ((await visible(key)) && !(await project.store.exists(`${project.root}/${key}`))))
+      (!visible || ((await visible(key)) && !(await project.store.exists(`${project.root}/${key}`, 'checked').catch(() => true))))
     ) {
       if (snapshot) addresses.push({ index: -1, path: key, source: null, before: {} })
       if (confirmed?.(key, null, previous?.documents?.[key]?.content)) continue

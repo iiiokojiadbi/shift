@@ -287,7 +287,7 @@ test('range reads use slash-separated project keys on drives and shares without 
   expect(toolPath('/p', 'docs/a\\b.md')).toBe('/p/docs/a\\b.md')
 })
 
-test('OMP range reads share one receipt with nested results and Shift batches but not errors or shell calls', async () => {
+test('OMP range reads, nested results and Shift batches are quiet until a document changes', async () => {
   const root = await project('Range')
   await writeFile(join(root, '.shift/settings.toml'), '[docs]\ndirs=[]\nshadow=["docs"]\n')
   const h = host(root)
@@ -310,7 +310,7 @@ test('OMP range reads share one receipt with nested results and Shift batches bu
     parentToolCallId: 'batch',
     isError: false,
   })
-  expect(JSON.stringify(await h.emit('tool_result', { ...parent, isError: false }))).toContain('No navigation hints: docs/example.md')
+  expect(await h.emit('tool_result', { ...parent, isError: false })).toBeUndefined()
   expect(await result('read')).not.toContain('navigation hints:')
   const blocked = { toolCallId: 'blocked', toolName: 'bash', input: {} }
   for (let i = 0; i < 2; i++) {
@@ -854,14 +854,15 @@ echo '{"address":"t2","parent":"t1","state":"live"}'
       return JSON.stringify((await h.emit('tool_result', { ...parent, isError: false })) ?? '')
     }
     const firstBatch = await batch()
-    expect(firstBatch).toContain('No navigation hints: docs/example.md, docs/other.md')
+    expect(firstBatch).not.toContain('No navigation hints:')
     expect(firstBatch).not.toContain('Project knowledge updated')
     const successful = { toolCallId: 'a', toolName: 'read', input: { path: 'docs/retry.md' } }
     await h.emit('tool_call', successful)
     await h.emit('tool_call', { toolCallId: 'b', toolName: 'bash', input: {} })
+    await writeFile(join(root, 'docs/retry.md'), '# Revised')
     await h.emit('tool_result', { ...successful, isError: false })
     await h.emit('tool_execution_end', { toolCallId: 'b' })
-    const expected = 'No navigation hints: docs/retry.md'
+    const expected = 'Edited: docs/retry.md'
     expect(await h.note()).toContain(expected)
     expect(await h.note()).toContain(expected)
     await h.emit('context', { messages: [] })

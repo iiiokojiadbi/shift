@@ -258,7 +258,7 @@ test('a native child loses owner tools at the first prompt and cannot claim the 
   }
 })
 
-test('a completed file read appends one suggestion to its own chat and keeps it across reload', async () => {
+test('a completed file read stays quiet across chats, reload and compaction', async () => {
   const root = await scratch('read-advice')
   const storage = new Map<string, unknown>()
   const filePath = join(root, 'docs/guide.md')
@@ -274,7 +274,7 @@ test('a completed file read appends one suggestion to its own chat and keeps it 
     await host.send('execute.after', done)
     return JSON.stringify(done.result.content)
   }
-  expect(await read('reader', false)).toContain('No navigation hints: docs/guide.md')
+  expect(await read('reader', false)).not.toContain('navigation hints:')
   await host.close()
   host = await setup(root, storage)
   expect(await read('reader')).not.toContain('navigation hints:')
@@ -282,7 +282,7 @@ test('a completed file read appends one suggestion to its own chat and keeps it 
   await host.close()
   host = await setup(root, storage)
   expect(await read('reader')).not.toContain('navigation hints:')
-  expect(await read('other')).toContain('No navigation hints: docs/guide.md')
+  expect(await read('other')).not.toContain('navigation hints:')
   expect((await host.tools.get('shift')!.execute({ action: 'prepare' }, { sessionID: 'reader' })).content).toContain(
     'Without description: 1',
   )
@@ -323,7 +323,7 @@ async function cancelledReview(host: Awaited<ReturnType<typeof setup>>, root: st
   expect(edited).not.toContain('not necessarily this conversation')
 }
 
-async function queuedSections(host: Awaited<ReturnType<typeof setup>>, root: string) {
+async function queuedSections(host: Awaited<ReturnType<typeof setup>>, root: string, history: Map<string, OwnerMessage[]>) {
   const sessionID = 'sections'
   const path = 'docs/sections.md'
   const first = 'Check the local service configuration before starting the job or assigning a new port.'
@@ -399,6 +399,22 @@ async function queuedSections(host: Awaited<ReturnType<typeof setup>>, root: str
   expect(merged.match(/Cleanup — needs review/g)).toHaveLength(1)
   expect(merged).not.toMatch(/Finish — needs review|sections\.md → Guide → Finish/)
   expect(await read()).not.toMatch(/Hints to review|needs review/)
+
+  await write(first, second)
+  await annotate('Guide → Start')
+  await host.prompt(sessionID)
+  await write('Wait for approval.', second)
+  expect(await queue('cancel-first')).toContain('Start — needs review')
+  await write('Wait for approval.', 'No upload.')
+  const accepted = await queue('accept-second')
+  expect(accepted).toContain('Finish — needs review')
+  await host.notify('session.inbox.cancelled', sessionID, { inboxID: 'cancel-first' })
+  history.set(sessionID, [ownerMessage('accept-second', accepted)])
+  await host.context(sessionID)
+  const recovered = await host.prompt(sessionID)
+  expect(recovered).toContain('Guide → Start')
+  expect(recovered).not.toContain('Guide → Finish')
+  expect(await read()).not.toMatch(/Hints to review|needs review/)
 }
 
 async function firstReminder(host: Awaited<ReturnType<typeof setup>>, root: string, sessionID: string) {
@@ -421,30 +437,33 @@ async function firstReminder(host: Awaited<ReturnType<typeof setup>>, root: stri
   }
   await writeFile(join(root, 'docs/new-first.md'), '# New')
   expect(await send('first')).toContain('New: docs/new-first.md')
+  expect(await read('docs/first.md')).not.toContain('navigation hints:')
+  await writeFile(join(root, 'docs/first.md'), '# Changed')
   const delivered = await read('docs/first.md')
-  expect(delivered).toContain('No navigation hints: docs/first.md')
+  expect(delivered).toContain('Edited: docs/first.md')
   expect(delivered).toContain('not necessarily this conversation')
   await cancel('first')
   const retry = await host.prompt(sessionID)
   expect(retry).toContain('New: docs/new-first.md')
   expect(retry).not.toContain('not necessarily this conversation')
   expect(await read('docs/retry-read.md', true)).not.toContain('navigation hints:')
-  expect(await send('deferred')).toContain('No navigation hints: docs/retry-read.md')
+  await writeFile(join(root, 'docs/retry-read.md'), '# Changed')
+  expect(await send('deferred')).toContain('Edited: docs/retry-read.md')
   expect(await read('docs/first.md')).not.toContain('navigation hints:')
   await cancel('deferred')
-  expect(await host.prompt(sessionID)).toContain('No navigation hints: docs/retry-read.md')
-  expect(await host.prompt(sessionID)).not.toContain('navigation hints:')
+  expect(await host.prompt(sessionID)).toContain('Edited: docs/retry-read.md')
+  expect(await host.prompt(sessionID)).not.toContain('Edited: docs/retry-read.md')
   expect(await read('docs/retry-read.md')).not.toContain('navigation hints:')
   await writeFile(join(root, 'docs/old-read.md'), '# Old read')
   await host.notify('session.compaction.ended', sessionID)
   await host.context(sessionID)
   await read('docs/old-read.md', true)
-  expect(await send('before-compact')).toContain('No navigation hints: docs/old-read.md')
+  expect(await send('before-compact')).not.toContain('No navigation hints:')
   await cancel('before-compact')
   await host.notify('session.compaction.ended', sessionID)
   await host.context(sessionID)
   expect(await host.prompt(sessionID)).not.toContain('No navigation hints: docs/old-read.md')
-  expect(await read('docs/old-read.md')).toContain('No navigation hints: docs/old-read.md')
+  expect(await read('docs/old-read.md')).not.toContain('No navigation hints:')
 }
 
 async function queuedDocuments(
@@ -628,7 +647,7 @@ test('a queued document reminder belongs to one main input until acceptance or c
     await firstReminder(host, root, 'main')
     await queuedDocuments(host, root, 'main', history)
     await cancelledReview(host, root)
-    await queuedSections(host, root)
+    await queuedSections(host, root, history)
   } finally {
     await host.close()
   }
@@ -669,7 +688,7 @@ test.skipIf(process.platform === 'win32')(
       }
       await host.context(sessionID)
       await firstReminder(host, root, sessionID)
-      expect(await tool('read', 'docs/a.md')).toContain('No navigation hints: docs/a.md')
+      expect(await tool('read', 'docs/a.md')).not.toContain('No navigation hints:')
       await host.notify('session.compaction.ended', sessionID, { reason: 'auto' })
       await host.context(sessionID)
       await writeFile(join(root, 'docs/b.md'), '# B')
@@ -677,7 +696,7 @@ test.skipIf(process.platform === 'win32')(
       expect(await tool('read', 'docs/a.md')).not.toContain('No navigation hints:')
       await queuedDocuments(host, root, sessionID, history)
       await cancelledReview(host, root)
-      await queuedSections(host, root)
+      await queuedSections(host, root, history)
     } finally {
       await host.close()
     }

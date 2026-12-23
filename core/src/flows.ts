@@ -473,14 +473,15 @@ export function takeShadowSnapshot(files: SessionFile[]) {
 }
 
 // What comes into every session: SHIFT.md with a fresh map of the docs, USER.md, GLOSSARY.md, with
-// paths from the project's root; none when the mod is off here. `refresh: false` reads them as they are, writing nothing.
+// paths from the project's root; none when the mod is off here. A preview
+// (false) never retires hints. Hosts that already refreshed use 'observe'.
 export async function sessionFiles(
   project: Project,
-  { refresh = true, role = 'main', level = 3 }: { refresh?: boolean; role?: 'main' | 'worker'; level?: SupportLevel } = {},
+  { refresh = true, role = 'main', level = 3 }: { refresh?: boolean | 'observe'; role?: 'main' | 'worker'; level?: SupportLevel } = {},
 ): Promise<SessionFile[]> {
   if (!project.settings.enabled || (await staleLayout(project)) !== null) return []
-  if (role === 'main' && refresh) await refreshDocs(project)
-  const snapshot = project.settings.docs.shadow.length ? await shadowMapIndex(project) : undefined
+  if (role === 'main' && refresh === true) await refreshDocs(project)
+  const snapshot = project.settings.docs.shadow.length ? await shadowMapIndex(project, undefined, refresh ? 'observe' : 'map') : undefined
   const files = await sharedRecords(project, role, role === 'worker' ? workerAccess(project) : undefined, snapshot)
   if (project.started) includeRules(project, files, userRules(role === 'worker' ? 'read' : level))
   if (snapshot) deliveredShadow.set(files, snapshot)
@@ -496,25 +497,17 @@ function includeRules(project: Project, files: SessionFile[], rules: string) {
 }
 
 // Workers read published records without refreshing the map or loading main-only extras.
-export type KnowledgeOptions = { tools?: boolean; notifyChanges?: boolean; editShared?: boolean; reads?: string[] }
+export type KnowledgeOptions = { tools?: boolean; notifyChanges?: boolean; editShared?: boolean }
 
 export async function readWorkerContext(project: Project, previous?: WorkerWatch, options?: KnowledgeOptions, reuseFiles = false) {
   if (!project.started || !project.settings.enabled || (await staleLayout(project)) !== null) return null
   const allowed = workerAccess(project)
-  const snapshot = project.settings.docs.shadow.length ? await shadowMapIndex(project) : undefined
+  const snapshot = project.settings.docs.shadow.length ? await shadowMapIndex(project, undefined, 'observe') : undefined
   const shared = await sharedRecords(project, 'worker', allowed, snapshot, reuseFiles)
   const changes =
     options && !options.notifyChanges
       ? { watch: undefined, notice: '', persistWatch: false }
-      : await workerChanges(
-          project,
-          shared,
-          previous,
-          allowed,
-          snapshot,
-          options?.editShared && options.tools !== false,
-          options?.reads,
-        ).catch(() => ({
+      : await workerChanges(project, shared, previous, allowed, snapshot, options?.editShared && options.tools !== false).catch(() => ({
           watch: previous,
           notice: '',
           persistWatch: false,

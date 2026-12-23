@@ -73,7 +73,6 @@ export function guideText(settings: Settings, section: (typeof GUIDE_SECTIONS)[n
 // What a call knows beyond its arguments; the adapter fills it from the harness. What costs a read is asked for
 // only by the tool that needs it: the guide uses configured paths, the status reads no files.
 export type KnowledgeCall = {
-  documentRead?: import('./suggestions').ReadReceipt
   project: () => Promise<Project>
   role: ShiftRole
   host?: ContextHost
@@ -227,11 +226,6 @@ async function readDocuments(project: Project, call: KnowledgeCall, raw: Record<
           )
         : (label ?? recordLabel(block.path, project.settings.files))
     results.push(batch ? `${header}\n${block.text}` : block.text)
-  }
-  if (call.documentRead && !call.subagent && (call.role === 'main' || call.editShared) && project.settings.docs.shadow.length) {
-    const paths = rows.flatMap(row => (typeof row === 'string' ? [] : [row.path]))
-    const note = await call.documentRead(project, paths).catch(() => '')
-    if (note) results.push(note)
   }
   return results.join('\n\n')
 }
@@ -513,7 +507,7 @@ export function shownTools(
 // What the agent is told when it starts Shift, or finds it running: the word, then the doctrine and the session's
 // files as the next session start will give them, so the rest of this turn follows the same rules.
 async function sessionBlock(project: Project, word: string, { host, level = 3, mapHash }: ToolCall) {
-  const loaded = await sessionFiles(project, { refresh: false, level })
+  const loaded = await sessionFiles(project, { refresh: 'observe', level })
   const files = renderSessionFiles(loaded, await taskCounts(project))
   const doctrine = sessionDoctrine(project.settings, level).doctrineBody
   if (host) await observeContext(project, host, project.actor, 'shift-start', { role: 'main', doctrine, files })

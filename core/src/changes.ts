@@ -101,7 +101,10 @@ export type WorkerWatch = SuggestionCursor & {
   replaced?: true
   mode?: MapMode
   sources?: SourceWatch
-  files: Record<string, ReviewWatch & AddressWatch & { stamp: string; print: OutlinePrint; navigation?: number; edited?: boolean }>
+  files: Record<
+    string,
+    ReviewWatch & AddressWatch & { stamp: string; print: OutlinePrint; navigation?: number; edited?: boolean; retryReview?: boolean }
+  >
 }
 
 // Discard the previous history's map and observations, not the session's
@@ -167,13 +170,12 @@ export async function workerChanges(
   allowed = workerAccess(project),
   current?: ShadowIndex,
   editor = false,
-  reads?: string[],
 ) {
   const sameProject = previous?.root === project.root
   const old = sameProject && !previous.replaced ? previous.files : undefined
   const files: WorkerWatch['files'] = Object.create(null)
   const check = contentCheck(old)
-  const snapshot = project.settings.docs.shadow.length ? (current ?? (await shadowMapIndex(project))) : undefined
+  const snapshot = project.settings.docs.shadow.length ? (current ?? (await shadowMapIndex(project, undefined, 'observe'))) : undefined
   const stamps = await docStamps(project, snapshot)
   const settings = project.settings.files
   for (const path of [settings.owner, settings.glossary, settings.shift]) delete stamps[path]
@@ -191,7 +193,13 @@ export async function workerChanges(
     const shadow = snapshot && !path.startsWith(`${KNOWLEDGE}/`)
     const navigation = shadow ? textFingerprint(stamp.split('#')[1] ?? '') : undefined
     const shape = snapshot?.[path]?.shape
-    if ((!check.due || shape) && prior?.stamp === stamp && prior.navigation === navigation && (!shape || prior.print.hash === shape.hash)) {
+    if (
+      (!check.due || shape) &&
+      prior?.stamp === stamp &&
+      !prior.retryReview &&
+      prior.navigation === navigation &&
+      (!shape || prior.print.hash === shape.hash)
+    ) {
       files[path] = prior
       continue
     }
@@ -213,7 +221,6 @@ export async function workerChanges(
   const addresses: AddressNotices = []
   const events: DocumentEvents = new Map()
   let shown: Suggestions | undefined
-  if (editor && snapshot && reads) for (const path of reads) if (snapshot[path]?.shape) events.set(path, 'read')
   if (old) {
     const switched = previous?.mode
       ? previous.mode !== mode
@@ -244,6 +251,7 @@ export async function workerChanges(
           events.set(path, 'review')
           ;(shown ??= {})[path] = titles
         } else if (!prior) events.set(path, 'added')
+        else if (prior.retryReview && entry.pending?.length) events.set(path, 'review')
         else if (prior.edited || prior.print.hash !== entry.print.hash) events.set(path, 'edited')
       }
       if (prior && snapshot?.[path]?.shape) {
@@ -266,7 +274,10 @@ export async function workerChanges(
     for (const path of Object.keys(old)) {
       if (Object.hasOwn(files, path) || !(await allowed(path, false))) continue
       if (path === settings.shift && old[path]?.print.hash === generated) continue
-      if ((await project.store.exists(`${project.root}/${path}`)) && ![settings.owner, settings.glossary, settings.shift].includes(path)) {
+      if (
+        (await project.store.exists(`${project.root}/${path}`, 'checked').catch(() => true)) &&
+        ![settings.owner, settings.glossary, settings.shift].includes(path)
+      ) {
         const prior = old[path]
         if (prior) files[path] = prior
       } else {

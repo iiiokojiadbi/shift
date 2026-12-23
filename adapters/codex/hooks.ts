@@ -34,7 +34,6 @@ import {
   PROGRESS_PREFIX,
   type Project,
   promptRecords,
-  type ReadUpdate,
   type RecordCourier,
   refreshDocs,
   registerSub,
@@ -259,7 +258,7 @@ async function contextFor(input: Fields, project: Project, state: HookState, res
   const alreadyReported = problem && (state.reportedProblem === problem || recordNotes.some(note => note.includes(problem)))
   const notes = changedWarnings.filter(row => fresh || !problem || !alreadyReported || !row.includes(problem))
   state.reportedProblem = problem
-  const files = await sessionFiles(project, { refresh: false, level: state.level })
+  const files = await sessionFiles(project, { refresh: 'observe', level: state.level })
   const { confirmed } = await mapEdits()
   state.mapOffset = nextMapOffset
   const reset = fresh && !state.mapOnly
@@ -346,14 +345,6 @@ export function hookStarted(file: string, project: Project, prints: MapPrints) {
     if (checkpointRole(state) !== 'main' || state.map) return
     state.map = prints
     state.mapOnly = true
-  })
-}
-
-export function hookRead(file: string, project: Project, role: ShiftRole, change: Parameters<ReadUpdate>[0]) {
-  updateCheckpoint(file, project, state => {
-    if (checkpointRole(state) !== role) return
-    if (role === 'main' && state.map) state.map = change(state.map)
-    if (role === 'worker' && state.watch) state.watch = change(state.watch)
   })
 }
 

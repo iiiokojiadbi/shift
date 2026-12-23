@@ -56,6 +56,7 @@ export function archiveStore(db, transaction) {
   return {
     ...buckets,
     addressFiles: () => db.getRange({ start: 'address-file:', end: 'address-file;', transaction }),
+    shadowKeys: () => db.getKeys({ start: 'shadow:', end: 'shadow;', transaction }),
     dropAddress: number => db.removeSync('address-file:' + number),
     proof: key => db.get(key, { transaction }),
     setProof: (key, value) => db.putSync(key, value),

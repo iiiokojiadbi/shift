@@ -185,6 +185,33 @@ async function prepareHint(request, file) {
   return (await request({ action: 'shadow-inspect', file, prepare: true })).prepared
 }
 
+test('an empty CLI map lists visible roots; deleting a document preserves the private backup history', async () => {
+  const { root, dir, run } = await setup()
+  const settings = '[docs]\ndirs=[]\nshadow=["manual", "guide.md", "extra.txt"]\nexclude=["extra.txt"]\n'
+  writeFileSync(join(dir, 'settings.toml'), settings)
+  const map = () => execFileSync(process.execPath, [cli, 'map'], { cwd: root, encoding: 'utf8' })
+  assert.match(map(), /Shadow Docs maps `manual\/`, `guide.md`\. No documents yet\./)
+  assert.doesNotMatch(map(), /extra\.txt/)
+  const file = 'guide.md'
+  const body = '# Guide\nPrivate content never backed up.'
+  const request = call(root)
+  writeFileSync(join(root, file), body)
+  run(root, 'backup', 'enable')
+  await request({ action: 'shadow-write', file, revision: (await prepareHint(request, file)).revision, text: 'Earlier advice' })
+  run(root, 'backup', 'sync')
+  const { repository } = info(dir)
+  const saved = git(repository, 'rev-parse', 'HEAD').trim()
+  rmSync(join(root, file))
+  const { missing } = await request({ action: 'shadow-list', paths: [], metadata: true, scan: true })
+  assert.equal(await request({ action: 'shadow-retire', missing, expected: { settings } }), 1)
+  run(root, 'backup', 'sync')
+  assert.notEqual(git(repository, 'rev-parse', 'HEAD').trim(), saved)
+  assert.match(git(repository, 'show', saved), /Earlier advice/)
+  assert.doesNotMatch(git(repository, 'log', '-p'), /Private content never backed up/)
+  writeFileSync(join(root, file), body)
+  assert.doesNotMatch(map(), /Earlier advice/)
+})
+
 test('Shadow Docs backup retains authored hints without the source and requires review in a different tree', async () => {
   const { root, dir, parent, run } = await setup()
   const file = 'guide.md'

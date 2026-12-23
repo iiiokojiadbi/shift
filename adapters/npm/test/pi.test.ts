@@ -123,7 +123,7 @@ function load(root: string, chars = 200_000, entries?: () => unknown[]) {
   }
 }
 
-test('pi carries document advice after a successful read, not the failed attempt or a second read', async () => {
+test('pi does not suggest hints for a read and still reports nested writes', async () => {
   const root = await project({
     '.shift/BOARD.md': BOARD,
     '.shift/settings.toml': '[docs]\ndirs=[]\nshadow=["docs"]',
@@ -138,7 +138,7 @@ test('pi carries document advice after a successful read, not the failed attempt
     return JSON.stringify((await h.on('tool_result', { ...event, isError })) ?? '')
   }
   expect(await result(true)).not.toContain('navigation hints:')
-  expect(await result(false)).toContain('No navigation hints: docs/guide.md')
+  expect(await result(false)).not.toContain('navigation hints:')
   expect(await result(false)).not.toContain('navigation hints:')
   const blocked = { toolName: 'bash', toolCallId: 'blocked', input: {} }
   for (let i = 0; i < 2; i++) {
@@ -760,7 +760,7 @@ test('a pi child process receives the map while keeping its own tools and system
   }
 })
 
-test.skipIf(process.platform === 'win32')('a blocked sibling leaves the editor read for delivery, not system composition', async () => {
+test.skipIf(process.platform === 'win32')('a blocked sibling leaves a real edit for delivery, not system composition', async () => {
   const root = await project({ '.shift/BOARD.md': BOARD, '.shift/settings.toml': '[docs]\ndirs=[]\nshadow=["docs"]', 'docs/a.md': '# A' })
   const bin = await scratch('pi-worker')
   await writeFile(join(bin, 'hc'), `#!/bin/sh\necho '{"address":"t2","parent":"t1","state":"live"}'\n`, { mode: 0o755 })
@@ -781,12 +781,13 @@ test.skipIf(process.platform === 'win32')('a blocked sibling leaves the editor r
     const other = { toolName: 'bash', toolCallId: 'blocked', input: {}, content: [] }
     await h.on('tool_call', read)
     await h.on('tool_call', other)
+    await writeFile(join(root, 'docs/a.md'), '# Revised')
     expect(await h.on('tool_result', read)).toBeUndefined()
     await h.on('tool_execution_end', other)
     await h.on('context_with_system', { messages })
     const next = { ...other, toolCallId: 'next' }
     await h.on('tool_call', next)
-    expect(JSON.stringify(await h.on('tool_result', next))).toContain('No navigation hints: docs/a.md')
+    expect(JSON.stringify(await h.on('tool_result', next))).toContain('Edited: docs/a.md')
     await h.on('session_shutdown')
   } finally {
     for (const [key, value] of Object.entries(saved))

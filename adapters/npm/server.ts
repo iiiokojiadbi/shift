@@ -35,11 +35,9 @@ import {
   contentChars,
   countGrowth,
   discarded,
-  documentRead,
   FRESH_GAUGE,
   FRESH_LOOKS,
   FRESH_LOOP,
-  fromRoot,
   gaugeStatus,
   HELD_NOTE,
   hintOptions,
@@ -57,7 +55,6 @@ import {
   observeStart,
   OWNER_NOT_STARTED,
   ownerStarted,
-  readSuggestions,
   refreshDocs,
   registerShift,
   registerSub,
@@ -98,7 +95,6 @@ import {
   TOOL,
   TOOLS,
   unassistedInstructions,
-  WorkerBatch,
   workerEditing,
   type WorkerMemory,
   type WorkerWatch,
@@ -135,19 +131,28 @@ type WorkerOffer = {
   notice: string
   patch: WorkerPatch
   reservedUntil?: number
-  reads?: string[]
   added?: string[]
   edited?: string[]
 }
 type WorkerCarry = WorkerWatch & { offers?: WorkerOffer[] }
-type WorkerState = WorkerMemory & { offers?: WorkerOffer[]; retryReads?: string[] }
+type WorkerState = WorkerMemory & { offers?: WorkerOffer[] }
 
-// Unlike a change on disk, a read cannot be rediscovered by the next scan.
-function retryWorkerReads(state: WorkerState, offer: WorkerOffer) {
-  const reads = offer.reads?.filter(path => Object.hasOwn(offer.patch.suggested, path))
-  if (reads?.length) state.retryReads = state.retryReads ? state.retryReads.concat(reads) : reads
+// Compaction or a later edit may have advanced the file baseline before
+// the inbox rejected the notice. Only retry reviews that are still pending.
+function retryWorkerChanges(state: WorkerState, offer: WorkerOffer) {
   const files = state.watch?.files
   if (!files) return
+  for (const [path, titles] of Object.entries(offer.patch.suggested)) {
+    if (!titles.length) continue
+    // The next admission can replace the accepted file with a snapshot
+    // that already includes this review, without owning its receipt.
+    const file = files[path]
+    if (file?.pending?.length) files[path] = { ...file, retryReview: true }
+    for (const other of state.offers ?? []) {
+      const queued = other.patch.files[path]
+      if (other !== offer && queued?.pending?.length) other.patch.files[path] = { ...queued, retryReview: true }
+    }
+  }
   for (const path of offer.added ?? []) if (offer.patch.suggested[path]) delete files[path]
   for (const path of offer.edited ?? []) {
     const file = files[path]
@@ -168,10 +173,6 @@ function workerCarry(saved?: WorkerState): WorkerCarry | undefined {
     if (Object.keys(suggested).length) offers.push({ ...offer, patch: { files: {}, suggested } })
   }
   return { ...(carry ?? { root: watch.root, files: {}, replaced: true }), offers }
-}
-
-function workerReads(state: WorkerState, reads?: string[]) {
-  return state.retryReads && reads ? state.retryReads.concat(reads) : (state.retryReads ?? reads)
 }
 
 // Compare against offered changes, but persist only the paths each prompt
@@ -376,7 +377,7 @@ const plugin: Definition = {
         .catch(() => undefined)
     }
     const outside = new Map<string, Note[]>()
-    const editorBatches = new Map<string, WorkerBatch>()
+    const editorBatches = new Map<string, Set<string>>()
     const workerPrompts = new Map<string, Promise<void>>()
     let stopped = false
 
@@ -754,7 +755,7 @@ const plugin: Definition = {
         const message = messages.find(m => m.type === 'user' && m.id === offer.messageID)
         if (!message && (!offer.reservedUntil || Date.now() < offer.reservedUntil)) return true
         if (message?.type === 'user' && message.text.includes(offer.notice)) commitWorkerPatch(state, offer.patch, offer)
-        else retryWorkerReads(state, offer)
+        else retryWorkerChanges(state, offer)
         return false
       })
       if (remaining.length !== state.offers.length) {
@@ -915,7 +916,7 @@ const plugin: Definition = {
       for (const row of session.rows.splice(0)) await tell(event.sessionID, row.text, row.level)
       if (session.block === undefined) {
         if (!(await staleLayout(project))) await refreshDocs(project, { tocs: false })
-        const files = await sessionFiles(project, { refresh: false })
+        const files = await sessionFiles(project, { refresh: 'observe' })
         session.block = {
           doctrine: sessionDoctrine(project.settings).doctrine,
           files: renderSessionFiles(files, await taskCounts(project)),
@@ -975,12 +976,9 @@ const plugin: Definition = {
         const offer = async () => {
           const saved = await workerState(sessionID)
           if (!saved) return
-          const batch = editorBatches.get(sessionID)
-          const pending = batch?.pending()
-          const reads = workerReads(saved, pending)
           const watch = workerView(saved)
           const editor = await canEdit(sessionID)
-          const block = await registerSub(project, editor).context({ ...saved, watch }, reads)
+          const block = await registerSub(project, editor).context({ ...saved, watch })
           if (!block) return
           if (block.notice && event.messageID && watch && block.memory.watch) {
             const offers = saved.offers?.filter(o => o.reservedUntil !== undefined) ?? []
@@ -995,13 +993,11 @@ const plugin: Definition = {
               if (file && !old) (proposal.added ??= []).push(path)
               else if (file && old && !titles.length && (old.edited || old.print.hash !== file.print.hash))
                 (proposal.edited ??= []).push(path)
-              else (proposal.reads ??= []).push(path)
             }
             offers.push(proposal)
-            await keep(workerKey(sessionID), { ...saved, offers, retryReads: undefined })
-          } else if (block.changed || saved.retryReads) await keep(workerKey(sessionID), workerUpdate(saved, watch, block.memory))
+            await keep(workerKey(sessionID), { ...saved, offers })
+          } else if (block.changed) await keep(workerKey(sessionID), workerUpdate(saved, watch, block.memory))
           if (block.notice) event.prompt.text += '\n\n' + block.notice
-          if (pending && editorBatches.get(sessionID)?.pending() === pending) editorBatches.delete(sessionID)
         }
         return updateWorker(sessionID, offer)
       }
@@ -1132,8 +1128,8 @@ const plugin: Definition = {
         return
       if (await apart(event.sessionID)) {
         if (await canEdit(event.sessionID)) {
-          const batch = editorBatches.get(event.sessionID) ?? new WorkerBatch()
-          batch.begin(event.id)
+          const batch = editorBatches.get(event.sessionID) ?? new Set<string>()
+          batch.add(event.id)
           editorBatches.set(event.sessionID, batch)
         }
         return
@@ -1164,26 +1160,21 @@ const plugin: Definition = {
       }
       const input = event.input as { path?: unknown; filePath?: unknown }
       const source = input.path ?? input.filePath
-      const file = done && event.tool === 'read' && typeof source === 'string' ? toolPath(root, source) : undefined
       const path = done !== null && WRITING.has(event.tool) ? source : undefined
       const written = typeof path === 'string' ? toolPath(root, path) : undefined
       const role = await sessionRole(sessionID)
       if (role !== 'main') {
         const batch = editorBatches.get(sessionID)
-        const last = !batch || batch.end(event.id, file ? fromRoot(root, file) : undefined)
-        if (role === 'worker' && last && event.status === 'completed') {
-          editorBatches.delete(sessionID)
-          const reads = batch ? batch.take() : file ? [fromRoot(root, file)] : undefined
+        batch?.delete(event.id)
+        if (!batch?.size) editorBatches.delete(sessionID)
+        if (role === 'worker' && !batch?.size && event.status === 'completed') {
           await updateWorker(sessionID, async () => {
             const saved = await workerState(sessionID)
             if (!saved) return
             const watch = workerView(saved)
-            const block = await registerSub(await projectAt(root, sessionID), await canEdit(sessionID)).context(
-              { ...saved, watch },
-              workerReads(saved, reads),
-            )
+            const block = await registerSub(await projectAt(root, sessionID), await canEdit(sessionID)).context({ ...saved, watch })
             if (block?.notice) appendNotes([block.notice])
-            if (block && (block.changed || saved.retryReads)) await keep(workerKey(sessionID), workerUpdate(saved, watch, block.memory))
+            if (block?.changed) await keep(workerKey(sessionID), workerUpdate(saved, watch, block.memory))
           })
         }
         if (written !== undefined && (await parentOf(sessionID))) {
@@ -1204,7 +1195,6 @@ const plugin: Definition = {
           ? null
           : {
               own: OURS.has(event.tool),
-              read: file,
               readOnly: READING.has(event.tool),
               written,
               shellWrite: matched && event.tool === 'shell',
@@ -1267,20 +1257,6 @@ const plugin: Definition = {
                 role,
                 editShared,
                 project: async () => project,
-                documentRead: (p, paths) =>
-                  role === 'main'
-                    ? documentRead({ ...courierOf(call.sessionID, async () => p), mapReservations: session!.queuedMaps }, p, paths)
-                    : editorBatches.get(call.sessionID)?.defer(paths)
-                      ? Promise.resolve('')
-                      : readSuggestions(p, paths, change =>
-                          updateWorker(call.sessionID, async () => {
-                            const saved = await workerState(call.sessionID)
-                            if (!saved?.watch) return
-                            const before = workerView(saved)!
-                            const watch = change(before)
-                            if (watch !== before) await keep(workerKey(call.sessionID), workerUpdate(saved, before, { ...saved, watch }))
-                          }),
-                        ),
                 workerReceipt: (...args) =>
                   updateWorker(call.sessionID, async () => {
                     const saved = await workerState(call.sessionID)
@@ -1416,7 +1392,7 @@ const plugin: Definition = {
             const offer = state?.offers?.find(item => item.messageID === data.inboxID)
             if (state?.offers && offer) {
               if (event.type === 'session.inbox.cancelled' || !data.item?.payload?.text?.includes(offer.notice)) {
-                retryWorkerReads(state, offer)
+                retryWorkerChanges(state, offer)
                 state.offers = state.offers.filter(item => item !== offer)
               } else if (offer.reservedUntil) offer.reservedUntil = 0
               await keep(workerKey(data.sessionID), state)

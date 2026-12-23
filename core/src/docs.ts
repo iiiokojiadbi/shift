@@ -900,9 +900,13 @@ async function docCandidates(
 
 // Apply the same visibility ceiling to every Shadow Docs consumer, including main.
 // Real stores verify independent regular files together, without a process per path.
-export async function shadowIndex(project: Project, selection?: string[], mode: 'source' | 'stamps' | 'map' | 'review' = 'source') {
+export async function shadowIndex(
+  project: Project,
+  selection?: string[],
+  mode: 'source' | 'stamps' | 'map' | 'review' | 'observe' = 'source',
+) {
   const stampsOnly = mode === 'stamps'
-  const metadata = mode === 'map' || mode === 'review'
+  const metadata = mode === 'map' || mode === 'review' || mode === 'observe'
   const {
     root,
     store,
@@ -927,18 +931,39 @@ export async function shadowIndex(project: Project, selection?: string[], mode: 
   const entries: Record<string, ShadowEntry> = Object.create(null)
   if (store.nativeRecords) {
     const cache = metadata && paths.length > 0 && (await canCacheDocuments(project).catch(() => false))
+    // Only a complete observation can propose retirements. A fresh session
+    // may have no previous watch, no issued addresses and no remaining files.
+    const scan = mode === 'observe' && !selection && project.started && !project.problem && project.settings.enabled
+    let missing: [string, string][] | undefined
     let start = 0
-    while (start < paths.length) {
-      const batch = await archiveCall<{ entries: Record<string, ShadowEntry>; next?: number }>(project, {
+    while (start < paths.length || (scan && !start)) {
+      const batch = await archiveCall<{ entries: ShadowIndex; next?: number; missing?: [string, string][] }>(project, {
         action: 'shadow-list',
-        paths: paths.slice(start),
+        paths: start ? paths.slice(start) : paths,
         stampsOnly,
         metadata,
         cache,
+        scan: scan && !start,
+        observe: scan,
       })
       Object.assign(entries, batch.entries)
+      if (scan && batch.missing?.length) (missing ??= []).push(...batch.missing)
       if (!batch.next) break
       start += batch.next
+    }
+    if (missing && (await canCacheDocuments(project, 'history.db').catch(() => false))) {
+      const confirmed = []
+      for (const item of missing) {
+        const [path] = item
+        if (entries[path] || excludedDoc(project.settings, path) || !(await allowed(path))) continue
+        if (!(await store.exists(`${root}/${path}`, 'checked').catch(() => true))) confirmed.push(item)
+      }
+      if (confirmed.length)
+        await archiveCall(project, {
+          action: 'shadow-retire',
+          missing: confirmed,
+          expected: { settings: project.settingsText },
+        }).catch(() => undefined)
     }
     return entries
   }
@@ -954,7 +979,7 @@ export async function shadowIndex(project: Project, selection?: string[], mode: 
 }
 type ShadowEntry = AddressWatch & { stamp: string; text?: string; hints?: ShadowHints; shape?: ShadowShape; sizes?: DocumentSizes }
 
-export async function shadowMapIndex(project: Project, selection?: string[], mode: 'map' | 'review' = 'map') {
+export async function shadowMapIndex(project: Project, selection?: string[], mode: 'map' | 'review' | 'observe' = 'map') {
   const snapshot = await shadowIndex(project, selection, mode)
   for (const [path, row] of Object.entries(snapshot)) {
     if (!row.shape && row.text !== undefined) row.shape = shadowShape(row.text, row.hints?.managed, shadowMode(path))
@@ -1032,8 +1057,53 @@ export function savedHeader(path: string, text: string) {
   return documentHeader(readDoc(path, text))
 }
 
+// A missing configured root is useful in a new project. An inaccessible
+// directory or a file omitted by the physical checks is not an empty root.
+async function emptyShadowScope(project: Project) {
+  const { root, store, settings } = project
+  const access = projectFileAccess(project)
+  const names: string[] = []
+  let unavailable = false
+  for (const path of new Set(settings.docs.shadow.map(trimDir))) {
+    const file = documentFile(path, true)
+    if (
+      !isInside(path) ||
+      normalize(path) !== path ||
+      /[\\:\p{Cc}`]/u.test(path) ||
+      path.split('/').some(part => /^\.(git|shift)$/i.test(part)) ||
+      excludedDoc(settings, path, !file)
+    )
+      continue
+    try {
+      // A missing leaf can have a linked or unreadable parent.
+      let part = path
+      while (part !== '.' && !(await store.exists(`${root}/${part}`, 'checked'))) part = dirname(part)
+      if (part !== '.' && (!(await access(part, 'shadow')) || (store.realPath && !(await store.realPath(`${root}/${part}`))))) {
+        unavailable = true
+        continue
+      }
+      if ((file && part === path) || (part !== '.' && store.listing && (await store.listing(`${root}/${part}`)) !== 'ok')) {
+        unavailable = true
+        continue
+      }
+      names.push('`' + path + (file ? '`' : '/`'))
+    } catch {
+      unavailable = true
+    }
+  }
+  const scope = names.length ? `Shadow Docs maps ${names.join(', ')}. ` : ''
+  if (unavailable) return scope + 'Some document sources are unavailable.'
+  return scope ? scope + 'No documents yet.' : 'No visible document sources.'
+}
+
 // Each active entry keeps its sections regardless of the size of its siblings.
-export function renderMap(docs: readonly Doc[], settings: DocsSettings, missing: readonly string[], knowledge = ''): string {
+export function renderMap(
+  docs: readonly Doc[],
+  settings: DocsSettings,
+  missing: readonly string[],
+  knowledge = '',
+  scope?: string,
+): string {
   const start = settings.shadow.length ? `<!-- ${MOD}:docs — Shadow Docs -->` : MAP_START
   const dirs = docRoots(settings)
   const end = [...(knowledge ? ['', '## Knowledge', '', knowledge] : []), '', MAP_END]
@@ -1058,7 +1128,7 @@ export function renderMap(docs: readonly Doc[], settings: DocsSettings, missing:
           entry =>
             `- ${entryName(entry)} — ${isFile(entry) ? 'no such file' : missing.includes(entry) ? 'no such folder' : 'no documents'}`,
         )
-  if (docs.length === 0) return [start, '', `## Documents`, '', 'none:', ...empty, ...end].join('\n')
+  if (docs.length === 0) return [start, '', `## Documents`, '', scope ?? 'none:', ...empty, ...end].join('\n')
   const folders = new Map<string, Doc[]>()
   for (const doc of docs) {
     const folder = dirname(doc.path)
@@ -1305,7 +1375,8 @@ export async function presentedMap(
     const docs = shadowDocs(snapshot, targets)
     knowledgeFiles = await readKnowledge(project)
     const knowledge = knowledgeMap(knowledgeFiles)
-    raw = withMap(raw || null, renderMap(docs, project.settings.docs, [], knowledge))
+    const scope = docs.length ? undefined : await emptyShadowScope(project)
+    raw = withMap(raw || null, renderMap(docs, project.settings.docs, [], knowledge, scope))
   } else raw = await managedKnowledge(project, raw)
   if (!project.settings.docs.shadow.length && !project.settings.docs.dirs.length) {
     const lines = raw.split('\n')

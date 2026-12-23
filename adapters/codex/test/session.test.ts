@@ -69,7 +69,7 @@ test('a scripted edit refreshes pins in the map and names only the affected sect
   await expect(session.tool('shift_guide', {}, 'turn')).rejects.toThrow('disabled')
 })
 
-test('a launcher read racing a map notice retains both receipts and explains them only once', async () => {
+test('a launcher read does not depend on acceptance of a concurrent creation notice', async () => {
   const root = await scratch('launcher-read')
   await mkdir(join(root, '.shift'))
   await mkdir(join(root, 'docs'))
@@ -90,31 +90,21 @@ test('a launcher read racing a map notice retains both receipts and explains the
     },
     message => sent.reject(Error(message)),
   )
-  const archive = nodeStore.archive!
   try {
     await session.ownerRequest('turn/start', { input: [] })
     await writeFile(join(root, 'docs/b.md'), '# Added')
     session.event('item/started', { item: { id: 'batch', type: 'dynamicToolCall' } })
     expect(await sent.promise).toContain('New: docs/b.md')
-    // Let the read finish inspecting both files before the server accepts the notice.
-    nodeStore.archive = async (dir, request) => {
-      const result = await archive(dir, request)
-      const query = JSON.parse(request)
-      if (dir === root && query.action === 'shadow-list' && query.metadata && query.paths.length === 2)
-        setImmediate(() => accepted.resolve())
-      return result
-    }
     const reads = [{ path: 'docs/a.md' }, { path: 'docs/b.md' }]
     const read = () => session.tool('shift_read', { reads }, 'turn')
     const first = await read()
     expect(first).toContain('# Existing')
     expect(first).toContain('# Added')
-    expect(first).toContain('No navigation hints: docs/a.md.')
-    expect(first).not.toContain('The next agent')
-    expect(await read()).not.toContain('No navigation hints:')
+    expect(first).not.toMatch(/No navigation hints:|The next agent/)
+    accepted.resolve()
+    expect(await read()).toBe(first)
   } finally {
     accepted.resolve()
-    nodeStore.archive = archive
     session.close()
   }
 }, 10000)

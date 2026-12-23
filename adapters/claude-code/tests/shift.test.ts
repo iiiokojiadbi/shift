@@ -1887,13 +1887,8 @@ test('one editor notification covers all waves of a tool batch', async ($, on) =
   }
   const first = await batch()
   expect(first).toContain('New: docs/new.md')
-  expect(
-    first
-      .split('No navigation hints: ')
-      .slice(1)
-      .map(line => line.split('. If')[0]),
-  ).toEqual(['docs/one.md, docs/two.md'])
-  expect(await batch()).not.toContain('No navigation hints')
+  expect(first).not.toMatch(/No navigation hints|one\.md|two\.md|failed\.md/)
+  expect(await batch()).not.toMatch(/No navigation hints|New: docs\/new.md/)
 })
 
 for (const first of ['name', 'terminal'])

@@ -16,7 +16,6 @@ import {
   fileBlock,
   FRESH_GAUGE,
   FRESH_LOOKS,
-  fromRoot,
   HELD,
   HISTORY_TOOL,
   holdOwner,
@@ -95,7 +94,6 @@ const nonTerminal = atom({ plugin: 'shift', key: 'nonTerminal' } as const, false
 const restoring = atom({ plugin: 'shift', key: 'restoringChildren' } as const, [] as string[])
 const editor = atom({ plugin: 'shift', key: 'workerEditing' } as const, false)
 const sendingNamed = atom({ plugin: 'shift', key: 'sendingNamed' } as const, false)
-const documentReads = atom({ plugin: 'shift', key: 'documentReads' } as const, [] as string[])
 const launchAgent = atom({ plugin: 'shift', key: 'launchAgent' } as const, { name: null as string | null, pending: false })
 const launchRole = atom({ plugin: 'shift', key: 'launchRole' } as const, null as ShiftRole | 'off' | null)
 
@@ -178,7 +176,7 @@ async function claimRestore($: EngineInterface, key: string) {
   return claimed
 }
 
-async function workerUpdate($: EngineInterface, event: object, paths?: string[]) {
+async function workerUpdate($: EngineInterface, event: object) {
   const child = childEvent(event)
   const named = !child && !!(await read($, launchAgent)).name
   if (named) {
@@ -199,8 +197,7 @@ async function workerUpdate($: EngineInterface, event: object, paths?: string[])
     if (!saved && !restore && !named) return
     const project = await projectOf($)
     const editable = !child && (await read($, editor))
-    const reads = editable ? paths?.map(path => fromRoot(project.root, path)) : undefined
-    const block = await registerSub(project, editable).context(restore ? undefined : saved, reads)
+    const block = await registerSub(project, editable).context(restore ? undefined : saved)
     if (!block) return
     const prior = saved && 'observation' in saved ? saved : undefined
     const full = restore || (named && (!prior || !('named' in prior)))
@@ -434,23 +431,16 @@ export const register: Register = on => {
     return { ...composed, sections: [...composed.sections, ...own] }
   })
 
-  // A streamed response can run its tools in several waves. Only the
-  // host's batch boundary covers every successful read in that response.
+  // Group changes across all waves of a streamed response.
   on('classic.PostToolBatch', async ($, e, next) => {
     const done = await next(e)
     if (e.agent_id) return done
-    let paths: string[] = []
-    if ((await read($, documentReads)).length)
-      await update($, documentReads, pending => {
-        paths = pending
-        return []
-      })
     const role = await roleOf($)
     if (role === 'main' && (await read($, enabled))) {
-      const advice = await documentBatch(courierOf($), paths)
+      const advice = await documentBatch(courierOf($))
       if (advice) return { ...done, additionalContext: [...(done.additionalContext ?? []), ...pieces(advice)] }
     } else if (role === 'worker' && (await read($, editor))) {
-      const change = await workerUpdate($, e, paths)
+      const change = await workerUpdate($, e)
       if (change) {
         await finishWorkerUpdate($, change, true)
         return { ...done, additionalContext: [...(done.additionalContext ?? []), ...change.entries] }
@@ -473,10 +463,6 @@ export const register: Register = on => {
       const editable = !childEvent(e) && (await read($, editor))
       const path = 'file_path' in e && typeof e.file_path === 'string' ? e.file_path : undefined
       const done = await next(e)
-      if (editable && path && e.tool === 'Read' && done.deny === undefined && !done.isError && !heldForReview(done)) {
-        await update($, documentReads, paths => [...paths, path])
-        return done
-      }
       if (
         launch === 'main' &&
         path &&
@@ -509,8 +495,6 @@ export const register: Register = on => {
       (e.tool === 'Edit' || e.tool === 'Write') && done.deny === undefined && done.isError !== true && !heldForReview(done)
         ? path
         : undefined
-    if (path && e.tool === 'Read' && done.deny === undefined && !done.isError && !heldForReview(done))
-      await update($, documentReads, paths => [...paths, path])
     const notes = await afterTool(courier, before, {
       own: e.tool.startsWith(prefix),
       deferMap: true,
@@ -548,7 +532,6 @@ export const register: Register = on => {
           role,
           project: () => projectOf($),
           editShared: !childEvent(e) && (await read($, editor)),
-          documentRead: (_p, paths) => update($, documentReads, pending => pending.concat(paths)).then(() => ''),
           workerReceipt: async (...args) => {
             if (args[0].actor !== (await $.session.id())) return
             const key = await workerKey($)
@@ -653,7 +636,6 @@ export const register: Register = on => {
 
   on('turn.complete', async ($, e, next) => {
     const ended = await next(e)
-    if (!childEvent(e) && (await read($, documentReads)).length) await update($, documentReads, () => [])
     if ((await roleOf($, e)) !== 'main') return ended
 
     const aborted = e.reason === 'aborted'

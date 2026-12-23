@@ -1,6 +1,7 @@
 // The working tree owns the file. The SQLite writer lock serializes participating
 // editors, and a fresh disk read reconciles external edits and interrupted commits.
 import { isUtf8 } from 'node:buffer'
+import { spawnSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import {
   chmodSync,
@@ -184,6 +185,141 @@ function shadowFile(root, path) {
 }
 const shadowKey = path => 'shadow:' + contentID(path)
 
+// Resolve Git once, outside the archive writer. Recheck the worktree's own
+// HEAD under the lock. Detached, sparse and transitioning checkouts cannot
+// prove that a missing file belongs to the branch which saved its hints.
+export function checkoutGuard(history, missing) {
+  const root = realpathSync(dirname(dirname(history)))
+  const unknown = () => null
+  if (process.env.GIT_DIR || process.env.GIT_WORK_TREE || process.env.GIT_INDEX_FILE) return unknown
+  const run = (...args) =>
+    spawnSync('git', ['--no-optional-locks', '--literal-pathspecs', '-c', 'core.fsmonitor=false', ...args], {
+      cwd: root,
+      encoding: 'utf8',
+      env: { ...process.env, LC_ALL: 'C' },
+      timeout: 2000,
+      windowsHide: true,
+    })
+  const git = run('rev-parse', '--absolute-git-dir')
+  if (git.status !== 0) {
+    if (git.status !== 128 || !git.stderr?.startsWith('fatal: not a git repository (or any ')) return unknown
+    return () => {
+      try {
+        for (let dir = root; ; dir = dirname(dir)) {
+          if (lstatSync(join(dir, '.git'), { throwIfNoEntry: false })) return null
+          if (dir === dirname(dir)) return 'no-git'
+        }
+      } catch {
+        return null
+      }
+    }
+  }
+  const dir = git.stdout.trimEnd()
+  const ref = run('symbolic-ref', '-q', 'HEAD')
+  if (ref.status !== 0 || !ref.stdout.startsWith('refs/heads/')) return unknown
+  // An indirect ref backend may leave a constant placeholder in HEAD.
+  const expected = 'ref: ' + ref.stdout.trimEnd()
+  const key = contentID(dir + '\0' + expected)
+  function current() {
+    try {
+      if (
+        ['index.lock', 'HEAD.lock', 'rebase-merge', 'rebase-apply', 'MERGE_HEAD', 'CHERRY_PICK_HEAD'].some(name =>
+          lstatSync(join(dir, name), { throwIfNoEntry: false }),
+        )
+      )
+        return null
+      return contents(join(dir, 'HEAD'))?.trimEnd() === expected ? key : null
+    } catch {
+      return null
+    }
+  }
+  const initial = current()
+  if (!initial) return unknown
+  if (!missing) return current
+  // Checkout can publish the new index and release index.lock before
+  // changing HEAD. Never treat a staged deletion as final in that window.
+  function indexStamp() {
+    try {
+      const info = lstatSync(join(dir, 'index'), { bigint: true, throwIfNoEntry: false })
+      return info ? fileSignature(info) : ''
+    } catch {
+      return null
+    }
+  }
+  const index = indexStamp()
+  if (index === null) return unknown
+  const paths = missing.map(([path]) => path)
+  const staged = run(
+    'diff',
+    '--cached',
+    '--no-ext-diff',
+    '--no-textconv',
+    '--no-renames',
+    '--relative',
+    '--name-only',
+    '-z',
+    '--',
+    ...paths,
+  )
+  if (staged.status !== 0) return unknown
+  const tracked = run('ls-files', '-v', '-z', '--', ...paths)
+  if (tracked.status !== 0) return unknown
+  const changed = new Set(staged.stdout.split('\0'))
+  for (const row of tracked.stdout.split('\0')) if (row && !row.startsWith('H ')) changed.add(row.slice(2))
+  return path => (!changed.has(path) && current() === initial && indexStamp() === index ? initial : null)
+}
+
+// Do not attribute a nested repository's files to the outer checkout.
+// Advice kept when editing a sibling may belong to another branch.
+function documentCheckout(root, path, guard, previous) {
+  const checkout = guard?.(path)
+  if (!checkout || (previous && previous.checkout !== checkout)) return null
+  let current = root
+  try {
+    for (const part of path.split('/').slice(0, -1)) {
+      current = join(current, part)
+      const info = lstatSync(current, { throwIfNoEntry: false })
+      if (!info) break
+      if (!info.isDirectory() || lstatSync(join(current, '.git'), { throwIfNoEntry: false })) return null
+    }
+  } catch {
+    return null
+  }
+  return checkout
+}
+
+function localAdvice(record, tree) {
+  return record.versions.some(row => row.tree === tree) || record.selection?.tree === tree || record.managed?.includes(tree)
+}
+
+// Reconcile only an exact snapshot of the current tree. Keep retired
+// versions in private history, never in the exact-match or anchor search.
+function retireMissing(history, root, store, request) {
+  const checkout = request.checkout()
+  if (!checkout) return 0
+  const tree = contentID(root)
+  checkSettings(root, request.expected?.settings ?? null)
+  let retired = 0
+  for (const [path, revision] of request.missing) {
+    const record = annotation(store, path)
+    if (!revision || record.revision !== revision || !localAdvice(record, tree)) continue
+    const versions = record.versions.filter(row => row.tree === tree)
+    const selection = record.selection?.tree === tree ? record.selection : undefined
+    if (versions.some(row => row.checkout !== checkout) || (selection && selection.checkout !== checkout)) continue
+    if (!versions.length && !selection) continue
+    if (path.split('/').some(part => /^\.shift$/i.test(part)) || !absentAddress(history, store, path)) continue
+    const updated = { ...record, revision: randomUUID(), versions: record.versions.filter(row => row.tree !== tree) }
+    if (selection) delete updated.selection
+    if (record.managed) updated.managed = record.managed.filter(key => key !== tree)
+    if (record.markers) delete updated.markers[tree]
+    updated.retired = [...(record.retired ?? []), { versions, selection }]
+    if (documentCheckout(root, path, request.checkout) !== checkout || !absentAddress(history, store, path)) continue
+    store.setProof(shadowKey(path), updated)
+    retired++
+  }
+  return retired
+}
+
 function annotation(store, path) {
   const saved = store?.proof?.(shadowKey(path))
   if (saved && saved.path !== path) throw Error('Invalid Shadow Docs record')
@@ -278,7 +414,15 @@ function previousHints({ hints }) {
 
 // Hold the history snapshot only while collecting authored annotations.
 // The disposable cache has its own writer, shared with the document editor.
-export function shadowRecords(store, paths) {
+export function shadowRecords(store, paths, missing) {
+  if (store && missing) {
+    const included = new Set(paths.map(shadowKey))
+    for (const key of store.shadowKeys()) {
+      if (included.has(key)) continue
+      const record = store.proof(key)
+      if (record.versions.length || record.selection) missing.push(record)
+    }
+  }
   return paths.map(path => annotation(store, path))
 }
 
@@ -379,7 +523,7 @@ function projectedEntry(db, updates, root, source, record) {
   return withPassages(data, snapshot)
 }
 
-export function shadowMap(history, records, cache, sameDirectory) {
+export function shadowMap(history, records, cache, sameDirectory, missing) {
   const present = sameDirectory()
   const root = realpathSync(dirname(dirname(history)))
   const entries = {}
@@ -409,7 +553,10 @@ export function shadowMap(history, records, cache, sameDirectory) {
       const path = record.path
       try {
         const source = shadowFile(root, path)
-        if (!source) continue
+        if (!source) {
+          if (record.revision) missing?.push(record)
+          continue
+        }
         const data = projectedEntry(db, updates, root, source, record)
         const entry = { stamp: source.stamp + '#' + record.revision, ...data }
         entries[path] = entry
@@ -429,7 +576,10 @@ export function shadowMap(history, records, cache, sameDirectory) {
         // A busy or unavailable cache must never prevent a live observation.
       }
     }
-    return { entries, next }
+    if (!missing?.length) return { entries, next }
+    const tree = contentID(root)
+    const absent = missing.filter(row => localAdvice(row, tree) && absentAddress(history, null, row.path))
+    return { entries, next, missing: absent.map(row => [row.path, row.revision]) }
   } finally {
     db?.close()
   }
@@ -490,6 +640,7 @@ function checkedScope(snapshot, revision) {
 
 export function shadowOperation(history, store, r) {
   const root = realpathSync(dirname(dirname(history)))
+  if (r.action === 'shadow-retire') return retireMissing(history, root, store, r)
   if (r.action === 'shadow-clean' || r.action === 'shadow-clean-preview') return prepareCleanup(root, store, r)
   if (r.action === 'shadow-preview' || r.action === 'shadow-import') return importManaged(root, store, r)
   if (r.action === 'shadow-list') {
@@ -606,14 +757,17 @@ export function shadowOperation(history, store, r) {
     const result = publish({
       ...record,
       revision: randomUUID(),
-      versions: [{ tree, digest, hints: next }, ...record.versions.filter(row => row !== current)],
+      versions: [
+        { tree, digest, hints: next, checkout: documentCheckout(root, path, r.checkout, current) },
+        ...record.versions.filter(row => row !== current),
+      ],
     })
     return { path, revision: result.revision, remaining: result.hints.reviews?.length ?? 0 }
   }
   if (r.action === 'shadow-select') {
     const updated = { ...record, revision: randomUUID() }
     if (r.selection === null) delete updated.selection
-    else updated.selection = { tree, names: r.selection }
+    else updated.selection = { tree, names: r.selection, checkout: documentCheckout(root, path, r.checkout) }
     return publish(updated)
   }
   const next = retainedHints(saved, hints)
@@ -668,7 +822,7 @@ export function shadowOperation(history, store, r) {
   if (!seen.has('') && hints.reviews?.some(row => !row.title)) Object.assign(next, pendingDescription(saved, descriptionSource))
   if (sourceAt(root, source, record).revision !== revision) throw Error('Document changed. Prepare the current source again.')
   const versions = record.versions.filter(row => row !== current)
-  versions.unshift({ digest, tree, hints: next })
+  versions.unshift({ digest, tree, hints: next, checkout: documentCheckout(root, path, r.checkout, current) })
   const updated = { ...record, revision: randomUUID(), versions }
   return publish(updated)
 }
@@ -736,7 +890,7 @@ function confirmHints(selection, { hints, saved, anchors, descriptionSource }, d
 
 const markerID = ({ title, summary }) => contentID(JSON.stringify([title, summary]))
 
-function importedRecord(root, record, snapshot, report) {
+function importedRecord(root, record, snapshot, report, guard) {
   const tree = contentID(root)
   const { description, sections } = report
   const { saved, anchors, descriptionSource } = navigation(root, record, snapshot)
@@ -766,7 +920,7 @@ function importedRecord(root, record, snapshot, report) {
   }
   report.status = 'ready'
   const versions = record.versions.filter(row => row !== snapshot.current)
-  versions.unshift({ digest: snapshot.digest, tree, hints: next })
+  versions.unshift({ digest: snapshot.digest, tree, hints: next, checkout: documentCheckout(root, record.path, guard, snapshot.current) })
   const markers = { ...record.markers, [tree]: sections.map(markerID) }
   return { ...record, versions, markers, managed: [...(record.managed ?? []), tree], revision: randomUUID() }
 }
@@ -792,7 +946,7 @@ function importManaged(root, store, request) {
       report.status = 'already imported'
       continue
     }
-    const updated = importedRecord(root, record, snapshot, report)
+    const updated = importedRecord(root, record, snapshot, report, request.checkout)
     if (updated !== record) changes.push(updated)
   }
   const revision = contentID(JSON.stringify(revisions))
@@ -868,7 +1022,7 @@ function withoutSummaries(text, lines) {
 
 // Recapture only verified locations. A passage spanning a deleted line needs
 // human review, as does any hint whose target was already in doubt.
-function cleanedRecord(root, record, source, report, tocMode) {
+function cleanedRecord(root, record, source, report, tocMode, guard) {
   const { tree, saved, hints, positions, anchors: original, descriptionSource } = navigation(root, record, source)
   // Legacy imports kept no marker receipts. Only matching saved hints
   // demonstrate that the advice made it out of the public document.
@@ -940,13 +1094,15 @@ function cleanedRecord(root, record, source, report, tocMode) {
   // The exact pre-cleanup snapshot stays usable if file publication fails.
   // A fresh preview can then reuse the prepared destination without a journal.
   const versions = [...record.versions]
+  const checkout = documentCheckout(root, record.path, guard, source.current)
   if (!source.current)
     versions.unshift({
       tree,
+      checkout,
       digest: source.digest,
       hints: { ...retainedHints(saved, hints), ...previous },
     })
-  versions.unshift({ tree, digest: target.digest, hints: next })
+  versions.unshift({ tree, digest: target.digest, hints: next, checkout })
   return { ...record, versions, revision: randomUUID() }
 }
 
@@ -978,10 +1134,11 @@ function prepareCleanup(root, store, request) {
     let record = original
     if (original.managed?.includes(tree)) report.status = 'already imported'
     else if (switching) {
-      record = importedRecord(root, original, source, report)
+      record = importedRecord(root, original, source, report, request.checkout)
       if (record !== original) imported++
     } else report.status = 'not imported'
-    if (record.managed?.includes(tree)) record = cleanedRecord(root, record, sourceText(root, source.text, record), report, tocMode)
+    if (record.managed?.includes(tree))
+      record = cleanedRecord(root, record, sourceText(root, source.text, record), report, tocMode, request.checkout)
     const removed = new Set(report.lines)
     report.retained = report.markers.filter(line => !removed.has(line))
     delete report.markers

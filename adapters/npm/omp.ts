@@ -8,10 +8,8 @@ import {
   beforeTool,
   checkpointChanged,
   type Courier,
-  documentRead,
   FRESH_GAUGE,
   FRESH_LOOKS,
-  fromRoot,
   type Gauge,
   gaugeStatus,
   hintOptions,
@@ -34,7 +32,6 @@ import {
   OMP_SEPARATE_SHIFT,
   ompAccess,
   type Project,
-  readSuggestions,
   type Receipt,
   registerShift,
   renderSessionFiles,
@@ -60,7 +57,6 @@ import {
   TOOL,
   TOOLS,
   WAIT_ONLY,
-  WorkerBatch,
   type WorkerMemory,
   type WorkerWatch,
 } from '../../core/src/index'
@@ -152,7 +148,7 @@ export default function shift(omp: OmpPort) {
   let memory: WorkerMemory | undefined
   let carried: Suggestions | undefined
   let carriedWorker: WorkerWatch | undefined
-  let workerBatch = new WorkerBatch()
+  const workerBatch = new Set<string>()
   const calls = new Map<string, Note[]>()
   const current = (ctx: Context, expected = generation) =>
     expected === generation &&
@@ -190,18 +186,6 @@ export default function shift(omp: OmpPort) {
     }
     const knowledge = {
       workerReceipt,
-      documentRead: (p: Project, paths: string[]) =>
-        roleFor(ctx) === 'main'
-          ? documentRead(courier(ctx, p), p, paths)
-          : workerBatch.defer(paths)
-            ? Promise.resolve('')
-            : readSuggestions(p, paths, async change => {
-                if (!current(ctx, token) || !memory?.watch) return
-                const watch = change(memory.watch)
-                if (watch === memory.watch) return
-                memory = { ...memory, watch }
-                omp.appendEntry(workerEntry, memory)
-              }),
       host: 'omp' as const,
       role: roleFor(ctx),
       editShared,
@@ -240,7 +224,7 @@ export default function shift(omp: OmpPort) {
   function reset(replaced = false) {
     carried = replaced ? (looks.map?.suggested ?? carried) : undefined
     carriedWorker = replaced ? replacedWatch(memory?.watch ?? carriedWorker) : undefined
-    workerBatch = new WorkerBatch()
+    workerBatch.clear()
     boundary = undefined
     block = undefined
     delivered = undefined
@@ -539,15 +523,12 @@ export default function shift(omp: OmpPort) {
     wakeNotes = []
     if (revived) return
     if (roleFor(ctx) === 'worker') {
-      const reads = workerBatch.pending()
-      const worker = await modules(ctx, project).context(memory ?? carriedWorker, reads)
+      const worker = await modules(ctx, project).context(memory ?? carriedWorker)
       if (!worker || !current(ctx, token)) return
       await observeContext(project, 'omp', session, 'prompt', worker.memory.observation)
       if (!current(ctx, token)) return
-      if (worker.changed || reads)
+      if (worker.changed)
         delivered = async () => {
-          if (reads) workerBatch.take()
-          if (!worker.changed) return
           memory = worker.memory
           omp.appendEntry(workerEntry, memory)
         }
@@ -607,7 +588,7 @@ export default function shift(omp: OmpPort) {
     if (event.toolName === TOOL && event.parentToolCallId) return { block: true, reason: OMP_SEPARATE_SHIFT }
     if (!enabled || !current(ctx) || event.parentToolCallId) return
     if (roleFor(ctx) !== 'main') {
-      if (editShared && !child(ctx)) workerBatch.begin(event.toolCallId)
+      if (editShared && !child(ctx)) workerBatch.add(event.toolCallId)
       return
     }
     const token = generation
@@ -619,7 +600,7 @@ export default function shift(omp: OmpPort) {
   omp.on('tool_execution_end', async (event, ctx) => {
     if (!current(ctx)) return
     if (roleFor(ctx) === 'worker') {
-      workerBatch.end(event.toolCallId)
+      workerBatch.delete(event.toolCallId)
       return
     }
     if (roleFor(ctx) !== 'main' || !calls.delete(event.toolCallId)) return
@@ -630,13 +611,10 @@ export default function shift(omp: OmpPort) {
   omp.on('tool_result', async (event, ctx) => {
     if (!enabled || !current(ctx)) return
     const token = generation
-    const file =
-      event.toolName === 'read' && !event.isError && typeof event.input.path === 'string'
-        ? toolPath(ctx.cwd, event.input.path.replace(/(?<=\.(?:md|mdx|txt)):(?:raw|[-+,:\d])+$/, ''))
-        : undefined
     if (roleFor(ctx) === 'worker' && !revived) {
-      if (!workerBatch.end(event.toolCallId, file && editShared && !child(ctx) ? fromRoot(ctx.cwd, file) : undefined)) return
-      const worker = await modules(ctx, await load(ctx)).context(memory ?? carriedWorker, workerBatch.take())
+      workerBatch.delete(event.toolCallId)
+      if (workerBatch.size) return
+      const worker = await modules(ctx, await load(ctx)).context(memory ?? carriedWorker)
       if (!current(ctx, token) || !worker?.changed) return
       memory = worker.memory
       omp.appendEntry(workerEntry, memory)
@@ -652,7 +630,6 @@ export default function shift(omp: OmpPort) {
     if (!current(ctx, token)) return
     const result = {
       own: ours.has(event.toolName),
-      read: file,
       readOnly: ['read', 'grep', 'find', 'ls'].includes(event.toolName),
       content: typeof event.input.content === 'string' ? event.input.content : undefined,
       written: typeof path === 'string' ? toolPath(ctx.cwd, path) : undefined,

@@ -40,7 +40,6 @@ import {
   observeUsage,
   type Project,
   type Reading,
-  readSuggestions,
   registerShift,
   registerSub,
   renderSessionFiles,
@@ -69,7 +68,7 @@ import { projectAt } from '../npm/store'
 import { readOnlyActions, recentEdits } from './edits'
 import { usageReading } from './gauge'
 import { prepareHandover, readHandover, readyHandover, wakeInput, withSessionDb } from './handover'
-import { hookRead, hookStarted, hookWrite, requireMainBinding } from './hooks'
+import { hookStarted, hookWrite, requireMainBinding } from './hooks'
 import type { LauncherContext } from './launcher-context'
 import { mapAtTool, mapHash, type MapPrints, observeMap } from './map'
 import { deferred, type Fields, fields, type Request, shiftContext, textInput } from './protocol'
@@ -203,7 +202,7 @@ export class Session {
       this.looks.docs = await docStamps(project)
     }
     const notes = await atPrompt(this.courier, { runStarts: true, owner })
-    const files = initialFiles ?? (await sessionFiles(project, { refresh: false }))
+    const files = initialFiles ?? (await sessionFiles(project, { refresh: 'observe' }))
     const block = first ? renderSessionFiles(files, await taskCounts(project)) : this.loaded
     const edits = await recentEdits(project, { session_id: this.id, transcript_path: this.path }, this.mapOffset)
     const changes = await observeMap(project, first ? undefined : this.prints, files, this.looks.docs ?? {}, edits.confirmed)
@@ -349,23 +348,6 @@ export class Session {
           editShared,
           project: async () => project,
           checkRead,
-          documentRead: (p, paths) =>
-            readSuggestions(p, paths, async change => {
-              checkRole()
-              if (this.hookFile) return hookRead(this.hookFile, p, role, change)
-              // A launcher map notice may still be awaiting its RPC acknowledgement.
-              // Claim against the accepted snapshot, not the one it will replace.
-              await this.observe(async () => {
-                checkRole()
-                if (role === 'worker' && this.workerWatch) {
-                  this.workerWatch = change(this.workerWatch)
-                  this.launcher?.save({ role: 'worker', watch: this.workerWatch })
-                } else if (role === 'main' && this.prints) {
-                  this.prints = change(this.prints)
-                  this.saveMain()
-                }
-              })
-            }),
           workerReceipt: async (...args) => {
             if (this.hookFile) return hookWrite(this.hookFile, ...args)
             await this.observe(async () => {

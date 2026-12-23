@@ -1,4 +1,4 @@
-import { onTestFinished, test } from 'bun:test'
+import { afterAll, beforeAll, onTestFinished, test } from 'bun:test'
 import assert from 'node:assert/strict'
 import {
   existsSync,
@@ -15,9 +15,13 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { cleanup, isolateGit } from '../../../adapters/npm/test/scratch.ts'
 import { archiveCall } from '../archive.mjs'
 import { contentID } from '../records.mjs'
 import { openStore } from '../sqlite.mjs'
+
+beforeAll(isolateGit)
+afterAll(cleanup)
 
 function fixture() {
   const base = join(tmpdir(), 'shift')
@@ -45,6 +49,37 @@ async function prepare(call, file = 'guide.md') {
   return (await call({ action: 'shadow-inspect', file, prepare: true })).prepared
 }
 
+test('an absence proposal cannot retire a restored file, newer annotation or changed selection', async () => {
+  const { path, root, call } = fixture()
+  const file = 'guide.md'
+  const body = '# Guide\nUse the latest text.'
+  const save = async text => call({ action: 'shadow-write', revision: (await prepare(call)).revision, text })
+  const scan = () => call({ action: 'shadow-list', paths: [], metadata: true, scan: true })
+  const retire = missing => call({ action: 'shadow-retire', missing })
+  writeFileSync(path, body)
+  await save('First')
+  rmSync(path)
+  const { missing } = await scan()
+  assert.equal(missing[0][0], file)
+  // A later transport batch contains only the remaining explicit paths.
+  const later = await call({ action: 'shadow-list', paths: [file], metadata: true, observe: true })
+  assert.deepEqual(later.missing, missing)
+  writeFileSync(path, body)
+  assert.equal(await retire(missing), 0)
+  assert.equal((await call({ action: 'shadow-inspect' })).hints.description, 'First')
+  await save('Second')
+  rmSync(path)
+  assert.equal(await retire(missing), 0)
+  const fresh = (await scan()).missing
+  const settings = join(root, '.shift/settings.toml')
+  writeFileSync(settings, '[docs]\ndirs=[]\nshadow=[]')
+  await assert.rejects(retire(fresh), /changed|conflict/i)
+  rmSync(settings)
+  assert.equal(await retire(fresh), 1)
+  assert.equal(await retire(fresh), 0)
+  writeFileSync(path, body)
+  assert.equal((await call({ action: 'shadow-inspect' })).hints.description, '')
+})
 test('An old client cannot publish advice, a pin or a named range with an inspection or save receipt', async () => {
   const { path, call } = fixture()
   writeFileSync(path, '# Tests\nRequires ENV.')

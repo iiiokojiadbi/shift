@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process'
 import { constants, existsSync, type Stats } from 'node:fs'
-import { access, chmod, link, mkdir, readdir, readFile, readlink, realpath, rename, stat, unlink, writeFile } from 'node:fs/promises'
+import { access, chmod, link, lstat, mkdir, readdir, readFile, readlink, realpath, rename, stat, unlink, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, delimiter, dirname, isAbsolute, posix, resolve, win32 } from 'node:path'
 import { promisify } from 'node:util'
@@ -132,7 +132,9 @@ export const nodeStore: Store = {
   },
   exists: async (path, mode) => {
     try {
-      await access(path)
+      // A dangling link still occupies its directory entry.
+      if (mode === 'checked') await lstat(path)
+      else await access(path)
       return true
     } catch (error) {
       if (mode === 'checked' && (error as NodeJS.ErrnoException).code !== 'ENOENT') throw error

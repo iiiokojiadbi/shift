@@ -126,6 +126,10 @@ export function fitDocuments({ full, limit, items, complete: unfiltered, linkTag
   const fullTokens = unfiltered ? count(unfiltered) : tokens
   const complete = { text: full, tokens, fullTokens, folded: [], overflow: [], reserveUsed: 0 }
   if (tokens <= limit) return complete
+  if (!items.length) {
+    const text = `${header}\n\nSee full map for sources.`
+    return { ...complete, text, tokens: count(text) }
+  }
   const rows = items.map(compact)
   const over = /^Pinned: /m.test(full) ? 'Over max_pinned. ' : ''
   // Consecutive addressed entries share one folder prefix even after folding.

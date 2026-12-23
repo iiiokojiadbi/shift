@@ -64,6 +64,28 @@ test('Shadow Docs maps a plain worktree without imposing project markup', async 
   expect((await readWorkerContext(p))?.text).toContain('Shadow Docs')
   expect(shownTools(p.settings, true, 'worker').map(t => t.name)).toContain('doc_outline')
 })
+test('empty Shadow maps name only accessible configured sources for main and workers', async () => {
+  const p = await memoryProject(started({ '/p/.shift/settings.toml': '[docs]\ndirs=[]\nshadow=["docs"]' }))
+  const main = async () => (await sessionFiles(p)).find(f => f.name === 'map')!.text
+  expect(await main()).toContain('Shadow Docs maps `docs/`. No documents yet.')
+  p.settings.docs.shadow = ['manual', 'manual/', 'start.mdx', 'guide.txt', 'docs', 'hidden.md', '.shift/docs', 'extra.md', 'blocked']
+  p.settings.docs.exclude = ['docs/**', 'hidden.md']
+  p.settings.files.always = ['extra.md']
+  p.store.exists = async path => path === '/p/blocked'
+  p.store.listing = async path => (path === '/p/blocked' ? 'denied' : 'missing')
+  for (const text of [await main(), (await readWorkerContext(p))!.text, await readMapped(p, '.shift/SHIFT.md')]) {
+    expect(text).toContain('Shadow Docs maps `manual/`, `start.mdx`, `guide.txt`.')
+    expect(text).toContain('sources are unavailable')
+    expect(text).not.toMatch(/`docs\/`|hidden\.md|\.shift\/docs|extra\.md|blocked|No documents yet/)
+  }
+  p.settings.docs.shadow = ['.git/notes', 'extra.md']
+  expect(await main()).toContain('No visible document sources.')
+  p.settings.docs.shadow = Array.from({ length: 100 }, (_, i) => `long-directory-${i}`)
+  p.settings.docs.startupTokens = 64
+  expect(await main()).toContain('See full map for sources.')
+  expect(await readMapped(p, '.shift/SHIFT.md')).toContain('`long-directory-99/`')
+})
+
 test('a Shadow selection cannot silently coexist with managed roots', () => {
   expect(parseSettings('[docs]\nshadow = ["documentation"]')).toContain('dirs = []')
 })

@@ -178,7 +178,6 @@ declare module 'claude-code' {
       enabled: boolean
       nonTerminal: boolean
       sendingNamed: boolean
-      documentReads: string[]
       launchAgent: { name: string | null; pending: boolean }
       workerEditing: boolean
       restoringChildren: string[]

@@ -1457,7 +1457,7 @@ test('without a shared server, memory persists through compact with no shift ins
   expect(archive.latest(root)).toBeUndefined()
 })
 
-test('a cold start observes reads and creations before the first session block', async () => {
+test('a cold start observes creations but not reads before the first session block', async () => {
   const { root, home, hook } = await fixture()
   await rm(join(root, '.shift'), { recursive: true })
   await hook('SessionStart')
@@ -1474,7 +1474,7 @@ test('a cold start observes reads and creations before the first session block',
   )
   await session.tool('shift_start', { sources: ['docs'] }, '', 'main', 1)
   const read = () => session.tool('shift_read', { path: 'docs/example.md' }, '', 'main', 1)
-  expect(await read()).toContain('No navigation hints: docs/example.md')
+  expect(await read()).not.toContain('No navigation hints:')
   expect(await hook('PreToolUse', { tool_name: 'Bash' })).not.toContain('docs/example.md')
   await writeFile(join(root, 'docs/new.md'), '# New')
   expect(await hook('PostToolUse', { tool_name: 'Bash' })).toContain('New: docs/new.md')
@@ -1508,15 +1508,22 @@ test('a cold start retires cleared review receipts on replacement without anothe
   await call('shift_record', { action: 'annotate', path, section: 'Guide → Start', revision, replacement: 'Check the startup procedure.' })
   const compact = () => hook('SessionStart', { source: 'compact' })
   await hook('UserPromptSubmit', { prompt: 'Read the guide.' })
-  await writeFile(doc, '# Guide\n## Start\nChanged')
-  await compact()
-  expect(await call('shift_read', { path })).toContain('Hints to review')
+  for (const text of ['Changed', 'Changed again']) {
+    await writeFile(doc, '# Guide\n## Start\n' + text)
+    expect(await call('shift_read', { path })).not.toContain('Hints to review')
+    const changed = await hook('UserPromptSubmit', { prompt: 'Check changes.' })
+    expect(changed).toContain('Start — needs review')
+    expect(changed).toContain('Compare the flagged hints')
+    expect(await hook('UserPromptSubmit', { prompt: 'Again.' })).not.toContain('needs review')
+    await writeFile(doc, '# Guide\n## Start\nOriginal')
+    await compact()
+  }
+  await unlink(doc)
+  expect(await hook('UserPromptSubmit', { prompt: 'Check deletion.' })).toContain('`docs/example.md` (deleted)')
   await writeFile(doc, '# Guide\n## Start\nOriginal')
-  await compact()
-  await writeFile(doc, '# Guide\n## Start\nChanged again')
-  await compact()
-  expect(await call('shift_read', { path })).toContain('Hints to review')
-  expect(await call('shift_read', { path })).not.toContain('Hints to review')
+  const restored = await call('shift_read', { name: 'map' })
+  expect(restored).toContain('example.md')
+  expect(restored).not.toContain('Check the startup procedure.')
 }, 15000)
 
 test('a project started mid-turn discovers memory-only support before the first usage sample', async () => {

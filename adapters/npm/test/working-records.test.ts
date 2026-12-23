@@ -1709,6 +1709,190 @@ async function addressing(name: string, path = 'docs/guide.md') {
   }
 }
 
+test('a confirmed deletion retires every local version once, even for an identical replacement', async () => {
+  const { root, file, path, write, map, annotate } = await addressing('retire-document')
+  const body = '# Guide\n## Start\nRead the instructions.'
+  await write(body)
+  await annotate('Start')
+  const revision = async () => JSON.parse(await edit(root, { action: 'prepare', path })).revision
+  await edit(root, { action: 'annotate', path, revision: await revision(), replacement: 'Old introduction' })
+  await edit(root, { action: 'pin', path, revision: await revision(), section: 'Pin', lines: '3' })
+  const stale = await revision()
+  const changed = body.replace('instructions', 'new procedure')
+  await write(changed)
+  await annotate('Start')
+  await write(body)
+  const p = await project(root)
+  const first = await sessionFiles(p)
+  expect(first.find(f => f.name === 'map')?.text).toContain('Old introduction')
+  const main = await initialMap(p, first)
+  const worker = await readWorkerContext(p)
+  await rm(file)
+  const deleted = await currentMap(await project(root), main)
+  expect(deleted.note).toContain('`docs/guide.md` (deleted)')
+  expect((await currentMap(await project(root), deleted.prints)).note).toBe('')
+  const other = await readWorkerContext(await project(root), worker?.watch)
+  expect(other?.notice).toContain('- docs/guide.md')
+  expect((await readWorkerContext(await project(root), other?.watch))?.notice).toBe('')
+  for (const text of [body, changed]) {
+    await write(text)
+    const restored = await map()
+    expect(restored).toContain('guide.md')
+    expect(restored).not.toMatch(/See details|Old introduction|pinned:|needs review/)
+    const inspect = JSON.parse(await edit(root, { action: 'inspect', path }))
+    expect(inspect.counts).toMatchObject({ hints: 0, pins: 0, virtual: 0, review: 0 })
+    expect(inspect.description).toBe('')
+  }
+  await write(body)
+  await expect(edit(root, { action: 'annotate', path, revision: stale, replacement: 'Stale' })).rejects.toThrow(/conflict/i)
+}, 20000)
+
+test('a fresh observer distinguishes deletion from exclusion, a broken scan and unavailable content', async () => {
+  const { root, file, write, map, annotate } = await addressing('shadow-return')
+  const body = '# Guide\nKeep this.'
+  await write(body)
+  await annotate('Guide')
+  const settings = join(root, '.shift/settings.toml')
+  const saved = await readFile(settings, 'utf8')
+  await rm(file)
+  await writeFile(settings, '[docs]\ndirs=[]\nshadow=["docs"]\nexclude=["docs/guide.md"]')
+  expect(await map()).not.toContain('guide.md')
+  await writeFile(settings, saved)
+  await sessionFiles(await project(root), { refresh: false })
+  await write(body)
+  expect(await map()).toContain('See details')
+  const p = await project(root)
+  p.store.list = async () => []
+  expect((await sessionFiles(p)).find(f => f.name === 'map')?.text).not.toContain('guide.md')
+  await writeFile(file, Buffer.from([0xff, 0]))
+  expect(await map()).not.toContain('See details')
+  if (process.platform !== 'win32') {
+    await rm(file)
+    await symlink('nonexistent', file)
+    expect(await map()).not.toContain('See details')
+    await rm(file)
+  }
+  await write(body)
+  expect(await map()).toContain('See details')
+  await rm(file)
+  expect(await map()).toContain('No documents yet.')
+  await write(body)
+  expect(await map()).not.toContain('See details')
+}, 20000)
+
+test('a different branch and an uncertain checkout preserve hints; a deletion on the original branch retires them', async () => {
+  const root = await scratch('branch-absence')
+  const git = (...args: string[]) => execFileSync('git', ['-C', root, '-c', 'core.hooksPath=/dev/null', ...args])
+  git('init', '-q', '-b', 'original')
+  await begin(root)
+  const path = 'docs/guide.md'
+  const file = join(root, path)
+  const body = '# Guide\nRestore me'
+  await mkdir(join(root, 'docs'))
+  await writeFile(file, body)
+  const revision = JSON.parse(await edit(root, { action: 'prepare', path })).revision
+  await edit(root, { action: 'annotate', path, revision, section: 'Guide', replacement: 'Original branch hint' })
+  const map = async () => (await sessionFiles(await project(root))).find(f => f.name === 'map')!.text
+  await rm(file)
+  git('symbolic-ref', 'HEAD', 'refs/heads/other')
+  expect(await map()).not.toContain('Original branch hint')
+  git('symbolic-ref', 'HEAD', 'refs/heads/original')
+  const lock = join(root, '.git/index.lock')
+  await writeFile(lock, '')
+  await map()
+  await rm(lock)
+  await writeFile(file, body)
+  expect(await map()).toContain('Original branch hint')
+  await rm(file)
+  await map()
+  await writeFile(file, body)
+  expect(await map()).not.toContain('Original branch hint')
+}, 20000)
+
+test('a checkout can remove the tracked file from the index before HEAD switches branches', async () => {
+  const root = await scratch('index-before-head')
+  const git = (...args: string[]) => execFileSync('git', ['-C', root, '-c', 'core.hooksPath=/dev/null', ...args])
+  git('init', '-q', '-b', 'original')
+  await begin(root)
+  await mkdir(join(root, 'docs'))
+  const path = 'docs/guide.md'
+  const file = join(root, path)
+  const body = '# Guide\nKeep this.'
+  await writeFile(file, body)
+  git('add', path)
+  git('-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '--no-gpg-sign', '-qm', 'Fixture')
+  const revision = JSON.parse(await edit(root, { action: 'prepare', path })).revision
+  await edit(root, { action: 'annotate', path, revision, replacement: 'Read before starting' })
+  const map = async () => (await sessionFiles(await project(root))).find(f => f.name === 'map')!.text
+  git('rm', '-q', path)
+  await map()
+  git('restore', '--source=HEAD', '--staged', '--worktree', '--', path)
+  expect(await map()).toContain('Read before starting')
+  for (const flag of ['skip-worktree', 'assume-unchanged']) {
+    git('update-index', '--' + flag, path)
+    await rm(file)
+    await map()
+    await writeFile(file, body)
+    git('update-index', '--no-' + flag, path)
+    expect(await map()).toContain('Read before starting')
+  }
+  git('switch', '--quiet', '--detach')
+  await rm(file)
+  await map()
+  await writeFile(file, body)
+  git('switch', '--quiet', 'original')
+  expect(await map()).toContain('Read before starting')
+  await rm(file)
+  await map()
+  await writeFile(file, body)
+  expect(await map()).not.toContain('Read before starting')
+}, 15000)
+
+test('editing a sibling on another branch does not transfer ownership of an identical version', async () => {
+  const root = await scratch('mixed-branches')
+  const git = (...args: string[]) => execFileSync('git', ['-C', root, ...args])
+  git('init', '-q', '-b', 'first')
+  await begin(root)
+  const path = 'docs/guide.md'
+  const file = join(root, path)
+  const body = '# Start\nOne\n# Finish\nTwo'
+  await mkdir(join(root, 'docs'))
+  await writeFile(file, body)
+  const annotate = async (section: string) => {
+    const revision = JSON.parse(await edit(root, { action: 'prepare', path })).revision
+    await edit(root, { action: 'annotate', path, section, revision, replacement: 'Advice for ' + section })
+  }
+  await annotate('Start')
+  git('symbolic-ref', 'HEAD', 'refs/heads/second')
+  await annotate('Finish')
+  await rm(file)
+  await sessionFiles(await project(root))
+  git('symbolic-ref', 'HEAD', 'refs/heads/first')
+  await writeFile(file, body)
+  expect((await sessionFiles(await project(root))).find(f => f.name === 'map')?.text).toContain('Advice for Start')
+}, 15000)
+
+test('nested checkouts and broken root links are not ordinary empty sources', async () => {
+  const { root, file, write, map, annotate } = await addressing('nested-checkout')
+  const docs = join(root, 'docs')
+  execFileSync('git', ['-C', docs, 'init', '-q', '-b', 'first'])
+  await write('# Guide')
+  await annotate('Guide')
+  execFileSync('git', ['-C', docs, 'symbolic-ref', 'HEAD', 'refs/heads/other'])
+  await rm(file)
+  await map()
+  execFileSync('git', ['-C', docs, 'symbolic-ref', 'HEAD', 'refs/heads/first'])
+  await write('# Guide')
+  expect(await map()).toContain('See details')
+  if (process.platform !== 'win32') {
+    await rm(docs, { recursive: true })
+    await symlink('missing', docs)
+    expect(await map()).not.toMatch(/maps `docs\/`|No documents yet/)
+    await writeFile(join(root, '.shift/settings.toml'), '[docs]\ndirs=[]\nshadow=["docs/start.md"]')
+    expect(await map()).not.toMatch(/docs\/start.md|No documents yet/)
+  }
+}, 15000)
+
 test('Short addresses retire on a fresh map, direct read and outline without a watch', async () => {
   const { write, read, outline, map, file, annotate } = await addressing('direct-address')
   await write('# A\nFirst\n#\nOutside\n# B\n## A\nNested\n## Setup — Linux\nInstall')
@@ -1799,7 +1983,7 @@ test('Short addresses fall back to paths when a reader would have to edit Git ex
   expect(await readFile(exclude, 'utf8')).toBe(before)
 }, 10000)
 
-test('preparation and read reminders omit issued addresses when Git no longer protects the registry', async () => {
+test('preparation and change notices omit issued addresses when Git no longer protects the registry', async () => {
   const { root, path, write, read, map, annotate } = await addressing('review-address')
   const { prepareShift } = await import('../../../core/src/preparation')
   await write('# Guide\n## Start\nRun this')
@@ -1810,15 +1994,16 @@ test('preparation and read reminders omit issued addresses when Git no longer pr
   execFileSync('git', ['init', '-q', root])
   const exclude = join(root, '.git/info/exclude')
   const before = await readFile(exclude, 'utf8')
-  await write('# Guide\n## Start\nStop here')
-  await expect(read('1b')).rejects.toThrow('unavailable')
   const editor = registerSub(p, true)
   const worker = await editor.context()
-  const notice = await editor.context(worker?.memory, [path])
-  for (const text of [await prepareShift(p), notice?.notice]) {
-    expect(text).toContain('docs/guide.md → Guide → Start')
-    expect(text).not.toContain('1b docs/guide.md')
-  }
+  await write('# Guide\n## Start\nStop here')
+  await expect(read('1b')).rejects.toThrow('unavailable')
+  const notice = await editor.context(worker?.memory)
+  expect(notice?.notice).toContain(path + ' — Guide → Start — needs review')
+  expect(notice?.notice).not.toContain('IDs ')
+  const report = await prepareShift(p)
+  expect(report).toContain('docs/guide.md → Guide → Start')
+  expect(report).not.toContain('1b docs/guide.md')
   expect(await readFile(exclude, 'utf8')).toBe(before)
 }, 10000)
 
@@ -2090,39 +2275,7 @@ test.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
   },
 )
 
-test('a blocked sibling cannot offer advice after annotation or replacement by a link', async () => {
-  const { root, write, path, map, annotate } = await addressing('delayed-read')
-  await write('# Guide\n## Start\nRead this')
-  await map()
-  const p = await project(root)
-  let looks: Looks = { ...FRESH_LOOKS, map: await initialMap(p, await sessionFiles(p)) }
-  const courier: RecordCourier = {
-    project: async () => p,
-    looks: async () => looks,
-    updateLooks: async change => {
-      looks = change(looks)
-    },
-  }
-  const read = { own: false, readOnly: true, read: path }
-  await beforeTool(courier)
-  await beforeTool(courier)
-  await afterToolRecords(courier, [], read)
-  await afterToolRecords(courier, [], null)
-  const pending = looks
-  await annotate('Guide → Start')
-  const retry = async () =>
-    (await afterToolRecords(courier, await beforeTool(courier), { own: false, readOnly: true })).map(n => n.body).join('')
-  expect(await retry()).not.toContain('No navigation hints')
-  if (process.platform !== 'win32') {
-    looks = pending
-    await rm(join(root, path))
-    await writeFile(join(root, 'outside.md'), '# Outside')
-    await symlink(join(root, 'outside.md'), join(root, path))
-    expect(await retry()).not.toContain('No navigation hints')
-  }
-})
-
-test('a blocked sibling cannot hide a subsequent edit or repeat a review already seen on read', async () => {
+test('a blocked sibling cannot hide a subsequent edit and a read cannot consume its review', async () => {
   const { root, write, path, map, annotate } = await addressing('late-review')
   const initial =
     '# Guide\n## Start\nThis first passage is long enough to identify independently when the next section changes.\n## Next\nOther'
@@ -2138,7 +2291,7 @@ test('a blocked sibling cannot hide a subsequent edit or repeat a review already
       looks = change(looks)
     },
   }
-  const read = { own: false, readOnly: true, read: path }
+  const read = { own: false, readOnly: true }
   await beforeTool(courier)
   await beforeTool(courier)
   await afterToolRecords(courier, [], read)
@@ -2152,48 +2305,15 @@ test('a blocked sibling cannot hide a subsequent edit or repeat a review already
   const opening = await beforeTool(courier)
   await write(content.replace('first passage', 'new text'))
   const first = await afterToolRecords(courier, opening, read)
-  expect(first.map(n => n.body).join('')).toContain('Hints to review')
+  expect(first).toEqual([])
   const next = await afterToolRecords(courier, await beforeTool(courier), read)
   const notice = next.map(n => n.body).join('')
   expect(notice).toContain('needs review')
-  expect(notice).not.toContain('Compare the flagged hints')
+  expect(notice).toContain('Compare the flagged hints')
+  expect(await afterToolRecords(courier, await beforeTool(courier), read)).toEqual([])
 })
 
-test('a pending review survives a blocked tool and replacement after an earlier reminder', async () => {
-  const { root, write, path, map, annotate } = await addressing('queued-review')
-  await write('# Guide\n## Start\nRun this')
-  await map()
-  const p = await project(root)
-  let looks: Looks = { ...FRESH_LOOKS, map: await initialMap(p, await sessionFiles(p)) }
-  const courier: RecordCourier = {
-    project: async () => p,
-    looks: async () => looks,
-    updateLooks: async change => {
-      looks = change(looks)
-    },
-  }
-  const read = async () =>
-    (await afterToolRecords(courier, await beforeTool(courier), { readOnly: true, own: false, read: path })).map(n => n.body).join('')
-  expect(await read()).toContain('No navigation hints')
-  await annotate('Guide → Start')
-  await read()
-  await write('# Guide\n## Start\nStop here')
-  await afterToolRecords(courier, await beforeTool(courier), null)
-  looks = { ...FRESH_LOOKS, map: await initialMap(p, await sessionFiles(p), looks.map?.suggested) }
-  const warning = await read()
-  expect(warning).toContain('Hints to review (1)')
-  expect(warning).not.toContain('not necessarily this conversation')
-  expect(await read()).toBe('')
-  await annotate('Guide → Start')
-  expect(await read()).toContain('verified')
-  await write('# Guide\n## Start\nRepeat this')
-  await afterToolRecords(courier, await beforeTool(courier), null)
-  looks = { ...FRESH_LOOKS, map: await initialMap(p, await sessionFiles(p), looks.map?.suggested) }
-  expect(await read()).toContain('Hints to review (1)')
-  expect(await read()).toBe('')
-})
-
-test('preparation and partial reads point to pending hints without confirming them or reserving IDs', async () => {
+test('preparation points to pending hints without confirming them and partial reads add no advice', async () => {
   const { root, write, path, map, annotate } = await addressing('prepare-review')
   await write('# Guide\n## Start\nRun this\n## Next\nKeep this')
   await map()
@@ -2206,7 +2326,6 @@ test('preparation and partial reads point to pending hints without confirming th
   await writeFile(join(root, 'src.ts'), 'export const limit = 3')
   await write('# Guide\n## Start\nStop here\n## Next\nChange this')
   const p = await project(root)
-  const { readSuggestions } = await import('../../../core/src/suggestions')
   const { prepareShift } = await import('../../../core/src/preparation')
   const { archiveCall } = await import('../../../core/src/saved')
   const registry = () => archiveCall(p, { action: 'address-view', paths: [path] })
@@ -2219,40 +2338,31 @@ test('preparation and partial reads point to pending hints without confirming th
   expect(await registry()).toEqual(before)
   let cursor = await initialMap(p, await sessionFiles(p))
   const reader = TOOLS.find(t => t.name === 'shift_read')!
-  const call = {
-    ...main(async () => p),
-    documentRead: (p: Project, files: string[]) =>
-      readSuggestions(p, files, async change => {
-        cursor = change(cursor)
-      }),
-  }
+  const call = main(async () => p)
   const batch = { reads: [{ id: '1b' }, { path: 'docs/absent.md' }, { path }] }
   expect(await reader.run(batch, call)).toHaveProperty('deny')
   const reply = await reader.run({ ...batch, partial: true }, call)
   if ('deny' in reply) throw Error(reply.deny)
   expect(reply.result).toContain('Stop here')
   expect(reply.result).toContain('ERROR')
-  expect(reply.result.match(/Hints to review/g)).toHaveLength(1)
-  expect(reply.result).toContain('1b docs/guide.md → Guide → Start')
+  expect(reply.result).not.toMatch(/Hints to review|Compare the flagged hints|Recheck sources/)
   expect(await reader.run({ path }, call)).toEqual({ result: expect.not.stringContaining('Hints to review') })
   expect(await prepareShift(p)).toEqual(report)
   const editor = registerSub(p, true)
   const worker = await editor.context()
-  const notice = await editor.context(worker?.memory, [path])
-  expect(notice?.notice).toContain('1b docs/guide.md → Guide → Start')
-  expect((await editor.context(notice?.memory, [path]))?.notice).toBe('')
-  expect((await registerSub(p).context(worker?.memory, [path]))?.notice).toBe('')
+  expect((await editor.context(worker?.memory))?.notice).toBe('')
   await annotate('Guide → Start')
   cursor = (await currentMap(await project(root), cursor)).prints
   expect(await reader.run({ path }, call)).toEqual({ result: expect.not.stringContaining('Hints to review') })
   await write('# Guide\n## Start\nRestart\n## Next\nChange this')
   const later = await currentMap(await project(root), cursor)
   expect(later.note.match(/needs review/g)).toHaveLength(1)
+  expect(later.note).toContain('Compare the flagged hints')
   expect(later.note).not.toContain('Do the hints still help')
   expect((await currentMap(await project(root), later.prints)).note).toBe('')
 }, 20000)
 
-test('Shadow Code only accompanies explicit reads of the selected topic, including short addresses', async () => {
+test('project-file source checks follow changes rather than direct reads or short addresses', async () => {
   const { root, write, read, map, path, annotate } = await addressing('source-reader')
   await write('# Guide\n## Start\nStart here\n## Details\nSearch here')
   await writeFile(join(root, 'src.ts'), 'export function run() { return true }')
@@ -2261,7 +2371,7 @@ test('Shadow Code only accompanies explicit reads of the selected topic, includi
   const preview = await saveSources(await project(root), draft)
   await saveSources(await project(root), draft, preview.revision)
   expect(await map()).not.toContain('src.ts')
-  expect(await read('1b', '1c')).toContain('Guide → Start → src.ts L1 run')
+  expect(await read('1b', '1c')).not.toContain('src.ts')
   expect(await read('1c')).not.toContain('src.ts')
   await annotate('Header only', '1-2')
   const result = await registerSub(await project(root, 'reader')).run(
@@ -2276,11 +2386,16 @@ test('Shadow Code only accompanies explicit reads of the selected topic, includi
     },
   )
   if ('deny' in result) throw Error(result.deny)
-  expect(result.result.match(/src\.ts/g)).toHaveLength(1)
+  expect(result.result).toContain('Start here')
+  expect(result.result).not.toContain('src.ts')
   await writeFile(join(root, 'src.ts'), '\nexport function run() { return true }')
-  expect(await read('1b')).toContain('src.ts L2 run')
+  const seen = (await changedRecords(await project(root), null, 'other')).seen
+  expect(await read('1b')).not.toContain('src.ts')
   await writeFile(join(root, 'src.ts'), 'export function run() { return false }')
-  expect(await read('1b')).toContain('src.ts (recheck)')
+  expect(await read('1b')).not.toMatch(/src\.ts|Recheck sources/)
+  const change = await changedRecords(await project(root), structuredClone(seen), 'other')
+  expect(change.body).toContain('sources need review')
+  expect((await changedRecords(await project(root), structuredClone(change.seen), 'other')).body).toBeNull()
   const remove = { ...draft, sources: [] }
   await saveSources(await project(root), remove, (await saveSources(await project(root), remove)).revision)
   expect(await read('1b')).not.toContain('src.ts')

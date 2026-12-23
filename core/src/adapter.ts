@@ -84,9 +84,9 @@ export function registerShift(modules: ShiftModules) {
     role,
     level,
     continueWith: level === 3 ? modules.continue : undefined,
-    async context(saved?: WorkerMemory | WorkerWatch, reads?: string[]) {
+    async context(saved?: WorkerMemory | WorkerWatch) {
       if (role !== 'worker') return null
-      return workerMemory(await call.project(), saved, { tools, notifyChanges, editShared, reads })
+      return workerMemory(await call.project(), saved, { tools, notifyChanges, editShared })
     },
     async tools() {
       if (role !== 'main' && (role !== 'worker' || !tools)) return []

@@ -3,7 +3,7 @@ import { dirname, join } from 'node:path'
 import { addressOperation } from './addresses.mjs'
 import { commitWrite, report, retryIfNeeded } from './backup.mjs'
 import { contextCall } from './context.mjs'
-import { documentCall, glossaryText, publishCleanup, shadowMap, shadowOperation, shadowRecords } from './documents.mjs'
+import { checkoutGuard, documentCall, glossaryText, publishCleanup, shadowMap, shadowOperation, shadowRecords } from './documents.mjs'
 import { prepareMechanism } from './mechanisms.mjs'
 import { mayCreate, missingArchive, readActions, transact } from './operations.mjs'
 import { draftOperation } from './records.mjs'
@@ -28,6 +28,7 @@ const writeActions = new Set([
   'shadow-confirm',
   'shadow-pin',
   'shadow-select',
+  'shadow-retire',
   'shadow-import',
   'shadow-clean',
   'link-add',
@@ -105,7 +106,7 @@ function privateDirectory(path, create) {
 
 // The history reader releases its transaction before the document cache
 // opens. Do not carry private annotations across a directory replacement.
-async function withAnnotations(history, paths, use) {
+async function withAnnotations(history, paths, use, scan = false) {
   const dir = dirname(history)
   const root = realpathSync(dirname(dir))
   const saved = lstatSync(dir, { bigint: true, throwIfNoEntry: false })
@@ -128,9 +129,10 @@ async function withAnnotations(history, paths, use) {
         throw Error('Private directory changed during document read')
       return !!current
     }
-    const records = await onArchive(history, { action: 'shadow-list' }, true, store => shadowRecords(store, paths))
+    const missing = scan ? [] : undefined
+    const records = await onArchive(history, { action: 'shadow-list' }, true, store => shadowRecords(store, paths, missing))
     sameDirectory()
-    return await use(records, sameDirectory)
+    return await use(records, sameDirectory, missing)
   } finally {
     if (fd !== undefined) closeSync(fd)
   }
@@ -221,6 +223,17 @@ export async function archiveCall(path, raw) {
     })
   }
   const r = request(raw)
+  if (r.action === 'shadow-retire') {
+    if (
+      !Array.isArray(raw.missing) ||
+      !raw.missing.every(row => Array.isArray(row) && typeof row[0] === 'string' && typeof row[1] === 'string')
+    )
+      throw Error('Invalid document selection')
+    r.checkout = checkoutGuard(path, raw.missing)
+    if (!r.checkout()) return 0
+    return onArchive(path, r, true, store => shadowOperation(path, store, { ...r, missing: raw.missing }))
+  }
+  if (r.action.startsWith('shadow-') && writeActions.has(r.action)) r.checkout = checkoutGuard(path)
   function inspection({ file, sections, prepare, explain, allowLarge }) {
     return { ...r, file, sections, prepare: prepare === true, explain: explain !== false, allowLarge: allowLarge === true }
   }
@@ -337,7 +350,13 @@ export async function archiveCall(path, raw) {
     r.stampsOnly = raw.stampsOnly === true
   }
   if (r.action === 'shadow-list' && raw.metadata === true)
-    return withAnnotations(path, r.paths, (records, sameDirectory) => shadowMap(path, records, raw.cache === true, sameDirectory))
+    return withAnnotations(
+      path,
+      r.paths,
+      (records, sameDirectory, missing) =>
+        shadowMap(path, records, raw.cache === true, sameDirectory, missing ?? (raw.observe ? [] : undefined)),
+      raw.scan === true,
+    )
   if (r.action === 'shadow-clean') {
     // Commit both versions before replacing any files. Reacquire the writer
     // and check the receipt so a concurrent annotation cannot be lost.

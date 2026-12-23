@@ -50,7 +50,7 @@ export async function loadFiles($: EngineInterface, project: Project, resume = t
     return
   }
   if (refresh && !resume && project.settings.enabled && !(await staleLayout(project))) await refreshDocs(project, { tocs: false })
-  const loaded = await sessionFiles(project, { refresh: refresh && resume })
+  const loaded = await sessionFiles(project, { refresh: refresh && resume ? true : 'observe' })
   const map = await initialMap(project, loaded, resume ? saved?.checkpoint.map?.suggested : (await read($, looks)).map?.suggested)
   await update($, files, () => renderSessionFiles(loaded))
   await update($, countsPending, () => true)
