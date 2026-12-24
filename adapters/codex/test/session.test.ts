@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { BOARD, LETTER, OWNER } from '../../../core/test/data'
 import { nodeStore } from '../../npm/store'
 import { cleanup, isolateWorkspace, scratch } from '../../npm/test/scratch'
-import { bindRole } from '../hooks'
+import { bindRole } from '../checkpoint'
 import { deferred, type Fields, fields } from '../protocol'
 import { Session } from '../session'
 

@@ -12,13 +12,16 @@ import {
   mapCheckpoint,
   runEnded,
 } from '../src/delivery'
-import { docStamps, MAP_END, MAP_START, refreshDocs } from '../src/docs'
-import { acceptShift, readWorkerContext, sessionFiles, sessionSnapshot, settleShift } from '../src/flows'
+import { refreshDocs } from '../src/docs'
+import { docStamps } from '../src/document-index'
+import { acceptShift, settleShift } from '../src/flows'
 import type { GaugeKeeper } from '../src/hint'
 import { FRESH_LOOP, type Loop, type LoopState } from '../src/loop'
-import { initialMap } from '../src/map'
+import { currentMap, initialMap } from '../src/map'
+import { MAP_END, MAP_START } from '../src/map-format'
 import { loadProject } from '../src/project'
 import { historyAction } from '../src/saved'
+import { readWorkerContext, sessionFiles, sessionSnapshot } from '../src/session'
 import { sizeReport } from '../src/sizes'
 import type { Gauge, Reading } from '../src/types'
 import { BOARD, LETTER, OWNER, R, ROOT, TRAPS } from './fixtures'
@@ -72,6 +75,34 @@ async function setUp(reading: Reading = { tokens: 20_000, window: 1_000_000, thr
 
   return { project, courier, kept, rows, put }
 }
+
+test('map checks defer edit evidence until needed and upgrade entry-only checkpoints once', async () => {
+  const { project } = await setUp()
+  const fingerprint = (value: string) => 'host:' + value
+  const previous = await initialMap(project, await sessionSnapshot(project), undefined, fingerprint)
+  const legacyStamps = await docStamps(project)
+  let checks = 0
+  const evidence = async () => {
+    checks++
+    return undefined
+  }
+  const options = { evidence, fingerprint, legacyStamps }
+  expect((await currentMap(project, previous, options)).prints).toBe(previous)
+  expect(checks).toBe(0)
+
+  const legacy = { ...previous, documents: undefined }
+  const restored = await currentMap(project, legacy, options)
+  expect(restored.note).toBe('')
+  expect(restored.prints.map).toEqual(previous.map)
+  expect(restored.prints.documents).toEqual(previous.documents)
+  expect(checks).toBe(1)
+
+  await project.store.write(`${ROOT}/docs/a.md`, '# A\n## Updated\n')
+  const changed = await currentMap(project, legacy, options)
+  expect(changed.note).toContain('docs/a.md')
+  expect((await currentMap(project, changed.prints, options)).note).toBe('')
+  expect(checks).toBe(2)
+})
 
 test('tool activity alone never requests another map checkpoint, including after a cold restore', async () => {
   const { project, courier, kept } = await setUp()

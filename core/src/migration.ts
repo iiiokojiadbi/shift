@@ -1,7 +1,7 @@
-import { mapBounds } from './docs'
 import { currentWorkProblem } from './flows'
 import { checkGlossary } from './glossary'
 import { BOARD, BOARD_KEY, DIR, GLOSSARY, KNOWLEDGE, logicalRecords, NAMES, OWNER, SHIFT_FILE, USER_KEY } from './layout'
+import { mapBounds } from './map-format'
 import { frontmatter, sections } from './markdown'
 import type { Project } from './project'
 import { checkBoard, checkKnowledge, checkOwner } from './records'

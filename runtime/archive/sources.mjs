@@ -5,7 +5,7 @@ import { randomUUID } from 'node:crypto'
 import { lstatSync, realpathSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { anchorIndex, shadowMode } from './anchors.mjs'
-import { checkSettings, glossaryText } from './documents.mjs'
+import { checkSettings, glossaryText } from './document-files.mjs'
 import { contentID } from './records.mjs'
 import { openStore } from './store.mjs'
 

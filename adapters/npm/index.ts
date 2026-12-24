@@ -1,34 +1,17 @@
-import { createHash, randomUUID } from 'node:crypto'
+import { randomUUID } from 'node:crypto'
 import { createReadStream } from 'node:fs'
 import { resolve } from 'node:path'
 import { createInterface } from 'node:readline'
-import type {
-  CompactionEntry,
-  CompactionResult,
-  ExtensionAPI,
-  ExtensionContext,
-  InputEvent,
-  SessionEntry,
-  ToolResultEvent,
-} from '@earendil-works/pi-coding-agent'
-import { estimateTokens, findCutPoint, SettingsManager } from '@earendil-works/pi-coding-agent'
-import type { TSchema } from 'typebox'
-import type {
-  ContinueWith,
-  Courier,
-  Gauge,
-  GaugeKeeper,
-  LetGoHarness,
-  Looks,
-  Loop,
-  LoopState,
-  Note,
-  Project,
-  SessionFile,
-  ShiftRole,
-} from '../../core/src/index'
 import {
-  acknowledgeWorkerWrite,
+  type CompactionResult,
+  type ExtensionAPI,
+  type ExtensionContext,
+  type InputEvent,
+  SettingsManager,
+  type ToolResultEvent,
+} from '@earendil-works/pi-coding-agent'
+import { type TSchema } from 'typebox'
+import {
   acknowledgeWrite,
   addGrowth,
   afterTool,
@@ -39,12 +22,15 @@ import {
   beforeTool,
   checkpointChanged,
   contentChars,
+  type ContinueWith,
   countGrowth,
+  type Courier,
   dropWaiting,
-  formatK,
   FRESH_GAUGE,
   FRESH_LOOKS,
   FRESH_LOOP,
+  type Gauge,
+  type GaugeKeeper,
   gaugeStatus,
   HELD,
   hintOptions,
@@ -55,6 +41,10 @@ import {
   isShiftReview,
   launchProfile,
   letGoGauge,
+  type LetGoHarness,
+  type Looks,
+  type Loop,
+  type LoopState,
   MAIN_SHIFT_TOOLS,
   mapCheckpoint,
   mayUseShiftTool,
@@ -62,17 +52,19 @@ import {
   MOD,
   nestedResult,
   normalizeReadInput,
+  type Note,
   observeContext,
   observeStart,
   OWNER_NOT_STARTED,
   ownerStarted,
+  type Project,
   registerShift,
   renderSessionFiles,
-  replacedWatch,
   RESUME_COMMAND,
   RESUME_DESCRIPTION,
   resumeWithInput,
   sessionDoctrine,
+  type SessionFile,
   sessionRoleFor,
   SETTINGS,
   SHIFT_COMMAND,
@@ -81,6 +73,7 @@ import {
   shiftBase,
   shiftCommandProblem,
   shiftNow,
+  type ShiftRole,
   type ShiftStart,
   shownTools,
   SOURCES,
@@ -95,28 +88,28 @@ import {
   TOOL,
   TOOLS,
   workerEditing,
-  type WorkerMemory,
-  type WorkerWatch,
 } from '../../core/src/index'
-import { projectAt, startupPort, toolPath } from './store'
+import {
+  branchProject,
+  branchWait,
+  cannotLetGo,
+  DELIVERY_ENTRY,
+  hashText,
+  LETTER_BRANCH,
+  type LetterOffer,
+  OFFER_ENTRY,
+  once,
+  receipts,
+  SUGGESTION_ENTRY,
+  WAIT_ENTRY,
+} from './pi-branch'
+import { piWorker } from './pi-worker'
+import { startupPort, toolPath } from './store'
 
 const OURS: ReadonlySet<string> = new Set(TOOLS.map(tool => tool.name))
+
 // pi's tools that only read: nothing to look at after them.
 const READING: ReadonlySet<string> = new Set(['read', 'grep', 'find', 'ls'])
-
-// The custom entry that keeps a wait note across a reload: the extension's own state lives only as long as its runtime.
-const DELIVERY_ENTRY = `${MOD}:delivery`
-const LETTER_BRANCH = `${MOD}:letter-branch`
-const OFFER_ENTRY = `${MOD}:offered`
-type LetterOffer = {
-  id: string
-  hash: string
-  cached?: string
-  localOnly?: boolean
-  start?: { initial: string; length: number; hash: string }
-}
-const hashText = (text: string) => createHash('sha256').update(text).digest('hex')
-const WAIT_ENTRY = `${MOD}:wait`
 
 // RPC has a UI API too. Older hosts without mode information keep their existing behavior.
 function nonTerminal(ctx: ExtensionContext) {
@@ -132,60 +125,8 @@ export default function shift(pi: ExtensionAPI): void {
   let editShared = false
   const profile = launchProfile('pi', startupPort(process.cwd()))
   let carried: Suggestions | undefined
-  let carriedWorker: WorkerWatch | undefined
-  const workerBatch = new Set<string>()
-  async function knowledge(project: Project, saved?: WorkerMemory) {
-    return registerShift({
-      knowledge: {
-        role: child ? 'worker' : role,
-        editShared: !child && editShared,
-        project: async () => project,
-        tools: !child,
-        notifyChanges: true,
-      },
-    }).context(saved ?? carriedWorker)
-  }
-  const workerEntry = `${MOD}:worker-watch`
-  const suggestionEntry = `${MOD}:document-receipts`
-  function receipts(ctx: ExtensionContext, data: unknown) {
-    const saved = data as { session: string; root: string; role: ShiftRole; suggested: Suggestions }
-    if (saved.session === ctx.sessionManager.getSessionId() && saved.root === ctx.cwd && saved.role === role) return saved.suggested
-  }
-  let memory: WorkerMemory | undefined
-  let workerSession = ''
-  let pendingWorker: WorkerMemory | undefined
+  const worker = piWorker(pi, child, () => ({ role, editShared }))
   let acceptPrompt: (() => Promise<void>) | undefined
-  function restoreWorker(ctx: ExtensionContext) {
-    const id = ctx.sessionManager.getSessionId()
-    if (workerSession !== id) {
-      workerSession = id
-      carriedWorker = undefined
-      workerBatch.clear()
-      pendingWorker = memory = undefined
-      for (const entry of ctx.sessionManager.getBranch().toReversed()) {
-        if (entry.type === 'compaction') break
-        if (entry.type === 'custom' && entry.customType === suggestionEntry) {
-          const suggested = receipts(ctx, entry.data)
-          if (suggested) carriedWorker = { root: ctx.cwd, files: {}, suggested, replaced: true }
-          break
-        }
-        if (entry.type === 'custom' && entry.customType === workerEntry) {
-          memory = entry.data as WorkerMemory
-          break
-        }
-      }
-    }
-  }
-  function rememberWorker(value: WorkerMemory) {
-    memory = value
-    if (!child) pi.appendEntry(workerEntry, value)
-  }
-  async function workerPrompt(ctx: ExtensionContext, project?: Project) {
-    restoreWorker(ctx)
-    const block = await knowledge(project ?? (await branchProject(ctx)), memory)
-    pendingWorker = block?.changed ? block.memory : undefined
-    if (block?.notice) return { message: { customType: MOD, content: block.notice, display: false } }
-  }
   pi.on('context_with_system', async (event, ctx) => {
     if (role === 'main' && acceptPrompt) {
       const confirm = acceptPrompt
@@ -195,21 +136,10 @@ export default function shift(pi: ExtensionAPI): void {
     if (child ? (await profile) === 'off' : role !== 'worker') return
     const first = event.messages[0]
     if (first?.role !== 'system') return
-    restoreWorker(ctx)
-    const project = await branchProject(ctx)
-    const block = await knowledge(project, pendingWorker ?? memory)
-    if (!block) return
-    if (pendingWorker) rememberWorker(pendingWorker)
-    else if (!block.notice && block.changed) rememberWorker(block.memory)
-    pendingWorker = undefined
-    await observeContext(project, 'pi', workerSession, 'prompt', block.memory.observation)
-    return { messages: [{ ...first, sections: { ...first.sections, shift_map: block.text } }, ...event.messages.slice(1)] }
+    const text = await worker.context(ctx)
+    if (text === undefined) return
+    return { messages: [{ ...first, sections: { ...first.sections, shift_map: text } }, ...event.messages.slice(1)] }
   })
-  function clearWorker() {
-    carriedWorker = replacedWatch(memory?.watch ?? carriedWorker)
-    workerBatch.clear()
-    pendingWorker = memory = undefined
-  }
   function withNotes(event: ToolResultEvent, added: string[]) {
     return {
       content: [...event.content, ...added.map(each => ({ type: 'text' as const, text: each }))],
@@ -217,22 +147,17 @@ export default function shift(pi: ExtensionAPI): void {
     }
   }
   async function workerTool(event: ToolResultEvent, ctx: ExtensionContext) {
-    restoreWorker(ctx)
-    workerBatch.delete(event.toolCallId)
-    if (workerBatch.size) return
-    const block = await knowledge(await branchProject(ctx), memory)
-    if (!block?.changed) return
-    rememberWorker(block.memory)
-    if (block.notice) return withNotes(event, [block.notice])
+    const notice = await worker.result(ctx, event.toolCallId)
+    if (notice) return withNotes(event, [notice])
   }
   if (child) {
     pi.on('tool_result', async (event, ctx) => {
       if ((await profile) !== 'off') return workerTool(event, ctx)
     })
-    pi.on('session_compact', clearWorker)
-    pi.on('session_tree', clearWorker)
+    pi.on('session_compact', worker.clear)
+    pi.on('session_tree', worker.clear)
     pi.on('before_agent_start', async (_, ctx) => {
-      if ((await profile) !== 'off') return workerPrompt(ctx)
+      if ((await profile) !== 'off') return worker.prompt(ctx)
     })
     return
   }
@@ -333,7 +258,7 @@ export default function shift(pi: ExtensionAPI): void {
 
   function restoreBranch(ctx: ExtensionContext) {
     admitted = undefined
-    workerSession = ''
+    worker.invalidate()
     acceptPrompt = undefined
     generation++
     const offered = ctx.sessionManager.getBranch().findLast(entry => entry.type === 'custom' && entry.customType === OFFER_ENTRY)
@@ -347,8 +272,8 @@ export default function shift(pi: ExtensionAPI): void {
     for (const entry of ctx.sessionManager.getBranch().toReversed()) {
       if (entry.type === 'compaction') break
       if (entry.type !== 'custom') continue
-      if (entry.customType === suggestionEntry) {
-        carried = receipts(ctx, entry.data)
+      if (entry.customType === SUGGESTION_ENTRY) {
+        carried = receipts(ctx, entry.data, role)
         break
       }
       if (entry.customType === mapEntry && !looks.map) looks = { ...looks, ...(entry.data as ReturnType<typeof mapCheckpoint>) }
@@ -411,9 +336,7 @@ export default function shift(pi: ExtensionAPI): void {
             role,
             editShared,
             project: () => branchProject(ctx),
-            workerReceipt: async (...args) => {
-              if (memory && workerSession === actor) rememberWorker({ ...memory, watch: acknowledgeWorkerWrite(memory.watch, ...args) })
-            },
+            workerReceipt: worker.receipt(actor),
           },
           memory: () => ({
             receipt: (project, path, before, after, budget, navigation) =>
@@ -591,7 +514,7 @@ export default function shift(pi: ExtensionAPI): void {
     } else if (role === 'unverified') {
       pi.setActiveTools(pi.getActiveTools().filter(name => !OURS.has(name)))
     } else {
-      workerSession = ''
+      worker.invalidate()
       acceptPrompt = undefined
       generation++
       show(await branchProject(ctx))
@@ -601,7 +524,7 @@ export default function shift(pi: ExtensionAPI): void {
   // Another branch has its own wait note, or none: a letter of the branch left behind never goes with this one.
   // Its history too: the gauge is counted anew from the branch.
   pi.on('session_tree', async (event, ctx) => {
-    if (role === 'worker') workerSession = ''
+    if (role === 'worker') worker.invalidate()
     if (!enabled) return
     // Returning to an existing tip keeps its working letter. Continuing from
     // inside the tree creates a sibling with its own durable letter identity.
@@ -639,7 +562,7 @@ export default function shift(pi: ExtensionAPI): void {
     if (role !== 'main') {
       const project = await branchProject(ctx)
       show(project)
-      return workerPrompt(ctx, project)
+      return worker.prompt(ctx, project)
     }
     acceptPrompt = undefined
     const project = once(ctx)
@@ -722,8 +645,7 @@ export default function shift(pi: ExtensionAPI): void {
       return { block: true, reason: SHIFT_REVIEW_REQUIRED }
     if (event.parentToolCallId !== undefined) return
     if (role === 'worker' && editShared) {
-      restoreWorker(ctx)
-      workerBatch.add(event.toolCallId)
+      worker.begin(ctx, event.toolCallId)
       return
     }
     if (!enabled) return
@@ -762,7 +684,7 @@ export default function shift(pi: ExtensionAPI): void {
   // A call blocked before it ran has no result: it ends here, so the tools after it still know what runs.
   pi.on('tool_execution_end', async (event, ctx) => {
     if (role === 'worker') {
-      workerBatch.delete(event.toolCallId)
+      worker.cancel(event.toolCallId)
       return
     }
     if (!enabled || !outside.has(event.toolCallId)) return
@@ -801,9 +723,9 @@ export default function shift(pi: ExtensionAPI): void {
   pi.on('session_compact', (event, ctx) => {
     admitted = undefined
     acceptPrompt = undefined
-    const suggested = role === 'worker' ? (memory?.watch?.suggested ?? carriedWorker?.suggested) : (looks.map?.suggested ?? carried)
-    if (suggested) pi.appendEntry(suggestionEntry, { root: ctx.cwd, session: ctx.sessionManager.getSessionId(), role, suggested })
-    if (role === 'worker') clearWorker()
+    const suggested = role === 'worker' ? worker.suggestions() : (looks.map?.suggested ?? carried)
+    if (suggested) pi.appendEntry(SUGGESTION_ENTRY, { root: ctx.cwd, session: ctx.sessionManager.getSessionId(), role, suggested })
+    if (role === 'worker') worker.clear()
     if (!enabled) return
     gauge = letGoGauge(event.reason !== 'manual')
     carried = suggested
@@ -940,63 +862,6 @@ export default function shift(pi: ExtensionAPI): void {
 function withImages(text: string, attachments?: readonly unknown[]) {
   const images = (attachments ?? []) as NonNullable<InputEvent['images']>
   return images.length ? [{ type: 'text' as const, text }, ...images] : text
-}
-
-// The wait note of the branch the session stands on: its last wait entry, written whenever the note changes. A note
-// cleared by a message rewound off this branch still waits on it: every clearing is followed by the message that
-// carries the letter — the mod's, or the owner's /shift. The system prompt pi records as a message carries none.
-type BranchWait = Pick<LoopState, 'note' | 'received'>
-function branchWait(ctx: ExtensionContext): BranchWait {
-  let followed = false
-  for (const entry of ctx.sessionManager.getBranch().toReversed()) {
-    if (entry.type === 'custom' && entry.customType === OFFER_ENTRY && entry.data === null) followed = true
-    if ((entry.type === 'custom_message' && entry.customType === MOD) || (entry.type === 'message' && entry.message.role !== 'system'))
-      followed = true
-    if (entry.type === 'custom' && entry.customType === DELIVERY_ENTRY) break
-    if (entry.type !== 'custom' || entry.customType !== WAIT_ENTRY) continue
-    const wait = entry.data as BranchWait | undefined
-    if (wait && (wait.note !== null || wait.received || followed)) return wait
-  }
-
-  return { note: null }
-}
-
-// What a let-go summarizes: the conversation, not the system prompt pi records as a message of its own.
-function summarized(entry: SessionEntry): boolean {
-  return entry.type === 'message' ? entry.message.role !== 'system' : entry.type === 'custom_message' || entry.type === 'branch_summary'
-}
-
-// pi lets go only of the messages before the cut it finds by keepRecentTokens, counted from the last let-go; with none
-// there — a history no bigger, the cut on its first message — it refuses as "session too small". The same cut is
-// found here, before the shift is accepted.
-function cannotLetGo(ctx: ExtensionContext, keep: number): string | null {
-  const branch = ctx.sessionManager.getBranch()
-  const last = branch.findLastIndex(entry => entry.type === 'compaction')
-  const kept = last === -1 ? -1 : branch.findIndex(entry => entry.id === (branch[last] as CompactionEntry).firstKeptEntryId)
-  const start = kept === -1 ? Math.max(0, last + 1) : kept
-  const cut = findCutPoint(branch, start, branch.length, keep)
-  if (branch.slice(start, cut.firstKeptEntryIndex).some(summarized)) return null
-  const since = branch.slice(start).reduce((sum, entry) => sum + (entry.type === 'message' ? estimateTokens(entry.message) : 0), 0)
-
-  return `the history since the last let-go is about ${formatK(since)} tokens, and pi keeps its last ${formatK(keep)} whole, so it has nothing to let go.`
-}
-
-// The project loaded once for the hook at hand.
-async function branchProject(ctx: ExtensionContext, lifecycle?: 'start'): Promise<Project> {
-  const actor = ctx.sessionManager.getSessionId()
-  const entries = ctx.sessionManager.getBranch()
-  const anchor = entries.findLast(entry => entry.type === 'custom' && entry.customType === DELIVERY_ENTRY)
-  const branch = anchor?.type === 'custom' && typeof anchor.data === 'string' ? anchor.data : null
-  const letter = entries.findLast(entry => entry.type === 'custom' && entry.customType === LETTER_BRANCH)
-  const letterSession = letter?.type === 'custom' ? JSON.stringify([actor, letter.data]) : actor
-  const project = await projectAt(ctx.cwd, actor, letterSession, lifecycle)
-  project.deliveryKey = JSON.stringify([actor, branch])
-  return project
-}
-
-function once(ctx: ExtensionContext): () => Promise<Project> {
-  const loading = branchProject(ctx)
-  return () => loading
 }
 
 // A row for the owner; a context gone stale with its session has no one to tell.

@@ -1,11 +1,16 @@
 import { addAddresses, type AddressNotices, type AddressWatch } from './addresses'
 import { changedFormat, contentCheck, describeChange, type MapMode, mapMode, outlinePrint, sameDocumentBody } from './changes'
 import { omitted } from './doc-exclusions'
-import { docStamps, mapForObservation, mapParts, refreshDocs, savedHeader, shadowIndex, shadowMapIndex, workerAccess } from './docs'
-import { type ConfirmedEdit, recordFingerprint, staleLayout } from './flows'
+import { refreshDocs } from './docs'
+import { workerAccess } from './document-access'
+import { docStamps, shadowIndex, shadowMapIndex } from './document-index'
 import { KNOWLEDGE } from './layout'
+import { mapParts, savedHeader } from './map-format'
+import { mapForObservation } from './map-render'
 import { frontmatter, mappedSections, mapSectionRows, shadowMode, textFingerprint, withoutToc } from './markdown'
+import { staleLayout } from './privacy'
 import type { Project } from './project'
+import { type ConfirmedEdit, recordFingerprint } from './record-changes'
 import { recordLabel } from './record-names'
 import { type SessionSnapshot, sessionSnapshot } from './session'
 import { reviewChanges, type ReviewWatch, reviewWatch, shadowPrint, type ShadowShape, shadowShape } from './shadow'
@@ -409,16 +414,18 @@ export async function initialSession(
   return { files: session.files, map: await initialMap(project, session, suggested, fingerprint) }
 }
 
-export async function currentMap(
-  project: Project,
-  previous: MapPrints,
-  confirmed?: ConfirmedEdit,
-  legacyStamps?: Record<string, string>,
-  deferred?: DocumentEvents,
-) {
+// Keep transcript I/O behind the cheap stamp and periodic content checks.
+// Hosts may retain an earlier fingerprint format across an upgrade.
+type MapCheck = {
+  evidence?: () => ConfirmedEdit | undefined | Promise<ConfirmedEdit | undefined>
+  legacyStamps?: Record<string, string>
+  deferred?: DocumentEvents
+  fingerprint?: Hash
+}
+export async function currentMap(project: Project, previous: MapPrints, { evidence, legacyStamps, deferred, fingerprint }: MapCheck = {}) {
   const stamps = await docStamps(project)
   const same = sameDocumentStamps(project, previous, stamps)
   if ((same && !contentCheck(previous).due) || (await staleLayout(project))) return { prints: previous, note: '' }
   if (!same) await refreshDocs(project, { tocs: false })
-  return observeMap(project, previous, undefined, stamps, confirmed, legacyStamps, undefined, deferred)
+  return observeMap(project, previous, undefined, stamps, await evidence?.(), legacyStamps, fingerprint, deferred)
 }

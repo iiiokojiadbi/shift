@@ -3,7 +3,7 @@ import { stat } from 'node:fs/promises'
 import { createInterface } from 'node:readline'
 import type { MapCheckpoint, MapPrints, WorkerWatch } from '../../core/src'
 import { withSessionDb } from './handover'
-import { mapHash } from './map'
+import { checkpointHash } from './map'
 import { contextBody, type Fields, fields } from './protocol'
 
 type Snapshot = { role: 'main'; looks: MapCheckpoint; prints: MapPrints; mapOffset?: number } | { role: 'worker'; watch?: WorkerWatch }
@@ -45,10 +45,10 @@ export class LauncherContext {
       info => info.size,
       () => 0,
     )
-    if (!initial) return { offset, hash: mapHash(text), length: text.length }
+    if (!initial) return { offset, hash: checkpointHash(text), length: text.length }
     const filesAt = initial.doctrine.length + (initial.files ? 2 : 0)
     const length = filesAt + (initial.files?.length ?? 0)
-    return { offset, hash: mapHash(text.slice(0, length)), length, filesAt }
+    return { offset, hash: checkpointHash(text.slice(0, length)), length, filesAt }
   }
 
   save(snapshot: Snapshot, offered?: Receipt | Proof) {
@@ -106,9 +106,9 @@ export class LauncherContext {
         if (row.type !== 'response_item') continue
         const text = launcherText(item, role)
         if (!text) continue
-        if (change && !accepted && previous >= change.offset && text.length === change.length && mapHash(text) === change.hash)
+        if (change && !accepted && previous >= change.offset && text.length === change.length && checkpointHash(text) === change.hash)
           accepted = true
-        if (!delivered && text.length >= receipt.length && mapHash(text.slice(0, receipt.length)) === receipt.hash)
+        if (!delivered && text.length >= receipt.length && checkpointHash(text.slice(0, receipt.length)) === receipt.hash)
           delivered = text.slice(0, receipt.length)
         if (delivered && text.startsWith(delivered.slice(0, delivered.indexOf('\n')))) latest = text
       }

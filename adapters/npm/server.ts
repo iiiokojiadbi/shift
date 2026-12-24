@@ -1,23 +1,5 @@
-import { createHash } from 'node:crypto'
-import type { Plugin } from '@opencode/plugin'
-import type {
-  Courier,
-  Gauge,
-  GaugeKeeper,
-  LetGoHarness,
-  Level,
-  Looks,
-  Loop,
-  LoopState,
-  MapReceipt,
-  Note,
-  PendingShift,
-  Project,
-  ShiftRole,
-  WaitNote,
-} from '../../core/src/index'
+import { type Plugin } from '@opencode/plugin'
 import {
-  acceptMapReceipt,
   acknowledgeWorkerWrite,
   acknowledgeWrite,
   addGrowth,
@@ -30,14 +12,13 @@ import {
   beforeTool,
   checkpointChanged,
   compactInstructions,
-  confirmDelivery,
-  containsOffer,
   contentChars,
   countGrowth,
+  type Courier,
   discarded,
   FRESH_GAUGE,
   FRESH_LOOKS,
-  FRESH_LOOP,
+  type GaugeKeeper,
   gaugeStatus,
   HELD_NOTE,
   hintOptions,
@@ -46,31 +27,27 @@ import {
   isShiftReview,
   launchProfile,
   letGoGauge,
+  type LetGoHarness,
   MAIN_SHIFT_TOOLS,
-  mapCheckpoint,
   mayUseShiftTool,
-  mergeClaims,
   MOD,
+  type Note,
   observeContext,
   observeStart,
   OWNER_NOT_STARTED,
   ownerStarted,
+  type Project,
   refreshDocs,
   registerShift,
   registerSub,
   renderSessionFiles,
-  replacedWatch,
   type Replacement,
-  type ReportReplacement,
-  restoredLoop,
   RESUME_COMMAND,
   RESUME_DESCRIPTION,
   resumeWithInput,
   retainPending,
   runEnded,
-  SESSION_FILES_VERSION,
   sessionDoctrine,
-  sessionFiles,
   SETTINGS,
   SHIFT_COMMAND,
   SHIFT_NOW_DESCRIPTION,
@@ -78,15 +55,14 @@ import {
   shiftBase,
   shiftCommandProblem,
   shiftNow,
+  type ShiftRole,
   type ShiftStart,
   shownTools,
   SOURCES,
   staleLayout,
   START_TOOL,
-  startSession,
   startupRole,
   startWithCounts,
-  type Suggestions,
   takeMapNotes,
   taskCounts,
   TASKS_COMMAND,
@@ -96,205 +72,45 @@ import {
   TOOLS,
   unassistedInstructions,
   workerEditing,
-  type WorkerMemory,
-  type WorkerWatch,
 } from '../../core/src/index'
-import { hasArchive } from '../../core/src/saved'
 import { limitRpc, modelKey, sessionLimits } from './opencode-limits'
+import { deliveryOffers, matchesWaitOffer, promptDigest, waitNoteDigest } from './opencode-offers'
+import { type Session, sessionStore } from './opencode-sessions'
+import {
+  retryWorkerChanges,
+  workerCarry,
+  workerKey,
+  type WorkerOffer,
+  workerPatch,
+  workerSessions,
+  workerUpdate,
+  workerView,
+} from './opencode-workers'
 import { projectAt, startupPort, toolPath } from './store'
 
 type Definition = Plugin.Plugin
 
 const OURS: ReadonlySet<string> = new Set(TOOLS.map(tool => tool.name))
+
 // opencode's tools that only read, and those that write one file by `path`.
 const READING: ReadonlySet<string> = new Set(['read', 'glob', 'grep'])
+
 const WRITING: ReadonlySet<string> = new Set(['edit', 'write'])
+
 // opencode keeps this much of the latest history whole beside the digest, unless its config says otherwise.
 const KEPT_TOKENS = 15_000
+
 // A token is about four characters: the step's tokens stand for the response's text, which the event does not carry.
 const CHARS_PER_TOKEN = 4
+
 // The rows the owner sees above what the mod sends the agent.
 const CONTINUED = `${MOD}: the letter and the records`
+
 // How long the owner's message waits for a shift's let-go before it goes as it is.
 const HOLD_LIMIT = 10 * 60_000
+
 // Attachment preparation may fail without an inbox event. Recheck history before retrying.
 const ADMISSION_WAIT = 10_000
-
-type WorkerPatch = {
-  files: Record<string, WorkerWatch['files'][string] | null>
-  suggested: Suggestions
-  mode?: WorkerWatch['mode']
-  sources?: WorkerWatch['sources'] | null
-}
-type WorkerOffer = {
-  messageID: string
-  notice: string
-  patch: WorkerPatch
-  reservedUntil?: number
-  added?: string[]
-  edited?: string[]
-}
-type WorkerCarry = WorkerWatch & { offers?: WorkerOffer[] }
-type WorkerState = WorkerMemory & { offers?: WorkerOffer[] }
-
-// Compaction or a later edit may have advanced the file baseline before
-// the inbox rejected the notice. Only retry reviews that are still pending.
-function retryWorkerChanges(state: WorkerState, offer: WorkerOffer) {
-  const files = state.watch?.files
-  if (!files) return
-  for (const [path, titles] of Object.entries(offer.patch.suggested)) {
-    if (!titles.length) continue
-    // The next admission can replace the accepted file with a snapshot
-    // that already includes this review, without owning its receipt.
-    const file = files[path]
-    if (file?.pending?.length) files[path] = { ...file, retryReview: true }
-    for (const other of state.offers ?? []) {
-      const queued = other.patch.files[path]
-      if (other !== offer && queued?.pending?.length) other.patch.files[path] = { ...queued, retryReview: true }
-    }
-  }
-  for (const path of offer.added ?? []) if (offer.patch.suggested[path]) delete files[path]
-  for (const path of offer.edited ?? []) {
-    const file = files[path]
-    if (file && offer.patch.suggested[path]) files[path] = { ...file, edited: true }
-  }
-}
-
-// Compaction replaces the baseline, not the inbox. Keep the reminder
-// claims and how to retry them, never an old file snapshot.
-function workerCarry(saved?: WorkerState): WorkerCarry | undefined {
-  const watch = saved?.watch
-  if (!watch) return
-  const carry = replacedWatch(watch)
-  if (!saved.offers?.length) return carry
-  const offers: WorkerOffer[] = []
-  for (const offer of saved.offers ?? []) {
-    const { suggested } = offer.patch
-    if (Object.keys(suggested).length) offers.push({ ...offer, patch: { files: {}, suggested } })
-  }
-  return { ...(carry ?? { root: watch.root, files: {}, replaced: true }), offers }
-}
-
-// Compare against offered changes, but persist only the paths each prompt
-// owns. A cancelled prompt cannot roll back a later tool's observation.
-function workerPatch(state: WorkerState, before: WorkerWatch, after: WorkerWatch) {
-  const patch: WorkerPatch = { files: {}, suggested: {} }
-  for (const [path, value] of Object.entries(after.files)) {
-    const old = before.files[path]
-    if (old !== value && (!old || JSON.stringify(value) !== JSON.stringify(old))) patch.files[path] = value
-  }
-  for (const path in before.files) if (!Object.hasOwn(after.files, path)) patch.files[path] = null
-  if (after.suggested !== before.suggested) {
-    // A retired review title belongs to the receipt that already held it.
-    // Shrinking a reservation must not create an accepted reminder.
-    if (state.watch?.suggested) state.watch.suggested = retainPending(state.watch.suggested, after.files)
-    for (const offer of state.offers ?? []) offer.patch.suggested = retainPending(offer.patch.suggested, after.files)!
-    for (const [path, titles] of Object.entries(after.suggested ?? {})) {
-      const prior = before.suggested?.[path]
-      if (!prior) patch.suggested[path] = titles
-      else if (prior !== titles) {
-        const added = titles.filter(title => !prior.includes(title))
-        if (added.length) patch.suggested[path] = added
-      }
-    }
-  }
-  if (after.mode !== before.mode) patch.mode = after.mode
-  if (after.sources !== before.sources && JSON.stringify(after.sources) !== JSON.stringify(before.sources))
-    patch.sources = after.sources ?? null
-  return patch
-}
-
-function applyWorkerPatch(watch: WorkerWatch, patch: WorkerPatch) {
-  const files = { ...watch.files }
-  for (const [path, value] of Object.entries(patch.files)) {
-    if (value) files[path] = value
-    else delete files[path]
-  }
-  const next = { ...watch, files }
-  if (Object.keys(patch.suggested).length) next.suggested = mergeClaims(watch.suggested, patch.suggested)
-  if (patch.mode) next.mode = patch.mode
-  if (patch.sources !== undefined) next.sources = patch.sources ?? undefined
-  return next
-}
-
-function workerView(state: WorkerState) {
-  let watch = state.watch
-  for (const offer of state.offers ?? []) if (watch && offer.reservedUntil !== undefined) watch = applyWorkerPatch(watch, offer.patch)
-  if (watch?.suggested && !state.watch?.suggested) watch.introPending = true
-  return watch
-}
-
-function commitWorkerPatch(state: WorkerState, patch: WorkerPatch, through?: WorkerOffer) {
-  if (state.watch) state.watch = applyWorkerPatch(state.watch, patch)
-  for (const older of state.offers ?? []) {
-    if (older === through) break
-    for (const path in patch.files) delete older.patch.files[path]
-    // An older prompt can still own a different title in the same file.
-    for (const path in patch.suggested) if (!older.patch.suggested[path]?.length) delete older.patch.suggested[path]
-    if (patch.mode) delete older.patch.mode
-    if (patch.sources !== undefined) delete older.patch.sources
-  }
-}
-
-function workerUpdate(saved: WorkerState, before: WorkerWatch | undefined, memory: WorkerMemory) {
-  if (!before || !memory.watch || !saved.offers?.length) return memory
-  commitWorkerPatch(saved, workerPatch(saved, before, memory.watch))
-  return { ...memory, watch: saved.watch, offers: saved.offers }
-}
-const workerKey = (id: string) => `worker-block:${id}`
-type WaitOffer = {
-  start?: ShiftStart
-  admitted?: boolean
-  messageID: string
-  waiting: string
-  prefix: string
-  length: number
-  digest: string
-  noteDigest: string | null
-}
-
-type PendingNotes = { id: string; text: string; confirm: () => Promise<void> }
-type PendingHint = PendingNotes & { hint: NonNullable<Awaited<ReturnType<typeof atPrompt>>['hint']>; expires?: number }
-
-// What the plugin keeps of one session; the plugin is one per project, shared by its sessions.
-type Session = {
-  // The project's settings turn the mod on for it, read as the session first comes; the rows that start it, told once.
-  enabled: boolean
-  // false in a project that has not started Shift: the one tool that starts it is shown, nothing else.
-  started: boolean
-  rows: { text: string; level: Level }[]
-  loop: LoopState
-  // The loop's last update, which the next one waits for.
-  updating: Promise<void>
-  // The owner's last message through the prompt hook, which the next one waits for: messages held for a shift take its
-  // message once and keep their order.
-  prompting: Promise<void>
-  waitOffers: WaitOffer[]
-  admitted: WaitOffer | null
-  starting?: ShiftStart | undefined
-  pendingNotes?: PendingNotes
-  queuedMaps: (MapReceipt & { id: string; expires?: number })[]
-  queuedHint?: PendingHint
-  receiving: Promise<void>
-  gauge: Gauge
-  looks: Looks
-  carried?: Suggestions
-  // The last step's prompt size: the history as the model read it.
-  fill: number | undefined
-  // Preserve the end reason while a prompt can race the terminal event's I/O.
-  run: 'running' | 'idle' | 'interrupted'
-  // The Hold of the shift being let go, and what its let-go ended in.
-  hold: string | undefined
-  manualInput?: string
-  lastEnd?: string
-  compactionSeq?: number
-  letGo?: { report: ReportReplacement; before?: number; id?: string; early: Map<string, Replacement> }
-  // A start may be observed after its first tool. Only an end invalidates that tool.
-  endedRuns: number
-  // The doctrine and the session's files as the session started or last let go: a block read anew every
-  // request would show records the history has not reached yet and break the prompt's cache on every write.
-  block: { doctrine: string; files: string | null } | undefined
-}
 
 type Ended = { sessionID: string; text?: string; error?: unknown; tokens?: { input?: number } }
 
@@ -354,7 +170,12 @@ const plugin: Definition = {
 
       return run
     }
-    const sessions = new Map<string, Promise<Session>>()
+    const sessions = sessionStore(ctx, async (tools, enabled) => {
+      if (catalog.length !== tools.length || commandsShown !== enabled) await publish(tools, enabled)
+    })
+    const { state, keep, loopOf, saveContext, tell } = sessions
+    const { receive, saveWaitOffers, promotedOffer, takeWaitStart, confirmWait, finishMap, confirmNotes } = deliveryOffers(ctx, sessions)
+    const { updateWorker, workerState } = workerSessions(ctx, canEdit, keep)
     const parents = new Map<string, string | null>()
     const forks = new Map<string, string>()
     const windows = new Map<string, number>()
@@ -378,86 +199,7 @@ const plugin: Definition = {
     }
     const outside = new Map<string, Note[]>()
     const editorBatches = new Map<string, Set<string>>()
-    const workerPrompts = new Map<string, Promise<void>>()
     let stopped = false
-
-    // A session's state, its waiting letter read back from the plugin's storage the first time: it outlives a restart.
-    function state(sessionID: string): Promise<Session> {
-      const known = sessions.get(sessionID)
-      if (known) return known
-      const started = openSession(sessionID).catch(error => {
-        sessions.delete(sessionID)
-        throw error
-      })
-      sessions.set(sessionID, started)
-      return started
-    }
-
-    async function openSession(sessionID: string): Promise<Session> {
-      // Keep an outstanding archive receipt and the note it replaced in one storage update.
-      const wait = (await ctx.storage.get(waitKey(sessionID))) as WaitNote | { received: string; note: WaitNote | null } | undefined
-      const { note, received } = wait && 'received' in wait ? wait : { note: wait ?? null, received: undefined }
-      const waitOffers = ((await ctx.storage.get(waitOfferKey(sessionID))) ?? []) as WaitOffer[]
-      // A shift accepted before the plugin reloaded lets go at the next run's end.
-      const pending = ((await ctx.storage.get(pendingKey(sessionID))) ?? null) as PendingShift | null
-      const saved = (await ctx.storage.get(`context:${sessionID}`)) as
-        | {
-            version?: number
-            block: Session['block']
-            checkpoint: ReturnType<typeof mapCheckpoint>
-            carried?: Suggestions
-            queuedMaps?: Session['queuedMaps']
-          }
-        | undefined
-      const current = await projectAt(root, sessionID, undefined, 'start')
-      const begun = await startSession(current)
-      if (catalog.length !== begun.tools.length || commandsShown !== begun.enabled) await publish(begun.tools, begun.enabled)
-      if (begun.enabled && !(await staleLayout(current))) {
-        try {
-          await refreshDocs(current)
-        } catch (error) {
-          begun.rows.push({ level: 'warning', text: `Could not refresh project documentation: ${String(error)}` })
-        }
-      }
-      const old = !!saved?.block && saved.version !== SESSION_FILES_VERSION
-      const block = old
-        ? {
-            doctrine: begun.doctrine,
-            files: renderSessionFiles(await sessionFiles(current, { refresh: false }), await taskCounts(current)),
-          }
-        : saved?.block
-      const removed = pending && begun.enabled && (await discarded(current, pending))
-      const restored = removed
-        ? { ...FRESH_LOOP, received, note: note ?? { dir: pending.dir, files: [], context: '' } }
-        : restoredLoop({ ...FRESH_LOOP, received, note, pending })
-      if (removed) {
-        if (!note) await saveWait(sessionID, restored)
-        await keep(pendingKey(sessionID), null)
-      }
-      const fresh: Session = {
-        enabled: begun.enabled,
-        started: begun.started,
-        rows: begun.rows,
-        loop: restored,
-        updating: Promise.resolve(),
-        prompting: Promise.resolve(),
-        waitOffers: waitOffers.filter(offer => !offer.admitted),
-        admitted: waitOffers.find(offer => offer.admitted) ?? null,
-        receiving: Promise.resolve(),
-        gauge: FRESH_GAUGE,
-        looks: { ...FRESH_LOOKS, ...saved?.checkpoint },
-        ...(saved?.carried ? { carried: saved.carried } : {}),
-        queuedMaps: saved?.queuedMaps ?? [],
-        fill: undefined,
-        run: 'idle',
-        hold: undefined,
-        letGo: undefined,
-        endedRuns: 0,
-        block,
-      }
-      if (old) await saveContext(sessionID, fresh)
-      return fresh
-    }
 
     // A subagent runs in a child session: only the main agent shifts and is told.
     const roleKey = (id: string) => `role:${id}`
@@ -569,93 +311,6 @@ const plugin: Definition = {
       return parent ? mainOf(parent) : parent === null ? sessionID : undefined
     }
 
-    // A row for the owner: a synthetic message the owner sees by its description; the agent reads it with the next one.
-    async function tell(sessionID: string, row: string, _level: Level, delivery: 'steer' | 'queue' = 'queue'): Promise<void> {
-      await ctx.session.synthetic({ sessionID, text: row, description: row, resume: false, delivery }).catch(() => {})
-    }
-
-    function loopOf(sessionID: string): Loop {
-      return {
-        read: async () => (await state(sessionID)).loop,
-        // One update after another: a change made while the storage still writes the one before would build on a state
-        // that may yet be taken back.
-        update: async change => {
-          const session = await state(sessionID)
-          const turn = session.updating.then(async () => {
-            const before = session.loop
-            const after = change(before)
-            session.loop = after
-            try {
-              if (after.pending !== before.pending) await keep(pendingKey(sessionID), after.pending)
-              if (after.note !== before.note || after.received !== before.received) await saveWait(sessionID, after)
-            } catch (error) {
-              // Not kept, not changed: a shift the storage did not take is not let go either.
-              session.loop = before
-              throw error
-            }
-          })
-          session.updating = turn.catch(() => {})
-          await turn
-        },
-        // A queued status or retry warning can open another turn even with resume disabled.
-        tell: (row, level) => void tell(sessionID, row, level, 'steer'),
-      }
-    }
-
-    async function saveWait(sessionID: string, { received, note }: LoopState) {
-      await keep(waitKey(sessionID), received ? { received, note } : note)
-    }
-
-    async function keep(key: string, value: unknown): Promise<void> {
-      if (value === null) await ctx.storage.remove(key)
-      else await ctx.storage.set(key, value as never)
-    }
-
-    // Admission events and prompt preparation share the same receipts. Neither waits for the let-go here.
-    function receive(session: Session, run: () => Promise<void>): Promise<void> {
-      const next = session.receiving.then(run)
-      session.receiving = next.catch(() => {})
-      return next
-    }
-
-    async function saveWaitOffers(sessionID: string, session: Session, offers: WaitOffer[], admitted = session.admitted): Promise<void> {
-      // The receipt may precede the first system block, even across a plugin restart.
-      const entries = admitted ? [...offers, admitted] : offers
-      await keep(waitOfferKey(sessionID), entries.length ? entries : null)
-      session.waitOffers = offers
-      session.admitted = admitted
-    }
-
-    async function promotedOffer(sessionID: string, session: Session) {
-      const messages = await ctx.session.context({ sessionID }).catch(() => [])
-      return session.waitOffers.find(offer =>
-        messages.some(message => message.type === 'user' && matchesWaitOffer(offer, message.id, message.text)),
-      )
-    }
-
-    async function takeWaitStart(sessionID: string, session: Session) {
-      const offer = session.admitted ?? (await promotedOffer(sessionID, session))
-      if (!offer?.start) return
-      const start = offer.start
-      // Seeing the message in history identifies the prepared start. Leave the receipt to the normal prompt or inbox path.
-      delete offer.start
-      await saveWaitOffers(sessionID, session, session.waitOffers, null)
-      return start
-    }
-
-    async function confirmWait(sessionID: string, session: Session, offer: WaitOffer, project: Project): Promise<void> {
-      const loop = loopOf(sessionID)
-      const archive = offer.waiting && project.store.archive && (await hasArchive(project)) ? project : undefined
-      // A standalone receipt in the inbox would make the host answer the status row.
-      await confirmDelivery(loop, archive, offer.waiting, note => waitNoteDigest(note) === offer.noteDigest)
-      await saveWaitOffers(
-        sessionID,
-        session,
-        session.waitOffers.filter(candidate => candidate.waiting !== offer.waiting || candidate.noteDigest !== offer.noteDigest),
-        offer.start ? { ...offer, admitted: true } : session.admitted,
-      )
-    }
-
     // A project loaded once for the hook at hand, and only when something asks for it.
     function once(actor?: string): () => Promise<Project> {
       let loading: Promise<Project> | undefined
@@ -682,112 +337,8 @@ const plugin: Definition = {
       }
     }
 
-    function finishMap(session: Session, map: Session['queuedMaps'][number], accepted: boolean) {
-      session.queuedMaps = session.queuedMaps.filter(item => item !== map)
-      const looks = session.looks
-      if (accepted && !looks.map) {
-        if (Object.keys(map.claims).length) session.carried = mergeClaims(session.carried, map.claims)
-      } else session.looks = accepted ? acceptMapReceipt(looks, map) : { ...looks, mapNotes: map.pending.concat(looks.mapNotes ?? []) }
-    }
-
-    async function confirmNotes(sessionID: string, session: Session) {
-      if (!session.pendingNotes && !session.queuedHint && !session.queuedMaps.length) return
-      const messages = await ctx.session.context({ sessionID }).catch(() => undefined)
-      if (!messages) return
-      const queuedMaps = session.queuedMaps
-      for (const map of queuedMaps) {
-        const message = messages.find(m => m.type === 'user' && m.id === map.id)
-        if (message?.type === 'user') finishMap(session, map, message.text.includes(map.text))
-        else if (map.expires !== undefined && Date.now() >= map.expires) finishMap(session, map, false)
-      }
-      if (queuedMaps !== session.queuedMaps) await saveContext(sessionID, session)
-      const queued = session.queuedHint
-      if (queued) {
-        const message = messages.find(m => m.type === 'user' && m.id === queued.id)
-        if (message?.type === 'user') {
-          session.queuedHint = undefined
-          if (message.text.includes(queued.text)) await queued.confirm()
-          else if (message.text.includes(queued.hint.text)) await queued.hint.confirm()
-          else await queued.hint.cancel()
-        } else if (queued.expires !== undefined && Date.now() >= queued.expires) {
-          // Preparation can fail without an inbox event. Only an admitted message can wait indefinitely.
-          session.queuedHint = undefined
-          await queued.hint.cancel()
-        }
-      }
-      const pending = session.pendingNotes
-      if (pending && messages.some(m => m.type === 'user' && m.id === pending.id && m.text.includes(pending.text))) {
-        session.pendingNotes = undefined
-        await pending.confirm()
-      }
-    }
-
     async function countsNote(session: Session, project: Project) {
       return session.block ? taskCounts(project) : ''
-    }
-
-    async function updateWorker(sessionID: string, work: () => Promise<void>) {
-      const previous = workerPrompts.get(sessionID)
-      const task = previous ? previous.then(work, work) : work()
-      workerPrompts.set(sessionID, task)
-      try {
-        await task
-      } finally {
-        if (workerPrompts.get(sessionID) === task) workerPrompts.delete(sessionID)
-      }
-    }
-
-    // Enqueued inputs are still cancellable. Only advance the watch when the notice appears in history.
-    async function workerState(sessionID: string): Promise<WorkerState | undefined> {
-      let state = (await ctx.storage.get(workerKey(sessionID))) as WorkerState | undefined
-      if (!state) {
-        const old = (await ctx.storage.get(`worker-watch:${sessionID}`)) as WorkerCarry | undefined
-        if (old?.root !== root) return
-        const first = await registerSub(await projectAt(root, sessionID), await canEdit(sessionID)).context(old)
-        if (!first) return
-        const watch = old.replaced ? first.memory.watch : old
-        for (const offer of old.offers ?? []) offer.patch.suggested = retainPending(offer.patch.suggested, watch?.files)!
-        state = { ...first.memory, watch, offers: old.offers }
-        await keep(workerKey(sessionID), state)
-        await keep(`worker-watch:${sessionID}`, null)
-      }
-      if (!state.offers?.length) return state
-      const messages = await ctx.session.context({ sessionID }).catch(() => undefined)
-      if (!messages) return state
-      const remaining = state.offers.filter(offer => {
-        const message = messages.find(m => m.type === 'user' && m.id === offer.messageID)
-        if (!message && (!offer.reservedUntil || Date.now() < offer.reservedUntil)) return true
-        if (message?.type === 'user' && message.text.includes(offer.notice)) commitWorkerPatch(state, offer.patch, offer)
-        else retryWorkerChanges(state, offer)
-        return false
-      })
-      if (remaining.length !== state.offers.length) {
-        state.offers = remaining
-        await keep(workerKey(sessionID), state)
-      }
-      return state
-    }
-
-    async function saveContext(sessionID: string, session: Session) {
-      // A mid-turn start can deliver a reminder before the first system block.
-      const carried = session.looks.map?.suggested ?? session.carried
-      const value = session.block
-        ? {
-            version: SESSION_FILES_VERSION,
-            block: session.block,
-            checkpoint: mapCheckpoint(session.looks),
-            ...(session.queuedMaps.length ? { queuedMaps: session.queuedMaps } : {}),
-          }
-        : session.looks.ownerStarted || carried || session.queuedMaps.length || session.looks.mapNotes?.length
-          ? {
-              checkpoint: { ownerStarted: session.looks.ownerStarted, mapNotes: session.looks.mapNotes },
-              ...(carried ? { carried } : {}),
-              ...(session.queuedMaps.length ? { queuedMaps: session.queuedMaps } : {}),
-            }
-          : null
-      const saving = session.updating.then(() => keep(`context:${sessionID}`, value ?? null))
-      session.updating = saving.catch(() => undefined)
-      await saving
     }
 
     // The gauge in the plugin's memory; the history and the base read from the session.
@@ -1549,12 +1100,7 @@ const plugin: Definition = {
     function stop() {
       if (stopped) return
       stopped = true
-      for (const open of sessions.values()) {
-        void open.then(
-          session => session.letGo?.report(streamClosed),
-          () => {},
-        )
-      }
+      sessions.stop(streamClosed)
     }
     async function subscribe() {
       for await (const event of ctx.event.subscribe()) {
@@ -1570,32 +1116,6 @@ const plugin: Definition = {
 export default plugin
 
 type Tokens = { input?: number; output?: number; reasoning?: number; cache?: { read?: number; write?: number } }
-
-// The waiting letter of a session, in the plugin's storage.
-function waitKey(sessionID: string): string {
-  return `wait:${sessionID}`
-}
-
-function waitOfferKey(sessionID: string): string {
-  return `wait-offers:${sessionID}`
-}
-
-function promptDigest(text: string): string {
-  return createHash('sha256').update(text).digest('hex')
-}
-
-function waitNoteDigest(note: WaitNote | null): string | null {
-  return note === null ? null : promptDigest(JSON.stringify(note))
-}
-
-function matchesWaitOffer(offer: WaitOffer, messageID: string, text: string): boolean {
-  return offer.messageID === messageID && containsOffer(text, offer.prefix, offer.length, offer.digest, promptDigest)
-}
-
-// The shift a session accepted and has not let go yet: a reload of the plugin must not drop it.
-function pendingKey(sessionID: string): string {
-  return `pending:${sessionID}`
-}
 
 function errorText(error: unknown): string {
   if (typeof error === 'string') return error

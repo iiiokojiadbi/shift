@@ -1,8 +1,11 @@
 import { expect, test } from 'bun:test'
-import { docOutline, docsMentioning, docsReport, docStamps, followWrite, readMapped, settleDocs } from '../src/docs'
-import { readWorkerContext, sessionFiles, sessionSnapshot } from '../src/flows'
+import { docsReport, followWrite, settleDocs } from '../src/docs'
+import { docStamps } from '../src/document-index'
+import { docOutline, docsMentioning, readMapped } from '../src/document-read'
+import { sessionDoctrine } from '../src/instructions'
+import { readWorkerContext, sessionFiles, sessionSnapshot } from '../src/session'
 import { parseSettings } from '../src/settings'
-import { sessionDoctrine, shownTools } from '../src/tools'
+import { shownTools } from '../src/tools'
 import { memoryProject, started } from './memory'
 
 const path = 'documentation/backend/auth.md'
@@ -91,7 +94,7 @@ test('a Shadow selection cannot silently coexist with managed roots', () => {
 })
 
 test('Shadow Docs uses the same heading boundaries for edits and reads', async () => {
-  const { editBatch } = await import('../src/editing')
+  const { editBatch } = await import('../src/replacement')
   const { shadowHeading } = await import('../src/markdown')
   expect(editBatch(auth, [{ section: 'Users → Refresh', replacement: 'Check' }], true)).toContain('### Refresh\nCheck\n## Devices')
   expect(() => editBatch('## Topic\n~~~\n## Fake', [{ section: 'Fake', append: 'wrong' }], true)).toThrow('ambiguous')
@@ -111,7 +114,7 @@ test('Shadow Docs uses the same heading boundaries for edits and reads', async (
 
 test('Shadow startup keeps its complete observation when folders overflow', async () => {
   const { currentMap, initialMap } = await import('../src/map')
-  const { workerMemory } = await import('../src/flows')
+  const { workerMemory } = await import('../src/session')
   const { contextSizes } = await import('../src/sizes')
   const p = await fixture()
   for (let i = 0; i < 300; i++) p.files.set('/p/documentation/service-' + i + '.md', auth)
@@ -431,7 +434,7 @@ test('fold small counters before dropping the size of a large outline', async ()
 
 test('a mode switch keeps equal-stamp edits and skips differences in headings, generated contents and archives', async () => {
   const { initialMap, currentMap } = await import('../src/map')
-  const { workerMemory } = await import('../src/flows')
+  const { workerMemory } = await import('../src/session')
   const body = '# Guide\n\n<!-- toc -->\n- Users\n<!-- /toc -->\n\n## Users\nFirst\n### Nested\nLast'
   const p = await memoryProject(
     started({
@@ -482,7 +485,7 @@ test('a mode switch keeps equal-stamp edits and skips differences in headings, g
 
 test('saved observations before the mode field compare unchanged source in both directions', async () => {
   const { initialMap, currentMap } = await import('../src/map')
-  const { workerMemory } = await import('../src/flows')
+  const { workerMemory } = await import('../src/session')
   const p = await memoryProject(started({ '/p/docs/book.md': '# Book\n\n## Users\nBody' }))
   p.settings.docs.toc = true
   for (const shadow of [true, false]) {
@@ -505,7 +508,7 @@ test('saved observations before the mode field compare unchanged source in both 
 
 test('a switch reports added and removed files without naming paths leaving the visible roots', async () => {
   const { initialMap, currentMap } = await import('../src/map')
-  const { workerMemory } = await import('../src/flows')
+  const { workerMemory } = await import('../src/session')
   const p = await fixture()
   const main = await initialMap(p, await sessionSnapshot(p))
   const worker = (await workerMemory(p))!
@@ -643,7 +646,7 @@ test('entry-only observations report pending reviews on a switch even with a mat
 test('a receipt after enabling Managed tocs matches the original Shadow source', async () => {
   const { acknowledgeWrite, FRESH_LOOKS } = await import('../src/delivery')
   const { initialMap, currentMap } = await import('../src/map')
-  const { withToc } = await import('../src/docs')
+  const { withToc } = await import('../src/document-checks')
   const before = '# Example\n\n## Topic\nFirst'
   const after = withToc(before + ' updated')!
   const p = await memoryProject(started({ '/p/docs/book.md': before }))
@@ -688,7 +691,7 @@ test('the startup map keeps verified pins before other hints and signals an omit
 
 test('folded maps preserve the pin length warning even with the smallest budget', async () => {
   const { fitDocuments } = await import('../src/startup-map')
-  const { renderMap, mapParts } = await import('../src/docs')
+  const { renderMap, mapParts } = await import('../src/map-format')
   const { DEFAULT_SETTINGS } = await import('../src/settings')
   const path = 'docs/manual.md'
   const sections = Array.from({ length: 120 }, (_, i) => ({ title: 'Rules ' + i, summary: '' }))
@@ -711,7 +714,7 @@ test('folded maps preserve the pin length warning even with the smallest budget'
 
 test('a summary reading pinned: does not turn a heading into a pin', async () => {
   const { fitDocuments } = await import('../src/startup-map')
-  const { renderMap, mapParts } = await import('../src/docs')
+  const { renderMap, mapParts } = await import('../src/map-format')
   const { DEFAULT_SETTINGS } = await import('../src/settings')
   const path = 'a.md'
   const sections = [{ title: 'FAQ', summary: 'pinned:' }]
@@ -743,7 +746,7 @@ test('folded addressed headings keep the ancestors that distinguish equal local 
 })
 
 test('Shadow warnings use strict limits and never write or require a contents list', async () => {
-  const { shadowChecks } = await import('../src/docs')
+  const { shadowChecks } = await import('../src/document-checks')
   const { shadowShape } = await import('../src/shadow')
   const p = await fixture()
   const docs = p.settings.docs

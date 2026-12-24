@@ -3,7 +3,7 @@ import { toDom } from 'hast-util-to-dom'
 import sanitize from 'rehype-sanitize'
 import rehype from 'remark-rehype'
 import { visit } from 'unist-util-visit'
-import { TOC_END, TOC_START } from '../../core/src/docs'
+import { TOC_END, TOC_START } from '../../core/src/markdown'
 import { markdownSource } from '../markdown-source'
 
 // Only the sanitizer prefixes IDs, keeping the generated footnote links and targets in sync.

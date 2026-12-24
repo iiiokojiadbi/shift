@@ -1,6 +1,6 @@
 // The private bindings are independent of map rendering and short addresses.
 // Only a selected, visible claim can trigger a source check.
-import { excludedDoc, projectFileAccess, workerAccess } from './docs'
+import { excludedDoc, projectFileAccess, workerAccess } from './document-access'
 import { isInside, normalize } from './paths'
 import { keepRecordsOut } from './privacy'
 import type { Project } from './project'

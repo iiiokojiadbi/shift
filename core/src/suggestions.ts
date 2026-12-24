@@ -1,5 +1,5 @@
 import { type AddressSource, reviewAddresses } from './addresses'
-import type { ShadowIndex } from './docs'
+import type { ShadowIndex } from './document-index'
 import { textFingerprint } from './markdown'
 import { staleLayout } from './privacy'
 import type { Project } from './project'

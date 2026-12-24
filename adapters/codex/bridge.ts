@@ -1,6 +1,6 @@
 import { launchProfile, sessionRoleFor, type ShiftRole, startupRole, workerEditing } from '../../core/src'
 import { projectAt, startupPort } from '../npm/store'
-import { bindRole, checkpointRole, currentCheckpoint, forkRole, sessionState } from './hooks'
+import { bindRole, checkpointRole, currentCheckpoint, forkRole, sessionState } from './checkpoint'
 import { LauncherContext } from './launcher-context'
 import { stateFile } from './profile'
 import { fields, type Packet, Requests } from './protocol'

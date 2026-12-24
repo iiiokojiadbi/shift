@@ -1,13 +1,11 @@
 import { addressTargets, knowledgePath, unavailableID } from './addresses'
 import { backupReport } from './backup'
-import type { Receipt } from './delivery'
-import { addressedReads, docOutline, docsMentioning, mappedSource, readingPath, readMapped, workerAccess } from './docs'
-import { documentVersion } from './documents'
-import { editRecord, numberedText, readBatch, readNamed } from './editing'
-import { acceptShift, keepRecordsOut, sessionSnapshot, shiftHistory, staleLayout, taskCounts, tasksView } from './flows'
-import { guideText, sessionDoctrine } from './instructions'
-export { guideText, sessionDoctrine } from './instructions'
+import { type Receipt } from './delivery'
+import { docOutline, docsMentioning } from './document-read'
+import { editRecord } from './editing'
+import { acceptShift, shiftHistory } from './flows'
 import { parseHistoryCount, parsePath, parseShiftInput } from './input'
+import { guideText, sessionDoctrine } from './instructions'
 import {
   DIR,
   GUIDE_TOOL,
@@ -25,19 +23,19 @@ import {
 } from './layout'
 import { holdShift, type Loop } from './loop'
 import { initialMap, type MapPrints } from './map'
-import { sectionRange, shadowMode } from './markdown'
-import { readNotice } from './mechanisms'
-import { type ContextHost, observeContext, observeUsage } from './observed-context'
+import { observeContext, observeUsage } from './observed-context'
 import { prepareShift } from './preparation'
+import { keepRecordsOut, staleLayout } from './privacy'
 import { type Project, startProject } from './project'
-import { recordLabel, recordPath } from './record-names'
-import type { ShiftRole } from './role'
-import { MAIN_SHIFT_TOOLS } from './role'
+import { type ReadAccess, readDocuments } from './reading'
+import { recordPath } from './record-names'
+import { MAIN_SHIFT_TOOLS, type ShiftRole } from './role'
 import { historyAction, isSaved } from './saved'
-import { docRoots } from './settings'
-import type { Settings } from './settings'
+import { sessionSnapshot } from './session'
+import { docRoots, type Settings } from './settings'
 import { migrationReport, setupReport } from './setup'
 import { sizeReport } from './sizes'
+import { taskCounts, tasksView } from './task-context'
 import { LETTER_FORMAT, OWNER_FORMAT } from './texts/doctrine'
 import {
   ALREADY_STARTED,
@@ -54,17 +52,8 @@ import {
   WAIT_ONLY,
 } from './texts/prompts'
 import { BOARD_FORMAT, GLOSSARY_FORMAT, KNOWLEDGE_FORMAT, MECHANISM_FORMAT } from './texts/terms'
-import {
-  GUIDE_SECTIONS,
-  guideHint,
-  recordHelp,
-  resultHeader,
-  SHIFT_INSTRUCTIONS,
-  TOOL_SCHEMA,
-  TOOL_TEXTS,
-  type ToolText,
-} from './texts/tools'
-import type { Reading, SupportLevel } from './types'
+import { GUIDE_SECTIONS, guideHint, recordHelp, SHIFT_INSTRUCTIONS, TOOL_SCHEMA, TOOL_TEXTS, type ToolText } from './texts/tools'
+import { type Reading, type SupportLevel } from './types'
 
 export function mayUseShiftTool(name: string, role: ShiftRole, editShared = false): boolean {
   return role === 'main' || (role === 'worker' && (WORKER_TOOLS.has(name) || (editShared && name === RECORD_TOOL)))
@@ -75,16 +64,10 @@ export function mayUseShiftTool(name: string, role: ShiftRole, editShared = fals
 
 // What a call knows beyond its arguments; the adapter fills it from the harness. What costs a read is asked for
 // only by the tool that needs it: the guide uses configured paths, the status reads no files.
-export type KnowledgeCall = {
+export type KnowledgeCall = ReadAccess & {
   project: () => Promise<Project>
-  role: ShiftRole
-  host?: ContextHost
   mapHash?: (text: string) => string
-  checkRead?: (path: string) => Promise<void>
-  editShared?: boolean
   workerReceipt?: Receipt
-  subagent?: boolean
-  childSession?: string
 }
 
 export type MemoryPorts = {
@@ -116,116 +99,6 @@ export type Tool = ToolText & {
   docs: boolean
   needsShift?: (raw: Record<string, unknown>) => boolean
   run: (raw: Record<string, unknown>, call: ToolCall | KnowledgeCall) => Promise<ToolDone>
-}
-
-async function readOne(project: Project, call: KnowledgeCall, raw: Record<string, unknown>) {
-  if (raw.id !== undefined) throw Error('Use ids for short addresses, or id inside reads.')
-  if (raw.numbered !== undefined && typeof raw.numbered !== 'boolean') throw Error('Use a boolean for numbered.')
-  if (raw.name !== undefined) {
-    if (raw.path !== undefined) throw Error('Use name or path, not both.')
-    const result = await readNamed(project, raw, call)
-    const heading = typeof raw.section === 'string' ? raw.section : undefined
-    return { ...result, ...(heading ? { heading } : {}) }
-  }
-  if (raw.sections !== undefined) throw Error('Use sections with a named record.')
-  const path = parsePath(raw, 'path')
-  if (!path) throw Error('Provide a Shift name or a document path from the map.')
-  if (raw.section !== undefined && (typeof raw.section !== 'string' || !raw.section.trim())) throw Error('Name a section heading.')
-
-  let result: string
-  const requested = path.replace(/^\.\//, '')
-  const extra = project.settings.files.always.includes(requested)
-  const resolved = extra ? requested : readingPath(path, docRoots(project.settings.docs), project.settings.docs.maxDepth)
-  const label = recordLabel(resolved, project.settings.files)
-  if (label !== resolved && resolved.startsWith('.shift/')) throw Error(`Use shift_read(name="${label}") for this record.`)
-  if (call.checkRead) await call.checkRead(resolved)
-  if (raw.numbered === true && !call.subagent && call.role === 'main' && extra) {
-    const source = await mappedSource(project, path, 'main')
-    result = numberedText(source.text, raw.section, source.shadow)
-  } else if (raw.numbered === true && resolved === project.settings.files.glossary) {
-    const role = !call.subagent && call.role === 'main' ? 'main' : 'worker'
-    result = numberedText(await readMapped(project, path, undefined, role), raw.section)
-  } else if (raw.numbered === true) {
-    const shadow = !!project.settings.docs.shadow.length && !resolved.startsWith('.shift/')
-    const editable =
-      !call.subagent && (call.role === 'main' || (call.editShared && (await workerAccess(project)(path)) && !knowledgePath(path)))
-    if (!editable) {
-      const source = await mappedSource(project, path, 'worker')
-      result = numberedText(source.text, raw.section, source.shadow, source.hints)
-    } else {
-      const saved = await documentVersion(project, path, undefined, shadow && !!raw.section)
-      result = `${saved.revision}\n${numberedText(saved.text, raw.section, shadow && shadowMode(path), saved.hints)}`
-    }
-  } else {
-    const source = await mappedSource(project, path, !call.subagent && call.role === 'main' ? 'main' : 'worker')
-    const range = raw.section === undefined ? undefined : sectionRange(source.text, raw.section, source.shadow, source.hints)
-    const body = range ? source.text.split('\n').slice(range.first, range.after).join('\n').trimEnd() : source.text
-    result = (await readNotice(project, resolved, source.text, range)) + body
-  }
-  return { path: resolved, text: result, ...(raw.section === undefined ? {} : { heading: raw.section }) }
-}
-
-type ReadBlock = Awaited<ReturnType<typeof readOne>> & { label?: string }
-
-async function readAddresses(project: Project, ids: string[], partial: boolean, call: KnowledgeCall) {
-  const targets = await addressTargets(project, [...new Set(ids)], partial)
-  const role = call.role === 'main' && !call.subagent ? 'main' : 'worker'
-  const rows = await addressedReads(project, targets, { role, partial, checkRead: call.checkRead })
-  const blocks = new Map<string, ReadBlock>()
-  for (const { id, label, fullText, range, ...block } of rows) {
-    block.text = (await readNotice(project, block.path, fullText, range)) + block.text
-    blocks.set(id, { label, ...block })
-  }
-  return blocks
-}
-
-async function readDocuments(project: Project, call: KnowledgeCall, raw: Record<string, unknown>) {
-  const batch = readBatch(raw)
-  const ids = batch?.flatMap(row => (typeof row.id === 'string' ? [row.id] : [])) ?? []
-  const partial = raw.partial === true
-  const addressed = ids.length
-    ? await readAddresses(project, ids, partial, call).catch(() => {
-        if (!partial) throw Error(unavailableID)
-        return new Map<string, ReadBlock>()
-      })
-    : new Map<string, ReadBlock>()
-  const rows: (ReadBlock | string)[] = []
-  for (const row of batch ?? [raw]) {
-    try {
-      if (typeof row.id === 'string' && batch) {
-        const block = addressed.get(row.id)
-        if (!block) throw Error(unavailableID)
-        rows.push(block)
-      } else rows.push(await readOne(project, call, row))
-    } catch (error) {
-      if (!partial) throw error
-      rows.push(String(error))
-    }
-  }
-  const results = []
-  for (const [i, row] of rows.entries()) {
-    if (typeof row === 'string') {
-      results.push(rows.length > 1 ? `${resultHeader('ERROR', i, rows.length)}\n${row}` : `ERROR [1] ${row}`)
-      continue
-    }
-    const { label, ...block } = row
-    if (call.host)
-      await observeContext(project, call.host, call.subagent ? call.childSession : project.actor, 'shift-read', {
-        kind: 'read',
-        role: call.role === 'worker' || call.subagent ? 'worker' : 'main',
-        ...block,
-      })
-    const header =
-      rows.length > 1
-        ? resultHeader(
-            label ?? [recordLabel(block.path, project.settings.files), block.heading].filter(Boolean).join(' → '),
-            i,
-            rows.length,
-          )
-        : (label ?? recordLabel(block.path, project.settings.files))
-    results.push(batch ? `${header}\n${block.text}` : block.text)
-  }
-  return results.join('\n\n')
 }
 
 type Row = { name: string; writes?: boolean; docs?: boolean; needsShift?: Tool['needsShift'] } & (

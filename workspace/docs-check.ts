@@ -1,5 +1,6 @@
 import { visit } from 'unist-util-visit'
-import { shadowChecks, shadowIndex } from '../core/src/docs'
+import { shadowChecks } from '../core/src/document-checks'
+import { shadowIndex } from '../core/src/document-index'
 import { codeBlocks, shadowMode } from '../core/src/markdown'
 import { dirname, normalize } from '../core/src/paths'
 import type { Project } from '../core/src/project'

@@ -31,6 +31,7 @@ import {
   type LoopState,
   MAIN_SHIFT_TOOLS,
   mapCheckpoint,
+  type MapPrints,
   mayUseShiftTool,
   NOT_STARTED,
   type Note,
@@ -65,17 +66,19 @@ import {
   type WorkerWatch,
 } from '../../core/src'
 import { projectAt } from '../npm/store'
+import { hookStarted, hookWrite, requireMainBinding } from './checkpoint'
 import { readOnlyActions, recentEdits } from './edits'
 import { usageReading } from './gauge'
 import { prepareHandover, readHandover, readyHandover, wakeInput, withSessionDb } from './handover'
-import { hookStarted, hookWrite, requireMainBinding } from './hooks'
-import type { LauncherContext } from './launcher-context'
-import { mapAtTool, mapHash, type MapPrints, observeMap } from './map'
+import { type LauncherContext } from './launcher-context'
+import { checkpointHash, mapAtTool, observeMap } from './map'
 import { deferred, type Fields, fields, type Request, shiftContext, textInput } from './protocol'
 
 export const namespace = 'shift'
+
 const COLD_THREAD =
   'This thread was created before Shift started and keeps the tools it was created with. The other Shift tools arrive with a new thread in this project.'
+
 const extraTools = [
   { name: 'unshift', description: 'Read the latest shift and resume from its letter.' },
   { name: 'shift_tasks', description: TASKS_DESCRIPTION },
@@ -338,7 +341,7 @@ export class Session {
       const done = await registerShift({
         knowledge: {
           host: 'codex',
-          mapHash,
+          mapHash: checkpointHash,
           tools: true,
           role,
           editShared,
@@ -364,7 +367,7 @@ export class Session {
                 path,
                 before,
                 after,
-                mapHash,
+                checkpointHash,
                 budget,
                 navigation,
               )
@@ -497,7 +500,7 @@ export class Session {
           void this.observe(async () => {
             const project = await projectAt(this.root, this.id)
             if (!project.settings.enabled) return
-            const { files, map: prints } = await initialSession(project, this.prints?.suggested, true, mapHash)
+            const { files, map: prints } = await initialSession(project, this.prints?.suggested, true, checkpointHash)
             const block = renderSessionFiles(files, await taskCounts(project))
             this.prints = prints
             this.mapOffset = undefined

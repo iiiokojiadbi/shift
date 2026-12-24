@@ -274,7 +274,7 @@ about: Why resuming can retry a letter without delivering it twice.
 ---
 # Letter delivery
 ## Entry points
-- `adapters/codex/hooks.ts` — check whether the transcript retained the offer
+- `adapters/codex/context.ts` — check whether the transcript retained the offer
 - `core/src/loop.ts` — acknowledge the pending letter
 - `runtime/archive/operations.mjs` — clear the matching wait
 ## Flow

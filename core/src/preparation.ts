@@ -1,4 +1,5 @@
-import { docPaths, shadowMapIndex, workerAccess } from './docs'
+import { workerAccess } from './document-access'
+import { docPaths, shadowMapIndex } from './document-index'
 import { measuredThreshold } from './hint'
 import { BOARD, EMPTY_BOARD, KNOWLEDGE, knowledgeGroup } from './layout'
 import { sourceInventory } from './mechanisms'

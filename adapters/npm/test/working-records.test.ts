@@ -2075,7 +2075,7 @@ test('Short addresses reconcile confirmed edits, failed batches and folder views
   const p = await project(root)
   const start = await initialMap(p, await sessionSnapshot(p))
   await write('# B')
-  const own = await currentMap(await project(root), start, () => true)
+  const own = await currentMap(await project(root), start, { evidence: () => () => true })
   expect(own.note).toContain('Edited: docs/guide.md')
   expect(own.note).not.toContain('(changed)')
   await write('# A\nChanged')

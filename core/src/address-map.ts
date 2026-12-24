@@ -1,5 +1,5 @@
 import { type AddressSource, addressSource, type FileAddresses, knowledgePath } from './addresses'
-import type { ShadowIndex } from './docs'
+import type { ShadowIndex } from './document-index'
 import { KNOWLEDGE } from './layout'
 import { mappedSections } from './markdown'
 import { basename } from './paths'

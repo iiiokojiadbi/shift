@@ -61,3 +61,9 @@ export function fields(input: unknown, allowed: string[]): asserts input is Reco
   if (!input || typeof input !== 'object' || Array.isArray(input) || Object.keys(input).some(k => !allowed.includes(k)))
     throw Error('Expected an object with only ' + allowed.join(', ') + '.')
 }
+
+export function field(raw: Record<string, unknown>, name: string): string {
+  const value = raw[name]
+  if (typeof value !== 'string') throw new Error(`Expected a string for ${name}.`)
+  return value
+}

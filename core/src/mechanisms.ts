@@ -1,4 +1,4 @@
-import { workerAccess } from './docs'
+import { workerAccess } from './document-access'
 import { DIR, GLOSSARY, KNOWLEDGE } from './layout'
 import { keepRecordsOut } from './privacy'
 import type { Project } from './project'

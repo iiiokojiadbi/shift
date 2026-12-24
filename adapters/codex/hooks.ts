@@ -1,54 +1,32 @@
 import { Database } from 'bun:sqlite'
-import { createHash } from 'node:crypto'
 import { createReadStream } from 'node:fs'
-import { mkdir, readFile, stat } from 'node:fs/promises'
-import { createInterface } from 'node:readline'
+import { mkdir, stat } from 'node:fs/promises'
 import {
   acknowledgeWait,
-  acknowledgeWorkerWrite,
-  acknowledgeWrite,
-  afterToolRecords,
   archivedWait,
-  beforeTool,
-  containsOffer,
   deliveryStatus,
-  docRoots,
-  docStamps,
   FRESH_LOOKS,
   isNotice,
   isSaved,
   isShiftReview,
   launchProfile,
-  type Looks,
   MAIN_SHIFT_TOOLS,
   mayUseShiftTool,
   MEMORY_ONLY,
   missedShift,
-  type NavigationReceipt,
   observeContext,
   observeStart,
   OWNER_NOT_STARTED,
-  type OwnerTotals,
   PROGRESS_PREFIX,
-  type Project,
-  promptRecords,
-  type RecordCourier,
-  refreshDocs,
   registerSub,
-  renderSessionFiles,
   RESUME_COMMAND,
   resumeShift,
-  retainPending,
-  savedShiftRole,
   SERVER_HINT,
-  sessionSnapshot,
   SHIFT_COMMAND,
   SHIFT_NOW,
   SHIFT_REVIEW_REQUIRED,
   type ShiftRole,
-  staleLayout,
   START_TOOL,
-  startSession,
   startupRole,
   type StartupRolePort,
   startWithCounts,
@@ -56,429 +34,24 @@ import {
   TASKS_COMMAND,
   tasksView,
   TOOL,
-  TOOLS,
   workerEditing,
-  type WorkerWatch,
   workingLetterHint,
   wrap,
 } from '../../core/src'
 import { projectAt } from '../npm/store'
-import { recentEdits } from './edits'
-import { freshSample, type Sample, sample } from './gauge'
+import { bindRole, checkpoint, checkpointRole, forkRole, legacyState, saveCheckpoint, sessionState } from './checkpoint'
+import { contextFor, retainedContext } from './context'
+import { freshSample, sample } from './gauge'
 import { queuedShift, readHandover, readyHandover, replacedSince } from './handover'
-import { mapAtTool, mapHash, type MapPrints, observeMap } from './map'
+import { checkpointHash } from './map'
 import { stateFile } from './profile'
-import { contextBody, type Fields, fields } from './protocol'
-
-type ContextReceipt = { offset: number; length: number; hash: string }
-const fingerprint = (text: string) => createHash('sha256').update(text).digest('hex')
-
-type HookState = {
-  level?: 1 | 3
-  root: string
-  mainThread?: true
-  role?: ShiftRole
-  parentSession?: string
-  childDelivered?: boolean
-  childOffset?: number
-  childPath?: string
-  originChecked?: boolean
-  watch?: WorkerWatch
-  looks: Looks
-  mapOffset?: number
-  editOffset?: number
-  offered?: ContextReceipt & { dir: string; marker: string; turn?: string }
-  context?: ContextReceipt
-  doctrineHash?: string
-  shells?: string[]
-  turn?: string
-  map?: MapPrints
-  mapOnly?: true
-  docsSettings?: string
-  warnings?: string[]
-  reportedProblem?: string | null
-  discardedId?: string
-  lastRecovery?: string
-  usage: Sample
-}
-
-// Resume rebuilds model history from the rollout. A checkpoint alone cannot prove the hook output
-// made it into that history: the process may have stopped, or the history may have been replaced.
-async function retainedContext(path: string, receipt: ContextReceipt, marker: string, doctrine?: string) {
-  const stream = createReadStream(path, { start: receipt.offset, encoding: 'utf8' })
-  const escapedMarker = JSON.stringify(marker).slice(1, -1)
-  let retained = false
-  let current = false
-  try {
-    for await (const line of createInterface({ input: stream, crlfDelay: Infinity })) {
-      if (!line.includes(escapedMarker) && !line.includes('"compacted"') && !line.includes('"thread_rolled_back"')) continue
-      let row: Fields
-      try {
-        row = fields(JSON.parse(line))
-      } catch {
-        continue
-      }
-      const item = fields(row.payload)
-      if (row.type === 'compacted' || (row.type === 'event_msg' && item.type === 'thread_rolled_back')) retained = false
-      if (row.type !== 'response_item' || item.type !== 'message' || item.role !== 'developer' || !Array.isArray(item.content)) continue
-      for (const part of item.content) {
-        const text = fields(part).text
-        if (typeof text !== 'string') continue
-        const start = text.indexOf(marker)
-        if (start < 0) continue
-        if (!retained && containsOffer(text, marker, receipt.length, receipt.hash, fingerprint)) retained = true
-        // A later instruction-only update supersedes the original one, even when the setting changes back.
-        if (retained && doctrine) current = text.startsWith(doctrine, start)
-      }
-    }
-    return retained ? { current } : undefined
-  } catch {
-    return undefined
-  } finally {
-    stream.destroy()
-  }
-}
-
-async function contextFor(input: Fields, project: Project, state: HookState, restoring = false, alreadyDelivered?: string) {
-  const problem = project.problem
-  const event = input.hook_event_name
-  const edits = await recentEdits(project, input, state.editOffset)
-  const recordOffset = state.editOffset
-  // The map observes a longer interval than record checks, including an entire tool call.
-  let nextMapOffset = edits.offset
-  async function mapEdits() {
-    const found = state.mapOffset === recordOffset ? edits : await recentEdits(project, input, state.mapOffset)
-    nextMapOffset = found.offset
-    return found
-  }
-  const courier: RecordCourier = {
-    level: state.level ?? 3,
-    confirmedEdit: edits.confirmed,
-    project: async () => project,
-    looks: async () => state.looks,
-    updateLooks: async change => {
-      state.looks = change(state.looks)
-    },
-  }
-  const sameTurn = typeof input.turn_id === 'string' && input.turn_id === state.turn
-  if (!sameTurn && typeof input.turn_id === 'string') {
-    state.shells = []
-    state.turn = input.turn_id
-    state.looks.running = 0
-  }
-  // A steer can submit another prompt while this turn's tool is still writing.
-  if (event === 'UserPromptSubmit' && sameTurn && state.looks.running > 0) return { notes: [], waiting: '' }
-  if (state.looks.running === 0 || event === 'PostToolUse') state.editOffset = edits.offset
-  if (event === 'PreToolUse' || event === 'PostToolUse') {
-    let mapNote = ''
-    const before = event === 'PreToolUse'
-    const shell = input.tool_name === 'Bash' && typeof input.tool_use_id === 'string' ? input.tool_use_id : undefined
-    const matched = shell !== undefined && state.shells?.includes(shell)
-    if (
-      state.map?.documents &&
-      ((before && state.looks.running === 0 && !state.shells?.length) ||
-        (!before && matched && (!edits.readOnlyShell || state.shells?.length === 1)))
-    ) {
-      const update = await mapAtTool(project, state.map, mapEdits)
-      state.map = update.prints
-      mapNote = update.note
-      state.mapOffset = nextMapOffset
-    }
-    if (shell !== undefined) {
-      if (before && !matched) state.shells = [...(state.shells ?? []), shell]
-      if (!before && matched) state.shells = state.shells?.filter(id => id !== shell)
-    }
-    const shiftTool = TOOLS.find(tool => input.tool_name === `mcp__shift__${tool.name}`)
-    const outside = !!edits.confirmed || state.looks.running === 0 || (shiftTool?.writes === false && state.looks.running === 1)
-    const notes =
-      event === 'PreToolUse'
-        ? await beforeTool(courier, true)
-        : await afterToolRecords(courier, [], {
-            own: shiftTool?.writes === true,
-            recordSource: outside ? 'other' : 'unknown',
-            readOnly: false,
-          })
-    if (!problem || notes.some(note => note.body.includes(problem))) state.reportedProblem = problem
-    return { notes: [mapNote, ...notes.map(wrap)], waiting: '' }
-  }
-  state.shells = []
-  const start = await startSession(project, true, event === 'SessionStart', state.level)
-  const transcript = typeof input.transcript_path === 'string' ? input.transcript_path : undefined
-  const resume = event === 'SessionStart' && input.source === 'resume'
-  const kept =
-    resume &&
-    transcript &&
-    state.context &&
-    (await retainedContext(transcript, state.context, start.doctrine.slice(0, start.doctrine.indexOf('\n')), start.doctrine))
-  const fresh = !state.map || state.mapOnly || (event === 'SessionStart' && !kept)
-  const doctrineHash = fingerprint(start.doctrine)
-  // A cached command skips the probe. Retain its last warning until the next probe.
-  const warnings = start.rows.map(row => row.text)
-  const changedWarnings = warnings.filter(row => fresh || !state.warnings?.includes(row))
-  state.warnings = warnings
-  // An empty folder has no document stamp; creating or removing it still changes the map.
-  const present = await Promise.all(docRoots(project.settings.docs).map(path => project.store.exists(`${project.root}/${path}`)))
-  const docsSettings = JSON.stringify([project.settings.docs, project.settings.files.shift, present])
-  if (fresh) {
-    if (!(await staleLayout(project))) await refreshDocs(project)
-    state.looks = {
-      ...FRESH_LOOKS,
-      ownerStarted: state.looks.ownerStarted,
-      upgradeDelivered: state.looks.upgradeDelivered,
-      backupIssue: state.looks.backupIssue,
-      docs: await docStamps(project),
-    }
-  } else if (state.docsSettings !== docsSettings) {
-    if (!(await staleLayout(project))) await refreshDocs(project, { tocs: false })
-  }
-  if (state.map && !state.map.documents && !state.map.mode && state.docsSettings) {
-    const [prior] = JSON.parse(state.docsSettings)
-    state.map.mode = prior.shadow?.length ? 'Shadow Docs' : prior.dirs?.length ? 'Managed' : 'Native'
-  }
-  state.docsSettings = docsSettings
-  const legacyStamps = state.looks.docs
-  const records = await promptRecords(
-    courier,
-    true,
-    event !== 'SessionStart' && !restoring,
-    contextBody(typeof input.prompt === 'string' ? input.prompt : ''),
-    alreadyDelivered,
-    state.discardedId,
-  )
-  const recordNotes = records.notes.map(wrap)
-  const alreadyReported = problem && (state.reportedProblem === problem || recordNotes.some(note => note.includes(problem)))
-  const notes = changedWarnings.filter(row => fresh || !problem || !alreadyReported || !row.includes(problem))
-  state.reportedProblem = problem
-  const session = await sessionSnapshot(project, { refresh: 'observe' })
-  const { confirmed } = await mapEdits()
-  state.mapOffset = nextMapOffset
-  const reset = fresh && !state.mapOnly
-  const changes = await observeMap(project, reset ? undefined : state.map, session, state.looks.docs ?? {}, confirmed, legacyStamps)
-  await records.delivered()
-  if (reset && state.map?.suggested) changes.prints.suggested = retainPending(state.map.suggested, changes.prints.documents)
-  if (state.mapOnly && changes.note) notes.push(changes.note)
-  delete state.mapOnly
-  state.map = changes.prints
-  let prepared: { doctrine: string; files: string | null } | undefined
-  if (fresh) {
-    // A parked letter may wait for days before the next model turn.
-    const loaded = renderSessionFiles(session.files, restoring || isSaved(records.waiting) ? '' : await taskCounts(project))
-    const block = [start.doctrine, loaded].filter(Boolean).join('\n\n')
-    const source = event === 'SessionStart' ? 'session-start' : 'prompt'
-    prepared = { doctrine: start.doctrine, files: loaded }
-    await observeContext(project, 'codex', project.actor, source, { role: 'main', ...prepared })
-    const offset = transcript
-      ? await stat(transcript).then(
-          s => s.size,
-          () => undefined,
-        )
-      : undefined
-    state.context = offset === undefined ? undefined : { offset, length: block.length, hash: fingerprint(block) }
-    notes.unshift(block)
-  } else {
-    if (kept ? !kept.current : state.doctrineHash !== undefined && state.doctrineHash !== doctrineHash) {
-      notes.unshift(start.doctrine)
-      await observeContext(project, 'codex', project.actor, resume ? 'session-start' : 'prompt', {
-        role: 'main',
-        doctrine: start.doctrine,
-        files: null,
-      })
-    }
-    notes.push(changes.note)
-  }
-  state.doctrineHash = doctrineHash
-  notes.push(...recordNotes)
-  return { notes, waiting: records.waiting, letter: records.recovery, initial: records.initial, prepared }
-}
-
-// MCP runs in another process. Merge its write into the same per-thread
-// checkpoint that the next hook will read, never into another session.
-export function hookWrite(
-  file: string,
-  project: Project,
-  path: string,
-  before: string | null,
-  after: string | null,
-  budget?: OwnerTotals,
-  navigation?: NavigationReceipt,
-) {
-  updateCheckpoint(file, project, state => {
-    if (checkpointRole(state) === 'worker') {
-      state.watch = acknowledgeWorkerWrite(state.watch, project, path, before, after, budget, navigation)
-    } else if (checkpointRole(state) === 'main') {
-      const { map, ...looks } = acknowledgeWrite(
-        { ...state.looks, map: state.map },
-        project,
-        path,
-        before,
-        after,
-        mapHash,
-        budget,
-        navigation,
-      )
-      state.map = map
-      state.looks = looks
-    }
-  })
-}
-
-// A mid-turn start supplies the map baseline for subsequent tools, not
-// evidence of the first session block in the hook's own delivery channel.
-export function hookStarted(file: string, project: Project, prints: MapPrints) {
-  updateCheckpoint(file, project, state => {
-    if (checkpointRole(state) !== 'main' || state.map) return
-    state.map = prints
-    state.mapOnly = true
-  })
-}
-
-function updateCheckpoint(file: string, project: Project, change: (state: HookState) => void) {
-  const db = new Database(`${file}.sqlite`, { readwrite: true })
-  try {
-    db.exec('PRAGMA busy_timeout = 10000')
-    db.exec('BEGIN IMMEDIATE')
-    const state = checkpoint(db)
-    if (state?.root === project.root) {
-      change(state)
-      saveCheckpoint(db, state)
-    }
-    db.exec('COMMIT')
-  } finally {
-    db.close()
-  }
-}
-
-const slot = { header: 1, map: 2, watch: 3, seen: 4, docs: 5, settings: 6 } as const
-
-// Keep the fields that change during a tool call in a small row. Each writer already
-// holds BEGIN IMMEDIATE, including when replacing a thread's root or recording an edit.
-function saveCheckpoint(db: Database, state: HookState) {
-  const { map, watch, looks, docsSettings, warnings, ...header } = state
-  const { seen, docs, ...progress } = looks
-  const put = db.query(`INSERT INTO checkpoint(id, state) VALUES (?, ?)
-    ON CONFLICT(id) DO UPDATE SET state = excluded.state WHERE checkpoint.state <> excluded.state`)
-  function part(id: number, value: unknown) {
-    if (value === undefined) db.query('DELETE FROM checkpoint WHERE id = ?').run(id)
-    else put.run(id, JSON.stringify(value))
-  }
-  part(slot.header, { ...header, split: true, looks: { ...progress, seen: null } })
-  part(slot.map, map)
-  part(slot.watch, watch)
-  part(slot.seen, seen ?? undefined)
-  part(slot.docs, docs)
-  part(slot.settings, docsSettings === undefined && warnings === undefined ? undefined : { docsSettings, warnings })
-}
-
-function checkpoint(db: Database): HookState | undefined {
-  // One statement gives readers a consistent snapshot without taking a writer lock.
-  const rows = db.query<{ id: number; state: string }, []>('SELECT id, state FROM checkpoint ORDER BY id').all()
-  if (rows[0]?.id !== slot.header) return
-  const { split, ...state } = JSON.parse(rows[0].state) as HookState & { split?: boolean }
-  if (!split) return state
-  for (const row of rows) {
-    if (row.id === slot.map) state.map = JSON.parse(row.state)
-    if (row.id === slot.watch) state.watch = JSON.parse(row.state)
-    if (row.id === slot.seen) state.looks.seen = JSON.parse(row.state)
-    if (row.id === slot.docs) state.looks.docs = JSON.parse(row.state)
-    if (row.id === slot.settings) {
-      const { docsSettings, warnings } = JSON.parse(row.state)
-      state.docsSettings = docsSettings
-      state.warnings = warnings
-    }
-  }
-  return state
-}
-
-// Read the former profile layout until this thread's first hook migrates its gauge.
-async function legacyState(file: string): Promise<HookState | undefined> {
-  const binding = await readFile(file, 'utf8').catch(() => '')
-  if (!binding) return undefined
-  const usage = await readFile(`${file}.usage`, 'utf8').catch(() => '')
-  return { root: JSON.parse(binding).root, usage: usage ? JSON.parse(usage) : freshSample(), looks: { ...FRESH_LOOKS } }
-}
-
-export async function sessionState(file: string) {
-  if (!(await Bun.file(`${file}.sqlite`).exists())) return legacyState(file)
-  return currentCheckpoint(file) ?? legacyState(file)
-}
-
-// Bound launcher threads already have a checkpoint. Read synchronously to preserve event order.
-export function currentCheckpoint(file: string) {
-  const db = new Database(`${file}.sqlite`, { readonly: true })
-  try {
-    db.exec('PRAGMA busy_timeout = 10000')
-    const ready = db.query("SELECT 1 FROM sqlite_master WHERE name = 'checkpoint'").get()
-    return ready ? checkpoint(db) : undefined
-  } finally {
-    db.close()
-  }
-}
+import { type Fields, fields } from './protocol'
 
 const pickerCommands = new Map([
   ['$shift:shift', SHIFT_COMMAND],
   ['$shift:unshift', RESUME_COMMAND],
   ['$shift:tasks', TASKS_COMMAND],
 ])
-
-export function checkpointRole(state: HookState | undefined): ShiftRole {
-  return savedShiftRole(state?.role) ?? (state?.mainThread || state?.turn ? 'main' : 'unverified')
-}
-
-export function requireMainBinding(file: string, root: string) {
-  const state = currentCheckpoint(file)
-  if (state?.root !== root || checkpointRole(state) !== 'main') throw Error(MAIN_SHIFT_TOOLS)
-}
-
-// The hook and stdio MCP share the thread's root and role. A worker receipt survives later launches.
-export async function bindRole(dir: string, file: string, root: string, proposal: ShiftRole, parentSession?: string): Promise<ShiftRole> {
-  const known = await sessionState(file)
-  const previous = checkpointRole(known)
-  if (
-    known?.root === root &&
-    (previous === 'worker' || known.role === proposal) &&
-    (parentSession === undefined || known.parentSession === parentSession)
-  )
-    return previous
-
-  await mkdir(dir, { recursive: true, mode: 0o700 })
-  const db = new Database(`${file}.sqlite`)
-  try {
-    db.exec('PRAGMA busy_timeout = 10000')
-    db.exec('BEGIN IMMEDIATE')
-    db.exec('CREATE TABLE IF NOT EXISTS checkpoint (id INTEGER PRIMARY KEY, state TEXT NOT NULL)')
-    const state = checkpoint(db) ?? known
-    const saved = checkpointRole(state)
-    const role = saved === 'worker' ? saved : proposal
-    const binding =
-      state?.root === root && (role !== 'worker' || saved === 'worker') ? state : { root, looks: { ...FRESH_LOOKS }, usage: freshSample() }
-    binding.role = role
-    if (parentSession !== undefined) binding.parentSession = parentSession
-    saveCheckpoint(db, binding)
-    db.exec('COMMIT')
-    return role
-  } finally {
-    db.close()
-  }
-}
-
-// The host writes the source thread into the first rollout record on a fork.
-export async function forkRole(transcript: string, dir: string) {
-  const stream = createReadStream(transcript, { encoding: 'utf8' })
-  try {
-    for await (const line of createInterface({ input: stream, crlfDelay: Infinity })) {
-      if (!line) continue
-      const record = JSON.parse(line)
-      if (record.type !== 'session_meta') break
-      const parent = record.payload?.forked_from_id
-      if (typeof parent !== 'string' || !parent) return 'original' as const
-      return checkpointRole(await sessionState(stateFile(parent, dir).file).catch(() => undefined))
-    }
-  } catch {
-    // A new thread may not have written its rollout yet.
-  } finally {
-    stream.destroy()
-  }
-}
 
 // Native children can replace their history without a second startup hook.
 // Advance only over complete rollout rows, including when an append spans two hooks.
@@ -623,7 +196,7 @@ export async function runHook(
             }
             live.watch = block.memory.watch
             if (fresh)
-              live.context = offset === undefined ? undefined : { offset, length: block.text.length, hash: fingerprint(block.text) }
+              live.context = offset === undefined ? undefined : { offset, length: block.text.length, hash: checkpointHash(block.text) }
             saveCheckpoint(db, live)
           }
           db.exec('COMMIT')
@@ -848,7 +421,7 @@ export async function runHook(
             )
           : 0,
         length: letter.length,
-        hash: fingerprint(letter),
+        hash: checkpointHash(letter),
         ...(typeof input.turn_id === 'string' ? { turn: input.turn_id } : {}),
       }
     }

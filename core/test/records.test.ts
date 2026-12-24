@@ -1,5 +1,4 @@
 import { expect, test } from 'bun:test'
-import { editBatch, replaceLines, replacePassage } from '../src/editing'
 import {
   ABOUT_MAX,
   addGrowth,
@@ -26,6 +25,7 @@ import {
   shiftHint,
 } from '../src/index'
 import { checkOwner } from '../src/records'
+import { editBatch, replaceLines, replacePassage } from '../src/replacement'
 import { BOARD, boardWith, check, LETTER, OWNER, TRAPS, WORK } from './fixtures'
 
 // The checks of the records, about.md and the history, the hint rule and the texts: pure logic over plain values.

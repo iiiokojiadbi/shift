@@ -1,8 +1,8 @@
 import type { WorkerWatch } from './changes'
-import { type KnowledgeOptions, type WorkerMemory, workerMemory } from './flows'
 import type { LetGoHarness } from './loop'
 import type { Project } from './project'
 import { MAIN_SHIFT_TOOLS } from './role'
+import { type KnowledgeOptions, type WorkerMemory, workerMemory } from './session'
 import { type KnowledgeCall, mayUseShiftTool, type MemoryPorts, type ShiftPorts, shownTools, type Tool, type ToolDone } from './tools'
 import type { SupportLevel } from './types'
 

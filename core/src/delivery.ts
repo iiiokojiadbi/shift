@@ -3,25 +3,20 @@ import { backupNotice } from './backup'
 import type { NavigationReceipt } from './changes'
 import { outlinePrint } from './changes'
 import { omitted } from './doc-exclusions'
-import { docStamps, followWrite, MAP_START, mapBounds, refreshDocs, settleDocs, shadowMapIndex } from './docs'
-import {
-  type ChangedBy,
-  changedRecords,
-  type ConfirmedEdit,
-  handBack,
-  recordFingerprint,
-  recordPrint,
-  type Seen,
-  staleLayout,
-} from './flows'
+import { followWrite, refreshDocs, settleDocs } from './docs'
+import { docStamps, shadowMapIndex } from './document-index'
+import { handBack } from './flows'
 import { type GaugeKeeper, PROGRESS_PREFIX, UNASSISTED_HINT } from './hint'
 import { KNOWLEDGE, LETTER, MOD, NAMES } from './layout'
 import { type Loop, loopHint, loopOffer, waitingNote } from './loop'
 import { currentMap, type MapPrints, sameSourceStamp, savedDocument } from './map'
+import { MAP_START, mapBounds } from './map-format'
 import { textFingerprint } from './markdown'
 import type { OwnerTotals } from './owner-budget'
 import { fromRoot } from './paths'
+import { staleLayout } from './privacy'
 import type { Project } from './project'
+import { type ChangedBy, changedRecords, type ConfirmedEdit, recordFingerprint, recordPrint, type Seen } from './record-changes'
 import { archiveCall, deliveryStatus, missedShift, noticeId, readSaved } from './saved'
 import { reviewWatch } from './shadow'
 import { changeSuggestions, type DocumentEvent, type DocumentEvents, mergeClaims, retainPending, shownReviews } from './suggestions'
@@ -489,7 +484,11 @@ async function checkMap(courier: RecordCourier, done?: ToolEnd, writes?: Looks['
   }
   const evidence = (file && done?.content !== undefined) || writes || courier.confirmedEdit
   const events: DocumentEvents = new Map()
-  const changed = await currentMap(project, previous, evidence ? confirmed : undefined, docs, events).catch(() => null)
+  const changed = await currentMap(project, previous, {
+    evidence: evidence ? () => confirmed : undefined,
+    legacyStamps: docs,
+    deferred: events,
+  }).catch(() => null)
   if (!changed || changed.prints === previous) return
   await courier.updateLooks(current => {
     // A parallel writer may have completed another file already. Only acknowledge this tool's path.

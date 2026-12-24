@@ -1,163 +1,25 @@
-import {
-  addAddresses,
-  addressSource,
-  type AddressWatch,
-  hasAddresses,
-  knowledgePath,
-  observeAddressSource,
-  unavailableID,
-} from './addresses'
-import type { Receipt } from './delivery'
-import { mappedSource, shadowIndex, workerAccess } from './docs'
+import { addAddresses, addressSource, type AddressWatch, hasAddresses, knowledgePath } from './addresses'
+import { type Receipt } from './delivery'
+import { workerAccess } from './document-access'
+import { shadowIndex } from './document-index'
 import { DOCUMENT_CONFLICT, documentVersion, shadowRecord } from './documents'
-import { BOARD, DIR, GLOSSARY, NAMES, OWNER, READ_TOOL, SHIFT_FILE, storageName } from './layout'
+import { field } from './input'
+import { DIR, NAMES, READ_TOOL, SHIFT_FILE, storageName } from './layout'
 import { pendingMap } from './map-import'
-import { type HeadingMode, sectionRange, type ShadowHints, shadowMode } from './markdown'
-import { readNotice, verifyMechanism } from './mechanisms'
+import { shadowMode } from './markdown'
+import { verifyMechanism } from './mechanisms'
 import { budgetNotice, ownerSnapshot } from './owner-budget'
 import { keepRecordsOut } from './privacy'
-import type { Project } from './project'
+import { type Project } from './project'
 import { inspectOptions, type PreparedRecord, recordBatch, RevisionConflict } from './record-batch'
-import { parseReplacement, recordLines, type Replacement } from './replacement'
-export { editBatch, replaceLines, replacePassage } from './replacement'
+import { diskPath, glossaryVersion, projectGlossary } from './record-location'
 import { agentName, recordFile, recordPath } from './record-names'
-import { ownerForSession, recordProblem } from './records'
+import { recordProblem } from './records'
+import { parseReplacement, type Replacement } from './replacement'
 import { archiveCall } from './saved'
 import { reviewWatch, shadowPrint } from './shadow'
-import { recordHelp, resultHeader } from './texts/tools'
-import type { KnowledgeCall } from './tools'
+import { recordHelp } from './texts/tools'
 
-function field(raw: Record<string, unknown>, name: string): string {
-  const value = raw[name]
-  if (typeof value !== 'string') throw new Error(`Expected a string for ${name}.`)
-  return value
-}
-
-export function numberedText(text: string, section?: string, shadow: HeadingMode = false, hints?: ShadowHints) {
-  const range = section === undefined ? { first: 0, after: undefined } : sectionRange(text, section, shadow, hints)
-  return recordLines(text)
-    .slice(range.first, range.after)
-    .map((line, i) => `${range.first + i + 1} | ${line}`)
-    .join('')
-}
-
-export function readBatch(raw: Record<string, unknown>): Record<string, unknown>[] | undefined {
-  if (raw.partial !== undefined && typeof raw.partial !== 'boolean') throw Error('Use a boolean for partial.')
-  if (raw.ids !== undefined) {
-    if (Object.keys(raw).some(key => key !== 'ids' && key !== 'partial' && raw[key] !== undefined))
-      throw Error('Use ids with optional partial. For a mixed batch put each selector in reads.')
-    if (!Array.isArray(raw.ids) || !raw.ids.length || raw.ids.some(id => typeof id !== 'string' || !id.trim())) throw Error(unavailableID)
-    return raw.ids.map(id => ({ id }))
-  }
-  if (raw.reads === undefined) {
-    if (raw.partial !== undefined) throw Error('Use partial only with ids or reads.')
-    return
-  }
-  if (
-    Object.keys(raw).some(k => raw[k] !== undefined && k !== 'reads' && k !== 'partial') ||
-    !Array.isArray(raw.reads) ||
-    !raw.reads.length
-  )
-    throw Error('Supply reads alone as a nonempty array. Put each selector inside reads.')
-  return raw.reads.map(row => {
-    if (row?.id !== undefined) {
-      if (typeof row.id !== 'string' || !row.id.trim() || Object.keys(row).some(k => k !== 'id' && row[k] !== undefined))
-        throw Error('An id selects the whole addressed passage. Use id alone or use path with section or numbered.')
-      return row
-    }
-    const key = row?.name === undefined ? 'path' : 'name'
-    if (
-      !row ||
-      typeof row !== 'object' ||
-      typeof row[key] !== 'string' ||
-      !row[key].trim() ||
-      (row.section !== undefined && (typeof row.section !== 'string' || !row.section.trim())) ||
-      Object.keys(row).some(k => row[k] !== undefined && ![key, 'section', 'numbered'].includes(k)) ||
-      (row.numbered !== undefined && typeof row.numbered !== 'boolean')
-    )
-      throw Error('Each read needs one name or path with optional section and numbered, or id alone.')
-    return row
-  })
-}
-
-function readSelection(text: string, raw: Record<string, unknown>) {
-  const numbered = raw.numbered === true
-  if (raw.sections === undefined && raw.section === undefined) return { body: numbered ? numberedText(text) : text }
-  if (raw.sections !== undefined && raw.section !== undefined) throw Error('Use section or sections, not both.')
-  const titles = raw.sections === undefined ? [raw.section] : raw.sections
-  if (!Array.isArray(titles) || !titles.length || titles.some(title => typeof title !== 'string' || !title.trim()))
-    throw Error('Provide exact section headings.')
-  const rows = recordLines(text)
-  const ranges = [...new Set<string>(titles)].map(title => ({ title, ...sectionRange(text, title) })).sort((a, b) => a.first - b.first)
-  // A parent already includes its descendants.
-  let through = 0
-  const blocks = []
-  for (const { title, first, after } of ranges) {
-    if (first < through) continue
-    through = after ?? rows.length
-    const body = rows
-      .slice(first, through)
-      .map((line, i) => (numbered ? `${i + first + 1} | ${line}` : line))
-      .join('')
-    blocks.push({ title, body })
-  }
-  const body = blocks
-    .map(({ title, body }, i) => (blocks.length > 1 ? `${resultHeader(title, i, blocks.length)}\n${body}` : body))
-    .join('\n')
-  return { body, ranges }
-}
-
-function diskPath(p: Project, path: string) {
-  if (path === BOARD) return p.store.boardPath ?? path
-  if (path === OWNER) return p.store.userPath ?? path
-  return path
-}
-
-// Never return the unfiltered stored map or a worker's unfiltered decisions.
-// Rendered maps are for navigation, not revision-fenced editing.
-export async function readNamed(p: Project, raw: Record<string, unknown>, call: KnowledgeCall) {
-  const worker = call.role === 'worker' || !!call.subagent
-  const name = field(raw, 'name')
-  const path = recordPath(name, p.settings.files)
-  const knowledge = name !== 'decisions' && name !== 'glossary' && knowledgePath(path)
-  if (worker && (name === 'board' || name === 'letter' || !(await workerAccess(p)(path, knowledge))))
-    throw Error('Workers can read the shared map, decisions, glossary and knowledge only.')
-  if (call.checkRead) await call.checkRead(diskPath(p, path))
-  if (worker && name === 'decisions') {
-    const text = await p.store.read(`${p.root}/${path}`)
-    if (text === null) throw Error('Record missing.')
-    return { path, text: readSelection(ownerForSession(text, 'worker'), raw).body }
-  }
-  if (name === 'map') {
-    const source = await mappedSource(p, path, worker ? 'worker' : 'main')
-    return { path, text: readSelection(source.text, raw).body }
-  }
-  const editable = !worker || (call.editShared === true && !call.subagent)
-  const key = p.working?.key(path)
-  const current = key ? (await p.working!.all())[key] : undefined
-  let revision = editable ? current?.revision : undefined
-  let text: string | null
-  if (editable && name === 'glossary' && projectGlossary(p)) {
-    const entry = await glossaryVersion(p)
-    text = entry.text
-    if (text !== null) revision = entry.revision
-  } else {
-    text = current?.text ?? (await p.store.read(`${p.root}/${path}`))
-  }
-  if (knowledge) await observeAddressSource(p, path, text)
-  if (text === null) {
-    if (!editable) throw Error('Record missing.')
-    if (!key && !(name === 'glossary' && projectGlossary(p)))
-      return { path, text: `Record missing. Create the configured file at ${path}.` }
-    if (key && !p.working?.session) return { path, text: 'Record missing. A session identity is required to edit records.' }
-    const draft = key && !worker ? 'checkout or ' : ''
-    return { path, text: `Record missing. Use ${draft}replace with revision="new", lines="all" and the complete text in replacement.` }
-  }
-  const prefix = revision ? `${revision}\n` : editable ? `File-backed record: ${diskPath(p, path)}\n` : ''
-  const selection = readSelection(text, raw)
-  const notice = !raw.numbered && (knowledge || name === 'glossary') ? await readNotice(p, path, text, selection.ranges) : ''
-  return { path, text: prefix + notice + selection.body }
-}
 async function editDocument(p: Project, raw: Record<string, unknown>, replace: Replacement, receipt?: Receipt) {
   const path = field(raw, 'path')
   const revision = field(raw, 'revision')
@@ -394,24 +256,6 @@ async function prepareRecord(
     }
     return result
   }
-}
-
-// Use the same revision fence as editable documents, without applying document
-// formatting or making the glossary an ordinary entry in the document map.
-function projectGlossary(p: Project) {
-  const path = p.settings.files.glossary
-  return (
-    p.set.has('files.glossary') && path !== GLOSSARY && path.endsWith('.md') && !path.split('/').some(part => /^\.(git|shift)$/i.test(part))
-  )
-}
-
-async function glossaryVersion(p: Project) {
-  const { glossary: file, owner, shift } = p.settings.files
-  if (p.problem || !p.settings.enabled || file === owner || file === shift || !(await workerAccess(p)(file, false)))
-    throw Error('Choose a shared project glossary path.')
-  const kept = await keepRecordsOut(p, true)
-  if ('deny' in kept) throw Error(kept.deny)
-  return archiveCall<{ revision: string; text: string | null }>(p, { action: 'document-read', file })
 }
 
 async function editProjectGlossary(p: Project, raw: Record<string, unknown>, replace: Replacement | undefined, receipt?: Receipt) {

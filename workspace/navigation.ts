@@ -1,5 +1,6 @@
-import { mapBounds, type ShadowIndex } from '../core/src/docs'
+import { type ShadowIndex } from '../core/src/document-index'
 import { DIR } from '../core/src/layout'
+import { mapBounds } from '../core/src/map-format'
 import { type HeadingMode, headings, shadowHeadings, type ShadowHints, type ShadowReview, type ShadowSection } from '../core/src/markdown'
 import { knowledgeFile } from '../core/src/record-names'
 import { sectionTrail, shadowSections } from '../core/src/shadow'

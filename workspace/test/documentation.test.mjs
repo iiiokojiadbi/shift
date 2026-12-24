@@ -5,7 +5,7 @@ import { existsSync, readFileSync, realpathSync } from 'node:fs'
 import { join } from 'node:path'
 import { visit } from 'unist-util-visit'
 import { cleanup, isolateGit } from '../../adapters/npm/test/scratch'
-import { outline } from '../../core/src/docs'
+import { outline } from '../../core/src/document-checks'
 import { headings } from '../../core/src/markdown'
 import { markdownSource } from '../markdown-source'
 

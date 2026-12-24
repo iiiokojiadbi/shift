@@ -1,4 +1,5 @@
-import { docPaths, excludedDoc, shadowMapIndex } from '../core/src/docs'
+import { excludedDoc } from '../core/src/document-access'
+import { docPaths, shadowMapIndex } from '../core/src/document-index'
 import { KNOWLEDGE } from '../core/src/layout'
 import { type KnowledgeLink, knowledgeLinks, linkablePath, linkProblem, linkTarget } from '../core/src/links'
 import { frontmatter } from '../core/src/markdown'

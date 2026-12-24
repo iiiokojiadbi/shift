@@ -1,6 +1,7 @@
 import { addAddresses, type AddressNotices, addressSource, type AddressWatch, hasAddresses, observeAddressSource } from './addresses'
 import type { Receipt } from './delivery'
-import { excludedDoc, isDoc, SHADOW_PATH_ERROR, withToc, workerAccess } from './docs'
+import { excludedDoc, isDoc, SHADOW_PATH_ERROR, workerAccess } from './document-access'
+import { withToc } from './document-checks'
 import { KNOWLEDGE } from './layout'
 import { shadowHeading, shadowHeadings, type ShadowHints, shadowMode, textFingerprint } from './markdown'
 import { dirname } from './paths'

@@ -2,10 +2,15 @@ import { expect, test } from 'bun:test'
 import { dirname, resolve } from 'node:path'
 
 // Follow the imports left after TypeScript erasure, including re-exports.
-test('core modules have no runtime import cycles', async () => {
-  const root = resolve(import.meta.dir, '../src')
+test('core, adapters and archive have no runtime import cycles', async () => {
+  const root = resolve(import.meta.dir, '../..')
   const transpiler = new Bun.Transpiler({ loader: 'ts' })
-  const files = new Set(Array.from(new Bun.Glob('**/*.ts').scanSync({ cwd: root, absolute: true })))
+  const files = new Set<string>()
+  for (const pattern of ['core/src/**/*.ts', 'adapters/{npm,codex}/*.ts', 'adapters/claude-code/hooks/**/*.ts', 'runtime/archive/*.mjs']) {
+    const modules = Array.from(new Bun.Glob(pattern).scanSync({ cwd: root, absolute: true }))
+    expect(modules.length).toBeGreaterThan(0)
+    for (const file of modules) files.add(file)
+  }
   const visited = new Set<string>()
   const path: string[] = []
   async function visit(file: string) {
@@ -29,6 +34,6 @@ test('core modules have no runtime import cycles', async () => {
     path.pop()
     visited.add(file)
   }
-  expect(files.has(resolve(root, 'index.ts'))).toBe(true)
+  expect(files.has(resolve(root, 'core/src/index.ts'))).toBe(true)
   for (const file of files) await visit(file)
 })

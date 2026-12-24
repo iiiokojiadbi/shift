@@ -1,15 +1,10 @@
 import { workerChanges, type WorkerWatch } from './changes'
-import {
-  alwaysFiles,
-  presentedMap,
-  refreshDocs,
-  type ShadowIndex,
-  shadowMapIndex,
-  type ShadowPresentation,
-  withMap,
-  workerAccess,
-} from './docs'
+import { refreshDocs } from './docs'
+import { alwaysFiles, workerAccess } from './document-access'
+import { type ShadowIndex, shadowMapIndex } from './document-index'
 import { workerContext, workerProfile } from './instructions'
+import { withMap } from './map-format'
+import { presentedMap, type ShadowPresentation } from './map-render'
 import { staleLayout } from './privacy'
 import type { Project } from './project'
 import { recordLabel } from './record-names'

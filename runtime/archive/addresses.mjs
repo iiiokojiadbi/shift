@@ -1,5 +1,6 @@
 import { textFingerprint } from './anchors.mjs'
-import { absentAddress, currentDocumentStamp, knowledgeContents } from './documents.mjs'
+import { absentAddress, knowledgeContents } from './document-files.mjs'
+import { currentDocumentStamp } from './documents.mjs'
 // The private registry survives a document-cache rebuild. A reader proposes
 // only the rows it will deliver. Compare and publish the whole batch once.
 import { contentID } from './records.mjs'

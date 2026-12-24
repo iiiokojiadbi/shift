@@ -1,5 +1,4 @@
-import type { EngineInterface, Register } from 'claude-code'
-import { atom, read, update } from 'claude-code'
+import { atom, type EngineInterface, read, type Register, update } from 'claude-code'
 import {
   acknowledgeWorkerWrite,
   acknowledgeWrite,
@@ -49,7 +48,6 @@ import {
   shiftNow,
   type ShiftRole,
   shownTools,
-  SOURCES,
   startSession,
   STARTUP_LOOKUP_TIMEOUT,
   startWithCounts,
@@ -62,27 +60,38 @@ import {
   type WorkerMemory,
   type WorkerWatch,
 } from '../../../core/src/index'
-import type { LetGoDone } from '../types/index'
+import { type LetGoDone } from '../types/index'
 import { countsNote, forgetSession, loadFiles, persistMap, preparedFiles, sessionKey } from './context'
 import { projectOf } from './disk'
 import { handOver, loopOf, rememberStart, resumeWith, takeStart } from './handover'
 import { countGrowth, forgetLimit, keeperOf, statusText } from './hint'
+import { endingShift, growthSource, heldForReview, pieces, SPAWNS, submitShift, submitWords } from './messages'
 import { OWNER_ORIGINS, PLUGIN } from './state'
 
 // The engine lists a module's state from atoms declared in the same file, so each file declares the ones it touches.
 const doctrineText = atom({ plugin: 'shift', key: 'doctrine' } as const, null)
+
 const enabled = atom({ plugin: 'shift', key: 'enabled' } as const, true)
+
 // Whether the project started Shift: false only where it has none, so a command typed there says so.
 const started = atom({ plugin: 'shift', key: 'started' } as const, true)
+
 const files = atom({ plugin: 'shift', key: 'files' } as const, null)
+
 const filesSession = atom({ plugin: 'shift', key: 'filesSession' } as const, null)
+
 const gauge = atom({ plugin: 'shift', key: 'gauge' } as const, FRESH_GAUGE)
+
 const autoBoundary = atom({ plugin: 'shift', key: 'autoBoundary' } as const, null as string | null)
+
 const resumeKick = atom({ plugin: 'shift', key: 'resumeKick' } as const, false as boolean | string)
+
 const looks = atom({ plugin: 'shift', key: 'looks' } as const, FRESH_LOOKS)
+
 // The message a let-go puts into the compaction's replacement history, with the instructions its /compact was asked
 // with, and what that compaction gave back before the message.
 const carry = atom({ plugin: 'shift', key: 'carry' } as const, null as { text: string; instructions: string } | null)
+
 const letGoDone = atom({ plugin: 'shift', key: 'letGoDone' } as const, null as LetGoDone | null)
 
 function childEvent(event: object): boolean {
@@ -91,10 +100,15 @@ function childEvent(event: object): boolean {
 
 // A prompt's origin can be SDK even in an interactive terminal. Use the launch event.
 const nonTerminal = atom({ plugin: 'shift', key: 'nonTerminal' } as const, false)
+
 const restoring = atom({ plugin: 'shift', key: 'restoringChildren' } as const, [] as string[])
+
 const editor = atom({ plugin: 'shift', key: 'workerEditing' } as const, false)
+
 const sendingNamed = atom({ plugin: 'shift', key: 'sendingNamed' } as const, false)
+
 const launchAgent = atom({ plugin: 'shift', key: 'launchAgent' } as const, { name: null as string | null, pending: false })
+
 const launchRole = atom({ plugin: 'shift', key: 'launchRole' } as const, null as ShiftRole | 'off' | null)
 
 async function lookupTerminal($: EngineInterface, argv: readonly string[]) {
@@ -791,79 +805,6 @@ async function resetHistory($: EngineInterface, automatic: boolean) {
   await update($, gauge, () => letGoGauge(automatic))
   const project = await projectOf($)
   await loadFiles($, project, sessionDoctrine(project.settings).doctrine, false)
-}
-
-// Who a row came from, as the hint names it; rows outside the model's history are not counted.
-function growthSource(door: string, origin: { kind: string; tool?: string } | undefined): string | null {
-  if (door === 'tool-result') return origin?.kind === 'tool' && origin.tool !== undefined ? origin.tool : SOURCES.tools
-  if (door === 'response') return SOURCES.responses
-  if (door === 'prompt' || door === 'command') return SOURCES.owner
-  if (door === 'compaction' || door === 'notice' || door === 'queue') return null
-
-  return SOURCES.attachments
-}
-
-// The tools that run a subagent: what it writes comes back as this call's own.
-const SPAWNS: ReadonlySet<string> = new Set(['Agent', 'Task'])
-
-// An Edit or Write the engine held for the machine's owner to review instead of writing: the file is unchanged, so
-// nothing followed it and no document mentions what it would have made.
-function heldForReview(done: { result?: unknown }): boolean {
-  const result = done.result as { staged?: boolean } | undefined
-
-  return result?.staged === true
-}
-
-// A context entry past 100,000 characters reaches the model as a head and a path: a long note goes as several entries,
-// cut between lines, in order, so the letter at its end is read whole.
-const PIECE = 90_000
-
-function pieces(text: string): string[] {
-  const out: string[] = []
-  let rest = text
-  while (rest.length > PIECE) {
-    const cut = rest.lastIndexOf('\n', PIECE)
-    const at = cut <= 0 ? PIECE : cut
-    out.push(rest.slice(0, at))
-    rest = rest.slice(at).replace(/^\n/, '')
-  }
-
-  return [...out, rest]
-}
-
-// Store an abort before either the delayed end or an idle recovery loads the project.
-async function endingShift($: EngineInterface, aborted: boolean) {
-  const loop = loopOf($)
-  if (!aborted) return (await loop.read()).pending?.dir
-  let dir: string | undefined
-  await loop.update(current => {
-    dir = current.pending?.dir
-    return current.pending ? { ...current, pending: { ...current.pending, aborted: true } } : current
-  })
-  return dir
-}
-
-// The mod does not receive its own prompt hook. Treat /unshift arguments
-// already accepted by the command as owner input if a shift has since begun.
-async function submitWords($: EngineInterface, text: string) {
-  if (!(await holdOwner(loopOf($), { text }))) await $.prompt.submit({ text, asUser: true })
-}
-
-// The owner's /shift, a letter still waiting with it; the letter is told once the message went.
-async function submitShift($: EngineInterface, now: Awaited<ReturnType<typeof shiftNow>>): Promise<void> {
-  const problem = shiftCommandProblem(await loopOf($).read())
-  if (problem) {
-    $.ui.log(problem)
-    return
-  }
-  const submitted = await $.prompt.submit({
-    text: now.text,
-    ...(now.attachments ? { attachments: now.attachments as NonNullable<Parameters<typeof $.prompt.submit>[0]['attachments']> } : {}),
-  })
-  if (!('drop' in submitted)) {
-    await rememberStart($, now.start).catch(() => {})
-    await now.delivered()
-  }
 }
 
 // The turn after a bare /unshift, unless the owner's own message already started one.
