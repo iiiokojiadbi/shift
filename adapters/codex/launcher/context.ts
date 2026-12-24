@@ -4,28 +4,17 @@ import { createInterface } from 'node:readline'
 import type { MapCheckpoint, MapPrints, WorkerWatch } from '../../../core/src'
 import { withSessionDb } from '../handover'
 import { checkpointHash } from '../map'
-import { contextBody, type Fields, fields } from '../protocol'
+import { fields } from '../protocol'
+import { contextReader } from './parts'
 
 type Snapshot = { role: 'main'; looks: MapCheckpoint; prints: MapPrints; mapOffset?: number } | { role: 'worker'; watch?: WorkerWatch }
 
 type Proof = { offset: number; hash: string; length: number }
-type Receipt = Proof & { filesAt: number }
+type Receipt = Proof & { filesAt: number; stagedHash?: string }
 type Change = Proof & { before: Snapshot }
-type Saved = { root: string; path: string; receipt: Receipt; snapshot: Snapshot; change?: Change }
+type Saved = { root: string; path: string; receipt: Receipt; snapshot: Snapshot; change?: Change; waiting?: string }
 
-// The launcher sends main context through turn/start, and injected context (workers
-// and manual compaction) through thread/inject_items. Neither is a native hook message.
-function launcherText(item: Fields, role: Snapshot['role']) {
-  if (role === 'main' && item.type === 'function_call_output' && item.namespace === 'agent' && item.name === 'shift')
-    return typeof item.output === 'string' ? item.output : undefined
-  if (item.type !== 'message' || item.role !== 'user' || !Array.isArray(item.content)) return
-  const part = fields(item.content[0])
-  if (part.type !== 'input_text' || typeof part.text !== 'string') return
-  const body = contextBody(part.text)
-  if (body !== part.text) return body
-}
-
-// Store only observations and the digest of the offered prefix. Recover the exact
+// Store only observations and digests of the offered text. Recover the exact
 // loaded files from the host's surviving copy, never from today's working tree.
 export class LauncherContext {
   private receipt?: Receipt
@@ -51,6 +40,15 @@ export class LauncherContext {
     return { offset, hash: checkpointHash(text.slice(0, length)), length, filesAt }
   }
 
+  // A disconnect can lose the injection response after the server persisted
+  // the items. This candidate counts only if restore finds the whole block.
+  stage(snapshot: Snapshot, offered: Receipt | Proof | undefined, text: string, waiting?: string) {
+    if (!offered) return
+    if ('filesAt' in offered) this.persist({ ...offered, stagedHash: checkpointHash(text) }, snapshot, undefined, waiting)
+    else if (this.receipt && this.snapshot) this.persist(this.receipt, snapshot, { ...offered, before: this.snapshot }, waiting)
+    this.pending = true
+  }
+
   save(snapshot: Snapshot, offered?: Receipt | Proof) {
     this.pending = false
     if (offered && 'filesAt' in offered) {
@@ -63,11 +61,15 @@ export class LauncherContext {
     }
     if (!this.receipt) return
     this.snapshot = snapshot
+    this.persist(this.receipt, snapshot, this.change)
+  }
+
+  private persist(receipt: Receipt, snapshot: Snapshot, change?: Change, waiting?: string) {
     withSessionDb(this.file, db => {
-      if (offered && 'filesAt' in offered) db.exec('CREATE TABLE IF NOT EXISTS launcher (id INTEGER PRIMARY KEY, state TEXT NOT NULL)')
+      db.exec('CREATE TABLE IF NOT EXISTS launcher (id INTEGER PRIMARY KEY, state TEXT NOT NULL)')
       db.query(`INSERT INTO launcher VALUES (1, ?) ON CONFLICT(id) DO UPDATE SET state = excluded.state
         WHERE launcher.state <> excluded.state`).run(
-        JSON.stringify({ root: this.root, path: this.path, receipt: this.receipt, snapshot, change: this.change }),
+        JSON.stringify({ root: this.root, path: this.path, receipt, snapshot, change, waiting }),
       )
     })
   }
@@ -79,9 +81,10 @@ export class LauncherContext {
       return db.query<{ state: string }, []>('SELECT state FROM launcher WHERE id = 1').get()
     })
     if (!row) return
-    const { root, path, receipt, snapshot, change } = JSON.parse(row.state) as Saved
+    const { root, path, receipt, snapshot, change, waiting } = JSON.parse(row.state) as Saved
     if (root !== this.root || path !== this.path || snapshot.role !== role) return
     const stream = createReadStream(path, { start: receipt.offset, encoding: 'utf8' })
+    let read = contextReader(role === 'main')
     let delivered: string | undefined
     let latest: string | undefined
     let offset = receipt.offset
@@ -93,6 +96,8 @@ export class LauncherContext {
         if (
           !line.includes('<shift note=') &&
           !line.includes('<external_shift>') &&
+          !line.includes('"shift_') &&
+          !line.includes('"shift"') &&
           !line.includes('"compacted"') &&
           !line.includes('"thread_rolled_back"')
         )
@@ -101,14 +106,21 @@ export class LauncherContext {
         const item = fields(row.payload)
         if (row.type === 'compacted' || (row.type === 'event_msg' && item.type === 'thread_rolled_back')) {
           if (delivered) return
+          read = contextReader(role === 'main')
           continue
         }
         if (row.type !== 'response_item') continue
-        const text = launcherText(item, role)
-        if (!text) continue
-        if (change && !accepted && previous >= change.offset && text.length === change.length && checkpointHash(text) === change.hash)
+        const block = read(item, previous)
+        if (!block) continue
+        const { text } = block
+        if (change && !accepted && block.offset >= change.offset && text.length === change.length && checkpointHash(text) === change.hash)
           accepted = true
-        if (!delivered && text.length >= receipt.length && checkpointHash(text.slice(0, receipt.length)) === receipt.hash)
+        if (
+          !delivered &&
+          text.length >= receipt.length &&
+          checkpointHash(text.slice(0, receipt.length)) === receipt.hash &&
+          (!receipt.stagedHash || checkpointHash(text) === receipt.stagedHash)
+        )
           delivered = text.slice(0, receipt.length)
         if (delivered && text.startsWith(delivered.slice(0, delivered.indexOf('\n')))) latest = text
       }
@@ -121,6 +133,11 @@ export class LauncherContext {
     if (!delivered) return
     this.receipt = receipt
     this.snapshot = change && !accepted ? change.before : snapshot
-    return { snapshot: this.snapshot, files: delivered.slice(receipt.filesAt) || null, instructions: latest ?? delivered }
+    return {
+      snapshot: this.snapshot,
+      files: delivered.slice(receipt.filesAt) || null,
+      instructions: latest ?? delivered,
+      waiting: !change || accepted ? waiting : undefined,
+    }
   }
 }

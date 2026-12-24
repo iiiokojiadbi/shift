@@ -38,6 +38,13 @@ for (const scenario of ['continue', 'continue with steering', 'wait', 'wait with
         writeFile(join(records, 'settings.toml'), '[docs]\ndirs = ["docs"]\n'),
         writeFile(join(project, 'docs', 'guide.md'), '---\ndescription: Fixture document.\n---\n# Guide\n\n## First section\n'),
       ])
+      const checkLongMap = scenario === 'continue'
+      if (checkLongMap) {
+        await writeFile(join(records, 'workspace-id'), crypto.randomUUID())
+        await writeFile(join(records, 'settings.toml'), '[docs]\ndirs = []\nshadow = ["docs"]\n')
+        const topics = Array.from({ length: 350 }, (_, i) => '## Topic ' + i + ' — Unicode navigation 🗺️ for a long document')
+        await writeFile(join(project, 'docs', 'manual.md'), ['# Reference', ...topics].join('\n'))
+      }
       const inputs: string[] = []
       const received = deferred<void>()
       const compacting = deferred<void>()
@@ -89,6 +96,8 @@ for (const scenario of ['continue', 'continue with steering', 'wait', 'wait with
         join(home, 'config.toml'),
         `model = "fixture"
 model_provider = "fixture"
+[features]
+untrusted_as_tool_output = true
 [model_providers.fixture]
 name = "fixture"
 base_url = "${server.url}v1"
@@ -158,6 +167,34 @@ trust_level = "trusted"
             throw new Error(`Missing hand-back: ${messages.join('\n').slice(-1700)}; ${errors.join('').slice(-800)}`)
           }),
         ])
+        if (checkLongMap) {
+          const prepared = archive.query<{ id: string }[]>(project, {
+            action: 'context-list',
+            kind: 'prepared',
+          })
+          expect(prepared).toHaveLength(2)
+          for (const [index, row] of prepared.reverse().entries()) {
+            const { doctrine, files } = archive.query<{
+              doctrine: string
+              files: string
+            }>(project, {
+              action: 'context-read',
+              id: row.id,
+            })
+            expect(files).toContain('Topic 349')
+            expect(Buffer.byteLength(files)).toBeGreaterThan(16000)
+            const input = inputs[index === 0 ? 0 : 3]!
+            const sent = JSON.parse(input) as Record<string, string>[]
+            const text = sent
+              .filter(item => item.namespace === 'agent' && item.name?.startsWith('shift') && item.type === 'function_call_output')
+              .map(item => item.output)
+              .join('')
+            expect(text).not.toContain('tokens truncated')
+            expect(text.startsWith(doctrine + '\n\n' + files)).toBe(true)
+            expect(input.split('## Working with Shift')).toHaveLength(2)
+            if (index) expect(input).not.toContain('First section')
+          }
+        }
         expect(inputs[0]).toContain('First section')
         expect(inputs[2]).toContain('HOLD-THIS')
         expect(inputs[3]).toContain('Revised section')

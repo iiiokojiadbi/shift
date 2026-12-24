@@ -10,6 +10,7 @@ import {
   atPrompt,
   awaitReplacement,
   beforeTool,
+  confirmDelivery,
   countGrowth,
   type Courier,
   docStamps,
@@ -62,15 +63,18 @@ import {
   TASKS_DESCRIPTION,
   tasksView,
   TOOL,
+  UPGRADE_NOTE,
   waitingNote,
   type WorkerWatch,
+  wrap,
 } from '../../core/src'
 import { projectAt } from '../npm/store'
 import { hookMapRead, hookStarted, hookWrite, requireMainBinding } from './checkpoint'
 import { readOnlyActions, recentEdits } from './edits'
 import { usageReading } from './gauge'
 import { prepareHandover, readHandover, readyHandover, wakeInput, withSessionDb } from './handover'
-import { type LauncherContext } from './launcher/context'
+import type { LauncherContext } from './launcher/context'
+import { contextItems } from './launcher/parts'
 import { checkpointHash, mapAtTool, observeMap } from './map'
 import { deferred, type Fields, fields, type Request, shiftContext, textInput } from './protocol'
 
@@ -165,16 +169,12 @@ export class Session {
     }
   }
 
-  async prompt(params: Fields, owner: boolean) {
+  private async prompt(owner: boolean) {
     if (this.hookFile) {
       const letter = owner ? await waitingNote(this.loop) : null
-      if (!letter) return { params, delivered: async () => {} }
       return {
-        params: {
-          ...params,
-          additionalContext: { ...fields(params.additionalContext), shift: { kind: 'untrusted', value: letter.context } },
-        },
-        delivered: letter.delivered,
+        text: letter?.context ?? '',
+        delivered: letter?.delivered ?? (async () => {}),
       }
     }
     await this.observation
@@ -183,11 +183,12 @@ export class Session {
     this.enabled = project.settings.enabled
     if (!project.settings.enabled) {
       if (project.problem) this.tell(project.problem)
-      return { params, delivered: async () => {} }
+      return { text: '', delivered: async () => {} }
     }
     const retained = await this.launcher?.restore('main')
     if (retained?.snapshot.role === 'main') {
       this.requireRole('main')
+      if (retained.waiting) await confirmDelivery(this.loop, project, retained.waiting)
       this.looks = { ...FRESH_LOOKS, ...retained.snapshot.looks }
       this.prints = retained.snapshot.prints
       this.mapOffset = retained.snapshot.mapOffset
@@ -219,9 +220,13 @@ export class Session {
     this.starting = undefined
     await observeStart(project, 'codex', this.id, start, first ? { doctrine, files: block } : undefined)
     return {
-      params: text
-        ? { ...params, additionalContext: { ...fields(params.additionalContext), shift: { kind: 'untrusted', value: text } } }
-        : params,
+      text,
+      stage: () => {
+        const looks = mapCheckpoint(this.looks)
+        if (owner) looks.ownerStarted = true
+        if (notes.notes.includes(wrap({ kind: 'migration', body: UPGRADE_NOTE }))) looks.upgradeDelivered = true
+        this.launcher?.stage({ role: 'main', looks, prints: changes.prints, mapOffset: edits.offset }, offered, text, notes.waiting)
+      },
       delivered: async () => {
         await notes.delivered()
         this.prepared = true
@@ -236,7 +241,13 @@ export class Session {
   // Hold the original request, including its attachments and settings, until the shift has settled.
   async ownerRequest(method: string, params: Fields) {
     const barrier = this.barrier
-    if (!barrier) return method === 'turn/steer' ? this.request(method, params) : this.startOwner(params)
+    if (!barrier) {
+      if (method === 'turn/steer') return this.request(method, params)
+      // A second start must see an accepted injection even if the first turn fails.
+      const start = this.replay.then(() => this.startOwner(params))
+      this.replay = start.catch(() => {})
+      return start
+    }
     this.queued++
     const replay = this.replay.then(async () => {
       await barrier.promise
@@ -290,14 +301,38 @@ export class Session {
   }
 
   private async startOwner(params: Fields) {
-    const prepared = await this.prompt(params, true)
+    const prepared = await this.prompt(true)
     // The original owner input stays intact if another client restricted the thread during preparation.
     const role = this.currentRole?.() ?? 'main'
     if (role === 'worker') await this.workerContext()
-    const args = { ...(role === 'main' ? prepared.params : params) }
+    const args = { ...params }
     delete args.expectedTurnId
+    return role === 'main' ? this.startMain(args, prepared) : this.request('turn/start', args)
+  }
+
+  private async startMain(params: Fields, prepared: Awaited<ReturnType<Session['prompt']>>) {
+    this.requireRole('main')
+    const { text, delivered } = prepared
+    const items = !this.hookFile && text && contextItems(text)
+    if (items) {
+      prepared.stage?.()
+      await this.request('thread/inject_items', { threadId: this.id, items })
+      // The thread now owns these items, independently of turn admission.
+      await delivered()
+      this.requireRole('main')
+      return this.request('turn/start', params)
+    }
+    const args = text
+      ? {
+          ...params,
+          additionalContext: {
+            ...fields(params.additionalContext),
+            shift: { kind: 'untrusted', value: text },
+          },
+        }
+      : params
     const result = await this.request('turn/start', args)
-    if (role === 'main') await prepared.delivered()
+    await delivered()
     return result
   }
 
@@ -545,12 +580,14 @@ export class Session {
   }
 
   private readonly resume = async (text: string) => {
-    const prepared = await this.prompt({ threadId: this.id, input: [textInput(shiftContext(text))] }, false)
+    const prepared = await this.prompt(false)
     this.requireRole('main')
     if (this.queued) {
-      await this.inject([fields(fields(prepared.params.additionalContext).shift).value, text].filter(Boolean).join('\n\n'))
-    } else await this.request('turn/start', prepared.params)
-    await prepared.delivered()
+      await this.inject([prepared.text, text].filter(Boolean).join('\n\n'))
+      await prepared.delivered()
+    } else {
+      await this.startMain({ threadId: this.id, input: [textInput(shiftContext(text))] }, prepared)
+    }
   }
 
   private async settle(aborted: boolean) {
@@ -649,9 +686,8 @@ export class Session {
       if (receipt && delivered && note?.dir === receipt.dir && !note.files.includes(FAILURE_NOTE)) {
         await dropWaiting(this.loop)
       } else if (note) {
-        const prepared = await this.prompt({ threadId: this.id }, true)
-        const context = fields(fields(prepared.params.additionalContext).shift).value
-        await this.inject(typeof context === 'string' ? context : note.context)
+        const prepared = await this.prompt(true)
+        await this.inject(prepared.text || note.context)
         await prepared.delivered()
         if (this.hookFile && isSaved(note.dir)) await acknowledgeWait(await projectAt(this.root, this.id), note.dir)
       }

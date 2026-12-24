@@ -25,8 +25,8 @@ test('a scripted edit refreshes pins in the map and names only the affected sect
     'thread',
     root,
     undefined,
-    async (_method, params) => {
-      calls.push(params)
+    async (method, params) => {
+      if (method === 'turn/start') calls.push(params)
       return {}
     },
     () => {},
@@ -87,7 +87,7 @@ test('a launcher read does not depend on acceptance of a concurrent creation not
     root,
     undefined,
     async (method, params) => {
-      if (method === 'thread/inject_items') {
+      if (method === 'thread/inject_items' && fields((params.items as unknown[])[0]).role === 'user') {
         sent.resolve(JSON.stringify(params.items))
         await accepted.promise
       }
@@ -128,7 +128,7 @@ test('interruption releases the owner request without compacting and a retry del
     root,
     undefined,
     async (method, params) => {
-      if (method === 'turn/start') prompts.push(params)
+      if (method === 'turn/start' || method === 'thread/inject_items') prompts.push(params)
       if (method === 'thread/compact/start') {
         compactions.push(String(params.threadId))
         session.event('turn/started', { turn: { id: 'compact' } })
@@ -151,15 +151,16 @@ test('interruption releases the owner request without compacting and a retry del
     session.event('turn/completed', { turn: { id: 'first', status: 'interrupted' } })
     await held
     expect(compactions).toEqual([])
-    expect(prompts).toMatchObject([{ input }])
+    expect(prompts.filter(row => row.input)).toEqual([{ input }])
+    prompts.length = 0
     await writeFile(join(records, 'letter.md'), LETTER.replace('fixing tests', 'Retry with owner edits'))
     session.event('turn/started', { turn: { id: 'retry' } })
     await session.tool('shift', args, 'retry')
     session.event('turn/completed', { turn: { id: 'retry', status: 'completed' } })
     await expect.poll(() => session.shifting, { interval: 10, timeout: 2000 }).toBe(false)
     expect(compactions).toEqual(['cid'])
-    expect(prompts).toHaveLength(2)
-    const restored = JSON.stringify(prompts[1])
+    expect(prompts.filter(row => row.input)).toHaveLength(1)
+    const restored = JSON.stringify(prompts)
     expect(restored.split('Retry with owner edits')).toHaveLength(2)
     expect(restored).not.toContain('fixing tests')
   } finally {
@@ -268,3 +269,42 @@ for (const source of ['launcher', 'hook'])
       session.close()
     }
   })
+
+test('a rejected turn retries the original user input without appending accepted launcher context twice', async () => {
+  const root = await scratch('launcher-admission')
+  await mkdir(join(root, '.shift'))
+  await writeFile(join(root, '.shift/BOARD.md'), BOARD)
+  const starts: Fields[] = []
+  const injected: Fields[] = []
+  const session = new Session(
+    'thread',
+    root,
+    undefined,
+    async (method, params) => {
+      if (method === 'thread/inject_items') injected.push(params)
+      if (method === 'turn/start') {
+        starts.push(params)
+        if (starts.length === 1) throw Error('Turn refused')
+      }
+      return {}
+    },
+    () => {},
+  )
+  try {
+    const request = {
+      input: ['Original task'],
+      additionalContext: {
+        other: { kind: 'untrusted', value: 'Client context' },
+      },
+    }
+    const first = session.ownerRequest('turn/start', request)
+    const second = session.ownerRequest('turn/start', request)
+    await expect(first).rejects.toThrow('Turn refused')
+    await second
+    expect(starts).toEqual([request, request])
+    expect(injected).toHaveLength(1)
+    expect(JSON.stringify(injected)).toContain('## Working with Shift')
+  } finally {
+    session.close()
+  }
+})

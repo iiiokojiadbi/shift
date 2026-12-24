@@ -1,17 +1,29 @@
 import { afterAll, beforeAll, expect, test } from 'bun:test'
-import { appendFile, mkdir, writeFile } from 'node:fs/promises'
+import { appendFile, mkdir, unlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { LETTER } from '../../../core/test/data'
+import { nodeStore } from '../../npm/store'
+import { historyRuntime } from '../../npm/test/native-history'
 import { cleanup, isolateClients, scratch } from '../../npm/test/scratch'
 import { bindRole, checkpointRole, sessionState } from '../checkpoint'
 import { embeddedCommand, nonInteractiveCommand } from '../host'
 import { Bridge } from '../launcher/bridge'
+import { contextItems, contextReader } from '../launcher/parts'
 import { stateFile } from '../profile'
 import { fields, type Packet, textInput } from '../protocol'
 import { namespace as shiftNamespace } from '../session'
 
 beforeAll(isolateClients)
 
-afterAll(cleanup)
+const bundled = nodeStore.archive
+beforeAll(async () => {
+  const native = await historyRuntime()
+  nodeStore.archive = native.run
+}, 60000)
+afterAll(async () => {
+  nodeStore.archive = bundled
+  await cleanup()
+})
 
 test('only an explicit noninteractive Codex command disables the plugin', () => {
   expect(nonInteractiveCommand(['exec', 'resume'])).toBe(true)
@@ -123,14 +135,23 @@ for (const worker of [false, true]) {
     const before = { CODEX_HOME: process.env.CODEX_HOME, SHIFT_PROFILE: process.env.SHIFT_PROFILE }
     const persist = (payload: unknown) => appendFile(path, JSON.stringify({ type: 'response_item', payload }) + '\n')
     const warnings: string[] = []
-    const turn = async (method = 'thread/resume', rejectFirst = false) => {
+    const turn = async (method = 'thread/resume', interruption?: 'reject' | 'disconnect' | 'partial') => {
+      const rejectFirst = interruption === 'reject'
+      const disconnect = interruption === 'disconnect' || interruption === 'partial'
       const sent: string[] = []
       const errors: unknown[] = []
       const bridge = new Bridge(
         packet => {
           if (packet.method === 'thread/inject_items') {
-            const item = fields((packet.params!.items as unknown[])[0])
-            sent.push(fields((item.content as unknown[])[0]).text as string)
+            const items = (packet.params!.items as unknown[]).map(fields)
+            sent.push(items.map(item => item.output ?? fields((item.content as unknown[])[0]).text).join(''))
+            if (disconnect) {
+              void (async () => {
+                for (const item of interruption === 'partial' ? items.slice(0, -1) : items) await persist(item)
+                bridge.close()
+              })()
+              return
+            }
           } else if (packet.method === 'turn/start') {
             const context = fields(fields(packet.params?.additionalContext).shift)
             if (typeof context.value === 'string') sent.push(context.value)
@@ -153,6 +174,10 @@ for (const worker of [false, true]) {
         await bridge.client({ id: 1, method, params: { threadId: 'same', cwd: root } })
         const params = { threadId: 'same', input: [textInput('Next')] }
         await bridge.client({ id: 2, method: 'turn/start', params })
+        if (disconnect) {
+          expect(JSON.stringify(errors)).toContain('disconnected')
+          return sent.join('')
+        }
         if (rejectFirst) {
           expect(errors).toHaveLength(1)
           await bridge.client({ id: 3, method: 'turn/start', params })
@@ -166,6 +191,31 @@ for (const worker of [false, true]) {
     }
     try {
       Object.assign(process.env, { CODEX_HOME: home, SHIFT_PROFILE: worker ? 'sub' : 'auto' })
+      if (!worker) {
+        const manual = join(root, 'docs', 'manual.md')
+        await mkdir(join(root, 'docs'))
+        const topics = (prefix: string) =>
+          Array.from({ length: 72 }, (_, i) => '## ' + prefix + ' topic ' + i + ' — ' + 'Heading '.repeat(10)).join('\n')
+        await writeFile(manual, topics('Original'))
+        await writeFile(join(root, '.shift/settings.toml'), '[docs]\ndirs=[]\nshadow=["docs"]')
+        const initial = await turn('thread/start', 'disconnect')
+        expect(initial).toContain('Original topic 71')
+        expect(await turn()).toBe('')
+        await writeFile(manual, topics('Revised'))
+        expect(await turn('thread/resume', 'disconnect')).toContain('Revised topic 71')
+        expect(await turn()).toBe('')
+        await writeFile(path, '')
+        await unlink(manual)
+        await unlink(join(root, '.shift/settings.toml'))
+        const archive = async (request: object) => JSON.parse(await nodeStore.archive!(root, JSON.stringify(request)))
+        const about = '---\nresult: shifted\nafter: wait\n---'
+        const id = await archive({ action: 'begin', key: 'waiting', about, files: { 'board.md': 'Old board', 'letter.md': LETTER } })
+        await archive({ action: 'finish', id, session: 'same', about, state: 'complete', wait: true, limit: 10 })
+        expect(await turn('thread/start', 'partial')).toContain(LETTER.trim())
+        expect(await turn('thread/resume', 'disconnect')).toContain(LETTER.trim())
+        expect(await turn()).toBe('')
+        await writeFile(path, '')
+      }
       const offered = await turn('thread/start')
       expect(offered).toContain('Shared marker')
       await persist({ type: 'message', role: 'assistant', content: [{ text: offered }] })
@@ -177,7 +227,14 @@ for (const worker of [false, true]) {
             ? { type: 'message', role: 'user', content: [{ type: 'input_text', text }] }
             : { type: 'function_call_output', namespace: 'agent', name: 'shift', output: text },
         )
-      await deliver(retry)
+      if (worker) await deliver(retry)
+      else {
+        const parts = contextItems(retry)!
+        expect(parts.length).toBeGreaterThan(1)
+        for (const item of parts.slice(1)) await persist(item)
+        expect(await turn()).toBe(retry)
+        for (const item of parts) await persist(item)
+      }
       expect(await turn()).toBe('')
       await writeFile(owner, '- Main marker\n  Permanent main\n- Changed while away\n  Permanent')
       const notice = await turn()
@@ -189,10 +246,11 @@ for (const worker of [false, true]) {
       expect(await turn()).toBe('')
       const settings = join(root, '.shift/settings.toml')
       await writeFile(settings, worker ? '[docs]\ndirs=[]' : 'knowledge="project"')
-      const update = await turn('thread/resume', true)
+      const update = await turn('thread/resume', 'reject')
       expect(update).toContain(worker ? 'Native docs' : 'Knowledge placement: project.')
       expect(update).not.toContain('Unique map')
-      await deliver(update)
+      if (worker) await deliver(update)
+      else for (const item of contextItems(update)!) await persist(item)
       expect(await turn()).toBe('')
       if (!worker) {
         await writeFile(settings, 'enabled false')
@@ -219,7 +277,7 @@ for (const worker of [false, true]) {
         else process.env[key] = value
       }
     }
-  })
+  }, 15000)
 }
 
 test('a live connection respects a second binding and off never serves a saved worker', async () => {
@@ -286,4 +344,21 @@ test('a live connection respects a second binding and off never serves a saved w
       else process.env[key] = value
     }
   }
+})
+
+test('launcher restores only complete ordered output, including a long line of multibyte text', () => {
+  const text = '界🗺️'.repeat(5000)
+  const items = contextItems(text)!
+  expect(items.length).toBeGreaterThan(3)
+  const read = contextReader(true)
+  const worker = contextReader(false)
+  for (const [i, item] of items.entries()) {
+    expect(Buffer.byteLength(item.output)).toBeLessThan(12000)
+    expect(worker(item, i)).toBeUndefined()
+    const result = read(item, i + 10)
+    if (i === items.length - 1) expect(result).toEqual({ text, offset: 10 })
+    else expect(result).toBeUndefined()
+  }
+  for (const item of [items[0]!, ...items.slice(2)]) expect(read(item, 1)).toBeUndefined()
+  for (const item of items) expect(read({ ...item, namespace: 'other' }, 1)).toBeUndefined()
 })
