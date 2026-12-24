@@ -16,7 +16,7 @@ pre-commit:
       run: bun fmt {staged_files}
       stage_fixed: true
     - name: build plugin
-      glob: "{core/**,adapters/**,scripts/**,runtime/**,workspace/**,docs/records.md,package.json,.agents/plugins/marketplace.json,.claude-plugin/marketplace.json}"
+      glob: "{core/**,adapters/**,scripts/**,storage/**,workspace/**,docs/records.md,package.json,.agents/plugins/marketplace.json,.claude-plugin/marketplace.json}"
       run: bun run build
     - name: verify
       group:
@@ -26,7 +26,7 @@ pre-commit:
             glob: "{core/**,adapters/**,workspace/**,scripts/**,docs/records.md,package.json,bun.lock}"
             run: bun run types:quick
           - name: native storage
-            glob: "runtime/archive/**"
+            glob: "storage/**"
             run: bun run test:archive
           - name: core tests
             glob: "{core/**/*.ts,docs/records.md}"

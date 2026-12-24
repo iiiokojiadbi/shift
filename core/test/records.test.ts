@@ -24,8 +24,8 @@ import {
   shiftFill,
   shiftHint,
 } from '../src/index'
-import { checkOwner } from '../src/records'
-import { editBatch, replaceLines, replacePassage } from '../src/replacement'
+import { editBatch, replaceLines, replacePassage } from '../src/records/replacement'
+import { checkOwner } from '../src/records/validation'
 import { BOARD, boardWith, check, LETTER, OWNER, TRAPS, WORK } from './fixtures'
 
 // The checks of the records, about.md and the history, the hint rule and the texts: pure logic over plain values.

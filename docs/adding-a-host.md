@@ -32,7 +32,7 @@ For a concrete check, use the [1M window and 690K threshold example](hints.md#th
 
 ## Connect the supported features
 
-- [ ] Bind [`registerShift`](../core/src/adapter.ts) to the current caller. Load one project per hook or tool call. Check [first use](adapters.md#before-a-project-starts) in an untouched project. Only main can start Shift. Before startup, verify no project writes, injected records or reminders.
+- [ ] Bind [`registerShift`](../core/src/tools/adapter.ts) to the current caller. Load one project per hook or tool call. Check [first use](adapters.md#before-a-project-starts) in an untouched project. Only main can start Shift. Before startup, verify no project writes, injected records or reminders.
 - [ ] **Sub and workers.** Check the filtered context and permitted tools. Recheck role and edit rights on resume. Keep the board, letters, history and reminders private to main.
 - [ ] **Main 1 and above.** Connect the session block, status, [gauge](hints.md#the-gauge) and change notices. Compare `shift_status` with the host reading. Check the [reminder sequence](hints.md#delivery) on prompts and tool results, including an automatic replacement the agent never requested.
 - [ ] **Main 2 and above.** Follow the [shift lifecycle](architecture.md#how-a-shift-runs). Prove that replacement completed before reporting success. Test Hold, waiting for user input and delivery of the matching letter after restart. Verify level 1 refuses shifts and level 2 refuses automatic continuation.

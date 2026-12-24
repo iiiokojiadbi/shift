@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { archiveCall } from '../../../runtime/archive/archive.mjs'
+import { archiveCall } from '../../../storage/archive.mjs'
 import { test, workspace } from './fixture.mjs'
 
 test('nested notes share a heading and keep keyboard navigation across branches', async () => {

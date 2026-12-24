@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { archiveCall } from '../../../runtime/archive/archive.mjs'
+import { archiveCall } from '../../../storage/archive.mjs'
 import { test, textOrigin, workspace } from './fixture.mjs'
 
 test('case views, decisions and document editors align their toolbars and content', async () => {

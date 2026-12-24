@@ -62,7 +62,7 @@ export async function historyRuntime() {
     })
     await mkdir(npm, { recursive: true })
     await cp(join(repo, 'adapters/npm/store.ts'), join(npm, 'store.ts'))
-    await symlink(join(repo, 'runtime'), join(dir, 'source/runtime'), 'dir')
+    await symlink(join(repo, 'storage'), join(dir, 'source/storage'), 'dir')
     await symlink(join(repo, 'scripts'), join(dir, 'source/scripts'), 'dir')
     await cp(join(repo, 'adapters/npm/package.json'), join(npm, 'package.json'))
     await symlink(join(repo, 'core'), join(dir, 'source/core'), 'dir')

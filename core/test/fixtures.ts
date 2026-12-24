@@ -1,5 +1,5 @@
-import { checkWork } from '../src/records'
-import { DEFAULT_SETTINGS } from '../src/settings'
+import { DEFAULT_SETTINGS } from '../src/project/settings'
+import { checkWork } from '../src/records/validation'
 import type { Work } from '../src/types'
 import { BOARD, OWNER, TRAPS } from './data'
 

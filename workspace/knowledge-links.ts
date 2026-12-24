@@ -1,14 +1,14 @@
-import { excludedDoc } from '../core/src/document-access'
-import { docPaths, shadowMapIndex } from '../core/src/document-index'
+import { excludedDoc } from '../core/src/documents/access'
+import { type KnowledgeLink, knowledgeLinks, linkablePath, linkProblem, linkTarget } from '../core/src/documents/links'
+import { docPaths, shadowMapIndex } from '../core/src/documents/scan'
+import { shadowTarget } from '../core/src/documents/shadow'
 import { KNOWLEDGE } from '../core/src/layout'
-import { type KnowledgeLink, knowledgeLinks, linkablePath, linkProblem, linkTarget } from '../core/src/links'
 import { frontmatter } from '../core/src/markdown'
-import { keepRecordsOut } from '../core/src/privacy'
-import type { Project } from '../core/src/project'
-import { isMechanism } from '../core/src/records'
-import { archiveCall } from '../core/src/saved'
-import { shadowTarget } from '../core/src/shadow'
-import { readKnowledge } from '../core/src/store'
+import { archiveCall } from '../core/src/project/archive'
+import type { Project } from '../core/src/project/load'
+import { keepRecordsOut } from '../core/src/project/privacy'
+import { readKnowledge } from '../core/src/project/store'
+import { isMechanism } from '../core/src/records/validation'
 
 // Resolve names from the configured sources, never from unchecked client paths.
 // A saved map can be one refresh behind a rename in the editor.

@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test'
-import { renderAbout, shiftFill } from '../src/about'
-import { countGrowth, FRESH_GAUGE, type GaugeKeeper, gaugeStatus, lastStep, letGoGauge, offerHint, takeHint } from '../src/hint'
+import { countGrowth, FRESH_GAUGE, type GaugeKeeper, gaugeStatus, lastStep, letGoGauge, offerHint, takeHint } from '../src/context/hint'
+import { renderAbout, shiftFill } from '../src/shift/about'
 import type { Gauge, Reading } from '../src/types'
 
 // A keeper over a variable, with a history and a base as a fresh process would find them.

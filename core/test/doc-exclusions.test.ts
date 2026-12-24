@@ -1,13 +1,13 @@
 import { expect, test } from 'bun:test'
-import { omitted } from '../src/doc-exclusions'
-import { docsReport, settleDocs } from '../src/docs'
-import { docStamps } from '../src/document-index'
-import { docOutline, docsMentioning, readMapped } from '../src/document-read'
-import { documentPath } from '../src/documents'
-import { currentMap, initialMap } from '../src/map'
-import { sessionFiles, sessionSnapshot, workerMemory } from '../src/session'
-import { settingsDocument } from '../src/settings'
-import { contextSizes } from '../src/sizes'
+import { currentMap, initialMap } from '../src/context/map-observer'
+import { sessionFiles, sessionSnapshot, workerMemory } from '../src/context/session'
+import { contextSizes } from '../src/context/sizes'
+import { documentPath } from '../src/documents/edits'
+import { omitted } from '../src/documents/exclusions'
+import { docOutline, docsMentioning, readMapped } from '../src/documents/read'
+import { docStamps } from '../src/documents/scan'
+import { docsReport, settleDocs } from '../src/documents/upkeep'
+import { settingsDocument } from '../src/project/settings'
 import { memoryProject, started } from './memory'
 
 test('document rules are rooted, use literal punctuation and distinguish a name from a subtree', () => {
@@ -126,7 +126,7 @@ test('a stale Managed map cannot reintroduce an excluded tree or report its file
 
 for (const shadow of [true, false])
   test(`undelivered changes respect new exclusions at both delivery points (shadow=${shadow})`, async () => {
-    const { beforeTool, afterToolRecords, promptRecords, FRESH_LOOKS } = await import('../src/delivery')
+    const { beforeTool, afterToolRecords, promptRecords, FRESH_LOOKS } = await import('../src/context/delivery')
     const p = await memoryProject(
       started({
         '/p/.shift/settings.toml': '[docs]\n' + (shadow ? 'dirs = []\nshadow = ["docs"]' : 'dirs = ["docs"]'),
@@ -134,12 +134,12 @@ for (const shadow of [true, false])
         '/p/docs/fr/guide.md': '## French\nFirst',
       }),
     )
-    let looks: import('../src/delivery').Looks = {
+    let looks: import('../src/context/delivery').Looks = {
       ...FRESH_LOOKS,
       map: await initialMap(p, await sessionSnapshot(p)),
       docs: await docStamps(p),
     }
-    const courier: import('../src/delivery').RecordCourier = {
+    const courier: import('../src/context/delivery').RecordCourier = {
       project: async () => p,
       looks: async () => looks,
       updateLooks: async change => {

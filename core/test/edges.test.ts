@@ -1,9 +1,9 @@
 import { expect, test } from 'bun:test'
-import { readAbout, renderAbout } from '../src/about'
-import { checkGlossary } from '../src/glossary'
 import { findDate, frontmatter } from '../src/markdown'
-import { checkKnowledge } from '../src/records'
-import { parseSettings } from '../src/settings'
+import { parseSettings } from '../src/project/settings'
+import { checkGlossary } from '../src/records/glossary'
+import { checkKnowledge } from '../src/records/validation'
+import { readAbout, renderAbout } from '../src/shift/about'
 
 // Cases the review of the records' checks found: each was a false refusal or a check that let a broken record pass.
 

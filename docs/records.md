@@ -274,9 +274,9 @@ about: Why resuming can retry a letter without delivering it twice.
 ---
 # Letter delivery
 ## Entry points
-- `adapters/codex/context.ts` — check whether the transcript retained the offer
-- `core/src/loop.ts` — acknowledge the pending letter
-- `runtime/archive/operations.mjs` — clear the matching wait
+- `adapters/codex/hooks/context.ts` — check whether the transcript retained the offer
+- `core/src/shift/loop.ts` — acknowledge the pending letter
+- `storage/operations.mjs` — clear the matching wait
 ## Flow
 An offer alone leaves the letter pending. Once the transcript contains the
 offered context, the hook acknowledges that shift ID. A stale receipt cannot

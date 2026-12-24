@@ -16,7 +16,6 @@ import {
   initialSession,
   isSaved,
   letGoGauge,
-  type Level,
   type Looks,
   MAIN_SHIFT_TOOLS,
   mapCheckpoint,
@@ -59,7 +58,8 @@ import {
   type WorkerMemory,
   type WorkerWatch,
 } from '../../core/src/index'
-import { type CompactEvent, type CompactOptions, type Entry, OmpTurn, type Stop } from './omp-turn'
+import type { Context, OmpPort } from './omp/port'
+import { OmpTurn } from './omp/turn'
 import { projectAt, startupPort, toolPath } from './store'
 
 type Block = { level?: SupportLevel; root: string; doctrine: string; files: string | null }
@@ -68,57 +68,6 @@ const checkpointEntry = 'shift:checkpoint'
 const workerEntry = 'shift:worker-memory'
 const suggestionEntry = 'shift:document-receipts'
 const note = (content: string) => (content ? { message: { customType: 'shift', content, display: false } } : {})
-
-export type Context = {
-  toolContext?: { toolCall?: { toolCalls: readonly { name: string }[] } }
-  compact?(options: CompactOptions): Promise<void>
-  isIdle(): boolean
-  hasPendingMessages(): boolean
-  cwd: string
-  mode: string
-  agent: { kind: 'main' | 'sub'; name?: string }
-  sessionManager: { getCwd?(): string; getSessionId(): string; getEntries(): readonly Entry[]; getBranch(): readonly Entry[] }
-  model?: { provider: string; id: string }
-  getContextBreakdown?(): Promise<{ contextWindow: number; thresholdTokens?: number } | undefined>
-  getContextUsage(): { tokens: number; contextWindow: number } | undefined
-  ui: { notify(text: string, level: Level): void }
-}
-type Call = { toolName: string; toolCallId: string; input: Record<string, unknown>; parentToolCallId?: string }
-type Events = {
-  session_clear: unknown
-  session_start: unknown
-  session_switch: { reason?: string }
-  session_tree: { newLeafId?: string; oldLeafId?: string; summaryEntry?: unknown }
-  session_branch: unknown
-  session_compact: CompactEvent
-  session_stop: Stop
-  session_shutdown: unknown
-  agent_end: { willContinue?: boolean }
-  input: { source: string }
-  before_agent_start: { prompt?: string; systemPrompt: string[]; reason?: string }
-  context: { messages: readonly unknown[] }
-  tool_call: Call
-  tool_result: Call & { isError: boolean }
-  tool_execution_end: { toolCallId: string }
-}
-export interface OmpPort {
-  sendUserMessage?(text: string, options: { attribution: 'agent'; deliverAs: 'aside' | 'followUp' }): Promise<void>
-  on<K extends keyof Events>(event: K, handler: (event: Events[K], ctx: Context) => Promise<unknown>): void
-  registerTool(tool: {
-    name: string
-    label: string
-    description: string
-    parameters: object
-    strict: false
-    defaultInactive: boolean
-    loadMode: 'essential'
-    execute(id: string, args: Record<string, unknown>, signal: AbortSignal | undefined, update: unknown, ctx: Context): Promise<unknown>
-  }): void
-  registerCommand(name: string, command: { description: string; handler: (args: string, ctx: Context) => Promise<void> }): void
-  getActiveTools(): string[]
-  setActiveTools(names: string[]): Promise<void>
-  appendEntry(name: string, data: unknown): void
-}
 
 const ours = new Set(TOOLS.map(tool => tool.name))
 const marker = 'shift:worker'

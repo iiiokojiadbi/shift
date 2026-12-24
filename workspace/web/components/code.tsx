@@ -1,7 +1,7 @@
 import { render } from '@solidjs/web'
 import { Input } from '@ui-sdk/solid/input'
 import { createSignal, For, Show } from 'solid-js'
-import type { codePoints } from '../../../core/src/sources'
+import type { codePoints } from '../../../core/src/records/sources'
 import { t } from '../i18n'
 import { fragment } from '../markdown'
 import { api, icon, run } from '../ui'

@@ -1,4 +1,3 @@
-import { readAbout } from '../about'
 import {
   ABOUT_MAX,
   BOARD,
@@ -18,7 +17,8 @@ import {
   START_TOOL,
   TOOL,
 } from '../layout'
-import type { Placement } from '../settings'
+import type { Placement } from '../project/settings'
+import { readAbout } from '../shift/about'
 import type { HandedBack, HistoryEntry, PendingShift, Recent, SessionFile, ShiftAfter, SupportLevel, Work } from '../types'
 import { BOARD_FORMAT, GLOSSARY_FORMAT, KNOWLEDGE_FORMAT, MAIN_SHIFT, MECHANISM_FORMAT, MEMORY_ONLY, shiftTerms } from './terms'
 import { LINE_ADVICE, REVIEW_SCOPE } from './tools'

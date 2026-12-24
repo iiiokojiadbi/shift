@@ -51,14 +51,14 @@ This project keeps internal Markdown and saved shifts in `.shift/history.db` and
 | `adapters/codex/` | Marketplace plugin, hooks, MCP server and protocol tests |
 | `adapters/claude-code/` | Plugin wiring, state contract and adapter tests |
 | `adapters/npm/` | pi, OMP and opencode entry points, the shared file store, and the shared npm runtime loader |
-| `runtime/archive/` | Bun SQLite record archive, backup and restore |
+| `storage/` | Bun and SQLite storage for working records, saved shifts, annotations, backup and restore |
 | `workspace/` | Case board, project catalog, local server and CLI |
 | `scripts/` | Plugin assembly, runtime builds, packaging and release checks |
 
 - Mark temporarily disabled code with `TEMP-DISABLED` and keep the [return condition](docs/development.md#release) on its case. Do not mark normal settings or experiments absent from the code.
 - Put behavior shared by adapters in the core over a port. Keep host wiring, state placement, measurement, the host call and delivery in the adapter.
 - A flow takes the loaded `Project`. Load it once per hook or tool call using the adapter's project helper.
-- Edit shared logic in `core/src/`, archive code in `runtime/archive/` and workspace files in `workspace/`. Run `bun run build` to prepare `dist/plugin/` and its local catalogs. Keep generated files out of Git. The [upgrade chapter](docs/records.md#upgrading-an-existing-project) supplies the bundled guide.
+- Edit shared logic in `core/src/`, storage code in `storage/` and workspace files in `workspace/`. Run `bun run build` to prepare `dist/plugin/` and its local catalogs. Keep generated files out of Git. The [upgrade chapter](docs/records.md#upgrading-an-existing-project) supplies the bundled guide.
 - Write code, repository docs, prompts, tools and internal Shift records in English, except for owner decisions, which follow the owner's language rule. Follow the owner's language choice for task tracker entries. Use “shift” in model-facing instructions and interpolate limits from the constants the validation uses.
 
 ## Checks and releases

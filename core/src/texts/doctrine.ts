@@ -10,7 +10,7 @@ import {
   RECORD_TOOL,
   SETUP_TOOL,
 } from '../layout'
-import type { Placement, Settings } from '../settings'
+import type { Placement, Settings } from '../project/settings'
 import type { SupportLevel } from '../types'
 import { ADDRESS_ADVICE, knowledgePlacement } from './prompts'
 import {

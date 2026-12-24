@@ -1,5 +1,5 @@
 import type { Plugin } from '@opencode/plugin/tui'
-import { limitRpc, modelKey } from './opencode-limits'
+import { limitRpc, modelKey } from './opencode/limits'
 
 // This experimental method is absent from older clients and the server plugin.
 type Usage = (input: { sessionID: string; includeText: false }) => Promise<{

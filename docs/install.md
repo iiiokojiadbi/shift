@@ -62,7 +62,7 @@ Update with `pi update npm:@iiiokojiadbi/shift`.
 omp install @iiiokojiadbi/shift
 ```
 
-Reopen the terminal and ask the agent for `shift_status` in a started project. The main terminal should report level 3 with OMP 19.6.1 and a package containing both `omp.ts` and `omp-turn.ts`. Earlier Shift packages may offer only memory or load the pi extension. See [OMP capabilities](adapters.md#oh-my-pi-omp).
+Reopen the terminal and ask the agent for `shift_status` in a started project. The main terminal should report level 3 with OMP 19.6.1 and a package with `omp.ts` registered as its OMP extension. Earlier Shift packages may offer only memory or load the pi extension. See [OMP capabilities](adapters.md#oh-my-pi-omp).
 
 ### opencode
 

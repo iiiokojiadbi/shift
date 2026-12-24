@@ -1,29 +1,29 @@
-export * from './adapter'
-export * from './about'
-export * from './changes'
-export * from './delivery'
-export * from './hint'
-export * from './history'
-export { SHIFT_REVIEW_REQUIRED, isShiftReview, shiftLetterPath, parseShiftInput, parseHistoryCount, parsePath, fields } from './input'
+export * from './tools/adapter'
+export * from './shift/about'
+export * from './context/changes'
+export * from './context/delivery'
+export * from './context/hint'
+export * from './shift/history'
+export { SHIFT_REVIEW_REQUIRED, isShiftReview, shiftLetterPath, parseShiftInput, parseHistoryCount, parsePath, fields } from './tools/input'
 export * from './layout'
-export * from './lifecycle'
-export * from './loop'
-export * from './map'
+export * from './shift/lifecycle'
+export * from './shift/loop'
+export * from './context/map-observer'
 export * from './markdown'
-export * from './observed-context'
-export type { NavigationReceipt } from './changes'
-export type { OwnerTotals } from './owner-budget'
+export * from './context/observations'
+export type { NavigationReceipt } from './context/changes'
+export type { OwnerTotals } from './records/owner-budget'
 export * from './paths'
-export * from './project'
-export * from './record-names'
-export * from './records'
-export * from './role'
-export { isSaved, missedShift } from './saved'
-export * from './settings'
-export * from './setup'
-export * from './sizes'
-export * from './store'
-export { mergeClaims, retainPending, type Suggestions } from './suggestions'
+export * from './project/load'
+export * from './records/names'
+export * from './records/validation'
+export * from './project/role'
+export { isSaved, missedShift } from './project/archive'
+export * from './project/settings'
+export * from './tools/setup'
+export * from './context/sizes'
+export * from './project/store'
+export { mergeClaims, retainPending, type Suggestions } from './context/suggestions'
 export * from './texts/doctrine'
 export * from './texts/prompts'
 export * from './texts/rows'
@@ -40,13 +40,32 @@ export {
   workerAccess,
   readingPath,
   trimDir,
-} from './document-access'
-export { outline, withToc, docRemarks, brokenLinks, shadowChecks } from './document-checks'
-export { workerMap, MAP_START, MAP_END, type Doc, savedHeader, renderMap, withMap, mapBounds, mapParts, pinnedOver } from './map-format'
-export { followWrite, settleDocs, docsReport, refreshDocs } from './docs'
-export { docOutline, archivedKnowledge, mappedSource, readMapped, docsMentioning, exactHeadingRange, addressedReads } from './document-read'
-export { docPaths, shadowIndex, shadowMapIndex, type ShadowIndex, docStamps } from './document-index'
-export { type ShadowPresentation, mapForObservation, presentedMap } from './map-render'
+} from './documents/access'
+export { outline, withToc, docRemarks, brokenLinks, shadowChecks } from './documents/checks'
+export {
+  workerMap,
+  MAP_START,
+  MAP_END,
+  type Doc,
+  savedHeader,
+  renderMap,
+  withMap,
+  mapBounds,
+  mapParts,
+  pinnedOver,
+} from './documents/map-format'
+export { followWrite, settleDocs, docsReport, refreshDocs } from './documents/upkeep'
+export {
+  docOutline,
+  archivedKnowledge,
+  mappedSource,
+  readMapped,
+  docsMentioning,
+  exactHeadingRange,
+  addressedReads,
+} from './documents/read'
+export { docPaths, shadowIndex, shadowMapIndex, type ShadowIndex, docStamps } from './documents/scan'
+export { type ShadowPresentation, mapForObservation, presentedMap } from './documents/map-render'
 export {
   type ShiftCall,
   acceptShift,
@@ -60,9 +79,9 @@ export {
   type LetGo,
   settleShift,
   shiftBase,
-} from './flows'
-export { type Seen, type ChangedBy, type ConfirmedEdit, recordFingerprint, recordPrint, changedRecords } from './record-changes'
-export { taskCounts, tasksView } from './task-context'
+} from './shift/flows'
+export { type Seen, type ChangedBy, type ConfirmedEdit, recordFingerprint, recordPrint, changedRecords } from './context/record-changes'
+export { taskCounts, tasksView } from './context/tasks'
 export {
   mayUseShiftTool,
   type KnowledgeCall,
@@ -75,7 +94,7 @@ export {
   shownTools,
   type SessionStart,
   startSession,
-} from './tools'
-export * from './session'
-export { keepRecordsOut, staleLayout } from './privacy'
-export { guideText, sessionDoctrine } from './instructions'
+} from './tools/registry'
+export * from './context/session'
+export { keepRecordsOut, staleLayout } from './project/privacy'
+export { guideText, sessionDoctrine } from './context/instructions'

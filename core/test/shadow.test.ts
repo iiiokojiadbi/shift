@@ -1,11 +1,11 @@
 import { expect, test } from 'bun:test'
-import { docsReport, followWrite, settleDocs } from '../src/docs'
-import { docStamps } from '../src/document-index'
-import { docOutline, docsMentioning, readMapped } from '../src/document-read'
-import { sessionDoctrine } from '../src/instructions'
-import { readWorkerContext, sessionFiles, sessionSnapshot } from '../src/session'
-import { parseSettings } from '../src/settings'
-import { shownTools } from '../src/tools'
+import { sessionDoctrine } from '../src/context/instructions'
+import { readWorkerContext, sessionFiles, sessionSnapshot } from '../src/context/session'
+import { docOutline, docsMentioning, readMapped } from '../src/documents/read'
+import { docStamps } from '../src/documents/scan'
+import { docsReport, followWrite, settleDocs } from '../src/documents/upkeep'
+import { parseSettings } from '../src/project/settings'
+import { shownTools } from '../src/tools/registry'
 import { memoryProject, started } from './memory'
 
 const path = 'documentation/backend/auth.md'
@@ -94,7 +94,7 @@ test('a Shadow selection cannot silently coexist with managed roots', () => {
 })
 
 test('Shadow Docs uses the same heading boundaries for edits and reads', async () => {
-  const { editBatch } = await import('../src/replacement')
+  const { editBatch } = await import('../src/records/replacement')
   const { shadowHeading } = await import('../src/markdown')
   expect(editBatch(auth, [{ section: 'Users → Refresh', replacement: 'Check' }], true)).toContain('### Refresh\nCheck\n## Devices')
   expect(() => editBatch('## Topic\n~~~\n## Fake', [{ section: 'Fake', append: 'wrong' }], true)).toThrow('ambiguous')
@@ -113,9 +113,9 @@ test('Shadow Docs uses the same heading boundaries for edits and reads', async (
 })
 
 test('Shadow startup keeps its complete observation when folders overflow', async () => {
-  const { currentMap, initialMap } = await import('../src/map')
-  const { workerMemory } = await import('../src/session')
-  const { contextSizes } = await import('../src/sizes')
+  const { currentMap, initialMap } = await import('../src/context/map-observer')
+  const { workerMemory } = await import('../src/context/session')
+  const { contextSizes } = await import('../src/context/sizes')
   const p = await fixture()
   for (let i = 0; i < 300; i++) p.files.set('/p/documentation/service-' + i + '.md', auth)
   p.settings.docs.startupTokens = 180
@@ -158,7 +158,7 @@ test('Shadow startup keeps its complete observation when folders overflow', asyn
 })
 
 test('the startup budget is a positive project setting with a fixed path reserve', async () => {
-  const { settingsDocument } = await import('../src/settings')
+  const { settingsDocument } = await import('../src/project/settings')
   expect(parseSettings(settings)).toMatchObject({ settings: { docs: { startupTokens: 12000 } } })
   for (const n of [0, 63, 1.5, -1]) expect(typeof parseSettings(settings + '\nstartup_tokens = ' + n)).toBe('string')
   for (const n of [64, 400, 20000]) {
@@ -175,7 +175,7 @@ test('the startup budget is a positive project setting with a fixed path reserve
 
 test('measure the exact joined Documents section and keep links, hints and smaller siblings', async () => {
   const { countTokens } = await import('gpt-tokenizer/encoding/o200k_base')
-  const { fitDocuments, visibleMapText } = await import('../src/startup-map')
+  const { fitDocuments, visibleMapText } = await import('../src/documents/startup-map')
   const headings = Array.from({ length: 120 }, (_, i) => '  - Chapter ' + i).join('\n')
   const book = '- `docs/book.md` — Read to install\n  - Setup\\\n    Check before deployment\n    ↳ runbook.md → Setup\n' + headings
   const small = '- `docs/small.md`\n  - Useful topic'
@@ -217,7 +217,7 @@ test('measure the exact joined Documents section and keep links, hints and small
 })
 
 test('Shadow Docs keeps canonical links when a duplicate disappears and resolves unambiguous legacy links', async () => {
-  const { linkTarget, linkProblem } = await import('../src/links')
+  const { linkTarget, linkProblem } = await import('../src/documents/links')
   const link = { file: '.shift/knowledge/experience-test.md', topic: 'Topic', document: path, section: 'Auth → Users' }
   const topic = linkTarget(link.file, '## Topic')
   const target = linkTarget(path, auth, true)
@@ -227,7 +227,7 @@ test('Shadow Docs keeps canonical links when a duplicate disappears and resolves
 })
 
 test('an unnamed boundary keeps later changes out of the previous section for both roles', async () => {
-  const { currentMap, initialMap } = await import('../src/map')
+  const { currentMap, initialMap } = await import('../src/context/map-observer')
   const p = await fixture()
   const source = '# Auth\n## Users\nBody\n##\nKeep'
   await p.store.write('/p/' + path, source)
@@ -243,7 +243,7 @@ test('an unnamed boundary keeps later changes out of the previous section for bo
 })
 
 test('restored Shadow observations use the legacy body fingerprints for both recipients', async () => {
-  const { currentMap, initialMap } = await import('../src/map')
+  const { currentMap, initialMap } = await import('../src/context/map-observer')
   const { textFingerprint } = await import('../src/markdown')
   const p = await fixture()
   const source = '# Guide\n## Intro\nStart\n## End\nFinish'
@@ -360,7 +360,7 @@ test('MDX ignores code after a BOM and handles multiline exports and regexp lite
 })
 
 test('a folder filter ignores counters and an outline subtree excludes unrelated reviews', async () => {
-  const { outlineText, shadowShape } = await import('../src/shadow')
+  const { outlineText, shadowShape } = await import('../src/documents/shadow')
   const p = await fixture()
   expect(await docOutline(p, './', true, { filter: 'headings' })).toContain('0 results')
   const text = '# Overview\n## Sub\n# Other'
@@ -377,7 +377,7 @@ test('a folder filter ignores counters and an outline subtree excludes unrelated
 
 test('only use the reserve after trying a bare path index', async () => {
   const { countTokens } = await import('gpt-tokenizer/encoding/o200k_base')
-  const { fitDocuments } = await import('../src/startup-map')
+  const { fitDocuments } = await import('../src/documents/startup-map')
   for (const n of [12, 1500, 2000]) {
     const limit = n === 12 ? 150 : 12000
     const items = Array.from({ length: n }, (_, i) => {
@@ -411,7 +411,7 @@ test('only use the reserve after trying a bare path index', async () => {
 
 test('fold small counters before dropping the size of a large outline', async () => {
   const { countTokens } = await import('gpt-tokenizer/encoding/o200k_base')
-  const { fitDocuments } = await import('../src/startup-map')
+  const { fitDocuments } = await import('../src/documents/startup-map')
   const items = Array.from({ length: 40 }, (_, i) => {
     const path = 'docs/' + i + '.md'
     const headings = i ? 4 : 120
@@ -433,8 +433,8 @@ test('fold small counters before dropping the size of a large outline', async ()
 })
 
 test('a mode switch keeps equal-stamp edits and skips differences in headings, generated contents and archives', async () => {
-  const { initialMap, currentMap } = await import('../src/map')
-  const { workerMemory } = await import('../src/session')
+  const { initialMap, currentMap } = await import('../src/context/map-observer')
+  const { workerMemory } = await import('../src/context/session')
   const body = '# Guide\n\n<!-- toc -->\n- Users\n<!-- /toc -->\n\n## Users\nFirst\n### Nested\nLast'
   const p = await memoryProject(
     started({
@@ -484,8 +484,8 @@ test('a mode switch keeps equal-stamp edits and skips differences in headings, g
 })
 
 test('saved observations before the mode field compare unchanged source in both directions', async () => {
-  const { initialMap, currentMap } = await import('../src/map')
-  const { workerMemory } = await import('../src/session')
+  const { initialMap, currentMap } = await import('../src/context/map-observer')
+  const { workerMemory } = await import('../src/context/session')
   const p = await memoryProject(started({ '/p/docs/book.md': '# Book\n\n## Users\nBody' }))
   p.settings.docs.toc = true
   for (const shadow of [true, false]) {
@@ -507,8 +507,8 @@ test('saved observations before the mode field compare unchanged source in both 
 })
 
 test('a switch reports added and removed files without naming paths leaving the visible roots', async () => {
-  const { initialMap, currentMap } = await import('../src/map')
-  const { workerMemory } = await import('../src/session')
+  const { initialMap, currentMap } = await import('../src/context/map-observer')
+  const { workerMemory } = await import('../src/context/session')
   const p = await fixture()
   const main = await initialMap(p, await sessionSnapshot(p))
   const worker = (await workerMemory(p))!
@@ -539,9 +539,9 @@ test('a legacy worker notices the switch even if no old document remains visible
 })
 
 test('receipts before a mode check cover only the author’s edit, including in legacy watches', async () => {
-  const { acknowledgeWorkerWrite } = await import('../src/changes')
-  const { acknowledgeWrite, FRESH_LOOKS } = await import('../src/delivery')
-  const { initialMap, currentMap } = await import('../src/map')
+  const { acknowledgeWorkerWrite } = await import('../src/context/changes')
+  const { acknowledgeWrite, FRESH_LOOKS } = await import('../src/context/delivery')
+  const { initialMap, currentMap } = await import('../src/context/map-observer')
   const name = 'docs/guide.md'
   const before = '# Guide\n\n<!-- toc -->\n- Users\n<!-- /toc -->\n\n## Users\nFirst'
   for (const shadow of [true, false]) {
@@ -572,7 +572,7 @@ test('receipts before a mode check cover only the author’s edit, including in 
 })
 
 test('a worker observing rollback first ignores a generated map but still sees new rules', async () => {
-  const { initialMap, currentMap } = await import('../src/map')
+  const { initialMap, currentMap } = await import('../src/context/map-observer')
   const p = await fixture()
   const main = await initialMap(p, await sessionSnapshot(p))
   const first = await readWorkerContext(p)
@@ -588,14 +588,14 @@ test('a worker observing rollback first ignores a generated map but still sees n
   expect((await readWorkerContext(p, after.watch))!.notice).toContain('map')
 })
 test('a separate map observer sees the published Managed map on rollback without a toc rewrite', async () => {
-  const { FRESH_LOOKS, promptRecords } = await import('../src/delivery')
-  const { initialMap, observeMap, currentMap } = await import('../src/map')
+  const { FRESH_LOOKS, promptRecords } = await import('../src/context/delivery')
+  const { initialMap, observeMap, currentMap } = await import('../src/context/map-observer')
   const p = await fixture()
   p.files.delete('/p/documentation/extra.md')
   const previous = await initialMap(p, await sessionSnapshot(p))
   const docs = await docStamps(p)
   for (const key of Object.keys(docs)) docs[key] += '#revision'
-  let looks: import('../src/delivery').Looks = { ...FRESH_LOOKS, docs }
+  let looks: import('../src/context/delivery').Looks = { ...FRESH_LOOKS, docs }
   p.settings.docs.shadow = []
   p.settings.docs.dirs = ['documentation']
   p.settings.docs.toc = true
@@ -618,7 +618,7 @@ test('a separate map observer sees the published Managed map on rollback without
 })
 
 test('entry-only observations report pending reviews on a switch even with a matching edit receipt', async () => {
-  const { initialMap, observeMap, currentMap } = await import('../src/map')
+  const { initialMap, observeMap, currentMap } = await import('../src/context/map-observer')
   const key = 'docs/book.md'
   const text = '## Users\nFirst'
   const p = await memoryProject(started({ ['/p/' + key]: text }))
@@ -644,9 +644,9 @@ test('entry-only observations report pending reviews on a switch even with a mat
 })
 
 test('a receipt after enabling Managed tocs matches the original Shadow source', async () => {
-  const { acknowledgeWrite, FRESH_LOOKS } = await import('../src/delivery')
-  const { initialMap, currentMap } = await import('../src/map')
-  const { withToc } = await import('../src/document-checks')
+  const { acknowledgeWrite, FRESH_LOOKS } = await import('../src/context/delivery')
+  const { initialMap, currentMap } = await import('../src/context/map-observer')
+  const { withToc } = await import('../src/documents/checks')
   const before = '# Example\n\n## Topic\nFirst'
   const after = withToc(before + ' updated')!
   const p = await memoryProject(started({ '/p/docs/book.md': before }))
@@ -667,7 +667,7 @@ test('a receipt after enabling Managed tocs matches the original Shadow source',
 })
 
 test('the startup map keeps verified pins before other hints and signals an omitted pin within the base budget', async () => {
-  const { fitDocuments } = await import('../src/startup-map')
+  const { fitDocuments } = await import('../src/documents/startup-map')
   const { countTokens } = await import('gpt-tokenizer/encoding/o200k_base')
   const path = 'docs/rules.md'
   const pin = '  - Recovery\n    pinned:\n    · Restore the verified copy.'
@@ -690,9 +690,9 @@ test('the startup map keeps verified pins before other hints and signals an omit
 })
 
 test('folded maps preserve the pin length warning even with the smallest budget', async () => {
-  const { fitDocuments } = await import('../src/startup-map')
-  const { renderMap, mapParts } = await import('../src/map-format')
-  const { DEFAULT_SETTINGS } = await import('../src/settings')
+  const { fitDocuments } = await import('../src/documents/startup-map')
+  const { renderMap, mapParts } = await import('../src/documents/map-format')
+  const { DEFAULT_SETTINGS } = await import('../src/project/settings')
   const path = 'docs/manual.md'
   const sections = Array.from({ length: 120 }, (_, i) => ({ title: 'Rules ' + i, summary: '' }))
   const pins = [{ section: 'Recovery', text: 'Restore the copy.', virtual: true }]
@@ -713,9 +713,9 @@ test('folded maps preserve the pin length warning even with the smallest budget'
 })
 
 test('a summary reading pinned: does not turn a heading into a pin', async () => {
-  const { fitDocuments } = await import('../src/startup-map')
-  const { renderMap, mapParts } = await import('../src/map-format')
-  const { DEFAULT_SETTINGS } = await import('../src/settings')
+  const { fitDocuments } = await import('../src/documents/startup-map')
+  const { renderMap, mapParts } = await import('../src/documents/map-format')
+  const { DEFAULT_SETTINGS } = await import('../src/project/settings')
   const path = 'a.md'
   const sections = [{ title: 'FAQ', summary: 'pinned:' }]
   const full = renderMap([{ path, description: null, sections, pins: [] }], { ...DEFAULT_SETTINGS.docs, shadow: [path], dirs: [] }, [])
@@ -726,7 +726,7 @@ test('a summary reading pinned: does not turn a heading into a pin', async () =>
 })
 
 test('folded addressed headings keep the ancestors that distinguish equal local titles', async () => {
-  const { fitDocuments } = await import('../src/startup-map')
+  const { fitDocuments } = await import('../src/documents/startup-map')
   const entry = [
     '- 1 `docs/a.md`',
     '  - a Users\\',
@@ -746,8 +746,8 @@ test('folded addressed headings keep the ancestors that distinguish equal local 
 })
 
 test('Shadow warnings use strict limits and never write or require a contents list', async () => {
-  const { shadowChecks } = await import('../src/document-checks')
-  const { shadowShape } = await import('../src/shadow')
+  const { shadowChecks } = await import('../src/documents/checks')
+  const { shadowShape } = await import('../src/documents/shadow')
   const p = await fixture()
   const docs = p.settings.docs
   docs.maxLines = 200

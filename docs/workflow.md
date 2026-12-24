@@ -36,7 +36,7 @@ You can append a request to a shift or restore action. In the original chat a wa
 
 Use the same package for the main chat and its helpers. A **Sub** session gets the shared map, glossary and decisions addressed to workers or everyone. It can receive change notices and use `shift_read`, plus `doc_outline` and `docs_mentioning` for [Managed or Shadow Docs](records.md#documentation-sources-and-modes) when the host offers tools. A native child and a session explicitly limited to `sub` have read access only. The main chat owns the board, user decisions, letters and shifts. Only main receives shift reminders and controls compaction.
 
-For a dedicated process, run `SHIFT_PROFILE=sub pi` or `SHIFT_PROFILE=sub omp`. To limit a host across projects, create `~/.shift/clients.toml` in your home directory. The keys are the [host identifiers](../core/src/observed-context.ts) in `CONTEXT_HOSTS`. Use one line per host. This example keeps pi in its usual role, limits OMP to shared knowledge and disables Shift for the shared service.
+For a dedicated process, run `SHIFT_PROFILE=sub pi` or `SHIFT_PROFILE=sub omp`. To limit a host across projects, create `~/.shift/clients.toml` in your home directory. The keys are the [host identifiers](../core/src/context/observations.ts) in `CONTEXT_HOSTS`. Use one line per host. This example keeps pi in its usual role, limits OMP to shared knowledge and disables Shift for the shared service.
 
 ```toml
 [clients]
@@ -69,7 +69,7 @@ An exact match takes precedence over Herdr detection. Unlisted names keep normal
 
 The [terminal mod](adapters.md#claude-code) can use the name reported at session startup. Update every client sharing the file first. Shift 0.62.0 and earlier disable Shift when they encounter the new table.
 
-Use the same syntax as [named OMP workers](#named-omp-workers). Replace `omp` in the table header with the mod's [host identifier](../core/src/observed-context.ts). Keep a separate table per host. For a configured agent named `writer`, set `writer = "worker"` and launch a fresh terminal with `--agent writer`. Use `"sub"` for a reader. The name is a role selector. Anyone who can start that agent can select its role. Built-in children remain read-only, even with a matching name.
+Use the same syntax as [named OMP workers](#named-omp-workers). Replace `omp` in the table header with the mod's [host identifier](../core/src/context/observations.ts). Keep a separate table per host. For a configured agent named `writer`, set `writer = "worker"` and launch a fresh terminal with `--agent writer`. Use `"sub"` for a reader. The name is a role selector. Anyone who can start that agent can select its role. Built-in children remain read-only, even with a matching name.
 
 The mod waits for the host to report the launch identity when names are configured. An unnamed or unlisted launch follows normal detection. A named terminal can replace the host system prompt, so the shared block comes with its first accepted input. For the other clients, use a [dedicated worker terminal](#optional-herdr-integration). A settings profile, a chat title or an agent that can change mid-chat cannot establish a worker launch.
 

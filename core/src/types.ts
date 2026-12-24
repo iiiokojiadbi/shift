@@ -1,5 +1,5 @@
 import type { AFTER, KINDS, SHIFT_REVIEWS } from './layout'
-import type { Placement } from './settings'
+import type { Placement } from './project/settings'
 
 export type ShiftAfter = (typeof AFTER)[number]
 export type ShiftReview = (typeof SHIFT_REVIEWS)[number]

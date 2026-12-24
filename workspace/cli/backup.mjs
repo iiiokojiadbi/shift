@@ -3,7 +3,7 @@ import { protectBackup, recordName, recordProblem, storageName } from '../projec
 import { backup, runtime } from '../storage/backup.mjs'
 
 export async function restoreBackup([source, target, id]) {
-  const { restore } = await import(new URL('restore.mjs', runtime))
+  const { restore } = await import(new URL('backup/restore.mjs', runtime))
   if (!source.trim() || !target.trim()) throw Error('Supply a repository and destination')
   return restore(source, target, id, protectBackup)
 }

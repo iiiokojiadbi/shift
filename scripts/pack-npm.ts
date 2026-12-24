@@ -121,9 +121,9 @@ export async function assemble(main: string, gitHead: string) {
   })
   include('.claude-plugin/plugin.json')
   include('.codex-plugin/plugin.json')
-  for (const name of archiveFiles) await copy(join(ROOT, 'runtime/archive', name), `archive/${name}`)
-  for (const name of ['tokens.mjs', 'anchors.mjs', 'selectors.mjs']) {
-    const bundle = await Bun.build({ entrypoints: [join(ROOT, 'runtime/archive', name)], target: 'bun', minify: true })
+  for (const name of archiveFiles) await copy(join(ROOT, 'storage', name), `archive/${name}`)
+  for (const name of ['tokens.mjs', 'documents/anchors.mjs', 'selectors.mjs']) {
+    const bundle = await Bun.build({ entrypoints: [join(ROOT, 'storage', name)], target: 'bun', minify: true })
     if (!bundle.success || bundle.outputs.length !== 1) throw Error(`Could not bundle archive/${name}`)
     await Bun.write(join(main, 'archive', name), bundle.outputs[0])
     include(`archive/${name}`)

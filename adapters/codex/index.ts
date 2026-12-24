@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
-import { Bridge } from './bridge'
+import { Bridge } from './launcher/bridge'
 import type { Packet } from './protocol'
 
 // The TUI and adapter share one private connection. The server runs with the user's normal configuration.

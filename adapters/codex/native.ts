@@ -23,7 +23,7 @@ import {
 import { projectAt } from '../npm/store'
 import { checkpointRole, requireMainBinding, sessionState } from './checkpoint'
 import { status } from './gauge'
-import { runHook } from './hooks'
+import { runHook } from './hooks/run'
 import { hookStartupPort, nonInteractiveHost } from './host'
 import manifest from './plugin/.codex-plugin/plugin.json'
 import { stateFile } from './profile'

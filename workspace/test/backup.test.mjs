@@ -7,11 +7,11 @@ import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { cleanup, isolateGit } from '../../adapters/npm/test/scratch.ts'
-import { archiveCall } from '../../runtime/archive/archive.mjs'
-import { configuration, queueKey } from '../../runtime/archive/backup-data.mjs'
-import { enable, info, report, sync } from '../../runtime/archive/backup.mjs'
-import { restore } from '../../runtime/archive/restore.mjs'
-import { openStore } from '../../runtime/archive/store.mjs'
+import { archiveCall } from '../../storage/archive.mjs'
+import { configuration, queueKey } from '../../storage/backup/data.mjs'
+import { enable, info, report, sync } from '../../storage/backup/operations.mjs'
+import { restore } from '../../storage/backup/restore.mjs'
+import { openStore } from '../../storage/store.mjs'
 
 beforeAll(isolateGit)
 afterAll(cleanup)

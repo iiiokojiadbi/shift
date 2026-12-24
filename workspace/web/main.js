@@ -1,7 +1,7 @@
 import '@ui-sdk/core/web.css'
 import { createSignal } from 'solid-js'
 import { KNOWLEDGE_GROUPS, knowledgeGroup, NAMES, recordName, storageName } from '../../core/src/layout'
-import { isMechanism } from '../../core/src/records'
+import { isMechanism } from '../../core/src/records/validation'
 import { configure, t } from './i18n'
 import './tokens.css'
 import './layout.css'

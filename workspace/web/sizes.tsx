@@ -1,7 +1,7 @@
 import { render } from '@solidjs/web'
 import { Button } from '@ui-sdk/solid/button'
 import { createEffect, createMemo, createSignal, For, Show } from 'solid-js'
-import type { SizeRow, SizeTree } from '../../core/src/sizes'
+import type { SizeRow, SizeTree } from '../../core/src/context/sizes'
 import { Action, Segments } from './components/controls'
 import { locale, t } from './i18n'
 import { icon, run } from './ui'

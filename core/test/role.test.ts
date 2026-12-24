@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test'
-import { MOD_HOST } from '../src/observed-context'
-import { lookupPath, ompAccess, startupRole, type StartupRolePort, workerEditing } from '../src/role'
-import { clientPolicy, clientProfile } from '../src/settings'
+import { MOD_HOST } from '../src/context/observations'
+import { lookupPath, ompAccess, startupRole, type StartupRolePort, workerEditing } from '../src/project/role'
+import { clientPolicy, clientProfile } from '../src/project/settings'
 
 function terminal(vars: Record<string, string> = {}, reply?: unknown) {
   const calls: (readonly string[])[] = []

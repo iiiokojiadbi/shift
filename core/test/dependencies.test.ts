@@ -6,7 +6,15 @@ test('core, adapters and archive have no runtime import cycles', async () => {
   const root = resolve(import.meta.dir, '../..')
   const transpiler = new Bun.Transpiler({ loader: 'ts' })
   const files = new Set<string>()
-  for (const pattern of ['core/src/**/*.ts', 'adapters/{npm,codex}/*.ts', 'adapters/claude-code/hooks/**/*.ts', 'runtime/archive/*.mjs']) {
+  for (const pattern of [
+    'core/src/**/*.ts',
+    'adapters/{npm,codex}/*.ts',
+    'adapters/npm/{omp,pi,opencode}/*.ts',
+    'adapters/codex/{hooks,launcher}/*.ts',
+    'adapters/claude-code/hooks/**/*.ts',
+    'storage/*.mjs',
+    'storage/{documents,backup}/*.mjs',
+  ]) {
     const modules = Array.from(new Bun.Glob(pattern).scanSync({ cwd: root, absolute: true }))
     expect(modules.length).toBeGreaterThan(0)
     for (const file of modules) files.add(file)

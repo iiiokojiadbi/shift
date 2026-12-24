@@ -2,7 +2,7 @@ import { afterAll, beforeAll, expect, onTestFinished, setSystemTime, test } from
 import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { BOARD, LETTER, OWNER } from '../../../core/test/data'
-import { sessionLimits } from '../opencode-limits'
+import { sessionLimits } from '../opencode/limits'
 import plugin from '../server'
 import { nodeStore } from '../store'
 import tui from '../tui'

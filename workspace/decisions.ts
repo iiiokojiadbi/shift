@@ -1,7 +1,7 @@
-import type { OwnerBudget } from '../core/src/owner-budget'
-import { decisionScope, type Recipient } from '../core/src/records'
+import type { OwnerBudget } from '../core/src/records/owner-budget'
+import { decisionScope, type Recipient } from '../core/src/records/validation'
 
-export type { Recipient } from '../core/src/records'
+export type { Recipient } from '../core/src/records/validation'
 // Both pages edit one revision of USER. Keep the title and the other page out of the editor.
 export type Duration = 'permanent' | 'temporary'
 interface Rule {

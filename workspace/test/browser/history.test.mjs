@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { archiveCall } from '../../../runtime/archive/archive.mjs'
+import { archiveCall } from '../../../storage/archive.mjs'
 import { test, workspace } from './fixture.mjs'
 
 test('SHIFT lists current records, keeps the map interactive and leaves OWNER in Decisions', async () => {

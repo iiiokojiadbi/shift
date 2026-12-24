@@ -1,7 +1,7 @@
 import type { Editor } from '@tiptap/core'
 import { TextSelection } from '@tiptap/pm/state'
 import { onSettled } from 'solid-js'
-import type { OwnerTotals } from '../../../core/src/owner-budget'
+import type { OwnerTotals } from '../../../core/src/records/owner-budget'
 import type { Duration, Recipient } from '../../decisions'
 import { t } from '../i18n'
 import { decisionDocument } from './decision-document'

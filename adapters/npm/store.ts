@@ -14,12 +14,12 @@ import {
   type Store,
 } from '../../core/src/index'
 
-// Only the source adapter lives two directories below the workspace and runtime.
+// Only the source adapter lives two directories below the workspace and storage directories.
 const here = import.meta.dirname
 const checkout =
   basename(here) === 'npm' && basename(dirname(here)) === 'adapters' && existsSync(resolve(here, '../../scripts/pack-npm.ts'))
 const workspace = resolve(here, checkout ? '../../workspace/cli.mjs' : 'workspace/cli.mjs')
-const archive = resolve(here, checkout ? '../../runtime/archive/cli.mjs' : 'archive/cli.mjs')
+const archive = resolve(here, checkout ? '../../storage/cli.mjs' : 'archive/cli.mjs')
 
 let writes = 0
 

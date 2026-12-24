@@ -70,7 +70,7 @@ import { hookStarted, hookWrite, requireMainBinding } from './checkpoint'
 import { readOnlyActions, recentEdits } from './edits'
 import { usageReading } from './gauge'
 import { prepareHandover, readHandover, readyHandover, wakeInput, withSessionDb } from './handover'
-import { type LauncherContext } from './launcher-context'
+import { type LauncherContext } from './launcher/context'
 import { checkpointHash, mapAtTool, observeMap } from './map'
 import { deferred, type Fields, fields, type Request, shiftContext, textInput } from './protocol'
 

@@ -6,20 +6,20 @@ import { link, lstat, open, realpath, stat, unlink, writeFile } from 'node:fs/pr
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { promisify } from 'node:util'
 import { nodeStore } from '../adapters/npm/store'
-import { workerAccess } from '../core/src/document-access'
-import { shadowIndex, shadowMapIndex } from '../core/src/document-index'
-import { checkGlossary } from '../core/src/glossary'
+import { guideText, sessionDoctrine, workerContext, type WorkerProfile } from '../core/src/context/instructions'
+import { contextSizes } from '../core/src/context/sizes'
+import { workerAccess } from '../core/src/documents/access'
+import { presentedMap } from '../core/src/documents/map-render'
+import { shadowIndex, shadowMapIndex } from '../core/src/documents/scan'
 import { join as recordPath, loadProject, type Project, readMapped } from '../core/src/index'
-import { guideText, sessionDoctrine, workerContext, type WorkerProfile } from '../core/src/instructions'
 import { BOARD, decisionPaths, GLOSSARY, LETTER, NAMES, recordName, SETTINGS } from '../core/src/layout'
-import { presentedMap } from '../core/src/map-render'
-import { keepRecordsOut } from '../core/src/privacy'
-import { visibleMap } from '../core/src/project'
-import { ownerForSession } from '../core/src/records'
-import { archiveCall, isSaved, readSaved, savedEntries } from '../core/src/saved'
-import { parseSettings, projectGlossarySettings } from '../core/src/settings'
-import { contextSizes } from '../core/src/sizes'
-import { codeMap } from '../core/src/sources'
+import { archiveCall, isSaved, readSaved, savedEntries } from '../core/src/project/archive'
+import { visibleMap } from '../core/src/project/load'
+import { keepRecordsOut } from '../core/src/project/privacy'
+import { parseSettings, projectGlossarySettings } from '../core/src/project/settings'
+import { checkGlossary } from '../core/src/records/glossary'
+import { codeMap } from '../core/src/records/sources'
+import { ownerForSession } from '../core/src/records/validation'
 import { GUIDE_SECTIONS } from '../core/src/texts/tools'
 import { builtInRules } from '../core/src/texts/user'
 import type { SupportLevel } from '../core/src/types'
@@ -37,7 +37,7 @@ const disk = {
   ...nodeStore,
   archive: async (root: string, request: string) => {
     const parent = resolve(import.meta.dirname, '..')
-    const bin = existsSync(join(parent, 'archive/cli.mjs')) ? join(parent, 'archive/cli.mjs') : join(parent, 'runtime/archive/cli.mjs')
+    const bin = existsSync(join(parent, 'archive/cli.mjs')) ? join(parent, 'archive/cli.mjs') : join(parent, 'storage/cli.mjs')
     const proc = promisify(execFile)(process.execPath, ['--no-env-file', '--no-install', bin, join(root, '.shift/history.db')], {
       cwd: dirname(bin),
       timeout: 150000,
@@ -104,9 +104,9 @@ export async function docsReview(
     expected: { settings: project.settingsText ?? undefined },
   })
 }
-export { sourceInventory } from '../core/src/mechanisms'
+export { sourceInventory } from '../core/src/records/mechanisms'
 export { codeMap }
-export { saveSources } from '../core/src/sources'
+export { saveSources } from '../core/src/records/sources'
 export { checkDocs } from './docs-check'
 
 export async function protectBackup(root: string) {
@@ -291,7 +291,7 @@ export async function projectView(project: Project, section: string, key?: strin
   throw Error('Unknown project view')
 }
 
-export { recordProblem } from '../core/src/records'
+export { recordProblem } from '../core/src/records/validation'
 export { addDecision, decisionPage } from './decisions'
 
 // Never overwrite a checkout's glossary. Publishing a copy and selecting it

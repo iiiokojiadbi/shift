@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { archiveCall } from '../../../runtime/archive/archive.mjs'
+import { archiveCall } from '../../../storage/archive.mjs'
 import { saveRecord, test, workspace } from './fixture.mjs'
 
 test('context size opens before the count finishes and reuses only the active project and role', async () => {

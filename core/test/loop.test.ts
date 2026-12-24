@@ -1,7 +1,9 @@
 import { expect, test } from 'bun:test'
-import { acceptShift } from '../src/flows'
-import { letGoGauge } from '../src/hint'
-import { awaitReplacement, containsOffer, type ReportReplacement } from '../src/lifecycle'
+import { letGoGauge } from '../src/context/hint'
+import { frontmatter } from '../src/markdown'
+import { readSaved } from '../src/project/archive'
+import { acceptShift } from '../src/shift/flows'
+import { awaitReplacement, containsOffer, type ReportReplacement } from '../src/shift/lifecycle'
 import {
   afterTurn,
   awaitShift,
@@ -16,9 +18,7 @@ import {
   restoredLoop,
   shiftNow,
   waitingNote,
-} from '../src/loop'
-import { frontmatter } from '../src/markdown'
-import { readSaved } from '../src/saved'
+} from '../src/shift/loop'
 import { ourWords, wakeFor } from '../src/texts/prompts'
 import type { Gauge } from '../src/types'
 import { BOARD, LETTER, R, ROOT } from './fixtures'

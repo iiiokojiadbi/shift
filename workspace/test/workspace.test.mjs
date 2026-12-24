@@ -378,7 +378,7 @@ test('epic membership and comment edits are checked against the current transact
 })
 
 test('a session counts active cards and idea groups without creating stores or touching history', async () => {
-  const { archiveCall } = await import('../../runtime/archive/archive.mjs')
+  const { archiveCall } = await import('../../storage/archive.mjs')
   const { ideas } = await import('../storage/ideas.mjs')
   const { cases } = await import('../storage/cases.mjs')
   const root = await mkdtemp(join(tmpdir(), 'shift', 'task-counts-'))
@@ -663,7 +663,7 @@ test('CLI writes return small receipts and numbered edits check the revision bef
 
 test('the browser and tool use the same document revision across sessions', async () => {
   const { workspaceProject, editRecord } = await import('../project.mjs')
-  const { archiveCall } = await import('../../runtime/archive/archive.mjs')
+  const { archiveCall } = await import('../../storage/archive.mjs')
   const dir = await mkdtemp(join(tmpdir(), 'shift', 'doc-revision-'))
   onTestFinished(() => rm(dir, { recursive: true, force: true }))
   await mkdir(join(dir, '.shift'))
@@ -744,7 +744,7 @@ test('usage separates roots, counts CLI and tool batches and never stores input 
     await writeFile(join(cwd, '.shift/BOARD.md'), 'none')
     await run(cwd, 'settings')
   }
-  const archive = fileURLToPath(new URL('../../runtime/archive/cli.mjs', import.meta.url))
+  const archive = fileURLToPath(new URL('../../storage/cli.mjs', import.meta.url))
   for (let i = 0; i < 2; i++)
     execFileSync(process.execPath, [archive, join(first, '.shift/history.db')], {
       env,

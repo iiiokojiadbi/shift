@@ -32,7 +32,7 @@
     "test:codex": "bun run build && bun run suite:codex",
     "types:codex": "tsc -p adapters/codex",
     "shift:sizes": "bun scripts/shift-sizes.ts",
-    "test:archive": "bun test --isolate --timeout 60000 runtime/archive/test/*.test.mjs",
+    "test:archive": "bun test --isolate --timeout 60000 storage/test/*.test.mjs",
     "test:workspace": "bun run build:workspace && bun run suite:workspace",
     "setup:types": "bun run build && bun scripts/host-types.ts",
     "suite:npm": "bun test --isolate adapters/npm/test",

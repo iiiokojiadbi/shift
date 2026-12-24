@@ -30,8 +30,8 @@ import {
   startProject,
   TOOLS,
 } from '../../../core/src'
-import { mechanismStatus, sourceInventory } from '../../../core/src/mechanisms'
-import { saveSources, sourceReports } from '../../../core/src/sources'
+import { mechanismStatus, sourceInventory } from '../../../core/src/records/mechanisms'
+import { saveSources, sourceReports } from '../../../core/src/records/sources'
 import { BOARD, LETTER, TRAPS } from '../../../core/test/data'
 import { nodeStore } from '../store'
 import { historyRuntime } from './native-history'
@@ -656,7 +656,7 @@ test('file-backed mechanisms use a private baseline without Git, including untra
 })
 
 test('preparation distinguishes unmeasured mechanism sources from checked paths', async () => {
-  const { prepareShift } = await import('../../../core/src/preparation')
+  const { prepareShift } = await import('../../../core/src/shift/preparation')
   const root = await scratch('unmeasured-sources')
   await begin(root)
   const save = async (name: string, path: string) => {
@@ -2045,7 +2045,7 @@ test('Short addresses fall back to paths when a reader would have to edit Git ex
 
 test('preparation and change notices omit issued addresses when Git no longer protects the registry', async () => {
   const { root, path, write, read, map, annotate } = await addressing('review-address')
-  const { prepareShift } = await import('../../../core/src/preparation')
+  const { prepareShift } = await import('../../../core/src/shift/preparation')
   await write('# Guide\n## Start\nRun this')
   await map()
   await annotate('Guide → Start')
@@ -2295,7 +2295,7 @@ test.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
   async () => {
     const { root, write } = await addressing('search-denied')
     await write('# Start')
-    const { prepareShift } = await import('../../../core/src/preparation')
+    const { prepareShift } = await import('../../../core/src/shift/preparation')
     const dir = join(root, 'docs')
     const p = await project(root)
     await chmod(dir, 0o400)
@@ -2313,7 +2313,7 @@ test.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
   'preparation labels partial counts and never reports an unreadable file as reviewed',
   async () => {
     const { root, write, path, map, annotate } = await addressing('unreadable')
-    const { prepareShift } = await import('../../../core/src/preparation')
+    const { prepareShift } = await import('../../../core/src/shift/preparation')
     await write('# Guide\n## Start\nOriginal')
     await map()
     await annotate('Guide → Start')
@@ -2386,8 +2386,8 @@ test('preparation points to pending hints without confirming them and partial re
   await writeFile(join(root, 'src.ts'), 'export const limit = 3')
   await write('# Guide\n## Start\nStop here\n## Next\nChange this')
   const p = await project(root)
-  const { prepareShift } = await import('../../../core/src/preparation')
-  const { archiveCall } = await import('../../../core/src/saved')
+  const { prepareShift } = await import('../../../core/src/shift/preparation')
+  const { archiveCall } = await import('../../../core/src/project/archive')
   const registry = () => archiveCall(p, { action: 'address-view', paths: [path] })
   const before = await registry()
   const report = await prepareShift(p)

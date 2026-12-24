@@ -102,8 +102,8 @@ import {
   receipts,
   SUGGESTION_ENTRY,
   WAIT_ENTRY,
-} from './pi-branch'
-import { piWorker } from './pi-worker'
+} from './pi/branch'
+import { piWorker } from './pi/worker'
 import { startupPort, toolPath } from './store'
 
 const OURS: ReadonlySet<string> = new Set(TOOLS.map(tool => tool.name))

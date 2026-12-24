@@ -73,9 +73,9 @@ import {
   unassistedInstructions,
   workerEditing,
 } from '../../core/src/index'
-import { limitRpc, modelKey, sessionLimits } from './opencode-limits'
-import { deliveryOffers, matchesWaitOffer, promptDigest, waitNoteDigest } from './opencode-offers'
-import { type Session, sessionStore } from './opencode-sessions'
+import { limitRpc, modelKey, sessionLimits } from './opencode/limits'
+import { deliveryOffers, matchesWaitOffer, promptDigest, waitNoteDigest } from './opencode/offers'
+import { type Session, sessionStore } from './opencode/sessions'
 import {
   retryWorkerChanges,
   workerCarry,
@@ -85,7 +85,7 @@ import {
   workerSessions,
   workerUpdate,
   workerView,
-} from './opencode-workers'
+} from './opencode/workers'
 import { projectAt, startupPort, toolPath } from './store'
 
 type Definition = Plugin.Plugin

@@ -1,9 +1,9 @@
-import { type ShadowIndex } from '../core/src/document-index'
+import { mapBounds } from '../core/src/documents/map-format'
+import { type ShadowIndex } from '../core/src/documents/scan'
+import { sectionTrail, shadowSections } from '../core/src/documents/shadow'
 import { DIR } from '../core/src/layout'
-import { mapBounds } from '../core/src/map-format'
 import { type HeadingMode, headings, shadowHeadings, type ShadowHints, type ShadowReview, type ShadowSection } from '../core/src/markdown'
-import { knowledgeFile } from '../core/src/record-names'
-import { sectionTrail, shadowSections } from '../core/src/shadow'
+import { knowledgeFile } from '../core/src/records/names'
 
 // Local labels never replace link targets. Store an explicit path only when the rendered text is ambiguous.
 export type MapLabels = Record<number, { depth: number; label: string; section?: string }>

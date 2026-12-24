@@ -1,7 +1,7 @@
-import { GLOSSARY_LABELS } from '../../core/src/glossary'
 import { GLOSSARY, NAMES } from '../../core/src/layout'
 import { fenced, frontmatter } from '../../core/src/markdown'
 import { basename } from '../../core/src/paths'
+import { GLOSSARY_LABELS } from '../../core/src/records/glossary'
 import { mapLinks } from '../navigation'
 import { t } from './i18n'
 import { button, date, el } from './ui.js'

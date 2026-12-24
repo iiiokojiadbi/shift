@@ -1,5 +1,5 @@
-import { mapMode } from '../changes'
-import type { Project } from '../project'
+import { mapMode } from '../context/changes'
+import type { Project } from '../project/load'
 import { knowledgePlacement } from './prompts'
 
 // Version 8 hook snapshots stored only the records, with the work rules inside

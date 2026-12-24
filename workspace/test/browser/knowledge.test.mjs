@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { archiveCall } from '../../../runtime/archive/archive.mjs'
+import { archiveCall } from '../../../storage/archive.mjs'
 import { test, workspace } from './fixture.mjs'
 
 test('a section link can open a sibling heading in the full document', async () => {
@@ -264,7 +264,7 @@ test('a standalone mechanism is visible in Native without a links panel or manag
     JSON.parse(
       execFileSync(
         process.execPath,
-        [fileURLToPath(new URL('../../../runtime/archive/cli.mjs', import.meta.url)), join(cwd, '.shift/history.db')],
+        [fileURLToPath(new URL('../../../storage/cli.mjs', import.meta.url)), join(cwd, '.shift/history.db')],
         { input: JSON.stringify({ action, file: 'knowledge/mechanism-queue.md', text, sources: ['queue.ts'], key }) },
       ),
     )
