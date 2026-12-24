@@ -124,7 +124,16 @@ async function readNamed(p: Project, raw: Record<string, unknown>, call: ReadAcc
     const source = await mappedSource(p, path, worker ? 'worker' : 'main', selection)
     if (refresh) {
       if (call.mapCancelled?.()) throw Error('Map read cancelled.')
-      return { path, text: await readMap(source.text, call.updateMap, raw.full === true, raw.missing as string | undefined) }
+      return {
+        path,
+        text: await readMap(
+          source.text,
+          call.updateMap,
+          raw.full === true,
+          raw.missing as string | undefined,
+          'locations' in source ? source.locations : undefined,
+        ),
+      }
     }
     return { path, text: readSelection(source.text, raw).body }
   }

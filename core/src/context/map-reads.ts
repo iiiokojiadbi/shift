@@ -94,10 +94,17 @@ export function addressRows(update: MapUpdate | undefined, missing?: string) {
   }
 }
 
-export async function readMap(text: string, update: MapUpdate | undefined, full: boolean, missing?: string) {
+export async function readMap(
+  text: string,
+  update: MapUpdate | undefined,
+  full: boolean,
+  missing?: string,
+  locations?: Map<string, string[]>,
+) {
   const entries = parts(text)
   const current = hashes(entries)
-  let result = missing ? select(entries, missing) : text
+  const requested = (key: string) => !missing || matches(key, missing) || !!locations?.get(key)?.some(path => matches(path, missing))
+  let result = missing ? select(entries, requested) : text
   if (!update) return result
   await update(previous => {
     if (full || (!previous && !missing)) return { hashes: current, missing: [] }
@@ -108,7 +115,7 @@ export async function readMap(text: string, update: MapUpdate | undefined, full:
       const saved = { ...before }
       const rows = []
       for (const [key, row] of entries) {
-        if (!matches(key, missing) || (!gaps.has(key) && before[key] === current[key])) continue
+        if (!requested(key) || (!gaps.has(key) && before[key] === current[key])) continue
         rows.push(describe(key, row))
         saved[key] = current[key]!
         gaps.delete(key)
@@ -144,8 +151,8 @@ function matches(key: string, filter: string) {
   return filter === '*' || (filter.endsWith('/') ? display(key).startsWith(filter) : display(key) === filter)
 }
 
-function select(entries: Map<string, string>, filter: string) {
-  const selected = [...entries].flatMap(([key, row]) => (matches(key, filter) ? [describe(key, row)] : []))
+function select(entries: Map<string, string>, requested: (key: string) => boolean) {
+  const selected = [...entries].flatMap(([key, row]) => (requested(key) ? [describe(key, row)] : []))
   if (!selected.length) throw Error('No visible map entries for this selection.')
   return selected.join('\n\n')
 }

@@ -73,7 +73,8 @@ export async function annotationNotice(p: Project, path: string, range?: import(
     .filter(row =>
       row.places.some(place => {
         if (place.path !== path) return false
-        if (!selected.length || !place.currentLines) return true
+        if (!selected.length) return true
+        if (!place.currentLines) return !place.lines && !place.section && !place.symbol && !place.pointer
         const [start, end] = place.currentLines.split('-').map(Number)
         return selected.some(r => (end ?? start!) > r.first && start! <= (r.after ?? Infinity))
       }),
@@ -156,7 +157,10 @@ export async function editAnnotation(p: Project, raw: Record<string, unknown>) {
 // Keep long lists out of startup. The explicit map still contains every row.
 export async function annotationMap(p: Project, session: boolean, contextOnly?: boolean, assets: string[] = []) {
   const rows = await annotations(p)
-  const marks = rows.sort((a, b) => Number(b.places.some(pending)) - Number(a.places.some(pending))).map(row => annotationLine(p, row))
+  const locations = new Map(rows.map(row => [row.id, row.places.map(place => place.path)]))
+  const marks = rows
+    .sort((a, b) => Number(b.places.some(pending)) - Number(a.places.some(pending)) || Number(a.id.slice(1)) - Number(b.id.slice(1)))
+    .map(row => annotationLine(p, row))
   const files = assets.map(path => '- File `' + path + '`')
   const complete = [...marks, ...files].join('\n')
   let remaining = session ? 4000 : Infinity
@@ -174,7 +178,7 @@ export async function annotationMap(p: Project, session: boolean, contextOnly?: 
       )
     return ['## ' + title, '', ...visible].join('\n')
   }
-  return { text: [group('Annotations', marks), group('Assets', files)].filter(Boolean).join('\n\n'), complete }
+  return { text: [group('Annotations', marks), group('Assets', files)].filter(Boolean).join('\n\n'), complete, locations }
 }
 
 export async function annotationChanges(

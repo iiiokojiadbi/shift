@@ -3668,3 +3668,98 @@ test('mark checks follow the active record store and refuse stale map snapshots'
   expect(await edit(root, { annotation: '#1' })).toContain('changed')
   expect(await edit(root, { name })).toContain('current settings')
 }, 30000)
+
+test('mark review stays scoped and missing map reads follow explicit places once', async () => {
+  const root = await scratch('annotation-routing')
+  await mkdir(join(root, 'docs'))
+  const path = 'docs/guide.md'
+  const original = '# Guide\n\n## Tests\n\nOnly run the browser tests when a browser is installed.\n\n## Color\n\nChoose a blue theme.'
+  await writeFile(join(root, path), original)
+  await writeFile(join(root, 'fixture.ts'), 'export const check = true')
+  await begin(root)
+  const save = async (annotation: string, places: object[], replacement = '') => {
+    const input = { annotation, places, replacement }
+    const { revision } = JSON.parse(await edit(root, { action: 'prepare', ...input }))
+    return JSON.parse(await edit(root, { action: 'annotate', ...input, revision })).id
+  }
+  const line = { path, lines: '5' }
+  const caption = 'Which conditions matter?'
+  const id = await save('new', [line], caption)
+  for (let k = 2; k <= 5; k++) await save('new', [], 'Memo ' + k + ' ' + 'x'.repeat(983))
+  const visible = async () => (await sessionSnapshot(await project(root))).files.find(row => row.name === 'map')!.text
+  const before = await visible()
+  expect(before).toContain(caption)
+  expect(before).not.toContain('Memo 5')
+  await save(id, [], 'Which situations matter?')
+  expect(await visible()).toContain('Which situations matter?')
+  await save(id, [], caption)
+  expect(await visible()).toBe(before)
+  const name = 'runbook:release'
+  await edit(root, {
+    action: 'replace',
+    name,
+    lines: 'all',
+    revision: 'new',
+    replacement: '---\nkind: runbook\nabout: Suite\n---\n# Release\n\n## Tests\n\n### Verify\n**Steps.** Check.\n**Shows.** Result.',
+  })
+  const linked = await save('new', [line, { path: 'fixture.ts' }, { name }], 'Check all three sources. ' + 'x'.repeat(920))
+  await save('new', [], 'Unrelated mention docs/guide.md ' + 'x'.repeat(930))
+  for (const missing of [path, 'docs/', name, 'fixture.ts']) {
+    const p = await project(root)
+    let map = await initialMap(p, await sessionSnapshot(p))
+    const read = async (filter: string) =>
+      TOOLS.find(t => t.name === 'shift_read')!.run(
+        { name: 'map', missing: filter },
+        {
+          ...main(() => project(root)),
+          updateMap: async change => {
+            map = { ...map, cursor: change(map.cursor) }
+          },
+        },
+      )
+    const reply = await read(missing)
+    if ('deny' in reply) throw Error(reply.deny)
+    expect(reply.result.split(linked)).toHaveLength(2)
+    expect(reply.result).not.toContain('Unrelated mention')
+    expect(await read(path)).toHaveProperty('result', 'No missing entries for this selection.')
+    expect(await read('*')).toHaveProperty('result', expect.stringContaining('Unrelated mention'))
+  }
+  const heading = await save('new', [{ path, section: 'Guide → Tests' }])
+  const whole = await save('new', [{ path }])
+  const tenth = await save('new', [], 'Tenth')
+  expect(tenth).toBe('#10')
+  const ids = async () => [...(await edit(root, { name: 'map', full: true })).matchAll(/^- (#\d+) /gm)].map(match => match[1])
+  expect(await ids()).toEqual(Array.from({ length: 10 }, (_, i) => '#' + (i + 1)))
+  await writeFile(join(root, path), '# Preface\n\n' + original)
+  expect(await edit(root, { annotation: heading })).toContain('L5-7 · moved')
+  expect(await edit(root, { path, section: 'Tests' })).toContain(heading)
+  expect(await edit(root, { path, section: 'Preface' })).not.toContain(heading)
+  expect(await edit(root, { path, section: 'Color' })).not.toContain(id)
+  await writeFile(join(root, path), original)
+  await writeFile(join(root, 'fixture.ts'), 'export const check = false')
+  expect((await ids())[0]).toBe(linked)
+  expect(await edit(root, { path, section: 'Tests' })).toContain(linked + ' (review)')
+  await writeFile(join(root, path), original.replace('Only run', 'Always run'))
+  const all = await edit(root, { path })
+  expect(all).toContain(id + ' (review)')
+  expect(all).toContain(heading + ' (review)')
+  expect(await edit(root, { path, section: 'Color' })).toBe('[Annotations: ' + whole + ' (review)]\n\n## Color\n\nChoose a blue theme.')
+  const full = await edit(root, { name: 'map', full: true })
+  const code = /^ +- ([a-z]+\d*) Color$/m.exec(full)![1]!
+  const number = /^- (\d+) `guide.md`/m.exec(full)![1]!
+  const color = await edit(root, { ids: [number + code] })
+  expect(color).toContain(whole + ' (review)')
+  expect(color).not.toContain(heading + ' (review)')
+  expect(color).not.toContain(id + ' (review)')
+  await writeFile(join(root, '.shift/settings.toml'), '[docs]\ndirs=[]\nshadow=["docs"]\nexclude=["fixture.ts"]\n')
+  for (const role of ['main', 'worker'] as const) {
+    const read = (missing: string) =>
+      TOOLS.find(t => t.name === 'shift_read')!.run({ name: 'map', missing }, { ...main(() => project(root)), role })
+    expect(await read('fixture.ts')).toHaveProperty('deny', expect.stringContaining('No visible map entries'))
+    const visible = await read(path)
+    if ('deny' in visible) throw Error(visible.deny)
+    expect(visible.result).toContain(heading)
+    expect(visible.result).not.toContain(linked)
+    expect(visible.result).not.toContain('fixture.ts')
+  }
+}, 30000)

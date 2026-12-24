@@ -38,7 +38,7 @@ function shadowDocs(snapshot: ShadowIndex, targets: LinkTarget[]) {
 export type ShadowPresentation = { source: string; full: string; plan: StartupMap }
 
 type Projection = { issued?: (text: string) => Promise<string>; session: boolean; linkTag?: string; contextOnly?: boolean }
-type MapView = { text: string; presentation?: ShadowPresentation; supplement?: string }
+type MapView = { text: string; presentation?: ShadowPresentation; supplement?: string; locations?: Map<string, string[]> }
 
 async function startupDocuments(
   project: Project,
@@ -246,7 +246,7 @@ export async function presentedMap(
     session || agent || arrow || inventory
       ? await annotationMap(project, session, contextOnly, assets).catch((error: unknown) => {
           if (agent || inventory) throw error
-          return { text: '## Annotations\n\nCheck unavailable.', complete: '' }
+          return { text: '## Annotations\n\nCheck unavailable.', complete: '', locations: undefined }
         })
       : undefined
   const marks = extra?.text
@@ -295,7 +295,7 @@ export async function presentedMap(
     else parts.push('', MAP_START, '', marks, '', MAP_END)
     result = parts.join('\n')
   }
-  if (!arrow || !links?.length || !linkTag) return { text: result, presentation, supplement }
+  if (!arrow || !links?.length || !linkTag) return { text: result, presentation, supplement, locations: extra?.locations }
   const lines = result.split('\n')
   for (const [i, line] of lines.entries()) {
     if (/^ +↳ /.test(line)) lines[i] = visibleMapText(line, linkTag, id => arrow(i, links[id]!))

@@ -215,7 +215,10 @@ export const TOOL_TEXTS: Record<string, ToolText> = {
       type: 'object',
       properties: {
         annotation: { ...textField, description: 'Use alone with "#42" for one shared mark or "annotations" for all visible marks.' },
-        missing: { ...textField, description: 'With name="map", fetch missing entries for a file, folder/ or *.' },
+        missing: {
+          ...textField,
+          description: 'With name="map", fetch missing entries and linked marks by file path, folder/ or knowledge name. Use * for all.',
+        },
         full: { ...flag, description: 'Only with name="map". Return the full map including folded entries.' },
         ids: {
           type: 'array',
