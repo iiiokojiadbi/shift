@@ -49,13 +49,21 @@ export function documentGroups(body: string, described: (path: string, line: str
 export async function mapSupplement(p: Project, assets: string[], session: boolean, contextOnly?: boolean) {
   const [{ marks, locations }, inventory] = await Promise.all([annotationMap(p), mapInventory(p, assets)])
   const complete: string[] = []
+  const collections = new Map<string, string>()
+  const assetRoots = new Set<string>()
   let remaining = session ? 4000 : Infinity
   function take(rows: Listing[]) {
     const lines: string[] = []
     let hidden = 0
-    for (const { text, folded } of rows) {
+    for (const { path, text, collection } of rows) {
       complete.push(text)
-      if (session && folded) continue
+      if (collection) {
+        if (session) {
+          if (path.indexOf('/', collection.length) >= 0) assetRoots.add(collection)
+          continue
+        }
+        collections.set(path, collection)
+      }
       if (text.length > remaining) {
         hidden++
         continue
@@ -70,7 +78,7 @@ export async function mapSupplement(p: Project, assets: string[], session: boole
   const paths = take(inventory.paths)
   const described = take(inventory.described)
   const missing = take(inventory.missing)
-  return { annotations, paths, described, missing, complete: complete.join('\n'), locations }
+  return { annotations, paths, described, missing, complete: complete.join('\n'), locations, collections, assetRoots: [...assetRoots] }
 }
 
 export function orderMap(text: string, extra: Awaited<ReturnType<typeof mapSupplement>>) {

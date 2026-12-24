@@ -250,7 +250,12 @@ export async function observeMap(
   const prints: MapPrints = { mode, text, map: Object.create(null), notices: fingerprint(notices), documents }
   if (previous?.cursor) prints.cursor = previous.cursor
   else if (!previous && session)
-    prints.cursor = deliveredMap(session.files.find(file => file.path === path)?.text ?? '', session.presentation?.full, session.supplement)
+    prints.cursor = deliveredMap(
+      session.files.find(file => file.path === path)?.text ?? '',
+      session.presentation?.full,
+      session.supplement,
+      session.assetRoots,
+    )
   const events: DocumentEvents = deferred ?? new Map()
   let shown: Suggestions | undefined
   if (previous && prints.notices !== previous.notices && (previous.documents || fingerprint(other) !== previous.notices)) {

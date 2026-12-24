@@ -173,7 +173,7 @@ declare module 'claude-code' {
       sendingNamed: boolean
       launchAgent: { name: string | null; pending: boolean }
       workerEditing: boolean
-      workerMaps: Record<string, { hashes: Record<string, number>; missing: string[]; unseen?: string[] }>
+      workerMaps: Record<string, { hashes: Record<string, number>; missing: string[]; unseen?: string[]; assetRoots?: string[] }>
       restoringChildren: string[]
       launchRole: 'main' | 'worker' | 'unverified' | 'off' | null
       // false in a project that has not started Shift: only the tool that starts it is shown.

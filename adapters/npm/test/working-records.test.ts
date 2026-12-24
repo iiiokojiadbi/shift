@@ -3711,29 +3711,111 @@ test('a Native history sees its last manual path disappear and return without a 
   expect(await read()).toContain('Main module')
 }, 30000)
 
+async function mapReader(root: string, actor: string, role: 'main' | 'worker' = 'main') {
+  const p = await project(root, actor)
+  let cursor =
+    role === 'worker'
+      ? (await readWorkerContext(p, undefined, { tools: true }))!.freshCursor()
+      : (await initialMap(p, await sessionSnapshot(p))).cursor
+  return async (raw: Record<string, unknown> = {}) => {
+    const out = await TOOLS.find(t => t.name === 'shift_read')!.run(
+      { name: 'map', ...raw },
+      {
+        ...main(() => project(root, actor)),
+        role,
+        updateMap: async change => {
+          cursor = change(cursor)
+        },
+      },
+    )
+    if ('deny' in out) throw Error(out.deny)
+    return out.result
+  }
+}
+
+test('a compact collection update leaves the new names available separately to each reader', async () => {
+  const root = await scratch('asset-delta')
+  const folder = 'docs/icons/'
+  const nested = folder + 'theme/'
+  const add = async (dir: string, prefix: string, count: number) => {
+    await mkdir(join(root, dir), { recursive: true })
+    for (let i = 0; i < count; i++) await writeFile(join(root, dir, prefix + i + '.svg'), '<svg/>')
+  }
+  await add(folder, 'common-', 2)
+  await add(nested, 'light-', 12)
+  await begin(root)
+  async function label(entry: string, replacement: string) {
+    const { revision } = JSON.parse(await edit(root, { action: 'prepare', entry }))
+    await edit(root, { action: 'annotate', entry, revision, replacement })
+  }
+  await label(folder, 'Icons')
+  await label(nested, 'Themes')
+  await label(nested + 'light-0.svg', 'Status icon')
+  const a = await mapReader(root, 'first')
+  const b = await mapReader(root, 'second', 'worker')
+  await add(nested + 'dark/', 'icon-', 20)
+  await add(folder, 'new-', 1)
+  await writeFile(join(root, nested, 'legend.txt'), 'Key')
+  const first = await a()
+  expect(first).toContain('Assets `docs/icons/theme/` +20')
+  expect(first).toContain('missing="docs/icons/theme/dark/"')
+  expect(first).not.toContain('dark/icon-')
+  expect(first).toContain('33 folded entries')
+  expect(first).toContain('new-0.svg')
+  expect(first).toContain('legend.txt')
+  expect(await a()).toStartWith('Map is up to date.\n33 folded')
+  const missing = nested + 'dark/icon-3.svg'
+  expect(await a({ missing })).toBe('- File `' + missing + '`')
+  expect(await a({ missing })).toContain('No missing')
+  expect(await a()).toStartWith('Map is up to date.\n32 folded')
+  expect(await b()).toContain('Assets `docs/icons/theme/` +20')
+  expect((await b({ missing: nested + 'dark/' })).match(/dark\/icon-/g)).toHaveLength(20)
+  expect((await b({ full: true })).match(/theme\/light-/g)).toHaveLength(12)
+  expect(await b()).toBe('Map is up to date.')
+  // A helper starting after the addition has the same nested collection
+  // ownership, including after a partial read and no ordinary refresh.
+  const late = await mapReader(root, 'late', 'worker')
+  expect(await late({ missing })).toContain(missing)
+  await rm(join(root, nested, 'dark'), { recursive: true })
+  expect(await late()).toContain('Assets `docs/icons/theme/` -19 unseen')
+  const removed = await a()
+  expect(removed).toContain('Removed from map: ' + missing)
+  expect(removed.match(/Removed from map:/g)).toHaveLength(1)
+  expect(removed).toContain('Assets `docs/icons/theme/` -19 unseen')
+  expect(removed).not.toContain('icon-4.svg')
+  expect((await b()).match(/Removed from map:/g)).toHaveLength(20)
+  await label(nested + 'light-1.svg', 'High contrast')
+  expect(await a()).toContain('light-1.svg` — High contrast')
+}, 30000)
+
+test('removing the last unseen asset still counts after its folder summary disappears', async () => {
+  const root = await scratch('last-asset')
+  const folder = join(root, 'docs/icons')
+  await mkdir(folder, { recursive: true })
+  // The two loose assets one level up have their own independent count.
+  await writeFile(join(root, 'docs/a.svg'), '<svg/>')
+  await writeFile(join(root, 'docs/b.svg'), '<svg/>')
+  await begin(root)
+  const read = await mapReader(root, 'first')
+  const paths = Array.from({ length: 20 }, (_, i) => join(folder, 'icon-' + i + '.svg'))
+  for (const file of paths) await writeFile(file, '<svg/>')
+  expect(await read()).toContain('Assets `docs/icons/` +20')
+  for (const file of paths.slice(1)) await rm(file)
+  const single = await read()
+  expect(single).toContain('Assets `docs/icons/` -19 unseen')
+  expect(single).not.toContain('icon-0.svg')
+  await rm(paths[0]!)
+  expect(await read()).toStartWith('Assets -1 unseen\n2 folded entries.')
+  expect(await read()).toStartWith('Map is up to date.\n2 folded entries.')
+}, 30000)
+
 test('map reads keep independent delivery cursors for folded entries, marks and full reads', async () => {
   const root = await scratch('map-changes')
   await mkdir(join(root, 'docs'))
   await begin(root)
   const settings = join(root, '.shift/settings.toml')
   await writeFile(settings, '[docs]\ndirs=[]\nshadow=["docs"]\nstartup_tokens=64\n')
-  const reader = async (actor: string) => {
-    const p = await project(root, actor)
-    let prints = await initialMap(p, await sessionSnapshot(p))
-    return async (raw: Record<string, unknown> = {}) => {
-      const out = await TOOLS.find(t => t.name === 'shift_read')!.run(
-        { name: 'map', ...raw },
-        {
-          ...main(() => project(root, actor)),
-          updateMap: async change => {
-            prints = { ...prints, cursor: change(prints.cursor) }
-          },
-        },
-      )
-      if ('deny' in out) throw Error(out.deny)
-      return out.result
-    }
-  }
+  const reader = (actor: string) => mapReader(root, actor)
   const empty = await reader('empty')
   await writeFile(settings, '[docs]\ndirs=[]\nshadow=["manual"]\nstartup_tokens=64\n')
   expect(await empty()).toContain('manual/')

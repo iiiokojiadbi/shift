@@ -24,6 +24,7 @@ export type SessionSnapshot = {
   presentation?: ShadowPresentation
   observed?: string
   supplement?: string
+  assetRoots?: string[]
 }
 
 type SessionOptions = { refresh?: boolean | 'observe'; role?: 'main' | 'worker'; contextOnly?: boolean }
@@ -54,6 +55,7 @@ export async function readWorkerContext(project: Project, previous?: WorkerWatch
     shadow: snapshot,
     presentation,
     supplement,
+    assetRoots,
   } = await sharedRecords(project, 'worker', allowed, 'observe', {
     reuseFiles,
     contextOnly: profile === 'context',
@@ -69,7 +71,7 @@ export async function readWorkerContext(project: Project, previous?: WorkerWatch
   const freshCursor = () =>
     reuseFiles || profile === 'context'
       ? undefined
-      : deliveredMap(shared.find(file => file.name === 'map')?.text ?? '', presentation?.full, supplement)
+      : deliveredMap(shared.find(file => file.name === 'map')?.text ?? '', presentation?.full, supplement, assetRoots)
   if (changes.watch && !reuseFiles && (!previous || previous.replaced || previous.root !== project.root) && profile !== 'context')
     changes.watch.cursor = freshCursor()
   return { ...workerContext(project.settings, shared, profile), ...changes, freshCursor }
@@ -164,6 +166,7 @@ async function sharedRecords(
     shadow: snapshot,
     observed: map && 'observed' in map ? map.observed : undefined,
     supplement: map && 'supplement' in map ? map.supplement : undefined,
+    assetRoots: map && 'assetRoots' in map ? map.assetRoots : undefined,
     presentation: map && 'presentation' in map ? map.presentation : undefined,
   }
 }

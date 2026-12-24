@@ -207,7 +207,13 @@ export async function mappedSource(
   if (source === null) throw new Error(shadow ? SHADOW_PATH_ERROR : `Not found: ${recordLabel(path, project.settings.files)}.`)
   const view = map ? await presentedMap(project, source, { allowed, agent: true, issued }) : undefined
   const text = view?.text ?? (role && path === project.settings.files.owner ? ownerForSession(source, role) : source)
-  return { text, locations: view?.locations, shadow: shadow ? shadowMode(path) : (false as const), hints: shadow?.[path]?.hints }
+  return {
+    text,
+    locations: view?.locations,
+    collections: view?.collections,
+    shadow: shadow ? shadowMode(path) : (false as const),
+    hints: shadow?.[path]?.hints,
+  }
 }
 
 export async function readMapped(project: Project, input: string, section?: string, role?: 'main' | 'worker'): Promise<string> {

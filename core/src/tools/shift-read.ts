@@ -133,6 +133,7 @@ async function readNamed(p: Project, raw: Record<string, unknown>, call: ReadAcc
           raw.full === true,
           raw.missing as string | undefined,
           'locations' in source ? source.locations : undefined,
+          'collections' in source ? source.collections : undefined,
         ),
       }
     }

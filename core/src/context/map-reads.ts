@@ -1,16 +1,22 @@
+import { assetLine } from '../documents/entries'
 import { mapBounds, mapParts } from '../documents/map-format'
 import { textFingerprint } from '../markdown'
+import { dirname } from '../paths'
 import { agentName } from '../records/names'
 
 // The observer tracks file changes. This cursor tracks only map entries returned
 // to one history. No source text or former hint bodies go into the checkpoint.
-export type MapCursor = { hashes: Record<string, number>; missing: string[]; unseen?: string[] }
+export type MapCursor = { hashes: Record<string, number>; missing: string[]; unseen?: string[]; assetRoots?: string[] }
 export type MapUpdate = (change: (current?: MapCursor) => MapCursor | undefined) => Promise<void>
+
+// A manually listed root file can have the same name as a mark or a cursor key.
+function pathKey(path: string) {
+  return path === '@rules' || path === '__proto__' || path.startsWith('#') ? 'path:' + path : path
+}
 
 function supplementKey(line: string) {
   const path = /^- (?:File|Folder|Path) `([^`]+)`/.exec(line)?.[1]
-  // A manually listed root file can have the same name as a mark or a cursor key.
-  if (path) return path === '@rules' || path === '__proto__' || path.startsWith('#') ? 'path:' + path : path
+  if (path) return pathKey(path)
   return /^- (#\d+)\b/.exec(line)?.[1]
 }
 
@@ -42,7 +48,7 @@ function foldedHash(row: string, numberHidden: boolean) {
   const body = row.replace(/^( +- )[a-z]+\d* /gm, '$1')
   return numberHidden ? -1 - textFingerprint(body.replace(/^- \d+ /, '- ')) : textFingerprint(body)
 }
-export function deliveredMap(text: string, fullDocs?: string, fullAnnotations?: string): MapCursor {
+export function deliveredMap(text: string, fullDocs?: string, fullAnnotations?: string, assetRoots?: string[]): MapCursor {
   const shown = parts(text)
   const all = new Map(shown)
   if (fullDocs) {
@@ -57,6 +63,7 @@ export function deliveredMap(text: string, fullDocs?: string, fullAnnotations?: 
     if (id) all.set(id, line)
   }
   return {
+    ...(assetRoots?.length ? { assetRoots } : {}),
     unseen: [...all.keys()].filter(key => !shown.has(key)),
     hashes: Object.fromEntries(
       [...all].map(([key, row]) => [
@@ -101,12 +108,89 @@ export function addressRows(update: MapUpdate | undefined, missing?: string) {
   }
 }
 
+// A summary acknowledges a change in membership. Only a named row
+// counts as delivery of the file itself.
+function collectionChanges(
+  collections: ReadonlyMap<string, string> | undefined,
+  entries: Map<string, string>,
+  before: Record<string, number>,
+  unseen: Set<string>,
+  previousRoots?: string[],
+) {
+  const groups = new Map<string, { added: string[]; removed: number }>()
+  function group(folder: string) {
+    let row = groups.get(folder)
+    if (!row) {
+      row = { added: [], removed: 0 }
+      groups.set(folder, row)
+    }
+    return row
+  }
+  // Plain folder counts cover only direct children. Keep just the roots
+  // which also covered nested assets, never a second copy of their members.
+  const roots = new Set<string>()
+  for (const [path, folder] of collections ?? []) {
+    if (path.indexOf('/', folder.length) >= 0) roots.add(folder)
+    const key = pathKey(path)
+    if (!Object.hasOwn(before, key) && entries.has(key)) group(folder).added.push(path)
+  }
+  // Removed paths no longer occur in the live inventory. Recognize a plain
+  // asset by its original fingerprint and look up its former folder in the
+  // same checkpoint. Never disclose a previously hidden path on removal.
+  const priorRoots = new Set(previousRoots)
+  let unnamed = 0
+  for (const key of unseen) {
+    if (entries.has(key)) continue
+    const path = display(key)
+    if (before[key] !== textFingerprint(assetLine(path))) continue
+    // A loose folder vanishes from the map when only one member remains.
+    // That unseen member can disappear on a later refresh.
+    let owner: string | undefined
+    const parent = dirname(path)
+    for (let dir = parent; dir !== '.' && dir !== '/'; dir = dirname(dir)) {
+      const folder = dir + '/'
+      if (dir !== parent && !priorRoots.has(folder)) continue
+      const prior = pathKey(folder)
+      if (!Object.hasOwn(before, prior)) continue
+      if (!unseen.has(prior)) owner = folder
+      break
+    }
+    if (owner) group(owner).removed++
+    else unnamed++
+  }
+  const folded = new Set<string>()
+  const summaries: string[] = []
+  for (const [folder, { added, removed }] of groups) {
+    const root = 'Assets `' + folder + '`'
+    const lost = removed ? ' -' + removed : ''
+    if (added.length > 1) {
+      let common = dirname(added[0]!) + '/'
+      let listLength = 0
+      for (const path of added) {
+        while (common.length > folder.length && !path.startsWith(common)) common = dirname(common.slice(0, -1)) + '/'
+        if (listLength) listLength += '\n\n'.length
+        listLength += 'Added\n'.length + entries.get(pathKey(path))!.length
+      }
+      const summary = root + ' +' + added.length + lost + ' · names folded. Use missing=' + JSON.stringify(common) + ' or an exact path.'
+      if (summary.length < listLength) {
+        summaries.push(summary)
+        for (const path of added) folded.add(pathKey(path))
+        continue
+      }
+    }
+    if (removed) summaries.push(root + lost + ' unseen')
+  }
+  if (unnamed) summaries.push('Assets -' + unnamed + ' unseen')
+  return { folded, summaries, assetRoots: [...roots] }
+}
+
 export async function readMap(
   text: string,
   update: MapUpdate | undefined,
   full: boolean,
   missing?: string,
   locations?: Map<string, string[]>,
+  collections?: ReadonlyMap<string, string>,
 ) {
   const entries = parts(text)
   const current = hashes(entries)
@@ -133,10 +217,16 @@ export async function readMap(
         unseen.delete(key)
       }
       result = rows.join('\n\n') || 'No missing entries for this selection.'
-      return rows.length ? { hashes: saved, missing: [...gaps], unseen: [...unseen] } : previous
+      return rows.length ? { ...previous, hashes: saved, missing: [...gaps], unseen: [...unseen] } : previous
     }
+    const { folded, summaries, assetRoots } = collectionChanges(collections, entries, before, unseen, previous?.assetRoots)
     const lines = []
     for (const [key, row] of entries) {
+      if (folded.has(key)) {
+        gaps.add(key)
+        unseen.add(key)
+        continue
+      }
       if (gaps.has(key) && before[key] === foldedHash(row, (before[key] ?? 0) < 0)) {
         current[key] = before[key]!
         continue
@@ -150,10 +240,11 @@ export async function readMap(
         gaps.delete(key)
         if (!unseen.delete(key)) lines.push('Removed from map: ' + display(key))
       }
+    for (const summary of summaries) lines.push(summary)
     result = lines.join('\n\n') || 'Map is up to date.'
     if (gaps.size) result += '\n' + gaps.size + ' folded entries. Use missing with a path, folder/ or "*".'
     if (!lines.length && previous && gaps.size === previous.missing.length) return previous
-    return { hashes: current, missing: [...gaps], unseen: [...unseen] }
+    return { hashes: current, missing: [...gaps], unseen: [...unseen], ...(assetRoots.length ? { assetRoots } : {}) }
   })
   return result
 }

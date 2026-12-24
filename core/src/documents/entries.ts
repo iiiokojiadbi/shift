@@ -77,10 +77,15 @@ async function descriptions(p: Project) {
   return labels
 }
 
-export type Listing = { path: string; text: string; folded?: boolean }
+export type Listing = { path: string; text: string; collection?: string }
 
-function listing(kind: 'Path' | 'Folder' | 'File', path: string, description = '', folded = false): Listing {
-  return { path, text: '- ' + kind + ' `' + path + '`' + (description ? ' — ' + description : ''), folded }
+export function assetLine(path: string) {
+  return '- File `' + path + '`'
+}
+
+function listing(kind: 'Path' | 'Folder' | 'File', path: string, description = '', collection?: string): Listing {
+  const label = kind === 'File' ? assetLine(path) : '- ' + kind + ' `' + path + '`'
+  return { path, text: label + (description ? ' — ' + description : ''), collection }
 }
 
 function quantity(files: string[], other = false) {
@@ -122,12 +127,12 @@ function groupEntries(assets: string[], labels: Map<string, string>, roots: stri
     const other = files.filter(path => !labels.has(path))
     const detail = ' · ' + quantity(files) + (other.length && other.length < files.length ? ' (' + quantity(other, true) + ')' : '')
     described.push(listing('Folder', folder, labels.get(folder)! + detail))
-    for (const path of other) described.push(listing('File', path, '', true))
+    for (const path of other) described.push(listing('File', path, '', folder))
   }
   for (const [folder, files] of loose) {
     const fold = files.length > 1 && !labels.has(folder)
     if (fold) missing.push(listing('Folder', folder, quantity(files)))
-    for (const path of files) missing.push(listing('File', path, '', fold))
+    for (const path of files) missing.push(listing('File', path, '', fold ? folder : undefined))
   }
   const order = (a: Listing, b: Listing) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0)
   return { paths: paths.sort(order), described: described.sort(order), missing: missing.sort(order), unsigned, folders: loose.size }

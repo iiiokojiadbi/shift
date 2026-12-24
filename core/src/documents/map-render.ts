@@ -43,7 +43,9 @@ type MapView = {
   observed?: string
   presentation?: ShadowPresentation
   supplement?: string
+  assetRoots?: string[]
   locations?: Map<string, string[]>
+  collections?: Map<string, string>
 }
 
 async function startupDocuments(
@@ -259,6 +261,8 @@ export async function presentedMap(
             annotations: 'Check unavailable.',
             complete: '',
             locations: new Map<string, string[]>(),
+            collections: new Map<string, string>(),
+            assetRoots: [],
             paths: '',
             described: '',
             missing: '',
@@ -325,7 +329,15 @@ export async function presentedMap(
     result = orderMap(result, extra)
   }
   if (!arrow || !links?.length || !linkTag)
-    return { text: result, observed: snapshot ? undefined : text, presentation, supplement, locations: extra?.locations }
+    return {
+      text: result,
+      observed: snapshot ? undefined : text,
+      presentation,
+      supplement,
+      locations: extra?.locations,
+      collections: extra?.collections,
+      assetRoots: extra?.assetRoots,
+    }
   const lines = result.split('\n')
   for (const [i, line] of lines.entries()) {
     if (/^ +↳ /.test(line)) lines[i] = visibleMapText(line, linkTag, id => arrow(i, links[id]!))
