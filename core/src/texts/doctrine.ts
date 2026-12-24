@@ -145,7 +145,7 @@ Check the result against the request. Can the next reader find the corrected ins
 
 ### If the project uses cases and ideas
 
-An idea is a possibility to explore later. Use sft idea. ${CASE_READING} Check cases.language with sft settings --json. Use sft case list, then sft case show ID --json. Save at the current revision. Use sft web --no-open for a workspace URL. Run sft for the command map or sft case edit --help for examples. Shift works without the CLI or a case.`
+An idea is a possibility to explore later. Use sft idea. ${CASE_READING} When delegating work on a tracked case, give the helper its ID. Check cases.language with sft settings --json. Use sft case list, then sft case show ID --json. Save at the current revision. Use sft web --no-open for a workspace URL. Run sft for the command map or sft case edit --help for examples. Shift works without the CLI or a case.`
 
 export const LETTER_FORMAT = `Use four ## headings. Write "none" for empty sections.
 
