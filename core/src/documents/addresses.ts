@@ -235,11 +235,15 @@ export async function observeAddressSource(project: Project, path: string, text:
   await withAddresses(project, new Map([[path, source]]), () => {}).catch(() => {})
 }
 
+export function validAddress(id: unknown): id is string {
+  return typeof id === 'string' && /^[1-9]\d*(?:[a-z]+(?:[1-9]\d*)?)?$/.test(id) && Number.isSafeInteger(parseInt(id, 10))
+}
+
 export async function addressTargets(project: Project, ids: unknown, partial = false): Promise<Target[]> {
   if (!hasAddresses(project) || !Array.isArray(ids) || !ids.length) throw Error(unavailableID)
   const valid: string[] = []
   for (const id of ids) {
-    if (typeof id === 'string' && /^[1-9]\d*(?:[a-z]+(?:[1-9]\d*)?)?$/.test(id) && Number.isSafeInteger(parseInt(id, 10))) valid.push(id)
+    if (validAddress(id)) valid.push(id)
     else if (!partial) throw Error(unavailableID)
   }
   if (!valid.length) return []
@@ -303,7 +307,12 @@ type Notice = {
 
 // Batch registry access for an observation, including a branch switch. Only
 // the observer's own prior fingerprints determine which addresses to send.
-export async function addAddresses(p: Project, lines: string[], notices: Notice[]) {
+export async function addAddresses(
+  p: Project,
+  lines: string[],
+  notices: Notice[],
+  fallback = 'Refresh doc_outline for current addresses.',
+) {
   if (!hasAddresses(p) || !notices.length) return
   try {
     const additions = await withAddresses(p, new Map(notices.map(n => [n.path, n.source])), files =>
@@ -349,11 +358,11 @@ export async function addAddresses(p: Project, lines: string[], notices: Notice[
     // A competing edit to one document must not suppress the other
     // receipts or leave unrelated retirements unobserved.
     if (error instanceof StaleAddressSource && notices.length > 1 && notices.every(n => n.direct || n.index < 0)) {
-      for (const notice of notices) await addAddresses(p, lines, [notice])
+      for (const notice of notices) await addAddresses(p, lines, [notice], fallback)
       return
     }
     // A successful source write must not be reported as a failed edit.
-    for (const { index } of notices) if (index >= 0) lines[index] += '\n  Refresh doc_outline for current addresses.'
+    for (const { index } of notices) if (index >= 0) lines[index] += '\n  ' + fallback
   }
 }
 

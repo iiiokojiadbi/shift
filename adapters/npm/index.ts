@@ -155,7 +155,7 @@ export default function shift(pi: ExtensionAPI): void {
       if ((await profile) !== 'off') return workerTool(event, ctx)
     })
     pi.on('session_compact', worker.clear)
-    pi.on('session_tree', worker.clear)
+    pi.on('session_tree', () => worker.invalidate())
     pi.on('before_agent_start', async (_, ctx) => {
       if ((await profile) !== 'off') return worker.prompt(ctx)
     })

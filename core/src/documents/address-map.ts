@@ -25,7 +25,14 @@ export function addressSources(paths: Iterable<string>, snapshot: ShadowIndex, k
   return sources
 }
 
-export function addressedEntry(path: string, entry: string, source: AddressSource, file: FileAddresses | undefined, select: boolean) {
+export function addressedEntry(
+  path: string,
+  entry: string,
+  source: AddressSource,
+  file: FileAddresses | undefined,
+  select: boolean,
+  contextOnly = false,
+) {
   const [header, ...lines] = entry.split('\n')
   const knowledge = knowledgePath(path)
   const first = !file
@@ -70,7 +77,7 @@ export function addressedEntry(path: string, entry: string, source: AddressSourc
     const code = file.code(name, false)
     result.push('  '.repeat(1 + depth) + '- ' + (code || '·') + ' ' + local + (summary ? '\\' : ''))
   }
-  if (visible) result.splice(1, 0, `  selective · ${count} sections · ${hidden} hidden · doc_outline`)
+  if (visible) result.splice(1, 0, `  selective · ${count} sections · ${hidden} hidden${contextOnly ? '' : ' · doc_outline'}`)
   return result.join('\n')
 }
 

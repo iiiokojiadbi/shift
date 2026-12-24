@@ -11,6 +11,7 @@ import { observeSources, type SourceWatch } from '../records/sources'
 import { sourceOf } from '../records/working'
 import { documentationSwitch } from '../texts/prompts'
 import type { SessionFile } from '../types'
+import type { WorkerProfile } from './instructions'
 import { changeSuggestions, type DocumentEvents, retainPending, shownReviews, type SuggestionCursor, type Suggestions } from './suggestions'
 
 // Keep the deadline with the live observation only. A cold hook or restored
@@ -171,7 +172,7 @@ export async function workerChanges(
   previous?: WorkerWatch,
   allowed = workerAccess(project),
   current?: ShadowIndex,
-  editor = false,
+  profile: WorkerProfile = 'read',
 ) {
   const sameProject = previous?.root === project.root
   const old = sameProject && !previous.replaced ? previous.files : undefined
@@ -232,7 +233,7 @@ export async function workerChanges(
             !path.startsWith(`${KNOWLEDGE}/`) &&
             (entry.navigation !== undefined) !== !!snapshot,
         )
-    if (switched) rows.push(documentationSwitch(mode))
+    if (switched) rows.push(documentationSwitch(mode, profile !== 'context'))
     for (const [path, entry] of Object.entries(files)) {
       const prior = old[path]
       const index = rows.length
@@ -247,7 +248,7 @@ export async function workerChanges(
         )
       } else if (prior.navigation !== undefined && prior.navigation !== entry.navigation)
         rows.push(`~ ${recordLabel(path, settings)} — navigation changed`)
-      if (editor && !switched && snapshot?.[path]?.shape) {
+      if (profile === 'edit' && !switched && snapshot?.[path]?.shape) {
         const titles = prior && shownReviews(prior.pending, entry.pending)
         if (titles?.length) {
           events.set(path, 'review')
@@ -289,7 +290,7 @@ export async function workerChanges(
       }
     }
   }
-  await addAddresses(project, rows, addresses)
+  await addAddresses(project, rows, addresses, profile === 'context' ? 'Ask the main agent for current addresses.' : undefined)
   const watch: WorkerWatch = { root: project.root, files, mode }
   if (sameProject && previous.suggested) watch.suggested = retainPending(previous.suggested, files)
   if (sameProject && previous.introPending) watch.introPending = true

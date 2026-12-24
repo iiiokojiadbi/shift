@@ -1448,6 +1448,86 @@ test.skipIf(process.platform === 'win32')('a dangling glossary link occupies the
   expect((await project(root)).settings.files.glossary).toBe('.shift/GLOSSARY.md')
 })
 
+test('a fresh map points both readers to unresolved hints after the change notice leaves history', async () => {
+  const root = await scratch('review-history')
+  await begin(root)
+  const path = 'manual.md'
+  const file = join(root, path)
+  await writeFile(join(root, '.shift/settings.toml'), '[docs]\ndirs=[]\nshadow=["manual.md"]\n')
+  const version = (value: string) => '## Recovery\n\n' + value
+  await writeFile(file, version('First policy'))
+  const save = async (replacement: string) => {
+    const { revision } = JSON.parse(await edit(root, { action: 'prepare', path, sections: ['Recovery'] }))
+    await edit(root, { action: 'annotate', path, section: 'Recovery', revision, replacement })
+  }
+  await save('Old advice')
+  const p = await project(root)
+  const start = await sessionSnapshot(p)
+  const main = await initialMap(p, start)
+  const worker = await readWorkerContext(p)
+  const original = start.files.find(f => f.name === 'map')!.text
+  const id = original.match(/- (\d+) `manual.md`/)![1]! + 'a'
+  expect(original).toContain('Old advice')
+  await writeFile(file, version('Second policy'))
+  const notice = await currentMap(p, main)
+  expect(notice.note).toContain('needs review')
+  // A cancelled delivery leaves the old checkpoint in place.
+  expect((await currentMap(p, main)).note).toBe(notice.note)
+  expect((await currentMap(p, notice.prints)).note).toBe('')
+  expect((await readWorkerContext(p, worker?.watch))?.notice).toContain('needs review')
+  const fresh = await sessionSnapshot(p)
+  const block = fresh.files.find(f => f.name === 'map')!.text
+  for (const text of [block, (await readWorkerContext(p))?.text, await readMapped(p, '.shift/SHIFT.md', undefined, 'worker')]) {
+    expect(text).toContain('Hints to review: 1 · doc_outline')
+    expect(text).not.toMatch(/Old advice|First policy|Second policy/)
+  }
+  expect((await currentMap(p, await initialMap(p, fresh))).note).toBe('')
+  for (const editable of [true, false]) {
+    const sub = registerSub(await project(root, 'child'), editable)
+    const run = (name: string, input: Record<string, unknown>) =>
+      sub.run(
+        TOOLS.find(row => row.name === name)!,
+        input,
+      )
+    expect(await run('doc_outline', { path })).toMatchObject({ result: expect.stringContaining('Recovery — needs review') })
+    expect(await run('shift_read', { ids: [id] })).toMatchObject({ result: expect.stringContaining('Second policy') })
+  }
+  expect((await readWorkerContext(p))?.text).toContain('Hints to review: 1')
+  await save('Updated advice')
+  const checked = await readWorkerContext(p)
+  expect(checked?.text).not.toContain('Hints to review:')
+  await writeFile(file, version('Third policy'))
+  const again = await readWorkerContext(p, checked?.watch)
+  expect(again?.notice).toContain('needs review')
+  expect(again?.text).not.toContain('Updated advice')
+  expect(original).toContain('Old advice')
+}, 15000)
+
+test('a context-only child can report pending hints without Shift tools after history replacement', async () => {
+  const { root, write, annotate } = await addressing('context-review')
+  await write('# Guide\n## Start\nRun this')
+  await annotate('Guide → Start')
+  const child = registerShift({ knowledge: { role: 'worker', tools: false, notifyChanges: true, project: () => project(root) } })
+  expect(await child.tools()).toEqual([])
+  const initial = await child.context()
+  await write('# Guide\n## Start\nStop here')
+  execFileSync('git', ['init', '-q', root])
+  const same = await child.context(structuredClone(initial?.memory))
+  expect(same?.text).toBe(initial?.text)
+  expect(same?.notice).toContain('needs review')
+  expect(same?.notice).not.toMatch(/doc_outline|shift_read/)
+  expect(same?.notice).toContain('main agent')
+  const fresh = await child.context()
+  expect(fresh?.text).toContain('Hints to review: 1')
+  expect(fresh?.text).not.toMatch(/doc_outline|shift_read|See details/)
+  await writeFile(join(root, '.shift/settings.toml'), '[docs]\ndirs=[]\nshadow=["docs"]\nstartup_tokens=64\n')
+  await write('# Guide\n## Start\nStop here\n' + Array.from({ length: 80 }, (_, i) => '## Section ' + i).join('\n'))
+  const folded = await child.context()
+  expect(folded?.text).toContain('main agent')
+  expect(folded?.text).toMatch(/Review hints|Hints to review/)
+  expect(folded?.text).not.toMatch(/doc_outline|shift_read|See details|Section 79/)
+}, 15000)
+
 test('Shadow Docs keeps review candidates separate from reads and notifies each observer once', async () => {
   const root = await scratch('shadow-review')
   await begin(root)
@@ -2061,6 +2141,11 @@ test('preparation and change notices omit issued addresses when Git no longer pr
   const notice = await editor.context(worker?.memory)
   expect(notice?.notice).toContain(path + ' — Guide → Start — needs review')
   expect(notice?.notice).not.toContain('IDs ')
+  for (const role of ['main', 'worker'] as const) {
+    const full = await readMapped(p, '.shift/SHIFT.md', undefined, role)
+    expect(full).toContain('Hints to review: 1 · doc_outline')
+    expect(full).not.toContain('See details')
+  }
   const report = await prepareShift(p)
   expect(report).toContain('docs/guide.md → Guide → Start')
   expect(report).not.toContain('1b docs/guide.md')

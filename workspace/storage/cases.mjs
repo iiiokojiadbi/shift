@@ -108,7 +108,15 @@ function boardSnapshot(db, { archived, previous }) {
   if (tag === previous) return { tag, rows: null }
   const rows = []
   if (!db) return { tag, rows }
+  // Filters and archiving a child must not change an epic's progress.
+  const children = new Map()
   for (const { value: row } of db.getRange(range)) {
+    if (row.parent) {
+      const count = children.get(row.parent) ?? { done: 0, total: 0 }
+      count.total++
+      if (row.status === statusValues.done) count.done++
+      children.set(row.parent, count)
+    }
     if (row.archived !== !!archived) continue
     const { id, title, status, revision, updatedAt } = row
     const checks = row.kind === 'epic' ? [] : criteria(row.criteria)
@@ -124,6 +132,9 @@ function boardSnapshot(db, { archived, previous }) {
       total: checks.length,
       done: checks.filter(c => c.done).length,
     })
+  }
+  for (const row of rows) {
+    if (row.kind === 'epic' && children.has(row.id)) row.cases = children.get(row.id)
   }
   return { tag, rows }
 }

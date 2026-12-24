@@ -31,7 +31,8 @@ export const SERVER_HINT =
 export const UPGRADE_NOTE =
   'Before other work, run shift_setup(section="migration") and shift_guide(section="migration"). Reconcile any waiting letter with the board. Complete the safe migration steps now. Once verified, prepare the shift, save a fresh letter preserving the original request and shift with after and review even before a hint.'
 
-export function documentationSwitch(mode: string) {
+export function documentationSwitch(mode: string, tools = true) {
+  if (!tools && mode !== 'Native') return `Documentation switched to ${mode}. Ask the main agent for the current map.`
   return mode === 'Native'
     ? 'Documentation switched to Native. Use the project files directly.'
     : `Documentation switched to ${mode}. Refresh with ${READ_TOOL}(name="map").`

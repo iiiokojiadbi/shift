@@ -347,6 +347,50 @@ test('a missing shift linked in Markdown leaves the case board and a visible err
   assert.ok(await page.locator('.board').isVisible())
 })
 
+test('only epics show a bar and count all linked cases independently of checklist counts', async () => {
+  const { page, url, run } = await workspace()
+  const plan = run('case', 'create', 'Plan', '--kind', 'epic')
+  run('case', 'create', 'Empty plan', '--kind', 'epic')
+  run('case', 'create', 'Partial', '--parent', plan.id, '--criteria', '- [x] One\n- [ ] Two')
+  const done = run('case', 'create', 'Complete', '--parent', plan.id, '--status', 'Done')
+  run('case', 'archive', done.id, '--revision', String(done.revision))
+  await page.goto(url)
+  const card = title => page.locator('.card', { has: page.getByText(title, { exact: true }) })
+  await card('Partial').waitFor()
+  assert.equal(await card('Partial').locator('.progress').textContent(), '1/2')
+  assert.equal(await card('Plan').locator('.progress').textContent(), '1/2')
+  assert.equal(await page.locator('.criteria-track').count(), 1)
+  assert.equal(
+    await card('Plan')
+      .locator('.criteria-track span')
+      .evaluate(node => node.style.width),
+    '50%',
+  )
+  assert.equal(await card('Empty plan').locator('.progress').count(), 0)
+})
+
+test('epic progress follows moves and external edits without a revision change on the epic', async () => {
+  const { page, url, run } = await workspace()
+  const plan = run('case', 'create', 'Plan', '--kind', 'epic')
+  const child = run('case', 'create', 'Child', '--parent', plan.id)
+  await page.goto(url)
+  const epic = page.locator('.card[title="Plan"]')
+  const progress = async (label, width) => {
+    await epic.getByText(label, { exact: true }).waitFor({ timeout: 4000 })
+    assert.equal(await epic.locator('.criteria-track span').evaluate(node => node.style.width), width)
+  }
+  await progress('0/1', '0%')
+  await page.locator('.card[title="Child"]').dragTo(page.locator('[data-status=Done]'))
+  await progress('1/1', '100%')
+  const moved = run('case', 'show', child.id)
+  run('case', 'edit', child.id, '--revision', String(moved.revision), '--status', 'Hold')
+  await visibility(page, 'visible')
+  await progress('0/1', '0%')
+  run('case', 'create', 'Second', '--parent', plan.id)
+  await visibility(page, 'visible')
+  await progress('0/2', '0%')
+})
+
 test('all cases nests visible children with their epic across sorting, filters and archiving', async () => {
   const { page, run, url } = await workspace()
   const epic = run('case', 'create', 'Plan', '--kind', 'epic', '--status', 'Done')

@@ -10,7 +10,15 @@ export type MapItem = {
   description: 'current' | 'review' | 'missing'
   sizes?: DocumentSizes
 }
-export type MapBudget = { complete?: string; full: string; limit: number; items: MapItem[]; linkTag?: string }
+export type MapBudget = {
+  complete?: string
+  full: string
+  limit: number
+  items: MapItem[]
+  linkTag?: string
+  pending?: boolean
+  contextOnly?: boolean
+}
 export type StartupMap = {
   text: string
   tokens: number
@@ -27,7 +35,7 @@ const header = '## Documents'
 const directions =
   'Use doc_outline(path) for a file or folder, shift_read for the full map. (N) counts headings without a description. File and outline sizes are chars/tokens.'
 
-function compact(item: MapItem) {
+function compact(item: MapItem, contextOnly: boolean) {
   const { path, entry, virtual, headings, sizes, description } = item
   const [first, ...lines] = entry.split('\n')
   const selection = lines.find(line => line.startsWith('  selective · '))
@@ -35,7 +43,7 @@ function compact(item: MapItem) {
   const file = sizes
     ? ` · file ${sizes.file.characters}/${sizes.file.tokens} · outline ${sizes.outline.characters}/${sizes.outline.tokens}`
     : ''
-  const counts = `  ${headings} headings${virtual ? ` + ${virtual} virtual` : ''}${file}${status} · doc_outline`
+  const counts = `  ${headings} headings${virtual ? ` + ${virtual} virtual` : ''}${file}${status}${contextOnly ? '' : ' · doc_outline'}`
   // Keep a linked heading with its target. Never output a summary on its own.
   const groups: string[][] = []
   for (const line of lines) {
@@ -98,10 +106,13 @@ function compact(item: MapItem) {
 
 // Only paths that would otherwise disappear can draw on the fixed reserve.
 // Prefer naming each file, then group by folder, then fall back to the root.
-function overflowNotes(paths: string[]) {
+function overflowNotes(paths: string[], contextOnly: boolean) {
+  const action = contextOnly
+    ? 'Ask the main agent for missing paths.'
+    : 'Use doc_outline(path, filter, page) on a folder or "./". Flag noisy roots and suggest concise descriptions for useful entry points.'
   const prompt = `### Outside the startup budget
 
-${paths.length} document paths did not fit. Use doc_outline(path, filter, page) on a folder or "./". Flag noisy roots and suggest concise descriptions for useful entry points.`
+${paths.length} document paths did not fit. ${action}`
   const folders = new Map<string, number>()
   for (const path of paths) folders.set(dirname(path), (folders.get(dirname(path)) ?? 0) + 1)
   const list = (lines: string[]) => prompt + '\n' + lines.join('\n')
@@ -120,7 +131,10 @@ export function visibleMapText(text: string, tag: string, visit?: (id: number) =
 
 // Select from the visible Documents section after adding links. Entry costs
 // rank candidates. Only a count of the joined text can admit a plan.
-export function fitDocuments({ full, limit, items, complete: unfiltered, linkTag }: MapBudget, measure: Count): StartupMap {
+export function fitDocuments(
+  { full, limit, items, complete: unfiltered, linkTag, pending, contextOnly = false }: MapBudget,
+  measure: Count,
+): StartupMap {
   const count = linkTag ? (text: string) => measure(visibleMapText(text, linkTag)) : measure
   const tokens = count(full)
   const fullTokens = unfiltered ? count(unfiltered) : tokens
@@ -130,7 +144,7 @@ export function fitDocuments({ full, limit, items, complete: unfiltered, linkTag
     const text = `${header}\n\nSee full map for sources.`
     return { ...complete, text, tokens: count(text) }
   }
-  const rows = items.map(compact)
+  const rows = items.map(item => compact(item, contextOnly))
   const over = /^Pinned: /m.test(full) ? 'Over max_pinned. ' : ''
   // Consecutive addressed entries share one folder prefix even after folding.
   // Singletons and the final bare list keep a full path when that costs less.
@@ -148,7 +162,10 @@ export function fitDocuments({ full, limit, items, complete: unfiltered, linkTag
     }
     return lines
   }
-  const join = () => [header, over + directions, ...grouped()].join('\n\n')
+  // Bare paths and overflow groups omit individual review counts.
+  const reviews = pending ? 'Hints to review: shift_read(name="map"). ' : ''
+  const guidance = contextOnly ? (pending ? 'Hints to review. ' : '') + 'Ask the main agent for missing details.' : reviews + directions
+  const join = () => [header, over + guidance, ...grouped()].join('\n\n')
   const folded = () => rows.filter(r => r.text !== r.original).map(r => r.path)
   let cost = 0
   function check() {
@@ -187,7 +204,17 @@ export function fitDocuments({ full, limit, items, complete: unfiltered, linkTag
   }
   // Before using the reserve, try all paths with just a directory pointer.
   // Removing one complete row at a time must never add counters or headings.
-  let direction = over ? over + 'Use doc_outline(path).' : 'Use doc_outline(path) for files and folders.'
+  // The entire prefix must fit even at the 64-byte fallback limit.
+  function shortDirections(omitPins: boolean) {
+    if (omitPins) {
+      if (contextOnly) return pending ? 'Pins omitted. Review hints: main.' : 'Pins omitted. Ask main.'
+      return pending ? 'Pins omitted. Review hints: map.' : 'Pins omitted. Read map.'
+    }
+    if (contextOnly) return pending ? 'Review hints: ask main.' : 'Ask main for details.'
+    if (pending) return 'Review hints: read map.'
+    return over ? 'Use doc_outline(path).' : 'Use doc_outline(path) for files and folders.'
+  }
+  let direction = over + shortDirections(false)
   const list = () => {
     const prefix = [header, '', direction]
     const flat = [...prefix, ...rows.map(row => row.text).filter(Boolean)].join('\n')
@@ -199,7 +226,7 @@ export function fitDocuments({ full, limit, items, complete: unfiltered, linkTag
   // Announce any loss inside the base budget, never in the path reserve.
   const pinned = rows.filter(row => row.priority === 3)
   if (pinned.length && count(list()) > limit) {
-    direction = over + 'Pins omitted. Read map.'
+    direction = over + shortDirections(true)
     const order = pinned.map(row => ({ row, gain: weight(row.text) - weight(row.bare) })).sort((a, b) => b.gain - a.gain)
     let remaining = count(list())
     for (const { row, gain } of order) {
@@ -232,7 +259,7 @@ export function fitDocuments({ full, limit, items, complete: unfiltered, linkTag
   const paths = rows.filter(row => !row.text).map(row => row.path)
   const baseTokens = count(base)
   if (!paths.length) return { ...complete, text: base, tokens: baseTokens, folded: folded() }
-  for (const note of overflowNotes(paths)) {
+  for (const note of overflowNotes(paths, contextOnly)) {
     const text = base + '\n\n' + note
     if (count('\n\n' + note) > PATH_RESERVE) continue
     const tokens = count(text)

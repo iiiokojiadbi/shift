@@ -5,11 +5,20 @@ import { BOARD, LETTER } from '../../../core/test/data'
 import shift from '../omp'
 import type { CompactOptions, Entry, OmpPort } from '../omp/port'
 import { nodeStore, toolPath } from '../store'
+import { historyRuntime } from './native-history'
 import { cleanup, isolateClients, scratch } from './scratch'
 
 beforeAll(isolateClients)
 
-afterAll(cleanup)
+const bundled = nodeStore.archive
+beforeAll(async () => {
+  const native = await historyRuntime()
+  nodeStore.archive = native.run
+}, 60000)
+afterAll(async () => {
+  nodeStore.archive = bundled
+  await cleanup()
+})
 
 async function project(title: string) {
   const root = await scratch('omp')

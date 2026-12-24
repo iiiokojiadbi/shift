@@ -9,6 +9,7 @@ interface Card {
   id: string
   revision: number
   title: string
+  cases?: { done: number; total: number }
   done: number
   total: number
   status: string
@@ -113,57 +114,60 @@ function Board(props: BoardProps) {
         </h3>
         <div class="cards">
           <For each={items()} fallback={<p class="empty">{t('empty')}</p>}>
-            {row => (
-              <button
-                type="button"
-                class="card"
-                title={row.title}
-                draggable={moving().has(row) ? 'false' : 'true'}
-                disabled={moving().has(row)}
-                aria-busy={moving().has(row) ? 'true' : undefined}
-                onClick={() => open(row.id)}
-                onDragStart={e => {
-                  if (!e.dataTransfer) return
-                  dragging = row
-                  e.dataTransfer.effectAllowed = 'move'
-                  e.dataTransfer.setData('text/plain', row.id)
-                }}
-                onDragEnd={() => {
-                  dragging = undefined
-                  for (const el of document.querySelectorAll('.column.drop')) el.classList.remove('drop')
-                }}
-              >
-                <span class="meta">
-                  <span>
-                    {reference(row)}
-                    {moving().has(row) && ' ' + t('moving')}
-                  </span>
-                  {row.total > 0 && (
-                    <span class="progress">
-                      {icon(row.done === row.total ? 'check' : 'tasks')}
-                      {row.done}/{row.total}
+            {row => {
+              const progress = row.cases ?? row
+              return (
+                <button
+                  type="button"
+                  class="card"
+                  title={row.title}
+                  draggable={moving().has(row) ? 'false' : 'true'}
+                  disabled={moving().has(row)}
+                  aria-busy={moving().has(row) ? 'true' : undefined}
+                  onClick={() => open(row.id)}
+                  onDragStart={e => {
+                    if (!e.dataTransfer) return
+                    dragging = row
+                    e.dataTransfer.effectAllowed = 'move'
+                    e.dataTransfer.setData('text/plain', row.id)
+                  }}
+                  onDragEnd={() => {
+                    dragging = undefined
+                    for (const el of document.querySelectorAll('.column.drop')) el.classList.remove('drop')
+                  }}
+                >
+                  <span class="meta">
+                    <span>
+                      {reference(row)}
+                      {moving().has(row) && ' ' + t('moving')}
                     </span>
-                  )}
-                </span>
-                <strong>{row.title}</strong>
-                {row.total > 0 && (
-                  <span class="criteria-track" aria-hidden="true">
-                    <span style={{ width: `${(100 * row.done) / row.total}%` }} />
-                  </span>
-                )}
-                {(row.updatedAt || row.commentCount > 0) && (
-                  <span class="meta details">
-                    {row.updatedAt && <span>{date(row.updatedAt)}</span>}
-                    {row.commentCount > 0 && (
-                      <span>
-                        {icon('chat')}
-                        {row.commentCount}
+                    {progress.total > 0 && (
+                      <span class="progress">
+                        {icon(progress.done === progress.total ? 'check' : 'tasks')}
+                        {progress.done}/{progress.total}
                       </span>
                     )}
                   </span>
-                )}
-              </button>
-            )}
+                  <strong>{row.title}</strong>
+                  {row.cases && row.cases.total > 0 && (
+                    <span class="criteria-track" aria-hidden="true">
+                      <span style={{ width: `${(100 * row.cases.done) / row.cases.total}%` }} />
+                    </span>
+                  )}
+                  {(row.updatedAt || row.commentCount > 0) && (
+                    <span class="meta details">
+                      {row.updatedAt && <span>{date(row.updatedAt)}</span>}
+                      {row.commentCount > 0 && (
+                        <span>
+                          {icon('chat')}
+                          {row.commentCount}
+                        </span>
+                      )}
+                    </span>
+                  )}
+                </button>
+              )
+            }}
           </For>
         </div>
       </fieldset>
@@ -269,7 +273,11 @@ export function renderBoard(content: HTMLElement, props: BoardProps) {
         const previous = new Map(rows.map(row => [row.id, row]))
         return next.map(row => {
           const known = previous.get(row.id)
-          return known && known.revision >= row.revision ? known : row
+          if (!known || row.revision > known.revision) return row
+          // Child edits change the totals without changing the epic revision.
+          if (known.revision === row.revision && (known.cases?.done !== row.cases?.done || known.cases?.total !== row.cases?.total))
+            return row
+          return known
         })
       })
     },

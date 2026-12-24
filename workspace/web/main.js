@@ -622,6 +622,8 @@ function render(key, section, data, etag) {
         const saved = await api(`project/${id}/cases`, { action: 'update', input: { id: row.id, revision: row.revision, status } })
         if (selected !== id || views.active?.board !== board) return
         board.moved(saved)
+        // The server counts archived children too. Refresh the aggregate after a move.
+        if (row.parent) await refreshVisible(true)
       },
     })
     watch({ section, etag, board })

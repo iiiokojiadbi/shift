@@ -19,7 +19,7 @@ function cacheForMap(history) {
 const tick = 2000
 
 // Includes file and outline sizes measured with o200k_base. Bump when either representation changes.
-const indexVersion = 12
+const indexVersion = 13
 
 // Keep large outlines off SQLite overflow pages as far as possible. A scan
 // looks up adjacent keys repeatedly, even when none of the Markdown changed.

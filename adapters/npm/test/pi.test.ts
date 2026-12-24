@@ -89,6 +89,7 @@ function load(root: string, chars = 200_000, entries?: () => unknown[]) {
       getBranch: () => entries?.() ?? [...branch(chars), ...saved],
       getEntries: () => entries?.() ?? [...branch(chars), ...saved],
       getSessionId: () => 's1',
+      getSessionFile: (): string | undefined => undefined,
       buildSessionProjection: () => ({ messages: [] }),
     },
     getContextUsage: () => ({ tokens: chars / 4, contextWindow: 200_000 }),
@@ -754,6 +755,48 @@ test('a pi child process receives the map while keeping its own tools and system
     expect(child.saved).toEqual([])
     expect((await readdir(join(root, '.shift'))).sort()).toEqual(['GLOSSARY.md', 'SHIFT.md', 'USER.md'])
     expect(await load(await scratch('pi-child-cold')).on('context_with_system', { messages })).toBeUndefined()
+  } finally {
+    if (saved === undefined) delete process.env.SHIFT_PI_MAIN
+    else process.env.SHIFT_PI_MAIN = saved
+  }
+})
+
+test('a persisted pi child restores the delivered block until the branch replaces history', async () => {
+  const saved = process.env.SHIFT_PI_MAIN
+  try {
+    process.env.SHIFT_PI_MAIN = `parent:${process.cwd()}`
+    const root = await project({
+      '.shift/SHIFT.md': '# First map',
+      '.shift/settings.toml': '[docs]\ndirs=[]\nshadow=[]',
+      'docs/a.md': '# Topic',
+    })
+    const messages = [{ role: 'system', content: 'Original prompt', timestamp: 0 }]
+    const context = async (child: ReturnType<typeof load>) => JSON.stringify(await child.on('context_with_system', { messages }))
+    const first = load(root)
+    first.ctx.sessionManager.getSessionFile = () => join(root, 'session.jsonl')
+    const original = await context(first)
+    expect(original).toContain('First map')
+    expect(first.saved).toMatchObject([{ customType: 'shift:child-watch' }])
+    await writeFile(join(root, '.shift/SHIFT.md'), '# Changed map')
+    await writeFile(join(root, '.shift/settings.toml'), '[docs]\ndirs=[]\nshadow=["docs"]')
+    const branchEntries = [...first.saved]
+    const resumed = load(root, 0, () => branchEntries)
+    resumed.ctx.sessionManager.getSessionFile = first.ctx.sessionManager.getSessionFile
+    expect(resumed.tools.size).toBe(0)
+    const notice = JSON.stringify(await resumed.on('before_agent_start'))
+    expect(notice).toContain('~ map')
+    expect(notice).toContain('Documentation switched to Shadow Docs')
+    expect(notice).not.toMatch(/shift_read|doc_outline/)
+    expect(await context(resumed)).toBe(original)
+    expect(await resumed.on('before_agent_start')).toBeUndefined()
+    branchEntries.length = 0
+    await resumed.on('session_tree')
+    expect(await context(resumed)).toContain('Changed map')
+    branchEntries.push(...first.saved)
+    await resumed.on('session_tree')
+    expect(await context(resumed)).toBe(original)
+    await resumed.on('session_compact')
+    expect(await context(resumed)).toContain('Changed map')
   } finally {
     if (saved === undefined) delete process.env.SHIFT_PI_MAIN
     else process.env.SHIFT_PI_MAIN = saved

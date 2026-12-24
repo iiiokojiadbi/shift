@@ -371,6 +371,9 @@ export function anchorIndex(text, mode = true) {
   }
   function displaced(anchor, { first, after }, virtual) {
     const neighbor = (at, hash) => hash && rows[at] !== undefined && hash === digest(rows[at])
+    // An edited original and a surviving copy look just like a move
+    // when neither adjacent line was available at capture.
+    if (virtual && first !== anchor.first && !anchor.before && !anchor.next) return true
     const short = virtual && body(first, after).trim().length < 24
     return short
       ? anchor.before

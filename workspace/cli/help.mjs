@@ -116,6 +116,7 @@ export const commands = {
     'shadow-import',
   ],
   'shadow-toc': ['[--revision REV]', 'Preview or update existing contents lists in imported Markdown', 0, 0, 'shadow-toc'],
+  'docs mentions': ['ID', 'Find a short address in visible private hints and locate its current target', 1, 1, 'docs mentions 125b'],
   'docs check': ['', 'Audit visible Shadow Docs, local links, heading paths and code fences', 0, 0, 'docs check'],
   'docs review': ['[PATH [--from BEFORE]] [--search TEXT]', 'Find pending hints and inspect changes', 0, 1, 'docs review --json'],
   'docs confirm': [
@@ -221,7 +222,7 @@ const sections = [
       'unlink',
     ],
   ],
-  ['SHADOW DOCS', ['docs check', 'docs review', 'docs confirm']],
+  ['SHADOW DOCS', ['docs check', 'docs mentions', 'docs review', 'docs confirm']],
   ['PRIVATE BACKUPS', Object.keys(commands).filter(key => key.startsWith('backup '))],
   ['SESSION RECORDS', ['contexts', 'history']],
 ]
@@ -327,6 +328,10 @@ const examples = {
     'sft shadow-import --clean',
     'sft shadow-import --clean --revision REV',
     'After switching, preview any remaining changes with sft shadow-cleanup.',
+  ],
+  'docs mentions': [
+    'Include the generation suffix. Candidates can be examples or quoted errors. Pending hints are unverified.',
+    'Check the reason against the source. Use sft links PATH and sft sources PATH for declared relations.',
   ],
   'docs review': [
     'sft docs review --search "retry delay"',

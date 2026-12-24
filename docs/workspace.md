@@ -110,7 +110,7 @@ Run `sft` without arguments for a command map, `sft case` or `sft idea` for a gr
 
 Drag a case to another column. The destination changes color as you drag over it. The card shows **Moving…** while the server handles the request. Once confirmed, the card changes columns and both counts update together. To move a case with the keyboard, focus the card, press Enter, choose **Status** and save. You can use the same selector on a phone.
 
-Each column scrolls independently, keeping its status and count visible. Cards with acceptance criteria show the completed count and a progress bar. On phones the columns stack vertically. The board, list and archive share a filter bar that wraps as text grows. The list and archive also offer a status filter. **Reset filters** follows the last filter and can use the space to the right of the list. Sort by ID, last update or title. Older cases have no update timestamp until their next edit.
+Each column scrolls independently, keeping its status and count visible. Case cards show how many acceptance criteria are complete. An epic with linked cases shows a count and a progress bar. Each linked case marked **Done** counts once, including archived cases. Filters do not change that total. On phones the columns stack vertically. The board, list and archive share a filter bar that wraps as text grows. The list and archive also offer a status filter. **Reset filters** follows the last filter and can use the space to the right of the list. Sort by ID, last update or title. Older cases have no update timestamp until their next edit.
 
 In **All cases**, look for **New case** to the right of the first row on wide screens or above the list on smaller screens. On the board, it stays in the filter bar.
 

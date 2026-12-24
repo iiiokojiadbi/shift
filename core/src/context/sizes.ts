@@ -171,7 +171,11 @@ export async function contextSizes(
   project: Project,
   { level, role = 'main', workerProfile = 'read', details = true }: Options = {},
 ): Promise<SizeTree> {
-  const { files, shadow, presentation } = await sessionSnapshot(project, { refresh: false, role })
+  const { files, shadow, presentation } = await sessionSnapshot(project, {
+    refresh: false,
+    role,
+    contextOnly: role === 'worker' && workerProfile === 'context',
+  })
   const documents = shadow && presentation ? documentsReport(shadow, presentation, project.settings.docs) : undefined
   const worker = role === 'worker' ? workerContext(project.settings, files, workerProfile) : null
   const doctrine = worker?.observation.doctrine ?? sessionDoctrine(project.settings, level).doctrine

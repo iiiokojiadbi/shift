@@ -11,6 +11,7 @@ import {
   docsReview,
   editRecord,
   exportGlossary,
+  hintMentions,
   linkView,
   projectView,
   readableMap,
@@ -159,6 +160,18 @@ export async function execute() {
     return output(data, values.json)
   }
   if (key === 'glossary-export') return output(await exportGlossary(project, values.revision), values.json)
+  if (key === 'docs mentions') {
+    const report = await hintMentions(project, rest[0])
+    if (values.json) return output(report, true)
+    const { id, target, candidates, unavailable } = report
+    return [
+      id + ' — ' + (target ? [target.path + ':' + target.line, target.section].filter(Boolean).join(' → ') : 'Address unavailable'),
+      'Candidate mentions in private hints: ' + candidates.length + '. Check the reason against the source.',
+      ...candidates.map(row => [row.path, row.section || 'File description', row.state + ' hint: ' + row.hint].join(' → ')),
+      ...unavailable.map(path => 'Could not check hints: ' + path),
+      ...(target ? ['Declared relations: sft links PATH and sft sources PATH.'] : []),
+    ].join('\n')
+  }
   if (key === 'docs check') {
     const result = await checkDocs(project)
     if (values.json) return output(result, true)

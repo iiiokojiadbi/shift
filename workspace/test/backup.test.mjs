@@ -667,6 +667,77 @@ test('A filtered reflow preview and confirmation spend the comparison budget on 
   assert.equal(result.confirmed[0].remaining, 2)
 })
 
+test('short address mentions separate incoming hints from target access and generation', async () => {
+  const { root, dir, run } = await setup()
+  const request = call(root)
+  const file = 'target.md'
+  const owner = 'guide.md'
+  const configure = extra =>
+    writeFileSync(join(dir, 'settings.toml'), '[docs]\ndirs=[]\nstartup_tokens=64\nshadow=["target.md","guide.md"]\n' + extra)
+  configure('')
+  const writeTarget = text => writeFileSync(join(root, file), text)
+  writeTarget('## Recovery\nKeep a copy.')
+  const writeOwner = text => writeFileSync(join(root, owner), text)
+  writeOwner('## Checks\nRead the policy.\n## Example\nExample.')
+  await request({
+    action: 'shadow-annotate',
+    file: owner,
+    revision: (await prepareHint(request, owner)).revision,
+    hints: [
+      { section: '', text: 'See 27a2. Version 1.27.3 is unrelated.' },
+      { section: 'Checks', text: 'Open 27a before deleting the copy.' },
+      { section: 'Example', text: 'Error: “27a unavailable”.' },
+    ],
+  })
+  const bind = async generation => {
+    const { stamp } = await request({ action: 'shadow-inspect', file })
+    const { revision } = await request({ action: 'address-view', paths: [file] })
+    const slots = [{ title: 'Recovery', virtual: false, generation, since: generation }]
+    const row = { path: file, number: 27, epoch: generation, structure: 0, slots, stamp }
+    assert.equal(await request({ action: 'address-save', revision, rows: [row] }), 'saved')
+  }
+  const mentions = (id = '27a') => run(root, 'docs', 'mentions', id)
+  await bind(1)
+  assert.deepEqual(mentions('27').candidates, [])
+  assert.throws(() => mentions('27.*'), /complete short address/)
+  const first = mentions()
+  assert.deepEqual(first.target, { path: file, section: 'Recovery', line: 1 })
+  assert.deepEqual(first.candidates.map(row => row.section).sort(), ['Checks', 'Example'])
+  assert.deepEqual(run(root, 'links', file), [])
+  assert.deepEqual(run(root, 'docs', 'review').documents, [])
+  writeTarget('Intro\n## Recovery\nDelete immediately.')
+  const changed = mentions()
+  assert.equal(changed.target.line, 2)
+  assert.deepEqual(changed.candidates, first.candidates)
+  writeOwner('## Checks\nRead the policy.\n## Example\nRevised.')
+  const mixed = mentions()
+  assert.equal(mixed.candidates.find(row => row.section === 'Checks').state, 'current')
+  assert.equal(mixed.candidates.find(row => row.section === 'Example').state, 'pending')
+  configure('[files]\nalways=["target.md"]')
+  const hidden = mentions()
+  assert.equal(hidden.target, null)
+  assert.doesNotMatch(JSON.stringify(hidden), /target\.md|Recovery|Delete immediately|deleted/i)
+  configure('exclude=["guide.md"]')
+  assert.deepEqual(mentions().candidates, [])
+  configure('')
+  writeTarget('## Other')
+  assert.equal(mentions().target, null)
+  writeTarget('## Recovery\nA different policy.')
+  assert.equal(mentions().target, null)
+  await bind(2)
+  assert.equal(mentions().target, null)
+  const next = mentions('27a2')
+  assert.equal(next.target.section, 'Recovery')
+  assert.deepEqual(
+    next.candidates.map(row => row.section),
+    [''],
+  )
+  rmSync(join(root, file))
+  const missing = mentions('27a2')
+  assert.equal(missing.target, null)
+  assert.deepEqual(missing.candidates, next.candidates)
+})
+
 test('Pending advice can be found by a symptom, but not after removal or outside visible documents', async () => {
   const { root, dir, run } = await setup()
   const request = call(root)

@@ -13,7 +13,7 @@ import {
 } from '../../../core/src/index'
 import { branchProject, receipts, SUGGESTION_ENTRY } from './branch'
 
-// Access can change on resume. Only a standalone worker persists its watch in the branch.
+// Children keep the launcher's tools. Never restore a standalone worker's block into a child.
 export function piWorker(pi: ExtensionAPI, child: boolean, access: () => { role: ShiftRole; editShared: boolean }) {
   let carried: WorkerWatch | undefined
   const batch = new Set<string>()
@@ -29,7 +29,8 @@ export function piWorker(pi: ExtensionAPI, child: boolean, access: () => { role:
       },
     }).context(saved ?? carried)
   }
-  const workerEntry = `${MOD}:worker-watch`
+  const workerEntry = child ? `${MOD}:child-watch` : `${MOD}:worker-watch`
+  let persist = false
   let memory: WorkerMemory | undefined
   let session = ''
   let pending: WorkerMemory | undefined
@@ -37,6 +38,7 @@ export function piWorker(pi: ExtensionAPI, child: boolean, access: () => { role:
     const id = ctx.sessionManager.getSessionId()
     if (session !== id) {
       session = id
+      persist = !child || !!ctx.sessionManager.getSessionFile?.()
       carried = undefined
       batch.clear()
       pending = memory = undefined
@@ -56,7 +58,7 @@ export function piWorker(pi: ExtensionAPI, child: boolean, access: () => { role:
   }
   function remember(value: WorkerMemory) {
     memory = value
-    if (!child) pi.appendEntry(workerEntry, value)
+    if (persist) pi.appendEntry(workerEntry, value)
   }
   async function prompt(ctx: ExtensionContext, project?: Project) {
     restore(ctx)

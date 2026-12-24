@@ -22,13 +22,16 @@ export type SessionSnapshot = {
   presentation?: ShadowPresentation
 }
 
-type SessionOptions = { refresh?: boolean | 'observe'; role?: 'main' | 'worker' }
+type SessionOptions = { refresh?: boolean | 'observe'; role?: 'main' | 'worker'; contextOnly?: boolean }
 
 // A preview never retires hints. Hosts that already refreshed use 'observe'.
-export async function sessionSnapshot(project: Project, { refresh = true, role = 'main' }: SessionOptions = {}): Promise<SessionSnapshot> {
+export async function sessionSnapshot(
+  project: Project,
+  { refresh = true, role = 'main', contextOnly }: SessionOptions = {},
+): Promise<SessionSnapshot> {
   if (!project.settings.enabled || (await staleLayout(project)) !== null) return { files: [] }
   if (role === 'main' && refresh === true) await refreshDocs(project)
-  return sharedRecords(project, role, role === 'worker' ? workerAccess(project) : undefined, refresh ? 'observe' : 'map')
+  return sharedRecords(project, role, role === 'worker' ? workerAccess(project) : undefined, refresh ? 'observe' : 'map', { contextOnly })
 }
 
 export async function sessionFiles(project: Project, options?: SessionOptions) {
@@ -41,12 +44,15 @@ export type KnowledgeOptions = { tools?: boolean; notifyChanges?: boolean; editS
 export async function readWorkerContext(project: Project, previous?: WorkerWatch, options?: KnowledgeOptions, reuseFiles = false) {
   if (!project.started || !project.settings.enabled || (await staleLayout(project)) !== null) return null
   const allowed = workerAccess(project)
-  const { files: shared, shadow: snapshot } = await sharedRecords(project, 'worker', allowed, 'observe', reuseFiles)
   const profile = workerProfile(options)
+  const { files: shared, shadow: snapshot } = await sharedRecords(project, 'worker', allowed, 'observe', {
+    reuseFiles,
+    contextOnly: profile === 'context',
+  })
   const changes =
     options && !options.notifyChanges
       ? { watch: undefined, notice: '', persistWatch: false }
-      : await workerChanges(project, shared, previous, allowed, snapshot, profile === 'edit').catch(() => ({
+      : await workerChanges(project, shared, previous, allowed, snapshot, profile).catch(() => ({
           watch: previous,
           notice: '',
           persistWatch: false,
@@ -108,7 +114,7 @@ async function sharedRecords(
   role: 'main' | 'worker',
   allowed: ReturnType<typeof workerAccess> | undefined,
   mode: 'observe' | 'map',
-  reuseFiles = false,
+  { reuseFiles, contextOnly }: { reuseFiles?: boolean; contextOnly?: boolean },
 ): Promise<SessionSnapshot> {
   const { store, root, settings } = project
   const snapshot = settings.docs.shadow.length ? await shadowMapIndex(project, undefined, mode) : undefined
@@ -123,7 +129,7 @@ async function sharedRecords(
       // the rules outside the map and the individual document fingerprints.
       if (path === shift && snapshot && reuseFiles) return { path, text: withMap(text || null, '') }
       if (path === shift && (text !== null || settings.docs.shadow.length || extras.size))
-        return { path, ...(await presentedMap(project, text ?? '', { allowed, session: true, snapshot, extras })) }
+        return { path, ...(await presentedMap(project, text ?? '', { allowed, session: true, snapshot, extras, contextOnly })) }
       return { path, text: path === owner && text !== null ? ownerForSession(text, role) : text }
     }),
   )

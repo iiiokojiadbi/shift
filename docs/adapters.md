@@ -85,7 +85,7 @@ Each hooks file declares the state atoms it reads or writes. The engine's scan d
 
 ## pi
 
-The adapter marks its project in the environment inherited by child processes. A nested pi worker started there adds worker context to the model request and keeps the tool set supplied by its launcher. An independent chat gets its role from the launcher. A session entry preserves the worker role across compaction and resume. Forking before that entry starts a new runtime, which checks the source session file supplied by the host. An unavailable source on a known fork keeps the worker restriction.
+The adapter marks its project in the environment inherited by child processes. A nested pi worker started there adds worker context to the model request and keeps the tool set supplied by its launcher. A child with a saved session keeps its filtered block and change checkpoint on the branch, separately from standalone workers. Resuming that branch preserves the block until compaction. A child without a session file keeps the block only in memory. Children without Shift tools ask the main agent for missing map details. An independent chat gets its role from the launcher. A session entry preserves the worker role across compaction and resume. Forking before that entry starts a new runtime, which checks the source session file supplied by the host. An unavailable source on a known fork keeps the worker restriction.
 
 The [branch module](../adapters/npm/pi/branch.ts) resolves the active letter and pending delivery. The [worker module](../adapters/npm/pi/worker.ts) restores its own watch and acknowledges notices when the host accepts context or returns a tool result.
 

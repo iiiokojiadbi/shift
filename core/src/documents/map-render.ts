@@ -36,6 +36,7 @@ function shadowDocs(snapshot: ShadowIndex, targets: LinkTarget[]) {
 // Neither the full projection nor the index belongs in the persisted session.
 export type ShadowPresentation = { source: string; full: string; plan: StartupMap }
 
+type Projection = { session: boolean; linkTag?: string; contextOnly?: boolean }
 type MapView = { text: string; presentation?: ShadowPresentation }
 
 async function startupDocuments(
@@ -43,8 +44,7 @@ async function startupDocuments(
   { source, display, worker }: { source: string; display: string; worker: boolean },
   snapshot: ShadowIndex,
   knowledgeFiles: KnowledgeFile[],
-  session: boolean,
-  linkTag?: string,
+  projection: Projection,
 ): Promise<MapView> {
   // Charge the labels the reader will see. The observer still needs canonical paths and link text.
   const entries = mapParts(display).entries
@@ -56,7 +56,7 @@ async function startupDocuments(
         project,
         sources,
         async files => {
-          const view = await projectDocuments(project, source, snapshot, entries, sources, files, session, linkTag)
+          const view = await projectDocuments(project, source, snapshot, entries, sources, files, projection)
           const lines = view.text.split('\n')
           const { start, end } = mapBounds(lines)
           retainAddresses(lines.slice(start + 1, end).join('\n'), files)
@@ -74,7 +74,7 @@ async function startupDocuments(
       // Read-only projects and older archive runtimes keep path navigation.
     }
   }
-  return session ? projectDocuments(project, source, snapshot, entries, sources, new Map(), true, linkTag) : { text: source }
+  return projectDocuments(project, source, snapshot, entries, sources, new Map(), projection)
 }
 
 async function projectDocuments(
@@ -84,8 +84,7 @@ async function projectDocuments(
   entries: Map<string, string>,
   sources: Map<string, AddressSource>,
   files: Map<string, FileAddresses>,
-  session: boolean,
-  linkTag?: string,
+  { session, linkTag, contextOnly }: Projection,
 ): Promise<MapView> {
   const lines = source.split('\n')
   const { start, end } = mapBounds(lines)
@@ -97,15 +96,23 @@ async function projectDocuments(
   const formatted = new Map<string, string>()
   const selected = new Map<string, string>()
   const items: MapItem[] = []
+  let pending = false
   for (const [path, original] of entries) {
     const file = files.get(path)
     const info = sources.get(path)
-    const chosen = session && info?.hints?.selection ? addressedEntry(path, original, info, file, true) : undefined
+    const chosen = session && info?.hints?.selection ? addressedEntry(path, original, info, file, true, contextOnly) : undefined
     const whole = file && info ? addressedEntry(path, original, info, file, false) : original
-    formatted.set(path, whole)
-    const entry = chosen ?? whole
-    selected.set(path, entry)
+    // A new history may have lost the original change notice. Keep a
+    // route to the live outline without replaying the unverified advice.
     const row = snapshot[path]
+    const count = row?.hints?.reviews?.length ?? 0
+    if (count) pending = true
+    const mark = (entry: string) =>
+      count ? entry.replace(/^[^\n]+/, line => line + ` · Hints to review: ${count}${contextOnly ? '' : ' · doc_outline'}`) : entry
+    const fullEntry = mark(whole)
+    formatted.set(path, fullEntry)
+    const entry = chosen ? mark(chosen) : fullEntry
+    selected.set(path, entry)
     if (!row) continue
     items.push({
       path,
@@ -139,6 +146,8 @@ async function projectDocuments(
     ...(full !== startup ? { complete: full } : {}),
     items,
     limit: project.settings.docs.startupTokens,
+    pending,
+    contextOnly,
     linkTag,
   }
   let plan = await archiveCall<StartupMap>(project, { action: 'startup-map', budget }).catch(() => null)
@@ -190,6 +199,7 @@ export async function mapForObservation(project: Project, snapshot?: ShadowIndex
 type MapOptions = {
   allowed?: ReturnType<typeof workerAccess>
   session?: boolean
+  contextOnly?: boolean
   snapshot?: ShadowIndex
   agent?: boolean
   extras?: Map<string, string>
@@ -199,7 +209,7 @@ type MapOptions = {
 export async function presentedMap(
   project: Project,
   raw: string,
-  { allowed, session = false, snapshot, agent = false, extras, arrow }: MapOptions = {},
+  { allowed, session = false, contextOnly, snapshot, agent = false, extras, arrow }: MapOptions = {},
 ): Promise<MapView> {
   let knowledgeFiles: KnowledgeFile[] = []
   const targets: LinkTarget[] = []
@@ -244,7 +254,7 @@ export async function presentedMap(
   let result = display
   if ((session || agent) && snapshot) {
     const source = session && linked ? linked(false) : display
-    const view = await startupDocuments(project, { source, display, worker }, snapshot, knowledgeFiles, session, linkTag)
+    const view = await startupDocuments(project, { source, display, worker }, snapshot, knowledgeFiles, { session, linkTag, contextOnly })
     result = view.text
     presentation = view.presentation
   }

@@ -458,8 +458,8 @@ main {
 .criteria-track > span {
   display: block;
   border-radius: 2px;
-  height: 3px;
-  background: var(--line);
+  height: 4px;
+  background: var(--border);
 }
 .criteria-track {
   margin-top: 10px;

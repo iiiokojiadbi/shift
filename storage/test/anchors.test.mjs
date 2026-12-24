@@ -7,6 +7,28 @@ const note =
   'When you rotate the signing key, check every active session and invalidate credentials before publishing the fresh public certificate.'
 const section = (text, lines = '1') => ({ title, virtual: true, anchor: anchorIndex(text).capture(title, lines) })
 
+test('a surviving copy is a location, not evidence of a virtual move', () => {
+  const item = section(note)
+  const changed = note.replace('every', 'no')
+  const relocated = { location: 'moved', first: 2, after: 3, verified: false }
+  // A replacement followed by the old wording and a move after a new
+  // introduction can produce identical files. Neither has a saved neighbor.
+  assert.deepEqual(anchorIndex(changed + '\n\n' + note).locate(item), relocated)
+  assert.deepEqual(anchorIndex('New introduction\n\n' + note).locate(item), relocated)
+  const isolated = section('Intro\n\n' + note + '\n\nEnd', '3')
+  assert.equal(anchorIndex('Intro\n\n' + changed + '\n\n' + note + '\n\nEnd').locate(isolated).verified, false)
+  assert.equal(anchorIndex('New intro\n\n' + note + '\n\nEnd').locate(isolated).verified, true)
+  assert.equal(anchorIndex(note + '\n' + note).locate(item).location, 'ambiguous')
+  assert.equal(anchorIndex('Removed').locate(item).location, 'missing')
+  for (const passage of ['Yes', note]) {
+    const source = '## Policy\nApproval required\n' + passage
+    const selection = section(source, '3')
+    assert.equal(anchorIndex('Intro\n' + source).locate(selection).verified, true)
+    assert.equal(anchorIndex('Intro\n' + source.replace('required', 'forbidden')).locate(selection).verified, false)
+    assert.equal(anchorIndex('Intro\n' + source.replace('Policy', 'History')).locate(selection).verified, false)
+  }
+})
+
 test('Virtual sections separate identity, heading context, dependencies and exact duplicates', () => {
   const body = '# Live\nRead [guide].\n\n# Other\n[guide]: prod.md\n[unused]: v1'
   const item = section(body, '2')

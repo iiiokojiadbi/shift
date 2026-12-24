@@ -704,6 +704,15 @@ test('folded maps preserve the pin length warning even with the smallest budget'
   const items = [{ path, entry: mapParts(full).entries.get(path)!, description: 'missing' as const, headings: 120, virtual: 1 }]
   const count = (text: string) => new TextEncoder().encode(text).length
   for (const limit of [64, 256]) {
+    const child = fitDocuments({ full, items, limit, pending: true, contextOnly: true }, count)
+    expect(child.text).toMatch(/Review hints:.*main|Hints to review:?.*main/)
+    expect(child.text).not.toMatch(/doc_outline|shift_read/)
+    expect(child.tokens - child.reserveUsed).toBeLessThanOrEqual(limit)
+    const review = fitDocuments({ full, items, limit, pending: true }, count)
+    expect(review.text).toContain('Over max_pinned')
+    expect(review.text).toMatch(/Review hints:.*map|Hints to review:.*map/)
+    if (limit === 64) expect(review.text).toContain('Pins omitted')
+    expect(review.tokens - review.reserveUsed).toBeLessThanOrEqual(limit)
     const result = fitDocuments({ full, items, limit }, count)
     expect(result.text).toContain('Over max_pinned')
     expect(result.text).toContain(limit === 64 ? 'Pins omitted' : 'Restore the copy.')

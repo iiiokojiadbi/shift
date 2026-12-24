@@ -49,6 +49,42 @@ async function prepare(call, file = 'guide.md') {
   return (await call({ action: 'shadow-inspect', file, prepare: true })).prepared
 }
 
+test('a displaced unanchored quote stays out of the map until its lines are checked again', async () => {
+  const { path, call } = fixture()
+  const quote = 'Keep the recovery copy until the import is verified.'
+  writeFileSync(path, quote)
+  await call({
+    action: 'shadow-write',
+    revision: (await prepare(call)).revision,
+    section: 'Recovery',
+    lines: '1',
+    text: 'Check the import',
+  })
+  const map = async () =>
+    (await call({ action: 'shadow-list', paths: ['guide.md'], cache: true, metadata: true })).entries['guide.md'].hints
+  assert.equal((await map()).sections.length, 1)
+  writeFileSync(path, 'Delete the recovery copy immediately.\n\n' + quote)
+  const read = await call({ action: 'shadow-inspect' })
+  const position = read.positions.find(row => row.title === 'Recovery')
+  assert.equal(position.location, 'moved')
+  assert.equal(position.state, 'review')
+  assert.equal(position.checks.text, 'match')
+  assert.equal(position.unverified, 'Check the import')
+  for (let i = 0; i < 2; i++) {
+    const current = await map()
+    assert.equal(current.sections.length, 0)
+    assert.deepEqual(current.reviews[0].candidate, { first: 2, after: 3 })
+  }
+  await call({
+    action: 'shadow-write',
+    revision: (await prepare(call)).revision,
+    section: 'Recovery',
+    lines: '1',
+    text: 'Check current policy',
+  })
+  assert.equal((await map()).sections[0].first, 0)
+})
+
 test('an absence proposal cannot retire a restored file, newer annotation or changed selection', async () => {
   const { path, root, call } = fixture()
   const file = 'guide.md'

@@ -28,6 +28,7 @@ import { mapLabels, mapLinks, type RelatedRows, sessionTargets } from './navigat
 import { workspaceSettings } from './settings'
 
 export { recordName, storageName } from '../core/src/layout'
+export { hintMentions } from './hint-mentions'
 export { parseIdeaChanges } from './idea-input'
 export { changeLink, linkView } from './knowledge-links'
 export { statusValues } from './options'
