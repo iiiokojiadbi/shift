@@ -187,6 +187,6 @@ export const settingsPath = '.shift/settings.toml'
 
 export function checkSettings(root, expected, conflict = cleanupConflict) {
   const file = physical(root, settingsPath, false)
-  if (!file || contents(file) !== expected) throw Error(conflict)
+  if (!file || contents(file) !== expected) throw conflict instanceof Error ? conflict : Error(conflict)
   return file
 }

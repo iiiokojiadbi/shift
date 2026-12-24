@@ -9,7 +9,7 @@ import { type HeadingMode, sectionRange, type ShadowHints, shadowMode } from '..
 import { type Project } from '../project/load'
 import type { ShiftRole } from '../project/role'
 import { docRoots } from '../project/settings'
-import { readAnnotations } from '../records/annotations'
+import { annotationPage, formatAnnotationPage, readAnnotations } from '../records/annotations'
 import { diskPath, glossaryVersion, projectGlossary } from '../records/location'
 import { readNotice } from '../records/mechanisms'
 import { recordLabel, recordPath } from '../records/names'
@@ -228,16 +228,36 @@ async function readAddresses(project: Project, ids: string[], partial: boolean, 
 }
 
 export async function readDocuments(project: Project, call: ReadAccess, raw: Record<string, unknown>) {
+  const selection = raw.annotation
+  const page = selection === 'at' || selection === 'review'
+  if (raw.after !== undefined && !page) throw Error('Use after only with annotation="at" or "review".')
   if (raw.case !== undefined || raw.annotation !== undefined) {
     const key = raw.case !== undefined ? 'case' : 'annotation'
     const value = raw[key]
-    const pattern = key === 'case' ? /^(?:list|archived|[A-Z][A-Z0-9]{0,11}-[1-9]\d*)$/ : /^(?:#\d+|annotations)$/
-    if (typeof value !== 'string' || !pattern.test(value) || Object.keys(raw).some(k => k !== key && raw[k] !== undefined))
+    const pattern = key === 'case' ? /^(?:list|archived|[A-Z][A-Z0-9]{0,11}-[1-9]\d*)$/ : /^(?:#\d+|annotations|at|review)$/
+    if (
+      typeof value !== 'string' ||
+      !pattern.test(value) ||
+      Object.keys(raw).some(
+        k =>
+          k !== key && raw[k] !== undefined && !(page && key === 'annotation' && (k === 'after' || (k === 'path' && selection === 'at'))),
+      )
+    )
       throw Error(
-        key === 'case' ? 'Use case alone with list, archived or a case or epic ID.' : 'Use annotation alone with #ID or annotations.',
+        key === 'case'
+          ? 'Use case alone with list, archived or a case or epic ID.'
+          : 'Use annotation alone with #ID, annotations or review, or use "at" with path.',
       )
     if (key === 'case') await call.checkRead?.('.shift/cases/data.mdb')
-    const text = key === 'case' ? await readCases(project, value) : await readAnnotations(project, value)
+    let text: string
+    if (page) {
+      const result = await annotationPage(project, selection, raw.path, raw.after)
+      const path = selection === 'at' ? ', path=' + JSON.stringify(raw.path) : ''
+      text = formatAnnotationPage(
+        result,
+        result.next && 'Next: shift_read(annotation="' + selection + '"' + path + ', after="' + result.next + '")',
+      )
+    } else text = key === 'case' ? await readCases(project, value) : await readAnnotations(project, value)
     if (call.host)
       await observeContext(project, call.host, call.subagent ? call.childSession : project.actor, 'shift-read', {
         kind: 'read',

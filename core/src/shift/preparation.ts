@@ -119,7 +119,7 @@ export async function prepareShift(p: Project, reading?: () => Promise<Reading>,
     lines.push(`Board: ${board === null ? 'missing or unavailable' : board.trim() === EMPTY_BOARD.trim() ? 'empty' : 'present'}.`)
     lines.push(await documents(p).catch(() => 'Document check unavailable.'))
     const pending = await pendingAnnotations(p).catch(() => null)
-    if (pending !== 0) lines.push(pending === null ? 'Annotation check unavailable.' : `Annotations to review: ${pending}.`)
+    if (pending !== '') lines.push(pending ?? 'Annotation check unavailable.')
     lines.push(await knowledge(p).catch(() => 'Knowledge count unavailable.'))
     lines.push(await sources(p).catch(() => 'Source check unavailable.'))
   }

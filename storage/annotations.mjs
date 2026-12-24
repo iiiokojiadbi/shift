@@ -8,7 +8,8 @@ import { contentID } from './records.mjs'
 import { compare, measurements, selector } from './sources.mjs'
 
 const key = 'meta:annotations'
-const conflict = 'Annotation or evidence changed. Prepare the annotation again.'
+const conflict = 'Annotation or evidence changed.'
+const rejected = () => Object.assign(Error(conflict), { code: 'ANNOTATION_CONFLICT' })
 const records = store => store?.proof(key) ?? { sequence: 0, rows: [] }
 const digest = value => contentID(JSON.stringify(value))
 const tree = db => realpathSync(dirname(dirname(db)))
@@ -69,12 +70,12 @@ export function annotationReport(db, store, request) {
 // A change to the common text must never certify other, possibly lost places.
 export function prepareAnnotation(db, store, request) {
   const root = tree(db)
-  checkSettings(root, request.settings, conflict)
+  checkSettings(root, request.settings, rejected())
   const { rows, sequence } = records(store)
   const { id, previous, places, detach, replacement, remove } = request
   const create = id === 'new'
   const old = rows.find(row => row.id === id)
-  if (!create && (!old || old.revision !== previous)) throw Error(conflict)
+  if (!create && (!old || old.revision !== previous)) throw rejected()
   const text = replacement ?? old?.text ?? ''
   if (typeof text !== 'string' || /[\p{Cc}]/u.test(text) || text.length > 1000) throw Error('Write one line of at most 1000 characters.')
   const before = old?.places ?? []
@@ -112,13 +113,13 @@ export function prepareAnnotation(db, store, request) {
   function publish(writer) {
     const latest = records(writer)
     const current = latest.rows.find(row => row.id === id)
-    checkSettings(root, request.settings, conflict)
-    if (create ? latest.sequence !== sequence : !current || current.revision !== previous) throw Error(conflict)
-    if (remove ? create || request.revision !== previous : request.revision !== revision) throw Error(conflict)
+    checkSettings(root, request.settings, rejected())
+    if (create ? latest.sequence !== sequence : !current || current.revision !== previous) throw rejected()
+    if (remove ? create || request.revision !== previous : request.revision !== revision) throw rejected()
     const reread = snapshot(db, writer, request.working)
     for (const [path, signature, whole] of evidence) {
       const source = reread(path, whole)
-      if (source == null || contentID(source) !== signature) throw Error(conflict)
+      if (source == null || contentID(source) !== signature) throw rejected()
     }
     const updated = { id: number, text: text.trim(), places: next, revision: 'n-' + randomUUID() }
     const remaining = latest.rows.filter(row => row.id !== id)

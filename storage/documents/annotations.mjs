@@ -155,10 +155,10 @@ export function prepareHints(snapshot, { hints, anchors, positions }, { sections
 export function checkedScope(snapshot, revision) {
   if (revision === snapshot.revision) return
   if (typeof revision !== 'string' || !revision.startsWith('h-'))
-    throw Error('Revision conflict: reread the document and inspect its annotations again.')
+    throw Object.assign(Error('Revision conflict: reread the document and inspect its annotations again.'), { code: 'HINT_CONFLICT' })
   const [token, ...ranges] = revision.split(':')
   if (revision !== hintRevision(snapshot, revision.slice(token.length)))
-    throw Error('Revision conflict: prepare the current source again before saving hints.')
+    throw Object.assign(Error('Revision conflict: prepare the current source again before saving hints.'), { code: 'HINT_CONFLICT' })
   // Only a prepared revision can authorize a write. No ranges on that
   // revision means the entire file was returned.
   return { ranges: ranges.length ? ranges.map(range => range.split('-').map(Number)) : undefined }

@@ -21,6 +21,21 @@ export type SavedEntry = {
   state: string
   files: Record<string, string>
 }
+// A crashed process can print the same words as a rejected edit. Trust the
+// rejection only when both the exit status and the structured reply agree.
+export function archiveFailure(status: number | null, stdout: string, stderr: string) {
+  if (status === 3) {
+    try {
+      const reply = JSON.parse(stdout)
+      if (['ANNOTATION_REJECTED', 'ANNOTATION_CONFLICT', 'HINT_CONFLICT'].includes(reply?.rejected) && typeof reply.message === 'string')
+        return Object.assign(Error(reply.message), { code: reply.rejected })
+    } catch {
+      // An incomplete reply cannot establish the outcome.
+    }
+  }
+  return Error(stderr.trim() || 'Storage process failed (exit ' + status + ').')
+}
+
 export async function archiveCall<T>(p: Project, request: Record<string, unknown>): Promise<T> {
   if (!p.store.archive) throw new Error('This adapter has no bundled history runtime.')
   return JSON.parse(await p.store.archive(p.root, JSON.stringify(request)))

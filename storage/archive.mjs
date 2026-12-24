@@ -264,7 +264,13 @@ export async function archiveCall(path, raw) {
   if (raw?.action === 'annotation-report') return onArchive(path, raw, store => annotationReport(path, store, raw))
   if (raw?.action === 'annotation-preview' || raw?.action === 'annotation-save') {
     return withAnnotations(path, [], async (_, sameDirectory) => {
-      const plan = await onArchive(path, { action: 'annotation-preview' }, store => prepareAnnotation(path, store, raw))
+      const plan = await onArchive(path, { action: 'annotation-preview' }, store => prepareAnnotation(path, store, raw)).catch(error => {
+        // No write transaction has begun. A lost or ambiguous place can fail
+        // here before the prepared revision can even be recomputed.
+        if (raw.action === 'annotation-save' && error.code !== 'ANNOTATION_CONFLICT')
+          throw Object.assign(Error(error.message, { cause: error }), { code: 'ANNOTATION_REJECTED' })
+        throw error
+      })
       if (raw.action === 'annotation-preview') return plan.preview
       sameDirectory()
       return onArchive(path, raw, store => {

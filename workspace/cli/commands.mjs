@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { parseArgs } from 'node:util'
 import {
   addDecision,
+  annotationPage,
   changeLink,
   checkCaseWriter,
   checkDocs,
@@ -12,7 +13,10 @@ import {
   docsReview,
   editRecord,
   exportGlossary,
+  formatAnnotationPage,
   hintMentions,
+  knowledgeLabel,
+  knowledgePath,
   linkView,
   projectView,
   readableMap,
@@ -60,14 +64,14 @@ export async function execute() {
       revision: { type: 'string' },
       'no-open': { type: 'boolean' },
       ...Object.fromEntries(
-        ['focus', 'history', 'letters', 'archive', 'open', 'clear-points', 'check', 'uncheck', 'delete', 'clean', 'toc'].map(name => [
-          name,
-          { type: 'boolean' },
-        ]),
+        ['review', 'focus', 'history', 'letters', 'archive', 'open', 'clear-points', 'check', 'uncheck', 'delete', 'clean', 'toc'].map(
+          name => [name, { type: 'boolean' }],
+        ),
       ),
       ...Object.fromEntries(
         [
           ...fields,
+          'after',
           'previous',
           'reflow',
           'reply',
@@ -187,6 +191,22 @@ export async function execute() {
     ].join('\n')
   }
   if (key === 'source') return output(await saveSources(project, selection, values.revision), values.json)
+  if (key === 'annotations') {
+    if (values.review ? rest.length : !rest.length) throw Error('Use sft annotations PATH or sft annotations --review.')
+    if (values.after !== undefined && !/^[1-9]\d*$/.test(values.after)) throw Error('Use --after with a positive ID number.')
+    const path = rest[0]
+    const page = await annotationPage(
+      project,
+      values.review ? 'review' : 'at',
+      path,
+      values.after === undefined ? undefined : '#' + values.after,
+    )
+    if (values.json) return output(page, true)
+    const quote = value => "'" + value.replaceAll("'", "'\\''") + "'"
+    const target = values.project === undefined ? '' : ' --project=' + quote(values.project)
+    const selector = values.review ? '--review' : '-- ' + quote(path)
+    return formatAnnotationPage(page, page.next && 'Next: sft annotations --after ' + page.next.slice(1) + target + ' ' + selector)
+  }
   if (key === 'sources') {
     if (values.focus) {
       const links = await codeMap(project, rest)
@@ -220,7 +240,7 @@ export async function execute() {
             ),
           ].join('\n'),
         )
-        .join('\n') || 'No matching sources.'
+        .join('\n') || 'No matching source bindings. For shared annotations, use sft annotations PATH.'
     )
   }
   if (key === 'docs review' || reflow) {
@@ -315,12 +335,23 @@ export async function execute() {
     if (!values.json) return result.url
   } else if (key === 'links') {
     const { links } = await linkView(project)
-    result = links.filter(row => !rest.length || [row.file, row.document].includes(rest[0]))
+    result = links.filter(row => !rest.length || [row.file, row.document].includes(knowledgePath(rest[0])))
     if (!values.json)
       return (
         result
           .map(row =>
-            [row.id, row.file, '→', row.topic, '↔', row.document, row.section, row.problem && `(${row.problem})`].filter(Boolean).join(' '),
+            [
+              row.id,
+              knowledgeLabel(row.file),
+              '→',
+              row.topic,
+              '↔',
+              knowledgeLabel(row.document),
+              row.section,
+              row.problem && `(${row.problem})`,
+            ]
+              .filter(Boolean)
+              .join(' '),
           )
           .join('\n') || 'No links. Run sft link --help.'
       )
@@ -353,6 +384,11 @@ export async function execute() {
     else result = await caseCommand(root, key, rest, values)
     const reading = key.endsWith(' list') || key.endsWith(' show') || (item && result.items)
     if (!values.json && !reading && key !== 'case prefix') return receipt(result)
+  } else if (key === 'document') {
+    const source = project.settings.files.always.includes(rest[0]) ? rest[0] : knowledgePath(rest[0])
+    result = await projectView(project, key, source, rest[1])
+  } else if (key === 'records' && rest[0] && (knowledgePath(rest[0]) !== rest[0] || knowledgeLabel(rest[0]) !== rest[0])) {
+    throw Error('For knowledge, use sft document NAME [HEADING]. Run sft records to list top-level records.')
   } else if (key === 'map' && !values.json) {
     result = await readableMap(project)
   } else if (key === 'contexts' && values.kind !== undefined) {

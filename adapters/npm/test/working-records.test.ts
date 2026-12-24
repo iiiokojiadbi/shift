@@ -27,13 +27,15 @@ import {
   sessionSnapshot,
   settingsDocument,
   settleShift,
+  SHADOW_PATH_ERROR,
   startProject,
   TOOLS,
 } from '../../../core/src'
 import { mechanismStatus, sourceInventory } from '../../../core/src/records/mechanisms'
 import { saveSources, sourceReports } from '../../../core/src/records/sources'
+import { prepareShift } from '../../../core/src/shift/preparation'
 import { BOARD, LETTER, TRAPS } from '../../../core/test/data'
-import { nodeStore } from '../store'
+import { nodeStore, runArchive } from '../store'
 import { historyRuntime } from './native-history'
 import { cleanup, isolateWorkspace, outsideTerminalEnv, scratch } from './scratch'
 
@@ -1069,7 +1071,7 @@ test('Shadow Docs keeps Git clean and fences private annotations by source, revi
     expect(await map()).not.toMatch(/alias.md|hard.md/)
     for (const name of ['alias', 'hard', 'private', 'hidden']) {
       const target = 'documentation/' + name + '.md'
-      const denied = { deny: 'Error: Choose a visible Shadow Docs path.' }
+      const denied = { deny: 'Error: ' + SHADOW_PATH_ERROR }
       expect(await worker('shift_read', { path: target })).toEqual(denied)
       const numbered = { path: target, numbered: true }
       expect(await worker('shift_read', numbered)).toEqual(denied)
@@ -4350,4 +4352,171 @@ test('helpers read selected cases and epics without receiving a case editor or a
   }
   expect(cli('show', item.id)).toEqual(before)
   expect(await edit(root, { case: epic.id })).toContain('Improve delivery')
+}, 30000)
+
+test('annotation pages continue after a retired ID without consuming the map or revealing a hidden place', async () => {
+  const root = await scratch('annotation-pages')
+  await mkdir(join(root, 'docs'))
+  const guide = 'docs/guide.md',
+    source = 'src.ts'
+  await writeFile(join(root, guide), '# Guide\n\nCheck whether the browser tests actually ran.\n')
+  await writeFile(join(root, source), 'export const enabled = true\n')
+  await begin(root)
+  const read = TOOLS.find(t => t.name === 'shift_read')!
+  const worker = registerShift({ knowledge: { role: 'worker', tools: true, project: () => project(root, 'helper') } })
+  const cursor = await initialMap(await project(root), await sessionSnapshot(await project(root)))
+  const save = async (input: object) => {
+    const { revision } = JSON.parse(await edit(root, { action: 'prepare', ...input }))
+    return JSON.parse(await edit(root, { action: 'annotate', ...input, revision }))
+  }
+  const path = { annotation: 'at', path: guide }
+  const review = { annotation: 'review' }
+  const places = [
+    { path: guide, lines: '3' },
+    { path: source, lines: '1' },
+  ]
+  await save({ annotation: 'new', replacement: 'Mention only: ' + guide })
+  const notes = []
+  for (let n = 0; n < 21; n++) notes.push(await save({ annotation: 'new', places, replacement: 'Check ' + n }))
+  await save({ annotation: '#2', replacement: 'Edited first' })
+  expect(await edit(root, review)).toBe('No matching annotations.')
+  await writeFile(join(root, source), 'export const enabled = false\n')
+  const first = await edit(root, path)
+  expect(first).toContain('21 annotations · 21 to review')
+  expect(first).toContain('Next: shift_read(annotation="at", path="docs/guide.md", after="#11")')
+  expect(first).toContain('src.ts (was L1) [missing]')
+  expect(first.indexOf('#2 · review')).toBeLessThan(first.indexOf('#10 · review'))
+  expect(first).not.toContain('Mention only')
+  expect(await worker.run(read, path)).toEqual({ result: first })
+  const before = await edit(root, review)
+  expect(before).toContain('after="#11"')
+  const check = await prepareShift(await project(root))
+  expect(check).toContain('Annotations to review: 21. Inspect with shift_read(annotation="review")')
+  const delta = await read.run(
+    { name: 'map' },
+    {
+      ...main(() => project(root)),
+      updateMap: async change => {
+        cursor.cursor = change(cursor.cursor)
+      },
+    },
+  )
+  expect(delta).toHaveProperty('result')
+  if ('result' in delta) expect(delta.result).toContain('Edited first')
+  for (const { id, revision } of notes.slice(1, 10)) await edit(root, { action: 'delete', annotation: id, revision })
+  const next = await edit(root, { ...review, after: '#11' })
+  expect(next).toContain('#12 · review')
+  expect(next).toContain('after="#21"')
+  expect(await edit(root, { ...review, after: '#21' })).toContain('#22 · review')
+  const cli = (...args: string[]) =>
+    execFileSync('bun', [join(import.meta.dir, '../../../workspace/cli.mjs'), ...args], {
+      cwd: root,
+      encoding: 'utf8',
+      env: { ...outsideTerminalEnv(), HOME: root, USERPROFILE: root },
+    })
+  const page = JSON.parse(cli('annotations', '--review', '--after', '11', '--json'))
+  expect(page.items[0].id).toBe('#12')
+  expect(page.next).toBe('#21')
+  const subdir = "owner's project"
+  await mkdir(join(root, subdir))
+  expect(cli('annotations', '--project', subdir, '--review')).toContain("--project='owner'\\''s project' --review")
+  expect(cli('annotations', guide, '--after', '11')).toContain('sft annotations --after 21')
+  expect(JSON.parse(cli('sources', source, '--json'))).toEqual([])
+  expect(cli('sources', source)).toContain('sft annotations PATH')
+  await writeFile(join(root, 'runbook'), 'Independent file.')
+  await save({ annotation: 'new', places: [{ path: 'runbook' }], replacement: 'Root file' })
+  expect(cli('annotations', 'runbook')).toContain('Root file')
+  const book = 'runbook:checks'
+  const legacy = '.shift/knowledge/runbook-checks.md'
+  await edit(root, {
+    action: 'replace',
+    name: book,
+    revision: 'new',
+    lines: 'all',
+    replacement:
+      '---\nkind: runbook\nabout: Verify reports.\n---\n# Release\n\n## Tests\n<!-- shift:summary Check the results. -->\n\nRun the checks.\n\n## Build → Test ##\n<!-- shift:summary Verify a literal arrow. -->\n\nExact heading.',
+  })
+  expect(cli('document', book, 'Release → Tests')).toEqual(cli('document', legacy, 'Release → Tests'))
+  expect(cli('document', book)).toContain('Run the checks.')
+  expect(cli('document', legacy, 'Build → Test ##')).toContain('Exact heading.')
+  expect(cli('map')).toContain(book)
+  expect(cli('map', '--json')).toContain(legacy)
+  expect(() => cli('records', book)).toThrow('sft document')
+  expect(() => cli('records', legacy)).toThrow('sft document')
+  cli('link', legacy, 'Tests', guide)
+  expect(cli('links', book, '--json')).toEqual(cli('links', legacy, '--json'))
+  expect(cli('links', book)).toContain(book)
+  const settings = join(root, '.shift/settings.toml')
+  const prior = await readFile(settings, 'utf8')
+  await writeFile(settings, '[docs]\ndirs=[]\nshadow=["docs"]\n[files]\nalways=["runbook"]\n')
+  expect(cli('document', 'runbook').trim()).toBe('Independent file.')
+  await writeFile(settings, prior)
+  const nineteenth = notes.find(row => row.id === '#19')!
+  await edit(root, { action: 'delete', annotation: nineteenth.id, revision: nineteenth.revision })
+  const resumed = await edit(root, { ...review, after: '#19' })
+  expect(resumed).toContain('#20 · review')
+  expect(resumed).not.toContain('#18 · review')
+  await rm(join(root, source))
+  expect(await edit(root, { annotation: 'at', path: source, after: '#19' })).toContain('#20 · review')
+  await writeFile(join(root, '.shift/settings.toml'), '[docs]\ndirs=[]\nshadow=["docs"]\nexclude=["docs/guide.md"]\n')
+  expect(await edit(root, { annotation: 'at', path: source })).toBe('No matching annotations.')
+  expect(await edit(root, review)).toBe('No matching annotations.')
+}, 60000)
+
+test('the archive process distinguishes rejection, failure to start and a lost save reply', async () => {
+  const root = await scratch('save-outcome')
+  await begin(root)
+  const bin = join(native.plugin, 'archive/cli.mjs')
+  const runtime = (request: string) => runArchive(process.execPath, bin, root, root, request)
+  await writeFile(join(root, 'temp.txt'), 'Initial source.')
+  const temporary = { annotation: 'new', places: [{ path: 'temp.txt' }] }
+  const token = JSON.parse(await edit(root, { ...temporary, action: 'prepare' })).revision
+  await rm(join(root, 'temp.txt'))
+  const missing = await TOOLS.find(t => t.name === 'shift_record')!.run(
+    { ...temporary, action: 'annotate', revision: token },
+    main(() => loadProject({ ...nodeStore, archive: async (_, request) => runtime(request) }, root, 'first')),
+  )
+  if ('deny' in missing) expect(missing.deny).toMatch(/Edit rejected.*Missing, linked or unreadable place/)
+  else throw Error('Expected a missing source rejection')
+  const change = { annotation: 'new', replacement: 'Check once' }
+  const { revision } = JSON.parse(await edit(root, { ...change, action: 'prepare' }))
+  const tool = TOOLS.find(t => t.name === 'shift_record')!
+  const attempt = (save: (request: string) => Promise<string>) =>
+    tool.run(
+      { ...change, action: 'annotate', revision },
+      main(() =>
+        loadProject(
+          {
+            ...nodeStore,
+            archive: async (_, request) => (JSON.parse(request).action === 'annotation-save' ? save(request) : runtime(request)),
+          },
+          root,
+          'first',
+        ),
+      ),
+    )
+  const absent = await attempt(request => runArchive(join(root, 'missing-command'), bin, root, root, request))
+  expect(absent).toHaveProperty('deny')
+  if ('deny' in absent) expect(absent.deny).toContain('did not start')
+  expect(await edit(root, { annotation: 'annotations' })).toBe('No annotations.')
+  const crash = join(root, 'crash.mjs')
+  await writeFile(crash, 'console.error("Annotation or evidence changed.");process.exit(1)')
+  const failed = await attempt(request => runArchive(process.execPath, crash, root, root, request))
+  expect(failed).toHaveProperty('deny')
+  if ('deny' in failed) expect(failed.deny).toContain('Save outcome unknown')
+  const malformed = await attempt(async () => '{"id":"new"}')
+  expect(malformed).toHaveProperty('deny')
+  if ('deny' in malformed) expect(malformed.deny).toContain('Save outcome unknown')
+  const lost = await attempt(async request => {
+    await runtime(request)
+    throw Error('Lost reply')
+  })
+  if ('deny' in lost) expect(lost.deny).toContain('Save outcome unknown. Check existing annotations')
+  else throw Error('Expected an uncertain outcome')
+  const rejected = await attempt(runtime)
+  if ('deny' in rejected) {
+    expect(rejected.deny).toContain('Edit rejected. Annotation or evidence changed.')
+    expect(rejected.deny).not.toContain('Command failed')
+  } else throw Error('Expected rejection')
+  expect(await edit(root, { annotation: 'annotations' })).toBe('- #1 Check once')
 }, 30000)

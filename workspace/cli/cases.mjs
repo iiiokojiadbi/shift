@@ -52,8 +52,13 @@ export async function caseCommand(root, key, rest, values) {
     }
   } else if (action === 'comment') {
     if (values.reply === undefined && values.revision === undefined) return cases(root, action, { id, text })
-    if (!/^[1-9]\d*$/.test(values.reply) || !/^[1-9]\d*$/.test(values.revision))
-      throw Error('To quote a comment supply --reply NUMBER --revision N.')
+    if (values.reply === undefined) throw Error('Nothing posted. For a plain comment omit --revision. To quote, add --reply NUMBER.')
+    if (values.revision === undefined)
+      throw Error('Nothing posted. Read the current card, verify the quote, then pass --reply NUMBER --revision N.')
+    for (const name of ['reply', 'revision']) {
+      if (!/^[1-9]\d*$/.test(values[name]) || !Number.isSafeInteger(Number(values[name])))
+        throw Error('Nothing posted. Use a positive integer for --' + name + '.')
+    }
     return cases(root, action, { id, text, replyTo: Number(values.reply) - 1, revision: Number(values.revision) })
   } else if (action === 'create') return cases(root, action, { ...input, title: id || input.title })
   else return cases(root, action, { id })

@@ -134,6 +134,13 @@ export const commands = {
     'shadow-cleanup',
   ],
   map: ['', 'Read the documentation map', 0, 0, 'map'],
+  annotations: [
+    'PATH | --review',
+    'List shared marks on a file or marks needing review. Use sft sources for source bindings.',
+    0,
+    1,
+    'annotations src/check.ts',
+  ],
   sources: [
     '[PATH...] [--focus]',
     'Check claims once across records, case:ID and project source paths',
@@ -151,13 +158,20 @@ export const commands = {
     'link .shift/knowledge/experience-releases.md Releasing .shift/knowledge/runbook-releases.md "Publish the npm release"',
   ],
   unlink: ['LINK-ID', 'Remove a connection without deleting either text', 1, 1, 'unlink k-1'],
-  document: ['PATH [HEADING]', 'Read a mapped document or section', 1, 2, 'document docs/guide.md "Getting started"'],
+  document: [
+    'PATH_OR_NAME [HEADING]',
+    'Read a mapped document or knowledge by name or storage key',
+    1,
+    2,
+    'document docs/guide.md "Getting started"',
+  ],
   contexts: ['[ID]', 'Inspect prepared blocks and successful Shift document reads', 0, 1, 'contexts --json'],
   history: ['[SHIFT-ID]', 'Read saved shifts or one snapshot', 0, 1, 'history s-0000000000000001'],
 }
 export const fields = ['title', 'description', 'source', 'criteria', 'decision', 'summary', 'status', 'kind', 'parent']
 export function optionsFor(key) {
   if (key === 'backup enable') return ['history', 'letters']
+  if (key === 'annotations') return ['review', 'after']
   if (key === 'sources') return ['focus']
   if (key === 'source') return ['from', 'revision']
   if (key === 'docs review') return ['from', 'search']
@@ -215,6 +229,7 @@ const sections = [
       'shadow-cleanup',
       'shadow-toc',
       'document',
+      'annotations',
       'sources',
       'source',
       'links',
@@ -297,6 +312,9 @@ export function help(key = '') {
       return key.endsWith('comment')
         ? 'FILE   Read the comment instead of TEXT. Use - for stdin.'
         : 'FILE   Read the description from Markdown. Use - for stdin.'
+    if (name === 'revision' && key === 'case comment') return 'N   Only with --reply. Verify the comment number at this revision.'
+    if (name === 'review') return '   List marks needing review instead of selecting a path.'
+    if (name === 'after') return 'N   Continue after annotation number N in the current results.'
     if (name === 'status') return `STATUS   ${statuses.join(' | ')}`
     if (name === 'search' && key === 'docs review') return 'TEXT   Match pending titles or previous advice literally, ignoring case.'
     if (name === 'criteria' && key === 'case list') return 'any|todo|none   With criteria, unfinished criteria or no criteria.'
@@ -317,6 +335,9 @@ export function help(key = '') {
   ].join('\n')
 }
 const examples = {
+  sources: ['For shared annotations use sft annotations PATH.'],
+  annotations: ['sft annotations --review --after 19'],
+  records: ['Open knowledge with sft document NAME [HEADING].'],
   map: ['Shadow Docs shows a tree. Use sft map --json for map text with full heading paths.'],
   source: [
     '{"path":"docs/setup.md","section":"Setup → Install","reason":"Checked the entry point.","sources":[{"path":"package.json","pointer":"/omp/extensions"}]}',
@@ -359,7 +380,12 @@ const examples = {
   ],
   'case create': ['sft case create "Verify" --from description.md'],
   'case edit-comment': ['sft case edit-comment CASE-1 2 --revision 5 --from notes.md'],
-  'case comment': ['sft case comment CASE-1 --from -', 'sft case comment CASE-1 "Checked" --reply 1 --revision 3'],
+  'case comment': [
+    'Plain comment: sft case comment ID TEXT',
+    'Quote: sft case comment ID TEXT --reply NUMBER --revision N',
+    'sft case comment CASE-1 --from -',
+    'sft case comment CASE-1 "Checked" --reply 1 --revision 3',
+  ],
   'case edit': [
     'sft case edit CASE-1 --revision 2 --from description.md --summary-from result.md',
     'Read first: sft case show CASE-1 --json',

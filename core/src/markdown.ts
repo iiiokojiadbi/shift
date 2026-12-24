@@ -202,7 +202,7 @@ export function shadowHeading(text: string, title: string, mode: HeadingMode = t
 }
 
 // Zero-based line bounds including the heading and all nested sections.
-export function sectionRange(text: string, title: string, shadow: HeadingMode = false, hints?: ShadowHints) {
+export function sectionRange(text: string, title: string, shadow: HeadingMode = false, hints?: ShadowHints, knowledge = false) {
   const virtual = shadow && hints?.sections.find(row => row.first !== undefined && row.title === title)
   if (virtual) return { first: virtual.first!, after: virtual.after }
   const pending = shadow && hints?.reviews?.find(row => row.title === title)
@@ -211,6 +211,8 @@ export function sectionRange(text: string, title: string, shadow: HeadingMode = 
   if (pending && (pending.virtual || !pending.candidate))
     throw Error(`${reviewLabel(pending)}. Read the whole file with numbered=true to check the source.`)
   const matches = shadow ? [shadowHeading(text, title, shadow)] : outline.filter(h => h.title === title)
+  // A knowledge topic can contain a literal arrow. Try a chain only if no exact title exists.
+  if (!matches.length && knowledge && title.includes(' → ')) matches.push(shadowHeading(text, title, false))
   const heading = matches[0]
   if (!heading || matches.length !== 1)
     throw new Error('Section missing or ambiguous. Read the whole file or name a unique parent heading.')

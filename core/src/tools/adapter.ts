@@ -32,37 +32,19 @@ export function normalizeReadInput(name: string, args: Record<string, unknown>) 
   }
   if (name !== 'shift_read') return args
   const { i: _intent, reads, ...single } = args
-  if (single.case === '') delete single.case
-  if (single.name === '') delete single.name
-  if (single.path === '') delete single.path
-  if (Array.isArray(single.sections) && single.sections.length === 0) delete single.sections
+  for (const key of ['case', 'name', 'path', 'section', 'annotation', 'after', 'missing']) {
+    if (single[key] === '') delete single[key]
+  }
+  for (const key of ['sections', 'ids']) {
+    if (Array.isArray(single[key]) && !single[key].length) delete single[key]
+  }
   if (single.partial === false) delete single.partial
-  if (single.case !== undefined) {
-    if (single.full === false) delete single.full
-    if (single.missing === '') delete single.missing
-    if (single.annotation === '') delete single.annotation
-    if (single.numbered === false) delete single.numbered
-    if (single.section === '') delete single.section
-    if (Array.isArray(single.ids) && !single.ids.length) delete single.ids
-    return reads === undefined || (Array.isArray(reads) && !reads.length) ? single : { ...single, reads }
-  }
-  if (Array.isArray(single.ids)) {
-    if (!single.ids.length && (single.name || single.path || Array.isArray(reads))) delete single.ids
-    else if (
-      single.ids.length &&
-      (single.partial === undefined || single.partial === true) &&
-      (!Array.isArray(reads) ? reads === undefined : !reads.length) &&
-      single.path === undefined &&
-      single.name === undefined &&
-      single.sections === undefined &&
-      (single.section === '' || single.section === undefined) &&
-      (single.numbered === false || single.numbered === undefined)
-    )
-      return single.partial ? { ids: single.ids, partial: true } : { ids: single.ids }
-  }
-  if (single.section === '') delete single.section
-  if (!Array.isArray(reads)) return reads === undefined ? single : args
-  if (!reads.length && (single.name || single.path)) return single
+  if (single.full === false) delete single.full
+  if (single.numbered === false && (single.ids !== undefined || single.annotation !== undefined || single.case !== undefined))
+    delete single.numbered
+  // Preserve every competing selector for the core, including malformed batches.
+  if (reads === undefined || (Array.isArray(reads) && !reads.length)) return single
+  if (!Array.isArray(reads)) return { ...single, reads }
   const batch = reads.map(row => {
     if (!row || typeof row !== 'object') return row
     const item = { ...row }

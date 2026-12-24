@@ -15,7 +15,7 @@ Use ${READ_TOOL} with a name from the map. A Shift name is not a file path. Exam
 
 Read project files with any suitable tool. Use ${READ_TOOL} for Shift records. An ordinary read can warn you that the sources behind an explanation have changed. Numbered reads omit these warnings. If the map has no useful lead, search the project normally.
 
-The startup copy stays in the conversation. Later changes arrive as notices. If a relevant record changed, read its current version. Use ${READ_TOOL}(name="map") for changed entries since startup or the last refresh. Use missing="docs/" for unseen details in a folder, missing="*" for all gaps, or full=true for the entire map. Read #42 with ${READ_TOOL}(annotation="#42") and list marks with annotation="annotations".`
+The startup copy stays in the conversation. Later changes arrive as notices. If a relevant record changed, read its current version. Use ${READ_TOOL}(name="map") for changed entries since startup or the last refresh. Use missing="docs/" for unseen details in a folder, missing="*" for all gaps, or full=true for the entire map. Read #42 with ${READ_TOOL}(annotation="#42") and list marks with annotation="annotations". Find marks on a file with ${READ_TOOL}(annotation="at", path="src/example.ts") or pending marks with annotation="review".`
 
 export const MAPPED_READING = `**Example: a mapped document.** Open a section by path with ${READ_TOOL}(path="docs/example.md", section="Checks"). ${OUTLINE_TOOL}(path="docs/example.md") shows the headings and line numbers. If a title occurs twice, read a unique parent section or the whole file.`
 

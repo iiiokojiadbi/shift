@@ -219,7 +219,12 @@ export const TOOL_TEXTS: Record<string, ToolText> = {
           description:
             'Read only. Use alone with "list" for current cards, "archived" for archived cards or an exact case or epic ID for details.',
         },
-        annotation: { ...textField, description: 'Use alone with "#42" for one shared mark or "annotations" for all visible marks.' },
+        annotation: {
+          ...textField,
+          description:
+            'Use "#42" for one shared mark, "annotations" for all, "review" for pending marks or "at" with a required path for marks on that file.',
+        },
+        after: { ...textField, description: 'Only for annotation="at" or "review". Continue after the last ID shown, e.g. "#19".' },
         missing: {
           ...textField,
           description: 'With name="map", fetch missing entries and linked marks by file path, folder/ or knowledge name. Use * for all.',

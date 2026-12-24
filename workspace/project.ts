@@ -1,11 +1,9 @@
 // Bundle the same read paths used by the harnesses for the standalone Bun CLI.
-import { execFile } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
 import { constants, existsSync, statSync } from 'node:fs'
 import { link, lstat, open, realpath, stat, unlink, writeFile } from 'node:fs/promises'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
-import { promisify } from 'node:util'
-import { nodeStore, startupPort } from '../adapters/npm/store'
+import { nodeStore, runArchive, startupPort } from '../adapters/npm/store'
 import { guideText, sessionDoctrine, workerContext, type WorkerProfile } from '../core/src/context/instructions'
 import { contextSizes } from '../core/src/context/sizes'
 import { workerAccess } from '../core/src/documents/access'
@@ -21,6 +19,7 @@ import { keepRecordsOut } from '../core/src/project/privacy'
 import { startupRole } from '../core/src/project/role'
 import { parseSettings, projectGlossarySettings } from '../core/src/project/settings'
 import { checkGlossary } from '../core/src/records/glossary'
+import { agentName, knowledgeFile } from '../core/src/records/names'
 import { codeMap } from '../core/src/records/sources'
 import { ownerForSession } from '../core/src/records/validation'
 import { GUIDE_SECTIONS } from '../core/src/texts/tools'
@@ -30,6 +29,16 @@ import { mapLabels, mapLinks, type RelatedRows, sessionTargets } from './navigat
 import { workspaceSettings } from './settings'
 
 export { recordName, storageName } from '../core/src/layout'
+export { annotationPage, formatAnnotationPage } from '../core/src/records/annotations'
+export function knowledgePath(key: string) {
+  const name = knowledgeFile(key)
+  return name ? '.shift/' + name : key
+}
+export function knowledgeLabel(path: string) {
+  if (!path.startsWith('.shift/knowledge/') || !path.endsWith('.md')) return path
+  const name = agentName(path.slice(7))
+  return knowledgePath(name) === path ? name : path
+}
 export { hintMentions } from './hint-mentions'
 export { parseIdeaChanges } from './idea-input'
 export { changeLink, linkView } from './knowledge-links'
@@ -53,14 +62,7 @@ const disk = {
   archive: async (root: string, request: string) => {
     const parent = resolve(import.meta.dirname, '..')
     const bin = existsSync(join(parent, 'archive/cli.mjs')) ? join(parent, 'archive/cli.mjs') : join(parent, 'storage/cli.mjs')
-    const proc = promisify(execFile)(process.execPath, ['--no-env-file', '--no-install', bin, join(root, '.shift/history.db')], {
-      cwd: dirname(bin),
-      timeout: 150000,
-      maxBuffer: 64 * 1024 * 1024,
-    })
-    proc.child.stdin?.on('error', () => {})
-    proc.child.stdin?.end(request)
-    return (await proc).stdout
+    return runArchive(process.execPath, bin, dirname(bin), root, request)
   },
 }
 export async function shadowImport(project: Project, revision?: string, cleanup?: 'switch' | 'imported' | 'update' | 'remove') {
@@ -217,11 +219,14 @@ async function navigationMap(project: Project, text: string | null, role?: 'main
 
 export async function readableMap(project: Project) {
   const { map, labels, related } = await navigationMap(project, await currentText(project, project.settings.files.shift))
-  return labels
-    ? mapLinks(map, labels, related)
-        .map(row => row.line)
-        .join('\n')
-    : map
+  return mapLinks(map, labels ?? {}, related)
+    .map((row, i) => {
+      const target = related?.[i]
+      if (target) return row.line.replace(/↳ .*$/, () => '↳ ' + knowledgeLabel(target.path) + ' → ' + target.section)
+      if (!row.knowledge || !row.path || row.section) return row.line
+      return row.line.replace(row.path, () => knowledgeLabel(row.path!))
+    })
+    .join('\n')
 }
 
 async function currentView(project: Project, section: string, key?: string) {

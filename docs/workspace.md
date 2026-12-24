@@ -169,7 +169,7 @@ sft case create "Check the archive" --parent CASE-4
 sft case edit CASE-5 --revision 1 --parent ""
 ```
 
-To quote a comment, use `sft case comment ID "Reply" --reply NUMBER --revision N`. The CLI quotes the same Markdown as the browser. A changed revision cancels the reply. Ordinary comments append without a revision.
+To quote a comment, use `sft case comment ID "Reply" --reply NUMBER --revision N`. The CLI quotes the same Markdown as the browser. A changed revision cancels the reply. Ordinary comments append without a revision. Supplying only one of the two quote flags posts nothing. Check the current card and the intended comment before retrying a quote.
 
 An epic accepts repeated `--link ID` arguments on create or edit and `--unlink ID` on edit. Use `ID:REV` in place of a child ID to reject a concurrent child edit, for example `--link CASE-5:2`. Read its `children` with `sft case show ID --json`. To revise a comment, read the current revision and count comments from one. Use `sft case edit-comment ID NUMBER TEXT --revision N` or `sft case delete-comment ID NUMBER --revision N`.
 
@@ -251,7 +251,7 @@ sft unlink k-1
 
 Use the ID from your own list for removal. Adding the same link twice returns its existing ID. If a file or section disappears, inspect the unresolved connection with `sft links`, add the corrected link and remove the stale one. The metadata stays in the project's private history database.
 
-Run `sft records` to list available names and `sft records BOARD.md` to read one as Markdown. Use `sft glossary` or `sft map` for direct access. The CLI and saved links keep storage keys. The browser shows logical names for internal records, which can live in the archive without a separate Markdown file. Project documents keep their paths. For the version prepared at a particular time, open a shift or session context.
+Run `sft records` to list available names and `sft records BOARD.md` to read one as Markdown. Use `sft glossary` or `sft map` for direct access. Use `sft document runbook:releases "Prepare the release"` to open a knowledge topic. The human-readable map and links show Shift names. `sft document` and `sft links` accept those names and the original storage keys. JSON and saved links retain the keys. Use [annotation queries](records.md#shared-annotations) to find related marks by path or review state. The browser shows logical names for internal records, which can live in the archive without a separate Markdown file. Project documents keep their paths. For the version prepared at a particular time, open a shift or session context.
 
 Ideas, shifts, session context, the activity log, project records, documents and decisions share a reading column. It stays centered in the window when there is room for the sidebar and adapts to the available space on narrower screens.
 

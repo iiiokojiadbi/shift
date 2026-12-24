@@ -1,5 +1,5 @@
 import type { EngineInterface } from 'claude-code'
-import { loadProject, type Project, type Store } from '../../../core/src/index'
+import { archiveFailure, loadProject, type Project, type Store } from '../../../core/src/index'
 
 function fsErrorCode(error: unknown): string | undefined {
   const cause = error as { code?: string; message?: string } | null
@@ -37,7 +37,7 @@ export function claudeStore($: EngineInterface): Store {
       for (;;) {
         const piece = await child.next()
         if (piece.done) {
-          if (piece.value.code !== 0) throw new Error(stderr.join('').trim() || 'Storage process failed.')
+          if (piece.value.code !== 0) throw archiveFailure(piece.value.code, stdout.join(''), stderr.join(''))
           return stdout.join('')
         }
         ;(piece.value.stream === 'stdout' ? stdout : stderr).push(piece.value.text)

@@ -234,7 +234,7 @@ export async function mappedSource(
 export async function readMapped(project: Project, input: string, section?: string, role?: 'main' | 'worker'): Promise<string> {
   const { text, shadow, hints } = await mappedSource(project, input, role)
   if (section === undefined) return text
-  const { first, after } = sectionRange(text, section, shadow, hints)
+  const { first, after } = sectionRange(text, section, shadow, hints, dirname(input) === KNOWLEDGE)
   return text.split('\n').slice(first, after).join('\n').trimEnd()
 }
 

@@ -21,7 +21,8 @@ import { knowledgePath } from './addresses'
 import { omitted } from './exclusions'
 import { linkablePath } from './links'
 
-export const SHADOW_PATH_ERROR = 'Choose a visible Shadow Docs path.'
+export const SHADOW_PATH_ERROR =
+  'Choose a visible Shadow Docs path. A map label alone grants no access. Check the path and your permissions.'
 
 export function isDoc(path: string, dirs: readonly string[], maxDepth = DOCS_MAX_DEPTH, shadow = false): boolean {
   return (

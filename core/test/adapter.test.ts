@@ -178,3 +178,37 @@ test('a manual map description drops the host intent and preserves an explicit e
     path: 'docs/read.md',
   })
 })
+
+test('only empty defaults disappear beside an annotation, continuation or address', async () => {
+  const project = await fixture()
+  const read = tool('shift_read')
+  const role = registerShift({ knowledge: { project: async () => project, role: 'worker', tools: true } })
+  const normal = (input: object) => normalizeReadInput('shift_read', { i: 'Check', ...input })
+  for (const extra of [
+    { annotation: '#1' },
+    { full: true },
+    { missing: 'docs/' },
+    { case: 'WORK-1' },
+    { section: 'Intro' },
+    { name: 'board' },
+    { after: '#19' },
+    { reads: [{ name: 'map' }] },
+  ]) {
+    const input = { ids: ['1'], ...extra }
+    expect(normal(input)).toEqual(input)
+    expect(await role.run(read, normal(input))).toHaveProperty('deny')
+  }
+  const at = { annotation: 'at', path: 'src/gate.ts', after: '#19' }
+  expect(
+    normal({ ...at, case: '', name: '', full: false, missing: '', reads: [], ids: [], partial: false, section: '', numbered: false }),
+  ).toEqual(at)
+  for (const path of ['', '   ', undefined]) expect(await role.run(read, normal({ ...at, path }))).toHaveProperty('deny')
+  for (const input of [
+    { ...at, annotation: '#1' },
+    { ...at, annotation: 'review' },
+    { ...at, reads: [{ path: at.path }] },
+    { annotation: 'review', after: '19' },
+    { name: 'map', after: '#1' },
+  ])
+    expect(await role.run(read, normal(input))).toHaveProperty('deny')
+})

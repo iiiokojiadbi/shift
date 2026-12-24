@@ -140,6 +140,8 @@ declare module 'claude-code' {
     mcp__shift__shift_read:
       | { case: string }
       | { annotation: string }
+      | { annotation: 'at'; path: string; after?: string }
+      | { annotation: 'review'; after?: string }
       | { name: 'map'; full?: boolean; missing?: string }
       | { path: string; section?: string; numbered?: boolean }
       | { name: string; section?: string; sections?: string[]; numbered?: boolean }

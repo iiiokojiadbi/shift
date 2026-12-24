@@ -5,6 +5,7 @@ import { homedir } from 'node:os'
 import { basename, delimiter, dirname, isAbsolute, posix, resolve, win32 } from 'node:path'
 import { promisify } from 'node:util'
 import {
+  archiveFailure,
   CLIENT_FILE,
   loadProject,
   lookupPath,
@@ -20,6 +21,27 @@ const checkout =
   basename(here) === 'npm' && basename(dirname(here)) === 'adapters' && existsSync(resolve(here, '../../scripts/pack-npm.ts'))
 const workspace = resolve(here, checkout ? '../../workspace/cli.mjs' : 'workspace/cli.mjs')
 const archive = resolve(here, checkout ? '../../storage/cli.mjs' : 'archive/cli.mjs')
+
+export async function runArchive(executable: string, bin: string, cwd: string, root: string, request: string) {
+  const child = promisify(execFile)(executable, ['--no-env-file', '--no-install', bin, resolve(root, '.shift/history.db')], {
+    cwd,
+    timeout: 150_000,
+    maxBuffer: 64 * 1024 * 1024,
+  })
+  child.child.stdin?.on('error', () => undefined)
+  child.child.stdin?.end(request)
+  try {
+    return (await child).stdout
+  } catch (error) {
+    const failure = error as { code?: string | number; stdout?: string; stderr?: string; syscall?: string }
+    if (typeof failure.code === 'number') throw archiveFailure(failure.code, failure.stdout ?? '', failure.stderr ?? '')
+    if (failure.syscall?.startsWith('spawn') && (failure.code === 'ENOENT' || failure.code === 'EACCES'))
+      throw Object.assign(Error('Storage process did not start. Check the archive runtime.', { cause: error }), {
+        code: 'ARCHIVE_NOT_STARTED',
+      })
+    throw error
+  }
+}
 
 let writes = 0
 
@@ -60,16 +82,7 @@ export const nodeStore: Store = {
       timeout: 150000,
     })
   },
-  archive: async (root, request) => {
-    const child = promisify(execFile)('bun', ['--no-env-file', '--no-install', archive, resolve(root, '.shift/history.db')], {
-      cwd: here,
-      timeout: 150_000,
-      maxBuffer: 64 * 1024 * 1024,
-    })
-    child.child.stdin?.on('error', () => undefined)
-    child.child.stdin?.end(request)
-    return (await child).stdout
-  },
+  archive: (root, request) => runArchive('bun', archive, here, root, request),
   read: path => readFile(path, 'utf8').catch(() => null),
   realPath: path =>
     realpath(path).then(

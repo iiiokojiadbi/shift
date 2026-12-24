@@ -430,6 +430,15 @@ The map lists a common ID with its places. Use `shift_read(annotation="annotatio
 
 A missing place remains attached even if it was the last one. Readable, unchanged evidence can match again when it returns. After restore to a different working tree, verify each place again. A change calls for checking the relationship. Other matching places can still contain outdated advice. If any place is outside the shared access rules, Shift withholds the common note as well.
 
+To **find a mark again**, choose by place or by state. These queries leave the map history alone, even when the map was already read in full.
+
+- `shift_read(annotation="at", path="src/check.ts")` finds marks attached to that exact file, including lost selections. A mention in the caption does not count. A matching line here can still have a problem at another place.
+- `shift_read(annotation="review")` selects marks with any place outside `match` or `moved`. Shift preparation lists pending IDs when they fit. Go straight to a known ID for the revision and numbered places. Neither query confirms a claim.
+- Both lists show up to ten rows in numeric ID order within a text budget. An oversized row points to the full mark. Follow the returned call, for example `shift_read(annotation="at", path="src/check.ts", after="#19")` or `shift_read(annotation="review", after="#19")`. Results start strictly after that number, even if the mark was deleted. This is a live list. Start again to catch earlier IDs that entered review while you were working.
+- In the CLI use `sft annotations src/check.ts` or `sft annotations --review --after 19`. JSON includes the visible total, review count, items and the last displayed ID as `next` when more remain. Use `sft sources` separately for claims with explicit source bindings.
+
+After a rejected edit, reread the mark and locate the intended place by its path and selector before preparing another detach. Place numbers can change. If the storage process never started, check the runtime. If the outcome is unknown, check what was actually saved before retrying. A later rejection does not rule out a successful first attempt. For a new mark, search by path or list all marks for a text-only note. Do not automatically recreate or remove a possible duplicate.
+
 ## Refresh the map
 
 A standalone `shift_read(name="map")` compares current visible entries with the map supplied to this history and subsequent map results. It returns additions, updated entries and removals. With no changes it says `Map is up to date.` A change notice alone never consumes a map update. Each reader has an independent checkpoint. A new history starts with its own map. Without an available checkpoint a read can return the full map.

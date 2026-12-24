@@ -2,6 +2,22 @@
 
 The adapters share the project's version number. Newest first.
 
+## 0.83.0
+
+### Added
+
+- Find [shared annotations](docs/records.md#shared-annotations) on a file with `shift_read(annotation="at", path="src/check.ts")` or pending checks with `shift_read(annotation="review")`. Continue with `after="#19"` even after resolving earlier marks. The CLI offers `sft annotations PATH` and `sft annotations --review` with `--after 19`.
+
+### Changed
+
+- Shift preparation names pending marks when the IDs fit. Manual map entries explain that a label alone grants no access.
+- Copy knowledge names from `sft map` or `sft links` into `sft document`. Old storage keys still work. The CLI distinguishes plain comments from replies with a quote.
+
+### Fixed
+
+- Conflicting read selectors in pi and OMP no longer silently turn a request for a shared mark into a document read.
+- Shared annotation saves distinguish a rejected edit, a failure to start storage and an uncertain result. Check the saved state before repeating a creation or detaching a renumbered place.
+
 ## 0.82.0
 
 ### Added

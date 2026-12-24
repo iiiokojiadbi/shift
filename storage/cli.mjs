@@ -9,5 +9,9 @@ try {
   process.stdout.write(`${JSON.stringify(result)}\n`)
 } catch (error) {
   process.stderr.write(`${error.message}\n`)
-  process.exitCode = 1
+  if (['ANNOTATION_REJECTED', 'ANNOTATION_CONFLICT', 'HINT_CONFLICT'].includes(error.code)) {
+    // Nonzero for older clients too. Only these guards reject before publication.
+    process.stdout.write(JSON.stringify({ rejected: error.code, message: error.message }) + '\n')
+    process.exitCode = 3
+  } else process.exitCode = 1
 }

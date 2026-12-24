@@ -1,5 +1,6 @@
 import { sourceAccess, workerAccess } from '../documents/access'
 import { KNOWLEDGE } from '../layout'
+import { isInside, normalize } from '../paths'
 import { archiveCall, hasArchive } from '../project/archive'
 import type { Project } from '../project/load'
 import { keepRecordsOut } from '../project/privacy'
@@ -96,6 +97,71 @@ export function annotationLine(p: Project, item: Annotation) {
   )
 }
 
+type Selection = 'review' | 'at'
+
+async function selectedAnnotations(p: Project, selection: Selection, path?: string) {
+  if (p.problem || !p.settings.enabled || !p.store.nativeRecords) throw Error('Annotation check unavailable.')
+  const rows = await annotations(p, undefined, path)
+  return rows.filter(row => selection === 'at' || row.places.some(pending)).sort((a, b) => Number(a.id.slice(1)) - Number(b.id.slice(1)))
+}
+
+function summaryLine(p: Project, row: Annotation) {
+  const text = annotationLine(p, row)
+  if (text.length <= 1200) return text
+  const issue = row.places.find(pending)
+  const lead = issue ?? row.places[0]!
+  const short = (s: string) => (s.length <= 400 ? s : s.slice(0, 396).replace(/[\uD800-\uDBFF]$/, '') + '…')
+  return [
+    '- ' + row.id,
+    issue && 'review',
+    short(row.text),
+    short(label(p, lead)) + ' [' + lead.state + ']',
+    row.places.length > 1 && row.places.length - 1 + ' other places',
+    'Open by ID for details.',
+  ]
+    .filter(Boolean)
+    .join(' · ')
+}
+
+// This boundary describes a position in the live selection, not a snapshot or a map receipt.
+export async function annotationPage(p: Project, selection: Selection, path?: unknown, after?: unknown) {
+  if (
+    selection === 'at' &&
+    (typeof path !== 'string' || !path.trim() || !isInside(path) || normalize(path) !== path || /[\\\p{Cc}]/u.test(path))
+  )
+    throw Error('For "at" supply one project-relative file path, e.g. src/check.ts.')
+  if (selection === 'review' && path !== undefined) throw Error('Use review without a path.')
+  if (after !== undefined && (typeof after !== 'string' || !/^#[1-9]\d*$/.test(after) || !Number.isSafeInteger(Number(after.slice(1)))))
+    throw Error('Continue after a positive annotation ID, e.g. "#19".')
+  const start = typeof after === 'string' ? Number(after.slice(1)) : 0
+  const rows = await selectedAnnotations(p, selection, typeof path === 'string' ? path : undefined)
+  const items: { id: string; review: boolean; line: string }[] = []
+  let length = 0
+  let next: string | undefined
+  for (const row of rows) {
+    if (Number(row.id.slice(1)) <= start) continue
+    const line = summaryLine(p, row)
+    if (items.length === 10 || length + line.length > 4000) {
+      next = items[items.length - 1]!.id
+      break
+    }
+    items.push({ id: row.id, review: row.places.some(pending), line })
+    length += line.length + 1
+  }
+  return { total: rows.length, review: rows.filter(row => row.places.some(pending)).length, items, next }
+}
+
+export function formatAnnotationPage(page: Awaited<ReturnType<typeof annotationPage>>, continuation?: string) {
+  if (!page.items.length) return page.total ? 'No more matching annotations.' : 'No matching annotations.'
+  return [
+    page.total + (page.total === 1 ? ' annotation · ' : ' annotations · ') + page.review + ' to review',
+    ...page.items.map(r => r.line),
+    continuation,
+  ]
+    .filter(Boolean)
+    .join('\n')
+}
+
 export async function readAnnotations(p: Project, id: string) {
   const rows = await annotations(p, id === 'annotations' ? undefined : id)
   if (id === 'annotations') return rows.map(item => annotationLine(p, item)).join('\n') || 'No annotations.'
@@ -137,18 +203,42 @@ export async function editAnnotation(p: Project, raw: Record<string, unknown>) {
     const kept = await keepRecordsOut(p, 'history')
     if ('deny' in kept) throw Error(kept.deny)
   }
-  const result = await archiveCall(p, {
-    action: action === 'prepare' ? 'annotation-preview' : 'annotation-save',
-    working: !!p.working,
-    settings: p.settingsText,
-    id,
-    previous: existing?.revision,
-    places: targets,
-    detach,
-    replacement,
-    remove,
-    revision,
-  })
+  let result
+  try {
+    result = await archiveCall<{ id: string; revision?: string; removed?: boolean; places?: unknown }>(p, {
+      action: action === 'prepare' ? 'annotation-preview' : 'annotation-save',
+      working: !!p.working,
+      settings: p.settingsText,
+      id,
+      previous: existing?.revision,
+      places: targets,
+      detach,
+      replacement,
+      remove,
+      revision,
+    })
+    if (
+      action !== 'prepare' &&
+      (!/^#[1-9]\d*$/.test(result.id) ||
+        (id !== 'new' && result.id !== id) ||
+        (remove ? result.removed !== true : !result.revision?.startsWith('n-') || !Number.isInteger(result.places)))
+    )
+      throw Error('Invalid archive receipt.')
+  } catch (error) {
+    if (action === 'prepare') throw error
+    const code = (error as { code?: string })?.code
+    if (code === 'ARCHIVE_NOT_STARTED') throw error
+    const advice =
+      id === 'new'
+        ? 'Check existing annotations with shift_read(annotation="annotations") before preparing again. Do not recreate an uncertain match.'
+        : 'Read ' +
+          id +
+          ' again and check the intended change.' +
+          (detach.length ? ' Locate the intended place again before detaching.' : '')
+    if (code === 'ANNOTATION_CONFLICT' || code === 'ANNOTATION_REJECTED')
+      throw Error('Edit rejected. ' + (error as Error).message + ' ' + advice)
+    throw Error('Save outcome unknown. ' + advice + '\n' + String(error), { cause: error })
+  }
   return JSON.stringify(result, (key, value) =>
     key === 'path' && typeof value === 'string' && internal(value) ? recordLabel(value, p.settings.files) : value,
   )
@@ -164,7 +254,11 @@ export async function annotationMap(p: Project) {
 }
 
 export async function pendingAnnotations(p: Project) {
-  return (await annotations(p)).filter(row => row.places.some(pending)).length
+  const ids = (await selectedAnnotations(p, 'review')).map(row => row.id)
+  if (!ids.length) return ''
+  const list = ids.join(', ')
+  const summary = 'Annotations to review: ' + ids.length + (list.length <= 80 ? ' (' + list + ')' : '')
+  return summary + '. Inspect with shift_read(annotation="' + (ids.length === 1 ? ids[0] : 'review') + '").'
 }
 
 export async function annotationChanges(
