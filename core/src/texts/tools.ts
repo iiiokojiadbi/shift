@@ -214,6 +214,11 @@ export const TOOL_TEXTS: Record<string, ToolText> = {
     schema: {
       type: 'object',
       properties: {
+        case: {
+          ...textField,
+          description:
+            'Read only. Use alone with "list" for current cards, "archived" for archived cards or an exact case or epic ID for details.',
+        },
         annotation: { ...textField, description: 'Use alone with "#42" for one shared mark or "annotations" for all visible marks.' },
         missing: {
           ...textField,

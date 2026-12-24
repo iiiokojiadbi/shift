@@ -5,6 +5,7 @@ import { cp, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { promisify } from 'node:util'
+import { outsideTerminalEnv } from '../adapters/npm/test/scratch'
 import { addPluginTests } from './pack-npm'
 
 const output = process.argv[2]
@@ -17,7 +18,7 @@ const dir = await mkdtemp(join(base, 'verify-workspace-'))
 try {
   const json = async (path: string) => JSON.parse(await readFile(path, 'utf8'))
   const env = {
-    ...process.env,
+    ...outsideTerminalEnv(),
     SHIFT_WORKSPACE_HOME: join(dir, 'state'),
     SHIFT_RUNTIME_CACHE: join(dir, 'cache'),
     npm_config_cache: join(dir, 'npm-cache'),
@@ -96,6 +97,7 @@ try {
   const card = cli('case', 'create', 'Pack smoke')
   assert.equal(card.status, 'Hold')
   assert.equal(cli('case', 'show', card.id).title, 'Pack smoke')
+  assert.equal(archive({ action: 'case-read', key: card.id }).title, 'Pack smoke')
   assert.equal(cli('case', 'list', '--open', '--criteria', 'none')[0].id, card.id)
   assert.equal(cli('case', 'item', card.id, 'decision', 'new', 'Keep', '--revision', '1').decision, '- Keep')
   assert.equal(cli('case', 'item', card.id, 'decision').items[0].text, 'Keep')

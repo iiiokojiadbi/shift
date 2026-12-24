@@ -28,10 +28,20 @@ export function normalizeReadInput(name: string, args: Record<string, unknown>) 
   }
   if (name !== 'shift_read') return args
   const { i: _intent, reads, ...single } = args
+  if (single.case === '') delete single.case
   if (single.name === '') delete single.name
   if (single.path === '') delete single.path
   if (Array.isArray(single.sections) && single.sections.length === 0) delete single.sections
   if (single.partial === false) delete single.partial
+  if (single.case !== undefined) {
+    if (single.full === false) delete single.full
+    if (single.missing === '') delete single.missing
+    if (single.annotation === '') delete single.annotation
+    if (single.numbered === false) delete single.numbered
+    if (single.section === '') delete single.section
+    if (Array.isArray(single.ids) && !single.ids.length) delete single.ids
+    return reads === undefined || (Array.isArray(reads) && !reads.length) ? single : { ...single, reads }
+  }
   if (Array.isArray(single.ids)) {
     if (!single.ids.length && (single.name || single.path || Array.isArray(reads))) delete single.ids
     else if (

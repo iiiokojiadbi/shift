@@ -137,6 +137,7 @@ declare module 'claude-code' {
     mcp__shift__shift_status: Record<never, never>
     mcp__shift__shift_setup: { section?: 'backup' | 'migration' }
     mcp__shift__shift_read:
+      | { case: string }
       | { annotation: string }
       | { name: 'map'; full?: boolean; missing?: string }
       | { path: string; section?: string; numbered?: boolean }

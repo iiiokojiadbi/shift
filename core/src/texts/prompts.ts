@@ -20,6 +20,7 @@ import {
 import type { Placement } from '../project/settings'
 import { readAbout } from '../shift/about'
 import type { HandedBack, HistoryEntry, PendingShift, Recent, SessionFile, ShiftAfter, SupportLevel, Work } from '../types'
+import { CASE_READING, MAP_READING, MAPPED_READING, OPEN_RECORDS, SHADOW_READING } from './reading'
 import { BOARD_FORMAT, GLOSSARY_FORMAT, KNOWLEDGE_FORMAT, MAIN_SHIFT, MECHANISM_FORMAT, MEMORY_ONLY, shiftTerms } from './terms'
 import { LINE_ADVICE, REVIEW_SCOPE } from './tools'
 import { builtInRules } from './user'
@@ -79,8 +80,6 @@ export function knowledgePlacement(knowledge: Placement | null): string {
   return 'Knowledge placement: local. Keep knowledge in Shift.'
 }
 
-export const ADDRESS_ADVICE =
-  'For example, heading a under b in file 1 is 1a, not 1ba. Keep any digits after the code. Read it with shift_read(ids=["1a"]) or expand the file with doc_outline(id="1"). If the address is unavailable, use the path.'
 export const HINT_ADVICE = `${RECORD_TOOL}(action="prepare", path, sections): include nested targets together; omit sections for file descriptions. Check prior hints against the source. Keep useful search terms, add missing ones. Save with action="annotate", the same path, the prepared h- revision, the section title and your hint as replacement. Omit section for a file description. Use the prepared revision for action="pin" too.`
 export const NAVIGATION_ADVICE =
   'For logs use action="selective" for startup, automatic to reset. Pin only rules needed on every task. Include section and lines for pins. Check flagged hints against the source.'
@@ -99,7 +98,6 @@ export function renderWorkerContext(records: readonly SessionFile[], managed: bo
   const docs =
     managed === 'shadow'
       ? 'Follow project conventions without adding Shift markup or editing the generated map.' +
-        (tools ? ' ' + ADDRESS_ADVICE : '') +
         (canEdit ? '' : ' Report missing descriptions and stale navigation to the main session.')
       : managed
         ? 'Follow the project style and use the map for managed docs.'
@@ -113,13 +111,20 @@ ${shiftTerms(managed === 'shadow')}
 
 ## Use the project records
 
-Follow the decisions addressed to you. Check the glossary if a familiar word has a special meaning here. The map is an index, not a reading assignment. Look for the symptom or action you were asked about and open only relevant sources. A heading or hint can tell you where to look, but it is not proof.${tools ? ' Follow ↳ links with shift_read. Use shift_read(annotation="#42") for a shared mark. Reading map gives changes. Use full=true to see the complete map. Example: shift_read(name="runbook:example", section="Checks") opens one topic. Example names are illustrative; use the actual entries from the map.' : ' Work from the supplied records. Tell the main agent if you need evidence you cannot access.'}
+- \`decisions\` holds the user rules that apply to you.
+- Check \`glossary\` for the project's meaning of an ambiguous term.
+${MAP_READING}
 
-${docs}
+${tools ? OPEN_RECORDS : 'Work from the supplied records. Tell the main agent if you need evidence you cannot access.'}
 
-## Leave something another reader can use
+${tools && managed ? MAPPED_READING + '\n\n' : ''}${tools && managed === 'shadow' ? SHADOW_READING : ''}${docs}
 
-**Example: investigating an unfamiliar error.** If you verified a non-obvious cause and a fix, explain the symptom, when it occurs, how to diagnose it and what worked. That experience can spare you another investigation when the symptom returns. A runbook gives the steps for a repeatable procedure. A mechanism explains why the code behaves that way and how to check it. Choose the useful one, not all three.
+### Cases and epics
+
+${tools ? CASE_READING : 'A case tracks a task and an epic groups cases. If you have a terminal and the project CLI, use sft case list and sft case show ID --json. Otherwise ask the main agent for the relevant cards.'}
+Cases and epics are read-only for you, including through the CLI and web workspace. Never comment, reply, move, create, archive, link or otherwise change them. Send findings and proposed changes to the main agent.
+
+## Report what you learned
 
 ${changes}
 

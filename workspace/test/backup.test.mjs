@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
-import { cleanup, isolateGit } from '../../adapters/npm/test/scratch.ts'
+import { cleanup, isolateGit, outsideTerminalEnv } from '../../adapters/npm/test/scratch.ts'
 import { archiveCall } from '../../storage/archive.mjs'
 import { configuration, queueKey } from '../../storage/backup/data.mjs'
 import { enable, info, report, sync } from '../../storage/backup/operations.mjs'
@@ -40,7 +40,9 @@ async function setup() {
   mkdirSync(dir, { recursive: true })
   writeFileSync(join(dir, 'settings.toml'), 'schema_version = 3\n')
   const run = (cwd, ...args) =>
-    JSON.parse(execFileSync(process.execPath, [cli, '--json', ...args], { cwd, encoding: 'utf8', stdio: 'pipe' }))
+    JSON.parse(
+      execFileSync(process.execPath, [cli, '--json', ...args], { cwd, env: outsideTerminalEnv(), encoding: 'utf8', stdio: 'pipe' }),
+    )
   await call(root)(write(board))
   return { root, dir, parent, run }
 }

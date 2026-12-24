@@ -5,6 +5,7 @@ import { parseArgs } from 'node:util'
 import {
   addDecision,
   changeLink,
+  checkCaseWriter,
   checkDocs,
   codeMap,
   decisionPage,
@@ -104,6 +105,11 @@ export async function execute() {
     if (tokens.filter(token => token.kind === 'option' && token.name === name).length > 1) throw Error(`Supply --${name} only once.`)
   }
   const [, , min, max] = commands[key]
+  if (group === 'case') {
+    const read =
+      key === 'case list' || key === 'case show' || (key === 'case item' && rest.length === 2) || (key === 'case prefix' && !rest.length)
+    if (!read) await checkCaseWriter(values.project ?? process.cwd())
+  }
   if (group === 'case' && (values.from !== undefined || values['summary-from'] !== undefined)) {
     const comment = key.endsWith('comment')
     if (values.from !== undefined && (comment ? rest.length !== min - 1 : values.description !== undefined))

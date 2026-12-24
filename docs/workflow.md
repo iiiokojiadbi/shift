@@ -36,6 +36,10 @@ You can append a request to a shift or restore action. In the original chat a wa
 
 Use the same package for the main chat and its helpers. A **Sub** session gets the shared map, glossary and decisions addressed to workers or everyone. It can receive change notices and use `shift_read`, plus `doc_outline` and `docs_mentioning` for [Managed or Shadow Docs](records.md#documentation-sources-and-modes) when the host offers tools. A native child and a session explicitly limited to `sub` have read access only. The main chat owns the board, user decisions, letters and shifts. Only main receives shift reminders and controls compaction.
 
+All roles learn how to choose a topic, check a procedure's prerequisites, distinguish similar symptoms and verify the sources of a mechanism or shared annotation. Readers with tools also learn how to use short addresses and request missing map entries. Only writers receive instructions for saving records.
+
+For [cases and epics](records.md#board-and-project-tasks), give the helper the ID when possible. It can call `shift_read(case="CASE-1")` or find a card with `shift_read(case="list")`. Without Shift tools, use `sft case list` and `sft case show ID --json` if available, or ask the main agent for the relevant information. All helpers, including editors of shared knowledge, must treat cards as read-only. Send the result to the main agent. Never comment, reply, create, move, link, archive or otherwise change a card through any interface.
+
 For a dedicated process, run `SHIFT_PROFILE=sub pi` or `SHIFT_PROFILE=sub omp`. To limit a host across projects, create `~/.shift/clients.toml` in your home directory. The keys are the [host identifiers](../core/src/context/observations.ts) in `CONTEXT_HOSTS`. Use one line per host. This example keeps pi in its usual role, limits OMP to shared knowledge and disables Shift for the shared service.
 
 ```toml

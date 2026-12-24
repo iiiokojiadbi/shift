@@ -35,7 +35,7 @@ import { saveSources, sourceReports } from '../../../core/src/records/sources'
 import { BOARD, LETTER, TRAPS } from '../../../core/test/data'
 import { nodeStore } from '../store'
 import { historyRuntime } from './native-history'
-import { cleanup, isolateWorkspace, scratch } from './scratch'
+import { cleanup, isolateWorkspace, outsideTerminalEnv, scratch } from './scratch'
 
 let native: Awaited<ReturnType<typeof historyRuntime>>
 beforeAll(isolateWorkspace)
@@ -3912,3 +3912,70 @@ test('legacy knowledge imports, accepts another topic edit and survives a shift'
   expect(await edit(root, { name })).toContain(old.replace('Check the build.', 'Inspect the build.'))
   expect(await readFile(join(base, 'settings.toml'), 'utf8')).toBe(settings)
 })
+
+test('helpers read selected cases and epics without receiving a case editor or a private board', async () => {
+  const root = await scratch('helper-cases')
+  await begin(root)
+  const read = TOOLS.find(t => t.name === 'shift_read')!
+  const write = TOOLS.find(t => t.name === 'shift_record')!
+  const load = () => project(root, 'helper')
+  const worker = registerShift({ knowledge: { project: load, role: 'worker', tools: true, editShared: true } })
+  const child = registerShift({ knowledge: { project: load, role: 'worker', tools: true, editShared: true, subagent: true } })
+  const context = registerShift({ knowledge: { project: load, role: 'worker', tools: false } })
+  expect(await context.run(read, { case: 'list' })).toHaveProperty('deny')
+  expect(await child.run(read, { case: 'list' })).toEqual({ result: '[]' })
+  expect(await child.run(read, { case: 'WORK-1' })).toHaveProperty('deny')
+  expect(await readdir(join(root, '.shift'))).not.toContain('cases')
+  const cli = (...args: string[]) =>
+    JSON.parse(
+      execFileSync('bun', [join(import.meta.dir, '../../../workspace/cli.mjs'), 'case', ...args, '--json'], {
+        cwd: root,
+        encoding: 'utf8',
+        env: { ...outsideTerminalEnv(), HOME: root, USERPROFILE: root },
+      }),
+    )
+  cli('prefix', 'WORK')
+  const epic = cli('create', 'Improve delivery', '--kind', 'epic')
+  const item = cli('create', 'Check receipts', '--parent', epic.id, '--description', 'Find the evidence', '--criteria', '- [ ] Check')
+  const latest = cli('comment', item.id, 'Only show this in details')
+  const archived = cli('create', 'Old card')
+  cli('archive', archived.id, '--revision', String(archived.revision))
+  const before = cli('show', item.id)
+  for (const role of [worker, child]) {
+    const get = async (value: string) => {
+      const response = await role.run(read, { case: value })
+      if ('deny' in response) throw Error(response.deny)
+      return JSON.parse(response.result)
+    }
+    expect((await role.context())?.text).not.toContain('Check receipts')
+    expect(await get('list')).toEqual([
+      { id: epic.id, kind: 'epic', title: 'Improve delivery', status: 'To Do', parent: '' },
+      { id: item.id, kind: 'case', title: 'Check receipts', status: 'To Do', parent: epic.id },
+    ])
+    expect(await get('archived')).toMatchObject([{ id: archived.id }])
+    expect(await get(epic.id)).toMatchObject({ kind: 'epic', children: [item.id] })
+    expect(await get(item.id)).toMatchObject({
+      description: before.description,
+      criteria: before.criteria,
+      parent: epic.id,
+      comments: before.comments,
+    })
+    expect(await get(item.id)).not.toHaveProperty('revision')
+    expect(await get(archived.id)).toHaveProperty('archived', true)
+    for (const extra of [
+      { name: 'map' },
+      { annotation: 'annotations' },
+      { action: 'comment' },
+      { path: 'a.md' },
+      { case: '../letter' },
+      { case: 'edit' },
+      { case: 42 },
+    ])
+      expect(await role.run(read, { case: item.id, ...extra })).toHaveProperty('deny')
+    for (const action of ['comment', 'edit', 'move', 'delete', 'replace'])
+      expect(await role.run(write, { action, case: item.id, revision: latest.revision, replacement: 'Stop' })).toHaveProperty('deny')
+    for (const name of ['letter', 'board']) expect(await role.run(read, { name })).toHaveProperty('deny')
+  }
+  expect(cli('show', item.id)).toEqual(before)
+  expect(await edit(root, { case: epic.id })).toContain('Improve delivery')
+}, 30000)

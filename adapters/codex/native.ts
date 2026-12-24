@@ -233,15 +233,17 @@ async function serve() {
           const standalone = !thread || (!child && fields(thread.status).type === 'notLoaded')
           const { file } = stateFile(id)
           const state = child ? undefined : await sessionState(file)
-          // A child in an embedded host can reread its map through its own startup receipt.
+          // An embedded child can use its startup receipt for map and card reads only.
           const mapRead =
             name === READ_TOOL && args.name === 'map' && args.path === undefined && args.reads === undefined && args.ids === undefined
+          const cardRead = name === READ_TOOL && typeof args.case === 'string' && Object.keys(args).length === 1
           const childReceipt = standalone && state?.parentSession !== undefined
           if (
             childReceipt &&
-            (!mapRead || (typeof meta.sessionId === 'string' && meta.sessionId !== state?.parentSession && meta.sessionId !== id))
+            ((!mapRead && !cardRead) ||
+              (typeof meta.sessionId === 'string' && meta.sessionId !== state?.parentSession && meta.sessionId !== id))
           )
-            throw new Error('This child session can only reread its Shift map outside the shared server.')
+            throw new Error('This child session can only read the map, cases and epics outside the shared server.')
           if (!childReceipt && standalone && typeof meta.sessionId === 'string' && meta.sessionId !== id)
             throw new Error('Shift cannot verify a call whose thread and session identities differ.')
           const saved = child ? 'worker' : checkpointRole(state)

@@ -510,7 +510,12 @@ test('role instructions explain Shift access without any project decisions', asy
     const { doctrine } = (await readWorkerContext(project, undefined, options))!.observation
     expect(doctrine).toContain('Only the main chat can shift.')
     expect(doctrine).toContain('After resume or context restoration')
-    expect(doctrine.includes('read-only')).toBe(!options.editShared)
+    expect(doctrine.includes('Your Shift access is read-only.')).toBe(!options.editShared)
+    expect(doctrine).toContain('Cases and epics are read-only')
+    expect(doctrine).toContain('Never comment, reply, move')
+    expect(doctrine.includes('shift_read(case="list")')).toBe(options.tools)
+    expect(doctrine.includes('sft case show ID --json')).toBe(!options.tools)
+    expect(doctrine).not.toMatch(/sft case (edit|comment|create)/)
     if (!options.editShared) {
       expect(doctrine).toContain('report the locations and why they matter together')
       expect(doctrine).not.toContain('shared symptom')
@@ -542,6 +547,20 @@ test('Shadow Docs explains the map at startup and teaches navigation on demand',
     expect(text).toContain('action="pin"')
     expect(text).toContain('action="selective"')
   }
+  const context = (await readWorkerContext(project, undefined, { tools: false }))!.observation.doctrine
+  for (const text of [doctrine, worker, sub, context]) {
+    expect(text).toContain('Choose a topic by its title and summary')
+    expect(text).toContain('A matching source alone cannot prove it')
+    expect(text).toContain('Check the prerequisites')
+  }
+  for (const text of [doctrine, worker, sub]) {
+    expect(text).toContain('shift_read(case="CASE-1")')
+    expect(text).toContain('missing="docs/"')
+    expect(text).toContain('Numbered reads omit these warnings')
+    expect(text).toContain('shift_read(annotation="#42")')
+    expect(text).toContain('doc_outline(path="./")')
+  }
+  expect(context).not.toMatch(/shift_read|doc_outline|shift_record/)
   expect(doctrine).toContain('consider a shared annotation')
   expect(doctrine).toContain('one #ID')
   expect(worker).toContain('report the reason and locations to the main agent')

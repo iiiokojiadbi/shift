@@ -16,3 +16,9 @@ export async function taskCounts(project: Project): Promise<string> {
 export async function tasksView(_project: Project): Promise<string> {
   return 'Run sft case list in the project to see your cases or sft web to open the Shift board. For help, run sft case --help or sft idea --help.'
 }
+
+export async function readCases(project: Project, key: string) {
+  const result = await archiveCall<unknown>(project, { action: 'case-read', key })
+  if (result === null) throw Error('Case or epic not found.')
+  return JSON.stringify(result)
+}

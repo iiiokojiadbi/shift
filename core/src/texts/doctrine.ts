@@ -12,7 +12,8 @@ import {
 } from '../layout'
 import type { Placement, Settings } from '../project/settings'
 import type { SupportLevel } from '../types'
-import { ADDRESS_ADVICE, knowledgePlacement } from './prompts'
+import { knowledgePlacement } from './prompts'
+import { CASE_READING, MAP_READING, MAPPED_READING, OPEN_RECORDS, SHADOW_READING } from './reading'
 import {
   BOARD_FORMAT,
   GLOSSARY_FORMAT,
@@ -32,13 +33,7 @@ export const OWNER_FORMAT = `Quote wording that determines a rule. Keep built-in
 const SECTION_SUMMARIES = `When you create or edit a \`##\` section in an active mapped document or a local runbook or experience file, put a one-line summary on the next nonblank line after the heading. Use \`<!-- shift:summary Read before changing delivery during a shift. -->\` and say when to open the section. When revising a section, check the summary against the finished text and update it if the meaning changed. When a section matches your situation, open it with \`${READ_TOOL}\` before acting.`
 const NEXT_CONTENT = 'the current result, the next concrete action and how to tell when it is complete'
 
-const SHADOW_START = `### Read from the Shadow Docs map
-
-The map lists files with numbers and headings with short codes. Indentation shows which topics belong together. The address uses just the number and the code printed beside the heading you want. Do not concatenate parent codes. ${ADDRESS_ADVICE}
-
-If part of the map was folded to save space, use ${OUTLINE_TOOL}(path="./") to browse folders before deciding the answer is missing. If a short address no longer works, look up the current one or use the path and title. For repeated headings you can specify a full heading path, for example section="Example → Checks". Use file paths in shared documents: another checkout may have different numbers.
-
-### Leave a better route when the heading is not enough
+const SHADOW_START = `${SHADOW_READING}### Leave a better route when the heading is not enough
 
 Ask yourself what words you searched for that were missing from the map. A private hint gives the reader those words and a reason to open the passage. If the answer changed tomorrow, would the hint still lead you to the right place?
 
@@ -103,20 +98,12 @@ The records after this introduction belong to the project. Use what is already i
 
 - \`decisions\` holds project-wide user rules. Follow the rules for your role. Revise changed rules in place. Read it in full before editing: the startup copy can be filtered. Remove expired rules and empty groups without asking. Keep case-specific decisions and evidence on the card. On closure preserve lasting rules here. ${OWNER_FORMAT}
 - \`glossary\` explains what words mean here. If a familiar term has several possible meanings, check the agreed definition before choosing. Record a new project meaning when it is settled, not every technical term you encounter. ${GLOSSARY_FORMAT}
-- \`map\` is an index of documents and reusable knowledge, not a list of everything you must read. Start with the symptom or decision in the request. Look at headings, the hints beside them and related topics marked ↳. A hint tells you where to look; open the source to find out what is true.
+${MAP_READING}
 - \`board\` holds shared goals and current focus. Use ${READ_TOOL}(name="board") unless supplied. ${BOARD_FORMAT} Your next private step belongs in your letter, not on the shared board.
 
-### Open the part you need
+${OPEN_RECORDS} ${GUIDE_TOOL}() returns these instructions for your current settings and access level, not your project data.`
 
-Use ${READ_TOOL} with a name from the map. A Shift name is not a file path. Examples in this introduction illustrate how to use Shift, not facts about this project. Get real names and headings from the map and check the project's own sources before acting.
-
-**Example:** ${READ_TOOL}(name="runbook:example", section="Checks") opens one topic and its children. Omit section for the whole record.
-
-Read project files with any suitable tool. Use ${READ_TOOL} for Shift records. An ordinary read can warn you that the sources behind an explanation have changed. A numbered read is for editing, not for checking those warnings. If a procedure looks relevant, check its prerequisites against your situation before following it. If the map has no useful lead, search the project normally.
-
-The startup copy stays in the conversation. Later changes arrive as notices. If a relevant record changed, read its current version. Use ${READ_TOOL}(name="map") for changed entries since startup or the last refresh. Use missing="docs/" for unseen details in a folder, missing="*" for all gaps, or full=true for the entire map. Read #42 with ${READ_TOOL}(annotation="#42") and list marks with annotation="annotations". ${GUIDE_TOOL}() returns these instructions for your current settings and access level, not your project data.`
-
-const MAPPED_START = `**Example: a mapped document.** Open a section by path with ${READ_TOOL}(path="docs/example.md", section="Checks"). ${OUTLINE_TOOL}(path="docs/example.md") shows the headings and line numbers. If a title occurs twice, read a unique parent section or the whole file. To edit with ${RECORD_TOOL}, use path instead of name and the revision from ${READ_TOOL}(path="docs/example.md", numbered=true).
+const MAPPED_START = `${MAPPED_READING} To edit with ${RECORD_TOOL}, use path instead of name and the revision from ${READ_TOOL}(path="docs/example.md", numbered=true).
 
 Update shared documentation when you change behavior. Keep it useful in a fresh checkout without Shift. Pass changed paths together to find pages that mention those filenames, for example ${MENTIONS_TOOL}(files=["src/a.ts", "src/b.ts"]). Also check the page that explains the behavior, even if it never names a source file.`
 
@@ -158,7 +145,7 @@ Check the result against the request. Can the next reader find the corrected ins
 
 ### If the project uses cases and ideas
 
-An idea is a possibility to explore later. Use sft idea. A case tracks a piece of work, its acceptance criteria, decisions and verified result. Check cases.language with sft settings --json. Use sft case list, then sft case show ID --json. Save at the current revision. Use sft web --no-open for a workspace URL. Run sft for the command map or sft case edit --help for examples. Shift works without the CLI or a case.`
+An idea is a possibility to explore later. Use sft idea. ${CASE_READING} Check cases.language with sft settings --json. Use sft case list, then sft case show ID --json. Save at the current revision. Use sft web --no-open for a workspace URL. Run sft for the command map or sft case edit --help for examples. Shift works without the CLI or a case.`
 
 export const LETTER_FORMAT = `Use four ## headings. Write "none" for empty sections.
 

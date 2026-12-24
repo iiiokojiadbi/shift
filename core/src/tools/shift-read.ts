@@ -1,5 +1,6 @@
 import { addressRows, type MapUpdate, readMap } from '../context/map-reads'
 import { type ContextHost, observeContext } from '../context/observations'
+import { readCases } from '../context/tasks'
 import { readingPath, workerAccess } from '../documents/access'
 import { addressTargets, knowledgePath, observeAddressSource, unavailableID } from '../documents/addresses'
 import { documentVersion } from '../documents/edits'
@@ -226,19 +227,21 @@ async function readAddresses(project: Project, ids: string[], partial: boolean, 
 }
 
 export async function readDocuments(project: Project, call: ReadAccess, raw: Record<string, unknown>) {
-  if (raw.annotation !== undefined) {
-    if (
-      typeof raw.annotation !== 'string' ||
-      !/^#\d+$|^annotations$/.test(raw.annotation) ||
-      Object.keys(raw).some(k => k !== 'annotation' && raw[k] !== undefined)
-    )
-      throw Error('Use annotation alone with #ID or annotations.')
-    const text = await readAnnotations(project, raw.annotation)
+  if (raw.case !== undefined || raw.annotation !== undefined) {
+    const key = raw.case !== undefined ? 'case' : 'annotation'
+    const value = raw[key]
+    const pattern = key === 'case' ? /^(?:list|archived|[A-Z][A-Z0-9]{0,11}-[1-9]\d*)$/ : /^(?:#\d+|annotations)$/
+    if (typeof value !== 'string' || !pattern.test(value) || Object.keys(raw).some(k => k !== key && raw[k] !== undefined))
+      throw Error(
+        key === 'case' ? 'Use case alone with list, archived or a case or epic ID.' : 'Use annotation alone with #ID or annotations.',
+      )
+    if (key === 'case') await call.checkRead?.('.shift/cases/data.mdb')
+    const text = key === 'case' ? await readCases(project, value) : await readAnnotations(project, value)
     if (call.host)
       await observeContext(project, call.host, call.subagent ? call.childSession : project.actor, 'shift-read', {
         kind: 'read',
         role: call.role === 'worker' || call.subagent ? 'worker' : 'main',
-        path: raw.annotation === 'annotations' ? 'annotations' : 'annotation:' + raw.annotation,
+        path: value === 'annotations' ? value : key + ':' + value,
         text,
       })
     return text

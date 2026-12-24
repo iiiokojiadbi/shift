@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { chromium } from 'playwright-core'
+import { outsideTerminalEnv } from '../../../adapters/npm/test/scratch.ts'
 import { startServer } from '../ready.mjs'
 
 const executablePath = process.env.SHIFT_TEST_BROWSER
@@ -18,7 +19,7 @@ export async function workspace(launch = {}) {
   const cwd = await mkdtemp(join(base, 'browser-'))
   onTestFinished(() => rm(cwd, { recursive: true, force: true }))
   const env = {
-    ...process.env,
+    ...outsideTerminalEnv(),
     HOME: cwd,
     USERPROFILE: cwd,
     // A child finishing an archive call can write its transpiler cache after the project is gone.

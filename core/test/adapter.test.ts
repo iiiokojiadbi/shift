@@ -26,6 +26,35 @@ test('address batches preserve partial results when clients populate unused fiel
   expect(normalizeReadInput('shift_read', conflict)).toEqual(conflict)
 })
 
+test('case reads drop empty host defaults and preserve conflicting selectors for rejection', () => {
+  const input = { case: 'WORK-42' }
+  expect(normalizeReadInput('shift_read', { ...input, full: false, missing: '', annotation: '' })).toEqual(input)
+  expect(
+    normalizeReadInput('shift_read', {
+      ...input,
+      i: 'Read',
+      name: '',
+      path: '',
+      ids: [],
+      section: '',
+      reads: [],
+      sections: [],
+      numbered: false,
+      partial: false,
+    }),
+  ).toEqual(input)
+  for (const conflict of [
+    { full: true },
+    { missing: '*' },
+    { annotation: '#1' },
+    { name: 'board' },
+    { ids: ['1a'] },
+    { reads: [{ name: 'map' }] },
+  ]) {
+    expect(normalizeReadInput('shift_read', { ...input, ...conflict })).toEqual({ ...input, ...conflict })
+  }
+})
+
 test('knowledge alone needs only a role and project, including for a host without tools or notices', async () => {
   const project = await fixture()
   const knowledge = { project: async () => project, role: 'main' as const }

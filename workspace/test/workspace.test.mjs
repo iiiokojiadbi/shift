@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
+import { outsideTerminalEnv } from '../../adapters/npm/test/scratch.ts'
 import { idleServer } from '../server/lifecycle.mjs'
 import { startServer } from './ready.mjs'
 
@@ -27,7 +28,7 @@ afterAll(async () => {
 const exec = promisify(execFile),
   cli = fileURLToPath(new URL('../cli.mjs', import.meta.url))
 test('command help exposes accepted options outside a project', async () => {
-  const run = (...args) => exec(process.execPath, [cli, ...args], { cwd: tmpdir() })
+  const run = (...args) => exec(process.execPath, [cli, ...args], { cwd: tmpdir(), env: outsideTerminalEnv() })
   const { stdout } = await run('case', 'edit', '--help')
   assert.match(stdout, /--criteria/)
   assert.doesNotMatch(stdout, /--shiftId/)
@@ -173,7 +174,13 @@ test('CLI and browser share cases, revisions and a single project catalog', asyn
   const dir = await mkdtemp(join(base, 'workspace-'))
   onTestFinished(() => rm(dir, { recursive: true, force: true }))
   const state = join(dir, 'state'),
-    env = { ...process.env, HOME: join(dir, 'home'), USERPROFILE: join(dir, 'home'), SHIFT_WORKSPACE_HOME: state, SHIFT_WEB_PORT: '' }
+    env = {
+      ...outsideTerminalEnv(),
+      HOME: join(dir, 'home'),
+      USERPROFILE: join(dir, 'home'),
+      SHIFT_WORKSPACE_HOME: state,
+      SHIFT_WEB_PORT: '',
+    }
   const p = join(dir, 'one'),
     other = join(dir, 'two')
   for (const root of [p, other]) {
@@ -301,7 +308,7 @@ test('versioned workspace settings merge by field without starting a project or 
   const home = await mkdtemp(join(base, 'settings-'))
   onTestFinished(() => rm(home, { recursive: true, force: true }))
   const root = join(home, 'project'),
-    env = { ...process.env, HOME: home, USERPROFILE: home }
+    env = { ...outsideTerminalEnv(), HOME: home, USERPROFILE: home }
   const run = async (cwd, ...args) => JSON.parse((await exec(process.execPath, [cli, ...args, '--json'], { cwd, env })).stdout)
   const globalPath = join(home, '.shift/workspace.toml'),
     localPath = join(root, '.shift/workspace.toml')
@@ -387,6 +394,9 @@ test('a session counts active cards and idea groups without creating stores or t
   await mkdir(dir)
   const counts = () => archiveCall(join(dir, 'history.db'), { action: 'task-counts' })
   assert.deepEqual(await counts(), { todo: 0, hold: 0, inProgress: 0, ideas: 0 })
+  const cards = key => archiveCall(join(dir, 'history.db'), { action: 'case-read', key })
+  assert.deepEqual(await cards('list'), [])
+  assert.equal(await cards('CASE-1'), null)
   assert.deepEqual(await readdir(dir), [])
   const discarded = await ideas(root, 'create', { text: 'Removed' })
   await ideas(root, 'delete', discarded)
@@ -404,6 +414,10 @@ test('a session counts active cards and idea groups without creating stores or t
   await rename(join(dir, 'ideas'), join(root, 'outside'))
   await symlink(join(root, 'outside'), join(dir, 'ideas'), 'dir')
   await assert.rejects(counts(), /Invalid task store/)
+  assert.equal((await cards(epic.id)).kind, 'epic')
+  await rename(join(dir, 'cases'), join(root, 'outside-cases'))
+  await symlink(join(root, 'outside-cases'), join(dir, 'cases'), 'dir')
+  await assert.rejects(cards('list'), /Invalid case store/)
 })
 
 test('ideas are private to the project, detect stale writes and never advance the case sequence or ETag', async () => {
@@ -441,7 +455,7 @@ test('the CLI manages card sources, epic links, comment revisions and per-projec
       (
         await exec(process.execPath, [cli, 'case', ...args, '--json'], {
           cwd: root,
-          env: { ...process.env, HOME: root, USERPROFILE: root },
+          env: { ...outsideTerminalEnv(), HOME: root, USERPROFILE: root },
         })
       ).stdout,
     )
@@ -528,7 +542,7 @@ test('loose record editing recovers after a process exits while holding the file
 })
 
 test('a bare command explains the next action without touching a project', async () => {
-  const run = (...args) => exec(process.execPath, [cli, ...args], { cwd: tmpdir() })
+  const run = (...args) => exec(process.execPath, [cli, ...args], { cwd: tmpdir(), env: outsideTerminalEnv() })
   const map = (await run()).stdout
   for (const item of ['CASES AND EPICS', 'IDEAS', 'PROJECT KNOWLEDGE', 'SESSION RECORDS', 'sft idea edit', 'sft case list', '--json'])
     assert.ok(map.includes(item))
@@ -550,7 +564,8 @@ test('CLI searches the same idea groups and applies revision-checked changes as 
   await writeFile(join(cwd, '.shift/board.md'), '# Stage')
   const run = async (...args) =>
     JSON.parse(
-      (await exec(process.execPath, [cli, ...args, '--json'], { cwd, env: { ...process.env, HOME: cwd, USERPROFILE: cwd } })).stdout,
+      (await exec(process.execPath, [cli, ...args, '--json'], { cwd, env: { ...outsideTerminalEnv(), HOME: cwd, USERPROFILE: cwd } }))
+        .stdout,
     )
   const first = await run('idea', 'create', 'One', '--point', 'ABC', '--point', 'Second')
   const next = await run('idea', 'create', 'Two')
@@ -605,7 +620,9 @@ test('CLI writes return small receipts and numbered edits check the revision bef
   await mkdir(join(cwd, '.shift'))
   await writeFile(join(cwd, '.shift/board.md'), '# Stage')
   const run = async (...args) =>
-    JSON.parse((await exec(process.execPath, [cli, ...args], { cwd, env: { ...process.env, HOME: cwd, USERPROFILE: cwd } })).stdout)
+    JSON.parse(
+      (await exec(process.execPath, [cli, ...args], { cwd, env: { ...outsideTerminalEnv(), HOME: cwd, USERPROFILE: cwd } })).stdout,
+    )
   const body = 'Repeated text. '.repeat(400)
   const card = await run(
     'case',
@@ -701,7 +718,7 @@ test('case text files support retries, stdin and exact Markdown without silent f
   onTestFinished(() => rm(cwd, { recursive: true, force: true }))
   await mkdir(join(cwd, '.shift'))
   await writeFile(join(cwd, '.shift/board.md'), '# Stage goals')
-  const env = { ...process.env, HOME: cwd, USERPROFILE: cwd, SHIFT_WORKSPACE_HOME: join(cwd, 'state') }
+  const env = { ...outsideTerminalEnv(), HOME: cwd, USERPROFILE: cwd, SHIFT_WORKSPACE_HOME: join(cwd, 'state') }
   const run = async (...args) => JSON.parse((await exec(process.execPath, [cli, 'case', ...args, '--json'], { cwd, env })).stdout)
   const text = '## Итог\r\n\r\n- Проверили **текст**.\r\n'
   await writeFile(join(cwd, 'text.md'), text)
@@ -735,7 +752,7 @@ test('usage separates roots, counts CLI and tool batches and never stores input 
   const dir = await mkdtemp(join(base, 'usage-'))
   onTestFinished(() => rm(dir, { recursive: true, force: true }))
   const state = join(dir, 'state')
-  const env = { ...process.env, SHIFT_WORKSPACE_HOME: state }
+  const env = { ...outsideTerminalEnv(), SHIFT_WORKSPACE_HOME: state }
   const run = async (cwd, ...args) => JSON.parse((await exec(process.execPath, [cli, ...args, '--json'], { cwd, env })).stdout)
   const first = join(dir, 'one')
   const second = join(dir, 'two')
@@ -775,4 +792,44 @@ test('usage separates roots, counts CLI and tool batches and never stores input 
   await symlink(join(state, 'original'), join(state, 'usage.db'))
   await run(first, 'settings')
   assert.deepEqual(await readFile(join(state, 'original')), bytes)
+})
+
+test('a helper CLI can inspect cases and epics but cannot change cards or comments', async () => {
+  const { cases } = await import('../storage/cases.mjs')
+  const root = await mkdtemp(join(tmpdir(), 'shift', 'case-reader-'))
+  onTestFinished(() => rm(root, { recursive: true, force: true }))
+  await mkdir(join(root, '.shift'))
+  await writeFile(join(root, '.shift/board.md'), '# Project')
+  const epic = await cases(root, 'create', { title: 'Plan', kind: 'epic' })
+  const card = await cases(root, 'create', { title: 'Work', parent: epic.id, criteria: '- [ ] Check' })
+  const before = await cases(root, 'comment', { id: card.id, text: 'Existing comment' })
+  const rev = ['--revision', String(before.revision)]
+  const call = (env, ...args) =>
+    exec(process.execPath, [cli, 'case', ...args, '--json'], {
+      cwd: root,
+      env: { ...outsideTerminalEnv(), ...env },
+    })
+  const sub = { SHIFT_PROFILE: 'sub' }
+  const worker = { HC_PARENT: 'parent' }
+  assert.equal(JSON.parse((await call(worker, 'list')).stdout).length, 2)
+  assert.deepEqual(JSON.parse((await call(sub, 'show', epic.id)).stdout).children, [card.id])
+  assert.equal(JSON.parse((await call(worker, 'item', card.id, 'criteria')).stdout).items.length, 1)
+  for (const [i, args] of [
+    ['create', 'Another'],
+    ['comment', card.id, 'Reply'],
+    ['comment', card.id, 'Reply', '--reply', '1', ...rev],
+    ['edit-comment', card.id, '1', 'Updated', ...rev],
+    ['delete-comment', card.id, '1', ...rev],
+    ['edit', card.id, '--status', 'Done', ...rev],
+    ['edit', epic.id, '--unlink', card.id, '--revision', String(epic.revision)],
+    ['item', card.id, 'criteria', '1', '--check', ...rev],
+    ['archive', card.id, ...rev],
+    ['restore', card.id, ...rev],
+    ['prefix', 'NEW'],
+  ].entries())
+    await assert.rejects(call(i % 2 ? worker : sub, ...args), /read-only for helpers/)
+  assert.deepEqual(await cases(root, 'show', { id: card.id }), before)
+  assert.equal((await cases(root, 'list')).length, 2)
+  await call({}, 'edit', card.id, '--status', 'Done', ...rev)
+  assert.equal((await cases(root, 'show', { id: card.id })).status, 'Done')
 })

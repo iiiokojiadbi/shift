@@ -5,7 +5,7 @@ import { constants, existsSync, statSync } from 'node:fs'
 import { link, lstat, open, realpath, stat, unlink, writeFile } from 'node:fs/promises'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { promisify } from 'node:util'
-import { nodeStore } from '../adapters/npm/store'
+import { nodeStore, startupPort } from '../adapters/npm/store'
 import { guideText, sessionDoctrine, workerContext, type WorkerProfile } from '../core/src/context/instructions'
 import { contextSizes } from '../core/src/context/sizes'
 import { workerAccess } from '../core/src/documents/access'
@@ -17,6 +17,7 @@ import { BOARD, decisionPaths, GLOSSARY, LETTER, NAMES, recordName, SETTINGS } f
 import { archiveCall, isSaved, readSaved, savedEntries } from '../core/src/project/archive'
 import { visibleMap } from '../core/src/project/load'
 import { keepRecordsOut } from '../core/src/project/privacy'
+import { startupRole } from '../core/src/project/role'
 import { parseSettings, projectGlossarySettings } from '../core/src/project/settings'
 import { checkGlossary } from '../core/src/records/glossary'
 import { codeMap } from '../core/src/records/sources'
@@ -34,6 +35,17 @@ export { changeLink, linkView } from './knowledge-links'
 export { statusValues } from './options'
 export { editRecord, mapAddress } from './record-edit'
 export { workspaceSettings }
+
+// CLI processes do not inherit a host's per-thread role. Apply restrictions
+// when the launch supplies an explicit Sub profile or a worker terminal.
+export async function checkCaseWriter(root: string) {
+  if (
+    process.env.SHIFT_PROFILE === 'sub' ||
+    process.env.HC_PARENT?.trim() ||
+    (await startupRole(false, undefined, startupPort(root))) === 'worker'
+  )
+    throw Error('Cases and epics are read-only for helpers. Send proposed changes to the main agent.')
+}
 
 const disk = {
   ...nodeStore,

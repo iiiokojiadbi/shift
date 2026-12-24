@@ -120,7 +120,7 @@ async function withAnnotations(history, paths, use, scan = false) {
   }
 }
 
-// These optional stores never participate in a history transaction. Only counts cross the process boundary.
+// These optional stores never participate in a history transaction. Startup requests only counts. Reading cards is always explicit.
 async function taskCounts(dir) {
   privateDirectory(dir, false)
   const counts = { todo: 0, hold: 0, inProgress: 0, ideas: 0 }
@@ -150,6 +150,59 @@ async function taskCounts(dir) {
   return counts
 }
 
+// Use the case store directly so a read never initializes a board or loads
+// the workspace server. Keep the card and its children in one snapshot.
+function readCases(dir, key) {
+  const listing = key === 'list' || key === 'archived'
+  if (!listing && (typeof key !== 'string' || !/^[A-Z][A-Z0-9]{0,11}-[1-9]\d*$/.test(key))) throw Error('Invalid case ID.')
+  privateDirectory(dir, false)
+  const path = join(dir, 'cases')
+  const info = lstatSync(path, { throwIfNoEntry: false })
+  if (!info) return listing ? [] : null
+  if (!info.isDirectory()) throw Error('Invalid case store.')
+  const db = openStore(path, true, { create: false })
+  try {
+    return readStore(db, transaction => {
+      const rows = () => db.getRange({ start: 'case/', end: 'case0', transaction })
+      if (listing) {
+        const result = []
+        for (const { value: row } of rows()) {
+          if (!!row.archived !== (key === 'archived')) continue
+          const { id, kind = 'case', status, title, parent = '' } = row
+          result.push({ id, kind, status, title, parent })
+        }
+        return result
+      }
+      const row = db.get('case/' + key, { transaction })
+      if (!row) return null
+      const {
+        id,
+        kind = 'case',
+        parent = '',
+        status,
+        title,
+        archived,
+        description,
+        source,
+        sources,
+        criteria,
+        decision,
+        summary,
+        comments,
+      } = row
+      const children =
+        kind === 'epic'
+          ? Array.from(rows())
+              .filter(({ value }) => value.parent === id)
+              .map(({ value }) => value.id)
+          : undefined
+      return { id, kind, parent, status, title, archived, description, source, sources, criteria, decision, summary, comments, children }
+    })
+  } finally {
+    db.close()
+  }
+}
+
 export async function archiveCall(path, raw) {
   if (raw?.action === 'usage-count') {
     const { countUsage } = await import('./usage.mjs')
@@ -163,6 +216,7 @@ export async function archiveCall(path, raw) {
   }
   requireReady(dirname(path))
   if (raw?.action === 'backup-status') return raw.retry ? retryIfNeeded(dirname(path)) : report(dirname(path))
+  if (raw?.action === 'case-read') return readCases(dirname(path), raw.key)
   if (raw?.action === 'task-counts') return taskCounts(dirname(path))
   if (raw?.action === 'glossary-free') return !lstatSync(join(dirname(dirname(path)), 'GLOSSARY.md'), { throwIfNoEntry: false })
   if (raw?.action === 'asset-list') {

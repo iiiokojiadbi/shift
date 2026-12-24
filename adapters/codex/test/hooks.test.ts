@@ -1112,6 +1112,12 @@ test('direct worker calls leave the main receipt intact and count native status 
     text: reply.content[0].text,
   })
 
+  expect((await mcp(call('shift_read', { case: 'list' }, 'child', 'scope'))).content[0].text).toBe('[]')
+  expect(await mcp(call('shift_read', { case: 'list' }, 'child', 'different-session'))).toMatchObject({ isError: true })
+  expect(await mcp(call('shift_read', { case: 'list', name: 'letter' }, 'child', 'scope'))).toMatchObject({ isError: true })
+  const [cards] = archive.query<{ id: string }[]>(root, { action: 'context-list', kind: 'read', session: 'child' })
+  expect(cards).toMatchObject({ role: 'worker', path: 'case:list' })
+
   expect(await readFile(saved)).toEqual(original)
 })
 
@@ -1145,6 +1151,8 @@ test('direct calls with a daemon preserve worker restrictions and independent no
   try {
     const shared = await mcp({ id: 1, method: 'tools/list' })
     const schema = (name: string) => shared.tools.find((tool: { name: string }) => tool.name === name).inputSchema.properties
+    expect(schema('shift_read')).toHaveProperty('case')
+    expect((await mcp(call('shift_read', { case: 'list' }, 'child', 'scope'))).content[0].text).toContain('[]')
     expect(schema('shift').action.enum).toEqual(['prepare'])
     expect(schema('shift').review.enum).toEqual(['updated', 'no_changes_needed'])
     expect(schema('shift')).not.toHaveProperty('letter')

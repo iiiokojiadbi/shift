@@ -148,6 +148,8 @@ Pass `--from notes.md` on `sft case create` or `edit` to read the description, o
 
 Comments save separately. Click a comment to edit it in place. The check mark in the comment header saves the edit and the cross cancels it. Post with the button or Ctrl+Enter (Cmd+Enter on macOS). A reply quotes the original text. Editing or deleting a comment checks the card revision. Send or cancel an unfinished comment before saving the card. Closing the card asks before discarding unsaved work.
 
+A helper can [read cases and epics](records.md#board-and-project-tasks) directly with `shift_read`. This requires neither the CLI nor the web server. Only the main agent maintains cards. The CLI also refuses case writes for an explicit `SHIFT_PROFILE=sub`, a worker with `HC_PARENT` or a terminal identified as a worker by Herdr. A standalone CLI or browser cannot infer every client thread's role. Host permissions still control access to the shell and workspace.
+
 The optional database lives under `.shift/cases/`. IDs are local to each project. Hold is the first column by default. Archiving and restoring preserve the ID and comments. The final summary is a separate Markdown field. Keep lasting decisions and results on the card. A `/shift` link only works while the snapshot is retained. The browser and CLI ignore the former shift ID field on older cards. The next edit removes it without changing Markdown links. In a retained letter, select a project-local case ID to open the current card, including an archived one. Rotating a shift does not remove the card.
 
 ```sh
