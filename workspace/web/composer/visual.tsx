@@ -45,9 +45,9 @@ export function Visual(props: VisualProps) {
       mouseDown: (view, event) => {
         if (!record) return false
         if ((event.target as Element).closest('[data-source-block]')) return true
-        // Restore the caret before the first keystroke. Native selection in a locked block can delay it.
-        const active = view.dom.ownerDocument.activeElement
-        if (event.button === 0 && active?.closest('[data-source-block]') && view.dom.contains(active)) view.focus()
+        // A click at the stored position need not change the editor selection.
+        // Sync the DOM caret now so the first key can move it before the focus timer runs.
+        if (event.button === 0 && !view.hasFocus()) view.focus()
         return false
       },
       beforeInput: (view, event) => !!props.owner && protectDecisionEdge(view.state.selection, event),

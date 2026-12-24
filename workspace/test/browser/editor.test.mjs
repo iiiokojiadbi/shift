@@ -565,13 +565,27 @@ test('a stale section opens the full document and Backspace preserves its protec
     join(cwd, '.shift/SHIFT.md'),
     '# Map\n<!-- shift:docs — generated -->\n- `docs/guide.md` — Guide\n\n  - Old\n<!-- /shift:docs -->\n',
   )
+  // Deliver Home before deferred focus work, then let that work run before Backspace.
+  await page.clock.install({ time: new Date('2026-01-01T00:00:00Z') })
+  await page.clock.pauseAt(new Date('2026-01-01T00:01:00Z'))
   await page.goto(url)
   await page.locator('[data-page=map]').click()
   await page.locator('#content').getByRole('button', { name: 'Old' }).click()
   const doc = page.locator('[name=record]')
-  await doc.getByText('Text', { exact: true }).click()
+  const paragraph = doc.getByText('Text', { exact: true })
+  const caret = () =>
+    paragraph.evaluate(el => {
+      const selection = window.getSelection()
+      return selection?.isCollapsed && el.contains(selection.anchorNode) ? selection.anchorOffset : null
+    })
+  await paragraph.click()
+  assert.equal(await caret(), 'Text'.length)
   await page.keyboard.press('Home')
+  await page.clock.runFor(50)
+  assert.equal(await caret(), 0)
   await page.keyboard.press('Backspace')
+  assert.equal(await caret(), 0)
+  await page.clock.resume()
   assert.equal(await doc.locator('[data-source-block]').count(), 2)
   await doc.locator('[data-source-block]').last().hover()
   assert.equal(await page.locator('.md-rail button:visible').count(), 0)
