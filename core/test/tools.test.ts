@@ -511,6 +511,10 @@ test('role instructions explain Shift access without any project decisions', asy
     expect(doctrine).toContain('Only the main chat can shift.')
     expect(doctrine).toContain('After resume or context restoration')
     expect(doctrine.includes('read-only')).toBe(!options.editShared)
+    if (!options.editShared) {
+      expect(doctrine).toContain('report the locations and why they matter together')
+      expect(doctrine).not.toContain('shared symptom')
+    }
     expect(doctrine.includes('shift_record')).toBe(!!options.editShared)
     for (const format of ['Means:', '**Shows.**', '## Entry points']) expect(doctrine.includes(format)).toBe(!!options.editShared)
     expect(doctrine).not.toMatch(/Permanent worker|shift_guide|action="confirm"/)
@@ -541,9 +545,10 @@ test('Shadow Docs explains the map at startup and teaches navigation on demand',
   expect(doctrine).toContain('consider a shared annotation')
   expect(doctrine).toContain('one #ID')
   expect(worker).toContain('report the reason and locations to the main agent')
-  expect(sub).toContain('both locations')
+  expect(doctrine).toContain('Recheck affected examples, headings and summaries if meaning changes.')
   for (const text of [doctrine, worker]) {
     expect(text).not.toContain('add the same symptom')
+    expect(text).toContain('Name the task or symptom in the ## title or summary.')
     expect(text).toContain('A topic can stand alone.')
     expect(text).toContain('first nonblank line')
     expect(text).toContain('`**Shows.**`')

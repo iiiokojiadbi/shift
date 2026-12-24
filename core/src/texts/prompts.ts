@@ -95,7 +95,7 @@ export function renderWorkerContext(records: readonly SessionFile[], managed: bo
       (managed === 'shadow'
         ? ` Use line edits for MDX and plain text. Keep hints useful on their own. ${HINT_ADVICE} ${NAVIGATION_ADVICE}`
         : '')
-    : 'Report the finding, the evidence and any stale guidance to the main agent. If a reader could miss that two passages apply together, report the shared symptom and both locations. Do not save Shift records yourself.'
+    : 'Report the finding, the evidence and any stale guidance to the main agent. If a connection is easy to miss, report the locations and why they matter together. Do not save Shift records yourself.'
   const docs =
     managed === 'shadow'
       ? 'Follow project conventions without adding Shift markup or editing the generated map.' +
