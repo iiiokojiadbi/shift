@@ -538,6 +538,17 @@ test('Shadow Docs explains the map at startup and teaches navigation on demand',
     expect(text).toContain('action="pin"')
     expect(text).toContain('action="selective"')
   }
+  expect(doctrine).toContain('consider a shared annotation')
+  expect(doctrine).toContain('one #ID')
+  expect(worker).toContain('report the reason and locations to the main agent')
+  expect(sub).toContain('both locations')
+  for (const text of [doctrine, worker]) {
+    expect(text).not.toContain('add the same symptom')
+    expect(text).toContain('A topic can stand alone.')
+    expect(text).toContain('first nonblank line')
+    expect(text).toContain('`**Shows.**`')
+    expect(text).not.toContain('In Managed docs')
+  }
   expect(sub).toContain('Report missing descriptions')
   expect(sub).not.toMatch(/annotate|action="pin"|action="selective"/)
   expect(doctrine).toContain('shift_guide(section="docs")')
@@ -556,6 +567,9 @@ test('line edit guidance distinguishes a single batch from consecutive saves', a
     const reply = await tool('shift_guide').run({ section: 'editing' }, callOn(project))
     if ('deny' in reply) throw Error(reply.deny)
     expect(reply.result).toContain('reread with numbered=true')
+    const writer = (await readWorkerContext(project, undefined, { editShared: true }))!.observation.doctrine
+    expect(writer).toContain('report the reason and locations to the main agent')
+    expect(writer.includes('Keep hints useful on their own')).toBe(!!project.settings.docs.shadow.length)
     expect(reply.result).toContain('old line 12 is now 14')
     expect(reply.result).toContain('same original text')
   }

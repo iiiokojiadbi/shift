@@ -12,6 +12,7 @@ import { pendingMap } from '../project/map-import'
 import { keepRecordsOut } from '../project/privacy'
 import { recordHelp } from '../texts/tools'
 import { field } from '../tools/input'
+import { checkNewKnowledge } from './authoring'
 import { inspectOptions, type PreparedRecord, recordBatch, RevisionConflict } from './batch'
 import { diskPath, glossaryVersion, projectGlossary } from './location'
 import { verifyMechanism } from './mechanisms'
@@ -229,6 +230,7 @@ async function prepareRecord(
   }
   const bad = recordProblem(name, next)
   if (bad) throw new Error(bad)
+  const advice = !r.revision && name.startsWith('knowledge/') ? checkNewKnowledge(agentName(name), next) : ''
   // A crash after committing an apply can leave its draft. Identical text is
   // already saved, so the same request can finish cleaning up without a write.
   const expected = action === 'apply' && r.text === next && r.revision ? r.revision : revision
@@ -240,7 +242,7 @@ async function prepareRecord(
     const warning =
       budget && r.text !== saved.text && (budget.main || budget.worker) ? budgetNotice(await ownerSnapshot(p, r.text), budget) : ''
     await receipt?.(p, w.path(name), r.revision ? r.text : null, saved.text, budget).catch(() => {})
-    const response = [`${label} ${saved.revision}`, warning].filter(Boolean)
+    const response = [`${label} ${saved.revision}`, warning, advice].filter(Boolean)
     const path = DIR + '/' + name
     if (hasAddresses(p) && knowledgePath(path) && (await workerAccess(p)(path)))
       await addAddresses(p, response, [

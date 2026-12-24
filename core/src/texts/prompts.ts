@@ -91,9 +91,9 @@ export function renderWorkerContext(records: readonly SessionFile[], managed: bo
   const changes = canEdit
     ? 'To correct shared knowledge or the glossary, get the current text and revision. Example: shift_read(name="experience:example", numbered=true). Use shift_record with action="replace", the real name and returned revision, the original lines and the replacement text.' +
       (managed ? ' For editable mapped documents use path instead of name in both calls.' : '') +
-      ` Check for a new revision. ${LINE_ADVICE} On conflict reread the whole item and preserve the other change.` +
+      ` Check for a new revision. ${LINE_ADVICE} On conflict reread the whole item and preserve the other change. When a connection is easy to miss, report the reason and locations to the main agent.` +
       (managed === 'shadow'
-        ? ` Use line edits for MDX and plain text. If readers could miss that passages apply together, add the same symptom to the hints where it is missing and say what each passage helps check. Keep each hint useful on its own. ${HINT_ADVICE} ${NAVIGATION_ADVICE}`
+        ? ` Use line edits for MDX and plain text. Keep hints useful on their own. ${HINT_ADVICE} ${NAVIGATION_ADVICE}`
         : '')
     : 'Report the finding, the evidence and any stale guidance to the main agent. If a reader could miss that two passages apply together, report the shared symptom and both locations. Do not save Shift records yourself.'
   const docs =

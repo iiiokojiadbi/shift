@@ -3763,3 +3763,152 @@ test('mark review stays scoped and missing map reads follow explicit places once
     expect(visible.result).not.toContain('fixture.ts')
   }
 }, 30000)
+
+test('documented knowledge is discoverable on a fresh map independently of project sources', async () => {
+  const page = await readFile(join(import.meta.dir, '../../../docs/records.md'), 'utf8')
+  const sample = (name: string) => {
+    const start = page.indexOf('**`' + name + '`**')
+    expect(start).toBeGreaterThan(0)
+    return page.slice(start).match(/```md\n([\s\S]*?)\n```/)![1]!
+  }
+  const mechanism = 'mechanism:knowledge-topics'
+  const experience = 'experience:record-format'
+  for (const sources of [undefined, ['manual', 'README.md'], []]) {
+    const root = await scratch('knowledge-sources')
+    for (const dir of ['docs', 'manual', 'core/src/records']) await mkdir(join(root, dir), { recursive: true })
+    for (const path of ['docs/guide.md', 'manual/start.md', 'README.md']) await writeFile(join(root, path), '# Start')
+    for (const path of ['core/src/records/validation.ts', 'core/src/markdown.ts'])
+      await writeFile(join(root, path), await readFile(join(import.meta.dir, '../../..', path)))
+    const start = TOOLS.find(t => t.name === 'shift_start')!
+    const call = main(() => project(root))
+    expect(await start.run(sources ? { sources } : {}, call)).toHaveProperty('result')
+    const settings = join(root, '.shift/settings.toml')
+    const before = await readFile(settings, 'utf8')
+    for (const name of [mechanism, 'runbook:guide-review', experience]) {
+      await edit(root, { action: 'replace', name, revision: 'new', lines: 'all', replacement: sample(name) })
+    }
+    const link = { annotation: 'new', places: [{ path: 'core/src/markdown.ts' }, { name: experience }], replacement: 'Compare formatting.' }
+    const { revision } = JSON.parse(await edit(root, { action: 'prepare', ...link }))
+    await edit(root, { action: 'annotate', ...link, revision })
+    const files = await sessionFiles(await project(root, 'fresh'))
+    const map = files.find(row => row.name === 'map')!.text
+    expect(map.includes('guide.md')).toBe(sources === undefined)
+    expect(map.includes('start.md')).toBe(sources?.length === 2)
+    expect(map.includes('README.md')).toBe(sources?.length === 2)
+    expect(map).toContain('#1 Compare formatting.')
+    expect(map).toContain('Runbook rejected')
+    expect(map).toContain('Shift reports missing steps')
+    expect(map).toContain('Before documenting a new shift_guide option.')
+    expect(map).toContain('Knowledge topics on the map')
+    expect(map).toContain('Which headings appear')
+    expect(map).not.toMatch(/The preview shows both labels|Check the public list|Entry points| Flow\b| Verification\b/)
+    expect(await edit(root, { name: mechanism })).toContain('Unverified')
+    const token = (await edit(root, { action: 'inspect', name: mechanism })).split('\n')[0]
+    await edit(root, { action: 'confirm', name: mechanism, revision: token })
+    expect(await edit(root, { name: mechanism })).not.toContain('Unverified')
+    await start.run({}, call)
+    expect(await readFile(settings, 'utf8')).toBe(before)
+  }
+}, 30000)
+
+test('new knowledge checks real fields, command order and mechanism guidance before publishing', async () => {
+  const root = await scratch('authoring')
+  await begin(root)
+  const entry = (kind: string, body: string) => '---\nkind: ' + kind + '\nabout: Check status\n---\n# Report\n## Status\n### Print\n' + body
+  const create = (name: string, replacement: string) => edit(root, { action: 'replace', name, replacement, lines: 'all', revision: 'new' })
+  for (const [kind, body, problem] of [
+    ['runbook', '**Shows.** Ready\n**Steps.** Check status.', 'after'],
+    ['runbook', '**Shows.** Ready\n~~~sh\ncheck\n~~~', 'after'],
+    ['runbook', 'Steps. Check\nShows. Ready', '**Shows.**'],
+    ['runbook', '**Steps.** Check\n**Shows.**', '**Shows.**'],
+    ['runbook', '~~~md\n**Steps.** Check\n**Shows.** Ready\n~~~', '**Shows.**'],
+    ['runbook', '~~~sh\n\n~~~\n**Shows.** Ready', '**Steps.**'],
+    ['experience', '**Why.**\n**Do.**', '**Why.**'],
+    ['experience', '**Why.** Cache.\n**Do.** <!-- fill later -->', '**Do.**'],
+    ['experience', '`**Why.**` Cache.\n**Do.** Clear.', '**Why.**'],
+    ['experience', '**Why.** Cache.\nExample: `` `**Do.**` Clear. ``', '**Do.**'],
+    ['experience', '**Why.** Cache.\n> ~~~md\n> **Do.** Clear.\n> ~~~', '**Do.**'],
+    ['experience', '- **Why.**\n- **Do.** Clear the cache.', '**Why.**'],
+    ['runbook', '1. **Steps.**\n2. **Shows.** Ready.', '**Steps.**'],
+    ['experience', '**Why.** Cache.\n\n- ~~~md\n  **Do.** Clear.\n  ~~~', '**Do.**'],
+    ['experience', '    **Why.** Cache.\n**Do.** Clear.', '**Why.**'],
+  ] as const) {
+    const name = kind + ':bad'
+    const result = await create(name, entry(kind, body)).catch((error: Error) => error.message)
+    expect(result).toContain('### Print')
+    expect(result).toContain(problem)
+    expect(await edit(root, { action: 'list', name })).toContain('new')
+  }
+  for (const [key, steps] of [
+    ['manual', '**Steps.**\nCheck it.'],
+    ['command', '~~~sh\ncheck\n~~~'],
+    ['indent', '    check'],
+  ] as const) {
+    expect(await create('runbook:' + key, entry('runbook', steps + '\n\n**Shows.**\nReady.'))).toContain('r-')
+  }
+  await create('runbook:short', entry('runbook', 'Check for Ready.').replace('### Print', '<!-- shift:summary When status matters. -->'))
+  const setup = await TOOLS.find(t => t.name === 'shift_setup')!.run(
+    {},
+    main(() => project(root)),
+  )
+  if ('deny' in setup) throw Error(setup.deny)
+  expect(setup.result).toContain('runbook:manual')
+  await create('experience:escaped', entry('experience', '**Why.** Unexpected \\` in input.\n**Do.** Remove \\` from input.'))
+  await create('experience:paragraph', entry('experience', '**Why.** Unexpected ` in input.\n\n**Do.** Remove ` from input.'))
+  await create('runbook:ordered', entry('runbook', '10. ~~~sh\n    check\n    ~~~\n\n**Shows.** Ready'))
+  await create('runbook:spaced', entry('runbook', '-   ~~~sh\n    check\n    ~~~\n\n**Shows.** Ready'))
+  await create('runbook:list', entry('runbook', '- ~~~sh\n  check\n  ~~~\n\n**Shows.** Ready'))
+  await create('experience:syntax', entry('experience', '**Why.** The opener is `<!--`.\n**Do.** Close with `-->`.'))
+  const placeholder = await create('mechanism:placeholder', mechanism.replace(' — deliver', ' <!-- fill later -->'))
+  expect(placeholder).toContain('Describe the role of `src.ts`')
+  const name = 'experience:draft'
+  const draft = JSON.parse(await edit(root, { action: 'checkout', name }))
+  const bad = entry('experience', '**Why.**\n**Do.** Clear it.')
+  await writeFile(draft.path, bad)
+  await expect(edit(root, { action: 'apply', name, revision: draft.revision })).rejects.toThrow('**Why.**')
+  expect(await readFile(draft.path, 'utf8')).toBe(bad)
+  const first = {
+    name: 'experience:first',
+    revision: 'new',
+    lines: 'all',
+    replacement: entry('experience', '**Why.** Stale.\n**Do.** Clear it.'),
+  }
+  await expect(
+    edit(root, { action: 'replace', targets: [first, { ...first, name: 'experience:second', replacement: bad }] }),
+  ).rejects.toThrow('**Why.**')
+  expect(await edit(root, { action: 'list', name: first.name })).toBe(first.name + ' new')
+  const bare = mechanism.replace(' — deliver', '').replace('## Flow\nA receipt stops retries.\n', '')
+  const result = await create('mechanism:bare', bare)
+  expect(result).toContain('## Flow')
+  expect(result).toContain('src.ts')
+  expect(await edit(root, { name: 'mechanism:bare', numbered: true })).toContain('## Verification')
+  const alternate = await create('mechanism:other', mechanism.replace('## Flow', '## How delivery works'))
+  expect(alternate).not.toContain('## Flow')
+})
+
+test('legacy knowledge imports, accepts another topic edit and survives a shift', async () => {
+  const root = await scratch('old-authoring')
+  const base = join(root, '.shift')
+  await mkdir(join(base, 'knowledge'), { recursive: true })
+  await writeFile(join(base, 'BOARD.md'), BOARD)
+  await writeFile(join(base, 'USER.md'), 'none')
+  await writeFile(join(base, 'letter.md'), LETTER)
+  const settings = '[docs]\ndirs=["manual"]\nshadow=[]\ntoc=true\n'
+  await writeFile(join(base, 'settings.toml'), settings)
+  const old = '---\nkind: experience\nabout: Cache\n---\n# Cache\n## Old\n### Retry\n**Why.**\n**Do.**\n## Another\nCheck the build.'
+  await writeFile(join(base, 'knowledge/experience-old.md'), old)
+  await edit(root, { action: 'import' })
+  const name = 'experience:old'
+  const revision = (await edit(root, { name })).split('\n')[0]
+  await edit(root, { action: 'replace', name, revision, find: 'Check the build.', replacement: 'Inspect the build.' })
+  const p = await project(root)
+  const accepted = await acceptShift(p, {
+    input: { letter: '.shift/letter.md', after: 'wait', review: 'no_changes_needed' },
+    sessionId: 'first',
+    at: 1,
+  })
+  if ('deny' in accepted) throw Error(accepted.deny)
+  await settleShift(p, { shift: accepted.shift, before: 100, after: 1 })
+  expect(await edit(root, { name })).toContain(old.replace('Check the build.', 'Inspect the build.'))
+  expect(await readFile(join(base, 'settings.toml'), 'utf8')).toBe(settings)
+})

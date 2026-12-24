@@ -42,9 +42,7 @@ If part of the map was folded to save space, use ${OUTLINE_TOOL}(path="./") to b
 
 Ask yourself what words you searched for that were missing from the map. A private hint gives the reader those words and a reason to open the passage. If the answer changed tomorrow, would the hint still lead you to the right place?
 
-Even if you changed no files, you may have needed two correct, easy-to-find passages to answer one question. If a reader could miss that connection, add the same symptom to the hints where it is missing. Say what each passage helps check. Each hint should still make sense on its own. Do not copy the conclusion or add hints just because you read two pages.
-
-**Example (illustrative only).** A check passes on its own but fails in a group. You found the relevant conditions in one section and the procedure for reproducing the failure in another. Two possible hints: “Fails only in a group? Check which conditions differ” and “Fails only in a group? Find the steps to reproduce it”. Use the actual symptom and what you verified in each passage.
+A file description says what the file covers and when to open it. For a section, give a missing search term and what to check there. Keep each hint useful on its own. Leave the answer in the source. If two passages are easy to find but their connection is easy to miss, consider a shared annotation even if you changed no files.
 
 - Skip hints when the headings already give a clear route. Keep helpful words from an existing hint. Never edit the generated map or add Shift markup to project files.
 - Example: check the passage and its prior hint with ${RECORD_TOOL}(action="prepare", path="docs/example.md", sections=["Checks"]). Include related headings together, including nested ones. Omit sections to prepare the file description.
@@ -124,9 +122,9 @@ Update shared documentation when you change behavior. Keep it useful in a fresh 
 
 const CHOOSE_KNOWLEDGE = `## When you learn something worth keeping
 
-A shared annotation can start as a highlight or a short question. When several places answer the same question, connect them under one #ID. Keep different reasons separate even if they share a passage. Use ${GUIDE_TOOL}(section="docs") before editing marks.
+A shared annotation can start as a note or highlight. Connect places under one #ID when readers could miss why they matter together. If useful, add one line saying what to notice or compare. Keep different reasons separate even if they share a passage. Use ${GUIDE_TOOL}(section="docs") before editing marks.
 
-Ask yourself: “If I came back tomorrow without this conversation, what would I have to work out again?” Save that, not a transcript of what you tried. Keep a fact in one place. Correct the source if it is wrong; a hint pointing at a wrong answer is not a fix.
+Ask yourself: “If I came back tomorrow without this conversation, what would I have to work out again?” Save that, not a transcript of what you tried. Keep a fact in one place. Follow project conventions. When documenting behavior, give the conditions, action and observable result. Put exceptions beside the rule. Correct the source if it is wrong; a hint pointing at a wrong answer is not a fix.
 
 **Example: investigating an unfamiliar error.** You found a cause that was not obvious from the symptom and verified a fix. Think about what took the effort. What would save you that work next time?
 
@@ -139,7 +137,7 @@ Choose the most useful form. Do not create three records for one finding. If the
 const SAVE_KNOWLEDGE = `### Read, change and check the result
 
 1. Read the current record. For example, ${READ_TOOL}(name="experience:example", numbered=true) gives you line numbers and the revision identifying the text you saw. Never infer a revision from the map.
-2. Change only the passage that needs it. Example: ${RECORD_TOOL}(action="replace", name="experience:example", revision=…, lines="7", replacement="Check the conditions before applying the fix."). Substitute the real name, revision, line number and verified advice. Lines start at 1; a revision or result header is not part of the text.
+2. Change only the passage that needs it. Keep useful terms and exceptions. Recheck headings and summaries if meaning changes. Example: ${RECORD_TOOL}(action="replace", name="experience:example", revision=…, lines="7", replacement="Check the conditions before applying the fix."). Substitute the real name, revision, line number and verified advice. Lines start at 1; a revision or result header is not part of the text.
 3. Look for the saved name and new revision. On conflict reread the whole item and reconcile the other change. After a save that moves lines, read the numbered text again. Do not reuse old line numbers with a newer revision. If Shift reports that a record is file-backed, edit its source file instead.
 
 For a genuinely missing record, use revision="new", lines="all" and the complete text. For multiple edits to one record, use disjoint line ranges from the same numbered read in edits. Before changing several records with targets, using drafts, importing or deleting records, open ${GUIDE_TOOL}(section="editing").
@@ -240,7 +238,9 @@ ${LINE_ADVICE} If you insert two lines above line 12, the old line 12 is now 14.
 
 Batch replace with targets=[{name,revision,edits},{path,revision,lines,replacement}]. Group edits per target. Check each result.
 
-For a draft use checkout, edit the returned file, then apply with its revision. Recover with drafts or remove with discard. Import validates all candidate records before adopting them together. To retire current knowledge, move any loose original first, then delete at its revision. Edit file-backed records directly. For a project upgrade, check ${GUIDE_TOOL}(section="migration") before importing loose records.`
+For a draft use checkout, edit the returned file, then apply with its revision. Recover with drafts or remove with discard. Import validates all candidate records before adopting them together. To retire current knowledge, move any loose original first, then delete at its revision. Edit file-backed records directly. For a project upgrade, check ${GUIDE_TOOL}(section="migration") before importing loose records.
+
+Use about to distinguish nearby records. Put the task or symptom in the ## title or summary so readers can find it without seeing ### entries. In experience name the clue that distinguishes this cause. Put stop conditions before the relevant runbook step. For a mechanism, test a condition that changes the outcome.`
 }
 const DOC_FORMAT = `Managed documentation. Follow the knowledge rules in \`map\`. Give each mapped document a frontmatter description saying when to open it. Group topics under ## headings. ${SECTION_SUMMARIES}
 

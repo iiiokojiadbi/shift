@@ -118,7 +118,7 @@ Shift does nothing in a project until it is started: no settings file, no record
 
 A new project selects `glossary = "GLOSSARY.md"` under `[files]` when the root path is free. The file first appears when someone writes terms. If the path already exists, Shift keeps its internal default until the user chooses a source. Existing projects keep their configured or internal glossary. See [Choose the glossary location](#choose-the-glossary-location).
 
-For a new project, give `shift_start` one list of documentation sources. Omitting `sources` maps `docs/`. For example, `shift_start(sources=["manual", "README.md", "notes.txt"])` maps those paths with Shadow Docs. Use `shift_start(sources=[])` to keep project documents outside the map. Local knowledge stays available. Mapping adds no markup or tables of contents.
+For a new project, give `shift_start` one list of documentation sources. Omitting `sources` maps `docs/`. For example, `shift_start(sources=["manual", "README.md", "notes.txt"])` maps those paths with Shadow Docs. Use `shift_start(sources=[])` to keep project documents outside the map. You can still read project files, keep local knowledge and connect explicit places with [shared annotations](#shared-annotations). Mapping adds no markup or tables of contents.
 
 After startup, edit the [source list](#documentation-sources-and-modes) and [exclusions](#exclude-translations-and-other-copies) in settings. Calling `shift_start` again leaves the selection alone. Existing projects keep their current behavior, including Managed when settings or `dirs` were absent.
 
@@ -247,11 +247,15 @@ A `> [!IMPORTANT]` block in a Managed document is pinned: the map shows it under
 
 ## Knowledge and where it goes
 
-Record a procedure or pitfall as soon as you verify something another agent would otherwise have to rediscover. A first occurrence is enough. Search the map and update the closest existing topic before creating one. Workers send findings and evidence to the main session. Keep details specific to one case on its card and unresolved hypotheses in the letter’s `Unverified` section.
+Record a procedure or pitfall as soon as you verify something another agent would otherwise have to rediscover. A first occurrence is enough. Search the map and update the closest existing topic before creating one. Editing workers can improve shared knowledge and private navigation hints. Only the main session edits shared annotations. Report overlooked connections to that session with the reason and locations. Keep details specific to one case on its card and unresolved hypotheses in the letter’s `Unverified` section.
 
 For a runbook, identify the trigger, the steps that matter and an observable success check. For experience, describe how to recognize the problem and what you verified resolves it. For example, a procedure for checking a package can link to experience about a resumed session showing old instructions. If every check now needs a fresh session, make that a step in the procedure and remove the duplicate advice.
 
-Documentation explains how the project works. Its mapped paths come from `[docs] dirs` or `[docs] shadow`. Managed projects can include `docs`, `.shift/docs` or both. Shift stores three kinds of local knowledge independently of those directories. All use working records in SQLite by default and Markdown under `.shift/knowledge/` in file-backed projects. A clean clone without these records cannot supply private procedures.
+Follow the project’s conventions. A new page should tell readers when it applies. Group instructions by task, with the starting conditions, action, observable result and any exception that changes the decision. Keep reference values near their limits. Verify the page still makes sense in a clean checkout. Shadow Docs stores navigation outside project files.
+
+On a substantive edit, replace the affected claim in place. Keep useful search terms, verified exceptions and working links. Recheck dependent examples, commands and outcomes. Distinguish the expected result from what you observed. Remove disproved warnings. Check the title and summary again if the meaning changed, and check affected links and bindings after a rename. A typo needs only a local correction.
+
+Shift stores three kinds of local knowledge independently of those directories. All use working records in SQLite by default and Markdown under `.shift/knowledge/` in file-backed projects. A clean clone without these records cannot supply private procedures.
 
 | Group | Logical record | What to write |
 |---|---|---|
@@ -263,35 +267,88 @@ Documentation explains how the project works. Its mapped paths come from `[docs]
 
 For runbooks and experience, use one file per subject within a group. Set frontmatter `kind` to `runbook` or `experience`, describe its scope in `about` and add a summary under each `##` topic. The topic itself can describe a complete procedure. For individual `###` tasks include a command block or `**Steps.**`, then `**Shows.**` with the expected outcome. An experience entry at `###` needs `**Why.**` and `**Do.**`. Keep project facts in documentation and terms in the glossary. Promote recurring checks to the procedure and remove duplicate advice.
 
+When creating a record with `shift_record`, keep the field labels outside code examples and give each a value on the same line or below it. A new runbook task must show its result after the steps or a nonempty command block. For a new mechanism, a missing explanation or an entry point without a role prompts advice after saving. These extra checks apply only to creation, including new drafts and batch items. Importing older records, editing another topic and making a shift keep the existing checks. A missing topic summary appears in `shift_setup` and does not block a shift.
+
 Older `traps`, `lessons` and `facts` files appear under Experience with their existing validation, links and revisions. No rename or automatic rewrite is required. Upgrade all clients before creating `experience` records or using the new manual task format. Earlier clients can reject unfamiliar entries at shift time.
 
 For runbooks and experience the generated map shows titles, descriptions and level-two topics. Use `shift_read(name="runbook:build", section="Tests")` for a unique heading and its subtree, or omit the section for the whole record. Older groups keep their names, for example `traps:testing`. Connect either kind to a mapped document and experience to a runbook with [sft link](workspace.md#read-the-context). The map points to each related topic without loading its text or modifying either source. Both paths must be visible to the reader. Check `shift_setup` after a rename. Experience can link to runbooks even in Native mode.
 
 **Mechanisms** save your next stretch from repeating a difficult investigation. Before tracing unfamiliar code, check the map for an existing explanation. If a step is unclear or you verify an exception, refine the same record in place and repeat the verification below. Record one behavior in your own words when following several calls revealed something that would be expensive to rediscover. Skip obvious code and explanations already easy to find. Keep mechanisms self-contained, without documentation links or section hints. Only the title and `about` appear beside the path in the map.
 
+**Three examples.** The title names the subject. Use `about` to distinguish nearby records. For runbooks and experience put a single-line `<!-- shift:summary … -->` on the first nonblank line under each `##` topic. Only use these comments in Shift records when working with Shadow Docs. A reader should recognize the task or symptom without seeing the `###` entries.
+
+**`runbook:guide-review`** puts a stop condition before the action it governs. Include a verified way back when recovery matters. A command block can replace the manual steps.
+
+```md
+---
+kind: runbook
+about: How to check the public guide options in a fresh Shift project.
+---
+# Checking the guide
+
+## Guide sections
+<!-- shift:summary Before documenting a new shift_guide option. -->
+
+### Check the public list
+Use the tool definitions for a fresh main session with Shift enabled.
+
+**Steps.** Inspect the section enum on shift_guide. If the option is
+absent, stop and check the current schema before recommending it.
+Otherwise request that section and compare its content with the task.
+
+**Shows.** The option appears in the enum and returns the intended guidance.
+```
+
+**`experience:record-format`** gives a clue that distinguishes a copying problem from a missing step.
+
+```md
+---
+kind: experience
+about: Why a copied Markdown entry can fail validation.
+---
+# Formatting lost during copying
+
+## Runbook rejected
+<!-- shift:summary Shift reports missing steps even though the labels look right. -->
+
+### The preview shows both labels
+**Why.** A rendered view can hide the required Markdown. In the raw
+entry, the labels read `Steps.` and `Shows.` without the surrounding stars.
+
+**Do.** Restore `**Steps.**` and `**Shows.**` in the manual task, keep
+the instructions and expected result, then verify the save succeeds.
+```
+
+**`mechanism:knowledge-topics`** checks both what appears and what must stay out of the map. The reader should be able to predict what changes when the input changes.
+
 ```md
 ---
 kind: mechanism
-about: Why resuming can retry a letter without delivering it twice.
+about: Which headings appear in the knowledge list for a given record kind.
 ---
-# Letter delivery
+# Knowledge topics on the map
+
+This covers the Markdown list before any startup folding.
+
 ## Entry points
-- `adapters/codex/hooks/context.ts` — check whether the transcript retained the offer
-- `core/src/shift/loop.ts` — acknowledge the pending letter
-- `storage/operations.mjs` — clear the matching wait
+- `core/src/records/validation.ts` — knowledgeMap selects rows by record kind.
+- `core/src/markdown.ts` — mappedSections extracts level-two topics and summaries.
+
 ## Flow
-An offer alone leaves the letter pending. Once the transcript contains the
-offered context, the hook acknowledges that shift ID. A stale receipt cannot
-clear a newer letter.
+The record title and about identify the subject. For runbooks and
+experience, each ## topic adds a row. A ### item stays inside the topic.
+Mechanisms omit topic rows even when they have ## headings.
+
 ## Verification
-Simulate a resume after losing the first offer. Expect a retry. Persist that
-retry in the transcript, then resume again. Expect no further delivery.
+Render knowledgeMap with a runbook containing ## Print and ### Margins.
+Expect Print but no Margins. Add a mechanism with ## Flow.
+Expect its title and about but no Flow row.
 ```
 
-Use a single `## Entry points` list with a backtick-quoted project path at the start of each bullet. Select ordinary, unlinked files outside `.git` and `.shift`. Describe the steps or components under a separate heading. Include one `## Verification` with the check and its expected outcome.
+Use a single `## Entry points` list with a backtick-quoted project path at the start of each bullet. Select ordinary, unlinked files outside `.git` and `.shift`. Explain the role of each file after its path. Under `## Flow`, trace the key branch and what must hold on both paths. Include one `## Verification` with the check and its expected outcome.
 
-1. Save the Markdown as usual. Only the main session confirms a mechanism. For a saved explanation, call `shift_record(action="inspect", name="mechanism:delivery")` to get an inspection token.
-2. Review the whole explanation against the entry points and perform its check. If it holds, call `shift_record(action="confirm", name="mechanism:delivery", revision="m-...")` with that token. For a mechanism with selected sources, copy the returned `s-` token instead. On conflict reread, inspect again and repeat the check. The same calls work for file-backed knowledge.
+1. Save the Markdown as usual. Only the main session confirms a mechanism. For a saved explanation, call `shift_record(action="inspect", name="mechanism:knowledge-topics")` to get an inspection token.
+2. Review the whole explanation against the entry points and perform its check. If it holds, call `shift_record(action="confirm", name="mechanism:knowledge-topics", revision="m-...")` with that token. For a mechanism with selected sources, copy the returned `s-` token instead. On conflict reread, inspect again and repeat the check. The same calls work for file-backed knowledge.
 3. Open with ordinary `shift_read` for a warning if unverified, changed or unavailable. Numbered reads preserve source lines for editing. Recheck before relying on a warning's affected steps. You can confirm unchanged text after checking new code.
 
 By default, confirmation stores a private baseline in SQLite with the explanation fingerprint, selected file hashes, verification time and available Git context. It uses working tree bytes, including uncommitted and untracked files. There is one baseline across branches. Reading never updates it. Matching files alone cannot prove that dependencies or behavior stayed the same. There is no background scan.
@@ -347,7 +404,7 @@ A move can keep a match. An unavailable, changed or ambiguous selection calls fo
 
 ## Shared annotations
 
-Use a mark for a connection the next reader could miss. Start with just a passage. Later you can add a question, a code location and a step in a runbook to the same ID. Two marks can overlap without merging. Keep separate IDs when the reasons to open a passage differ. Existing section hints, pins, knowledge links and source bindings continue to work independently.
+Use a mark for a connection the next reader could miss. Start with just a passage. Later you can add a question, a code location and a step in a runbook to the same ID. Use one ID per reason. Extend the existing mark when that reason stays the same. A caption can say what to notice or compare from any of its places. Omit paths already visible on the map. Give a note without places enough context to stand alone. Two marks can overlap without merging. Keep separate IDs when the reasons to open a passage differ. Existing section hints, pins, knowledge links and source bindings continue to work independently.
 
 For example, highlight the condition in a manual and then connect it to an implementation. The paths and numbers here are illustrative. Read each place first.
 
@@ -478,7 +535,9 @@ When you work on a large or folded document, explain what it contains and when t
 
 If the right section was hard to find, **which words did you search for that were missing from the map?** Once you have checked the answer, use those words in a hint. Skip the hint if the heading already suffices.
 
-Sometimes two sections are easy to find, but it is hard to see that both apply. If you had to put them together to answer a question, consider how the next reader would find both from the same symptom. Use that symptom where it is missing and say what each section helps check. Each hint should make sense on its own. If the headings or existing hints already show the connection, leave them alone.
+A file description explains its scope and when to open it. A section hint helps find one passage. Improve only the route that was hard to find. A [shared annotation](#shared-annotations) explains why places belong together. If the connection is already clear, leave it alone.
+
+For example, a test fails only in a group. If the setup and reproduction sections are both easy to find but their relationship is easy to miss, one shared mark can say “Fails only in a group? Compare setup order with the reproduction steps.” If only the reproduction steps were hard to find, improve that hint. Add a mark as well only if the connection still needs explaining.
 
 **If the answer changes tomorrow but this is still the right section, will the hint help someone find it?** Name a symptom or task. Keep distinctive search terms such as `E[42]`. Prefer “Session ends on retry? Check token renewal and reuse.” to “Retrying an old token ends the session.” Leave the current cause and instructions in the source. After an edit, consider new reasons to open the section even if the old hint is still true.
 
