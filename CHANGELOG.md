@@ -2,6 +2,24 @@
 
 The adapters share the project's version number. Newest first.
 
+## 0.82.0
+
+### Added
+
+- Use one [shared annotation](docs/records.md#shared-annotations) to explain why passages in documentation, code and project knowledge belong together. Each place keeps its own evidence so you can review a changed passage without replacing the others.
+- [Refresh the map](docs/records.md#refresh-the-map) with `shift_read(name="map")` to see what changed since this chat last received it. Use `missing="docs/icons/"` for omitted entries in one folder or `full=true` for the entire map.
+- Describe an asset collection once and give important files their own descriptions. [Folder outlines](docs/records.md#browse-folded-files-and-folders) and shift preparation count individual descriptions, folder coverage and remaining gaps separately. You can also list a file or folder outside the configured sources without scanning its neighbors.
+- Helpers with Shift tools can [read cases and epics](docs/records.md#board-and-project-tasks) by ID and follow their links. Card contents stay out of startup context. Only the main chat can change cards.
+
+### Changed
+
+- The map puts knowledge and shared annotations first, then groups documents and assets by whether they have descriptions. Large batches of new assets can appear as counts, with names available on demand.
+- Helpers get guidance on applying project knowledge. When you [create a record](docs/records.md#knowledge-and-where-it-goes), Shift checks runbook steps and results, checks experience fields and suggests ways to clarify a mechanism. Existing records keep their previous checks.
+
+### Fixed
+
+- The `--stdio` launcher splits long main context into ordered parts so default output limits no longer cut out the middle. On resume it checks that the entire block arrived before skipping a repeat delivery.
+
 ## 0.81.0
 
 ### Added
