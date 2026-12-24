@@ -1,5 +1,5 @@
 import { Database } from 'bun:sqlite'
-import { createReadStream } from 'node:fs'
+import { createReadStream, existsSync } from 'node:fs'
 import { mkdir, readFile } from 'node:fs/promises'
 import { createInterface } from 'node:readline'
 import {
@@ -9,6 +9,7 @@ import {
   type Looks,
   MAIN_SHIFT_TOOLS,
   type MapPrints,
+  type MapUpdate,
   type NavigationReceipt,
   type OwnerTotals,
   type Project,
@@ -53,6 +54,14 @@ export type HookState = {
 
 // MCP runs in another process. Merge its write into the same per-thread
 // checkpoint that the next hook will read, never into another session.
+export function hookMapRead(file: string, project: Project, role: ShiftRole, change: Parameters<MapUpdate>[0]) {
+  if (!existsSync(file + '.sqlite') || !currentCheckpoint(file)) return
+  updateCheckpoint(file, project, state => {
+    if (checkpointRole(state) !== role) return
+    if (role === 'worker' && state.watch) state.watch.cursor = change(state.watch.cursor)
+    if (role === 'main' && state.map) state.map.cursor = change(state.map.cursor)
+  })
+}
 export function hookWrite(
   file: string,
   project: Project,

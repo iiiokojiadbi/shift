@@ -83,12 +83,14 @@ export async function docCandidates(
     physicalRoot,
     shadow = false,
     strict = false,
+    assets,
     exclude,
   }: {
     exists?: (entry: string) => Promise<boolean>
     physicalRoot?: string | undefined
     shadow?: boolean
     strict?: boolean
+    assets?: Set<string>
     exclude: readonly string[]
   },
 ): Promise<string[]> {
@@ -96,7 +98,12 @@ export async function docCandidates(
   const visit = async (dir: string): Promise<void> => {
     const names = await store.list(`${root}/${dir}`, 'file')
     if (strict && !names.length) await checkDirectory(store, `${root}/${dir}`)
-    for (const name of names) if (documentFile(name, shadow) && !omitted(exclude, `${dir}/${name}`)) paths.add(`${dir}/${name}`)
+    for (const name of names) {
+      const path = dir + '/' + name
+      if (omitted(exclude, path)) continue
+      if (documentFile(name, shadow)) paths.add(path)
+      else if (assets && !name.startsWith('.') && !/[\\:\x60\p{Cc}]/u.test(path)) assets.add(path)
+    }
   }
   for (const entry of dirs.map(trimDir)) {
     if (!documentFile(entry, shadow)) await walkDocDirs(store, root, entry, maxDepth, visit, exclude, physicalRoot, strict)
@@ -112,6 +119,7 @@ export async function shadowIndex(
   project: Project,
   selection?: string[],
   mode: 'source' | 'stamps' | 'map' | 'review' | 'observe' = 'source',
+  assets?: Set<string>,
 ) {
   const stampsOnly = mode === 'stamps'
   const metadata = mode === 'map' || mode === 'review' || mode === 'observe'
@@ -128,6 +136,7 @@ export async function shadowIndex(
     (await docCandidates(store, root, dirs, docs.maxDepth, {
       physicalRoot: base ?? undefined,
       shadow: true,
+      assets,
       exclude: docs.exclude,
       strict: mode === 'review',
     }))
@@ -188,8 +197,37 @@ export async function shadowIndex(
 
 export type ShadowEntry = AddressWatch & { stamp: string; text?: string; hints?: ShadowHints; shape?: ShadowShape; sizes?: DocumentSizes }
 
-export async function shadowMapIndex(project: Project, selection?: string[], mode: 'map' | 'review' | 'observe' = 'map') {
-  const snapshot = await shadowIndex(project, selection, mode)
+export async function shadowInventory(project: Project, mode: 'map' | 'observe' = 'map') {
+  const names = new Set<string>()
+  const snapshot = await shadowMapIndex(project, undefined, mode, names)
+  const access = projectFileAccess(project)
+  const assets: string[] = []
+  for (const path of names) {
+    if (
+      !isInside(path) ||
+      normalize(path) !== path ||
+      excludedDoc(project.settings, path) ||
+      path.split('/').some(part => part.startsWith('.'))
+    )
+      continue
+    if (await access(path, 'shadow')) assets.push(path)
+  }
+  return {
+    snapshot,
+    assets:
+      assets.length && project.store.nativeRecords
+        ? await archiveCall<string[]>(project, { action: 'asset-list', paths: assets.sort() })
+        : assets.sort(),
+  }
+}
+
+export async function shadowMapIndex(
+  project: Project,
+  selection?: string[],
+  mode: 'map' | 'review' | 'observe' = 'map',
+  assets?: Set<string>,
+) {
+  const snapshot = await shadowIndex(project, selection, mode, assets)
   for (const [path, row] of Object.entries(snapshot)) {
     if (!row.shape && row.text !== undefined) row.shape = shadowShape(row.text, row.hints?.managed, shadowMode(path))
   }

@@ -1,0 +1,130 @@
+// A mark has an identity independent of every place it refers to. Reads
+// locate places against their own baselines, never against another mark.
+import { randomUUID } from 'node:crypto'
+import { realpathSync } from 'node:fs'
+import { dirname } from 'node:path'
+import { checkSettings, contents, glossaryText, physical } from './documents/files.mjs'
+import { contentID } from './records.mjs'
+import { compare, measurements, selector } from './sources.mjs'
+
+const key = 'meta:annotations'
+const conflict = 'Annotation or evidence changed. Prepare the annotation again.'
+const records = store => store?.proof(key) ?? { sequence: 0, rows: [] }
+const digest = value => contentID(JSON.stringify(value))
+const tree = db => realpathSync(dirname(dirname(db)))
+
+export function annotationIndex(store) {
+  return records(store).rows.map(({ id, revision, places }) => ({ id, revision, paths: places.map(item => item.target.path) }))
+}
+
+function snapshot(db, store, working) {
+  const files = new Map()
+  return (path, whole = false) => {
+    const cacheKey = JSON.stringify([path, whole])
+    if (!files.has(cacheKey)) {
+      let text = null
+      try {
+        const internal = working && path.startsWith('.shift/knowledge/') && store?.working.get(path.slice(7))
+        if (internal) text = whole ? contentID(internal.text) : internal.text
+        else if (whole) {
+          const file = physical(tree(db), path, false)
+          if (file) text = contents(file, undefined, true)
+        } else text = glossaryText(db, path)
+      } catch {
+        // Preserve unresolved selectors even when a file becomes unreadable.
+      }
+      files.set(cacheKey, text)
+    }
+    return files.get(cacheKey)
+  }
+}
+
+const wholeFile = target => Object.keys(target).length === 1
+
+export function annotationReport(db, store, request) {
+  checkSettings(tree(db), request.settings, conflict)
+  const read = snapshot(db, store, request.working)
+  const measure = measurements()
+  const root = contentID(tree(db))
+  const selected = new Map(request.selected.map(item => [item.id, item.revision]))
+  const result = []
+  for (const { id, revision, text, places } of records(store).rows) {
+    if (!selected.has(id)) continue
+    if (selected.get(id) !== revision) throw Error(conflict)
+    result.push({
+      id,
+      revision,
+      text,
+      places: places.map(({ target, proof, origin }) => ({
+        ...target,
+        ...(root === origin ? compare(measure, read(target.path, wholeFile(target)), target, proof) : { state: 'unverified' }),
+      })),
+    })
+  }
+  if (result.length !== selected.size) throw Error(conflict)
+  return result
+}
+
+// Only additions or explicitly reselected places receive a fresh proof.
+// A change to the common text must never certify other, possibly lost places.
+export function prepareAnnotation(db, store, request) {
+  const root = tree(db)
+  checkSettings(root, request.settings, conflict)
+  const { rows, sequence } = records(store)
+  const { id, previous, places, detach, replacement, remove } = request
+  const create = id === 'new'
+  const old = rows.find(row => row.id === id)
+  if (!create && (!old || old.revision !== previous)) throw Error(conflict)
+  const text = replacement ?? old?.text ?? ''
+  if (typeof text !== 'string' || /[\p{Cc}]/u.test(text) || text.length > 1000) throw Error('Write one line of at most 1000 characters.')
+  const before = old?.places ?? []
+  if (!Array.isArray(places) || !Array.isArray(detach) || detach.some(n => !Number.isSafeInteger(n) || n < 1 || n > before.length))
+    throw Error('Use the one-based place numbers from this annotation.')
+  const next = before.filter((_, i) => !detach.includes(i + 1))
+  const read = snapshot(db, store, request.working)
+  const origin = contentID(root)
+  const measure = measurements()
+  const evidence = []
+  const added = []
+  for (const target of places) {
+    const { path } = target
+    const knowledge = /^\.shift\/knowledge\/[^/\\]+\.md$/.test(path)
+    selector(knowledge ? { ...target, path: path.slice(7) } : target)
+    const whole = wholeFile(target)
+    const source = read(path, whole)
+    if (source == null) throw Error('Missing, linked or unreadable place.')
+    let excerpt
+    const proof = measure(source, target, undefined, value => {
+      excerpt = value
+    })
+    // A former line number may now identify another place. Never use it
+    // as identity. Only an explicit, previewed detach can replace a place.
+    if (next.some(item => digest(item.target) === digest(target)))
+      throw Error('Place already selected. To recheck or replace it, detach its number in the same edit.')
+    next.push({ target, origin, proof })
+    evidence.push([path, contentID(source), whole])
+    added.push({ ...target, currentLines: proof.lines, excerpt: excerpt?.slice(0, 2000), truncated: excerpt?.length > 2000 || undefined })
+  }
+  if (!remove && !text.trim() && !next.length) throw Error('Supply text or at least one place. Use delete to remove a mark.')
+  const number = create ? '#' + (sequence + 1) : id
+  const revision = 'n-' + digest([origin, request.settings, number, previous, text, next, detach, evidence])
+  const preview = { id, text, detached: detach.map(n => before[n - 1].target), places: next.map(item => item.target), added, revision }
+  function publish(writer) {
+    const latest = records(writer)
+    const current = latest.rows.find(row => row.id === id)
+    checkSettings(root, request.settings, conflict)
+    if (create ? latest.sequence !== sequence : !current || current.revision !== previous) throw Error(conflict)
+    if (remove ? create || request.revision !== previous : request.revision !== revision) throw Error(conflict)
+    const reread = snapshot(db, writer, request.working)
+    for (const [path, signature, whole] of evidence) {
+      const source = reread(path, whole)
+      if (source == null || contentID(source) !== signature) throw Error(conflict)
+    }
+    const updated = { id: number, text: text.trim(), places: next, revision: 'n-' + randomUUID() }
+    const remaining = latest.rows.filter(row => row.id !== id)
+    if (!remove) remaining.push(updated)
+    writer.setProof(key, { sequence: latest.sequence + Number(create), rows: remaining })
+    return remove ? { id, removed: true } : { id: number, revision: updated.revision, places: next.length }
+  }
+  return { preview, publish }
+}

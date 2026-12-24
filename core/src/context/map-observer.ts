@@ -13,6 +13,7 @@ import { staleLayout } from '../project/privacy'
 import { recordLabel } from '../records/names'
 import { documentationSwitch } from '../texts/prompts'
 import { changedFormat, contentCheck, describeChange, type MapMode, mapMode, outlinePrint, sameDocumentBody } from './changes'
+import { deliveredMap, type MapCursor } from './map-reads'
 import { type ConfirmedEdit, recordFingerprint } from './record-changes'
 import { type SessionSnapshot, sessionSnapshot } from './session'
 import { changeSuggestions, type DocumentEvents, retainPending, shownReviews, type SuggestionCursor, type Suggestions } from './suggestions'
@@ -32,6 +33,7 @@ type DocumentPrint = ReviewWatch &
     sections: Part[]
   }
 export type MapPrints = SuggestionCursor & {
+  cursor?: MapCursor
   mode?: MapMode
   text: string
   map: Record<string, string>
@@ -246,6 +248,9 @@ export async function observeMap(
     .filter(line => /^(Pinned:|off:)/.test(line))
     .join('\n')
   const prints: MapPrints = { mode, text, map: Object.create(null), notices: fingerprint(notices), documents }
+  if (previous?.cursor) prints.cursor = previous.cursor
+  else if (!previous && session)
+    prints.cursor = deliveredMap(session.files.find(file => file.path === path)?.text ?? '', session.presentation?.full, session.supplement)
   const events: DocumentEvents = deferred ?? new Map()
   let shown: Suggestions | undefined
   if (previous && prints.notices !== previous.notices && (previous.documents || fingerprint(other) !== previous.notices)) {

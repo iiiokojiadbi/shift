@@ -4,6 +4,7 @@ import { basename, dirname, fromRoot } from '../paths'
 import { ARCHIVE_DB, archiveCall } from '../project/archive'
 import type { Project } from '../project/load'
 import type { Store } from '../project/store'
+import type { AnnotationEntry } from './annotations'
 import type { SourceEntry } from './sources'
 import { ownerRevisionProblem, recordProblem } from './validation'
 
@@ -30,7 +31,7 @@ export async function sourceOf(project: Project, path: string, previous: string,
 }
 type Current = Record<string, CurrentRecord>
 type Origin = 'Main' | 'Worker' | 'Web' | 'CLI'
-type WorkingView = { records: Current; links: KnowledgeLink[]; upgrade?: boolean; sources?: SourceEntry[] }
+type WorkingView = { records: Current; links: KnowledgeLink[]; upgrade?: boolean; sources?: SourceEntry[]; annotations?: AnnotationEntry[] }
 
 export type MigrationView = {
   format: 'SQLite'
@@ -73,6 +74,7 @@ const fileKeys: Record<string, 'owner' | 'glossary'> = {
 export class WorkingRecords {
   links: KnowledgeLink[] = []
   sources: SourceEntry[] = []
+  annotations: AnnotationEntry[] = []
   upgrade = false
   private loaded: Promise<Current> | undefined
   constructor(
@@ -92,6 +94,7 @@ export class WorkingRecords {
       })
       if (linkedView(view)) {
         this.links = view.links
+        this.annotations = view.annotations ?? []
         this.sources = Array.isArray(view.sources) ? view.sources : []
         this.upgrade = view.upgrade === true
         return logicalRecords(view.records)

@@ -3446,3 +3446,225 @@ test('Short addresses keep a passage outside an earlier visible branch when its 
   await edit(root, { action: 'selective', path, revision, sections: ['Users', 'Recovery'] })
   expect(await map()).toMatch(/^  - [a-z]+ Users\n  - [a-z]+ Recovery/m)
 })
+
+test('a mark keeps its identity, independent evidence and unresolved places across sessions', async () => {
+  const root = await scratch('shared-mark')
+  await mkdir(join(root, 'docs'))
+  const path = 'docs/manual.md'
+  const file = join(root, path)
+  const source = 'src.ts'
+  const text = '# Setup\n\nCheck whether the browser tests actually ran.\n'
+  await writeFile(file, text)
+  await writeFile(join(root, source), 'export const check = true\n')
+  await begin(root)
+  const change = async (input: Record<string, unknown>) => {
+    const preview = JSON.parse(await edit(root, { action: 'prepare', ...input }))
+    return JSON.parse(await edit(root, { ...input, action: 'annotate', revision: preview.revision }))
+  }
+  const mark = await change({ annotation: 'new', places: [{ path, lines: '3' }] })
+  const annotation = mark.id
+  const read = () => edit(root, { annotation }, 'second')
+  expect(await read()).toContain('docs/manual.md L3 · match')
+  const sticky = await change({ annotation: 'new', replacement: 'No evidence yet.' })
+  expect(await edit(root, { annotation: sticky.id })).toContain('No evidence yet.')
+  const other = await change({ annotation: 'new', places: [{ path, lines: '3' }], replacement: 'Another purpose' })
+  expect(other.id).not.toBe(annotation)
+  const code = { path: source, symbol: 'check' }
+  const field = { annotation, places: [code], replacement: 'Did the suite run?' }
+  const stale = JSON.parse(await edit(root, { action: 'prepare', ...field }))
+  await writeFile(join(root, source), 'export const check = false\n')
+  await expect(edit(root, { ...field, action: 'annotate', revision: stale.revision })).rejects.toThrow('changed')
+  await change(field)
+  const name = 'runbook:release'
+  const replacement =
+    '---\nkind: runbook\nabout: How to verify releases.\n---\n# Release\n\n## Tests\n\n### Check\n**Steps.** Inspect the report.\n**Shows.** Browser coverage.'
+  await edit(root, { action: 'replace', name, lines: 'all', revision: 'new', replacement })
+  const withBook = await change({ annotation, places: [{ name, section: 'Release → Tests' }] })
+  expect(withBook).toMatchObject({ id: annotation, places: 3 })
+  expect(await read()).toContain('runbook:release → Release → Tests')
+  const watch = await readWorkerContext(await project(root, 'worker'))
+  expect(watch?.text).toContain('Did the suite run?')
+  const sub = registerSub(await project(root, 'sub'), false)
+  expect(
+    await sub.run(
+      TOOLS.find(t => t.name === 'shift_read')!,
+      { annotation },
+    ),
+  ).toHaveProperty('result', expect.stringContaining('runbook:release'))
+  expect(
+    await registerSub(await project(root, 'writer'), true).run(
+      TOOLS.find(t => t.name === 'shift_record')!,
+      { action: 'prepare', annotation, places: [code] },
+    ),
+  ).toHaveProperty('deny')
+  await rm(join(root, source))
+  const update = await readWorkerContext(await project(root, 'worker'), JSON.parse(JSON.stringify(watch?.watch)))
+  expect(update?.notice).toContain('#1 — check src.ts')
+  expect(update?.notice).not.toContain(other.id)
+  expect(await read()).toContain('unavailable')
+  await change({ annotation, replacement: 'Changed question' })
+  await writeFile(join(root, source), 'export const check = true\n')
+  expect(await read()).toContain('changed')
+  await writeFile(join(root, source), 'export const check = false\n')
+  expect(await read()).not.toContain('changed')
+  await expect(edit(root, { action: 'prepare', annotation, detach: [1], revision: withBook.revision })).rejects.toThrow('current revision')
+  const revision = (await read()).split('\n')[0]!.split(' ')[1]
+  const one = await change({ annotation, revision, detach: [2, 3] })
+  expect(one.places).toBe(1)
+  await rm(file)
+  await sessionSnapshot(await project(root))
+  expect(await read()).toContain('unavailable')
+  expect(await edit(root, { annotation: sticky.id })).not.toContain('unavailable')
+  await writeFile(file, text)
+  expect(await read()).toContain('match')
+  await writeFile(join(root, '.shift/settings.toml'), '[docs]\ndirs=[]\nshadow=["docs"]\nexclude=["docs/manual.md"]\n')
+  await expect(read()).rejects.toThrow('unavailable')
+  expect((await readWorkerContext(await project(root)))?.text).not.toContain('Changed question')
+  await writeFile(join(root, '.shift/settings.toml'), '[docs]\ndirs=[]\nshadow=["docs"]\n')
+  await edit(root, { action: 'delete', annotation, revision: one.revision })
+  await expect(read()).rejects.toThrow('unavailable')
+  expect((await change({ annotation: 'new', replacement: 'New topic' })).id).not.toBe(annotation)
+}, 30000)
+
+test('map reads keep independent delivery cursors for folded entries, marks and full reads', async () => {
+  const root = await scratch('map-changes')
+  await mkdir(join(root, 'docs'))
+  await begin(root)
+  const settings = join(root, '.shift/settings.toml')
+  await writeFile(settings, '[docs]\ndirs=[]\nshadow=["docs"]\nstartup_tokens=64\n')
+  const reader = async (actor: string) => {
+    const p = await project(root, actor)
+    let prints = await initialMap(p, await sessionSnapshot(p))
+    return async (raw: Record<string, unknown> = {}) => {
+      const out = await TOOLS.find(t => t.name === 'shift_read')!.run(
+        { name: 'map', ...raw },
+        {
+          ...main(() => project(root, actor)),
+          updateMap: async change => {
+            prints = { ...prints, cursor: change(prints.cursor) }
+          },
+        },
+      )
+      if ('deny' in out) throw Error(out.deny)
+      return out.result
+    }
+  }
+  const empty = await reader('empty')
+  await writeFile(settings, '[docs]\ndirs=[]\nshadow=["manual"]\nstartup_tokens=64\n')
+  expect(await empty()).toContain('manual/')
+  await writeFile(settings, '[docs]\ndirs=[]\nshadow=["docs"]\nstartup_tokens=64\n')
+  const path = 'docs/guide.md'
+  await writeFile(join(root, path), Array.from({ length: 45 }, (_, i) => '# Section ' + i).join('\n'))
+  const a = await reader('a')
+  const b = await reader('b')
+  const registry = () => native.query<{ rows: { slots: unknown[] }[] }>(root, { action: 'address-view', paths: [path] })
+  const single = await TOOLS.find(tool => tool.name === 'doc_outline')!.run(
+    { path, section: 'Section 44' },
+    main(() => project(root)),
+  )
+  expect(single).toHaveProperty('result')
+  const before = registry()
+  expect(before.rows[0]?.slots.length).toBe(1)
+  expect(await a()).toContain('folded')
+  await expect(a({ missing: 'docs/unknown.md' })).rejects.toThrow('No visible map entries')
+  expect(registry()).toEqual(before)
+  expect(await a({ missing: path })).toContain('Section 44')
+  expect(registry().rows[0]?.slots.length).toBe(45)
+  expect(await a({ missing: path })).toContain('No missing')
+  expect(await b({ missing: 'docs/' })).toContain('Section 44')
+  const input = { annotation: 'new', replacement: 'Highlight' }
+  const preview = JSON.parse(await edit(root, { action: 'prepare', ...input }))
+  await edit(root, { action: 'annotate', revision: preview.revision, ...input })
+  expect(await a()).toBe('Added\n- #1 Highlight')
+  expect(await a()).toBe('Map is up to date.')
+  expect(await b()).toContain('#1 Highlight')
+  expect(await a({ full: true })).toContain('Section 44')
+  await rm(join(root, path))
+  expect(await a()).toContain('Removed from map: docs/guide.md')
+  expect(await a()).toBe('Map is up to date.')
+}, 30000)
+
+test('a moved line cannot silently replace a different place and binary labels never decode contents', async () => {
+  const root = await scratch('mark-reselect')
+  await mkdir(join(root, 'docs'))
+  const asset = 'docs/flow.png'
+  const path = 'docs/guide.txt'
+  const full = join(root, path)
+  const text = 'Header\nThe first independent long selection.\nThe second independent long selection.\nFooter'
+  await writeFile(full, text)
+  await writeFile(join(root, asset), Buffer.from([0, 1, 250, 254]))
+  await writeFile(join(root, 'docs/.private.bin'), 'ignore')
+  await writeFile(join(root, 'hard.bin'), 'outside')
+  await link(join(root, 'hard.bin'), join(root, 'docs/hard.bin'))
+  await begin(root)
+  const input = {
+    annotation: 'new',
+    places: [{ path, lines: '2' }, { path, lines: '3' }, { path: asset }],
+    replacement: 'Find the diagram.',
+  }
+  const plan = JSON.parse(await edit(root, { action: 'prepare', ...input }))
+  expect(plan.added[2]).toEqual({ path: asset })
+  const { id: annotation, revision } = JSON.parse(await edit(root, { action: 'annotate', revision: plan.revision, ...input }))
+  const map = await edit(root, { name: 'map', full: true })
+  expect(map).toContain('## Assets')
+  expect(map).not.toContain('.private.bin')
+  expect(map).not.toContain('hard.bin')
+  await writeFile(full, 'Prelude\n' + text)
+  const moved = await edit(root, { annotation })
+  expect(moved).toContain('L3 · moved')
+  expect(moved).toContain('L4 · moved')
+  const selection = { annotation, places: [{ path, lines: '3' }] }
+  await expect(edit(root, { action: 'prepare', ...selection })).rejects.toThrow('detach')
+  expect(await edit(root, { annotation })).toBe(moved)
+  await expect(edit(root, { action: 'prepare', ...selection, detach: [2] })).rejects.toThrow('revision')
+  const swap = {
+    annotation,
+    detach: [1, 2],
+    places: [
+      { path, lines: '3' },
+      { path, lines: '4' },
+    ],
+  }
+  const prepared = JSON.parse(await edit(root, { action: 'prepare', ...swap, revision }))
+  await edit(root, { action: 'annotate', ...swap, revision: prepared.revision })
+  await writeFile(join(root, asset), Buffer.from([0, 128]))
+  expect(await edit(root, { annotation })).toContain('flow.png · changed')
+  expect(await edit(root, { path })).toContain('#1 (review)')
+  expect(await edit(root, { path, numbered: true })).not.toContain('Annotations:')
+}, 30000)
+
+test('mark checks follow the active record store and refuse stale map snapshots', async () => {
+  const root = await scratch('annotation-storage')
+  await begin(root)
+  const name = 'experience:switch'
+  const replacement =
+    '---\nkind: experience\nabout: Environment selection.\n---\n# Switch\n\n## Settings\n\n### File\n**Why.** Defaults vary.\n**Do.** Check the active mode.'
+  await edit(root, { action: 'replace', name, revision: 'new', lines: 'all', replacement })
+  const save = async (fields: Record<string, unknown>) => {
+    const { revision } = JSON.parse(await edit(root, { action: 'prepare', ...fields }))
+    return JSON.parse(await edit(root, { action: 'annotate', ...fields, revision }))
+  }
+  await save({ annotation: 'new', places: [{ name }] })
+  const stale = await project(root)
+  await stale.working?.all()
+  await save({ annotation: '#1', replacement: 'Which settings?' })
+  const read = TOOLS.find(tool => tool.name === 'shift_read')!
+  let advanced = false
+  const result = await read.run(
+    { name: 'map' },
+    {
+      ...main(async () => stale),
+      updateMap: async () => {
+        advanced = true
+      },
+    },
+  )
+  expect(result).toHaveProperty('deny', expect.stringContaining('changed'))
+  expect(advanced).toBe(false)
+  await mkdir(join(root, '.shift/knowledge'), { recursive: true })
+  await writeFile(join(root, '.shift/BOARD.md'), BOARD)
+  await writeFile(join(root, '.shift/knowledge/experience-switch.md'), replacement.replace('active mode', 'current settings'))
+  await writeFile(join(root, '.shift/settings.toml'), 'commit=true\n')
+  expect(await edit(root, { annotation: '#1' })).toContain('changed')
+  expect(await edit(root, { name })).toContain('current settings')
+}, 30000)

@@ -220,7 +220,7 @@ test('a native child loses owner tools at the first prompt and cannot claim the 
     expect(system[1]?.text).toBe([block.doctrine, block.files].join('\n\n'))
     const read = host.tools.get('shift_read')
     if (!read) throw new Error('Missing shift_read')
-    const result = await read.execute({ name: 'map' }, { sessionID: 'child' })
+    const result = await read.execute({ name: 'map', full: true }, { sessionID: 'child' })
     expect(result.content).toContain('# Current map\n')
     expect(result.content).toContain('## Documents')
     await expect(read.execute({ path: '.shift/board.md' }, { sessionID: 'child' })).rejects.toThrow('visible Shadow Docs path')
@@ -724,7 +724,7 @@ test('session hooks keep per-chat map changes across plugin reload and refresh t
   expect(docs?.content).not.toContain('## What goes where')
   expect(first).toContain('\n\n  - Slots\n  - Stable')
   const map = await original.tools.get('shift_read')?.execute({ name: 'map' }, { sessionID: 'reader' })
-  expect(map?.content).toContain('\n\n  - Slots\n  - Stable')
+  expect(map?.content).toBe('Map is up to date.')
   expect(await original.context('writer')).toBe(first)
   const content = body.replace('one', 'changed body').replace('Stable', 'Revised')
   const call = { id: 'write', tool: 'write', sessionID: 'writer', input: { path, content } }
@@ -741,6 +741,9 @@ test('session hooks keep per-chat map changes across plugin reload and refresh t
   expect(delta).toContain('Revised (new)')
   expect(delta).not.toContain('API guide')
   expect(await restarted.context('reader')).toBe(first)
+  const refresh = async () => (await restarted.tools.get('shift_read')?.execute({ name: 'map' }, { sessionID: 'reader' }))?.content
+  expect(await refresh()).toContain('Revised')
+  expect(await refresh()).toBe('Map is up to date.')
   expect(await restarted.prompt('reader')).not.toContain('Slots (changed)')
   await restarted.notify('session.compaction.ended', 'reader')
   expect(await restarted.context('reader')).toContain('\n\n  - Slots\n  - Revised')

@@ -54,6 +54,15 @@ export type Looks = {
   docsFormat?: string
 }
 
+export function mapReader(port: Pick<Courier, 'updateLooks'>): import('./map-reads').MapUpdate {
+  return change =>
+    port.updateLooks(looks => {
+      if (!looks.map) return looks
+      const cursor = change(looks.map.cursor)
+      return cursor === looks.map.cursor ? looks : { ...looks, map: { ...looks.map, cursor } }
+    })
+}
+
 export const FRESH_LOOKS: Looks = { seen: null, running: 0 }
 
 // Save only observations that need to survive reattachment. Running tools belong to the old process.

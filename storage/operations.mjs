@@ -1,3 +1,4 @@
+import { annotationIndex } from './annotations.mjs'
 import { mechanismOperation } from './mechanisms.mjs'
 import { contentID, currentRecords, recordKey, workingOperation } from './records.mjs'
 import { sourceIndex } from './sources.mjs'
@@ -15,6 +16,10 @@ function completeShift(r) {
 }
 
 const access = {
+  'annotation-index': read,
+  'annotation-report': read,
+  'annotation-preview': read,
+  'annotation-save': create,
   'source-index': read,
   'source-report': read,
   'source-preview': read,
@@ -543,6 +548,7 @@ export function transact(store, r) {
       return {
         records: currentRecords(store, r.session),
         links: store.links?.() ?? [],
+        ...(store.proof('meta:annotations') ? { annotations: annotationIndex(store) } : {}),
         ...(store.proof('meta:sources')?.length ? { sources: sourceIndex(store) } : {}),
         ...(upgrade ? { upgrade } : {}),
       }

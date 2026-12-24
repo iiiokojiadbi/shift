@@ -198,3 +198,25 @@ export function entryName(entry: string): string {
 export function mainKnowledge(project: Project, path: string) {
   return knowledgePath(path) && (path.includes(':') ? !!project.working?.key(path) : alwaysPath(project, path, true))
 }
+
+export function sourceAccess(p: Project) {
+  const access = projectFileAccess(p)
+  const checked = new Map<string, Promise<boolean>>()
+  return async (targets: { path: string }[]) => {
+    for (const target of targets) {
+      const path = target?.path
+      if (
+        typeof path !== 'string' ||
+        !isInside(path) ||
+        normalize(path) !== path ||
+        /[\\:\p{Cc}]/u.test(path) ||
+        excludedDoc(p.settings, path) ||
+        /(^|\/)\.(?:git|shift)(\/|$)/i.test(path)
+      )
+        return false
+      if (!checked.has(path)) checked.set(path, access(path, 'source'))
+      if (!(await checked.get(path))) return false
+    }
+    return true
+  }
+}

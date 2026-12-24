@@ -20,6 +20,8 @@ Consider an agent checking a backup before a migration. A comparison reports mis
 
 **Shadow Docs** helps an agent find the relevant passage in a document. **Shadow Code** helps it recover the explanation behind a behavior. In the backup example, a mechanism record explains how the comparison handles links and how to verify it. An optional source binding tells the next agent when to revisit the explanation. The agent still has to judge whether it holds.
 
+A [shared annotation](records.md#shared-annotations) can begin as a single highlight. Give the same mark more places when you discover why a passage matters to a procedure or a line of code. Each place has its own check. A lost place stays attached until someone explicitly removes it.
+
 The map makes these entries available to agents with access to the same working tree. They can open a relevant section without loading every past investigation or seeing the original conversation. [Helpers](workflow.md#client-profiles) can use this knowledge even when they cannot shift. A read-only helper reports findings to the main agent. A worker with edit access can update shared knowledge directly.
 
 Recording a finding while the evidence is at hand should take less work than reconstructing it later. Refine the closest existing entry. Keep details available on demand while delivering every active user rule to its recipients.

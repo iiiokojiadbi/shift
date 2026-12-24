@@ -163,7 +163,7 @@ export function fitDocuments(
     return lines
   }
   // Bare paths and overflow groups omit individual review counts.
-  const reviews = pending ? 'Hints to review: shift_read(name="map"). ' : ''
+  const reviews = pending ? 'Hints to review: shift_read(name="map", full=true). ' : ''
   const guidance = contextOnly ? (pending ? 'Hints to review. ' : '') + 'Ask the main agent for missing details.' : reviews + directions
   const join = () => [header, over + guidance, ...grouped()].join('\n\n')
   const folded = () => rows.filter(r => r.text !== r.original).map(r => r.path)

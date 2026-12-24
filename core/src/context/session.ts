@@ -1,7 +1,7 @@
 import { alwaysFiles, workerAccess } from '../documents/access'
 import { withMap } from '../documents/map-format'
 import { presentedMap, type ShadowPresentation } from '../documents/map-render'
-import { type ShadowIndex, shadowMapIndex } from '../documents/scan'
+import { type ShadowIndex, shadowInventory, shadowMapIndex } from '../documents/scan'
 import { refreshDocs } from '../documents/upkeep'
 import type { Project } from '../project/load'
 import { staleLayout } from '../project/privacy'
@@ -10,6 +10,7 @@ import { ownerForSession } from '../records/validation'
 import type { SessionFile } from '../types'
 import { workerChanges, type WorkerWatch } from './changes'
 import { workerContext, workerProfile } from './instructions'
+import { deliveredMap } from './map-reads'
 
 // Rebuild older cached blocks that could contain an unpublished documentation map.
 export const SESSION_FILES_VERSION = 8
@@ -20,6 +21,7 @@ export type SessionSnapshot = {
   files: SessionFile[]
   shadow?: ShadowIndex
   presentation?: ShadowPresentation
+  supplement?: string
 }
 
 type SessionOptions = { refresh?: boolean | 'observe'; role?: 'main' | 'worker'; contextOnly?: boolean }
@@ -45,7 +47,12 @@ export async function readWorkerContext(project: Project, previous?: WorkerWatch
   if (!project.started || !project.settings.enabled || (await staleLayout(project)) !== null) return null
   const allowed = workerAccess(project)
   const profile = workerProfile(options)
-  const { files: shared, shadow: snapshot } = await sharedRecords(project, 'worker', allowed, 'observe', {
+  const {
+    files: shared,
+    shadow: snapshot,
+    presentation,
+    supplement,
+  } = await sharedRecords(project, 'worker', allowed, 'observe', {
     reuseFiles,
     contextOnly: profile === 'context',
   })
@@ -57,7 +64,13 @@ export async function readWorkerContext(project: Project, previous?: WorkerWatch
           notice: '',
           persistWatch: false,
         }))
-  return { ...workerContext(project.settings, shared, profile), ...changes }
+  const freshCursor = () =>
+    reuseFiles || profile === 'context'
+      ? undefined
+      : deliveredMap(shared.find(file => file.name === 'map')?.text ?? '', presentation?.full, supplement)
+  if (changes.watch && !reuseFiles && (!previous || previous.replaced || previous.root !== project.root) && profile !== 'context')
+    changes.watch.cursor = freshCursor()
+  return { ...workerContext(project.settings, shared, profile), ...changes, freshCursor }
 }
 
 export type WorkerMemory = {
@@ -103,6 +116,7 @@ export async function workerMemory(project: Project, saved?: WorkerMemory | Work
   return {
     memory,
     text: [observation.doctrine, observation.files].filter(Boolean).join('\n\n'),
+    freshCursor: current.freshCursor,
     notice: current.notice,
     persistWatch: current.persistWatch,
     changed: !prior || !sameTools || current.persistWatch || (!!prior.watch && !current.watch),
@@ -117,7 +131,11 @@ async function sharedRecords(
   { reuseFiles, contextOnly }: { reuseFiles?: boolean; contextOnly?: boolean },
 ): Promise<SessionSnapshot> {
   const { store, root, settings } = project
-  const snapshot = settings.docs.shadow.length ? await shadowMapIndex(project, undefined, mode) : undefined
+  const { snapshot, assets } = !settings.docs.shadow.length
+    ? {}
+    : reuseFiles
+      ? { snapshot: await shadowMapIndex(project, undefined, mode), assets: undefined }
+      : await shadowInventory(project, mode)
   const { shift, owner, glossary } = settings.files
   const extras = role === 'main' ? await alwaysFiles(project, undefined, true) : new Map<string, string>()
   const paths = [...new Set([owner, glossary, shift, ...extras.keys()])]
@@ -129,7 +147,7 @@ async function sharedRecords(
       // the rules outside the map and the individual document fingerprints.
       if (path === shift && snapshot && reuseFiles) return { path, text: withMap(text || null, '') }
       if (path === shift && (text !== null || settings.docs.shadow.length || extras.size))
-        return { path, ...(await presentedMap(project, text ?? '', { allowed, session: true, snapshot, extras, contextOnly })) }
+        return { path, ...(await presentedMap(project, text ?? '', { allowed, session: true, snapshot, assets, extras, contextOnly })) }
       return { path, text: path === owner && text !== null ? ownerForSession(text, role) : text }
     }),
   )
@@ -139,5 +157,10 @@ async function sharedRecords(
     result.push(extras.has(path) ? { path, text } : { path, text, name: recordLabel(path, settings.files) })
   }
   const map = loaded.find(row => row.path === shift)
-  return { files: result, shadow: snapshot, presentation: map && 'presentation' in map ? map.presentation : undefined }
+  return {
+    files: result,
+    shadow: snapshot,
+    supplement: map && 'supplement' in map ? map.supplement : undefined,
+    presentation: map && 'presentation' in map ? map.presentation : undefined,
+  }
 }

@@ -152,7 +152,7 @@ export async function archivedKnowledge(project: Project, path: string) {
   return (await working.all())[key]
 }
 
-export async function mappedSource(project: Project, input: string, role?: 'main' | 'worker') {
+export async function mappedSource(project: Project, input: string, role?: 'main' | 'worker', issued?: (text: string) => Promise<string>) {
   const requested = input.replace(/^\.\//, '')
   if (role !== 'worker' && alwaysPath(project, requested)) {
     const text = (await alwaysFiles(project, requested)).get(requested)
@@ -193,7 +193,7 @@ export async function mappedSource(project: Project, input: string, role?: 'main
   if (shadow || knowledge) await observeAddressSource(project, path, source, shadow?.[path]?.hints, shadow?.[path]?.stamp)
   if (source === null) throw new Error(shadow ? SHADOW_PATH_ERROR : `Not found: ${recordLabel(path, project.settings.files)}.`)
   const text = map
-    ? (await presentedMap(project, source, { allowed, agent: true })).text
+    ? (await presentedMap(project, source, { allowed, agent: true, issued })).text
     : role && path === project.settings.files.owner
       ? ownerForSession(source, role)
       : source

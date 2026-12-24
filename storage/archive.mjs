@@ -1,12 +1,13 @@
 import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, realpathSync } from 'node:fs'
 import { dirname, join } from 'node:path'
+import { annotationIndex, annotationReport, prepareAnnotation } from './annotations.mjs'
 import { commitWrite, report, retryIfNeeded } from './backup/operations.mjs'
 import { contextCall } from './context.mjs'
 import { addressOperation } from './documents/addresses.mjs'
 import { shadowRecords } from './documents/annotations.mjs'
 import { shadowMap } from './documents/cache.mjs'
 import { checkoutGuard } from './documents/checkout.mjs'
-import { glossaryText } from './documents/files.mjs'
+import { glossaryText, physical } from './documents/files.mjs'
 import { publishCleanup } from './documents/migration.mjs'
 import { documentCall, shadowOperation } from './documents/operations.mjs'
 import { prepareMechanism } from './mechanisms.mjs'
@@ -164,6 +165,18 @@ export async function archiveCall(path, raw) {
   if (raw?.action === 'backup-status') return raw.retry ? retryIfNeeded(dirname(path)) : report(dirname(path))
   if (raw?.action === 'task-counts') return taskCounts(dirname(path))
   if (raw?.action === 'glossary-free') return !lstatSync(join(dirname(dirname(path)), 'GLOSSARY.md'), { throwIfNoEntry: false })
+  if (raw?.action === 'asset-list') {
+    const root = realpathSync(dirname(dirname(path)))
+    return raw.paths.filter(name => {
+      try {
+        const file = physical(root, name, false)
+        const info = file && lstatSync(file)
+        return info?.isFile() && info.nlink === 1
+      } catch {
+        return false
+      }
+    })
+  }
   if (raw?.action === 'always-list') {
     const files = Object.create(null)
     for (const file of raw.paths) {
@@ -190,6 +203,19 @@ export async function archiveCall(path, raw) {
   if (['context-put', 'context-list', 'context-read', 'context-start'].includes(raw?.action)) return contextCall(path, raw)
   if (raw?.action === 'address-view' || raw?.action === 'address-save')
     return onArchive(path, raw, store => addressOperation(path, store, raw))
+  if (raw?.action === 'annotation-index') return onArchive(path, raw, annotationIndex)
+  if (raw?.action === 'annotation-report') return onArchive(path, raw, store => annotationReport(path, store, raw))
+  if (raw?.action === 'annotation-preview' || raw?.action === 'annotation-save') {
+    return withAnnotations(path, [], async (_, sameDirectory) => {
+      const plan = await onArchive(path, { action: 'annotation-preview' }, store => prepareAnnotation(path, store, raw))
+      if (raw.action === 'annotation-preview') return plan.preview
+      sameDirectory()
+      return onArchive(path, raw, store => {
+        sameDirectory()
+        return plan.publish(store)
+      })
+    })
+  }
   if (raw?.action === 'source-index') return onArchive(path, raw, sourceIndex)
   if (raw?.action === 'source-report') return onArchive(path, raw, store => sourceReport(path, store, raw))
   if (raw?.action === 'source-preview' || raw?.action === 'source-save') {

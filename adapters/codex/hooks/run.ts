@@ -194,7 +194,8 @@ export async function runHook(
               live.childPath = childPath
               live.childOffset = history.offset
             }
-            live.watch = block.memory.watch
+            const watch = block.memory.watch
+            live.watch = fresh && watch ? { ...watch, cursor: block.freshCursor() } : watch
             if (fresh)
               live.context = offset === undefined ? undefined : { offset, length: block.text.length, hash: checkpointHash(block.text) }
             saveCheckpoint(db, live)

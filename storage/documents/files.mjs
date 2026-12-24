@@ -1,5 +1,5 @@
 import { isUtf8 } from 'node:buffer'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import {
   chmodSync,
   closeSync,
@@ -9,6 +9,7 @@ import {
   lstatSync,
   openSync,
   readFileSync,
+  readSync,
   realpathSync,
   renameSync,
   unlinkSync,
@@ -41,7 +42,17 @@ export function fileSignature(info) {
   return [info.dev, info.ino, info.nlink, info.size, info.mtimeNs, info.ctimeNs].join(':')
 }
 
-export function contents(file, info = lstatSync(file, { bigint: true, throwIfNoEntry: false })) {
+function fileDigest(fd) {
+  const hash = createHash('sha256')
+  const buffer = Buffer.alloc(64 * 1024)
+  for (;;) {
+    const n = readSync(fd, buffer, 0, buffer.length, null)
+    if (!n) return hash.digest('hex')
+    hash.update(buffer.subarray(0, n))
+  }
+}
+
+export function contents(file, info = lstatSync(file, { bigint: true, throwIfNoEntry: false }), digestOnly = false) {
   if (!info) return null
   if (!info.isFile() || info.nlink !== 1n) throw Error('Linked or invalid Markdown file')
   const fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
@@ -49,12 +60,13 @@ export function contents(file, info = lstatSync(file, { bigint: true, throwIfNoE
     const actual = fstatSync(fd, { bigint: true })
     if (!actual.isFile() || fileSignature(actual) !== fileSignature(info) || realpathSync(file) !== file)
       throw Error('Document changed during read')
-    const bytes = readFileSync(fd)
+    const bytes = digestOnly ? fileDigest(fd) : readFileSync(fd)
     if (
       fileSignature(fstatSync(fd, { bigint: true })) !== fileSignature(actual) ||
       fileSignature(lstatSync(file, { bigint: true })) !== fileSignature(actual)
     )
       throw Error('Document changed during read')
+    if (digestOnly) return bytes
     if (!isUtf8(bytes) || bytes.includes(0)) throw Error('Expected UTF-8 text')
     return bytes.toString('utf8')
   } finally {

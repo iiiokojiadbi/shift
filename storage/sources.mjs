@@ -15,7 +15,7 @@ const hash = value => contentID(JSON.stringify(value))
 const lineLabel = (first, after) => String(first) + (after === first + 1 ? '' : '-' + (after - 1))
 const plain = value => typeof value === 'string' && value.trim() && !/[\p{Cc}]/u.test(value)
 
-function selector(target) {
+export function selector(target) {
   const { path, lines, section, symbol, pointer } = target
   if (!plain(path) || /[\\:]/.test(path) || path.split('/').some(part => !part || /^\.(?:\.|git|shift)?$/i.test(part)))
     throw Error('Use a project-relative source outside .git and .shift.')
@@ -33,7 +33,7 @@ function selector(target) {
 
 // One parse per selected file and format in this request. Keep the JS parser
 // out of ordinary archive operations, including sessions with no bindings.
-function measurements() {
+export function measurements() {
   const indexes = new Map()
   return function measure(text, target, prior, capture) {
     const { path, lines, section, symbol, pointer } = target
@@ -63,7 +63,7 @@ function measurements() {
   }
 }
 
-function compare(measure, text, target, prior, capture) {
+export function compare(measure, text, target, prior, capture) {
   if (text == null) return { state: 'unavailable' }
   try {
     const current = measure(text, target, prior, capture)

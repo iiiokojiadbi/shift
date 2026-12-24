@@ -75,6 +75,7 @@ export const STATUS_SCHEMA = { type: 'object', properties: {} }
 export const OUTLINE_DESCRIPTION =
   "A document's description and its mapped headings with line numbers, to read only the section you need. In Shadow Docs use a folder or ./ to list visible documents, filter paths or descriptions, or select a unique section in a file. Page numbers start at 1."
 
+const positiveInteger = { type: 'integer', minimum: 1 }
 export const OUTLINE_SCHEMA = {
   type: 'object',
   properties: {
@@ -83,7 +84,7 @@ export const OUTLINE_SCHEMA = {
     path: { type: 'string', description: 'File or folder from the project root.' },
     section: { type: 'string', description: 'Unique heading path in a Shadow document, including its descendants.' },
     filter: { type: 'string', description: 'Substring in folder results.' },
-    page: { type: 'integer', minimum: 1, description: '50 rows per page. Omit for a complete file outline.' },
+    page: { ...positiveInteger, description: '50 rows per page. Omit for a complete file outline.' },
   },
 }
 
@@ -209,10 +210,13 @@ export const TOOL_TEXTS: Record<string, ToolText> = {
   [READ_TOOL]: {
     label: 'Read knowledge or documentation',
     description:
-      'Read a Shift record by name, a project file by path or short map addresses by ids. Use reads for a mixed batch. Use section for one exact heading, numbered for absolute lines. Editable records return a revision; use numbered for a document revision.',
+      'Read a Shift record by name, a project file by path or short map addresses by ids. A standalone map read refreshes changed entries. Use reads for a mixed batch. Use section for one exact heading, numbered for absolute lines. Editable records return a revision; use numbered for a document revision.',
     schema: {
       type: 'object',
       properties: {
+        annotation: { ...textField, description: 'Use alone with "#42" for one shared mark or "annotations" for all visible marks.' },
+        missing: { ...textField, description: 'With name="map", fetch missing entries for a file, folder/ or *.' },
+        full: { ...flag, description: 'Only with name="map". Return the full map including folded entries.' },
         ids: {
           type: 'array',
           items: { type: 'string' },
@@ -257,6 +261,21 @@ export const TOOL_TEXTS: Record<string, ToolText> = {
             'selective',
             'automatic',
           ],
+        },
+        annotation: {
+          ...textField,
+          description:
+            'Shared mark ID (#42 or new). Prepare then annotate with identical edits and the preview revision. Delete by current revision.',
+        },
+        places: {
+          ...entries({ path: textField, name: textField, section: textField, lines: textField, symbol: textField, pointer: textField }),
+          description:
+            'Add places. To replace or recheck, also detach their prior numbers. Each takes a project path or knowledge name and at most one selector.',
+        },
+        detach: {
+          ...sectionList,
+          items: positiveInteger,
+          description: 'One-based place numbers to remove from this annotation.',
         },
         path: {
           type: 'string',

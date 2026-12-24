@@ -1108,3 +1108,39 @@ test('sft map prints local headings while JSON retains complete section paths', 
   assert.doesNotMatch(map, /Auth →|^- \d+ /m)
   assert.match(run(root, 'map'), /  - Auth → Users → Refresh\n  - Auth → Devices\n  - Auth → Devices → Refresh/)
 })
+
+test('backup preserves shared marks, retired IDs and lost places without certifying a different tree', async () => {
+  const { root, run, parent } = await setup()
+  const note = (db, request) => call(db)({ settings: 'schema_version = 3\n', working: true, ...request })
+  const create = async (db, data) => {
+    const fields = { id: 'new', places: [], detach: [], ...data }
+    const preview = await note(db, { action: 'annotation-preview', ...fields })
+    return note(db, { action: 'annotation-save', ...fields, revision: preview.revision })
+  }
+  writeFileSync(join(root, 'guide.txt'), 'Check the release')
+  const a = await create(root, { places: [{ path: 'guide.txt' }] })
+  const b = await create(root, { replacement: 'unattached' })
+  run(root, 'backup', 'enable')
+  await note(root, {
+    action: 'annotation-save',
+    remove: true,
+    places: [],
+    detach: [],
+    id: b.id,
+    previous: b.revision,
+    revision: b.revision,
+  })
+  const sync = run(root, 'backup', 'sync')
+  assert.equal(sync.state, 'local')
+  const target = join(parent, 'restored')
+  run(root, 'backup', 'restore', info(join(root, '.shift')).repository, target)
+  const selected = await call(target)({ action: 'annotation-index' })
+  assert.deepEqual(
+    selected.map(row => row.id),
+    [a.id],
+  )
+  const report = await note(target, { action: 'annotation-report', selected })
+  assert.equal(report[0].places[0].state, 'unverified')
+  assert.equal(report[0].places[0].path, 'guide.txt')
+  assert.equal((await create(target, { replacement: 'new question' })).id, '#3')
+})

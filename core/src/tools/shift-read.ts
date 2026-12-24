@@ -1,3 +1,4 @@
+import { addressRows, type MapUpdate, readMap } from '../context/map-reads'
 import { type ContextHost, observeContext } from '../context/observations'
 import { readingPath, workerAccess } from '../documents/access'
 import { addressTargets, knowledgePath, observeAddressSource, unavailableID } from '../documents/addresses'
@@ -7,6 +8,7 @@ import { type HeadingMode, sectionRange, type ShadowHints, shadowMode } from '..
 import { type Project } from '../project/load'
 import type { ShiftRole } from '../project/role'
 import { docRoots } from '../project/settings'
+import { readAnnotations } from '../records/annotations'
 import { diskPath, glossaryVersion, projectGlossary } from '../records/location'
 import { readNotice } from '../records/mechanisms'
 import { recordLabel, recordPath } from '../records/names'
@@ -22,6 +24,8 @@ export type ReadAccess = {
   editShared?: boolean
   subagent?: boolean
   childSession?: string
+  updateMap?: MapUpdate
+  mapCancelled?: () => boolean
 }
 
 function numberedText(text: string, section?: string, shadow: HeadingMode = false, hints?: ShadowHints) {
@@ -114,7 +118,14 @@ async function readNamed(p: Project, raw: Record<string, unknown>, call: ReadAcc
     return { path, text: readSelection(ownerForSession(text, 'worker'), raw).body }
   }
   if (name === 'map') {
-    const source = await mappedSource(p, path, worker ? 'worker' : 'main')
+    const refresh = !raw.numbered && raw.sections === undefined && raw.section === undefined
+    const selection =
+      refresh && !raw.full && (call.updateMap || raw.missing) ? addressRows(call.updateMap, raw.missing as string | undefined) : undefined
+    const source = await mappedSource(p, path, worker ? 'worker' : 'main', selection)
+    if (refresh) {
+      if (call.mapCancelled?.()) throw Error('Map read cancelled.')
+      return { path, text: await readMap(source.text, call.updateMap, raw.full === true, raw.missing as string | undefined) }
+    }
     return { path, text: readSelection(source.text, raw).body }
   }
   const editable = !worker || (call.editShared === true && !call.subagent)
@@ -206,6 +217,34 @@ async function readAddresses(project: Project, ids: string[], partial: boolean, 
 }
 
 export async function readDocuments(project: Project, call: ReadAccess, raw: Record<string, unknown>) {
+  if (raw.annotation !== undefined) {
+    if (
+      typeof raw.annotation !== 'string' ||
+      !/^#\d+$|^annotations$/.test(raw.annotation) ||
+      Object.keys(raw).some(k => k !== 'annotation' && raw[k] !== undefined)
+    )
+      throw Error('Use annotation alone with #ID or annotations.')
+    const text = await readAnnotations(project, raw.annotation)
+    if (call.host)
+      await observeContext(project, call.host, call.subagent ? call.childSession : project.actor, 'shift-read', {
+        kind: 'read',
+        role: call.role === 'worker' || call.subagent ? 'worker' : 'main',
+        path: raw.annotation === 'annotations' ? 'annotations' : 'annotation:' + raw.annotation,
+        text,
+      })
+    return text
+  }
+  if (raw.full !== undefined || raw.missing !== undefined) {
+    if (
+      raw.name !== 'map' ||
+      (raw.full !== undefined && typeof raw.full !== 'boolean') ||
+      (raw.missing !== undefined && (typeof raw.missing !== 'string' || !raw.missing.trim() || raw.full)) ||
+      raw.section !== undefined ||
+      raw.sections !== undefined ||
+      raw.numbered
+    )
+      throw Error('Use full or missing only with name="map" alone.')
+  }
   const batch = readBatch(raw)
   const ids = batch?.flatMap(row => (typeof row.id === 'string' ? [row.id] : [])) ?? []
   const partial = raw.partial === true
@@ -222,7 +261,7 @@ export async function readDocuments(project: Project, call: ReadAccess, raw: Rec
         const block = addressed.get(row.id)
         if (!block) throw Error(unavailableID)
         rows.push(block)
-      } else rows.push(await readOne(project, call, row))
+      } else rows.push(await readOne(project, batch ? { ...call, updateMap: undefined } : call, row))
     } catch (error) {
       if (!partial) throw error
       rows.push(String(error))

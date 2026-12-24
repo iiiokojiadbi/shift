@@ -633,7 +633,8 @@ test('the standing instructions route to small topics without repeating the cata
     const result = await guide.run({ section }, callOn(project))
     if (!('result' in result)) throw Error(result.deny)
     expect(result.result).toContain(detail)
-    expect(countTokens(result.result)).toBeLessThanOrEqual(300)
+    if (section === 'docs') expect(result.result).toContain('### Shared marks')
+    expect(countTokens(result.result)).toBeLessThanOrEqual(section === 'docs' ? 500 : 300)
   }
   const intro = await guide.run({}, callOn(project))
   if (!('result' in intro)) throw Error(intro.deny)

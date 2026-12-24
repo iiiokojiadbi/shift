@@ -98,6 +98,9 @@ declare module 'claude-code' {
     mcp__shift__shift_sizes: { role?: 'main' | 'worker'; details?: boolean }
     mcp__shift__shift_record: {
       action: string
+      annotation?: string
+      places?: Array<{ name?: string; path?: string; lines?: string; section?: string; symbol?: string; pointer?: string }>
+      detach?: number[]
       details?: boolean
       allowLarge?: boolean
       targets?: Array<{
@@ -134,6 +137,8 @@ declare module 'claude-code' {
     mcp__shift__shift_status: Record<never, never>
     mcp__shift__shift_setup: { section?: 'backup' | 'migration' }
     mcp__shift__shift_read:
+      | { annotation: string }
+      | { name: 'map'; full?: boolean; missing?: string }
       | { path: string; section?: string; numbered?: boolean }
       | { name: string; section?: string; sections?: string[]; numbered?: boolean }
       | { ids: string[]; partial?: boolean }
@@ -166,6 +171,7 @@ declare module 'claude-code' {
       sendingNamed: boolean
       launchAgent: { name: string | null; pending: boolean }
       workerEditing: boolean
+      workerMaps: Record<string, { hashes: Record<string, number>; missing: string[]; unseen?: string[] }>
       restoringChildren: string[]
       launchRole: 'main' | 'worker' | 'unverified' | 'off' | null
       // false in a project that has not started Shift: only the tool that starts it is shown.

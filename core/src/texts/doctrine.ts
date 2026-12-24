@@ -53,6 +53,12 @@ Even if you changed no files, you may have needed two correct, easy-to-find pass
 
 A hint points to a passage. If every task needs the exact wording of a rule, action="pin" can put the passage itself on the map. For a long log, action="selective" can limit the headings shown at startup. Before either action, creating virtual sections or reviewing ambiguous matches, open ${GUIDE_TOOL}(section="docs"). Use line edits for MDX and plain text.`
 
+const SHARED_MARKS = `### Shared marks
+
+Example: ${RECORD_TOOL}(action="prepare", annotation="new", places=[{path:"docs/setup.md",lines:"8-9"}]). Check the preview. Repeat the same fields with action="annotate" and its n- revision. Omit places for a text-only note in replacement. Give an existing ID such as "#42" instead of "new" to add places or revise the shared question. A place takes name for knowledge or path for a project file. Optionally select lines, a full section path, a code symbol or JSON pointer. A whole file may be binary.
+
+When one place changes, review its relationship to the other places. To replace or recheck a place, prepare with its one-based number in detach, the new selection in places and the revision from ${READ_TOOL}(annotation="#42"). For removal omit the new selection. Keep the ID on save and use the preview revision. To delete the entire mark use action="delete", annotation and its read revision.`
+
 const SHADOW_DOCS = `## Advanced Shadow Docs operations
 
 Shift checks files during use without a background watcher. Use ${OUTLINE_TOOL} to locate headings hidden by the startup budget.
@@ -110,13 +116,15 @@ Use ${READ_TOOL} with a name from the map. A Shift name is not a file path. Exam
 
 Read project files with any suitable tool. Use ${READ_TOOL} for Shift records. An ordinary read can warn you that the sources behind an explanation have changed. A numbered read is for editing, not for checking those warnings. If a procedure looks relevant, check its prerequisites against your situation before following it. If the map has no useful lead, search the project normally.
 
-The startup copy stays in the conversation. Later changes arrive as notices. If a relevant record changed, read its current version. Use ${READ_TOOL}(name="map") for a fresh map. ${GUIDE_TOOL}() returns these instructions for your current settings and access level, not your project data.`
+The startup copy stays in the conversation. Later changes arrive as notices. If a relevant record changed, read its current version. Use ${READ_TOOL}(name="map") for changed entries since startup or the last refresh. Use missing="docs/" for unseen details in a folder, missing="*" for all gaps, or full=true for the entire map. Read #42 with ${READ_TOOL}(annotation="#42") and list marks with annotation="annotations". ${GUIDE_TOOL}() returns these instructions for your current settings and access level, not your project data.`
 
 const MAPPED_START = `**Example: a mapped document.** Open a section by path with ${READ_TOOL}(path="docs/example.md", section="Checks"). ${OUTLINE_TOOL}(path="docs/example.md") shows the headings and line numbers. If a title occurs twice, read a unique parent section or the whole file. To edit with ${RECORD_TOOL}, use path instead of name and the revision from ${READ_TOOL}(path="docs/example.md", numbered=true).
 
 Update shared documentation when you change behavior. Keep it useful in a fresh checkout without Shift. Pass changed paths together to find pages that mention those filenames, for example ${MENTIONS_TOOL}(files=["src/a.ts", "src/b.ts"]). Also check the page that explains the behavior, even if it never names a source file.`
 
 const CHOOSE_KNOWLEDGE = `## When you learn something worth keeping
+
+A shared annotation can start as a highlight or a short question. When several places answer the same question, connect them under one #ID. Keep different reasons separate even if they share a passage. Use ${GUIDE_TOOL}(section="docs") before editing marks.
 
 Ask yourself: “If I came back tomorrow without this conversation, what would I have to work out again?” Save that, not a transcript of what you tried. Keep a fact in one place. Correct the source if it is wrong; a hint pointing at a wrong answer is not a fix.
 
@@ -265,5 +273,5 @@ export function guideFor(
   const place = (text: string) => (files ? atPlaces(text, files) : text)
   if (section === 'flow') return place(flow(level))
   if (section === 'editing') return place(editingRules(!!managed))
-  return place(managed === 'shadow' ? SHADOW_DOCS : managed ? DOC_FORMAT : NATIVE_DOCS)
+  return place(managed === 'shadow' ? SHADOW_DOCS : managed ? DOC_FORMAT : NATIVE_DOCS) + '\n\n' + SHARED_MARKS
 }

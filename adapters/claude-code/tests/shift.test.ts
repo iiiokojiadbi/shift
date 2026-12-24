@@ -1430,7 +1430,7 @@ test('a native child in a main session gets its own current map', async ($, on) 
   expect(archive.contexts.map(row => row.session)).toEqual(['child'])
   const read = { tool: 'mcp__shift__shift_read', name: 'map', ...child }
   const reply = await $.tool.call(read as never)
-  expect(reply.result).toBe('# Child map')
+  expect(reply.result).toBe('Map is up to date.')
   expect((await $.tool.call({ ...read, section: 'Missing' } as never)).deny).toContain('Section missing')
   expect(archive.contexts.filter(row => row.kind === 'read')).toEqual([
     {
@@ -1445,6 +1445,7 @@ test('a native child in a main session gets its own current map', async ($, on) 
       text: reply.result,
     },
   ])
+  expect((await $.tool.call({ ...read, full: true } as never)).result).toBe('# Child map')
   await $.session.compact({ trigger: 'auto', messages: [{ role: 'user', text: 'long history', toolUses: [] }], ...child })
   files.set('/proj/.shift/SHIFT.md', '# Child map after compaction')
   expect((await compose(child)).sections[1]?.text).toContain('# Child map after compaction')

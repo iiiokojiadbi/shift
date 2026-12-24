@@ -66,7 +66,7 @@ import {
   type WorkerWatch,
 } from '../../core/src'
 import { projectAt } from '../npm/store'
-import { hookStarted, hookWrite, requireMainBinding } from './checkpoint'
+import { hookMapRead, hookStarted, hookWrite, requireMainBinding } from './checkpoint'
 import { readOnlyActions, recentEdits } from './edits'
 import { usageReading } from './gauge'
 import { prepareHandover, readHandover, readyHandover, wakeInput, withSessionDb } from './handover'
@@ -347,6 +347,24 @@ export class Session {
           editShared,
           project: async () => project,
           checkRead,
+          updateMap: async change => {
+            checkRole()
+            if (this.hookFile) return hookMapRead(this.hookFile, project, role, change)
+            await this.observe(async () => {
+              checkRole()
+              if (role === 'main' && this.prints) {
+                const cursor = change(this.prints.cursor)
+                if (cursor === this.prints.cursor) return
+                this.prints = { ...this.prints, cursor }
+                this.saveMain()
+              } else if (role === 'worker' && this.workerWatch) {
+                const cursor = change(this.workerWatch.cursor)
+                if (cursor === this.workerWatch.cursor) return
+                this.workerWatch = { ...this.workerWatch, cursor }
+                this.launcher?.save({ role: 'worker', watch: this.workerWatch })
+              }
+            })
+          },
           workerReceipt: async (...args) => {
             if (this.hookFile) return hookWrite(this.hookFile, ...args)
             await this.observe(async () => {

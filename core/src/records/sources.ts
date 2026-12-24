@@ -1,10 +1,11 @@
 // The private bindings are independent of map rendering and short addresses.
 // Only a selected, visible claim can trigger a source check.
-import { excludedDoc, projectFileAccess, workerAccess } from '../documents/access'
+import { sourceAccess, workerAccess } from '../documents/access'
 import { isInside, normalize } from '../paths'
 import { archiveCall, hasArchive } from '../project/archive'
 import type { Project } from '../project/load'
 import { keepRecordsOut } from '../project/privacy'
+import { annotationChanges } from './annotations'
 import { recordLabel } from './names'
 import { isMechanism, mechanismSources } from './validation'
 
@@ -24,28 +25,6 @@ function claimAccess(p: Project) {
   const allowed = workerAccess(p)
   return (path: string) =>
     typeof path === 'string' && isInside(path) && normalize(path) === path && allowed(path, path !== p.settings.files.glossary)
-}
-
-export function sourceAccess(p: Project) {
-  const access = projectFileAccess(p)
-  const checked = new Map<string, Promise<boolean>>()
-  return async (targets: Target[]) => {
-    for (const target of targets) {
-      const path = target?.path
-      if (
-        typeof path !== 'string' ||
-        !isInside(path) ||
-        normalize(path) !== path ||
-        /[\\:\p{Cc}]/u.test(path) ||
-        excludedDoc(p.settings, path) ||
-        /(^|\/)\.(?:git|shift)(\/|$)/i.test(path)
-      )
-        return false
-      if (!checked.has(path)) checked.set(path, access(path, 'source'))
-      if (!(await checked.get(path))) return false
-    }
-    return true
-  }
 }
 
 async function recordKey(p: Project, path: string) {
@@ -198,10 +177,11 @@ export async function sourceNotice(p: Project, path: string, expectedText?: stri
 
 // A recipient stores only identities and review bits. Never acknowledge a
 // transition for another reader or infer recovery from a missing binding.
-export type SourceWatch = Record<string, boolean>
+export type SourceWatch = Record<string, boolean | string>
 export async function observeSources(p: Project, previous: SourceWatch | undefined, lines: string[]) {
   try {
     const next: SourceWatch = {}
+    await annotationChanges(p, previous, next, lines)
     for (const row of await sourceReports(p)) {
       const pending = row.state !== 'match'
       next[row.id] = pending

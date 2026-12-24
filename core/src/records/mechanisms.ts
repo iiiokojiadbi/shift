@@ -1,10 +1,11 @@
-import { workerAccess } from '../documents/access'
+import { sourceAccess, workerAccess } from '../documents/access'
 import { DIR, GLOSSARY, KNOWLEDGE } from '../layout'
 import { archiveCall } from '../project/archive'
 import type { Project } from '../project/load'
 import { keepRecordsOut } from '../project/privacy'
+import { annotationNotice } from './annotations'
 import { agentName, recordFile } from './names'
-import { hasSourceProof, type ReadRange, saveSources, sourceAccess, sourceNotice, sourceReports } from './sources'
+import { hasSourceProof, type ReadRange, saveSources, sourceNotice, sourceReports } from './sources'
 import { checkKnowledge, isMechanism, mechanismSources } from './validation'
 
 export type MechanismStatus = {
@@ -45,8 +46,9 @@ export async function mechanismStatus(project: Project, path: string, text: stri
 
 // The resolved source, not the selector used to open it, determines the warnings.
 export async function readNotice(project: Project, path: string, text: string, range?: ReadRange | ReadRange[]) {
-  if (!path.startsWith(KNOWLEDGE + '/') && path !== GLOSSARY) return ''
-  const notice = await sourceNotice(project, path, text, range)
+  const marks = await annotationNotice(project, path, range)
+  if (!path.startsWith(KNOWLEDGE + '/') && path !== GLOSSARY) return marks
+  const notice = marks + (await sourceNotice(project, path, text, range))
   if (!isMechanism(path)) return notice
   const status = await mechanismStatus(project, path, text)
   if (status.state === 'match') return notice

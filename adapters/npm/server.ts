@@ -29,6 +29,7 @@ import {
   letGoGauge,
   type LetGoHarness,
   MAIN_SHIFT_TOOLS,
+  mapReader,
   mayUseShiftTool,
   MOD,
   type Note,
@@ -811,6 +812,21 @@ const plugin: Definition = {
                 role,
                 editShared,
                 project: async () => project,
+                mapCancelled: () => !!session && (session.endedRuns !== run || session.run === 'interrupted'),
+                updateMap:
+                  role === 'main'
+                    ? mapReader(courierOf(call.sessionID))
+                    : change =>
+                        updateWorker(call.sessionID, async () => {
+                          const saved = await workerState(call.sessionID)
+                          if (!saved?.watch) return
+                          const cursor = change(saved.watch.cursor)
+                          if (cursor !== saved.watch.cursor)
+                            await keep(workerKey(call.sessionID), {
+                              ...saved,
+                              watch: { ...saved.watch, cursor },
+                            })
+                        }),
                 workerReceipt: (...args) =>
                   updateWorker(call.sessionID, async () => {
                     const saved = await workerState(call.sessionID)

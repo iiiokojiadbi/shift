@@ -22,6 +22,8 @@ import {
   letGoGauge,
   lookupPath,
   MAIN_SHIFT_TOOLS,
+  type MapCursor,
+  mapReader,
   mayUseShiftTool,
   MENTIONS_TOOL,
   MOD_HOST,
@@ -101,6 +103,8 @@ function childEvent(event: object): boolean {
 // A prompt's origin can be SDK even in an interactive terminal. Use the launch event.
 const nonTerminal = atom({ plugin: 'shift', key: 'nonTerminal' } as const, false)
 
+// Parallel reads merge against the live cursor, independently of file-change notices.
+const workerMaps = atom({ plugin: 'shift', key: 'workerMaps' } as const, {} as Record<string, MapCursor>)
 const restoring = atom({ plugin: 'shift', key: 'restoringChildren' } as const, [] as string[])
 
 const editor = atom({ plugin: 'shift', key: 'workerEditing' } as const, false)
@@ -174,6 +178,12 @@ async function storedWorker($: EngineInterface, key: string, id: string) {
 
 async function resetWorker($: EngineInterface, agent?: string) {
   const key = await workerKey($, agent)
+  await update($, workerMaps, current => {
+    const next = { ...current }
+    delete next[key]
+    return next
+  })
+  await $.store.delete(key + ':map').catch(() => undefined)
   const prior = agent ? undefined : await storedWorker($, key, await $.session.id())
   const saved = prior && replacedWatch('observation' in prior ? prior.watch : prior)
   await $.store.set(key, saved ?? null).catch(() => undefined)
@@ -547,6 +557,26 @@ export const register: Register = on => {
           role,
           project: () => projectOf($),
           editShared: !childEvent(e) && (await read($, editor)),
+          mapCancelled: () => next.signal.aborted,
+          updateMap:
+            role === 'main' && !childEvent(e)
+              ? mapReader(courierOf($))
+              : async change => {
+                  const id = e.agentId ?? (await $.session.id())
+                  const key = await workerKey($, e.agentId)
+                  const saved = await storedWorker($, key, id)
+                  if (!saved || !('observation' in saved) || !saved.watch) return
+                  const cached = (await $.store.get(key + ':map')) as MapCursor | undefined
+                  let cursor: MapCursor | undefined
+                  await update($, workerMaps, current => {
+                    const before = current[key] ?? cached ?? saved.watch?.cursor
+                    const updated = change(before)
+                    if (!updated || updated === before) return current
+                    cursor = updated
+                    return { ...current, [key]: updated }
+                  })
+                  if (cursor) await $.store.set(key + ':map', cursor)
+                },
           workerReceipt: async (...args) => {
             if (args[0].actor !== (await $.session.id())) return
             const key = await workerKey($)

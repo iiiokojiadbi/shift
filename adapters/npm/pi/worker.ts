@@ -1,6 +1,7 @@
 import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-agent'
 import {
   acknowledgeWorkerWrite,
+  type MapUpdate,
   MOD,
   observeContext,
   type Project,
@@ -104,6 +105,13 @@ export function piWorker(pi: ExtensionAPI, child: boolean, access: () => { role:
     prompt,
     context,
     receipt,
+    mapReader(actor: string): MapUpdate {
+      return async change => {
+        if (session !== actor || !memory?.watch) return
+        const cursor = change(memory.watch.cursor)
+        if (cursor !== memory.watch.cursor) remember({ ...memory, watch: { ...memory.watch, cursor } })
+      }
+    },
     clear,
     invalidate() {
       session = ''

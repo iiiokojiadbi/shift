@@ -11,7 +11,7 @@ import { contextSizes } from '../core/src/context/sizes'
 import { workerAccess } from '../core/src/documents/access'
 import { addressTargets } from '../core/src/documents/addresses'
 import { presentedMap } from '../core/src/documents/map-render'
-import { shadowIndex, shadowMapIndex } from '../core/src/documents/scan'
+import { shadowIndex, shadowInventory } from '../core/src/documents/scan'
 import { join as recordPath, loadProject, type Project, readMapped } from '../core/src/index'
 import { BOARD, decisionPaths, GLOSSARY, LETTER, NAMES, recordName, SETTINGS } from '../core/src/layout'
 import { archiveCall, isSaved, readSaved, savedEntries } from '../core/src/project/archive'
@@ -178,7 +178,7 @@ async function currentText(project: Project, path: string) {
 
 async function navigationMap(project: Project, text: string | null, role?: 'main' | 'worker') {
   if (text === null) return { map: '' }
-  const snapshot = project.settings.docs.shadow.length ? await shadowMapIndex(project) : undefined
+  const { snapshot, assets } = project.settings.docs.shadow.length ? await shadowInventory(project) : {}
   const allowed = role === 'worker' ? workerAccess(project) : undefined
   const related: RelatedRows = {}
   const linkOwners = new Map<number, string>()
@@ -186,6 +186,7 @@ async function navigationMap(project: Project, text: string | null, role?: 'main
     allowed,
     session: !!role,
     snapshot,
+    assets,
     arrow(index, link) {
       related[index] = { path: link.file, section: link.topic }
       if (role && link.section) linkOwners.set(index, link.section)
@@ -216,7 +217,7 @@ async function currentView(project: Project, section: string, key?: string) {
     const item = records.find(record => record.name === recordName(name))
     const text = item ? await currentText(project, item.path) : null
     if (text === null && section === 'records') throw Error('Unknown Shift record. Run sft records to list available names.')
-    return name === NAMES.shift && text !== null ? (await presentedMap(project, text)).text : (text ?? '')
+    return name === NAMES.shift && text !== null ? (await presentedMap(project, text, { inventory: true })).text : (text ?? '')
   }
   const texts = await Promise.all(records.map(item => currentText(project, item.path)))
   const available = records.filter((_, index) => texts[index] !== null)

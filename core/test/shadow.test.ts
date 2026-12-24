@@ -315,7 +315,8 @@ test('only Shadow roots discover MDX and TXT and use the same syntax for reads a
   for (const role of ['main', 'worker'] as const) {
     const map = await readMapped(p, '.shift/SHIFT.md', undefined, role)
     expect(map).toContain('Individual')
-    expect(map).not.toMatch(/Metadata|Inside|Code|Not a title|excluded|other.rst/)
+    expect(map).toContain('File `docs/other.rst`')
+    expect(map).not.toMatch(/Metadata|Inside|Code|Not a title|excluded|Secret/)
     expect(await docOutline(p, 'docs/one.mdx')).toContain('14  Real')
     expect(await readMapped(p, 'docs/one.mdx', 'Real', role)).toBe(mdx.slice(mdx.indexOf('## Real')))
     await expect(readMapped(p, 'docs/notes.txt', 'Not a title', role)).rejects.toThrow('missing')

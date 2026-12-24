@@ -1023,10 +1023,13 @@ test('a worker launch survives hook restart without changing the neighbouring ma
   expect(resume.hookSpecificOutput?.additionalContext).not.toContain('Lead rule')
   expect(resume.hookSpecificOutput?.additionalContext).toContain('Shared term.')
   expect(resume.hookSpecificOutput?.additionalContext).toContain('worker instructions')
+  const beforeMap = (await sessionState(worker))?.watch?.cursor
+  expect(beforeMap).toBeDefined()
   writeMap('# Map\n\n## Documents\nReplacement map.\n')
   expect((await rawHook('SessionStart', { session_id: 'worker', source: 'compact' })).hookSpecificOutput?.additionalContext).toContain(
     'Replacement map.',
   )
+  expect((await sessionState(worker))?.watch?.cursor).not.toEqual(beforeMap)
   expect(await rawHook('SubagentStart', { agent_id: 'child' })).toMatchObject({
     hookSpecificOutput: { hookEventName: 'SubagentStart', additionalContext: expect.stringContaining('Replacement map.') },
   })

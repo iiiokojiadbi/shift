@@ -12,6 +12,7 @@ import { sourceOf } from '../records/working'
 import { documentationSwitch } from '../texts/prompts'
 import type { SessionFile } from '../types'
 import type { WorkerProfile } from './instructions'
+import type { MapCursor } from './map-reads'
 import { changeSuggestions, type DocumentEvents, retainPending, shownReviews, type SuggestionCursor, type Suggestions } from './suggestions'
 
 // Keep the deadline with the live observation only. A cold hook or restored
@@ -100,6 +101,7 @@ export function sameDocumentBody(before: OutlinePrint, after: OutlinePrint) {
 
 export type NavigationReceipt = AddressWatch & ({ previous: number; next: number; hints: ShadowHints } | { previous?: undefined })
 export type WorkerWatch = SuggestionCursor & {
+  cursor?: MapCursor
   root: string
   replaced?: true
   mode?: MapMode
@@ -292,6 +294,7 @@ export async function workerChanges(
   }
   await addAddresses(project, rows, addresses, profile === 'context' ? 'Ask the main agent for current addresses.' : undefined)
   const watch: WorkerWatch = { root: project.root, files, mode }
+  if (old && previous?.cursor) watch.cursor = previous.cursor
   if (sameProject && previous.suggested) watch.suggested = retainPending(previous.suggested, files)
   if (sameProject && previous.introPending) watch.introPending = true
   const advice = snapshot && events.size ? await changeSuggestions(project, watch, snapshot, events, shown) : ''

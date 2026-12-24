@@ -47,6 +47,7 @@ import {
   type LoopState,
   MAIN_SHIFT_TOOLS,
   mapCheckpoint,
+  mapReader,
   mayUseShiftTool,
   measuredThreshold,
   MOD,
@@ -329,6 +330,7 @@ export default function shift(pi: ExtensionAPI): void {
       async execute(_id, params, _signal, _onUpdate, ctx) {
         if (nonTerminal(ctx)) throw Error('Shift requires an interactive pi terminal.')
         const actor = ctx.sessionManager.getSessionId()
+        const currentGeneration = generation
         const done = await registerShift({
           knowledge: {
             host: 'pi',
@@ -336,6 +338,8 @@ export default function shift(pi: ExtensionAPI): void {
             role,
             editShared,
             project: () => branchProject(ctx),
+            mapCancelled: () => !!_signal?.aborted || currentGeneration !== generation,
+            updateMap: role === 'main' ? mapReader(courierOf(ctx)) : worker.mapReader(actor),
             workerReceipt: worker.receipt(actor),
           },
           memory: () => ({

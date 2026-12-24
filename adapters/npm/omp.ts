@@ -19,6 +19,8 @@ import {
   type Looks,
   MAIN_SHIFT_TOOLS,
   mapCheckpoint,
+  mapReader,
+  type MapUpdate,
   mayUseShiftTool,
   measuredThreshold,
   MEMORY_ONLY,
@@ -125,14 +127,25 @@ export default function shift(omp: OmpPort) {
     return boundary
   }
 
-  function modules(ctx: Context, project: Project) {
+  function modules(ctx: Context, project: Project, signal?: { aborted: boolean }) {
     const token = generation
     const workerReceipt: Receipt = async (...args) => {
       if (!current(ctx, token) || !memory) return
       memory = { ...memory, watch: acknowledgeWorkerWrite(memory.watch, ...args) }
       omp.appendEntry(workerEntry, memory)
     }
+    const updateMap: MapUpdate = async change => {
+      if (!current(ctx, token)) return
+      if (roleFor(ctx) === 'main' && !child(ctx) && turn) return mapReader(courier(ctx, project))(change)
+      if (!memory?.watch) return
+      const cursor = change(memory.watch.cursor)
+      if (cursor === memory.watch.cursor) return
+      memory = { ...memory, watch: { ...memory.watch, cursor } }
+      omp.appendEntry(workerEntry, memory)
+    }
     const knowledge = {
+      updateMap,
+      mapCancelled: () => !!signal?.aborted || !current(ctx, token),
       workerReceipt,
       host: 'omp' as const,
       role: roleFor(ctx),
@@ -368,7 +381,7 @@ export default function shift(omp: OmpPort) {
           if (!current(ctx, token)) throw Error(MAIN_SHIFT_TOOLS)
           const project = await load(ctx)
           if (!current(ctx, token)) throw Error(MAIN_SHIFT_TOOLS)
-          const adapter = modules(ctx, project)
+          const adapter = modules(ctx, project, signal)
           if (!(await adapter.tools()).some(t => t.name === tool.name) || !current(ctx, token)) throw Error(MAIN_SHIFT_TOOLS)
           if (tool.name === TOOL && args.action !== 'prepare') await branch?.beforeShift(project, ctx)
           if (!current(ctx, token)) throw Error(MAIN_SHIFT_TOOLS)

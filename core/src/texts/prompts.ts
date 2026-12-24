@@ -113,7 +113,7 @@ ${shiftTerms(managed === 'shadow')}
 
 ## Use the project records
 
-Follow the decisions addressed to you. Check the glossary if a familiar word has a special meaning here. The map is an index, not a reading assignment. Look for the symptom or action you were asked about and open only relevant sources. A heading or hint can tell you where to look, but it is not proof.${tools ? ' Follow ↳ links with shift_read. Example: shift_read(name="runbook:example", section="Checks") opens one topic. Example names are illustrative; use the actual entries from the map.' : ' Work from the supplied records. Tell the main agent if you need evidence you cannot access.'}
+Follow the decisions addressed to you. Check the glossary if a familiar word has a special meaning here. The map is an index, not a reading assignment. Look for the symptom or action you were asked about and open only relevant sources. A heading or hint can tell you where to look, but it is not proof.${tools ? ' Follow ↳ links with shift_read. Use shift_read(annotation="#42") for a shared mark. Reading map gives changes. Use full=true to see the complete map. Example: shift_read(name="runbook:example", section="Checks") opens one topic. Example names are illustrative; use the actual entries from the map.' : ' Work from the supplied records. Tell the main agent if you need evidence you cannot access.'}
 
 ${docs}
 

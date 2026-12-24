@@ -28,6 +28,7 @@ import { type Project, startProject } from '../project/load'
 import { keepRecordsOut, staleLayout } from '../project/privacy'
 import { MAIN_SHIFT_TOOLS, type ShiftRole } from '../project/role'
 import { docRoots, type Settings } from '../project/settings'
+import { editAnnotation } from '../records/annotations'
 import { editRecord } from '../records/editing'
 import { recordPath } from '../records/names'
 import { acceptShift, shiftHistory } from '../shift/flows'
@@ -341,6 +342,15 @@ export const TOOLS: readonly Tool[] = ROWS.map(row => {
             : undefined
     await observeUsage(project, label, Array.isArray(batch) ? batch.length : 1)
     const scoped = { ...call, role, project: async () => project }
+    if (row.name === RECORD_TOOL && [raw.annotation, raw.places, raw.detach].some(v => v !== undefined)) {
+      if (role !== 'main') return { deny: MAIN_SHIFT_TOOLS }
+      try {
+        const stale = await staleLayout(project)
+        return stale ? { deny: stale } : { result: await editAnnotation(project, raw) }
+      } catch (error) {
+        return { deny: String(error) }
+      }
+    }
     if (row.name === RECORD_TOOL && editor) {
       try {
         const stale = await staleLayout(project)

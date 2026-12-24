@@ -5,6 +5,7 @@ import { archiveCall } from '../project/archive'
 import { type Project } from '../project/load'
 import { docRoots, type Settings } from '../project/settings'
 import { readKnowledge } from '../project/store'
+import { annotationMap } from '../records/annotations'
 import { agentName } from '../records/names'
 import { knowledgeMap } from '../records/validation'
 import { type KnowledgeFile } from '../types'
@@ -12,8 +13,8 @@ import { alwaysFiles, alwaysPath, excludedDoc, isDoc, mainKnowledge, workerAcces
 import { addressedEntry, addressSources, retainAddresses } from './address-map'
 import { type AddressSource, type FileAddresses, hasAddresses, withAddresses } from './addresses'
 import { annotateMap, type KnowledgeLink, knowledgeLinks, linkablePath, linkProblem, type LinkTarget, linkTarget } from './links'
-import { type Doc, mapBounds, mapEntryPath, mapHeading, mapParts, renderMap, withMap, workerMap } from './map-format'
-import { emptyShadowScope, type ShadowIndex, shadowMapIndex } from './scan'
+import { type Doc, MAP_END, MAP_START, mapBounds, mapEntryPath, mapHeading, mapParts, renderMap, withMap, workerMap } from './map-format'
+import { emptyShadowScope, type ShadowIndex, shadowInventory } from './scan'
 import { shadowSections, shadowTarget } from './shadow'
 import { fitDocuments, type MapItem, type StartupMap, visibleMapText } from './startup-map'
 
@@ -36,8 +37,8 @@ function shadowDocs(snapshot: ShadowIndex, targets: LinkTarget[]) {
 // Neither the full projection nor the index belongs in the persisted session.
 export type ShadowPresentation = { source: string; full: string; plan: StartupMap }
 
-type Projection = { session: boolean; linkTag?: string; contextOnly?: boolean }
-type MapView = { text: string; presentation?: ShadowPresentation }
+type Projection = { issued?: (text: string) => Promise<string>; session: boolean; linkTag?: string; contextOnly?: boolean }
+type MapView = { text: string; presentation?: ShadowPresentation; supplement?: string }
 
 async function startupDocuments(
   project: Project,
@@ -59,7 +60,8 @@ async function startupDocuments(
           const view = await projectDocuments(project, source, snapshot, entries, sources, files, projection)
           const lines = view.text.split('\n')
           const { start, end } = mapBounds(lines)
-          retainAddresses(lines.slice(start + 1, end).join('\n'), files)
+          const delivered = projection.issued ? await projection.issued(agentMap(view.text)) : lines.slice(start + 1, end).join('\n')
+          retainAddresses(delivered, files)
           return { view, files }
         },
         // A deletion observed on the main map also retires main-only addresses.
@@ -201,6 +203,9 @@ type MapOptions = {
   session?: boolean
   contextOnly?: boolean
   snapshot?: ShadowIndex
+  assets?: string[]
+  issued?: Projection['issued']
+  inventory?: boolean
   agent?: boolean
   extras?: Map<string, string>
   arrow?: (index: number, link: KnowledgeLink) => void
@@ -209,13 +214,13 @@ type MapOptions = {
 export async function presentedMap(
   project: Project,
   raw: string,
-  { allowed, session = false, contextOnly, snapshot, agent = false, extras, arrow }: MapOptions = {},
+  { allowed, session = false, contextOnly, snapshot, assets, inventory, issued, agent = false, extras, arrow }: MapOptions = {},
 ): Promise<MapView> {
   let knowledgeFiles: KnowledgeFile[] = []
   const targets: LinkTarget[] = []
   // A worker or the workspace may open the previous map before the next main refresh.
   if (project.settings.docs.shadow.length) {
-    snapshot ??= await shadowMapIndex(project)
+    if (!snapshot) ({ snapshot, assets } = await shadowInventory(project))
     const docs = shadowDocs(snapshot, targets)
     knowledgeFiles = await readKnowledge(project)
     const knowledge = knowledgeMap(knowledgeFiles)
@@ -237,6 +242,15 @@ export async function presentedMap(
       raw = [...lines.slice(0, start), renderMap([], project.settings.docs, [], knowledge), ...lines.slice(end + 1)].join('\n')
     }
   }
+  const extra =
+    session || agent || arrow || inventory
+      ? await annotationMap(project, session, contextOnly, assets).catch((error: unknown) => {
+          if (agent || inventory) throw error
+          return { text: '## Annotations\n\nCheck unavailable.', complete: '' }
+        })
+      : undefined
+  const marks = extra?.text
+  const supplement = extra?.complete
   const worker = !!allowed
   allowed ??= managedFilter(project.settings)
   const text = allowed ? await workerMap(raw, allowed) : raw
@@ -254,7 +268,12 @@ export async function presentedMap(
   let result = display
   if ((session || agent) && snapshot) {
     const source = session && linked ? linked(false) : display
-    const view = await startupDocuments(project, { source, display, worker }, snapshot, knowledgeFiles, { session, linkTag, contextOnly })
+    const view = await startupDocuments(project, { source, display, worker }, snapshot, knowledgeFiles, {
+      session,
+      linkTag,
+      contextOnly,
+      issued,
+    })
     result = view.text
     presentation = view.presentation
   }
@@ -269,7 +288,14 @@ export async function presentedMap(
       result = lines.join('\n')
     }
   }
-  if (!arrow || !links?.length || !linkTag) return { text: result, presentation }
+  if (marks) {
+    const parts = result.split('\n')
+    const { end } = mapBounds(parts)
+    if (end >= 0) parts.splice(end, 0, marks, '')
+    else parts.push('', MAP_START, '', marks, '', MAP_END)
+    result = parts.join('\n')
+  }
+  if (!arrow || !links?.length || !linkTag) return { text: result, presentation, supplement }
   const lines = result.split('\n')
   for (const [i, line] of lines.entries()) {
     if (/^ +↳ /.test(line)) lines[i] = visibleMapText(line, linkTag, id => arrow(i, links[id]!))
