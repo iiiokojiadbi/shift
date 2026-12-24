@@ -3564,9 +3564,9 @@ test('map collections keep text, individual descriptions, addresses and independ
     '## Assets without descriptions',
   ])
   expect(map).toContain('- ' + id + ' `legend.txt` — Legend')
-  expect(map).toContain('Interface icons · 3 SVG files (2 other SVG files)')
+  expect(map).toContain('Interface icons\n  3 assets · 1 individual · 2 covered by folder')
   expect(map.match(/star.svg/g)).toHaveLength(1)
-  expect(map).toContain('2 JPG files')
+  expect(map).toContain('2 assets · 0 individual · 2 undescribed')
   expect(map).not.toMatch(/other.svg|third.svg|a.jpg|private.ts/)
   expect(map).toContain('src/payments/cards/read.ts')
   const worker = (await readWorkerContext(p, undefined, { tools: true }))!.observation.files
@@ -3599,7 +3599,7 @@ test('map collections keep text, individual descriptions, addresses and independ
   await label('docs/icons/', '')
   const unsigned = await prepareShift(await project(root))
   expect(unsigned).toContain('Assets without descriptions: 4 in 2 folders.')
-  expect(await read()).toContain('2 SVG files')
+  expect(await read()).toContain('3 assets · 1 individual · 2 undescribed')
   expect(await read()).toBe('Map is up to date.')
   expect(await read({ full: true })).toContain('Favorites')
   // A manual parent outside the inventory cannot describe assets inside a configured descendant.
@@ -3609,7 +3609,112 @@ test('map collections keep text, individual descriptions, addresses and independ
   expect(await prepareShift(nested)).toContain('Assets without descriptions: 2 in 1 folder.')
   const shown = (await sessionFiles(nested)).find(file => file.name === 'map')!.text
   expect(shown).toContain('Path `docs/` — Project guide')
-  expect(shown).toContain('Folder `docs/icons/` — 2 SVG files')
+  expect(shown).toContain('Folder `docs/icons/`\n  3 assets · 1 individual · 2 undescribed')
+}, 30000)
+
+test('folder outlines partition visible assets and keep document descriptions independent across roles', async () => {
+  const { prepareShift } = await import('../../../core/src/shift/preparation')
+  const root = await scratch('folder-coverage')
+  for (const dir of ['docs/icons/nested', 'docs/icons/light', 'docs/covers', 'src/alone']) await mkdir(join(root, dir), { recursive: true })
+  const path = 'docs/icons/legend.txt'
+  const asset = 'docs/icons/star.svg'
+  const hidden = 'docs/icons/private.png'
+  for (const file of [
+    asset,
+    hidden,
+    'docs/icons/light/star.svg',
+    'docs/icons/nested/star.svg',
+    'docs/icons/nested/other.PNG',
+    'docs/covers/one.jpg',
+    'docs/covers/two.jpg',
+    'docs/covers/three.jpg',
+    'docs/icons/extra.jpg',
+    'src/alone/picture.svg',
+    'docs/icons/.secret.gif',
+  ]) {
+    await writeFile(join(root, file), Buffer.from([0, 255]))
+  }
+  await writeFile(join(root, path), 'Meaning of shapes')
+  await writeFile(join(root, 'docs/icons/key.md'), '# Key')
+  await writeFile(join(root, 'ignored.bin'), 'binary')
+  await link(join(root, 'ignored.bin'), join(root, 'docs/icons/linked.bin'))
+  await symlink(join(root, 'ignored.bin'), join(root, 'docs/icons/symlink.bin'))
+  await begin(root)
+  await writeFile(
+    join(root, '.shift/settings.toml'),
+    '[docs]\ndirs=[]\nshadow=["docs"]\nexclude=["docs/icons/private.png"]\n[files]\nalways=["docs/icons/extra.jpg"]\n',
+  )
+  const label = async (fields: Record<string, string>, replacement: string) => {
+    const { revision } = JSON.parse(await edit(root, { action: 'prepare', ...fields }))
+    await edit(root, { action: 'annotate', ...fields, revision, replacement })
+  }
+  await label({ path }, 'Legend')
+  for (const [entry, caption] of [
+    ['docs/icons/', 'Icons'],
+    [asset, 'Favorites'],
+    ['docs/icons/nested/', 'Variants'],
+    ['docs/icons/nested/star.svg', 'Alternate'],
+    ['docs/covers/one.jpg', 'Example'],
+    ['src/alone/', 'Manual folder'],
+  ] as const)
+    await label({ entry }, caption)
+  const tool = TOOLS.find(t => t.name === 'doc_outline')!
+  async function browse(folder: string, role: 'main' | 'worker' = 'main', options: Record<string, unknown> = {}) {
+    const out = await tool.run({ path: folder, ...options }, { ...main(() => project(root)), role })
+    if ('deny' in out) throw Error(out.deny)
+    return out.result
+  }
+  const overview = await browse('docs/icons/')
+  expect(overview).toStartWith('docs/icons/ — Icons\n\nDocuments: 2\n  Described: 1\n  Undescribed: 1')
+  expect(overview).toContain('Assets: 4\n  Individual descriptions: 2\n  Covered by folder: 2\n  Undescribed: 0')
+  expect(overview).toContain('Formats: SVG 3 · PNG 1')
+  expect(overview).toContain('docs/icons/nested/ — 2 assets · 1 individual · 1 covered by folder')
+  expect(overview).not.toMatch(/\.svg|private|linked|secret|extra.jpg/)
+  expect(await browse('docs/icons/', 'worker')).toBe(overview)
+  const filtered = await browse('docs/icons/', 'worker', { filter: 'legend' })
+  expect(filtered).toContain('Documents: 2')
+  expect(filtered).toContain('1 results · page 1/1')
+  expect(filtered).not.toContain('key.md')
+  const id = /^(\d+) docs\/icons\/legend.txt/m.exec(filtered)?.[1]
+  expect(id).toBeTruthy()
+  expect(await edit(root, { ids: [id] })).toContain('Meaning of shapes')
+  const inherited = await browse('docs/icons/light/')
+  expect(inherited).toContain('Covered by folder: 1')
+  expect(inherited).toContain('Parent collection: docs/icons/ — Icons')
+  const loose = await browse('docs/covers/', 'worker')
+  expect(loose).toContain('Documents: 0')
+  expect(loose).toContain('Assets: 3\n  Individual descriptions: 1\n  Covered by folder: 0\n  Undescribed: 2')
+  expect(loose).toContain('Formats: JPG 3')
+  await expect(browse('docs/covers/', 'main', { page: 2 })).rejects.toThrow('page')
+  await expect(browse('docs/covers/', 'main', { section: 'Contents' })).rejects.toThrow('Choose a document')
+  await expect(browse('src/alone/', 'worker')).rejects.toThrow('visible')
+  const all = await browse('./')
+  expect(all).toContain('Assets: 7\n  Individual descriptions: 3\n  Covered by folder: 2\n  Undescribed: 2')
+  expect(all).not.toContain('Manual folder')
+  const p = await project(root)
+  const session = (await sessionFiles(p)).find(file => file.name === 'map')!.text
+  expect(session).toContain('Icons\n  2 assets · 1 individual · 1 covered by folder\n  - `star.svg` — Favorites')
+  expect(session).toContain('Variants\n  2 assets · 1 individual · 1 covered by folder\n  - `star.svg` — Alternate')
+  expect(session).toContain('Folder `docs/covers/`\n  3 assets · 1 individual · 2 undescribed')
+  expect(session).toContain('Path `src/alone/` — Manual folder')
+  expect(session).not.toContain('picture.svg')
+  const report = await prepareShift(p)
+  expect(report).toContain('Assets: 7 · 3 individual · 2 covered by folder.')
+  expect(report).toContain('Assets without descriptions: 2 in 1 folder.')
+  expect(report).toContain('Without description: 1.')
+  const read = await mapReader(root, 'coverage')
+  expect(await read()).toStartWith('Map is up to date.\n4 folded entries.')
+  await label({ entry: asset }, 'Favorite marker')
+  expect(await read()).toStartWith('Updated\n- File `docs/icons/star.svg` — Favorite marker\n4 folded')
+  await label({ entry: 'docs/covers/two.jpg' }, 'Second')
+  const changed = await read()
+  expect(changed).toContain('3 assets · 2 individual · 1 undescribed')
+  expect(changed).toContain('docs/covers/two.jpg')
+  expect(await read()).toStartWith('Map is up to date.')
+  await writeFile(join(root, path), 'New legend')
+  const pending = await browse('docs/icons/')
+  expect(pending).toContain('  Descriptions to review: 1')
+  expect(pending).toContain('  Undescribed: 1')
 }, 30000)
 
 test('manual labels use visible independent paths, main access and revisions of both the label and the target', async () => {

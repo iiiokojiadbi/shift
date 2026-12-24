@@ -73,7 +73,7 @@ export const STATUS_DESCRIPTION =
 export const STATUS_SCHEMA = { type: 'object', properties: {} }
 
 export const OUTLINE_DESCRIPTION =
-  "A document's description and its mapped headings with line numbers, to read only the section you need. In Shadow Docs use a folder or ./ to list visible documents, filter paths or descriptions, or select a unique section in a file. Page numbers start at 1."
+  "A document's description and its mapped headings with line numbers, to read only the section you need. In Shadow Docs a folder or ./ shows document and asset counts, individual and folder descriptions, and asset formats. Filter the document list by path or description, or select a unique section in a file. Page numbers start at 1."
 
 const positiveInteger = { type: 'integer', minimum: 1 }
 export const OUTLINE_SCHEMA = {

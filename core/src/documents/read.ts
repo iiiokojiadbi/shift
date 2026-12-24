@@ -30,10 +30,10 @@ import {
   withAddresses,
 } from './addresses'
 import { description, escapeRegExp, outline } from './checks'
-import { hasManualEntries } from './entries'
+import { folderSummary, hasManualEntries } from './entries'
 import { omitted } from './exclusions'
 import { presentedMap } from './map-render'
-import { docCandidates, shadowIndex, shadowMapIndex } from './scan'
+import { docCandidates, shadowIndex, shadowInventory } from './scan'
 import { outlineRows } from './shadow'
 
 const OUTLINE_PAGE = 50
@@ -64,9 +64,18 @@ export async function docOutline(
       const folder = file === './' || file === '.' ? '' : path.replace(/\/+$/, '')
       if ((folder === '' && file !== '.' && file !== './') || (folder && (!isInside(folder) || normalize(folder) !== folder)))
         throw Error(SHADOW_PATH_ERROR)
-      const visible = Object.entries(await shadowMapIndex(project)).filter(([name]) => !folder || name.startsWith(folder + '/'))
+      const { snapshot, assets } = await shadowInventory(project)
+      const within = (name: string) => !folder || name.startsWith(folder + '/')
+      const visible = Object.entries(snapshot).filter(([name]) => within(name))
+      const members = assets.filter(within)
+      const summary = await folderSummary(
+        project,
+        folder,
+        visible.map(([, row]) => row),
+        members,
+      )
       const allowed = workerAccess(project)
-      const inFolder = async (name: string) => (!folder || name.startsWith(folder + '/')) && !knowledgePath(name) && (await allowed(name))
+      const inFolder = async (name: string) => within(name) && !knowledgePath(name) && (await allowed(name))
       const needle = filter?.toLowerCase()
       const filtered = visible.filter(
         ([name, row]) => !needle || name.toLowerCase().includes(needle) || row.hints?.description.toLowerCase().includes(needle),
@@ -77,12 +86,18 @@ export async function docOutline(
           .join(' — '),
       )
       function renderFolder(files?: Map<string, FileAddresses>) {
-        if (!visible.length) throw Error(SHADOW_PATH_ERROR)
+        // Even a rejected page or an asset-only folder can retire old document addresses.
+        if (!visible.length && !members.length) throw Error(SHADOW_PATH_ERROR)
         if (section) throw Error('Choose a document before selecting a section.')
-        return pageRows(matches, page ?? 1, (line, i) => {
-          const file = files?.get(filtered[i]![0])
-          return file ? file.show() + ' ' + line : line
-        })
+        if (!visible.length && !filter && (page ?? 1) === 1) return summary
+        return (
+          summary +
+          '\n\n' +
+          pageRows(matches, page ?? 1, (line, i) => {
+            const file = files?.get(filtered[i]![0])
+            return file ? file.show() + ' ' + line : line
+          })
+        )
       }
       if (!hasAddresses(project)) return renderFolder()
       const first = ((page ?? 1) - 1) * OUTLINE_PAGE

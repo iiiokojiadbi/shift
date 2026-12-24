@@ -1,6 +1,6 @@
 import type { Project } from '../project/load'
 import { annotationMap } from '../records/annotations'
-import { type Listing, mapInventory } from './entries'
+import { assetEntries, type Listing, mapInventory } from './entries'
 import { mapBounds } from './map-format'
 import { describedHeading, unsignedHeading } from './startup-map'
 
@@ -48,6 +48,7 @@ export function documentGroups(body: string, described: (path: string, line: str
 
 export async function mapSupplement(p: Project, assets: string[], session: boolean, contextOnly?: boolean) {
   const [{ marks, locations }, inventory] = await Promise.all([annotationMap(p), mapInventory(p, assets)])
+  const listings = assetEntries(assets, inventory)
   const complete: string[] = []
   const collections = new Map<string, string>()
   const assetRoots = new Set<string>()
@@ -55,7 +56,8 @@ export async function mapSupplement(p: Project, assets: string[], session: boole
   function take(rows: Listing[]) {
     const lines: string[] = []
     let hidden = 0
-    for (const { path, text, collection } of rows) {
+    let active: string | undefined
+    for (const { path, text, collection, nested } of rows) {
       complete.push(text)
       if (collection) {
         if (session) {
@@ -64,20 +66,24 @@ export async function mapSupplement(p: Project, assets: string[], session: boole
         }
         collections.set(path, collection)
       }
-      if (text.length > remaining) {
+      // A skipped group header must never leave a relative child without a path.
+      if (!nested) active = undefined
+      const line = session && nested && nested.folder === active ? nested.text : text
+      if (line.length > remaining) {
         hidden++
         continue
       }
-      remaining -= text.length + 1
-      lines.push(text)
+      if (path.endsWith('/')) active = path
+      remaining -= line.length + 1
+      lines.push(line)
     }
     if (hidden) lines.push(hidden + ' more. ' + (contextOnly ? 'Ask the main agent.' : 'Use shift_read(name="map", missing="*").'))
     return lines.join('\n')
   }
   const annotations = take(marks.map(text => ({ path: '', text })))
-  const paths = take(inventory.paths)
-  const described = take(inventory.described)
-  const missing = take(inventory.missing)
+  const paths = take(listings.paths)
+  const described = take(listings.described)
+  const missing = take(listings.missing)
   return { annotations, paths, described, missing, complete: complete.join('\n'), locations, collections, assetRoots: [...assetRoots] }
 }
 

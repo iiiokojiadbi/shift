@@ -4,6 +4,7 @@ import type { Project } from '../project/load'
 import { keepRecordsOut } from '../project/privacy'
 import { docRoots } from '../project/settings'
 import { excludedDoc, isDoc, projectFileAccess, trimDir } from './access'
+import type { ShadowEntry } from './scan'
 
 type Label = { path: string; description: string }
 
@@ -77,7 +78,7 @@ async function descriptions(p: Project) {
   return labels
 }
 
-export type Listing = { path: string; text: string; collection?: string }
+export type Listing = { path: string; text: string; collection?: string; nested?: { folder: string; text: string } }
 
 export function assetLine(path: string) {
   return '- File `' + path + '`'
@@ -88,56 +89,142 @@ function listing(kind: 'Path' | 'Folder' | 'File', path: string, description = '
   return { path, text: label + (description ? ' — ' + description : ''), collection }
 }
 
-function quantity(files: string[], other = false) {
-  const extensions = new Set(files.map(path => /\.([a-z0-9]{1,8})$/i.exec(path)?.[1]?.toUpperCase()))
-  const format = extensions.size === 1 ? extensions.values().next().value : undefined
-  return [files.length, other && 'other', format, files.length === 1 ? 'file' : 'files'].filter(Boolean).join(' ')
-}
+type AssetGroup = { folder: string; description?: string; individual: string[]; others: string[] }
 
-// Only inventoried assets can be covered by a collection. A closer folder
-// takes precedence, and an individual label always stays visible.
-function groupEntries(assets: string[], labels: Map<string, string>, roots: string[]) {
+// Only configured Shadow roots supply assets. Resolve the nearest collection
+// before separating individual exceptions, so each file contributes once.
+export async function mapInventory(p: Project, assets: string[]) {
+  const labels = await descriptions(p)
+  const roots = p.settings.docs.shadow.map(trimDir)
   const folders = new Set([...labels.keys()].filter(path => path.endsWith('/') && roots.some(root => path.startsWith(root + '/'))))
-  const paths: Listing[] = []
-  const described: Listing[] = []
-  const missing: Listing[] = []
-  const collections = new Map<string, string[]>()
-  const loose = new Map<string, string[]>()
-  const inventory = new Set(assets)
-  let unsigned = 0
+  const groups = new Map<string, AssetGroup>()
+  let individual = 0,
+    covered = 0,
+    unsigned = 0,
+    unsignedFolders = 0
   for (const path of assets) {
     let dir = dirname(path)
     while (dir !== '.' && !folders.has(dir + '/')) dir = dirname(dir)
-    const covered = dir !== '.'
-    if (!covered && labels.has(path)) continue
-    const group = covered ? collections : loose
-    const key = (covered ? dir : dirname(path)) + '/'
-    const files = group.get(key) ?? []
-    files.push(path)
-    group.set(key, files)
-    if (!covered) unsigned++
+    const folder = (dir === '.' ? dirname(path) : dir) + '/'
+    let group = groups.get(folder)
+    if (!group) {
+      group = { folder, description: folders.has(folder) ? labels.get(folder) : undefined, individual: [], others: [] }
+      groups.set(folder, group)
+    }
+    if (labels.has(path)) {
+      group.individual.push(path)
+      individual++
+    } else {
+      if (group.description) covered++
+      else {
+        if (!group.others.length) unsignedFolders++
+        unsigned++
+      }
+      group.others.push(path)
+    }
   }
-  for (const [path, description] of labels) {
-    if (collections.has(path)) continue
-    if (inventory.has(path) || /\.(png|jpe?g|webp|svg|gif|ico|pdf|woff2?|ttf|mp[34]|zip)$/i.test(path))
-      described.push(listing('File', path, description))
-    else paths.push(listing('Path', path, description))
-  }
-  for (const [folder, files] of collections) {
-    const other = files.filter(path => !labels.has(path))
-    const detail = ' · ' + quantity(files) + (other.length && other.length < files.length ? ' (' + quantity(other, true) + ')' : '')
-    described.push(listing('Folder', folder, labels.get(folder)! + detail))
-    for (const path of other) described.push(listing('File', path, '', folder))
-  }
-  for (const [folder, files] of loose) {
-    const fold = files.length > 1 && !labels.has(folder)
-    if (fold) missing.push(listing('Folder', folder, quantity(files)))
-    for (const path of files) missing.push(listing('File', path, '', fold ? folder : undefined))
-  }
-  const order = (a: Listing, b: Listing) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0)
-  return { paths: paths.sort(order), described: described.sort(order), missing: missing.sort(order), unsigned, folders: loose.size }
+  return { groups, labels, folders, individual, covered, unsigned, unsignedFolders }
 }
 
-export async function mapInventory(p: Project, assets: string[]) {
-  return groupEntries(assets, await descriptions(p), p.settings.docs.shadow.map(trimDir))
+type Inventory = Awaited<ReturnType<typeof mapInventory>>
+
+function groupCounts(group: AssetGroup) {
+  const own = group.individual.length
+  const rest = group.others.length
+  return [
+    `${own + rest} ${own + rest === 1 ? 'asset' : 'assets'}`,
+    `${own} individual`,
+    `${rest} ${group.description ? 'covered by folder' : 'undescribed'}`,
+  ].join(' · ')
+}
+
+export function assetEntries(assets: string[], { groups, labels }: Inventory) {
+  const paths: Listing[] = []
+  const described: Listing[] = []
+  const missing: Listing[] = []
+  const files = new Set(assets)
+  for (const [path, description] of labels) {
+    if (files.has(path) || groups.has(path)) continue
+    if (/\.(png|jpe?g|webp|svg|gif|ico|pdf|woff2?|ttf|mp[34]|zip)$/i.test(path)) described.push(listing('File', path, description))
+    else paths.push(listing('Path', path, description))
+  }
+  for (const group of groups.values()) {
+    const { folder, description, individual, others } = group
+    const named = !!description
+    const summary = named || individual.length + others.length > 1
+    const rows = named || !others.length ? described : missing
+    if (summary) {
+      const row = listing('Folder', folder, description)
+      row.text += '\n  ' + groupCounts(group)
+      rows.push(row)
+    }
+    for (const path of individual) {
+      const row = listing('File', path, labels.get(path))
+      if ((named || !others.length) && summary)
+        row.nested = { folder, text: '  - `' + path.slice(folder.length) + '` — ' + labels.get(path)! }
+      described.push(row)
+    }
+    for (const path of others) rows.push(listing('File', path, '', summary ? folder : undefined))
+  }
+  const order = (a: Listing, b: Listing) => {
+    const left = a.nested?.folder ?? a.path,
+      right = b.nested?.folder ?? b.path
+    if (left !== right) return left < right ? -1 : 1
+    return a.path < b.path ? -1 : a.path > b.path ? 1 : 0
+  }
+  return { paths: paths.sort(order), described: described.sort(order), missing: missing.sort(order) }
+}
+
+// Report the whole visible subtree. Filtering and pagination affect only the
+// document rows that follow the summary. A child can inherit an outer label.
+export async function folderSummary(project: Project, folder: string, documents: ShadowEntry[], assets: string[]) {
+  const prefix = folder ? folder + '/' : './'
+  const inventory = await mapInventory(project, assets)
+  const label = inventory.folders.has(prefix) ? inventory.labels.get(prefix) : undefined
+  let described = 0,
+    review = 0,
+    unavailable = 0
+  for (const { shape, hints } of documents) {
+    if (!shape) unavailable++
+    else if (hints?.reviews?.some(row => !row.title)) review++
+    else if (hints?.description) described++
+  }
+  const lines = [
+    prefix + (label ? ' — ' + label : ''),
+    '',
+    'Documents: ' + documents.length,
+    '  Described: ' + described,
+    '  Undescribed: ' + (documents.length - described - review - unavailable),
+  ]
+  if (review) lines.push('  Descriptions to review: ' + review)
+  if (unavailable) lines.push('  Unavailable: ' + unavailable)
+  lines.push(
+    '',
+    'Assets: ' + assets.length,
+    '  Individual descriptions: ' + inventory.individual,
+    '  Covered by folder: ' + inventory.covered,
+    '  Undescribed: ' + inventory.unsigned,
+  )
+  if (assets.length) {
+    const formats = new Map<string, number>()
+    for (const path of assets) {
+      const format = /\.([a-z0-9]{1,12})$/i.exec(path)?.[1]?.toUpperCase() ?? 'Other'
+      formats.set(format, (formats.get(format) ?? 0) + 1)
+    }
+    const sorted = [...formats].sort(([a, x], [b, y]) => y - x || a.localeCompare(b))
+    const list = sorted.slice(0, 10).map(([name, n]) => name + ' ' + n)
+    if (sorted.length > 10) list.push('Remaining formats ' + sorted.slice(10).reduce((n, [, count]) => n + count, 0))
+    lines.push('', 'Formats: ' + list.join(' · '))
+  }
+  const nested = []
+  for (const group of inventory.groups.values()) {
+    if (!group.description || group.folder === prefix) continue
+    if (folder && prefix.startsWith(group.folder)) lines.push('Parent collection: ' + group.folder + ' — ' + group.description)
+    else nested.push('  ' + group.folder + ' — ' + groupCounts(group))
+  }
+  if (nested.length) {
+    lines.push('', 'Nested collections (included above):', ...nested.slice(0, 10))
+    if (nested.length > 10) lines.push('  ' + (nested.length - 10) + ' more')
+  }
+  return lines.join('\n')
 }

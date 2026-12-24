@@ -447,13 +447,17 @@ When you understand a file or image you just examined, describe its purpose whil
 2. Call `shift_record(action="annotate", entry="docs/icons/", revision=…, replacement="Status icons for the checkout screen.")` with the returned revision. Use one line of up to 400 characters. Prepare again before correcting the description or removing it with an empty replacement.
 3. Give important exceptions their own description, for example `entry="docs/icons/expired.svg"`. Use a folder description for a collection with one purpose. In a documentation tree, describe the documents individually and group only dedicated asset subfolders.
 
-Shadow Docs inventories other visible files as assets in configured folders. At startup a described collection covers assets below it, with the closest folder taking precedence. Individual descriptions remain visible. Text documents keep their own entries. Uncovered assets in the same folder can share a count. Use `shift_read(name="map", missing="docs/icons/expired.svg")` or `missing="docs/icons/"` for omitted names. The full map includes individual files. Marks, manual entries and asset rows share a startup allowance of 4,000 characters. Marks needing review come first, then other marks, in numeric order within each group.
+Shadow Docs inventories other visible files as assets in configured folders. Each asset belongs to one group. A file with an individual description counts as **individual**. Otherwise the nearest described folder inside a configured source covers it. Files with neither description count as **undescribed**. Documents always keep their own entries and descriptions. A folder listed manually outside the sources cannot cover a configured subtree.
+
+For example, `1000 assets · 3 individual · 997 covered by folder` means every asset has a description. Only the three exceptions need their own rows under that folder at startup. In an undescribed folder, `240 assets · 5 individual · 235 undescribed` leaves 235 files without a description. The five described files appear in the described group. A nested collection keeps its own count. The [folder outline](#browse-folded-files-and-folders) shows the combined totals.
+
+Use `shift_read(name="map", missing="docs/icons/expired.svg")` or `missing="docs/icons/"` for omitted names. The full map includes individual files. Marks, manual entries and asset rows share a startup allowance of 4,000 characters. Marks needing review come first, then other marks, in numeric order within each group.
 
 For a manual entry, ask whether the label would still help a reader find the answer after it changes. For example, describe `src/payments/retry.ts` as “Payment retry conditions and limits”. A claim like “Retries three times on HTTP 429” can outlive that policy. Shift checks the target when saving the description. Later edits to the file do not flag that description for review. Keep the current rule in the source or in a record with [verifiable evidence](#check-knowledge-against-project-sources).
 
 You can list `src/payments/`, `src/payments/retry/` and `src/payments/retry/check.ts` independently. Each manual entry describes just the named path. Inspect it with ordinary project tools. Adding it grants no file access through Shift and starts no scan of neighboring files. Hidden, excluded, private and linked paths are unavailable. Descriptions live in the private archive. A missing target disappears from the map and can return with the working tree. When you notice an outdated description while working there, correct it using what you verified. Helpers report the path, evidence and suggested wording to main.
 
-At `shift(action="prepare")`, review pending hints and shared marks. Counts of missing file descriptions and uncovered assets come only from the configured Shadow Docs inventory. Files with a pending description have their own review count. The checklist is advisory. Shift does not track file opens for this purpose or require a sweep of the project.
+At `shift(action="prepare")`, review pending hints and shared marks. Counts of missing document descriptions, individually described assets, folder coverage and uncovered assets come only from the configured Shadow Docs inventory. Files with a pending description have their own review count. The checklist is advisory. Shift does not track file opens for this purpose or require a sweep of the project.
 
 ## Settings
 
@@ -547,7 +551,8 @@ Before spending the reserve, Shift can reduce entries to paths alone. It drops s
 
 ### Browse folded files and folders
 
-- Use `doc_outline(path="./")` to browse the visible tree. For example, `doc_outline(path="documentation/", filter="token", page=2)` returns the second page of matching paths or descriptions. Folder pages contain up to 50 rows.
+- Use `doc_outline(path="docs/icons/")` for a folder summary, even when the folder contains only assets. Document totals distinguish described, undescribed, pending and unavailable files. Asset totals separate individual descriptions, folder coverage and missing descriptions. Formats come from file extensions. The summary includes all visible descendants once and shows up to ten formats and ten nested collections. Open a subfolder for its own totals.
+- Use `doc_outline(path="./")` to browse the visible tree. The filter and page select document rows only. Folder totals stay the same. For example, `doc_outline(path="documentation/", filter="token", page=2)` returns the second page of matching paths or descriptions. Folder pages contain up to 50 rows.
 - Use `doc_outline(path)` for a full file outline with line numbers. Supply `page` for 50 rows at a time or `section` for a unique heading and its descendants. Read the text with `shift_read(path, section)`. An explicit read of `map` and the workspace map retain the full outline.
 
 ### Private hints and virtual sections

@@ -14,10 +14,29 @@ function pathKey(path: string) {
   return path === '@rules' || path === '__proto__' || path.startsWith('#') ? 'path:' + path : path
 }
 
-function supplementKey(line: string) {
-  const path = /^- (?:File|Folder|Path) `([^`]+)`/.exec(line)?.[1]
-  if (path) return pathKey(path)
-  return /^- (#\d+)\b/.exec(line)?.[1]
+// A group count belongs to its folder. Restore the full path of each
+// indented exception so targeted and incremental reads can stand alone.
+function addSupplement(entries: Map<string, string>, lines: string[]) {
+  let folder: string | undefined
+  for (const line of lines) {
+    if (folder) {
+      if (/^  \d+ assets? · /.test(line)) {
+        const key = pathKey(folder)
+        entries.set(key, entries.get(key)! + '\n' + line)
+        continue
+      }
+      const child = /^  - `([^`]+)`(.*)$/.exec(line)
+      if (child) {
+        const path = folder + child[1]
+        entries.set(pathKey(path), assetLine(path) + child[2])
+        continue
+      }
+    }
+    const match = /^- (File|Folder|Path) `([^`]+)`/.exec(line)
+    folder = match?.[1] === 'Folder' ? match[2] : undefined
+    const id = match ? pathKey(match[2]!) : /^- (#\d+)\b/.exec(line)?.[1]
+    if (id) entries.set(id, line)
+  }
 }
 
 function parts(text: string) {
@@ -26,9 +45,9 @@ function parts(text: string) {
   const { start, end } = mapBounds(lines)
   if (end < 0) return new Map([['@rules', text.trim()]])
   const metadata = [...lines.slice(0, start), ...lines.slice(end + 1)]
-  for (const line of lines.slice(start, end)) {
-    const id = supplementKey(line)
-    if (id) entries.set(id, line)
+  const body = lines.slice(start, end)
+  addSupplement(entries, body)
+  for (const line of body) {
     if (
       /^(?:\* `|Pinned:|off:|none:|Sources:|Shadow Docs maps |Some document sources|No visible document sources|<!-- shift:docs)/.test(line)
     )
@@ -58,10 +77,7 @@ export function deliveredMap(text: string, fullDocs?: string, fullAnnotations?: 
     const full = mapParts('<!-- shift:docs — Shadow Docs -->\n' + fullDocs + '\n<!-- /shift:docs -->')
     for (const [key, row] of full.entries) all.set(key, row)
   }
-  for (const line of fullAnnotations?.split('\n') ?? []) {
-    const id = supplementKey(line)
-    if (id) all.set(id, line)
-  }
+  if (fullAnnotations) addSupplement(all, fullAnnotations.split('\n'))
   return {
     ...(assetRoots?.length ? { assetRoots } : {}),
     unseen: [...all.keys()].filter(key => !shown.has(key)),

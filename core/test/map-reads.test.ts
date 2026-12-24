@@ -130,3 +130,35 @@ test('short asset lists stay explicit and unseen folders are never named on remo
   expect(delta).not.toContain('private')
   expect(await readMap(current, update, false)).toBe('Map is up to date.')
 })
+
+test('relative asset exceptions preserve distinct full keys and folder count changes', async () => {
+  const render = (rows: string[]) => [MAP_START, '## Assets with descriptions', ...rows, MAP_END].join('\n')
+  const folder = '- Folder `docs/a/` — Icons'
+  const counts = '  2 assets · 1 individual · 1 covered by folder'
+  const other = '- Folder `docs/b/` — More'
+  const shown = render([folder, counts, '  - `dark/star.svg` — First', other, counts, '  - `star.svg` — Second'])
+  const all = [
+    folder,
+    counts,
+    '- File `docs/a/dark/star.svg` — First',
+    '- File `docs/a/check.svg`',
+    other,
+    counts,
+    '- File `docs/b/star.svg` — Second',
+    '- File `docs/b/check.svg`',
+  ]
+  let cursor: MapCursor | undefined = deliveredMap(shown, undefined, all.join('\n'))
+  const update: MapUpdate = async change => {
+    cursor = change(cursor)
+  }
+  expect(cursor.missing).toEqual(['docs/a/check.svg', 'docs/b/check.svg'])
+  expect(await readMap(render(all), update, false)).toStartWith('Map is up to date.')
+  const next = render(all)
+    .replace('2 assets · 1 individual · 1 covered by folder', '3 assets · 1 individual · 2 covered by folder')
+    .replace('First', 'Changed')
+  const delta = await readMap(next, update, false)
+  expect(delta).toContain('Updated\n' + folder + '\n  3 assets')
+  expect(delta).toContain('Updated\n- File `docs/a/dark/star.svg` — Changed')
+  expect(delta).not.toContain('docs/b/')
+  expect(await readMap(next, update, false, 'docs/b/')).toBe('- File `docs/b/check.svg`')
+})
