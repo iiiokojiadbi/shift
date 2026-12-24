@@ -2,6 +2,25 @@
 
 The adapters share the project's version number. Newest first.
 
+## 0.81.0
+
+### Added
+
+- Run [`sft docs mentions 125b`](docs/records.md#short-addresses) with a local address to find private hints that mention it. The command shows the current destination when accessible and keeps incoming mentions visible when the address stops working. Check each recommendation against the source.
+- In the [workspace size preview](docs/workspace.md#read-the-context), open a numbered document or a section by its short code. The editor keeps changes within the selected section.
+
+### Changed
+
+- Fresh [Shadow Docs maps](docs/records.md#review-a-changed-hint) show how many hints need review beside each affected file. A folded map points to the full list. Reading a passage leaves its review open.
+- The workspace shows short knowledge names within their groups and logical record names in the activity log. Numbered glossary entries align across lines, and long commands wrap between arguments without changing the copied text.
+- [Case cards](docs/workspace.md#work-on-a-case) show a count of completed criteria. Progress bars now belong to epics and count all linked cases, including archived ones.
+
+### Fixed
+
+- A moved virtual passage without a saved neighboring line now needs review. The last surviving copy can be an outdated example.
+- A saved pi child session keeps its original context on resume and picks up a fresh map after compaction. Children without Shift tools get directions they can follow.
+- The visual editor respects Home before the first Backspace after a click. A late navigation response can no longer replace the current view after an unsaved draft blocks a switch.
+
 ## 0.80.0
 
 ### Changed
