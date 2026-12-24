@@ -57,6 +57,28 @@
   padding: 0.1em 0.25em;
   border-radius: var(--ui-radius);
 }
+.article [data-numbered] {
+  white-space: pre-wrap;
+  padding-inline-start: var(--gutter);
+}
+.article [data-numbered] span {
+  color: var(--sub);
+}
+.article [data-number] {
+  display: inline-block;
+  width: var(--gutter);
+  margin-inline-start: calc(-1 * var(--gutter));
+  font-variant-numeric: tabular-nums;
+  text-align: end;
+  white-space: pre;
+}
+.article [data-numbered] b {
+  font-size: 1.1em;
+}
+.article [data-numbered] samp {
+  background: var(--pale);
+  font-size: 0.92em;
+}
 .article table {
   border-collapse: collapse;
   text-align: left;

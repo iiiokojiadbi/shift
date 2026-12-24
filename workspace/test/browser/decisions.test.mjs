@@ -709,6 +709,6 @@ test('OWNER budgets measure both roles and editing a mixed group preserves each 
     owner.children.filter(item => item.kind === 'ownerGroup').map(item => item.path),
     ['Mixed', 'Others'],
   )
-  await page.getByRole('button', { name: 'USER.md', exact: true }).click()
+  await page.getByRole('button', { name: 'decisions', exact: true }).click()
   await page.locator('[data-size=ownerGroup]').first().waitFor()
 })

@@ -1,6 +1,7 @@
 import '@ui-sdk/core/web.css'
 import { createSignal } from 'solid-js'
 import { KNOWLEDGE_GROUPS, knowledgeGroup, NAMES, recordName, storageName } from '../../core/src/layout'
+import { agentName } from '../../core/src/records/names'
 import { isMechanism } from '../../core/src/records/validation'
 import { configure, t } from './i18n'
 import './tokens.css'
@@ -17,6 +18,7 @@ import { startDraft } from './draft'
 import { mountEditor } from './editor'
 import { renderIdeas } from './ideas'
 import { projectSettings } from './project-settings'
+import { groupedLabels, recordLabel } from './record-labels'
 import { mapLinks, renderContext, renderRecords, renderShift } from './records'
 import { shiftCleanup } from './shift-cleanup'
 import { renderSizes, sizeReport } from './sizes'
@@ -277,7 +279,7 @@ function group(key, caption, symbol, children) {
 function sidebar() {
   if (!selected) return
   function tab(key, title, symbol) {
-    const b = button(recordTabs.has(title) ? title : () => t(title), () => show(key), symbol)
+    const b = button(recordTabs.has(title) ? agentName(title) : () => t(title), () => show(key), symbol)
     b.dataset.page = key
     b.setAttribute('aria-current', String(page === key))
     return b
@@ -308,7 +310,7 @@ function sidebar() {
   function file(path, label) {
     const row = button(label, () => open.document(path), 'file')
     row.dataset.document = path
-    row.title = path
+    row.title = recordLabel(path)
     return row
   }
   const folders = new Map()
@@ -342,17 +344,15 @@ function sidebar() {
         'always',
         () => t('alwaysFiles') + ' (' + always.length + ')',
         'folder',
-        always.map(({ path }) => file(path, path)),
+        always.map(({ path }) => file(path, recordLabel(path))),
       ),
     )
   if (links.length) groups.push(group('documentation', () => `${t('documentation')} (${docs.length})`, 'folder', links))
   for (const kind of KNOWLEDGE_GROUPS) {
     const files = knowledge.filter(({ path }) => knowledgeGroup(path.split('/').pop()) === kind)
     if (!files.length) continue
-    const buttons = files.map(({ path, line }) => {
-      const title = line.split(' — ')[1]?.trim() || path.split('/').pop()
-      return file(path, title)
-    })
+    const labels = groupedLabels(files.map(row => row.path))
+    const buttons = files.map(({ path }) => file(path, labels.get(path)))
     groups.push(group(kind, () => `${t(kind)} (${files.length})`, kind, buttons))
   }
   topics.replaceChildren(
@@ -648,6 +648,7 @@ function render(key, section, data, etag) {
         sizeReport(role, projectWrites(selected), () => api(path)),
       )
     dispose = renderSizes(content, sizeReports.get(role), {
+      glossaryPath,
       role: async role => {
         sizeRole = role
         await show('sizes')
@@ -659,12 +660,12 @@ function render(key, section, data, etag) {
             'sizes',
             `history?id=${encodeURIComponent(path)}&view=letter`,
             data => reader(content, { text: data.letter, caseIds: data.caseIds, openCase: edit, follow: followReference }),
-            `${path} · ${NAMES.letter}`,
+            `${path} · ${agentName(NAMES.letter)}`,
           )
         if (target === 'history')
           return detail('sizes', `history?id=${encodeURIComponent(path)}`, data => renderShift(content, data, edit, reader), path)
         if (target === 'decisions')
-          return detail('sizes', `decisions?view=${role}`, text => reader(content, { text, follow: sizeReference }), `${path} · ${role}`)
+          return detail('sizes', `decisions?view=${role}`, text => reader(content, { text, follow: sizeReference }), `decisions · ${role}`)
         if (target === 'document') return sizeDocument(path)
         const file = records.find(record => record.path === path)
         if (!file) throw Error(t('recordUnavailable'))
@@ -674,7 +675,7 @@ function render(key, section, data, etag) {
           'sizes',
           map ? `map?view=${role}` : sectionPath(key),
           text => renderRecords(content, key, text, { ...open, document: sizeDocument, reference: sizeReference }, reader),
-          map ? `${file.name} · ${role}` : file.name,
+          map ? `${agentName(file.name)} · ${role}` : agentName(file.name),
         )
       },
       canOpen: row => (row.target === 'record' ? records.some(record => record.path === row.path) : !!row.target),
@@ -757,6 +758,7 @@ function workingCopy(data, path, key) {
       shadow: data.shadow,
       sourceFile: data.sourceFile,
       addressHeading: data.addressHeading,
+      range: data.range,
       topic: data.topic,
       hints: data.hints,
       path: endpoint(path ? `document?id=${encodeURIComponent(path)}` : 'decisions'),
@@ -801,7 +803,7 @@ const open = {
     if (back === 'sizes' && sizeRole === 'worker') query.set('view', 'worker')
     if (topic) query.set('topic', topic)
     else if (section && !address) query.set('heading', section)
-    return detail(back, `document?${query}`, (data, bar) => readDocument(data, path, section, anchor, bar), section || path)
+    return detail(back, `document?${query}`, (data, bar) => readDocument(data, path, section, anchor, bar), section || recordLabel(path))
   },
   shift: id => {
     const path = `history?id=${encodeURIComponent(id)}`

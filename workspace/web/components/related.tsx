@@ -3,6 +3,7 @@ import { createMemo, createSignal, For, onSettled, Show } from 'solid-js'
 import { type KnowledgeLink, linkSource, type LinkTarget } from '../../../core/src/documents/links'
 import { KNOWLEDGE } from '../../../core/src/layout'
 import { t } from '../i18n'
+import { recordLabel as label } from '../record-labels'
 import { api, run } from '../ui'
 import { Action, Choice } from './controls'
 import styles from './related.module.css'
@@ -15,8 +16,7 @@ export interface RelatedView {
 }
 
 const local = (path: string) => path.startsWith(`${KNOWLEDGE}/`)
-const label = (path: string) => (local(path) ? path.slice(KNOWLEDGE.length + 1) : path)
-const options = (items: string[]) => Object.fromEntries(items.map(name => [name, label(name)]))
+const options = (items: string[], display = (name: string) => name) => Object.fromEntries(items.map(name => [name, display(name)]))
 
 // A document and a topic edit the same edge. Markdown revisions never change here.
 export function Related(props: { view: RelatedView; ready: () => boolean }) {
@@ -133,7 +133,10 @@ export function Related(props: { view: RelatedView; ready: () => boolean }) {
                 {t(knowledge ? 'relatedFile' : 'knowledge')}
                 <Choice
                   label={t(knowledge ? 'relatedFile' : 'knowledge')}
-                  options={options(choices().map(item => item.path))}
+                  options={options(
+                    choices().map(item => item.path),
+                    label,
+                  )}
                   value={other()}
                   change={value => choose(value)}
                 />

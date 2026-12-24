@@ -92,15 +92,18 @@ async function destination(project: Project, section: string, id?: string) {
 
 // The session map shows a local title. Resolve the full heading against the
 // same live, role-filtered source for the preview and the editor.
-type KnowledgeTarget = { address: string | null; topic: string | null }
-export async function knowledgeAddress(project: Project, path: string, { address, topic }: KnowledgeTarget, role: 'main' | 'worker') {
-  if (!knowledgePath(path)) throw Error(unavailableID)
+type MapTarget = { address: string | null; topic: string | null }
+export async function mapAddress(project: Project, path: string, { address, topic }: MapTarget, role: 'main' | 'worker') {
+  if (!path) throw Error(unavailableID)
+  const knowledge = knowledgePath(path)
+  if (!knowledge && (!address || topic)) throw Error(unavailableID)
   let fullText: string
   if (address) {
     const [target] = await addressTargets(project, [address])
     if (!target || target.path !== path) throw Error(unavailableID)
     const [record] = await addressedReads(project, [target], { role })
     if (!record) throw Error(unavailableID)
+    if (!knowledge) return { fullText: record.fullText, text: record.text, range: record.range }
     if (target.title) {
       // The registry tracks the heading chain, not the Markdown level. A new
       // H1 can inherit an old H2's chain while the actual topic moves below it.
@@ -121,10 +124,10 @@ export async function editRecord(
   id?: string,
   change?: { revision: string; text: string },
   report = false,
-  selection?: KnowledgeTarget,
+  selection?: MapTarget,
 ) {
   const { path, file, owner, knowledge } = await destination(project, section, id)
-  const selected = selection ? await knowledgeAddress(project, path, selection, 'main') : undefined
+  const selected = selection ? await mapAddress(project, path, selection, 'main') : undefined
   if (!owner && !knowledge) {
     if (alwaysPath(project, path)) {
       const kept = await keepRecordsOut(project, true)
@@ -141,7 +144,8 @@ export async function editRecord(
     const saved = await documentVersion(project, path, change, report && !!project.settings.docs.shadow.length)
     if (project.settings.docs.shadow.length) {
       const hints = report && change ? await currentHints(project, path, saved.text).catch(() => undefined) : saved.hints
-      return { ...saved, generatedToc: false, shadow: true, hints }
+      if (selected && saved.text !== selected.fullText) throw Error(unavailableID)
+      return { ...saved, generatedToc: false, shadow: true, hints, range: selected?.range }
     }
     return { ...saved, generatedToc: project.settings.docs.toc }
   }

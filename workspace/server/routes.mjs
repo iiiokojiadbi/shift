@@ -6,8 +6,8 @@ import {
   codeMap,
   discardShift,
   editRecord,
-  knowledgeAddress,
   linkView,
+  mapAddress,
   projectView,
   sessionPreview,
   shiftView,
@@ -116,7 +116,7 @@ export function routes({ catalog, port, origin, archive }) {
         }
         const view = url.searchParams.get('view')
         if (selection && view !== 'edit')
-          return send(200, (await knowledgeAddress(current, id, selection, view === 'worker' ? 'worker' : 'main')).text)
+          return send(200, (await mapAddress(current, id, selection, view === 'worker' ? 'worker' : 'main')).text)
         if (section === 'document' && view === 'worker')
           return send(200, await projectView(current, section, id, url.searchParams.get('heading') || undefined, 'worker'))
         if ((section === 'map' || section === 'decisions') && (view === 'main' || view === 'worker'))

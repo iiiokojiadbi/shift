@@ -4,6 +4,7 @@ import { createSignal, For, Show } from 'solid-js'
 import type { codePoints } from '../../../core/src/records/sources'
 import { t } from '../i18n'
 import { fragment } from '../markdown'
+import { recordLabel } from '../record-labels'
 import { api, icon, run } from '../ui'
 import { Action, Modal } from './controls'
 import styles from './code.module.css'
@@ -48,7 +49,9 @@ export function CodeLinks(props: { rows: CodePoint[]; endpoint: string; paused?:
                 {icon('code')}
                 <span>
                   <strong>{blocked() ? row.file : location(row)}</strong>
-                  <small>{[props.open && row.path, row.section, blocked() && t('codeReview')].filter(Boolean).join(' → ')}</small>
+                  <small>
+                    {[props.open && recordLabel(row.path), row.section, blocked() && t('codeReview')].filter(Boolean).join(' → ')}
+                  </small>
                 </span>
                 {pending() === row.point && row.point ? '…' : icon(blocked() ? 'alert' : 'right')}
               </button>
@@ -82,7 +85,7 @@ export function CodeLinks(props: { rows: CodePoint[]; endpoint: string; paused?:
                   <code>{row.excerpt!.snippet}</code>
                 </pre>
                 <section class={styles.note}>
-                  <small>{row.path}</small>
+                  <small>{recordLabel(row.path)}</small>
                   {explanation(row.excerpt!.explanation)}
                   {props.open && (
                     <Action
@@ -109,7 +112,8 @@ export function renderCodeMap(content: HTMLElement, data: CodePoint[], endpoint:
   const ordered = data.toSorted(
     (a, b) => a.file.localeCompare(b.file) || Number(a.lines?.split('-')[0] ?? Infinity) - Number(b.lines?.split('-')[0] ?? Infinity),
   )
-  const rows = () => ordered.filter(row => [row.path, row.section, row.file, row.selection].join(' ').toLowerCase().includes(query()))
+  const rows = () =>
+    ordered.filter(row => [recordLabel(row.path), row.path, row.section, row.file, row.selection].join(' ').toLowerCase().includes(query()))
   return render(
     () => (
       <>

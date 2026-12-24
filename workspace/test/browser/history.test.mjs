@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { archiveCall } from '../../../storage/archive.mjs'
-import { test, workspace } from './fixture.mjs'
+import { test, textOrigin, workspace } from './fixture.mjs'
 
 test('SHIFT lists current records, keeps the map interactive and leaves OWNER in Decisions', async () => {
   const { page, cwd, url, run } = await workspace()
@@ -16,7 +16,7 @@ test('SHIFT lists current records, keeps the map interactive and leaves OWNER in
   await page.goto(url)
   const items = page.locator('#nav [data-record]')
   await items.first().waitFor()
-  assert.deepEqual(await items.allTextContents(), ['SHIFT.md', 'GLOSSARY.md', 'BOARD.md'])
+  assert.deepEqual(await items.allTextContents(), ['map', 'glossary', 'board'])
   assert.equal(await page.locator('#nav button[title="terms.md"]').count(), 0)
   assert.equal(await page.locator('#nav button[title="README.md"]').count(), 1)
   const terms = page.locator('[data-record="GLOSSARY.md"]')
@@ -37,11 +37,11 @@ test('SHIFT lists current records, keeps the map interactive and leaves OWNER in
   await put('letter.md', '## Next\n\nResume here')
   await page.locator('[data-page=map]').click()
   await page.locator('article button', { hasText: 'README.md' }).waitFor()
-  assert.deepEqual(await items.allTextContents(), ['SHIFT.md', 'GLOSSARY.md', 'BOARD.md'])
+  assert.deepEqual(await items.allTextContents(), ['map', 'glossary', 'board'])
   assert.throws(() => run('records', 'letter.md'), /Unknown Shift record/)
   assert.deepEqual(
     run('records').map(row => row.name),
-    await items.allTextContents(),
+    await items.evaluateAll(nodes => nodes.map(node => node.dataset.record)),
   )
   const root = new URL(url)
   const api = `${root.origin}/api/project/${root.searchParams.get('project')}/records`
@@ -290,6 +290,103 @@ test('shift details expose the observed start only and keep references in the de
   assert.deepEqual((await call({ action: 'read', id })).files, files)
 })
 
+async function copyArticle(page, article) {
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write'])
+  await article.evaluate(node => {
+    getSelection().selectAllChildren(node)
+    if (node.scrollWidth > node.clientWidth || document.documentElement.scrollWidth > innerWidth) throw Error('Reader overflow')
+  })
+  await page.keyboard.press('Control+c')
+  return page.evaluate(() => navigator.clipboard.readText())
+}
+
+test('long inline commands wrap between arguments and copy with their punctuation', async () => {
+  const { page, url } = await workspace()
+  const command = 'shift_guide(section="mechanism")'
+  const path = 'shift_read(path="docs/workspace/long-file-name.md", section="Details")'
+  await page.route('**/instructions', async route => {
+    const data = await (await route.fetch()).json()
+    data.main[3] = 'Run `' + command + '`, then `' + path + '`.'
+    await route.fulfill({ json: data })
+  })
+  await page.goto(url)
+  await page.locator('[data-page=instructions]').click()
+  const article = page.locator('#content article')
+  for (const width of [320, 1180]) {
+    await page.setViewportSize({ width, height: 880 })
+    assert.equal(await copyArticle(page, article), `Run ${command}, then ${path}.`)
+    const rows = await article
+      .locator('code')
+      .first()
+      .evaluate(node => {
+        const lines = new Map()
+        const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT)
+        const range = document.createRange()
+        while (walker.nextNode()) {
+          const text = walker.currentNode
+          for (let i = 0; i < text.length; i++) {
+            range.setStart(text, i)
+            range.setEnd(text, i + 1)
+            const y = range.getBoundingClientRect().y
+            lines.set(y, (lines.get(y) || '') + text.data[i])
+          }
+        }
+        return [...lines.values()]
+      })
+    assert.equal(rows.join(''), command)
+    if (width === 320) {
+      assert.ok(rows.length > 1)
+      assert.ok(rows.slice(0, -1).every(row => /[(=]$/.test(row)))
+    } else assert.equal(rows.length, 1)
+  }
+})
+
+test('a configured glossary at USER.md keeps its identity in sizes and captured reads', async () => {
+  const { cwd, page, url } = await workspace()
+  const path = '.shift/USER.md'
+  await writeFile(join(cwd, '.shift/settings.toml'), '[files]\nglossary=".shift/USER.md"')
+  await writeFile(join(cwd, path), '## Example\n\nMeans: selected glossary')
+  await writeFile(join(cwd, '.shift/OWNER.md'), '## Rules\n\n- Selected decision\n  Permanent')
+  const capture = input =>
+    archiveCall(join(cwd, '.shift/history.db'), {
+      action: 'context-put',
+      host: 'pi',
+      role: 'main',
+      kind: 'read',
+      source: 'shift-read',
+      path,
+      ...input,
+    })
+  await capture({ session: 'legacy', text: 'Means: original wording' })
+  await capture({ session: 'old', glossaryPath: path, text: '## Example\nMeans: old' })
+  await page.goto(url)
+  await page.locator('[data-page=sizes]').click()
+  const view = page.locator('#content')
+  for (const role of ['Main', 'Worker']) {
+    await view.getByText(role, { exact: true }).click()
+    const glossary = view.getByRole('button', { name: 'Открыть glossary', exact: true })
+    await glossary.waitFor()
+    assert.equal(await view.getByRole('button', { name: 'Открыть decisions', exact: true }).count(), 1)
+    await glossary.click()
+    await view.getByText(/selected glossary/).waitFor()
+    await view.locator('.back').click()
+  }
+  await page.locator('[data-page=journal]').click()
+  await view.locator('.entry.context', { hasText: 'legacy' }).click()
+  await view.getByText('USER', { exact: true }).waitFor()
+  assert.equal(await view.locator('article strong').count(), 0)
+  await writeFile(join(cwd, '.shift/settings.toml'), '[files]\nglossary="terms.md"\nalways=[".shift/USER.md"]')
+  await page.reload()
+  await page.locator('[data-page=sizes]').click()
+  await view.getByText('Main', { exact: true }).click()
+  await view.getByText('USER', { exact: true }).waitFor()
+  assert.equal(await view.getByRole('button', { name: 'Открыть decisions', exact: true }).count(), 1)
+  await page.locator('[data-page=journal]').click()
+  await view.locator('.entry.context', { hasText: 'old · USER' }).click()
+  await view.locator('h3', { hasText: 'glossary' }).waitFor()
+  assert.equal(await view.locator('article strong').textContent(), 'Means:')
+})
+
 test('glossary fields look the same in SHIFT, session files, reads and retained shifts', async () => {
   const { page, url, cwd, run } = await workspace()
   const labels = ['Variants:', 'Means:', 'Avoid:', 'Where:', 'Unconfirmed:']
@@ -306,6 +403,7 @@ test('glossary fields look the same in SHIFT, session files, reads and retained 
   ].join('\r\n')
   const numbered = glossary
     .split('\r\n')
+    .concat(['Means: see **Hello**', '', '~~~', '## Literal', '~~~'])
     .map((line, i) => `${i + 1} | ${line}`)
     .join('\r\n')
   await writeFile(join(cwd, '.shift/settings.toml'), 'schema_version = 3\n[files]\nglossary = "terms.md"\n')
@@ -358,17 +456,26 @@ test('glossary fields look the same in SHIFT, session files, reads and retained 
     await page.locator(`[data-page=${row.kind === 'read' ? 'journal' : 'contexts'}]`).click()
     await page.locator('.entry.context', { hasText: row.id }).click()
     await page.locator('#content article', { hasText: 'Stretch' }).waitFor()
-    const batch = row.text?.includes('--- [1/2]')
-    assert.deepEqual(await fields.allTextContents(), ['c-5', 'c-6'].includes(row.id) ? [] : batch ? [...labels, 'Means:'] : labels)
-    if (batch) {
-      assert.equal(await fields.last().locator('..').textContent(), '23 | Means: end')
-      assert.deepEqual((await page.locator('#content article p').allTextContents()).slice(0, 2), row.text.split('\n', 2))
-      assert.equal(await page.locator('#content article p', { hasText: '[2/2]' }).textContent(), '--- [2/2] Last ---')
-    }
     if (row.text?.includes(numbered)) {
-      assert.equal(await fields.nth(1).locator('..').textContent(), '6 | Means: example')
-      assert.equal((await page.locator('#content article pre').textContent()).trim(), '1 | ~~~\n2 | Means: literal\n3 | ~~~')
-    }
+      const article = page.locator('#content article')
+      const source = article.locator('[data-numbered]')
+      const batch = row.text.includes('--- [1/2]')
+      const numberedFields = source.locator('strong')
+      assert.deepEqual(await numberedFields.allTextContents(), [...labels, 'Means:', ...(batch ? ['Means:'] : [])])
+      assert.deepEqual(await source.locator('b').allTextContents(), batch ? ['Stretch', 'Last'] : ['Stretch'])
+      assert.deepEqual(await source.locator('samp').allTextContents(), ['~~~', 'Means: literal', '~~~', '~~~', '## Literal', '~~~'])
+      const literal = row.text.replaceAll('\r\n', '\n')
+      assert.equal(await source.textContent(), literal)
+      if (row.id === 'c-10') {
+        for (const width of [320, 1180]) {
+          await page.setViewportSize({ width, height: 880 })
+          assert.equal(await copyArticle(page, article), literal)
+          const [nine] = await textOrigin(numberedFields.nth(4))
+          const [ten] = await textOrigin(numberedFields.nth(5))
+          assert.equal(nine, ten)
+        }
+      }
+    } else assert.deepEqual(await fields.allTextContents(), ['c-5', 'c-6'].includes(row.id) ? [] : labels)
   }
   await page.locator('[data-page=history]').click()
   await page.locator('.entry.shift').click()
@@ -411,7 +518,7 @@ test('workspace Markdown shows immutable context and saved files without source 
   await controls.locator('article', { hasText: 'Follow the project rules.' }).waitFor()
   await controls.locator('article strong', { hasText: 'Text' }).waitFor()
   await controls.locator('article h1', { hasText: 'Glossary' }).waitFor()
-  assert.deepEqual(await controls.locator(':scope > h3').allTextContents(), ['Инструкция', 'USER.md', 'docs/terms.md'])
+  assert.deepEqual(await controls.locator(':scope > h3').allTextContents(), ['Инструкция', 'USER', 'docs/terms.md'])
   assert.equal(await controls.locator('article').count(), 3)
   assert.equal(await button('Изменить').count(), 0)
   assert.equal(await button('Исходник').count(), 0)

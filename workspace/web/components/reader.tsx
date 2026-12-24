@@ -28,7 +28,7 @@ interface Reader {
   mechanism?: MechanismStatus
   code?: CodePoint[]
   codeEndpoint?: string
-  presentation?: string
+  presentation?: string | HTMLElement
   related?: RelatedView
   mapTargets?: { label: string; open: () => Promise<void> }[]
   follow?: (href: string) => Promise<void>
@@ -38,6 +38,7 @@ interface Reader {
     budget?: OwnerBudget
     sourceFile?: boolean
     addressHeading?: string
+    range?: ReturnType<typeof sectionRange>
     topic?: string
     generatedToc?: boolean
     shadow?: boolean
@@ -56,7 +57,17 @@ interface Reader {
 export function article(props: Reader, kind?: 'instructions') {
   const node = document.createElement('article')
   node.className = styles.article || ''
-  node.append(fragment(props.presentation ?? props.text, props.caseIds ?? !!props.openCase, kind))
+  if (props.presentation instanceof HTMLElement) node.append(props.presentation)
+  else node.append(fragment(props.presentation ?? props.text, props.caseIds ?? !!props.openCase, kind))
+  // Let arguments and path segments wrap before breaking a word. A soft
+  // break adds no character to the command when it is copied.
+  for (const code of node.querySelectorAll('code:not(pre code)')) {
+    if (code.childElementCount) continue
+    const parts = code.textContent.split(/(?<=[(,=/])(?=\S)/)
+    if (parts.length < 2) continue
+    code.replaceChildren(parts[0]!)
+    for (const part of parts.slice(1)) code.append(document.createElement('wbr'), part)
+  }
   navigation(node, props)
   return node
 }
@@ -227,7 +238,7 @@ function TextView(props: Reader) {
       return undefined
     }
   }
-  let part = currentSection(edit.hints)
+  let part = edit.range ? excerpt(original, edit.range) : currentSection(edit.hints)
   const initial = owner ? decisionPage(original, owner) : (part?.text ?? original)
   if (initial === null)
     return (
@@ -320,7 +331,7 @@ function TextView(props: Reader) {
           .map(node => node.attrs.originalGroup)
         text = saveDecisionPage(original, owner, text, audience(), order)
       }
-      const knowledgeEdit = part && (edit.addressHeading || edit.topic) ? text : undefined
+      const selectedEdit = part && (edit.addressHeading || edit.topic || edit.range) ? text : undefined
       if (part) text = part.replace(text)
       if (sourceEditor && original.startsWith('\uFEFF') && !text.startsWith('\uFEFF')) text = '\uFEFF' + text
       // Older workspace servers return only the saved text. Check it again
@@ -337,9 +348,10 @@ function TextView(props: Reader) {
       revision = result.revision
       original = result.text
       if (part) {
-        // A knowledge save writes the exact submitted text. Keep editing
+        // When the server saved the exact submitted text, keep editing
         // those bytes, not a namesake heading that inherited the old path.
-        if (knowledgeEdit !== undefined) part = { ...part, text: knowledgeEdit, after: part.first + knowledgeEdit.split('\n').length }
+        if (selectedEdit !== undefined && result.text === text)
+          part = { ...part, text: selectedEdit, after: part.after + selectedEdit.split('\n').length - part.text.split('\n').length }
         else part = currentSection(result.hints)
       }
       const saved = owner ? decisionPage(original, owner) : (part?.text ?? original)

@@ -12,7 +12,7 @@ import { memoryProject, started } from '../../core/test/memory'
 import { caseList } from '../case-list'
 import { criteria } from '../criteria.mjs'
 import { addDecision, decisionPage, saveDecisionPage } from '../decisions'
-import { hintTree, mapLabels, marginNotes, noteOffsets } from '../navigation'
+import { hintTree, mapLabels, marginNotes, noteOffsets, sessionTargets } from '../navigation'
 import { instructionPreview } from '../project'
 import { changedFields, startDraft } from '../web/draft'
 import en from '../web/locales/en'
@@ -142,6 +142,60 @@ test('only the live map supplies document and section links', () => {
     ['docs/main.md', 'Setup'],
     ['docs/main.md', 'Tests'],
   ])
+})
+
+test('session links distinguish a literal backslash and a nested heading from an identical hint', async () => {
+  const path = 'docs/run.md'
+  const text = [
+    '<!-- shift:docs — Shadow Docs -->',
+    '## Documents',
+    '- 8 `docs/run.md`',
+    '  - a C:\\',
+    '    - b Child',
+    '    - ab2 Other\\',
+    '    - b Child',
+    '    - · Duplicate',
+    '- 9 `other.md`',
+    '  - a Check',
+    '<!-- /shift:docs -->',
+  ].join('\n')
+  const snapshot = {
+    [path]: { stamp: '1', addressVersion: [8, 1], hints: { description: '', sections: [{ title: 'C:\\ → Other', summary: '- b Child' }] } },
+    'folded.md': { stamp: '1', addressVersion: [7, 1] },
+  } satisfies Parameters<typeof sessionTargets>[1]
+  const targets = await sessionTargets(text, snapshot, async () => [
+    { path, id: '8a', title: 'C:\\' },
+    { path, id: '8b', title: 'C:\\ → Child' },
+    { path, id: '8ab2', title: 'C:\\ → Other' },
+  ])
+  const links = mapLinks(text, {}, {}, targets).filter(row => row.path)
+  expect(links.map(row => [row.path, row.label, row.address, row.section])).toEqual([
+    [path, path, '8', undefined],
+    [path, 'a C:\\', '8a', 'C:\\'],
+    [path, 'b Child', '8b', 'C:\\ → Child'],
+    [path, 'ab2 Other', '8ab2', 'C:\\ → Other'],
+  ])
+  expect(JSON.stringify(targets)).not.toContain('folded.md')
+  const folded = (next: string, owner?: string) =>
+    sessionTargets(
+      ['<!-- shift:docs — Shadow Docs -->', '- 8 `run.md`', '  - a C:\\\\', '    - b Child', next, '<!-- /shift:docs -->'].join('\n'),
+      { [path]: { stamp: '1', addressVersion: [8, 1], hints: { description: '', sections: [{ title: 'C:\\', summary: '- b Child' }] } } },
+      async () => [
+        { path, id: '8a', title: 'C:\\' },
+        { path, id: '8b', title: 'C:\\ → Child' },
+        { path, id: '8c', title: 'C:\\ → Child → Deep' },
+        { path, id: '8d', title: 'Passage', virtual: true },
+      ],
+      [path],
+      owner ? new Map([[4, owner]]) : undefined,
+    )
+  const branch = await folded('      - c Deep')
+  expect(branch[2]?.label).toBe('a C:\\')
+  expect(branch[3]?.address).toBe('8b')
+  expect((await folded('      - d Passage'))[3]?.address).toBe('8b')
+  const link = '    ↳ traps:testing → Checks'
+  expect((await folded(link, 'C:\\'))[3]).toBeUndefined()
+  expect((await folded(link, 'C:\\ → Child'))[3]?.address).toBe('8b')
 })
 
 test('a status edit omits values normalized by the browser and preserves explicit clears', () => {

@@ -1,3 +1,4 @@
+import type { Target } from '../core/src/documents/addresses'
 import { mapBounds } from '../core/src/documents/map-format'
 import { type ShadowIndex } from '../core/src/documents/scan'
 import { sectionTrail, shadowSections } from '../core/src/documents/shadow'
@@ -21,7 +22,75 @@ interface MapRow {
 
 export type RelatedRows = Record<number, { path: string; section: string }>
 
-export function mapLinks(text: string, labels: MapLabels = {}, related?: RelatedRows): MapRow[] {
+// Resolve only the document rows that survived role filtering and folding.
+// The same basename or local heading can appear in several branches.
+export async function sessionTargets(
+  text: string,
+  snapshot: ShadowIndex,
+  resolve: (ids: string[]) => Promise<Target[]>,
+  folded: string[] = [],
+  linkOwners: ReadonlyMap<number, string> = new Map(),
+) {
+  const compact = new Set(folded)
+  const files = new Map<string, string>()
+  for (const [path, entry] of Object.entries(snapshot)) {
+    if (entry.addressVersion) files.set(String(entry.addressVersion[0]), path)
+  }
+  const targets: Record<number, Omit<MapRow, 'line'>> = {}
+  const lines = text.split('\n')
+  const { start, end } = mapBounds(lines)
+  const headings = new Map<number, { path: string; address: string; label: string }>()
+  let path: string | undefined
+  let number: string | undefined
+  for (let i = start + 1; i < end; i++) {
+    const line = lines[i]!
+    if (line.trimEnd() === '## Knowledge') break
+    if (line && !line.startsWith(' ')) {
+      const file = /^- (\d+) `([^`]+)`/.exec(line)
+      number = file?.[1]
+      path = number && files.get(number)
+      if (path && file) targets[i] = { path, label: file[2], address: number }
+      continue
+    }
+    if (!path || !number) continue
+    const item = /^ +- (([a-z]+\d*) .+)/.exec(line)
+    if (item) headings.set(i, { path, address: number + item[2], label: item[1]! })
+  }
+  if (!headings.size) return targets
+  const addresses = await resolve([...headings.values()].map(row => row.address))
+  const sections = new Map(addresses.map(target => [target.id, target]))
+  for (const [i, row] of headings) {
+    const target = sections.get(row.address)
+    if (!target?.title || target.path !== row.path) continue
+    // A heading can end in a literal backslash and the next line can
+    // look exactly like another section's hint. Only skip this code's hint.
+    const hint = row.label.endsWith('\\') && snapshot[row.path]?.hints?.sections.find(h => h.title === target.title)?.summary
+    // Compaction can drop a bullet-like hint but retain the matching
+    // child as the parent of a deeper topic. Its code still names that child.
+    if (hint && lines[i + 1] === '    ' + hint) {
+      const child = headings.get(i + 1)
+      const title = child && sections.get(child.address)?.title
+      // A virtual descendant uses a standalone address. Its indentation
+      // in the delivered tree identifies the branch that survived folding.
+      const nested = /^ {6,}- /.test(lines[i + 2] ?? '')
+      // A link on the parent can keep its bullet-like hint even when
+      // the actual child was folded away. Use the generated link's owner.
+      const owner = linkOwners.get(i + 2)
+      const retained = compact.has(row.path) && title && (owner === title || nested)
+      if (!retained) headings.delete(i + 1)
+    }
+    const label = hint ? row.label.slice(0, -1) : row.label
+    targets[i] = { ...row, label, section: target.title }
+  }
+  return targets
+}
+
+export function mapLinks(
+  text: string,
+  labels: MapLabels = {},
+  related?: RelatedRows,
+  targets?: Awaited<ReturnType<typeof sessionTargets>>,
+): MapRow[] {
   const lines = text.split('\n')
   const { start, end } = mapBounds(lines)
   let path: string | undefined
@@ -38,8 +107,9 @@ export function mapLinks(text: string, labels: MapLabels = {}, related?: Related
     const named = knowledge && file && knowledgeFile(file[2]!)
     if (file?.[1] && !named) {
       path = undefined
-      return { line }
+      return { line, ...targets?.[i] }
     }
+    if (targets?.[i]) return { line, ...targets[i] }
     if (file) {
       path = named ? `${DIR}/${named}` : file[2]
       number = named ? file[1] : undefined

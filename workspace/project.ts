@@ -9,6 +9,7 @@ import { nodeStore } from '../adapters/npm/store'
 import { guideText, sessionDoctrine, workerContext, type WorkerProfile } from '../core/src/context/instructions'
 import { contextSizes } from '../core/src/context/sizes'
 import { workerAccess } from '../core/src/documents/access'
+import { addressTargets } from '../core/src/documents/addresses'
 import { presentedMap } from '../core/src/documents/map-render'
 import { shadowIndex, shadowMapIndex } from '../core/src/documents/scan'
 import { join as recordPath, loadProject, type Project, readMapped } from '../core/src/index'
@@ -23,14 +24,14 @@ import { ownerForSession } from '../core/src/records/validation'
 import { GUIDE_SECTIONS } from '../core/src/texts/tools'
 import { builtInRules } from '../core/src/texts/user'
 import type { SupportLevel } from '../core/src/types'
-import { mapLabels, mapLinks, type RelatedRows } from './navigation'
+import { mapLabels, mapLinks, type RelatedRows, sessionTargets } from './navigation'
 import { workspaceSettings } from './settings'
 
 export { recordName, storageName } from '../core/src/layout'
 export { parseIdeaChanges } from './idea-input'
 export { changeLink, linkView } from './knowledge-links'
 export { statusValues } from './options'
-export { editRecord, knowledgeAddress } from './record-edit'
+export { editRecord, mapAddress } from './record-edit'
 export { workspaceSettings }
 
 const disk = {
@@ -176,17 +177,25 @@ async function currentText(project: Project, path: string) {
 
 async function navigationMap(project: Project, text: string | null, role?: 'main' | 'worker') {
   if (text === null) return { map: '' }
-  const snapshot = !role && project.settings.docs.shadow.length ? await shadowMapIndex(project) : undefined
+  const snapshot = project.settings.docs.shadow.length ? await shadowMapIndex(project) : undefined
   const allowed = role === 'worker' ? workerAccess(project) : undefined
   const related: RelatedRows = {}
-  const { text: map } = await presentedMap(project, text, {
+  const linkOwners = new Map<number, string>()
+  const { text: map, presentation } = await presentedMap(project, text, {
     allowed,
     session: !!role,
     snapshot,
     arrow(index, link) {
       related[index] = { path: link.file, section: link.topic }
+      if (role && link.section) linkOwners.set(index, link.section)
     },
   })
+  if (role && snapshot)
+    return {
+      map,
+      related,
+      targets: await sessionTargets(map, snapshot, ids => addressTargets(project, ids, true), presentation?.plan.folded, linkOwners),
+    }
   return { map, related, labels: snapshot ? mapLabels(map, snapshot, related) : undefined }
 }
 

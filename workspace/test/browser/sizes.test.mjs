@@ -262,7 +262,7 @@ test('context size separates worker, previews and on-demand files and opens file
   await view.locator('[data-size=missing]').waitFor()
   const open = name => view.getByRole('button', { name: `Открыть ${name}`, exact: true })
   const toggle = name => view.getByRole('button', { name, exact: true }).click()
-  await toggle('SHIFT.md')
+  await toggle('map')
   await toggle('Карта документации и знаний')
   await toggle('Документация')
   await open('docs/guide.md').waitFor()
@@ -271,17 +271,17 @@ test('context size separates worker, previews and on-demand files and opens file
   await view.getByText('Only visible on opening').first().waitFor()
   await view.locator('.back').click()
   await open('docs/guide.md').waitFor()
-  await open('BOARD.md').click()
+  await open('board').click()
   await view.getByText('Project').waitFor()
   await view.locator('.back').click()
   await view.getByText('Worker', { exact: true }).click()
   await view.getByText('Воркер получает общие записи без продолжения сдвига.').waitFor()
   assert.equal(await view.locator('[data-size=continuation]').count(), 0)
-  await open('USER.md').click()
+  await open('decisions').click()
   await view.getByText('none', { exact: true }).waitFor()
   assert.doesNotMatch(await view.textContent(), /Main only/)
   await view.locator('.back').click()
-  await open('SHIFT.md').click()
+  await open('map').click()
   await view.getByText('docs/guide.md', { exact: true }).waitFor()
   assert.doesNotMatch(await view.textContent(), /extra.md/)
   await view.getByText('docs/guide.md', { exact: true }).click()
@@ -324,7 +324,7 @@ for (const shadow of [false, true]) {
     const view = page.locator('#content')
     const button = name => view.getByRole('button', { name, exact: true })
     await page.locator('[data-page=map]').click()
-    await button(`↳ traps-a.md → b.md → ${topic}`).click()
+    await button(`↳ ${name} → ${topic}`).click()
     await view.getByText('Read the receipt.', { exact: true }).waitFor()
     assert.doesNotMatch(await view.innerText(), /Only in the full record/)
     await page.locator('[data-page=sizes]').click()
@@ -334,7 +334,7 @@ for (const shadow of [false, true]) {
         await view.getByText('Воркер получает общие записи без продолжения сдвига.').waitFor()
       }
       for (const label of [name, shadow ? /^[a-z]+\d* Verify → receipt$/ : topic, `↳ ${name} → ${topic}`]) {
-        await button('Открыть SHIFT.md').click()
+        await button('Открыть map').click()
         await button(name).waitFor()
         assert.equal((await view.innerText()).includes('private.md'), role === 'Main')
         if (label === topic || label instanceof RegExp)
@@ -347,7 +347,7 @@ for (const shadow of [false, true]) {
         assert.equal((await view.innerText()).includes('Only in the full record.'), label === name)
         await view.locator('.back').click()
       }
-      await button('Открыть SHIFT.md').click()
+      await button('Открыть map').click()
       const response = page.waitForResponse(r => r.url().includes('document?id='))
       await button(shadow ? /^[a-z]+\d* Deploy$/ : 'Deploy').click()
       await view.getByText('Ship.', { exact: true }).first().waitFor()
@@ -362,6 +362,122 @@ for (const shadow of [false, true]) {
     }
   })
 }
+
+test('the size map resolves nested document codes across identical file and heading labels', async () => {
+  const { cwd, page, url } = await workspace()
+  const source = folder => `# Run
+
+## Alpha
+
+### Check
+
+${folder}-A
+
+## Bravo
+
+### Check
+
+${folder}-B
+
+## Last
+
+Stop.
+`
+  const file = folder => `docs/${folder}/run.md`
+  for (const folder of ['one', 'two']) {
+    await mkdir(join(cwd, 'docs', folder), { recursive: true })
+    await writeFile(join(cwd, file(folder)), source(folder))
+  }
+  const settings = join(cwd, '.shift/settings.toml')
+  const shared = '[docs]\ndirs=[]\nshadow=["docs"]\n'
+  await writeFile(settings, shared)
+  await page.goto(url)
+  await page.locator('[data-page=sizes]').click()
+  const view = page.locator('#content')
+  const button = name => view.getByRole('button', { name, exact: true })
+  const preview = () => button('Открыть map').click()
+  const back = () => view.locator('.back').click()
+  const open = async (label, index) => {
+    const response = page.waitForResponse(r => r.url().includes('document?id='))
+    await button(label).nth(index).click()
+    const result = await response
+    assert.equal(result.status(), 200)
+    return new URL(result.url())
+  }
+  await preview()
+  const first = await open('run.md', 0)
+  assert.equal(first.searchParams.get('id'), file('one'))
+  await view.getByText('one-A', { exact: true }).waitFor()
+  assert.match(await view.innerText(), /one-B/)
+  await back()
+  await preview()
+  const check = /^[a-z]+\d* Check$/
+  const main = await open(check, 3)
+  assert.equal(main.searchParams.get('id'), file('two'))
+  assert.equal(main.searchParams.get('view'), 'edit')
+  const field = view.locator('[name=record]')
+  await field.getByText('two-B', { exact: true }).click()
+  assert.doesNotMatch(await field.innerText(), /two-A|Stop/)
+  await page.keyboard.press('End')
+  await page.keyboard.insertText(' updated')
+  await saveRecord(page)
+  await field.locator('h3').click()
+  await page.keyboard.press('End')
+  await page.keyboard.insertText(' again')
+  await saveRecord(page)
+  assert.doesNotMatch(await field.innerText(), /two-A|Stop/)
+  const updated = source('two').replace('### Check\n\ntwo-B', '### Check again\n\ntwo-B updated')
+  assert.equal(await readFile(join(cwd, file('two')), 'utf8'), updated)
+  assert.equal(await readFile(join(cwd, file('one')), 'utf8'), source('one'))
+  const wrong = new URL(main)
+  wrong.searchParams.set('id', file('one'))
+  assert.equal((await fetch(wrong)).status, 400)
+  await back()
+  await view.getByText('Worker', { exact: true }).click()
+  await view.getByText('Воркер получает общие записи без продолжения сдвига.').waitFor()
+  await preview()
+  const worker = await open(check, 2)
+  assert.equal(worker.searchParams.get('view'), 'worker')
+  await view.getByText('two-A', { exact: true }).waitFor()
+  assert.equal(await field.count(), 0)
+  assert.doesNotMatch(await view.innerText(), /two-B|one-A|Stop/)
+  await back()
+  await writeFile(join(cwd, file('two')), updated.replace('## Alpha', '## Changed'))
+  assert.equal((await fetch(worker)).status, 400)
+  await writeFile(settings, `[files]\nalways=["${file('one')}"]\n${shared}`)
+  first.searchParams.set('view', 'worker')
+  assert.equal((await fetch(first)).status, 400)
+  const filtered = page.waitForResponse('**/map?view=worker')
+  await preview()
+  assert.doesNotMatch(await (await filtered).text(), /docs\/one/)
+  await button('run.md').waitFor()
+  assert.equal(await button('run.md').count(), 1)
+  await back()
+  await button('Открыть map').waitFor()
+})
+
+test('saving an addressed excerpt keeps a passage ending on the blank line before the next section', async () => {
+  const { cwd, page, url } = await workspace()
+  const file = 'guide.md'
+  await writeFile(join(cwd, file), '## A\n\nIntro\n\nA sufficiently long unique passage.\n\n## B\n\nSibling.')
+  await writeFile(join(cwd, '.shift/settings.toml'), 'commit=true\n[docs]\ndirs=[]\nshadow=["guide.md"]')
+  const call = request => archiveCall(join(cwd, '.shift/history.db'), { file, ...request })
+  const { revision } = (await call({ action: 'shadow-inspect', prepare: true })).prepared
+  await call({ action: 'shadow-write', revision, section: 'Passage', lines: '5-6', text: 'Read this part' })
+  await page.goto(url)
+  await page.locator('[data-page=sizes]').click()
+  const view = page.locator('#content')
+  await view.getByRole('button', { name: 'Открыть map' }).click()
+  await view.getByRole('button', { name: /^[a-z]+ A$/ }).click()
+  const note = view.locator('[data-shadow-hints]').getByText('Read this part')
+  await note.waitFor()
+  await view.getByText('Intro', { exact: true }).click()
+  await page.keyboard.press('End')
+  await page.keyboard.insertText(' changed')
+  await saveRecord(page)
+  await note.waitFor()
+  assert.doesNotMatch(await view.innerText(), /Sibling/)
+})
 
 test('literal arrows keep knowledge topics flat and a colliding label cannot open the other record', async () => {
   const { cwd, page, run, url } = await workspace()
@@ -390,7 +506,7 @@ test('literal arrows keep knowledge topics flat and a colliding label cannot ope
       [/^[a-z]+\d* Check ##$/, 'Right record.'],
       ['↳ traps:a → b → Verify', 'One destination.'],
     ]) {
-      await button('Открыть SHIFT.md').click()
+      await button('Открыть map').click()
       await button(label).waitFor()
       assert.ok((await view.innerText()).includes(collision))
       assert.equal(await button(/^[a-z]+\d* Verify$/).count(), 1)
@@ -421,7 +537,7 @@ test('only saved links open knowledge, even after a literal backslash or an iden
   const view = page.locator('#content')
   const button = name => view.getByRole('button', { name, exact: true })
   await page.locator('[data-page=map]').click()
-  await button('↳ traps-deploy.md → Check').click()
+  await button('↳ traps:deploy → Check').click()
   await view.getByText('Verify receipt.', { exact: true }).waitFor()
   await page.locator('[data-page=sizes]').click()
   for (const role of ['Main', 'Worker']) {
@@ -429,7 +545,7 @@ test('only saved links open knowledge, even after a literal backslash or an iden
       await view.getByText(role, { exact: true }).click()
       await view.getByText('Воркер получает общие записи без продолжения сдвига.').waitFor()
     }
-    await button('Открыть SHIFT.md').click()
+    await button('Открыть map').click()
     await button('traps:deploy').waitFor()
     assert.equal((await view.innerText()).split(arrow).length, 3)
     assert.equal(await button(arrow).count(), 1)
@@ -445,13 +561,13 @@ test('only saved links open knowledge, even after a literal backslash or an iden
   await page.locator('[data-page=sizes]').click()
   for (const role of ['Main', 'Worker']) {
     await view.getByText(role, { exact: true }).click()
-    await button('Открыть SHIFT.md').click()
+    await button('Открыть map').click()
     await button(arrow).waitFor()
     assert.equal((await view.innerText()).split(arrow).length, 2)
     await button(arrow).click()
     await view.getByText('Verify receipt.', { exact: true }).waitFor()
     await view.locator('.back').click()
-    await button('Открыть SHIFT.md').click()
+    await button('Открыть map').click()
     await button(/Directory C:\\$/).click()
     await view.getByText('Choose a folder.', { exact: true }).waitFor()
     await view.locator('.back').click()
@@ -484,7 +600,7 @@ for (const mode of ['Managed', 'Managed CRLF', 'Shadow Docs']) {
         await view.getByText('Воркер получает общие записи без продолжения сдвига.').waitFor()
       }
       for (const [i, name] of names.entries()) {
-        await view.getByRole('button', { name: 'Открыть SHIFT.md' }).click()
+        await view.getByRole('button', { name: 'Открыть map' }).click()
         const entry = view.locator('li', { has: page.getByRole('button', { name, exact: true }) })
         await entry.getByRole('button', { name: shadow ? /^[a-z]+\d* Check$/ : 'Check', exact: true }).click()
         await view.getByText(`Record ${i}.`, { exact: true }).waitFor()
@@ -518,7 +634,7 @@ for (const shadow of [false, true]) {
     await page.locator('[data-page=sizes]').click()
     const view = page.locator('#content')
     const button = name => view.getByRole('button', { name, exact: true })
-    const preview = () => button('Открыть SHIFT.md').click()
+    const preview = () => button('Открыть map').click()
     for (const label of ['traps:api%3av2', shadow ? /^[a-z]+\d* API$/ : 'API']) {
       await preview()
       await button(label).click()
@@ -559,7 +675,7 @@ test('only distinct addresses can select repeated topics in the original session
       await view.getByText(role, { exact: true }).click()
       await view.getByText('Воркер получает общие записи без продолжения сдвига.').waitFor()
     }
-    await button('Открыть SHIFT.md').click()
+    await button('Открыть map').click()
     await button('traps:repeat').waitFor()
     assert.equal((await view.innerText()).split('· Check').length, 3)
     assert.equal(await button('· Check').count(), 0)
@@ -583,7 +699,7 @@ test('saving a new H1 inside an addressed topic never expands the next edit into
   await page.goto(url)
   await page.locator('[data-page=sizes]').click()
   const view = page.locator('#content')
-  await view.getByRole('button', { name: 'Открыть SHIFT.md' }).click()
+  await view.getByRole('button', { name: 'Открыть map' }).click()
   await view.getByRole('button', { name: /^[a-z]+\d* Deploy$/ }).click()
   const field = view.locator('[name=record]')
   await field.locator('h2').click()
@@ -618,7 +734,7 @@ test('an old topic address cannot open a new file title that inherited its headi
   await page.goto(url)
   await page.locator('[data-page=sizes]').click()
   const view = page.locator('#content')
-  await view.getByRole('button', { name: 'Открыть SHIFT.md' }).click()
+  await view.getByRole('button', { name: 'Открыть map' }).click()
   const topic = view.getByRole('button', { name: /^[a-z]+\d* Deploy$/ })
   await topic.waitFor()
   await writeFile(file, '# Deploy\n\n' + body)
@@ -657,7 +773,7 @@ test('session map keeps main-only knowledge private and rejects retired file num
   const view = page.locator('#content')
   const click = name => view.getByRole('button', { name, exact: true }).click()
   const open = async label => {
-    await click('Открыть SHIFT.md')
+    await click('Открыть map')
     const response = page.waitForResponse(r => r.url().includes('document?id=') && r.url().includes('&address='))
     await click(label)
     return new URL((await response).url())
@@ -672,14 +788,14 @@ test('session map keeps main-only knowledge private and rejects retired file num
   }
   // Keep the original map open. Only another main map sees the deletion,
   // not an attempted read of the missing record or a background observer.
-  await click('Открыть SHIFT.md')
+  await click('Открыть map')
   const old = view.getByRole('button', { name: 'traps:hidden', exact: true })
   await old.waitFor()
   await rm(join(cwd, hidden))
   const second = await page.context().browser().newPage()
   await second.goto(url)
   await second.locator('[data-page=sizes]').click()
-  await second.getByRole('button', { name: 'Открыть SHIFT.md', exact: true }).click()
+  await second.getByRole('button', { name: 'Открыть map', exact: true }).click()
   await second.locator('#content').getByRole('button', { name: 'traps:shared', exact: true }).waitFor()
   assert.doesNotMatch(await second.locator('#content').innerText(), /traps:hidden/)
   await second.close()
@@ -702,7 +818,7 @@ test('session map keeps main-only knowledge private and rejects retired file num
   await view.locator('.back').click()
   await view.getByText('Worker', { exact: true }).click()
   await view.getByText('Воркер получает общие записи без продолжения сдвига.').waitFor()
-  await click('Открыть SHIFT.md')
+  await click('Открыть map')
   await view.getByRole('button', { name: 'traps:shared', exact: true }).waitFor()
   assert.doesNotMatch(await view.innerText(), /traps:hidden|Private detail/)
   const worker = new URL(main)
