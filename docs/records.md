@@ -436,7 +436,20 @@ A standalone `shift_read(name="map")` compares current visible entries with the 
 
 - To fetch details omitted by the startup budget or a selective outline, use `shift_read(name="map", missing="docs/setup.md")`. A file path, folder ending in `/` or knowledge name also selects outstanding marks explicitly attached to that location. For example, `missing="src/check.ts"` and `missing="runbook:release"` can find the same mark even when the code file has no map entry. The first match delivers the mark once for this history. A mention in the caption alone does not count. Other changes remain available. Use `missing="*"` for all outstanding entries.
 - For the entire current map use `shift_read(name="map", full=true)`. This also refreshes the checkpoint. Section, numbered and mixed batch reads keep their existing results and leave the standalone checkpoint alone.
-- Shadow Docs lists other visible files under Assets in configured folders. These paths are inventory only. Inspect them with ordinary project tools. Describe an important image with a whole-file mark. Hidden files and excluded paths stay out of this list. The startup supplement prioritizes marks needing review and orders each priority group by ascending numeric ID. Marks and asset paths share a limit of 4,000 characters of entries. Use the full map for the rest.
+
+The generated map puts Knowledge and shared Annotations ahead of the file inventory. Documents with descriptions come first, followed by described assets, documents without descriptions and assets without descriptions. Empty groups can disappear. A description belongs to the whole document. A section hint or a shared mark alone leaves the document in the undescribed group. Its address stays the same when you describe it.
+
+When you understand a file or image you just examined, describe its purpose while it is fresh. Use [file descriptions](#private-hints-and-virtual-sections) for Shadow Docs and frontmatter for Managed documents. To describe an asset or list a path outside the configured sources, main can use these examples.
+
+1. Call `shift_record(action="prepare", entry="docs/icons/")`. Check the existing description and the folder's purpose. Use a project-relative path with a trailing slash for a folder.
+2. Call `shift_record(action="annotate", entry="docs/icons/", revision=…, replacement="Status icons for the checkout screen.")` with the returned revision. Use one line of up to 400 characters. Prepare again before correcting the description or removing it with an empty replacement.
+3. Give important exceptions their own description, for example `entry="docs/icons/expired.svg"`. Use a folder description for a collection with one purpose. In a documentation tree, describe the documents individually and group only dedicated asset subfolders.
+
+Shadow Docs inventories other visible files as assets in configured folders. At startup a described collection covers assets below it, with the closest folder taking precedence. Individual descriptions remain visible. Text documents keep their own entries. Uncovered assets in the same folder can share a count. Use `shift_read(name="map", missing="docs/icons/expired.svg")` or `missing="docs/icons/"` for omitted names. The full map includes individual files. Marks, manual entries and asset rows share a startup allowance of 4,000 characters. Marks needing review come first, then other marks, in numeric order within each group.
+
+You can list `src/payments/`, `src/payments/retry/` and `src/payments/retry/check.ts` independently. Each manual entry describes just the named path. Inspect it with ordinary project tools. Adding it grants no file access through Shift and starts no scan of neighboring files. Hidden, excluded, private and linked paths are unavailable. Descriptions live in the private archive. A missing target disappears from the map and can return with the working tree. When you notice an outdated description while working there, correct it using what you verified. Helpers report the path, evidence and suggested wording to main.
+
+At `shift(action="prepare")`, review pending hints and shared marks. Counts of missing file descriptions and uncovered assets come only from the configured Shadow Docs inventory. Files with a pending description have their own review count. The checklist is advisory. Shift does not track file opens for this purpose or require a sweep of the project.
 
 ## Settings
 
@@ -454,7 +467,7 @@ Existing settings retain their meaning. Update clients together before using new
 
 - **Native** (`dirs = []`, `shadow = []`). Read and update documents using the project's usual tools and conventions. Shift leaves them out of the map and skips its formatting checks and table of contents updates. Leave existing documents as they are unless the work calls for a change.
 - **Managed** (a nonempty `dirs` list, for example `dirs = ["docs", "AGENTS.md"]`). Shift maps the selected paths. Maintain [descriptions and section summaries](#usermd-glossarymd-shiftmd) there. Set `toc = true` to maintain tables of contents automatically. Omitting `dirs` currently selects `["docs"]`.
-- **Shadow Docs** maps selected UTF-8 files (`.md`, `.mdx` and `.txt`) in the working tree. Use this mode for existing documentation with its own conventions. Only selected paths appear in the map.
+- **Shadow Docs** maps selected UTF-8 files (`.md`, `.mdx` and `.txt`) in the working tree. Use this mode for existing documentation with its own conventions. Only selected paths enter the automatic inventory.
 
 ```toml
 [docs]
@@ -463,7 +476,7 @@ shadow = ["documentation", "README.md"]
 startup_tokens = 12000
 ```
 
-All three modes keep [local runbooks, experience and mechanisms](#knowledge-and-where-it-goes) in the map. User decisions, cases, ideas and shift history work the same way in all modes.
+All three modes allow [manually listed paths](#refresh-the-map) and keep [local runbooks, experience and mechanisms](#knowledge-and-where-it-goes) in the map. User decisions, cases, ideas and shift history work the same way in all modes.
 
 ### Shadow Docs
 
@@ -522,7 +535,7 @@ For a repetitive reference, changelog or archive, use `shift_record(action="insp
 
 ### Startup map budget
 
-In Shadow Docs, `[docs] startup_tokens` defaults to 12,000 tokens. Use an integer of at least 64. Only the visible **Documents** section counts, including its title, links and navigation instructions. Knowledge, user decisions, the glossary and other records are separate. Shift measures the joined section with the local o200k_base tokenizer. If unavailable, Shift uses the UTF-8 byte count as a conservative upper bound and labels the estimate in the size report. Changing the setting affects the next start or shift. It leaves the delivered context and change notices intact.
+In Shadow Docs, `[docs] startup_tokens` defaults to 12,000 tokens. Use an integer of at least 64. Both visible document groups share one budget, including their headings, links and navigation instructions. Manual paths use the [separate allowance](#refresh-the-map). Knowledge, user decisions, the glossary and other records are separate. Shift measures the joined section with the local o200k_base tokenizer. If unavailable, Shift uses the UTF-8 byte count as a conservative upper bound and labels the estimate in the size report. Changing the setting affects the next start or shift. It leaves the delivered context and change notices intact.
 
 If the map fits, every entry stays intact. Otherwise Shift folds expensive outlines first. A folded book keeps its path, verified description or description status, heading and virtual section counts, and file and outline sizes in characters and tokens when available. Short entries without descriptions may show just a path and heading count in parentheses. Links to knowledge and verified section hints take priority over plain headings. A long source with a short outline can stay open.
 

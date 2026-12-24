@@ -30,6 +30,7 @@ import {
   withAddresses,
 } from './addresses'
 import { description, escapeRegExp, outline } from './checks'
+import { hasManualEntries } from './entries'
 import { omitted } from './exclusions'
 import { presentedMap } from './map-render'
 import { docCandidates, shadowIndex, shadowMapIndex } from './scan'
@@ -152,7 +153,12 @@ export async function archivedKnowledge(project: Project, path: string) {
   return (await working.all())[key]
 }
 
-export async function mappedSource(project: Project, input: string, role?: 'main' | 'worker', issued?: (text: string) => Promise<string>) {
+export async function mappedSource(
+  project: Project,
+  input: string,
+  role?: 'main' | 'worker',
+  { issued, allowEmpty }: { issued?: (text: string) => Promise<string>; allowEmpty?: boolean } = {},
+) {
   const requested = input.replace(/^\.\//, '')
   if (role !== 'worker' && alwaysPath(project, requested)) {
     const text = (await alwaysFiles(project, requested)).get(requested)
@@ -186,10 +192,17 @@ export async function mappedSource(project: Project, input: string, role?: 'main
     throw new Error(`Choose a Shift name or a document path from the project map.`)
   }
   const shadow = doc && project.settings.docs.shadow.length ? await shadowIndex(project, [path]) : undefined
+  // A cursor can outlive the last manual path in a project without a stored map.
   const source = shadow
     ? (shadow[path]?.text ?? null)
     : ((await project.store.read(`${project.root}/${path}`)) ??
-      (map && (project.settings.docs.shadow.length || (!allowed && project.settings.files.always.length)) ? '' : null))
+      (map &&
+      (allowEmpty ||
+        project.settings.docs.shadow.length ||
+        (!allowed && project.settings.files.always.length) ||
+        (await hasManualEntries(project)))
+        ? ''
+        : null))
   if (shadow || knowledge) await observeAddressSource(project, path, source, shadow?.[path]?.hints, shadow?.[path]?.stamp)
   if (source === null) throw new Error(shadow ? SHADOW_PATH_ERROR : `Not found: ${recordLabel(path, project.settings.files)}.`)
   const view = map ? await presentedMap(project, source, { allowed, agent: true, issued }) : undefined

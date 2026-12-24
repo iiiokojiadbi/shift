@@ -10,6 +10,7 @@ import { checkoutGuard } from './documents/checkout.mjs'
 import { glossaryText, physical } from './documents/files.mjs'
 import { publishCleanup } from './documents/migration.mjs'
 import { documentCall, shadowOperation } from './documents/operations.mjs'
+import { mapEntries } from './map-entries.mjs'
 import { prepareMechanism } from './mechanisms.mjs'
 import { historyAccess, missingArchive, transact } from './operations.mjs'
 import { draftOperation } from './records.mjs'
@@ -257,6 +258,8 @@ export async function archiveCall(path, raw) {
   if (['context-put', 'context-list', 'context-read', 'context-start'].includes(raw?.action)) return contextCall(path, raw)
   if (raw?.action === 'address-view' || raw?.action === 'address-save')
     return onArchive(path, raw, store => addressOperation(path, store, raw))
+  if (['map-entries', 'map-entry-prepare', 'map-entry-save'].includes(raw?.action))
+    return onArchive(path, raw, store => mapEntries(path, store, raw))
   if (raw?.action === 'annotation-index') return onArchive(path, raw, annotationIndex)
   if (raw?.action === 'annotation-report') return onArchive(path, raw, store => annotationReport(path, store, raw))
   if (raw?.action === 'annotation-preview' || raw?.action === 'annotation-save') {

@@ -1,4 +1,5 @@
 import { alwaysFiles, workerAccess } from '../documents/access'
+import { hasManualEntries } from '../documents/entries'
 import { withMap } from '../documents/map-format'
 import { presentedMap, type ShadowPresentation } from '../documents/map-render'
 import { type ShadowIndex, shadowInventory, shadowMapIndex } from '../documents/scan'
@@ -21,6 +22,7 @@ export type SessionSnapshot = {
   files: SessionFile[]
   shadow?: ShadowIndex
   presentation?: ShadowPresentation
+  observed?: string
   supplement?: string
 }
 
@@ -146,7 +148,7 @@ async function sharedRecords(
       // A restored worker keeps its delivered files. Its watch compares only
       // the rules outside the map and the individual document fingerprints.
       if (path === shift && snapshot && reuseFiles) return { path, text: withMap(text || null, '') }
-      if (path === shift && (text !== null || settings.docs.shadow.length || extras.size))
+      if (path === shift && (text !== null || settings.docs.shadow.length || extras.size || (await hasManualEntries(project))))
         return { path, ...(await presentedMap(project, text ?? '', { allowed, session: true, snapshot, assets, extras, contextOnly })) }
       return { path, text: path === owner && text !== null ? ownerForSession(text, role) : text }
     }),
@@ -160,6 +162,7 @@ async function sharedRecords(
   return {
     files: result,
     shadow: snapshot,
+    observed: map && 'observed' in map ? map.observed : undefined,
     supplement: map && 'supplement' in map ? map.supplement : undefined,
     presentation: map && 'presentation' in map ? map.presentation : undefined,
   }

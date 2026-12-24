@@ -122,7 +122,7 @@ async function readNamed(p: Project, raw: Record<string, unknown>, call: ReadAcc
     const refresh = !raw.numbered && raw.sections === undefined && raw.section === undefined
     const selection =
       refresh && !raw.full && (call.updateMap || raw.missing) ? addressRows(call.updateMap, raw.missing as string | undefined) : undefined
-    const source = await mappedSource(p, path, worker ? 'worker' : 'main', selection)
+    const source = await mappedSource(p, path, worker ? 'worker' : 'main', { issued: selection, allowEmpty: refresh && !!call.updateMap })
     if (refresh) {
       if (call.mapCancelled?.()) throw Error('Map read cancelled.')
       return {

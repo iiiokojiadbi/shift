@@ -13,6 +13,8 @@ export function archiveFixture(state: ArchiveFixture, stdin: string): string {
   const query = JSON.parse(stdin)
   const entry = state.entries.find(item => item.id === query.id)
   switch (query.action) {
+    case 'map-entries':
+      return '[]'
     case 'links-list':
       return JSON.stringify(state.links ?? [])
     case 'working-list':

@@ -1209,7 +1209,8 @@ test('a Managed knowledge link keeps its ID when added again by its Shadow Docs 
   expect((await readMapped(await project(root), '.shift/SHIFT.md'))?.match(/↳ traps:demo/g)).toHaveLength(1)
   const p = await project(root)
   const map = (await sessionFiles(p)).find(file => file.name === 'map')!.text
-  const visible = map.slice(map.indexOf('## Documents'), map.indexOf('## Knowledge')).trimEnd()
+  expect(map.indexOf('## Knowledge')).toBeLessThan(map.indexOf('## Documents'))
+  const visible = map.slice(map.indexOf('## Documents'), map.indexOf('<!-- /shift:docs -->')).trimEnd()
   expect(visible).toContain('↳ traps:demo')
   const sizes = await contextSizes(p)
   expect(sizes.documents?.startup.characters).toBe(Array.from(visible).length)
@@ -3524,6 +3525,190 @@ test('a mark keeps its identity, independent evidence and unresolved places acro
   await edit(root, { action: 'delete', annotation, revision: one.revision })
   await expect(read()).rejects.toThrow('unavailable')
   expect((await change({ annotation: 'new', replacement: 'New topic' })).id).not.toBe(annotation)
+}, 30000)
+
+test('map collections keep text, individual descriptions, addresses and independent missing reads', async () => {
+  const { prepareShift } = await import('../../../core/src/shift/preparation')
+  const root = await scratch('map-entries')
+  for (const dir of ['docs/icons', 'docs/covers', 'src/payments/cards']) await mkdir(join(root, dir), { recursive: true })
+  const path = 'docs/icons/legend.txt'
+  await writeFile(join(root, path), 'The color key')
+  for (const file of ['icons/star.svg', 'icons/other.svg', 'icons/third.svg', 'covers/a.jpg', 'covers/b.jpg'])
+    await writeFile(join(root, 'docs', file), Buffer.from([255, 0]))
+  await writeFile(join(root, 'docs/unlabeled.md'), '# Getting started')
+  await writeFile(join(root, 'src/payments/cards/read.ts'), 'export const value=1')
+  await writeFile(join(root, 'src/payments/cards/private.ts'), '')
+  await begin(root)
+  const label = async (entry: string, replacement: string) => {
+    const { revision } = JSON.parse(await edit(root, { action: 'prepare', entry }))
+    return edit(root, { action: 'annotate', entry, revision, replacement })
+  }
+  const before = await edit(root, { name: 'map', full: true })
+  const id = /^- (\d+) `legend.txt`/m.exec(before)?.[1]
+  expect(id).toBeTruthy()
+  await label('docs/icons/', 'Interface icons')
+  await label('docs/icons/star.svg', 'Favorites')
+  await label('src/payments/', 'Payments')
+  await label('src/payments/cards/', 'Cards')
+  await label('src/payments/cards/read.ts', 'Read cards')
+  const { revision } = JSON.parse(await edit(root, { action: 'prepare', path }))
+  await edit(root, { action: 'annotate', path, revision, replacement: 'Legend' })
+  const p = await project(root)
+  const snapshot = await sessionSnapshot(p)
+  const map = snapshot.files.find(file => file.name === 'map')!.text
+  const headings = map.split('\n').filter(line => line.startsWith('## '))
+  expect(headings).toEqual([
+    '## Documents with descriptions',
+    '## Assets with descriptions',
+    '## Documents without descriptions',
+    '## Assets without descriptions',
+  ])
+  expect(map).toContain('- ' + id + ' `legend.txt` — Legend')
+  expect(map).toContain('Interface icons · 3 SVG files (2 other SVG files)')
+  expect(map.match(/star.svg/g)).toHaveLength(1)
+  expect(map).toContain('2 JPG files')
+  expect(map).not.toMatch(/other.svg|third.svg|a.jpg|private.ts/)
+  expect(map).toContain('src/payments/cards/read.ts')
+  const worker = (await readWorkerContext(p, undefined, { tools: true }))!.observation.files
+  expect(worker).toContain('Read cards')
+  expect(worker).not.toContain('private.ts')
+  await expect(edit(root, { path: 'src/payments/cards/read.ts' })).rejects.toThrow()
+  const report = await prepareShift(p)
+  expect(report).toContain('Without description: 1.')
+  expect(report).toContain('Assets without descriptions: 2 in 1 folder')
+  let cursor = (await initialMap(p, snapshot)).cursor
+  const read = async (raw: Record<string, unknown> = {}) => {
+    const out = await TOOLS.find(t => t.name === 'shift_read')!.run(
+      { name: 'map', ...raw },
+      {
+        ...main(() => project(root)),
+        updateMap: async change => {
+          cursor = change(cursor)
+        },
+      },
+    )
+    if ('deny' in out) throw Error(out.deny)
+    return out.result
+  }
+  expect(await read()).toStartWith('Map is up to date.\n4 folded')
+  expect(await read({ missing: 'docs/icons/other.svg' })).toBe('- File `docs/icons/other.svg`')
+  expect(await read({ missing: 'docs/icons/' })).toBe('- File `docs/icons/third.svg`')
+  expect(await read({ missing: 'docs/icons/' })).toContain('No missing')
+  expect(await read({ full: true })).toContain('docs/covers/b.jpg')
+  expect(await read()).toBe('Map is up to date.')
+  await label('docs/icons/', '')
+  const unsigned = await prepareShift(await project(root))
+  expect(unsigned).toContain('Assets without descriptions: 4 in 2 folders.')
+  expect(await read()).toContain('2 SVG files')
+  expect(await read()).toBe('Map is up to date.')
+  expect(await read({ full: true })).toContain('Favorites')
+  // A manual parent outside the inventory cannot describe assets inside a configured descendant.
+  await writeFile(join(root, '.shift/settings.toml'), '[docs]\ndirs=[]\nshadow=["docs/icons"]\n')
+  await label('docs/', 'Project guide')
+  const nested = await project(root)
+  expect(await prepareShift(nested)).toContain('Assets without descriptions: 2 in 1 folder.')
+  const shown = (await sessionFiles(nested)).find(file => file.name === 'map')!.text
+  expect(shown).toContain('Path `docs/` — Project guide')
+  expect(shown).toContain('Folder `docs/icons/` — 2 SVG files')
+}, 30000)
+
+test('manual labels use visible independent paths, main access and revisions of both the label and the target', async () => {
+  const root = await scratch('map-entries-access')
+  await mkdir(join(root, 'docs'))
+  const entry = 'code.ts'
+  const file = join(root, entry)
+  await writeFile(file, 'first')
+  await writeFile(join(root, 'docs/page.md'), '# Page')
+  await writeFile(join(root, 'shared.bin'), 'shared')
+  await link(join(root, 'shared.bin'), join(root, 'alias.bin'))
+  await symlink(file, join(root, 'alias.ts'))
+  await begin(root)
+  const prepare = { action: 'prepare', entry }
+  const save = { action: 'annotate', entry, replacement: 'Purpose' }
+  const tool = TOOLS.find(row => row.name === 'shift_record')!
+  const call = { ...main(() => project(root)), role: 'worker' as const, editShared: true }
+  expect(await tool.run(prepare, call)).toHaveProperty('deny')
+  for (const path of [
+    'alias.ts',
+    'alias.bin',
+    'docs/page.md',
+    '../code.ts',
+    '/code.ts',
+    '.shift/history.db',
+    './code.ts',
+    'docs//',
+    'docs',
+    'code.ts/',
+  ])
+    await expect(edit(root, { ...prepare, entry: path })).rejects.toThrow()
+  const first = JSON.parse(await edit(root, prepare))
+  await writeFile(file, 'different')
+  await expect(edit(root, { ...save, revision: first.revision })).rejects.toThrow('changed')
+  const { revision } = JSON.parse(await edit(root, prepare))
+  await expect(edit(root, { ...save, revision, replacement: 'two\nlines' })).rejects.toThrow('one-line')
+  expect(await tool.run({ ...save, revision }, call)).toHaveProperty('deny')
+  await edit(root, { ...save, revision })
+  await expect(edit(root, { ...save, revision, replacement: '' })).rejects.toThrow('changed')
+  const current = JSON.parse(await edit(root, prepare))
+  expect(current.description).toBe('Purpose')
+  await edit(root, { ...save, revision: current.revision, replacement: 'New purpose' })
+  expect(await edit(root, { name: 'map', full: true })).toContain('New purpose')
+  expect(await readFile(file, 'utf8')).toBe('different')
+  const stale = await project(root)
+  await stale.working!.all()
+  await writeFile(join(root, '.shift/settings.toml'), '[docs]\ndirs=[]\nshadow=["docs"]\nexclude=["code.ts"]\n')
+  const refused = await TOOLS.find(t => t.name === 'shift_read')!.run({ name: 'map', full: true }, { ...call, project: async () => stale })
+  expect(refused).toHaveProperty('deny')
+  expect(JSON.stringify(refused)).not.toContain('New purpose')
+  await expect(edit(root, prepare)).rejects.toThrow('visible')
+  expect(await edit(root, { name: 'map', full: true })).not.toContain('New purpose')
+  expect((await readWorkerContext(await project(root)))!.observation.files).not.toContain('New purpose')
+}, 30000)
+
+test('a Native history sees its last manual path disappear and return without a saved map', async () => {
+  const root = await scratch('manual-only')
+  const entry = 'code.ts'
+  await writeFile(join(root, entry), '')
+  const start = await TOOLS.find(t => t.name === 'shift_start')!.run(
+    { sources: [] },
+    main(() => project(root)),
+  )
+  expect(start).toHaveProperty('result')
+  const describe = async (replacement: string) => {
+    const { revision } = JSON.parse(await edit(root, { action: 'prepare', entry }))
+    await edit(root, { action: 'annotate', entry, revision, replacement })
+  }
+  await describe('Main module')
+  const p = await project(root)
+  let cursor = (await initialMap(p, await sessionSnapshot(p, { refresh: false }))).cursor
+  const read = async (full = false) => {
+    const out = await TOOLS.find(t => t.name === 'shift_read')!.run(
+      { name: 'map', full },
+      {
+        ...main(() => project(root)),
+        updateMap: async change => {
+          cursor = change(cursor)
+        },
+      },
+    )
+    if ('deny' in out) throw Error(out.deny)
+    return out.result
+  }
+  expect(await read(true)).toContain('Main module')
+  await describe('')
+  expect(await read()).toContain('Removed from map: code.ts')
+  expect(await read()).toBe('Map is up to date.')
+  await describe('Main module')
+  expect(await read()).toContain('Main module')
+  await describe('')
+  expect(await read(true)).toBe('No map entries.')
+  expect(await read()).toBe('Map is up to date.')
+  await describe('Main module')
+  expect(await read()).toContain('Main module')
+  await rm(join(root, entry))
+  expect(await read()).toContain('Removed from map: code.ts')
+  await writeFile(join(root, entry), '')
+  expect(await read()).toContain('Main module')
 }, 30000)
 
 test('map reads keep independent delivery cursors for folded entries, marks and full reads', async () => {

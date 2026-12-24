@@ -16,6 +16,9 @@ function completeShift(r) {
 }
 
 const access = {
+  'map-entries': read,
+  'map-entry-prepare': read,
+  'map-entry-save': create,
   'annotation-index': read,
   'annotation-report': read,
   'annotation-preview': read,
@@ -548,6 +551,7 @@ export function transact(store, r) {
       return {
         records: currentRecords(store, r.session),
         links: store.links?.() ?? [],
+        ...(store.proof('meta:map-entries')?.length ? { hasEntries: true } : {}),
         ...(store.proof('meta:annotations') ? { annotations: annotationIndex(store) } : {}),
         ...(store.proof('meta:sources')?.length ? { sources: sourceIndex(store) } : {}),
         ...(upgrade ? { upgrade } : {}),

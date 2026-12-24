@@ -154,31 +154,17 @@ export async function editAnnotation(p: Project, raw: Record<string, unknown>) {
   )
 }
 
-// Keep long lists out of startup. The explicit map still contains every row.
-export async function annotationMap(p: Project, session: boolean, contextOnly?: boolean, assets: string[] = []) {
+export async function annotationMap(p: Project) {
   const rows = await annotations(p)
   const locations = new Map(rows.map(row => [row.id, row.places.map(place => place.path)]))
   const marks = rows
     .sort((a, b) => Number(b.places.some(pending)) - Number(a.places.some(pending)) || Number(a.id.slice(1)) - Number(b.id.slice(1)))
     .map(row => annotationLine(p, row))
-  const files = assets.map(path => '- File `' + path + '`')
-  const complete = [...marks, ...files].join('\n')
-  let remaining = session ? 4000 : Infinity
-  function group(title: string, entries: string[]) {
-    if (!entries.length) return ''
-    const visible = []
-    for (const line of entries) {
-      if (line.length > remaining) continue
-      visible.push(line)
-      remaining -= line.length + 1
-    }
-    if (visible.length < entries.length)
-      visible.push(
-        entries.length - visible.length + ' more. ' + (contextOnly ? 'Ask the main agent.' : 'Use shift_read(name="map", missing="*").'),
-      )
-    return ['## ' + title, '', ...visible].join('\n')
-  }
-  return { text: [group('Annotations', marks), group('Assets', files)].filter(Boolean).join('\n\n'), complete, locations }
+  return { marks, locations }
+}
+
+export async function pendingAnnotations(p: Project) {
+  return (await annotations(p)).filter(row => row.places.some(pending)).length
 }
 
 export async function annotationChanges(

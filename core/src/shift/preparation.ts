@@ -1,9 +1,11 @@
 import { measuredThreshold } from '../context/hint'
 import { reviewTargets } from '../context/suggestions'
 import { workerAccess } from '../documents/access'
-import { docPaths, shadowMapIndex } from '../documents/scan'
+import { mapInventory } from '../documents/entries'
+import { docPaths, shadowInventory } from '../documents/scan'
 import { BOARD, EMPTY_BOARD, KNOWLEDGE, knowledgeGroup } from '../layout'
 import type { Project } from '../project/load'
+import { pendingAnnotations } from '../records/annotations'
 import { sourceInventory } from '../records/mechanisms'
 import { recordLabel } from '../records/names'
 import { preparedLetter } from '../texts/doctrine'
@@ -20,7 +22,8 @@ async function documents(p: Project) {
     for (const path of paths) if (await visible(path)) count++
     return `Managed documents: ${count}.`
   }
-  const index = await shadowMapIndex(p, undefined, 'review')
+  const { snapshot: index, assets } = await shadowInventory(p, 'review')
+  const inventory = await mapInventory(p, assets)
   let count = 0,
     missing = 0,
     descriptions = 0,
@@ -46,6 +49,7 @@ async function documents(p: Project) {
     unavailable && unavailable === count
       ? 'Descriptions and review counts unavailable.'
       : `${missingDescriptions(missing)}\nReview: ${pending.length} documents, ${descriptions} descriptions, ${sections} section hints.`,
+    `Assets without descriptions: ${inventory.unsigned} in ${inventory.folders} ${inventory.folders === 1 ? 'folder' : 'folders'}.`,
     targets && `${targets}\nUse doc_outline for details. Check the current passage before keeping advice.`,
   ]
     .filter(Boolean)
@@ -113,6 +117,8 @@ export async function prepareShift(p: Project, reading?: () => Promise<Reading>,
     const board = await p.store.read(`${p.root}/${BOARD}`).catch(() => null)
     lines.push(`Board: ${board === null ? 'missing or unavailable' : board.trim() === EMPTY_BOARD.trim() ? 'empty' : 'present'}.`)
     lines.push(await documents(p).catch(() => 'Document check unavailable.'))
+    const pending = await pendingAnnotations(p).catch(() => null)
+    if (pending !== 0) lines.push(pending === null ? 'Annotation check unavailable.' : `Annotations to review: ${pending}.`)
     lines.push(await knowledge(p).catch(() => 'Knowledge count unavailable.'))
     lines.push(await sources(p).catch(() => 'Source check unavailable.'))
   }

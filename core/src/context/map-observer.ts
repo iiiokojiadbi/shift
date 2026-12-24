@@ -207,7 +207,7 @@ export async function observeMap(
     (snapshot
       ? (session?.presentation?.source ?? (await mapForObservation(project, snapshot)))
       : session && !project.settings.files.always.length
-        ? session.files.find(file => file.path === path)?.text
+        ? (session.observed ?? session.files.find(file => file.path === path)?.text)
         : await mapForObservation(project)) ?? ''
   const mode = mapMode(project)
   const switched = previous && switchedMode(previous, mode)

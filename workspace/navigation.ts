@@ -44,7 +44,6 @@ export async function sessionTargets(
   let number: string | undefined
   for (let i = start + 1; i < end; i++) {
     const line = lines[i]!
-    if (line.trimEnd() === '## Knowledge') break
     if (line && !line.startsWith(' ')) {
       const file = /^- (\d+) `([^`]+)`/.exec(line)
       number = file?.[1]
@@ -99,8 +98,7 @@ export function mapLinks(
   let indent = ''
   return lines.map((line, i) => {
     if (i <= start || i >= end) return { line }
-    if (line.trimEnd() === '## Knowledge') knowledge = true
-    if (line.trimEnd() === '## Documents') knowledge = false
+    if (line.startsWith('## ')) knowledge = line.trimEnd() === '## Knowledge'
     const always = line.startsWith('* ')
     // The size preview uses the agent's knowledge names and optional short addresses.
     const file = /^[-*] (?:(\d+) )?`([^`]+)`/.exec(line)

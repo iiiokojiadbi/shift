@@ -119,6 +119,8 @@ ${tools ? OPEN_RECORDS : 'Work from the supplied records. Tell the main agent if
 
 ${tools && managed ? MAPPED_READING + '\n\n' : ''}${tools && managed === 'shadow' ? SHADOW_READING : ''}${docs}
 
+If a file or folder description is missing or outdated, report the path, what you verified and suggested wording to the main agent. Only main manages asset and manual path descriptions.
+
 ### Cases and epics
 
 ${tools ? CASE_READING : 'A case tracks a task and an epic groups cases. If you have a terminal and the project CLI, use sft case list and sft case show ID --json. Otherwise ask the main agent for the relevant cards.'}

@@ -31,7 +31,14 @@ export async function sourceOf(project: Project, path: string, previous: string,
 }
 type Current = Record<string, CurrentRecord>
 type Origin = 'Main' | 'Worker' | 'Web' | 'CLI'
-type WorkingView = { records: Current; links: KnowledgeLink[]; upgrade?: boolean; sources?: SourceEntry[]; annotations?: AnnotationEntry[] }
+type WorkingView = {
+  records: Current
+  links: KnowledgeLink[]
+  upgrade?: boolean
+  sources?: SourceEntry[]
+  annotations?: AnnotationEntry[]
+  hasEntries?: boolean
+}
 
 export type MigrationView = {
   format: 'SQLite'
@@ -75,6 +82,7 @@ export class WorkingRecords {
   links: KnowledgeLink[] = []
   sources: SourceEntry[] = []
   annotations: AnnotationEntry[] = []
+  hasEntries = false
   upgrade = false
   private loaded: Promise<Current> | undefined
   constructor(
@@ -95,6 +103,7 @@ export class WorkingRecords {
       if (linkedView(view)) {
         this.links = view.links
         this.annotations = view.annotations ?? []
+        this.hasEntries = view.hasEntries === true
         this.sources = Array.isArray(view.sources) ? view.sources : []
         this.upgrade = view.upgrade === true
         return logicalRecords(view.records)

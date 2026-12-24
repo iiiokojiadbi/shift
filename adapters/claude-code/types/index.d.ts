@@ -98,6 +98,7 @@ declare module 'claude-code' {
     mcp__shift__shift_sizes: { role?: 'main' | 'worker'; details?: boolean }
     mcp__shift__shift_record: {
       action: string
+      entry?: string
       annotation?: string
       places?: Array<{ name?: string; path?: string; lines?: string; section?: string; symbol?: string; pointer?: string }>
       detach?: number[]

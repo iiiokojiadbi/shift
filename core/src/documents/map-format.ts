@@ -186,7 +186,10 @@ export function mapParts(text: string) {
     if (!line.startsWith(' ')) {
       if (line.startsWith('### ')) folder = line.endsWith('/') && line !== '### ./' ? line.slice(4) : ''
       const match = /^- (?:([0-9]+) )?`([^`]+)`/.exec(line)
-      if (line.startsWith('## ')) knowledge = line.trimEnd() === '## Knowledge'
+      if (line.startsWith('## ')) {
+        knowledge = line.trimEnd() === '## Knowledge'
+        folder = ''
+      }
       key = mapEntryPath(match?.[2], knowledge)
       if (key && match?.[1] && !key.includes('/')) key = folder + key
     }

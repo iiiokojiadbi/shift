@@ -197,6 +197,12 @@ ${FIND_KNOWLEDGE}
 
 ${docs}
 
+### Describe what you have already explored
+
+If you understand an undescribed file or image you just examined, describe its purpose while it is fresh. ${mode ? 'For a mapped document use the file description above. ' : ''}For an asset or a path outside the configured sources, use ${RECORD_TOOL}(action="prepare", entry="src/payments/"), then action="annotate" with the same entry, the returned revision and a one-line replacement. An empty replacement removes the entry. Example paths: "docs/icons/", "docs/icons/expired.svg" and "src/payments/retry.ts". Use ordinary project tools to inspect these paths.
+
+A manual entry lists only that path. When working there, correct outdated descriptions using what you verified. Group assets only when they serve one purpose. If a folder contains documentation, label only dedicated asset subfolders. Describe important exceptions separately. Never use a folder label in place of project documentation. Keep individual documents discoverable. No audit is required.
+
 ${CHOOSE_KNOWLEDGE}
 
 ${knowledgePlacement(knowledge)}

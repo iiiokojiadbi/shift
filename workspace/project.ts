@@ -10,6 +10,7 @@ import { guideText, sessionDoctrine, workerContext, type WorkerProfile } from '.
 import { contextSizes } from '../core/src/context/sizes'
 import { workerAccess } from '../core/src/documents/access'
 import { addressTargets } from '../core/src/documents/addresses'
+import { hasManualEntries } from '../core/src/documents/entries'
 import { presentedMap } from '../core/src/documents/map-render'
 import { shadowIndex, shadowInventory } from '../core/src/documents/scan'
 import { join as recordPath, loadProject, type Project, readMapped } from '../core/src/index'
@@ -182,7 +183,8 @@ async function currentText(project: Project, path: string) {
       await file.close()
     }
   } catch {
-    return path === project.settings.files.shift && (project.settings.docs.shadow.length || project.settings.files.always.length)
+    return path === project.settings.files.shift &&
+      (project.settings.docs.shadow.length || project.settings.files.always.length || (await hasManualEntries(project)))
       ? ''
       : null
   }

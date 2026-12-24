@@ -35,3 +35,47 @@ test('omitted standalone notes stay available on demand without a document budge
   expect(await readMap(render(marks), update, false, '*')).toBe('- #2 Two')
   expect(await readMap(render(marks), update, false)).toBe('Map is up to date.')
 })
+
+test('manual filenames do not consume a mark or the rules checkpoint', async () => {
+  const map = (label: string) =>
+    [
+      MAP_START,
+      '## Annotations',
+      '- #1 Important',
+      '## Documents with descriptions',
+      '- Path `#1` — ' + label,
+      '- Path `@rules` — Setting',
+      MAP_END,
+    ].join('\n')
+  let cursor: MapCursor | undefined = deliveredMap(map('Path'))
+  const update: MapUpdate = async change => {
+    cursor = change(cursor)
+  }
+  expect(await readMap(map('Path'), update, false)).toBe('Map is up to date.')
+  expect(await readMap(map('Changed'), update, false)).toBe('Updated\n- Path `#1` — Changed')
+  expect(await readMap(map('Changed').replace('Important', 'Updated mark'), update, false)).toBe('Updated\n- #1 Updated mark')
+})
+
+test('a missing path does not acknowledge unrelated marks or the map rules', async () => {
+  const map = [
+    MAP_START,
+    '## Annotations',
+    '- #1 Unrelated',
+    '- #2 Attached',
+    '## Documents with descriptions',
+    '- Path `#1` — File',
+    '- Path `@rules` — File',
+    MAP_END,
+  ].join('\n')
+  let cursor: MapCursor | undefined = deliveredMap('')
+  const update: MapUpdate = async change => {
+    cursor = change(cursor)
+  }
+  const places = new Map([['#2', ['#1']]])
+  expect(await readMap(map, update, false, '#1', places)).toBe('- #2 Attached\n\n- Path `#1` — File')
+  expect(await readMap(map, update, false, '@rules')).toBe('- Path `@rules` — File')
+  const rest = await readMap(map, update, false)
+  expect(rest).toContain('#1 Unrelated')
+  expect(rest).toContain(MAP_START)
+  expect(rest).not.toContain('Attached')
+})

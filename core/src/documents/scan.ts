@@ -197,7 +197,7 @@ export async function shadowIndex(
 
 export type ShadowEntry = AddressWatch & { stamp: string; text?: string; hints?: ShadowHints; shape?: ShadowShape; sizes?: DocumentSizes }
 
-export async function shadowInventory(project: Project, mode: 'map' | 'observe' = 'map') {
+export async function shadowInventory(project: Project, mode: 'map' | 'observe' | 'review' = 'map') {
   const names = new Set<string>()
   const snapshot = await shadowMapIndex(project, undefined, mode, names)
   const access = projectFileAccess(project)

@@ -65,6 +65,7 @@ export function view(db, name, config, transaction) {
   const store = archiveStore(db, transaction)
   for (const [key, item] of store.working.entries()) Object.assign(files, recordFiles(key, item, config))
   files['working-sequence.json'] = json(get('sequence:working') ?? 0n)
+  if (get('meta:map-entries')?.length) files['map-entries.json'] = json(get('meta:map-entries'))
   if (get('meta:annotations')) files['annotations.json'] = json(get('meta:annotations'))
   files['links.json'] = json(store.links())
   if (get('meta:sources')?.length) files['sources.json'] = json(get('meta:sources'))

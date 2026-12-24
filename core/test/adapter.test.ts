@@ -169,3 +169,12 @@ test('client ceilings default to auto and never promote a worker or hide a looku
   expect(await launchProfile('pi', port)).toBe('off')
   expect(await startupRole(true, 'worker', port, { profile: 'off' })).toBe('unverified')
 })
+
+test('a manual map description drops the host intent and preserves an explicit empty replacement', () => {
+  const input = { action: 'annotate', entry: 'src/', revision: 'e-1', replacement: '' }
+  expect(normalizeReadInput('shift_record', { ...input, i: 'Remove' })).toEqual(input)
+  expect(normalizeReadInput('shift_record', { action: 'prepare', entry: '', path: 'docs/read.md' })).toEqual({
+    action: 'prepare',
+    path: 'docs/read.md',
+  })
+})

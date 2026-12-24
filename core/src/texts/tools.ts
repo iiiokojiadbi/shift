@@ -270,6 +270,11 @@ export const TOOL_TEXTS: Record<string, ToolText> = {
             'automatic',
           ],
         },
+        entry: {
+          ...textField,
+          description:
+            'Main only. Asset or manually listed project path, ending in / for a folder. Prepare, then annotate with revision and a one-line replacement. Empty removes it. No recursive scan.',
+        },
         annotation: {
           ...textField,
           description:

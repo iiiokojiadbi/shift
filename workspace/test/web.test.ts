@@ -535,3 +535,38 @@ test('verified ranges keep a visible target when the last line is trimmed from a
   expect(noteOffsets('Text', 1, 3)(row)).toEqual({ start: 0, end: 4 })
   expect(noteOffsets('Text', 1, 2)(row)).toBeUndefined()
 })
+
+test('knowledge first leaves later document addresses clickable and manual paths as plain labels', async () => {
+  const text = [
+    '<!-- shift:docs — Shadow Docs -->',
+    '## Knowledge',
+    '- 2 `runbook:example`',
+    '  - a Topic',
+    '## Documents with descriptions',
+    '- 1 `first.md` — Guide',
+    '  - b Start',
+    '### Manual entries',
+    '- Path `src/app.ts` — Entry point',
+    '## Assets with descriptions',
+    '- Folder `docs/icons/` — Icons',
+    '## Documents without descriptions',
+    '- 3 `last.txt`',
+    '<!-- /shift:docs -->',
+  ].join('\n')
+  const targets = await sessionTargets(
+    text,
+    { 'docs/first.md': { stamp: '1', addressVersion: [1, 1] }, 'docs/last.txt': { stamp: '2', addressVersion: [3, 1] } },
+    async ids => {
+      expect(ids).toEqual(['1b'])
+      return [{ path: 'docs/first.md', id: '1b', title: 'Start' }]
+    },
+  )
+  const links = mapLinks(text, {}, {}, targets).filter(row => row.path)
+  expect(links.map(row => [row.address, row.path])).toEqual([
+    ['2', '.shift/knowledge/runbook-example.md'],
+    ['2a', '.shift/knowledge/runbook-example.md'],
+    ['1', 'docs/first.md'],
+    ['1b', 'docs/first.md'],
+    ['3', 'docs/last.txt'],
+  ])
+})

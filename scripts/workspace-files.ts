@@ -15,6 +15,7 @@ export const archiveFiles = [
   'documents/files.mjs',
   'documents/migration.mjs',
   'documents/operations.mjs',
+  'map-entries.mjs',
   'mechanisms.mjs',
   'operations.mjs',
   'records.mjs',

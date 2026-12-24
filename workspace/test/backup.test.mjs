@@ -1146,3 +1146,23 @@ test('backup preserves shared marks, retired IDs and lost places without certify
   assert.equal(report[0].places[0].path, 'guide.txt')
   assert.equal((await create(target, { replacement: 'new question' })).id, '#3')
 })
+
+test('manual map entries survive restore and reappear only with their project files', async () => {
+  const { root, run, parent } = await setup()
+  const path = 'src/widget.ts'
+  mkdirSync(join(root, 'src'))
+  writeFileSync(join(root, path), 'export const widget=1')
+  const request = { path, settings: 'schema_version = 3\n' }
+  const { revision } = await call(root)({ ...request, action: 'map-entry-prepare' })
+  run(root, 'backup', 'enable')
+  await call(root)({ ...request, action: 'map-entry-save', revision, replacement: 'Widget code' })
+  run(root, 'backup', 'sync')
+  const target = join(parent, 'restored')
+  run(root, 'backup', 'restore', info(join(root, '.shift')).repository, target)
+  assert.deepEqual(await call(target)({ action: 'map-entries', settings: request.settings }), [])
+  mkdirSync(join(target, 'src'))
+  writeFileSync(join(target, path), '')
+  assert.equal((await call(target)({ action: 'map-entries', settings: request.settings }))[0].description, 'Widget code')
+  assert.match(run(target, 'map'), /Widget code/)
+  assert.match(execFileSync(process.execPath, [cli, 'map'], { cwd: target, encoding: 'utf8' }), /Widget code/)
+})

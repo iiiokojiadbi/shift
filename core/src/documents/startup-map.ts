@@ -11,6 +11,7 @@ export type MapItem = {
   sizes?: DocumentSizes
 }
 export type MapBudget = {
+  byDescription?: boolean
   complete?: string
   full: string
   limit: number
@@ -31,6 +32,8 @@ export type StartupMap = {
 
 type Count = (text: string) => number
 export const PATH_RESERVE = 1000
+export const describedHeading = '## Documents with descriptions'
+export const unsignedHeading = '## Documents without descriptions'
 const header = '## Documents'
 const directions =
   'Use doc_outline(path) for a file or folder, shift_read for the full map. (N) counts headings without a description. File and outline sizes are chars/tokens.'
@@ -88,6 +91,7 @@ function compact(item: MapItem, contextOnly: boolean) {
   return {
     path,
     folder: item.id ? dirname(path) : undefined,
+    describedFile: description === 'current',
     priority,
     original: entry,
     text: entry,
@@ -132,7 +136,7 @@ export function visibleMapText(text: string, tag: string, visit?: (id: number) =
 // Select from the visible Documents section after adding links. Entry costs
 // rank candidates. Only a count of the joined text can admit a plan.
 export function fitDocuments(
-  { full, limit, items, complete: unfiltered, linkTag, pending, contextOnly = false }: MapBudget,
+  { full, limit, items, complete: unfiltered, linkTag, pending, byDescription, contextOnly = false }: MapBudget,
   measure: Count,
 ): StartupMap {
   const count = linkTag ? (text: string) => measure(visibleMapText(text, linkTag)) : measure
@@ -145,6 +149,7 @@ export function fitDocuments(
     return { ...complete, text, tokens: count(text) }
   }
   const rows = items.map(item => compact(item, contextOnly))
+  if (byDescription) rows.sort((a, b) => Number(b.describedFile) - Number(a.describedFile))
   const over = /^Pinned: /m.test(full) ? 'Over max_pinned. ' : ''
   // Consecutive addressed entries share one folder prefix even after folding.
   // Singletons and the final bare list keep a full path when that costs less.
@@ -153,8 +158,16 @@ export function fitDocuments(
     const visible = rows.filter(row => row.text)
     let previous: string | undefined
     for (const [i, row] of visible.entries()) {
+      if (byDescription && visible[i - 1]?.describedFile !== row.describedFile) {
+        lines.push(row.describedFile ? describedHeading : unsignedHeading)
+        previous = undefined
+      }
       const folder = row.folder
-      if (folder && (previous === folder || visible[i + 1]?.folder === folder)) {
+      if (
+        folder &&
+        (previous === folder ||
+          (visible[i + 1]?.folder === folder && (!byDescription || visible[i + 1]?.describedFile === row.describedFile)))
+      ) {
         if (previous !== folder) lines.push('### ' + folder + '/')
         lines.push(row.text.replace('`' + row.path + '`', () => '`' + basename(row.path) + '`'))
       } else lines.push(row.text)
@@ -165,7 +178,18 @@ export function fitDocuments(
   // Bare paths and overflow groups omit individual review counts.
   const reviews = pending ? 'Hints to review: shift_read(name="map", full=true). ' : ''
   const guidance = contextOnly ? (pending ? 'Hints to review. ' : '') + 'Ask the main agent for missing details.' : reviews + directions
-  const join = () => [header, over + guidance, ...grouped()].join('\n\n')
+  function layout(direction: string, spacing: string) {
+    const body = grouped()
+    const title = byDescription && body.length ? body.shift()! : header
+    // Asset rows can separate the two groups in the final projection.
+    // Count the same blank line between groups even in the bare list.
+    if (byDescription && spacing === '\n') {
+      const split = body.indexOf(unsignedHeading)
+      if (split >= 0) body.splice(split, 0, '')
+    }
+    return [title, direction, ...body].join(spacing)
+  }
+  const join = () => layout(over + guidance, '\n\n')
   const folded = () => rows.filter(r => r.text !== r.original).map(r => r.path)
   let cost = 0
   function check() {
@@ -216,6 +240,7 @@ export function fitDocuments(
   }
   let direction = over + shortDirections(false)
   const list = () => {
+    if (byDescription && rows.some(row => row.text)) return layout(direction, '\n')
     const prefix = [header, '', direction]
     const flat = [...prefix, ...rows.map(row => row.text).filter(Boolean)].join('\n')
     if (!items.some(item => item.id)) return flat

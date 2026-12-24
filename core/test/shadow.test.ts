@@ -776,3 +776,35 @@ test('Shadow warnings use strict limits and never write or require a contents li
   docs.toc = false
   expect(await docsReport(p)).toBeNull()
 })
+
+test('compact document groups reach the session with exactly their measured bytes', async () => {
+  const { fitDocuments, unsignedHeading } = await import('../src/documents/startup-map')
+  const { MAP_START, MAP_END } = await import('../src/documents/map-format')
+  const { orderMap, mapSupplement } = await import('../src/documents/map-layout')
+  const extra = await mapSupplement(await fixture(), [], true)
+  const count = (text: string) => new TextEncoder().encode(text).length
+  const entry = '- 1 `docs/a.md`\n  - a Topic' + ' detail'.repeat(60)
+  const limit = count([unsignedHeading, 'Use doc_outline(path) for files and folders.', '- 1 `docs/a.md`'].join('\n'))
+  for (const both of [false, true]) {
+    const items = [
+      { path: 'docs/a.md', id: '1', entry, headings: 1, virtual: 0, description: 'missing' as const },
+      ...(both
+        ? [
+            {
+              path: 'docs/b.md',
+              id: '2',
+              entry: entry.replace('1 `docs/a', '2 `docs/b'),
+              headings: 1,
+              virtual: 0,
+              description: 'current' as const,
+            },
+          ]
+        : []),
+    ]
+    const plan = fitDocuments({ byDescription: true, items, full: entry, limit: both ? limit + 55 : limit }, count)
+    expect(plan.overflow).toEqual([])
+    const actual = orderMap([MAP_START, plan.text, MAP_END].join('\n'), extra).split(MAP_START)[1]!.split(MAP_END)[0]!.trim()
+    expect(actual).toBe(plan.text)
+    expect(count(actual)).toBe(plan.tokens)
+  }
+})

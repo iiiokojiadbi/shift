@@ -9,6 +9,7 @@ function restoreMemory(db, files) {
   const store = archiveStore(db)
   store.initialize()
   const value = path => JSON.parse(files[path])
+  if (files['map-entries.json']) db.putSync('meta:map-entries', value('map-entries.json'))
   if (files['annotations.json']) db.putSync('meta:annotations', value('annotations.json'))
   store.setLinks(value('links.json'))
   if (files['sources.json']) db.putSync('meta:sources', value('sources.json'))

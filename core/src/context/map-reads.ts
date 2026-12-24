@@ -7,6 +7,13 @@ import { agentName } from '../records/names'
 export type MapCursor = { hashes: Record<string, number>; missing: string[]; unseen?: string[] }
 export type MapUpdate = (change: (current?: MapCursor) => MapCursor | undefined) => Promise<void>
 
+function supplementKey(line: string) {
+  const path = /^- (?:File|Folder|Path) `([^`]+)`/.exec(line)?.[1]
+  // A manually listed root file can have the same name as a mark or a cursor key.
+  if (path) return path === '@rules' || path === '__proto__' || path.startsWith('#') ? 'path:' + path : path
+  return /^- (#\d+)\b/.exec(line)?.[1]
+}
+
 function parts(text: string) {
   const { entries } = mapParts(text)
   const lines = text.split('\n')
@@ -14,7 +21,7 @@ function parts(text: string) {
   if (end < 0) return new Map([['@rules', text.trim()]])
   const metadata = [...lines.slice(0, start), ...lines.slice(end + 1)]
   for (const line of lines.slice(start, end)) {
-    const id = /^- (#\d+)\b/.exec(line)?.[1] ?? /^- File `([^`]+)`/.exec(line)?.[1]
+    const id = supplementKey(line)
     if (id) entries.set(id, line)
     if (
       /^(?:\* `|Pinned:|off:|none:|Sources:|Shadow Docs maps |Some document sources|No visible document sources|<!-- shift:docs)/.test(line)
@@ -46,7 +53,7 @@ export function deliveredMap(text: string, fullDocs?: string, fullAnnotations?: 
     for (const [key, row] of full.entries) all.set(key, row)
   }
   for (const line of fullAnnotations?.split('\n') ?? []) {
-    const id = /^- (#\d+)\b/.exec(line)?.[1] ?? /^- File `([^`]+)`/.exec(line)?.[1]
+    const id = supplementKey(line)
     if (id) all.set(id, line)
   }
   return {
@@ -61,7 +68,7 @@ export function deliveredMap(text: string, fullDocs?: string, fullAnnotations?: 
   }
 }
 
-const display = (key: string) => (key.startsWith('.shift/knowledge/') ? agentName(key.slice(7)) : key)
+const display = (key: string) => (key.startsWith('.shift/knowledge/') ? agentName(key.slice(7)) : key.replace(/^path:/, ''))
 function describe(key: string, entry: string) {
   if (key === '@rules') return entry || 'Map rules cleared.'
   if (key.startsWith('#')) return entry
@@ -103,8 +110,12 @@ export async function readMap(
 ) {
   const entries = parts(text)
   const current = hashes(entries)
-  const requested = (key: string) => !missing || matches(key, missing) || !!locations?.get(key)?.some(path => matches(path, missing))
-  let result = missing ? select(entries, requested) : text
+  const requested = (key: string) =>
+    !missing ||
+    missing === '*' ||
+    (key !== '@rules' && !/^#\d+$/.test(key) && matches(key, missing)) ||
+    !!locations?.get(key)?.some(path => matches(path, missing))
+  let result = missing ? select(entries, requested) : text || 'No map entries.'
   if (!update) return result
   await update(previous => {
     if (full || (!previous && !missing)) return { hashes: current, missing: [] }
