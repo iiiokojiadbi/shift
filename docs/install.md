@@ -80,11 +80,11 @@ Install or update separately with `npm install -g @iiiokojiadbi/shift@latest`. R
 
 1. Stop all Shift clients, including background services, the old workspace server and any running Git backup publisher. Back up the project, its private `.shift/` directory and the workspace catalog. Keep independent copies without hard links.
 2. Verify an independent backup. Check both [archive format](records.md#upgrade-the-archive) and [settings](records.md#settings-upgrades-and-defaults).
-3. Stop all writers. Finish earlier conversions with their corresponding release and run the [standalone settings transition](records.md#update-the-installed-plugin) before restarting any clients.
+3. With writers stopped, finish earlier conversions with the corresponding release. Review and export [working knowledge before switching settings](records.md#update-the-installed-plugin). Test both steps on an independent copy.
 4. To check or resume manually, ask the main agent to run `shift_setup(section="migration")` and follow `shift_guide(section="migration")`. The full `shift_setup` lists missing summaries. Keep shared documents in place and [review the glossary location](records.md#choose-the-glossary-location) before moving any terms.
 
 Restart all clients before saving [Shadow Docs hints and pins](records.md#private-hints-and-virtual-sections). Use the revision from `prepare` for new or updated hints and pins. `inspect` still supports review, selection and removal. If preparation is unavailable, update both the client and its archive runtime. An older client using its own older runtime can still save hints without preparation. Updating does not recheck how existing hints were written.
 
-Saved shifts keep their original contents. A shift accepted by an older version can finish without `review`. New `shift` calls require it.
+Complete pending shifts before the upgrade. Saved shifts keep their original contents. Start a fresh history after updating all clients. New `shift` calls require `after` and `review`.
 
 For loose legacy records or an old task directory, use the separate backup and import procedure in `shift_guide(section="migration")`. See the [upgrade guide](records.md#upgrading-an-existing-project).

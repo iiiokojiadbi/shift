@@ -39,7 +39,7 @@ import {
   wrap,
 } from '../../../core/src'
 import { projectAt } from '../../npm/store'
-import { bindRole, checkpoint, checkpointRole, forkRole, legacyState, saveCheckpoint, sessionState } from '../checkpoint'
+import { bindRole, checkpoint, checkpointRole, forkRole, saveCheckpoint, sessionState } from '../checkpoint'
 import { freshSample, sample } from '../gauge'
 import { queuedShift, readHandover, readyHandover, replacedSince } from '../handover'
 import { checkpointHash } from '../map'
@@ -276,7 +276,7 @@ export async function runHook(
     db.exec('PRAGMA busy_timeout = 10000')
     db.exec('BEGIN IMMEDIATE')
     db.exec('CREATE TABLE IF NOT EXISTS checkpoint (id INTEGER PRIMARY KEY, state TEXT NOT NULL)')
-    let state = checkpoint(db) ?? (await legacyState(file))
+    let state = checkpoint(db)
     if (state && checkpointRole(state) !== 'main') return {}
     if (!state || state.root !== project.root || !project.settings.enabled)
       state = { root: project.root, looks: { ...FRESH_LOOKS }, usage: freshSample() }

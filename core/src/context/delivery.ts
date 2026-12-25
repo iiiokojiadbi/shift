@@ -447,7 +447,7 @@ export async function runEnded(courier: Courier): Promise<void> {
 
 // Advance this observer only. Queue external changes until a successful tool result or prompt can carry them.
 async function checkMap(courier: RecordCourier, done?: ToolEnd, writes?: Looks['batchWrites']): Promise<void> {
-  const { map: previous, docs } = await courier.looks()
+  const { map: previous } = await courier.looks()
   if (!previous) return
   const project = await courier.project()
   const file = done?.written && fromRoot(project.root, done.written)
@@ -464,7 +464,6 @@ async function checkMap(courier: RecordCourier, done?: ToolEnd, writes?: Looks['
   const events: DocumentEvents = new Map()
   const changed = await currentMap(project, previous, {
     evidence: evidence ? () => confirmed : undefined,
-    legacyStamps: docs,
     deferred: events,
   }).catch(() => null)
   if (!changed || changed.prints === previous) return

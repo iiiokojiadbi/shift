@@ -1,6 +1,6 @@
 import { Database } from 'bun:sqlite'
 import { createReadStream, existsSync } from 'node:fs'
-import { mkdir, readFile } from 'node:fs/promises'
+import { mkdir } from 'node:fs/promises'
 import { createInterface } from 'node:readline'
 import {
   acknowledgeWorkerWrite,
@@ -143,7 +143,7 @@ export function checkpoint(db: Database): HookState | undefined {
   const rows = db.query<{ id: number; state: string }, []>('SELECT id, state FROM checkpoint ORDER BY id').all()
   if (rows[0]?.id !== slot.header) return
   const { split, ...state } = JSON.parse(rows[0].state) as HookState & { split?: boolean }
-  if (!split) return state
+  if (split !== true) throw Error('Unsupported session checkpoint. Start a fresh session with the current plugin.')
   for (const row of rows) {
     if (row.id === slot.map) state.map = JSON.parse(row.state)
     if (row.id === slot.watch) state.watch = JSON.parse(row.state)
@@ -158,17 +158,9 @@ export function checkpoint(db: Database): HookState | undefined {
   return state
 }
 
-// Read the former profile layout until this thread's first hook migrates its gauge.
-export async function legacyState(file: string): Promise<HookState | undefined> {
-  const binding = await readFile(file, 'utf8').catch(() => '')
-  if (!binding) return undefined
-  const usage = await readFile(`${file}.usage`, 'utf8').catch(() => '')
-  return { root: JSON.parse(binding).root, usage: usage ? JSON.parse(usage) : freshSample(), looks: { ...FRESH_LOOKS } }
-}
-
 export async function sessionState(file: string) {
-  if (!(await Bun.file(`${file}.sqlite`).exists())) return legacyState(file)
-  return currentCheckpoint(file) ?? legacyState(file)
+  if (!(await Bun.file(`${file}.sqlite`).exists())) return
+  return currentCheckpoint(file)
 }
 
 // Bound launcher threads already have a checkpoint. Read synchronously to preserve event order.

@@ -6,7 +6,7 @@ import { mapForObservation } from '../documents/map-render'
 import { docStamps, shadowIndex, shadowMapIndex } from '../documents/scan'
 import { reviewChanges, type ReviewWatch, reviewWatch, shadowPrint, type ShadowShape, shadowShape } from '../documents/shadow'
 import { KNOWLEDGE } from '../layout'
-import { mapSectionRows, shadowMode, textFingerprint } from '../markdown'
+import { shadowMode, textFingerprint } from '../markdown'
 import type { Project } from '../project/load'
 import { staleLayout } from '../project/privacy'
 import { recordLabel } from '../records/names'
@@ -44,13 +44,6 @@ export type MapPrints = SuggestionCursor & {
 }
 type Hash = (text: string) => string
 
-// Shadow adds ctime and the annotation revision to the ordinary mtime:size pair.
-export function sameSourceStamp(before?: string, after?: string) {
-  if (!before || !after) return false
-  const source = (stamp: string) => stamp.split('#', 1)[0]?.split(':', 2).join(':')
-  return source(before) === source(after)
-}
-
 function switchedMode(previous: MapPrints, mode: MapMode) {
   return previous.mode !== undefined && previous.mode !== mode
 }
@@ -75,22 +68,11 @@ function shadowParts(shape: ShadowShape, stamp: string, entry: string, fingerpri
     intro: String(shape.intro),
     sections: shape.boundaries.map(([name, , body]) => ({ name, hash: String(body) })),
   }
-  const topics = shape.boundaries.map(([title, line]) => ({ title, line, summary: '' }))
-  return { print, topics }
+  return print
 }
 
 export function savedDocument(path: string, text: string, fingerprint: Hash = value => String(textFingerprint(value))) {
-  return shadowParts(shadowShape(text, false, shadowMode(path)), '', '- `' + path + '`', fingerprint).print
-}
-
-// Entry-only checkpoints from older releases hashed the compact section line without blank lines.
-function legacyEntry(entry: string, current: ReturnType<typeof shadowParts>): string {
-  const lines = entry.split('\n')
-  const sections = mapSectionRows(current.topics)
-  if (sections.length && lines[1] === '' && lines[2]?.startsWith('  - ')) {
-    lines.splice(1, sections.length, `  sections: ${current.topics.map(topic => topic.title).join(' · ')}`)
-  }
-  return lines.filter(line => line.trim()).join('\n')
+  return shadowParts(shadowShape(text, false, shadowMode(path)), '', '- `' + path + '`', fingerprint)
 }
 
 // Match unchanged occurrences first: removing the first of two pins under the same heading
@@ -118,19 +100,9 @@ function compareParts(before: Part[], after: Part[]) {
   return changes
 }
 
-function documentDelta(label: string, old: DocumentPrint, current: ReturnType<typeof shadowParts>, reviews: string[]) {
-  const next = current.print
+function documentDelta(label: string, old: DocumentPrint, next: DocumentPrint, reviews: string[]) {
   const detail = reviews.map(line => '  ' + line)
   if (old.header !== next.header && !reviews.some(line => line.startsWith('File description —'))) detail.push('  description (changed)')
-  // Some older hosts used SHA-256 for section bodies. Their whole-file
-  // and outline fingerprints are still comparable across the upgrade.
-  if (old.navigation !== undefined && next.navigation !== undefined && old.intro.length === 64 && next.intro.length !== 64) {
-    if (old.content !== next.content) {
-      const span = old.outline && next.outline && describeChange(old.outline, next.outline)
-      detail.push(span ? `  Text (changed) — ${span}` : '  Text (changed)')
-    }
-    return detail.length ? `${label} (changed)\n${detail.join('\n')}` : ''
-  }
   if (old.archived === next.archived && old.intro !== next.intro) {
     const span = old.outline && next.outline && !next.archived && !next.sections.length ? describeChange(old.outline, next.outline) : ''
     detail.push(next.sections.length ? '  Introduction (changed)' : `  Text (changed)${span ? ` — ${span}` : ''}`)
@@ -151,14 +123,12 @@ export async function observeMap(
   project: Project,
   previous: MapPrints | undefined,
   session: SessionSnapshot | undefined,
-  stamps: Record<string, string>,
   confirmed?: ConfirmedEdit,
-  legacyStamps?: Record<string, string>,
   fingerprint: Hash = text => String(textFingerprint(text)),
   deferred?: DocumentEvents,
 ): Promise<{ prints: MapPrints; note: string }> {
   const snapshot = session?.shadow ?? (await shadowMapIndex(project, undefined, 'observe'))
-  stamps = await docStamps(project, snapshot)
+  const stamps = await docStamps(project, snapshot)
   const source = session?.presentation?.source ?? (await mapForObservation(project, snapshot))
   const mode = mapMode(project)
   const switched = previous && switchedMode(previous, mode)
@@ -215,9 +185,9 @@ export async function observeMap(
   }
   const events: DocumentEvents = deferred ?? new Map()
   let shown: Suggestions | undefined
-  if (previous && prints.notices !== previous.notices && (previous.documents || fingerprint(other) !== previous.notices)) {
+  if (previous && prints.notices !== previous.notices) {
     if (notices) changes.push('Documentation map notices changed.')
-    else if (previous.documents) changes.push('Documentation map notices cleared.')
+    else changes.push('Documentation map notices cleared.')
   }
   for (const [key, entry] of entries) {
     const hash = fingerprint(entry)
@@ -247,15 +217,13 @@ export async function observeMap(
             : shadowParts(shadowShape(body, false, shadowMode(key)), stamp, entry, fingerprint)
     const hints = snapshot?.[key]?.hints
     if (current) {
-      documents[key] = Object.assign(current.print, reviewWatch(hints))
+      documents[key] = Object.assign(current, reviewWatch(hints))
       const version = old?.addressVersion ?? snapshot?.[key]?.addressVersion
-      if (version) current.print.addressVersion = version
+      if (version) current.addressVersion = version
     }
     if (!previous || recordPath(project, key)) continue
-    const navigationChanged =
-      current?.print.navigation !== undefined && old?.navigation !== undefined && old.navigation !== current.print.navigation
-    const legacySwitch = switched && !previous.documents && was !== undefined
-    const reviews = shape && (old || legacySwitch) ? reviewChanges(old ?? {}, hints) : []
+    const navigationChanged = current?.navigation !== undefined && old?.navigation !== undefined && old.navigation !== current.navigation
+    const reviews = shape && old ? reviewChanges(old, hints) : []
     // A matched write suppresses the change echo, not the navigation question.
     if (shape && !switched) {
       if (old && hints?.reviews?.some(row => !old.pending?.includes(row.title))) {
@@ -268,7 +236,7 @@ export async function observeMap(
     if (confirmed && !navigationChanged && !reviews.length) {
       if (!shape) {
         if (confirmed(key, body, old?.content)) continue
-      } else if (old?.content !== current?.print.content) {
+      } else if (old?.content !== current?.content) {
         // Only an actual text change may need the source to verify edit evidence.
         const source = (await shadowIndex(project, [key]))[key]
         if (
@@ -296,18 +264,8 @@ export async function observeMap(
         changes.push(entry)
       continue
     }
-    if (current && legacySwitch) {
-      // Entry-only checkpoints have no body hash. Compare the common file metadata.
-      if (!sameSourceStamp(legacyStamps?.[key], stamp)) changes.push(`${label} (changed)`)
-      for (const review of reviews) changes.push(`${label} — ${review}`)
-      continue
-    }
     if (!old || !current) {
-      // An older checkpoint only knows the whole rendered entry and the file stamp.
-      const reformatted = current && !previous.documents && was === fingerprint(legacyEntry(entry, current))
-      const newSummary = reformatted && current.topics.some(topic => topic.summary) && legacyStamps?.[key] !== stamp
-      if ((was !== hash && !reformatted) || newSummary) changes.push(current ? `${label} (changed)` : entry)
-      else if (!previous.documents && legacyStamps?.[key] && legacyStamps[key] !== stamp) changes.push(`${label} (changed)`)
+      if (was !== hash) changes.push(current ? `${label} (changed)` : entry)
       continue
     }
     const delta = documentDelta(label, old, current, reviews)
@@ -317,7 +275,7 @@ export async function observeMap(
         path: key,
         source: { shape, hints, stamp },
         before: { sections: old.outline?.sections, annotations: old.annotations, addressVersion: old.addressVersion },
-        after: current.print,
+        after: current,
       })
     if (delta) changes.push(delta)
     else if (navigationChanged) changes.push(`${label} (navigation changed)`)
@@ -352,15 +310,7 @@ export async function initialMap(
   suggested?: SuggestionCursor['suggested'],
   fingerprint?: Hash,
 ) {
-  const { prints } = await observeMap(
-    project,
-    undefined,
-    session,
-    project.settings.docs.sources.length ? {} : await docStamps(project),
-    undefined,
-    undefined,
-    fingerprint,
-  )
+  const { prints } = await observeMap(project, undefined, session, undefined, fingerprint)
   if (suggested) prints.suggested = retainPending(suggested, prints.documents)
   return prints
 }
@@ -377,16 +327,14 @@ export async function initialSession(
 }
 
 // Keep transcript I/O behind the cheap stamp and periodic content checks.
-// Hosts may retain an earlier fingerprint format across an upgrade.
 type MapCheck = {
   evidence?: () => ConfirmedEdit | undefined | Promise<ConfirmedEdit | undefined>
-  legacyStamps?: Record<string, string>
   deferred?: DocumentEvents
   fingerprint?: Hash
 }
-export async function currentMap(project: Project, previous: MapPrints, { evidence, legacyStamps, deferred, fingerprint }: MapCheck = {}) {
+export async function currentMap(project: Project, previous: MapPrints, { evidence, deferred, fingerprint }: MapCheck = {}) {
   const stamps = await docStamps(project)
   const same = sameDocumentStamps(project, previous, stamps)
   if ((same && !contentCheck(previous).due) || (await staleLayout(project))) return { prints: previous, note: '' }
-  return observeMap(project, previous, undefined, stamps, await evidence?.(), legacyStamps, fingerprint, deferred)
+  return observeMap(project, previous, undefined, await evidence?.(), fingerprint, deferred)
 }

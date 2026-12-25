@@ -264,10 +264,10 @@ test('a final survives missing or disabled automation, but a new stretch resets 
   expect(await takeHint(port)).toContain('replacement is off')
 })
 
-test('a legacy checkpoint is interpreted once, even when status sees it first', async () => {
+test('a delivered soft reminder retains its identity when status runs before a threshold change', async () => {
   const reading: Reading = { tokens: 600_000, window: 1_000_000, threshold: undefined }
   const { port, kept } = keeper(reading)
-  kept.gauge = { ...letGoGauge(false), base: 10_000, hinted: 600_000 }
+  kept.gauge = { ...letGoGauge(false), base: 10_000, hinted: 600_000, milestone: 'soft' }
   await gaugeStatus(port)
   reading.threshold = 690_000
   expect(await takeHint(port)).toContain('Shift now')

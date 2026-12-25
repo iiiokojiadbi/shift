@@ -49,12 +49,6 @@ export function hintOptions({ soft, progress }: Settings['hints']) {
   return { softHints: soft, progress }
 }
 
-// Interpret a legacy reading once, before another change of model or settings.
-export function identifyHint(gauge: Gauge, final: number): Gauge {
-  if (gauge.hinted === null || gauge.milestone) return gauge
-  return { ...gauge, milestone: gauge.hinted >= final ? 'final' : 'soft' }
-}
-
 // Only a positive boundary inside this reading's window is usable.
 export function measuredThreshold(window: number, value: number | undefined): number | undefined {
   return value !== undefined && Number.isFinite(value) && value > 0 && value <= window ? value : undefined
@@ -71,14 +65,14 @@ export const PROGRESS_PREFIX = 'Context estimate: '
 
 // Keep progress separate from shift milestones. A late sample consumes all the steps it crossed.
 export function contextProgress(gauge: Gauge, reading: Reading) {
-  const { tokens, window, threshold, hintTargets: overrides } = reading
+  const { tokens, window, threshold } = reading
   const limit = threshold ?? window
   const base = gauge.base
   if (!(limit > 0) || base === null || tokens === undefined || tokens < base + PROGRESS_STEP) return { gauge, text: null }
   const progressAt = base + Math.floor((tokens - base) / PROGRESS_STEP) * PROGRESS_STEP
   if (progressAt <= Math.max(gauge.progressAt ?? 0, gauge.offeredProgress ?? 0)) return { gauge, text: null }
   // A reminder consumes this crossing even if the window later changes.
-  const next = { ...identifyHint(gauge, overrides?.final ?? finalAt(limit)), progressAt }
+  const next = { ...gauge, progressAt }
   if (progressAt <= (gauge.hinted ?? 0) || next.milestone === 'final' || !(limit > tokens)) return { gauge: next, text: null }
   const until =
     threshold === null
@@ -99,7 +93,7 @@ export function shiftHint(current: Gauge, reading: Reading): { gauge: Gauge; tex
   const limit = threshold ?? window
   if (!(limit > 0)) return { gauge: current, text: null }
   const targets = hintTargets(limit, overrides, softHints)
-  const gauge = identifyHint(rebased(current, tokens), targets.final)
+  const gauge = rebased(current, tokens)
   if (gauge.base === null) return { gauge: { ...gauge, base: tokens }, text: null }
   if (gauge.offeredHint?.milestone === 'final') return { gauge, text: null }
   const reminder = (milestone: 'soft' | 'final', text: string) => {
@@ -209,7 +203,7 @@ export function renderStatus(current: Gauge, { level, tokens, window, threshold,
   const limit = threshold ?? window
   if (!(limit > 0)) return 'No context window reported yet.'
   const targets = hintTargets(limit, overrides, softHints)
-  const gauge = identifyHint(rebased(current, tokens), targets.final)
+  const gauge = rebased(current, tokens)
   const base = gauge.base ?? tokens
   const final = firstFinal(base, limit, targets.final)
   const lines = [`Used: ${formatK(tokens)} of ${formatK(window)} window; ${automatic(threshold)}.`]
@@ -233,7 +227,7 @@ export const UNASSISTED_HINT = `The harness let the history go by itself, withou
 // The gauge as an adapter keeps it, and what only the harness knows; how it is kept is the core's. A fresh process
 // (a restart, a reload, a resumed session) starts with none of the stretch counted and restores it once.
 export type GaugeKeeper = {
-  // The gauge as kept; null or a gauge of an older version of the mod is completed with the fields added since.
+  // The current history's gauge, if a reading has been recorded.
   read(): Promise<Gauge | null>
   // A change applied to the gauge as it is then: a harness that serializes state changes applies it atomically.
   update(change: (current: Gauge) => Gauge): Promise<void>
@@ -291,10 +285,9 @@ export async function offerHint(keeper: GaugeKeeper) {
       offered.gauge = { ...hint.gauge, offeredRecovery: id }
       return offered.gauge
     }
-    const pending = identifyHint(now, reading.hintTargets?.final ?? finalAt(reading.threshold ?? reading.window))
     // A tool may still deliver a final while a soft reminder is waiting for its prompt.
     const milestone = hint.text.startsWith(PROGRESS_PREFIX) ? undefined : hint.gauge.milestone
-    return { ...pending, offeredHint: { id, milestone }, offeredProgress: hint.gauge.progressAt }
+    return { ...now, offeredHint: { id, milestone }, offeredProgress: hint.gauge.progressAt }
   })
   const { gauge: given, text } = offered
   if (given === undefined || text === undefined) return null
@@ -343,8 +336,6 @@ export async function gaugeStatus(keeper: GaugeKeeper): Promise<string> {
   const reading = await keeper.reading()
 
   const current = complete(await keeper.read())
-  if (current.hinted !== null && !current.milestone && reading.window > 0)
-    await keeper.update(now => identifyHint(now, reading.hintTargets?.final ?? finalAt(reading.threshold ?? reading.window)))
   return renderStatus(current, reading)
 }
 
@@ -367,10 +358,12 @@ async function restore(keeper: GaugeKeeper): Promise<void> {
     const merged = Object.entries(now.growth).reduce((sum, [source, chars]) => addGrowth(sum, source, chars), { ...now, growth })
     const from = now.base ?? base
 
-    const restored = identifyHint(
-      { ...merged, base: from, hinted: now.hinted ?? lastStep(from, reading), whole: true },
-      reading.hintTargets?.final ?? finalAt(reading.threshold ?? reading.window),
-    )
+    const hinted = now.hinted ?? lastStep(from, reading)
+    const restored: Gauge = { ...merged, base: from, hinted, whole: true }
+    if (now.hinted === null && hinted !== null) {
+      const final = reading.hintTargets?.final ?? finalAt(reading.threshold ?? reading.window)
+      restored.milestone = hinted >= final ? 'final' : 'soft'
+    }
     return reading.progress ? contextProgress(restored, reading).gauge : restored
   })
 }

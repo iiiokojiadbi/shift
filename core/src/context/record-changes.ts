@@ -37,9 +37,7 @@ export function recordPrint(project: Project, path: string, text: string, stamp:
   return `${stamp}#${JSON.stringify({ ...outlinePrint(body, knowledgePath(path) && hasAddresses(project)), decisionBudget: budget })}#${recordFingerprint(project, path, text)}`
 }
 
-// Legacy totals included the instructions. They can establish a previous low
-// watermark for a change while disconnected, but must never be cached again.
-function priorOutline(entry: string): (OutlinePrint & { decisionBudget?: OwnerTotals; budget?: OwnerTotals }) | undefined {
+function priorOutline(entry: string): (OutlinePrint & { decisionBudget?: OwnerTotals }) | undefined {
   const start = entry.indexOf('#')
   const end = entry.lastIndexOf('#')
   if (start >= 0 && start < end) return JSON.parse(entry.slice(start + 1, end))
@@ -86,8 +84,7 @@ export async function changedRecords(
       const previous = priorOutline(was)
       const same = was.slice(at + 1) === recordFingerprint(project, path, text)
       budget = same && previous?.decisionBudget ? previous.decisionBudget : await ownerSnapshot(project, text)
-      if (seen && !same && budget)
-        warning = budgetNotice(was ? (previous?.decisionBudget ?? previous?.budget) : { main: 0, worker: 0 }, budget)
+      if (seen && !same && budget) warning = budgetNotice(was ? previous?.decisionBudget : { main: 0, worker: 0 }, budget)
     }
     const entry = recordPrint(project, path, text, stamp, budget)
     now[path] = entry

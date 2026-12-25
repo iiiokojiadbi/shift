@@ -207,7 +207,7 @@ export class Session {
     const session = initial ?? (await sessionSnapshot(project, { refresh: 'observe' }))
     const block = first ? renderSessionFiles(session.files, await taskCounts(project)) : this.loaded
     const edits = await recentEdits(project, { session_id: this.id, transcript_path: this.path }, this.mapOffset)
-    const changes = await observeMap(project, first ? undefined : this.prints, session, this.looks.docs ?? {}, edits.confirmed)
+    const changes = await observeMap(project, first ? undefined : this.prints, session, edits.confirmed)
     if (first && this.prints?.suggested) changes.prints.suggested = retainPending(this.prints.suggested, changes.prints.documents)
     const current = first || retained ? sessionDoctrine(project.settings).doctrine : ''
     const doctrine = retained?.instructions.startsWith(current) ? '' : current
@@ -531,9 +531,7 @@ export class Session {
       const usage = fields(params.tokenUsage)
       const tokens = fields(usage.last).totalTokens
       if (typeof tokens === 'number' && typeof usage.modelContextWindow === 'number' && usage.modelContextWindow > 0) {
-        const next = usageReading(this.reading, this.gauge, tokens, usage.modelContextWindow)
-        this.reading = next.reading
-        this.gauge = next.gauge
+        this.reading = usageReading(tokens, usage.modelContextWindow)
       }
     }
     const transition = this.transition

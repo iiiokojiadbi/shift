@@ -152,7 +152,6 @@ export async function contextFor(input: Fields, project: Project, state: HookSta
     }
   }
   state.docsSettings = docsSettings
-  const legacyStamps = state.looks.docs
   const records = await promptRecords(
     courier,
     true,
@@ -169,7 +168,7 @@ export async function contextFor(input: Fields, project: Project, state: HookSta
   const { confirmed } = await mapEdits()
   state.mapOffset = nextMapOffset
   const reset = fresh && !state.mapOnly
-  const changes = await observeMap(project, reset ? undefined : state.map, session, state.looks.docs ?? {}, confirmed, legacyStamps)
+  const changes = await observeMap(project, reset ? undefined : state.map, session, confirmed)
   await records.delivered()
   if (reset && state.map?.suggested) changes.prints.suggested = retainPending(state.map.suggested, changes.prints.documents)
   if (state.mapOnly && changes.note) notes.push(changes.note)

@@ -17,11 +17,9 @@ export async function observeMap(
   project: Project,
   previous: MapPrints | undefined,
   session: SessionSnapshot | undefined,
-  stamps: Record<string, string>,
   confirmed?: ConfirmedEdit,
-  legacyStamps?: Record<string, string>,
 ) {
-  const update = await compareMap(project, previous, session, stamps, confirmed, legacyStamps, checkpointHash)
+  const update = await compareMap(project, previous, session, confirmed, checkpointHash)
   return wrapUpdate(update)
 }
 

@@ -211,7 +211,7 @@ If settings still name an external map under `[files] shift`, finish importing i
 
 ### Verify and continue
 
-Review old tracker references in user decisions and project-authored map rules, including any local backlog or beads data. Preserve open work, IDs, history and explicit user constraints. Resolve contradictory instructions before switching trackers. Earlier traps, lessons and facts remain readable. No bulk rewrite is required.
+Review old tracker references in user decisions and project-authored map rules, including any local backlog or beads data. Preserve open work, IDs, history and explicit user constraints. Resolve contradictory instructions before switching trackers. Read retired formats in the preserved copy with 0.86.0. Check the new knowledge names and any references to missing records after export.
 
 Repeat `shift_setup(section="migration")`, compare records and retained shifts against the backup and check delivery of any waiting letter for this chat. Check the new map as both roles. Update the board and working letter before resuming the task.
 
@@ -312,7 +312,7 @@ When creating a record with `shift_record`, keep the field labels outside code e
 
 Use a name from `sft records --knowledge`. Every name includes a subject. For earlier formats, see the [offline transition](#update-the-installed-plugin).
 
-For runbooks and experience the generated map shows titles, descriptions and level-two topics. Use `shift_read(name="runbook:build", section="Tests")` for a unique heading and its subtree, or omit the section for the whole record. Older groups keep their names, for example `traps:testing`. Connect either kind to a mapped document and experience to a runbook with [sft link](workspace.md#read-the-context). The map points to each related topic without loading its text or modifying either source. Both paths must be visible to the reader. Check `shift_setup` after a rename. Experience can link to runbooks even with no document sources. For a direct route from a guide to experience, use e.g. `sft link experience:build Check docs/guide.md Check`. The first topic identifies the experience. The last heading is where the map shows the suggestion. No runbook is required.
+For runbooks and experience the generated map shows titles, descriptions and level-two topics. Use `shift_read(name="runbook:build", section="Tests")` for a unique heading and its subtree, or omit the section for the whole record. For example, `experience:testing` names the testing experience record. Connect either kind to a mapped document and experience to a runbook with [sft link](workspace.md#read-the-context). The map points to each related topic without loading its text or modifying either source. Both paths must be visible to the reader. Check `shift_setup` after a rename. Experience can link to runbooks even with no document sources. For a direct route from a guide to experience, use e.g. `sft link experience:build Check docs/guide.md Check`. The first topic identifies the experience. The last heading is where the map shows the suggestion. No runbook is required.
 
 **Mechanisms** save your next stretch from repeating a difficult investigation. Before tracing unfamiliar code, check the map for an existing explanation. If a step is unclear or you verify an exception, refine the same record in place and repeat the verification below. Record one behavior in your own words when following several calls revealed something that would be expensive to rediscover. Skip obvious code and explanations already easy to find. Keep mechanisms self-contained, without documentation links or section hints. Only the title and `about` appear beside the path in the map.
 
@@ -755,7 +755,7 @@ To transfer a project, stop writers and copy the whole `.shift/` directory along
 
 In a project that has not started Shift, every tool but `shift_start` is refused, whatever the harness registered.
 
-Preparation takes only `action="prepare"`. Submitting a shift requires `review="updated"` or `review="no_changes_needed"`. The agent [reviews the affected material](concept.md#the-loop) once for the stretch, including newly verified procedures and pitfalls. Shift validates the supplied value and record formats. The agent judges whether anything is missing. If an upgraded client still shows the old arguments, reload its tools before retrying. A shift accepted by an earlier version can finish with its original metadata.
+Preparation takes only `action="prepare"`. Submitting a shift requires `review="updated"` or `review="no_changes_needed"`. The agent [reviews the affected material](concept.md#the-loop) once for the stretch, including newly verified procedures and pitfalls. Shift validates the supplied value and record formats. The agent judges whether anything is missing. If an upgraded client still shows the old arguments, reload its tools before retrying. Finish outstanding shifts with their original clients before switching versions.
 
 A submission with `letter`, `about` or `action="execute"` is refused before acceptance. Use the opening paragraph of **Where I am** for the description (up to 400 characters).
 

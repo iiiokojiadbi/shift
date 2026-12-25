@@ -37,23 +37,17 @@ export function readyHandover(db: Database, row: Pick<Handover, 'root' | 'dir'>)
 }
 
 const wake = wakeFor('the shift ID below')
-// A wake queued before an upgrade must still pass scope and duplicate checks.
-const legacyWake = 'The shift is done and your letter is above. Continue from "Next".'
-
-export function wakeInput(dir: string, root?: string, message = wake) {
-  const scope = root ? `\n${createHash('sha256').update(root).digest('hex')}` : ''
-  return shiftContext(`${message}\n${dir}${scope}`)
+export function wakeInput(dir: string, root: string) {
+  return shiftContext(`${wake}\n${dir}\n${createHash('sha256').update(root).digest('hex')}`)
 }
 
 export function queuedShift(prompt: string) {
   const body = contextBody(prompt)
   if (body === prompt) return null
-  const [message, dir] = body.split('\n')
-  if ((message !== wake && message !== legacyWake) || !dir || !isSaved(dir)) return null
-  return {
-    dir,
-    matches: (root: string) => prompt === wakeInput(dir, root, message) || prompt === wakeInput(dir, undefined, message),
-  }
+  const [, dir] = body.split('\n')
+  // An obsolete or damaged envelope can never select a waiting letter.
+  if (!dir || !isSaved(dir)) return null
+  return { dir, matches: (root: string) => prompt === wakeInput(dir, root) }
 }
 
 // A client may restart after replacing history but before the MCP process

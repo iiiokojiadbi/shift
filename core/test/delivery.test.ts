@@ -73,32 +73,24 @@ async function setUp(reading: Reading = { tokens: 20_000, window: 1_000_000, thr
   return { project, courier, kept, rows, put }
 }
 
-test('map checks defer edit evidence until needed and upgrade entry-only checkpoints once', async () => {
+test('map checks defer edit evidence until a document changes', async () => {
   const { project } = await setUp()
   const fingerprint = (value: string) => 'host:' + value
   const previous = await initialMap(project, await sessionSnapshot(project), undefined, fingerprint)
-  const legacyStamps = await docStamps(project)
   let checks = 0
   const evidence = async () => {
     checks++
     return undefined
   }
-  const options = { evidence, fingerprint, legacyStamps }
+  const options = { evidence, fingerprint }
   expect((await currentMap(project, previous, options)).prints).toBe(previous)
   expect(checks).toBe(0)
 
-  const legacy = { ...previous, documents: undefined }
-  const restored = await currentMap(project, legacy, options)
-  expect(restored.note).toBe('')
-  expect(restored.prints.map).toEqual(previous.map)
-  expect(restored.prints.documents).toEqual(previous.documents)
-  expect(checks).toBe(1)
-
   await project.store.write(`${ROOT}/docs/a.md`, '# A\n## Updated\n')
-  const changed = await currentMap(project, legacy, options)
+  const changed = await currentMap(project, previous, options)
   expect(changed.note).toContain('docs/a.md')
   expect((await currentMap(project, changed.prints, options)).note).toBe('')
-  expect(checks).toBe(2)
+  expect(checks).toBe(1)
 })
 
 test('tool activity alone never requests another map checkpoint, including after a cold restore', async () => {

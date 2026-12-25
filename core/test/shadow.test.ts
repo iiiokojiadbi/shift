@@ -238,26 +238,13 @@ test('an unnamed boundary keeps later changes out of the previous section for bo
   }
 })
 
-test('restored Shadow observations use the legacy body fingerprints for both recipients', async () => {
+test('restored Shadow observations report just the edited section for both recipients', async () => {
   const { currentMap, initialMap } = await import('../src/context/map-observer')
-  const { textFingerprint } = await import('../src/markdown')
   const p = await fixture()
   const source = '# Guide\n## Intro\nStart\n## End\nFinish'
   await p.store.write('/p/' + path, source)
-  const main = await initialMap(p, await sessionSnapshot(p))
+  const main = structuredClone(await initialMap(p, await sessionSnapshot(p)))
   const worker = await readWorkerContext(p)
-  const outline = {
-    hash: textFingerprint(source),
-    sections: [
-      ['Guide', textFingerprint('')],
-      ['Guide → Intro', textFingerprint('Start')],
-      ['Guide → End', textFingerprint('Finish')],
-    ] as [string, number][],
-  }
-  const doc = main.documents![path]!
-  doc.intro = '0'.repeat(64)
-  doc.outline = outline
-  worker!.watch!.files[path]!.print = outline
   await p.store.write('/p/' + path, source + ' changed')
   const notes = [(await currentMap(p, main)).note, (await readWorkerContext(p, worker?.watch))?.notice]
   for (const note of notes) {

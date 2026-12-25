@@ -434,31 +434,17 @@ test('parallel installed hooks claim a threshold once', async () => {
   expect(outputs.filter(t => t.includes('Shift hint:'))).toHaveLength(1)
 })
 
-test('a resumed profile migrates the last reading without replaying a claimed reminder', async () => {
-  const { hook, root, home, transcript } = await fixture()
+test('a fresh thread never imports loose profile files', async () => {
+  const { hook, home } = await fixture()
   const dir = join(home, 'plugins/data/shift-sessions')
   await mkdir(dir, { recursive: true })
-  const binding = join(dir, `session-${createHash('sha256').update('scope').digest('hex')}.json`)
-  const record = (tokens: number) =>
-    `${JSON.stringify({ payload: { type: 'token_count', info: { model_context_window: 258400, last_token_usage: { total_tokens: tokens } } } })}\n`
-  const first = record(60000) + record(184800)
-  await writeFile(transcript, first)
-  await writeFile(binding, JSON.stringify({ root, hash: 'legacy' }))
-  await writeFile(
-    `${binding}.usage`,
-    JSON.stringify({
-      gauge: { base: 60000, hinted: 184800, growth: {}, whole: false, unassisted: false },
-      reading: { tokens: 184800, window: 258400 },
-      offset: Buffer.byteLength(first),
-    }),
-  )
-  expect(await hook('SessionStart', { source: 'resume' })).not.toContain('Shift hint:')
-  await appendFile(transcript, record(210000))
-  expect(await hook('PostToolUse')).toBe('')
-  expect(await hook('SessionStart', { source: 'compact' })).toContain('Unrelated decision marker')
-  await appendFile(transcript, record(50000) + record(205632))
-  expect(await hook('PostToolUse')).toContain('Shift hint:')
-  expect(await hook('PostToolUse')).toBe('')
+  const { file } = stateFile('scope', dir)
+  await writeFile(file, 'invalid')
+  await writeFile(file + '.usage', 'invalid')
+  expect(await sessionState(file)).toBeUndefined()
+  await hook('SessionStart')
+  expect(await sessionState(file)).toBeDefined()
+  expect(await readFile(file, 'utf8')).toBe('invalid')
 })
 
 test('steering while a tool writes leaves its records and unfinished links for that tool', async () => {
@@ -641,29 +627,18 @@ test('tool activity writes only progress until the map changes and drops old obs
   }
 })
 
-test('a legacy entry-only checkpoint upgrades without repeating the session map', async () => {
-  const { doc, home, hook } = await fixture()
+test('unsupported session checkpoints fail closed', async () => {
+  const { home, hook } = await fixture()
   await hook('SessionStart')
   const { file } = stateFile('scope', join(home, 'plugins/data/shift-sessions'))
-  const state = await sessionState(file)
-  if (!state?.map) throw new Error('Missing checkpoint')
-  delete state.map.documents
-  delete state.mapOffset
   const db = new Database(`${file}.sqlite`)
   try {
     db.exec('DELETE FROM checkpoint')
-    db.query('INSERT INTO checkpoint VALUES (1, ?)').run(JSON.stringify(state))
+    db.query('INSERT INTO checkpoint VALUES (1, ?)').run('{}')
   } finally {
     db.close()
   }
-  await appendFile(doc, '\nDetached edit.\n')
-  const migrated = await hook('UserPromptSubmit')
-  expect(migrated).toContain('docs/example.md` (changed)')
-  expect(migrated).not.toContain('sections:')
-  expect(migrated).not.toContain('Unrelated decision marker')
-  await appendFile(doc, '\nSecond edit.\n')
-  expect(await hook('UserPromptSubmit')).toContain('Setup (changed)')
-  expect(await hook('UserPromptSubmit')).toBe('')
+  await expect(sessionState(file)).rejects.toThrow('Unsupported session checkpoint')
 })
 
 test('unimported frontmatter and callouts do not suppress heading changes', async () => {
@@ -847,11 +822,6 @@ test('one MCP connection follows the hook project for import, edit and knowledge
   }
 })
 
-function previousWake(id: string, root?: string) {
-  const scope = root ? `\n${createHash('sha256').update(root).digest('hex')}` : ''
-  return `<external_shift>\nThe shift is done and your letter is above. Continue from "Next".\n${id}${scope}\n</external_shift>`
-}
-
 test('a late wake keeps the accepted letter and flags edits to the working letter until delivery', async () => {
   const { root, home, hook, rawHook, transcript } = await fixture()
   const session = 'scope'
@@ -895,7 +865,7 @@ test('a late wake keeps the accepted letter and flags edits to the working lette
     transcript,
     `{"type":"response_item","payload":{"type":"message","role":"developer","content":[{"text":${JSON.stringify(received)}}]}}\n`,
   )
-  for (const wake of [prompt, previousWake(id, root), previousWake(id), wakeInput(id)])
+  for (const wake of [prompt, prompt.replace(/\n[a-f0-9]{64}\n/, '\n')])
     expect((await rawHook('UserPromptSubmit', { prompt: wake })).continue).toBe(false)
   expect(saved().receipt).toMatchObject({ session })
   expect(await hook('UserPromptSubmit', { prompt: 'Next turn' })).not.toContain(LETTER.trim())
@@ -917,10 +887,11 @@ test('a queued transition belongs to its project across a root switch with match
     await hook('SessionStart', { cwd, source: 'compact' })
   }
   const prompt = wakeInput(id, root)
-  const legacy = previousWake(id, root)
-  for (const queued of [prompt, legacy])
+  const invalid = prompt.replace('Resume only', 'Old command')
+  for (const queued of [prompt, invalid])
     expect((await rawHook('UserPromptSubmit', { cwd: other.root, prompt: queued })).continue).toBe(false)
-  expect(await hook('UserPromptSubmit', { cwd: root, prompt: legacy })).toContain(LETTER.trim())
+  expect((await rawHook('UserPromptSubmit', { cwd: root, prompt: invalid })).continue).toBe(false)
+  expect(await hook('UserPromptSubmit', { cwd: root, prompt })).toContain(LETTER.trim())
   expect(await hook('UserPromptSubmit', { cwd: other.root, prompt: 'Resume here' })).toContain('second project')
 })
 
@@ -1619,22 +1590,10 @@ test('client ceilings and fork evidence apply before giving a thread its first b
   expect(checkpointRole(await sessionState(same))).toBe('worker')
 })
 
-test('a source change refreshes an entry-only checkpoint without announcing untouched documents', async () => {
-  const { root, doc, home, hook } = await fixture()
+test('a source change leaves untouched documents quiet', async () => {
+  const { root, doc, hook } = await fixture()
   await writeFile(join(root, 'docs/unchanged.md'), '# Example\n\n## Intro\nBody')
   await hook('SessionStart')
-  const { file } = stateFile('scope', join(home, 'plugins/data/shift-sessions'))
-  const state = await sessionState(file)
-  if (!state?.map) throw new Error('Missing checkpoint')
-  delete state.map.documents
-  delete state.map.mode
-  const db = new Database(`${file}.sqlite`)
-  try {
-    db.exec('DELETE FROM checkpoint')
-    db.query('INSERT INTO checkpoint VALUES (1, ?)').run(JSON.stringify(state))
-  } finally {
-    db.close()
-  }
   await writeFile(join(root, '.shift/settings.toml'), 'schema_version = 4\n[files]\nalways = ["details.txt"]\n[docs]\nsources = ["docs"]\n')
   await appendFile(doc, 'Changed text.\n')
   const notice = await hook('UserPromptSubmit')

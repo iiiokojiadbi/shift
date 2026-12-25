@@ -4,10 +4,8 @@ import { createInterface } from 'node:readline'
 import {
   contextProgress,
   DEFAULT_SETTINGS,
-  finalAt,
   FRESH_GAUGE,
   type Gauge,
-  identifyHint,
   letGoGauge,
   type Reading,
   renderStatus,
@@ -77,14 +75,8 @@ function windowTargets(window: number) {
   }
 }
 
-export function usageReading(previous: Reading, gauge: Gauge, tokens: number, window: number) {
-  const reading: Reading = { tokens, window, threshold: undefined, hintTargets: windowTargets(window) }
-  // Migrate the claimed reminder against the old window. Older single-target checkpoints
-  // used a lower final target, but never issued a soft reminder in that window.
-  const old = previous.window || window
-  const targets = windowTargets(old)
-  const final = targets?.soft === null ? 0 : (targets?.final ?? finalAt(old))
-  return { reading, gauge: identifyHint(gauge, final) }
+export function usageReading(tokens: number, window: number): Reading {
+  return { tokens, window, threshold: undefined, hintTargets: windowTargets(window) }
 }
 
 export function freshSample(): Sample {
@@ -151,7 +143,7 @@ export async function sample(
           const info = fields(payload.info)
           const tokens = fields(info.last_token_usage).total_tokens
           if (typeof tokens !== 'number' || typeof info.model_context_window !== 'number' || info.model_context_window <= 0) continue
-          Object.assign(state, usageReading(state.reading, state.gauge, tokens, info.model_context_window))
+          state.reading = usageReading(tokens, info.model_context_window)
           state.reading.level = level
           measured = true
           // Intermediate rows can start a stretch. Only the last one can deliver a reminder.
