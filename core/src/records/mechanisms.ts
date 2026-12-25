@@ -1,3 +1,4 @@
+import { linkNotice } from '../context/link-notices'
 import { sourceAccess, workerAccess } from '../documents/access'
 import { DIR, GLOSSARY, KNOWLEDGE } from '../layout'
 import { archiveCall } from '../project/archive'
@@ -45,11 +46,11 @@ export async function mechanismStatus(project: Project, path: string, text: stri
 }
 
 // The resolved source, not the selector used to open it, determines the warnings.
-export async function readNotice(project: Project, path: string, text: string, range?: ReadRange | ReadRange[]) {
+export async function readNotice(project: Project, path: string, text: string, range?: ReadRange | ReadRange[], worker = false) {
   const marks = await annotationNotice(project, path, range)
   if (!path.startsWith(KNOWLEDGE + '/') && path !== GLOSSARY) return marks
   const notice = marks + (await sourceNotice(project, path, text, range))
-  if (!isMechanism(path)) return notice
+  if (!isMechanism(path)) return path.startsWith(KNOWLEDGE + '/') ? notice + (await linkNotice(project, path, text, range, worker)) : notice
   const status = await mechanismStatus(project, path, text)
   if (status.state === 'match') return notice
   const issues = [

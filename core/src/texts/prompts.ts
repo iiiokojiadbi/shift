@@ -119,7 +119,7 @@ ${tools ? OPEN_RECORDS : 'Work from the supplied records. Tell the main agent if
 
 ${tools && managed ? MAPPED_READING + '\n\n' : ''}${tools && managed === 'shadow' ? SHADOW_READING : ''}${docs}
 
-If a file or folder description is missing or outdated, report the path, what you verified and suggested wording to the main agent. Only main manages asset and manual path descriptions.
+If a file or folder description is missing or outdated, report the path, what you verified and suggested wording to the main agent. Only main manages asset and manual path descriptions. Check advice behind an unresolved ↳ link before use. Report the link ID and evidence to main.
 
 ### Cases and epics
 

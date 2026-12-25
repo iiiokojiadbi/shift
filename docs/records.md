@@ -255,6 +255,12 @@ Record a procedure or pitfall as soon as you verify something another agent woul
 
 For a runbook, identify the trigger, the steps that matter and an observable success check. For experience, describe how to recognize the problem and what you verified resolves it. For example, a procedure for checking a package can link to experience about a resumed session showing old instructions. If every check now needs a fresh session, make that a step in the procedure and remove the duplicate advice.
 
+When a ↳ link stops resolving, check the advice and the reason for the link separately. An ordinary `shift_read` of the affected knowledge topic or its children includes a warning with link IDs. A numbered read preserves the original lines. Each observer receives a short notice when a link breaks or resolves again. Helpers report visible issues to main. A returning path can contain different advice.
+
+Shift preparation counts all unresolved links and groups them by knowledge record. When the startup snapshot is available, the new count includes current issues whose IDs were outside the unresolved set at the start of this stretch. Refreshing the map or reading a warning leaves that baseline intact. A new stretch starts a new comparison. Preparation never requires fixing links to shift.
+
+Use [the link review commands](workspace.md#read-the-context) or `shift_setup()` for details. Inspect links affected by your changes and check the evidence before using the advice. If the target may be on another branch or outside current access, preserve the link and record what would allow a recheck. Reading or acknowledging a notification cannot clear a broken link.
+
 Follow the project’s conventions. A new page should tell readers when it applies. Group instructions by task, with the starting conditions, action, observable result and any exception that changes the decision. Keep reference values near their limits. Verify the page still makes sense in a clean checkout. Shadow Docs stores navigation outside project files.
 
 On a substantive edit, replace the affected claim in place. Keep useful search terms, verified exceptions and working links. Recheck dependent examples, commands and outcomes. Distinguish the expected result from what you observed. Remove disproved warnings. Check the title and summary again if the meaning changed, and check affected links and bindings after a rename. A typo needs only a local correction.

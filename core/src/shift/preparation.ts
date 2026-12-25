@@ -1,4 +1,6 @@
 import { measuredThreshold } from '../context/hint'
+import { pendingLinks } from '../context/link-notices'
+import type { MapUpdate } from '../context/map-reads'
 import { reviewTargets } from '../context/suggestions'
 import { workerAccess } from '../documents/access'
 import { mapInventory } from '../documents/entries'
@@ -12,7 +14,7 @@ import { preparedLetter } from '../texts/doctrine'
 import { missingDescriptions, PREPARE_REVIEW, remainingAdvice } from '../texts/preparation'
 import type { Reading } from '../types'
 
-async function documents(p: Project) {
+async function documents(p: Project, inventorySnapshot?: Awaited<ReturnType<typeof shadowInventory>>) {
   const { docs } = p.settings
   if (!docs.shadow.length) {
     if (!docs.dirs.length) return 'Documents: no mapped sources.'
@@ -22,7 +24,8 @@ async function documents(p: Project) {
     for (const path of paths) if (await visible(path)) count++
     return `Managed documents: ${count}.`
   }
-  const { snapshot: index, assets } = await shadowInventory(p, 'review')
+  if (!inventorySnapshot) return 'Document check unavailable.'
+  const { snapshot: index, assets } = inventorySnapshot
   const inventory = await mapInventory(p, assets)
   let count = 0,
     missing = 0,
@@ -104,7 +107,7 @@ async function sources(p: Project) {
 
 // Only an explicit preparation inspects the project. It cannot accept a shift,
 // advance an observer, change a hint or confirm an explanation.
-export async function prepareShift(p: Project, reading?: () => Promise<Reading>, level: 2 | 3 = 3) {
+export async function prepareShift(p: Project, reading?: () => Promise<Reading>, level: 2 | 3 = 3, update?: MapUpdate) {
   const sample = await reading?.().catch(() => undefined)
   const threshold = sample && measuredThreshold(sample.window, sample.threshold ?? undefined)
   const tokens = sample?.tokens
@@ -117,7 +120,10 @@ export async function prepareShift(p: Project, reading?: () => Promise<Reading>,
   else {
     const board = await p.store.read(`${p.root}/${BOARD}`).catch(() => null)
     lines.push(`Board: ${board === null ? 'missing or unavailable' : board.trim() === EMPTY_BOARD.trim() ? 'empty' : 'present'}.`)
-    lines.push(await documents(p).catch(() => 'Document check unavailable.'))
+    const inventory = p.settings.docs.shadow.length ? await shadowInventory(p, 'review').catch(() => undefined) : undefined
+    lines.push(await documents(p, inventory).catch(() => 'Document check unavailable.'))
+    const links = await pendingLinks(p, inventory?.snapshot, update).catch(() => 'Knowledge link check unavailable.')
+    if (links) lines.push(links)
     const pending = await pendingAnnotations(p).catch(() => null)
     if (pending !== '') lines.push(pending ?? 'Annotation check unavailable.')
     lines.push(await knowledge(p).catch(() => 'Knowledge count unavailable.'))

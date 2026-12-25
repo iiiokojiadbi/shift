@@ -1852,6 +1852,163 @@ async function addressing(name: string, path = 'docs/guide.md') {
   }
 }
 
+test('knowledge link review distinguishes a new break from an old one after a map refresh', async () => {
+  const { changeLink } = await import('../../../workspace/knowledge-links')
+  const { root, path, write } = await addressing('review-links')
+  const file = '.shift/knowledge/traps-demo.md'
+  const name = 'traps:demo'
+  const topic = 'Edits'
+  const nested = 'The script stopped on the third replacement'
+  await applyText(root, name, TRAPS + '\n\n## Other\n\n### Another case\n\n**Cause.** Another.\n\n**Do.** Retry.')
+  await write('# Guide\n## First\n## Second')
+  const add = async (section: string) =>
+    ((await changeLink(await project(root), 'add', { file, topic, document: path, section })) as { id: string }).id
+  const first = await add('First')
+  const second = await add('Second')
+  await write('# Guide\n## Second')
+  const p = await project(root)
+  let prints = await initialMap(p, await sessionSnapshot(p))
+  let cursor = prints.cursor
+  const updateMap: import('../../../core/src').MapUpdate = async change => {
+    cursor = change(cursor)
+  }
+  const prepare = async () => {
+    const tool = TOOLS.find(row => row.name === 'shift')!
+    const reply = await tool.run({ action: 'prepare' }, { ...main(() => project(root)), level: 3, updateMap })
+    if ('deny' in reply) throw Error(reply.deny)
+    return reply.result
+  }
+  const sub = await readWorkerContext(p)
+  const expected = 'Knowledge links: 1 unresolved, 0 new since startup. traps:demo (1)'
+  expect(await prepare()).toContain(expected)
+  expect(await prepareShift(p)).not.toContain('new since startup')
+  const map = TOOLS.find(row => row.name === 'shift_read')!
+  const refresh = async (full: boolean) => map.run({ name: 'map', full }, { ...main(() => project(root)), updateMap })
+  await refresh(true)
+  expect(await prepare()).toContain(expected)
+
+  await write('# Guide\n## First')
+  const now = await currentMap(await project(root), prints)
+  prints = now.prints
+  const worker = await readWorkerContext(await project(root), sub!.watch)
+  for (const notice of [now.note, worker!.notice]) {
+    expect(notice).toContain('Knowledge links unresolved: ' + second)
+    expect(notice).toContain('Knowledge links resolve again: ' + first)
+  }
+  expect(worker!.notice).not.toContain('sft links')
+  expect((await currentMap(await project(root), prints)).note).toBe('')
+  expect((await readWorkerContext(await project(root), worker!.watch))!.notice).toBe('')
+  await refresh(false)
+  for (let i = 0; i < 2; i++) expect(await prepare()).toContain('1 unresolved, 1 new since startup')
+  const warning = 'Unresolved knowledge links: ' + second
+  expect(await edit(root, { name, section: topic })).toContain(warning)
+  expect(await edit(root, { name, section: nested })).toContain(warning)
+  expect(await edit(root, { name, section: 'Other' })).not.toContain(warning)
+  expect(await edit(root, { name, sections: [topic, 'Other'] })).toContain(warning)
+  expect(await edit(root, { name, numbered: true })).not.toContain(warning)
+  const addresses = native.query<any>(root, { action: 'address-view', paths: [file] })
+  const record = addresses.rows.find((row: { path: string }) => row.path === file)
+  const id = record.number + String.fromCharCode(97 + record.slots.findIndex((slot: { title: string }) => slot?.title === topic))
+  expect(await edit(root, { ids: [id] })).toContain(warning)
+  const replacement = await project(root)
+  const fresh = await initialMap(replacement, await sessionSnapshot(replacement))
+  cursor = fresh.cursor
+  expect(await prepare()).toContain(expected)
+
+  const cli = (...args: string[]) =>
+    execFileSync('bun', [join(import.meta.dir, '../../../workspace/cli.mjs'), 'links', ...args], {
+      cwd: root,
+      encoding: 'utf8',
+      env: { ...outsideTerminalEnv(), HOME: root, USERPROFILE: root },
+    })
+  expect(cli('--review')).toContain(path + ' · links: 1 · topics: 1')
+  expect(cli('--review', path)).toContain(second)
+  expect(cli('--review', name)).not.toContain(first + ' ')
+  expect(JSON.parse(cli('--review', '--json'))).toEqual(JSON.parse(cli('--json')).filter((row: { problem: string }) => row.problem))
+  await changeLink(await project(root), 'remove', { id: second })
+  expect(await prepare()).not.toContain('Knowledge links:')
+  expect(cli('--review')).toContain('No unresolved knowledge links.')
+  expect((await currentMap(await project(root), prints)).note).not.toContain('resolve again')
+}, 20000)
+
+test('a knowledge read checks only linked Shadow documents and skips the scan for a runbook target', async () => {
+  const { changeLink } = await import('../../../workspace/knowledge-links')
+  const { root, path, write } = await addressing('link-scope')
+  const name = 'traps:demo'
+  await applyText(root, name, TRAPS)
+  await applyText(
+    root,
+    'runbook:check',
+    '---\nkind: runbook\nabout: A procedure.\n---\n# Guide\n## Use\n<!-- shift:summary Check a task. -->\nRun it.',
+  )
+  await write('# Guide')
+  await writeFile(join(root, 'docs/other.md'), '# Other')
+  const add = async (document: string) =>
+    changeLink(await project(root), 'add', { file: '.shift/knowledge/traps-demo.md', topic: 'Edits', document })
+  await add('.shift/knowledge/runbook-check.md')
+  const paths: string[][] = []
+  const read = async () => {
+    const p = await loadProject(
+      {
+        ...nodeStore,
+        archive: async (dir, input) => {
+          const request = JSON.parse(input)
+          if (request.action === 'shadow-list') paths.push(request.paths)
+          return native.run(dir, input)
+        },
+      },
+      root,
+      'observer',
+    )
+    const reply = await registerSub(p).run(
+      TOOLS.find(t => t.name === 'shift_read')!,
+      { name },
+    )
+    expect(reply).toMatchObject({ result: expect.stringContaining('## Edits') })
+  }
+  await read()
+  expect(paths).toEqual([])
+  await add(path)
+  await read()
+  expect(paths).toEqual([[path]])
+}, 10000)
+
+test('knowledge link notices respect helper visibility and recover after a missing file returns', async () => {
+  const { changeLink } = await import('../../../workspace/knowledge-links')
+  const { root, path, file, write } = await addressing('link-visibility')
+  const name = 'traps:demo'
+  await applyText(root, name, TRAPS)
+  await write('# Guide')
+  const { id } = (await changeLink(await project(root), 'add', {
+    file: '.shift/knowledge/traps-demo.md',
+    topic: 'Edits',
+    document: path,
+  })) as { id: string }
+  const profile = { tools: false, notifyChanges: true }
+  const context = await readWorkerContext(await project(root), undefined, profile)
+  await rm(file)
+  const missing = await readWorkerContext(await project(root), context!.watch, profile)
+  expect(missing?.notice).toContain('Knowledge links unresolved: ' + id)
+  expect(missing?.notice).not.toMatch(/shift_setup|sft links/)
+  const read = async () =>
+    await registerSub(await project(root)).run(
+      TOOLS.find(row => row.name === 'shift_read')!,
+      { name },
+    )
+  expect(await read()).toMatchObject({ result: expect.stringContaining('Unresolved knowledge links: ' + id) })
+  const settings = join(root, '.shift/settings.toml')
+  const initial = await readFile(settings, 'utf8')
+  await writeFile(settings, '[docs]\ndirs=[]\nshadow=["docs"]\nexclude=["' + path + '"]\n')
+  const hidden = await readWorkerContext(await project(root), missing!.watch, profile)
+  expect(hidden?.notice).not.toContain(id)
+  expect(await read()).toMatchObject({ result: expect.not.stringContaining(id) })
+  await writeFile(settings, initial)
+  await write('# Guide')
+  const back = await readWorkerContext(await project(root), missing!.watch, profile)
+  expect(back?.notice).toContain('Knowledge links resolve again: ' + id)
+  expect(await read()).toMatchObject({ result: expect.not.stringContaining(id) })
+}, 10000)
+
 test('Shadow notices abbreviate a collapsed document without changing its address or checkpoint', async () => {
   const { root, path, write, read, outline } = await addressing('long-notice')
   const original = '# Guide\n\n' + 'Details 🐙 '.repeat(2000) + 'PrivateTail379\n\n## Checks\nVerify'

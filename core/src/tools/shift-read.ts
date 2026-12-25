@@ -162,7 +162,7 @@ async function readNamed(p: Project, raw: Record<string, unknown>, call: ReadAcc
   }
   const prefix = revision ? `${revision}\n` : editable ? `File-backed record: ${diskPath(p, path)}\n` : ''
   const selection = readSelection(text, raw)
-  const notice = !raw.numbered && (knowledge || name === 'glossary') ? await readNotice(p, path, text, selection.ranges) : ''
+  const notice = !raw.numbered && (knowledge || name === 'glossary') ? await readNotice(p, path, text, selection.ranges, worker) : ''
   return { path, text: prefix + notice + selection.body }
 }
 
@@ -208,7 +208,7 @@ async function readOne(project: Project, call: ReadAccess, raw: Record<string, u
     const source = await mappedSource(project, path, !call.subagent && call.role === 'main' ? 'main' : 'worker')
     const range = raw.section === undefined ? undefined : sectionRange(source.text, raw.section, source.shadow, source.hints)
     const body = range ? source.text.split('\n').slice(range.first, range.after).join('\n').trimEnd() : source.text
-    result = (await readNotice(project, resolved, source.text, range)) + body
+    result = (await readNotice(project, resolved, source.text, range, call.role !== 'main' || !!call.subagent)) + body
   }
   return { path: resolved, text: result, ...(raw.section === undefined ? {} : { heading: raw.section }) }
 }
@@ -221,7 +221,7 @@ async function readAddresses(project: Project, ids: string[], partial: boolean, 
   const rows = await addressedReads(project, targets, { role, partial, checkRead: call.checkRead })
   const blocks = new Map<string, ReadBlock>()
   for (const { id, label, fullText, range, ...block } of rows) {
-    block.text = (await readNotice(project, block.path, fullText, range)) + block.text
+    block.text = (await readNotice(project, block.path, fullText, range, role === 'worker')) + block.text
     blocks.set(id, { label, ...block })
   }
   return blocks

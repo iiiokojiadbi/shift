@@ -335,7 +335,24 @@ export async function execute() {
     if (!values.json) return result.url
   } else if (key === 'links') {
     const { links } = await linkView(project)
-    result = links.filter(row => !rest.length || [row.file, row.document].includes(knowledgePath(rest[0])))
+    const path = rest.length ? knowledgePath(rest[0]) : undefined
+    result = links.filter(row => (!values.review || row.problem) && (!path || row.file === path || row.document === path))
+    if (values.review && !values.json) {
+      if (!result.length) return 'No unresolved knowledge links.'
+      if (!path) {
+        const targets = new Map()
+        for (const row of result) {
+          const group = targets.get(row.document) ?? { count: 0, topics: new Set() }
+          group.count++
+          group.topics.add(JSON.stringify([row.file, row.topic]))
+          targets.set(row.document, group)
+        }
+        return [
+          `Unresolved links: ${result.length}. Inspect one target with sft links --review PATH.`,
+          ...Array.from(targets, ([file, group]) => `${knowledgeLabel(file)} · links: ${group.count} · topics: ${group.topics.size}`),
+        ].join('\n')
+      }
+    }
     if (!values.json)
       return (
         result

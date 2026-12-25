@@ -149,7 +149,7 @@ export const commands = {
     'sources src/auth.ts package.json',
   ],
   source: ['--from FILE [--revision REV]', 'Preview a source binding and confirm after verification', 0, 0, 'source --from -'],
-  links: ['[PATH]', 'List knowledge links and unresolved headings', 0, 1, 'links .shift/knowledge/runbook-releases.md'],
+  links: ['[PATH] [--review]', 'List knowledge links and unresolved headings', 0, 1, 'links .shift/knowledge/runbook-releases.md'],
   link: [
     'KNOWLEDGE TOPIC TARGET [SECTION]',
     'Suggest a knowledge topic from a document or runbook',
@@ -171,6 +171,7 @@ export const commands = {
 export const fields = ['title', 'description', 'source', 'criteria', 'decision', 'summary', 'status', 'kind', 'parent']
 export function optionsFor(key) {
   if (key === 'backup enable') return ['history', 'letters']
+  if (key === 'links') return ['review']
   if (key === 'annotations') return ['review', 'after']
   if (key === 'sources') return ['focus']
   if (key === 'source') return ['from', 'revision']
@@ -313,6 +314,8 @@ export function help(key = '') {
         ? 'FILE   Read the comment instead of TEXT. Use - for stdin.'
         : 'FILE   Read the description from Markdown. Use - for stdin.'
     if (name === 'revision' && key === 'case comment') return 'N   Only with --reply. Verify the comment number at this revision.'
+    if (name === 'review' && key === 'links')
+      return '   Group unresolved links by target. Supply a path or knowledge name for details. JSON keeps individual rows.'
     if (name === 'review') return '   List marks needing review instead of selecting a path.'
     if (name === 'after') return 'N   Continue after annotation number N in the current results.'
     if (name === 'status') return `STATUS   ${statuses.join(' | ')}`
@@ -372,6 +375,7 @@ const examples = {
     'sft shadow-cleanup --revision REV',
     'Review other markup separately. After interruption, preview again.',
   ],
+  links: ['sft links --review', 'sft links --review docs/guide.md', 'sft links --review --json'],
   link: [
     'Choose exact, unique ## headings. Use sft map --json for full paths. Omit SECTION for the entire target.',
     'Connect experience to a runbook, or either kind to a mapped document.',

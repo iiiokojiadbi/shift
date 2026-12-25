@@ -158,7 +158,7 @@ const ROWS: readonly Row[] = [
       if (raw.action === 'prepare') {
         if (raw.after !== undefined || raw.review !== undefined || raw.letter !== undefined || raw.about !== undefined)
           return { deny: 'Use shift(action="prepare") alone. No shift requested.' }
-        return { result: await prepareShift(await call.project(), call.reading, call.level) }
+        return { result: await prepareShift(await call.project(), call.reading, call.level, call.updateMap) }
       }
       if (raw.action !== undefined && raw.action !== 'execute')
         return { deny: 'Use prepare alone or omit action and pass after and review.' }

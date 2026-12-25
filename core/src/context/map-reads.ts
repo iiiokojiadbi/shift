@@ -6,7 +6,13 @@ import { agentName } from '../records/names'
 
 // The observer tracks file changes. This cursor tracks only map entries returned
 // to one history. No source text or former hint bodies go into the checkpoint.
-export type MapCursor = { hashes: Record<string, number>; missing: string[]; unseen?: string[]; assetRoots?: string[] }
+export type MapCursor = {
+  initialLinkIssues?: string[]
+  hashes: Record<string, number>
+  missing: string[]
+  unseen?: string[]
+  assetRoots?: string[]
+}
 export type MapUpdate = (change: (current?: MapCursor) => MapCursor | undefined) => Promise<void>
 
 // A manually listed root file can have the same name as a mark or a cursor key.
@@ -218,7 +224,8 @@ export async function readMap(
   let result = missing ? select(entries, requested) : text || 'No map entries.'
   if (!update) return result
   await update(previous => {
-    if (full || (!previous && !missing)) return { hashes: current, missing: [] }
+    const start = previous?.initialLinkIssues ? { initialLinkIssues: previous.initialLinkIssues } : {}
+    if (full || (!previous && !missing)) return { ...start, hashes: current, missing: [] }
     const before = previous?.hashes ?? {}
     const gaps = new Set(previous?.missing ?? [])
     const unseen = new Set(previous?.unseen ?? [])
@@ -260,7 +267,7 @@ export async function readMap(
     result = lines.join('\n\n') || 'Map is up to date.'
     if (gaps.size) result += '\n' + gaps.size + ' folded entries. Use missing with a path, folder/ or "*".'
     if (!lines.length && previous && gaps.size === previous.missing.length) return previous
-    return { hashes: current, missing: [...gaps], unseen: [...unseen], ...(assetRoots.length ? { assetRoots } : {}) }
+    return { ...start, hashes: current, missing: [...gaps], unseen: [...unseen], ...(assetRoots.length ? { assetRoots } : {}) }
   })
   return result
 }

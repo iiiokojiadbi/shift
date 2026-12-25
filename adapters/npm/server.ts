@@ -541,7 +541,7 @@ const plugin: Definition = {
             // A later edit may take over the file observation without
             // delivering this reminder. Keep its retry independent of the file.
             const proposal: WorkerOffer = { messageID: event.messageID, notice: block.notice, patch }
-            if (editor) proposal.reservedUntil = Date.now() + ADMISSION_WAIT
+            if (editor || patch.linkIssues) proposal.reservedUntil = Date.now() + ADMISSION_WAIT
             for (const [path, titles] of Object.entries(patch.suggested)) {
               const old = watch.files[path]
               const file = patch.files[path]

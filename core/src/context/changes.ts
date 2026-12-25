@@ -13,6 +13,7 @@ import { documentationSwitch } from '../texts/prompts'
 import { noticeHeading } from '../texts/suggestions'
 import type { SessionFile } from '../types'
 import type { WorkerProfile } from './instructions'
+import { observeLinks } from './link-notices'
 import type { MapCursor } from './map-reads'
 import { changeSuggestions, type DocumentEvents, retainPending, shownReviews, type SuggestionCursor, type Suggestions } from './suggestions'
 
@@ -103,6 +104,7 @@ export function sameDocumentBody(before: OutlinePrint, after: OutlinePrint) {
 export type NavigationReceipt = AddressWatch & ({ previous: number; next: number; hints: ShadowHints } | { previous?: undefined })
 export type WorkerWatch = SuggestionCursor & {
   cursor?: MapCursor
+  linkIssues?: string[]
   root: string
   replaced?: true
   mode?: MapMode
@@ -294,7 +296,9 @@ export async function workerChanges(
     }
   }
   await addAddresses(project, rows, addresses, profile === 'context' ? 'Ask the main agent for current addresses.' : undefined)
-  const watch: WorkerWatch = { root: project.root, files, mode }
+  const links = await observeLinks(project, snapshot, old ? previous?.linkIssues : undefined, true)
+  rows.push(...links.lines)
+  const watch: WorkerWatch = { root: project.root, files, mode, linkIssues: links.issues }
   if (old && previous?.cursor) watch.cursor = previous.cursor
   if (sameProject && previous.suggested) watch.suggested = retainPending(previous.suggested, files)
   if (sameProject && previous.introPending) watch.introPending = true
@@ -306,6 +310,7 @@ export async function workerChanges(
   // visible path that became private must still be retired from the checkpoint.
   const persistWatch =
     !!advice ||
+    JSON.stringify(previous?.linkIssues) !== JSON.stringify(links.issues) ||
     watch.suggested !== previous?.suggested ||
     !old ||
     rows.length > 0 ||

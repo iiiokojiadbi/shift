@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, expect, onTestFinished, setSystemTime, test } from 'bun:test'
 import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { BOARD, LETTER, OWNER } from '../../../core/test/data'
+import { BOARD, LETTER, OWNER, TRAPS } from '../../../core/test/data'
 import { sessionLimits } from '../opencode/limits'
 import plugin from '../server'
 import { nodeStore } from '../store'
@@ -1690,6 +1690,52 @@ test('a main reminder can enter history without its neighboring record notice', 
   expect(result).toContain('`decisions` changed')
   expect(await h.tool()).not.toContain('`decisions` changed')
 })
+test('a worker retries cancelled link notices and remembers accepted losses and returns', async () => {
+  const root = await scratch('worker-link')
+  const history = new Map<string, OwnerMessage[]>()
+  const host = await setup(root, new Map(), 0, { parentOf: id => (id === 'child' ? 'main' : null), history })
+  try {
+    await host.tools.get('shift_start')!.execute({}, { sessionID: 'main' })
+    const file = '.shift/knowledge/traps-demo.md'
+    const document = 'docs/guide.md'
+    await mkdir(join(root, '.shift/knowledge'), { recursive: true })
+    await mkdir(join(root, 'docs'), { recursive: true })
+    await writeFile(join(root, file), TRAPS)
+    await writeFile(join(root, document), '# Guide')
+    const { id } = native.query<{ id: string }>(root, { action: 'link-add', file, document, topic: 'Edits', section: '' })
+    await host.context('child')
+    const run = async (messageID: string) => {
+      const prompt = { text: 'go' }
+      await host.send('prompt', { sessionID: 'child', messageID, prompt })
+      return prompt.text
+    }
+    await rm(join(root, document))
+    const duringAdmission = async () => {
+      const call = { sessionID: 'child', tool: 'read', input: {}, status: 'completed', result: { content: 'ok' } }
+      await host.send('execute.after', call)
+      expect(JSON.stringify(call.result)).not.toContain('Knowledge links')
+    }
+    const first = await run('one')
+    expect(first).toContain('Knowledge links unresolved: ' + id)
+    await host.enqueue('child', 'one', first)
+    await duringAdmission()
+    await host.notify('session.inbox.cancelled', 'child', { inboxID: 'one' })
+    const retry = await run('two')
+    expect(retry).toContain('Knowledge links unresolved: ' + id)
+    await host.enqueue('child', 'two', retry)
+    await duringAdmission()
+    history.set('child', [ownerMessage('two', retry)])
+    expect(await run('three')).toBe('go')
+    await writeFile(join(root, document), '# Guide')
+    const restored = await run('four')
+    expect(restored).toContain('Knowledge links resolve again: ' + id)
+    history.set('child', [ownerMessage('four', restored)])
+    expect(await run('five')).toBe('go')
+  } finally {
+    await host.close()
+  }
+})
+
 test('a cancelled worker prompt leaves the notice for a retry or the active tool', async () => {
   const root = await scratch('worker-admit')
   const storage = new Map<string, unknown>()

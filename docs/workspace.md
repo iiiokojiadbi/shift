@@ -245,9 +245,13 @@ sft link .shift/knowledge/runbook-releases.md "Prepare the release" docs/develop
 sft link .shift/knowledge/experience-releases.md Releasing .shift/knowledge/runbook-releases.md "Publish the npm release"
 sft link .shift/knowledge/experience-build.md Cache .shift/docs/build.md
 sft links .shift/knowledge/runbook-releases.md
+sft links --review
+sft links --review docs/development.md
 sft links --json
 sft unlink k-1
 ```
+
+Use `sft links --review` for counts by target, then supply a path or knowledge name to see individual IDs, topics and reasons. With `--json` the result stays an array of individual rows. Each group can include several unrelated reasons to follow a link. Check them separately. A missing or inactive document can be temporarily unavailable.
 
 Use the ID from your own list for removal. Adding the same link twice returns its existing ID. If a file or section disappears, inspect the unresolved connection with `sft links`, add the corrected link and remove the stale one. The metadata stays in the project's private history database.
 
