@@ -144,6 +144,7 @@ declare module 'claude-code' {
       | { link: string }
       | { annotation: string }
       | { annotation: 'at'; path: string; after?: string }
+      | { annotation: 'at'; name: 'glossary'; after?: string }
       | { annotation: 'review'; after?: string }
       | { name: 'map'; full?: boolean; missing?: string }
       | { path: string; section?: string; numbered?: boolean }

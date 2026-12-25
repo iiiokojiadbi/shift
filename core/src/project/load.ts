@@ -21,6 +21,8 @@ import { queueUpgrade, UPGRADE_MARK } from './upgrade'
 // A settings file that does not parse leaves the mod on with the defaults — turning it off by a typo would be silent —
 // and its problem is told to the owner at the session's start and refuses a shift until the owner fixes it.
 export type Project = {
+  // Prospective startup writes for a read-only preview, keyed by project path.
+  previewDocuments?: Map<string, string>
   upgradeMark?: boolean
   actor?: string | undefined
   // Some hosts scope delivery receipts to a branch or a particular accepted shift.

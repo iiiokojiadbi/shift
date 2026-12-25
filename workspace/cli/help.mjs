@@ -99,7 +99,7 @@ export const commands = {
     2,
     'decisions temporary "Keep the old path" --group Storage --until "Migration is verified"',
   ],
-  records: ['[NAME]', 'List or read current Shift records', 0, 1, 'records BOARD.md'],
+  records: ['[NAME | --knowledge]', 'List or read current Shift records', 0, 1, 'records BOARD.md'],
   'glossary-export': [
     '[--revision REV]',
     'Preview the private glossary or copy reviewed terms to project GLOSSARY.md and select it',
@@ -133,9 +133,9 @@ export const commands = {
     0,
     'shadow-cleanup',
   ],
-  map: ['', 'Read the documentation map', 0, 0, 'map'],
+  map: ['[--startup main|worker]', 'Read the documentation map', 0, 0, 'map'],
   annotations: [
-    'PATH | --review',
+    'PATH | --glossary | --review',
     'List shared marks on a file or marks needing review. Use sft sources for source bindings.',
     0,
     1,
@@ -170,9 +170,11 @@ export const commands = {
 }
 export const fields = ['title', 'description', 'source', 'criteria', 'decision', 'summary', 'status', 'kind', 'parent']
 export function optionsFor(key) {
+  if (key === 'records') return ['knowledge']
+  if (key === 'map') return ['startup']
   if (key === 'backup enable') return ['history', 'letters']
   if (key === 'links') return ['review']
-  if (key === 'annotations') return ['review', 'after']
+  if (key === 'annotations') return ['glossary', 'review', 'after']
   if (key === 'sources') return ['focus', 'review']
   if (key === 'source') return ['from', 'revision']
   if (key === 'docs review') return ['from', 'search']
@@ -245,6 +247,9 @@ const sections = [
 const hints = {
   focus: '       Show only selected Shadow Code starting points.',
   toc: '       Remove existing contents lists only. Preview first.',
+  glossary: '   List marks on the active glossary, including individual terms.',
+  knowledge: '   List knowledge names only. Open one with sft document NAME [HEADING].',
+  startup: 'main|worker   Preview the current startup map and its token cost for this role.',
   clean: '       Switch Managed roots and remove recognized shift:summary lines. Preview first.',
   history: ' Include retained completed shifts. Letters require --letters.',
   letters: ' Include working letters and any letters in saved shifts.',
@@ -347,6 +352,7 @@ const examples = {
   annotations: ['sft annotations --review --after 19'],
   records: ['Find names under Knowledge on the startup map or in sft map. Open a topic with sft document NAME [HEADING].'],
   map: [
+    'sft map --startup worker previews the next startup using current records. It cannot verify delivery.',
     'Full map, including individual assets. Use sft map --json for full heading paths.',
     'For startup cost compare the map row in shift_sizes(role="main", details=true) or use role="worker". Documents covers only part of the map.',
   ],

@@ -1,5 +1,5 @@
 import { sourceAccess, workerAccess } from '../documents/access'
-import { KNOWLEDGE } from '../layout'
+import { GLOSSARY, KNOWLEDGE, NAMES } from '../layout'
 import { isInside, normalize, stripDotPrefix } from '../paths'
 import { archiveCall, hasArchive } from '../project/archive'
 import type { Project } from '../project/load'
@@ -13,6 +13,26 @@ type Annotation = { id: string; revision: string; text: string; places: Located[
 const unavailable = 'Annotation unavailable.'
 const internal = (path: string) => path.startsWith(KNOWLEDGE + '/')
 
+// The logical glossary keeps the same identity across export. Resolve its
+// current file only when checking access or reading evidence.
+function annotationContext(p: Project) {
+  const path = p.settings.files.glossary
+  return { working: !!p.working, settings: p.settingsText, glossary: { path, working: !!p.working?.key(path) } }
+}
+
+function placeAccess(p: Project) {
+  const shared = workerAccess(p)
+  const source = sourceAccess(p)
+  return (path: string) => {
+    if (path === GLOSSARY) return shared(p.settings.files.glossary, false)
+    return internal(path) ? shared(path) : source([{ path }])
+  }
+}
+
+function placeLabel(p: Project, path: string) {
+  return path === GLOSSARY ? 'glossary' : recordLabel(path, p.settings.files)
+}
+
 async function visible(p: Project) {
   if (!p.store.nativeRecords || p.problem || !p.settings.enabled) return []
   if (p.working) await p.working.all()
@@ -21,15 +41,14 @@ async function visible(p: Project) {
     : (await hasArchive(p))
       ? await archiveCall<AnnotationEntry[]>(p, { action: 'annotation-index' })
       : []
-  const shared = workerAccess(p)
-  const source = sourceAccess(p)
+  const allowed = placeAccess(p)
   const result: AnnotationEntry[] = []
   for (const item of index) {
     // A common caption can name any of its places. Hide the whole mark if
     // one lies outside the shared view, even when its other places match.
     let ok = true
     for (const path of item.paths)
-      if (!(await (internal(path) ? shared(path) : source([{ path }])))) {
+      if (!(await allowed(path))) {
         ok = false
         break
       }
@@ -42,17 +61,22 @@ export async function annotations(p: Project, id?: string, path?: string) {
   const selected = (await visible(p)).filter(row => (!id || row.id === id) && (!path || row.paths.includes(path)))
   if (id && !selected.length) throw Error(unavailable)
   if (!selected.length) return []
-  return archiveCall<Annotation[]>(p, { action: 'annotation-report', working: !!p.working, settings: p.settingsText, selected })
+  const paths = p.previewDocuments?.size ? new Set(selected.flatMap(item => item.paths)) : undefined
+  const preview = paths && [...p.previewDocuments!].filter(([file]) => paths.has(file))
+  return archiveCall<Annotation[]>(p, { action: 'annotation-report', ...annotationContext(p), selected, preview })
 }
 
-function place(p: Project, raw: unknown): Place {
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw Error('Choose a place with path or knowledge name.')
+function place(raw: unknown): Place {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw Error('Choose a place by project path, knowledge name or glossary.')
   const { path, name, lines, section, symbol, pointer, ...rest } = raw as Record<string, unknown>
-  if (Object.keys(rest).length || (path === undefined) === (name === undefined)) throw Error('Choose one path or knowledge name per place.')
-  const file = typeof name === 'string' ? knowledgeFile(name) : undefined
-  if (name !== undefined && !file) throw Error('Choose a knowledge name.')
+  if (Object.keys(rest).length || (path === undefined) === (name === undefined)) throw Error('Choose one path or name per place.')
+  const glossary = name === 'glossary'
+  if (glossary && (symbol !== undefined || pointer !== undefined)) throw Error('Choose a glossary term, lines or the whole glossary.')
+  const file = glossary ? NAMES.glossary : typeof name === 'string' ? knowledgeFile(name) : undefined
+  if (name !== undefined && !file) throw Error('Choose a knowledge name or glossary.')
   const target = file ? '.shift/' + file : path
-  if (typeof target !== 'string' || (!file && internal(target))) throw Error('Use name for knowledge.')
+  if (typeof target !== 'string' || (!file && (internal(target) || target === GLOSSARY)))
+    throw Error('Use name for knowledge or the glossary.')
   const fields = { lines, section, symbol, pointer }
   if (Object.values(fields).some(value => value !== undefined && (typeof value !== 'string' || !value.trim())))
     throw Error('Expected a nonempty place selector.')
@@ -60,13 +84,14 @@ function place(p: Project, raw: unknown): Place {
 }
 
 function label(p: Project, row: Located) {
-  const path = recordLabel(row.path, p.settings.files)
+  const path = placeLabel(p, row.path)
   const location = row.section ?? row.symbol ?? row.pointer
   return (
     path + (location ? ' → ' + location : '') + (row.currentLines ? ' L' + row.currentLines : row.lines ? ' (was L' + row.lines + ')' : '')
   )
 }
 export async function annotationNotice(p: Project, path: string, range?: import('./sources').ReadRange | import('./sources').ReadRange[]) {
+  if (path === p.settings.files.glossary) path = GLOSSARY
   const selected = range ? (Array.isArray(range) ? range : [range]) : []
   const rows = await annotations(p, undefined, path).catch(() => null)
   if (!rows) return '[Annotation check unavailable.]\n\n'
@@ -132,7 +157,10 @@ export async function annotationPage(p: Project, selection: Selection, path?: un
   if (after !== undefined && (typeof after !== 'string' || !/^#[1-9]\d*$/.test(after) || !Number.isSafeInteger(Number(after.slice(1)))))
     throw Error('Continue after a positive annotation ID, e.g. "#19".')
   const start = typeof after === 'string' ? Number(after.slice(1)) : 0
-  const rows = await selectedAnnotations(p, selection, file)
+  // An exported glossary leaves the original private copy behind. A path
+  // query for that copy must not resolve to the active record by accident.
+  const active = file === p.settings.files.glossary
+  const rows = file === GLOSSARY && !active ? [] : await selectedAnnotations(p, selection, active ? GLOSSARY : file)
   const items: { id: string; review: boolean; line: string }[] = []
   let length = 0
   let next: string | undefined
@@ -191,12 +219,10 @@ export async function editAnnotation(p: Project, raw: Record<string, unknown>) {
   if (id !== 'new' && !existing) throw Error(unavailable)
   if (action === 'prepare' && (detach.length || revision !== undefined) && (!existing || existing.revision !== revision))
     throw Error('Read the annotation and pass its current revision to prepare a detach.')
-  const targets = places.map(row => place(p, row))
-  const shared = workerAccess(p)
-  const source = sourceAccess(p)
+  const targets = places.map(place)
+  const allowed = placeAccess(p)
   for (const target of targets)
-    if (!(await (internal(target.path) ? shared(target.path) : source([target]))))
-      throw Error('Choose a shared knowledge record or a visible project source.')
+    if (!(await allowed(target.path))) throw Error('Choose a shared knowledge record, glossary or a visible project source.')
   if (action !== 'prepare') {
     const kept = await keepRecordsOut(p, 'history')
     if ('deny' in kept) throw Error(kept.deny)
@@ -205,8 +231,7 @@ export async function editAnnotation(p: Project, raw: Record<string, unknown>) {
   try {
     result = await archiveCall<{ id: string; revision?: string; removed?: boolean; places?: unknown }>(p, {
       action: action === 'prepare' ? 'annotation-preview' : 'annotation-save',
-      working: !!p.working,
-      settings: p.settingsText,
+      ...annotationContext(p),
       id,
       previous: existing?.revision,
       places: targets,
@@ -226,9 +251,12 @@ export async function editAnnotation(p: Project, raw: Record<string, unknown>) {
     if (action === 'prepare') throw error
     const code = (error as { code?: string })?.code
     if (code === 'ARCHIVE_NOT_STARTED') throw error
-    const lookup = targets.length
-      ? 'shift_read(annotation="at", path=' + JSON.stringify(targets[0]!.path) + ')'
-      : 'shift_read(annotation="annotations")'
+    const lookup =
+      targets[0]?.path === GLOSSARY
+        ? 'shift_read(annotation="at", name="glossary")'
+        : targets.length
+          ? 'shift_read(annotation="at", path=' + JSON.stringify(targets[0]!.path) + ')'
+          : 'shift_read(annotation="annotations")'
     const check =
       id === 'new'
         ? 'Check existing annotations with ' + lookup + '. Compare the text and all places before creating another mark.'
@@ -244,14 +272,20 @@ export async function editAnnotation(p: Project, raw: Record<string, unknown>) {
     }
     throw Error('Save outcome unknown. ' + check + ' Stop if unsure.\n' + String(error), { cause: error })
   }
-  return JSON.stringify(result, (key, value) =>
-    key === 'path' && typeof value === 'string' && internal(value) ? recordLabel(value, p.settings.files) : value,
-  )
+  return JSON.stringify(result, (key, value) => {
+    if (value?.path === GLOSSARY) {
+      const { path: _path, ...selection } = value
+      return { name: 'glossary', ...selection }
+    }
+    return key === 'path' && typeof value === 'string' && internal(value) ? recordLabel(value, p.settings.files) : value
+  })
 }
 
 export async function annotationMap(p: Project) {
   const rows = await annotations(p)
-  const locations = new Map(rows.map(row => [row.id, row.places.map(place => place.path)]))
+  const locations = new Map(
+    rows.map(row => [row.id, row.places.map(place => (place.path === GLOSSARY ? p.settings.files.glossary : place.path))]),
+  )
   const marks = rows
     .sort((a, b) => Number(b.places.some(pending)) - Number(a.places.some(pending)) || Number(a.id.slice(1)) - Number(b.id.slice(1)))
     .map(row => annotationLine(p, row))

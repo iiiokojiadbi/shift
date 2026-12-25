@@ -5135,3 +5135,185 @@ test('a prepare batch chooses a description, numbered file or named section per 
   expect(saved).toContain('3 updated, 0 failed')
   await expect(edit(root, { action: 'prepare', targets: [{ path, full: true, sections: ['Start'] }] })).rejects.toThrow('full=true')
 }, 15000)
+
+function queryCli(root: string, helper = false) {
+  return (...args: string[]) => {
+    const result = spawnSync('bun', [join(import.meta.dir, '../../../workspace/cli.mjs'), ...args], {
+      cwd: root,
+      env: { ...outsideTerminalEnv(), HOME: root, USERPROFILE: root, ...(helper ? { SHIFT_PROFILE: 'sub' } : {}) },
+      encoding: 'utf8',
+    })
+    if (result.status) throw Error(result.stderr)
+    return result.stdout.trimEnd()
+  }
+}
+
+test('startup map previews match each role and keep the full CLI map separate', async () => {
+  const { root, write } = await addressing('preview-map')
+  await write('# Guide\n## Check\nOverview')
+  const cli = queryCli(root)
+  const helper = queryCli(root, true)
+  await writeFile(join(root, 'extra.md'), 'Private extra')
+  await writeFile(join(root, '.shift/settings.toml'), '[docs]\ndirs=[]\nshadow=["docs"]\n[files]\nalways=["extra.md"]\n')
+  for (const name of ['a.svg', 'b.svg', 'c.svg']) await writeFile(join(root, 'docs', name), '<svg/>')
+  for (const role of ['main', 'worker'] as const) {
+    const preview = JSON.parse(cli('map', '--startup', role, '--json'))
+    const file = (await sessionFiles(await project(root), { role, refresh: false })).find(f => f.name === 'map')
+    expect(preview).toMatchObject({ preview: true, role, map: file!.text })
+    expect(preview.tokens).toBeGreaterThan(0)
+    expect(preview.map.includes('extra.md')).toBe(role === 'main')
+    expect(preview.map).toContain('3 assets')
+    expect(preview.map).not.toContain('a.svg')
+  }
+  expect(helper('map', '--startup', 'worker')).toContain('Startup map preview')
+  expect(() => helper('map', '--startup', 'main')).toThrow('--startup worker')
+  expect(() => cli('map', '--startup', 'other')).toThrow('--startup main')
+  expect(cli('map')).toContain('docs/a.svg')
+  expect(JSON.parse(cli('map', '--json'))).toContain('docs/a.svg')
+}, 30000)
+
+test('knowledge names alone cover loose, archived and legacy records without changing records JSON', async () => {
+  const { root, write } = await addressing('knowledge-list')
+  await write('# Guide\n## Start\nFirst step')
+  const cli = queryCli(root)
+  const before = cli('records', '--json')
+  expect(JSON.parse(cli('records', '--knowledge', '--json'))).toEqual([])
+  expect(cli('records', '--knowledge')).toContain('No knowledge records')
+  const name = 'experience:build'
+  await applyText(
+    root,
+    name,
+    '---\nkind: experience\nabout: Build checks\n---\n# Build\n## Test\n### Verify\n**Why.** Cache.\n**Do.** Retry.',
+  )
+  await mkdir(join(root, '.shift/knowledge'), { recursive: true })
+  await writeFile(join(root, '.shift/knowledge/traps.md'), TRAPS)
+  await writeFile(join(root, '.shift/knowledge/traps-100%.md'), TRAPS)
+  await writeFile(join(root, '.shift/knowledge/traps-api:v2.md'), TRAPS)
+  expect(cli('records', '--knowledge')).toBe([name, 'traps', 'traps:100%25'].join('\n'))
+  expect(JSON.parse(queryCli(root, true)('records', '--knowledge', '--json'))).toEqual([name, 'traps', 'traps:100%25'])
+  native.query(root, { action: 'working-write', changes: { 'knowledge/traps-api:v2.md': { revision: '', text: TRAPS } } })
+  expect(cli('records', '--knowledge')).toContain('traps:api%3av2')
+  expect(cli('document', 'traps:api%3av2')).toContain(TRAPS.trim())
+  expect(cli('records', '--json')).toBe(before)
+  expect(cli('document', name)).toContain('Retry.')
+  expect(() => cli('records', '--knowledge', 'BOARD.md')).toThrow('--knowledge alone')
+}, 30000)
+
+test('glossary places follow the active glossary across export and keep term boundaries and visibility', async () => {
+  const { root, path, write } = await addressing('glossary-place')
+  await write('# Guide\n## Start\nUse this term.')
+  const cli = queryCli(root)
+  const glossary = '## Term\nMeans: First meaning.\n\n## Other\nMeans: Second meaning.\n'
+  await writeFile(join(root, '.shift/settings.toml'), 'schema_version = 3\n[docs]\ndirs=[]\nshadow=["docs"]\n')
+  await applyText(root, 'glossary', glossary)
+  const mark = {
+    annotation: 'new',
+    places: [
+      { name: 'glossary', section: 'Term' },
+      { path, section: 'Guide → Start' },
+    ],
+    replacement: 'Check both definitions.',
+  }
+  const prepare = async (params: object) => JSON.parse(await edit(root, { action: 'prepare', ...params }))
+  const save = async (params: object, revision: string) => edit(root, { action: 'annotate', ...params, revision })
+  const preview = await prepare(mark)
+  expect(JSON.stringify(preview)).not.toContain('.shift/GLOSSARY.md')
+  expect(preview.places[0]).toEqual({ name: 'glossary', section: 'Term' })
+  expect(preview.added[0].excerpt).toContain('First meaning')
+  await save(mark, preview.revision)
+  const whole = { annotation: 'new', places: [{ name: 'glossary' }], replacement: 'All terms.' }
+  await save(whole, (await prepare(whole)).revision)
+  const check = async () => {
+    const sub = registerSub(await project(root, 'reader'))
+    const read = async (args: Record<string, unknown>) => {
+      const result = await sub.run(
+        TOOLS.find(t => t.name === 'shift_read')!,
+        args,
+      )
+      if ('deny' in result) throw Error(result.deny)
+      return result.result
+    }
+    expect(await read({ name: 'glossary', section: 'Term' })).toContain('[Annotations: #1, #2]')
+    expect(await read({ name: 'glossary', section: 'Other' })).toContain('[Annotations: #2]')
+    expect(await read({ name: 'glossary', numbered: true })).not.toContain('[Annotations')
+    expect(await read({ path, section: 'Start' })).toContain('[Annotations: #1]')
+    expect(await read({ annotation: 'at', name: 'glossary' })).toContain('2 annotations')
+    expect(await read({ annotation: '#1' })).toContain('glossary → Term')
+    expect(await read({ annotation: 'review' })).toContain('No matching')
+    expect(cli('annotations', '--glossary')).toContain('2 annotations')
+    expect(cli('map')).toContain('glossary → Term')
+  }
+  await check()
+  const pending = await prepare(mark)
+  const exportPlan = JSON.parse(cli('glossary-export', '--json'))
+  cli('glossary-export', '--revision', exportPlan.revision)
+  await expect(save(mark, pending.revision)).rejects.toThrow('Edit rejected')
+  await check()
+  expect(cli('annotations', '.shift/GLOSSARY.md')).toContain('No matching')
+  expect(await edit(root, { annotation: 'at', path: '.shift/GLOSSARY.md' })).toContain('No matching')
+  const file = join(root, 'GLOSSARY.md')
+  const editing = await prepare(whole)
+  await writeFile(file, glossary.replace('First', 'Different'))
+  await expect(save(whole, editing.revision)).rejects.toThrow('Edit rejected')
+  expect(await edit(root, { annotation: 'review' })).toContain('2 annotations')
+  expect(await edit(root, { annotation: 'at', path: 'GLOSSARY.md' })).toContain('2 annotations')
+  expect(await edit(root, { path })).toContain('#1 (review)')
+  await writeFile(file, glossary)
+  await check()
+  for (const name of ['board', 'decisions', 'letter', 'map'])
+    await expect(prepare({ ...mark, places: [{ name }] })).rejects.toThrow('knowledge')
+  await expect(prepare({ ...mark, places: [{ path: '.shift/GLOSSARY.md' }] })).rejects.toThrow('name')
+  await expect(edit(root, { annotation: 'at', name: 'glossary', path })).rejects.toThrow('annotation')
+  await writeFile(
+    join(root, '.shift/settings.toml'),
+    '[docs]\ndirs=[]\nshadow=["docs"]\n[files]\nglossary="GLOSSARY.md"\nalways=["GLOSSARY.md"]\n',
+  )
+  await expect(edit(root, { annotation: '#1' })).rejects.toThrow('unavailable')
+  expect(await edit(root, { name: 'map', full: true })).not.toContain('Check both definitions.')
+}, 30000)
+
+test('a Managed main preview refreshes in memory while workers still see the published map', async () => {
+  const { root, write } = await addressing('startup-managed')
+  const cli = queryCli(root)
+  await writeFile(join(root, '.shift/settings.toml'), 'schema_version = 3\n[docs]\ndirs=["docs"]\nshadow=[]\n')
+  await write('# Guide\n## Setup\nUse the guide.')
+  await sessionFiles(await project(root))
+  const before = cli('map')
+  const git = (...args: string[]) => execFileSync('git', args, { cwd: root, encoding: 'utf8' })
+  git('init', '-q')
+  const exclude = join(root, '.git/info/exclude')
+  const original = await readFile(exclude, 'utf8')
+  const second = join(root, 'docs/new.md')
+  const source = '# New\n## Check\nOriginal.'
+  await writeFile(second, source)
+  const main = JSON.parse(cli('map', '--startup', 'main', '--json'))
+  expect(main.map).toContain('new.md')
+  expect(cli('map', '--startup', 'worker')).not.toContain('new.md')
+  expect(cli('map')).toBe(before)
+  expect(await readFile(exclude, 'utf8')).toBe(original)
+  expect(await readFile(second, 'utf8')).toBe(source)
+  const delivered = (await sessionFiles(await project(root))).find(row => row.name === 'map')
+  expect(main.map).toBe(delivered!.text)
+}, 30000)
+
+test('Managed startup previews recheck a marked file against the proposed contents list without writing it', async () => {
+  const { root, write, path } = await addressing('preview-toc')
+  const cli = queryCli(root)
+  const settings = (toc: boolean) =>
+    writeFile(join(root, '.shift/settings.toml'), 'schema_version = 3\n[docs]\ndirs=["docs"]\nshadow=[]\ntoc=' + toc + '\n')
+  await settings(false)
+  const text = '# Guide\n## Setup\nUse the guide.'
+  await write(text)
+  const fields = { annotation: 'new', places: [{ path }], replacement: 'Check setup.' }
+  const { revision } = JSON.parse(await edit(root, { action: 'prepare', ...fields }))
+  await edit(root, { action: 'annotate', ...fields, revision })
+  await sessionFiles(await project(root))
+  await settings(true)
+  const preview = JSON.parse(cli('map', '--startup', 'main', '--json'))
+  expect(preview.map).toContain('#1 · review')
+  expect(cli('map', '--startup', 'worker')).not.toContain('#1 · review')
+  expect(await readFile(join(root, path), 'utf8')).toBe(text)
+  expect(await edit(root, { annotation: 'review' })).toContain('No matching')
+  const delivered = (await sessionFiles(await project(root))).find(row => row.name === 'map')
+  expect(preview.map).toBe(delivered!.text)
+}, 30000)

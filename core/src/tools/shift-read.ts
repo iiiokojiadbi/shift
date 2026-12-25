@@ -256,6 +256,7 @@ async function readLink(project: Project, call: ReadAccess, id: string) {
 export async function readDocuments(project: Project, call: ReadAccess, raw: Record<string, unknown>) {
   const selection = raw.annotation
   const page = selection === 'at' || selection === 'review'
+  const glossary = selection === 'at' && raw.name === 'glossary' && raw.path === undefined
   if (raw.after !== undefined && !page) throw Error('Use after only with annotation="at" or "review".')
   if (raw.link !== undefined || raw.case !== undefined || raw.annotation !== undefined) {
     const key = raw.link !== undefined ? 'link' : raw.case !== undefined ? 'case' : 'annotation'
@@ -273,12 +274,12 @@ export async function readDocuments(project: Project, call: ReadAccess, raw: Rec
     } else if (
       typeof value !== 'string' ||
       !/^(?:#\d+|annotations|at|review)$/.test(value) ||
-      extra.some(k => !page || (k !== 'after' && !(k === 'path' && selection === 'at')))
+      extra.some(k => !page || (k !== 'after' && !(selection === 'at' && k === (glossary ? 'name' : 'path'))))
     )
-      throw Error('Use annotation alone with #ID, annotations or review, or use "at" with path.')
+      throw Error('Use annotation alone with #ID, annotations or review, or use "at" with path or name="glossary".')
     else if (page) {
-      const result = await annotationPage(project, selection, raw.path, raw.after)
-      const path = selection === 'at' ? ', path=' + JSON.stringify(raw.path) : ''
+      const result = await annotationPage(project, selection, glossary ? project.settings.files.glossary : raw.path, raw.after)
+      const path = glossary ? ', name="glossary"' : selection === 'at' ? ', path=' + JSON.stringify(raw.path) : ''
       text = formatAnnotationPage(
         result,
         result.next && 'Next: shift_read(annotation="' + selection + '"' + path + ', after="' + result.next + '")',

@@ -48,7 +48,7 @@ A hint points to a passage. If every task needs the exact wording of a rule, act
 
 const SHARED_MARKS = `### Shared marks
 
-Example: ${RECORD_TOOL}(action="prepare", annotation="new", places=[{path:"docs/setup.md",lines:"8-9"}], replacement="Check the retry limit."). Check the preview. Repeat the exact fields, including text, with action="annotate" and its n- revision. Save each new mark before preparing another. After a lost reply check existing marks before retrying, even after a rejection. Omit places for text alone. Use annotation="#42" to edit. Give each place a knowledge name or file path, optionally with lines, full section path, symbol or JSON pointer. Binary files take no selector.
+Example: ${RECORD_TOOL}(action="prepare", annotation="new", places=[{path:"docs/setup.md",lines:"8-9"}], replacement="Check the retry limit."). Check the preview. Repeat the exact fields, including text, with action="annotate" and its n- revision. Save each new mark before preparing another. After a lost reply check existing marks before retrying, even after a rejection. Omit places for text alone. Use annotation="#42" to edit. Give each place a knowledge name, name="glossary" or file path, optionally with lines, full section path, symbol or JSON pointer. Binary files take no selector.
 
 Caption edits retain evidence. Recheck changed relationships. To replace a place, prepare with its one-based number in detach, new places and the revision from ${READ_TOOL}(annotation="#42"). Omit places for removal. Save with the same ID and preview revision. Delete a mark with action="delete", annotation and its read revision.`
 

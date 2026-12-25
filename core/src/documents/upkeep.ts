@@ -213,7 +213,8 @@ export async function refreshDocs(project: Project, { tocs = true }: { tocs?: bo
     let text = (await store.read(`${root}/${path}`)) ?? ''
     const next = tocs && settings.toc ? withToc(text) : null
     if (next !== null && next !== text) {
-      await store.write(`${root}/${path}`, next, text)
+      if (project.previewDocuments) project.previewDocuments.set(path, next)
+      else await store.write(`${root}/${path}`, next, text)
       text = next
     }
     docs.push(readDoc(path, text))
@@ -233,7 +234,10 @@ export async function refreshDocs(project: Project, { tocs = true }: { tocs?: bo
   if (legacy && current === null && (await store.exists(`${root}/${legacy}`, 'checked').catch(() => true))) return docs
   if (current === null && !docs.length && !knowledge) return docs
   const map = withMap(current, renderMap(docs, settings, missing, knowledge))
-  if (map !== current && !('deny' in (await keepRecordsOut(project)))) await store.write(shift, map, current)
+  if (map !== current) {
+    if (project.previewDocuments) project.previewDocuments.set(project.settings.files.shift, map)
+    else if (!('deny' in (await keepRecordsOut(project)))) await store.write(shift, map, current)
+  }
 
   return docs
 }

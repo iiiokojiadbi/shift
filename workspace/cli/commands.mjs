@@ -17,6 +17,7 @@ import {
   hintMentions,
   isLinkId,
   knowledgeLabel,
+  knowledgeNames,
   knowledgePath,
   linkPath,
   linkView,
@@ -26,6 +27,7 @@ import {
   shadowImport,
   sourceInventory,
   sourcePath,
+  startupMap,
   workspaceProject,
   workspaceSettings,
 } from '../project.mjs'
@@ -89,13 +91,27 @@ export async function execute() {
       revision: { type: 'string' },
       'no-open': { type: 'boolean' },
       ...Object.fromEntries(
-        ['review', 'focus', 'history', 'letters', 'archive', 'open', 'clear-points', 'check', 'uncheck', 'delete', 'clean', 'toc'].map(
-          name => [name, { type: 'boolean' }],
-        ),
+        [
+          'knowledge',
+          'glossary',
+          'review',
+          'focus',
+          'history',
+          'letters',
+          'archive',
+          'open',
+          'clear-points',
+          'check',
+          'uncheck',
+          'delete',
+          'clean',
+          'toc',
+        ].map(name => [name, { type: 'boolean' }]),
       ),
       ...Object.fromEntries(
         [
           ...fields,
+          'startup',
           'after',
           'previous',
           'reflow',
@@ -224,9 +240,10 @@ export async function execute() {
     return output(result, values.json)
   }
   if (key === 'annotations') {
-    if (values.review ? rest.length : !rest.length) throw Error('Use sft annotations PATH or sft annotations --review.')
+    if (Number(!!values.review) + Number(!!values.glossary) + rest.length !== 1)
+      throw Error('Use sft annotations PATH, --glossary or --review.')
     if (values.after !== undefined && !/^[1-9]\d*$/.test(values.after)) throw Error('Use --after with a positive ID number.')
-    const path = rest[0]
+    const path = values.glossary ? project.settings.files.glossary : rest[0]
     const page = await annotationPage(
       project,
       values.review ? 'review' : 'at',
@@ -236,7 +253,7 @@ export async function execute() {
     if (values.json) return output(page, true)
     const quote = value => "'" + value.replaceAll("'", "'\\''") + "'"
     const target = values.project === undefined ? '' : ' --project=' + quote(values.project)
-    const selector = values.review ? '--review' : '-- ' + quote(path)
+    const selector = values.review ? '--review' : values.glossary ? '--glossary' : '-- ' + quote(path)
     return formatAnnotationPage(page, page.next && 'Next: sft annotations --after ' + page.next.slice(1) + target + ' ' + selector)
   }
   if (key === 'sources') {
@@ -453,8 +470,17 @@ export async function execute() {
   } else if (key === 'document') {
     const source = project.settings.files.always.includes(rest[0]) ? rest[0] : knowledgePath(rest[0])
     result = await projectView(project, key, source, rest[1])
+  } else if (key === 'records' && values.knowledge) {
+    if (rest.length) throw Error('Use sft records --knowledge alone. Read a topic with sft document NAME [HEADING].')
+    const names = await knowledgeNames(project)
+    return values.json ? output(names, true) : names.join('\n') || 'No knowledge records.'
+  } else if (key === 'map' && values.startup !== undefined) {
+    const preview = await startupMap(project, values.startup)
+    if (values.json) return output(preview, true)
+    const count = (preview.estimated ? 'about ' : '') + preview.tokens + ' tokens'
+    return ['Startup map preview (' + preview.role + ', ' + count + ')', preview.map || 'No map entries.'].join('\n\n')
   } else if (key === 'records' && rest[0] && (knowledgePath(rest[0]) !== rest[0] || knowledgeLabel(rest[0]) !== rest[0])) {
-    throw Error('Find knowledge names in sft map and use sft document NAME [HEADING]. Run sft records to list top-level records.')
+    throw Error('Find names with sft records --knowledge and use sft document NAME [HEADING]. Run sft records to list top-level records.')
   } else if (key === 'map' && !values.json) {
     result = await readableMap(project)
   } else if (key === 'contexts' && values.kind !== undefined) {

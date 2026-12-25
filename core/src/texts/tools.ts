@@ -224,7 +224,7 @@ export const TOOL_TEXTS: Record<string, ToolText> = {
         annotation: {
           ...textField,
           description:
-            'Use "#42" for one shared mark, "annotations" for all, "review" for pending marks or "at" with a required path for marks on that file.',
+            'Use "#42" for one shared mark, "annotations" for all, "review" for pending marks or "at" with path or name="glossary" for that record.',
         },
         after: { ...textField, description: 'Only for annotation="at" or "review". Continue after the last ID shown, e.g. "#19".' },
         missing: {
@@ -290,7 +290,7 @@ export const TOOL_TEXTS: Record<string, ToolText> = {
         places: {
           ...entries({ path: textField, name: textField, section: textField, lines: textField, symbol: textField, pointer: textField }),
           description:
-            'Add places. To replace or recheck, also detach their prior numbers. Each takes a project path or knowledge name and at most one selector.',
+            'Add places. To replace or recheck, also detach their prior numbers. Give a project path, knowledge name or name="glossary" with at most one selector.',
         },
         detach: {
           ...sectionList,

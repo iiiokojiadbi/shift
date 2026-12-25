@@ -8,6 +8,7 @@ import { contentID } from './records.mjs'
 import { compare, measurements, selector } from './sources.mjs'
 
 const key = 'meta:annotations'
+const glossaryKey = '.shift/GLOSSARY.md'
 const conflict = 'Annotation or evidence changed.'
 const rejected = () => Object.assign(Error(conflict), { code: 'ANNOTATION_CONFLICT' })
 const records = store => store?.proof(key) ?? { sequence: 0, rows: [] }
@@ -18,19 +19,23 @@ export function annotationIndex(store) {
   return records(store).rows.map(({ id, revision, places }) => ({ id, revision, paths: places.map(item => item.target.path) }))
 }
 
-function snapshot(db, store, working) {
+function snapshot(db, store, { working, glossary }, preview = new Map()) {
   const files = new Map()
   return (path, whole = false) => {
     const cacheKey = JSON.stringify([path, whole])
     if (!files.has(cacheKey)) {
       let text = null
       try {
-        const internal = working && path.startsWith('.shift/knowledge/') && store?.working.get(path.slice(7))
-        if (internal) text = whole ? contentID(internal.text) : internal.text
+        const term = path === glossaryKey
+        const filePath = term ? glossary?.path : path
+        const archived = term ? glossary?.working : working && path.startsWith('.shift/knowledge/')
+        const internal = archived && store?.working.get(path.slice(7))
+        if (preview.has(path)) text = whole ? contentID(preview.get(path)) : preview.get(path)
+        else if (internal) text = whole ? contentID(internal.text) : internal.text
         else if (whole) {
-          const file = physical(tree(db), path, false)
+          const file = physical(tree(db), filePath, false)
           if (file) text = contents(file, undefined, true)
-        } else text = glossaryText(db, path)
+        } else text = glossaryText(db, filePath)
       } catch {
         // Preserve unresolved selectors even when a file becomes unreadable.
       }
@@ -44,7 +49,7 @@ const wholeFile = target => Object.keys(target).length === 1
 
 export function annotationReport(db, store, request) {
   checkSettings(tree(db), request.settings, conflict)
-  const read = snapshot(db, store, request.working)
+  const read = snapshot(db, store, request, new Map(request.preview))
   const measure = measurements()
   const root = contentID(tree(db))
   const selected = new Map(request.selected.map(item => [item.id, item.revision]))
@@ -82,7 +87,7 @@ export function prepareAnnotation(db, store, request) {
   if (!Array.isArray(places) || !Array.isArray(detach) || detach.some(n => !Number.isSafeInteger(n) || n < 1 || n > before.length))
     throw Error('Use the one-based place numbers from this annotation.')
   const next = before.filter((_, i) => !detach.includes(i + 1))
-  const read = snapshot(db, store, request.working)
+  const read = snapshot(db, store, request)
   const origin = contentID(root)
   const measure = measurements()
   const evidence = []
@@ -90,7 +95,7 @@ export function prepareAnnotation(db, store, request) {
   for (const target of places) {
     const { path } = target
     const knowledge = /^\.shift\/knowledge\/[^/\\]+\.md$/.test(path)
-    selector(knowledge ? { ...target, path: path.slice(7) } : target)
+    selector(knowledge || path === glossaryKey ? { ...target, path: path.slice(7) } : target)
     const whole = wholeFile(target)
     const source = read(path, whole)
     if (source == null) throw Error('Missing, linked or unreadable place.')
@@ -116,7 +121,7 @@ export function prepareAnnotation(db, store, request) {
     checkSettings(root, request.settings, rejected())
     if (create ? latest.sequence !== sequence : !current || current.revision !== previous) throw rejected()
     if (remove ? create || request.revision !== previous : request.revision !== revision) throw rejected()
-    const reread = snapshot(db, writer, request.working)
+    const reread = snapshot(db, writer, request)
     for (const [path, signature, whole] of evidence) {
       const source = reread(path, whole)
       if (source == null || contentID(source) !== signature) throw rejected()

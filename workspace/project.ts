@@ -5,14 +5,16 @@ import { link, lstat, open, realpath, stat, unlink, writeFile } from 'node:fs/pr
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { nodeStore, runArchive, startupPort } from '../adapters/npm/store'
 import { guideText, sessionDoctrine, workerContext, type WorkerProfile } from '../core/src/context/instructions'
+import { sessionSnapshot } from '../core/src/context/session'
 import { contextSizes } from '../core/src/context/sizes'
 import { workerAccess } from '../core/src/documents/access'
 import { addressTargets } from '../core/src/documents/addresses'
 import { hasManualEntries } from '../core/src/documents/entries'
 import { presentedMap } from '../core/src/documents/map-render'
+import { archivedKnowledge } from '../core/src/documents/read'
 import { shadowIndex, shadowInventory } from '../core/src/documents/scan'
 import { join as recordPath, loadProject, type Project, readMapped } from '../core/src/index'
-import { BOARD, decisionPaths, GLOSSARY, LETTER, NAMES, recordName, SETTINGS } from '../core/src/layout'
+import { BOARD, decisionPaths, GLOSSARY, KNOWLEDGE, LETTER, NAMES, recordName, SETTINGS } from '../core/src/layout'
 import { isInside, normalize, stripDotPrefix } from '../core/src/paths'
 import { archiveCall, isSaved, readSaved, savedEntries } from '../core/src/project/archive'
 import { visibleMap } from '../core/src/project/load'
@@ -21,8 +23,10 @@ import { startupRole } from '../core/src/project/role'
 import { parseSettings, projectGlossarySettings } from '../core/src/project/settings'
 import { checkGlossary } from '../core/src/records/glossary'
 import { agentName, knowledgeFile } from '../core/src/records/names'
+import { textCounts } from '../core/src/records/owner-budget'
 import { codeMap } from '../core/src/records/sources'
 import { ownerForSession } from '../core/src/records/validation'
+import { fileBlock } from '../core/src/texts/prompts'
 import { GUIDE_SECTIONS } from '../core/src/texts/tools'
 import { builtInRules } from '../core/src/texts/user'
 import type { SupportLevel } from '../core/src/types'
@@ -63,13 +67,16 @@ export { workspaceSettings }
 
 // CLI processes do not inherit a host's per-thread role. Apply restrictions
 // when the launch supplies an explicit Sub profile or a worker terminal.
-export async function checkCaseWriter(root: string) {
-  if (
+async function helperTerminal(root: string) {
+  return (
     process.env.SHIFT_PROFILE === 'sub' ||
-    process.env.HC_PARENT?.trim() ||
+    !!process.env.HC_PARENT?.trim() ||
     (await startupRole(false, undefined, startupPort(root))) === 'worker'
   )
-    throw Error('Cases and epics are read-only for helpers. Send proposed changes to the main agent.')
+}
+
+export async function checkCaseWriter(root: string) {
+  if (await helperTerminal(root)) throw Error('Cases and epics are read-only for helpers. Send proposed changes to the main agent.')
 }
 
 const disk = {
@@ -230,6 +237,42 @@ async function navigationMap(project: Project, text: string | null, role?: 'main
       targets: await sessionTargets(map, snapshot, ids => addressTargets(project, ids, true), presentation?.plan.folded, linkOwners),
     }
   return { map, related, labels: snapshot ? mapLabels(map, snapshot, related) : undefined }
+}
+
+// Use the same role projection and framing as the map row in context sizes.
+// Never load a historical block or advance a reader's delivery cursor.
+export async function startupMap(project: Project, role: 'main' | 'worker') {
+  if (role !== 'main' && role !== 'worker') throw Error('Choose --startup main or --startup worker.')
+  if (role === 'main' && (await helperTerminal(project.root))) throw Error('Use --startup worker in a helper terminal.')
+  // Main proposes updates to Managed contents lists and the stored map.
+  // Workers see only the published version until main actually starts.
+  const refresh = role === 'main' && !project.settings.docs.shadow.length
+  const previewDocuments = new Map<string, string>()
+  const store: Project['store'] = {
+    ...project.store,
+    read: async path => previewDocuments.get(relative(project.root, path).split(sep).join('/')) ?? project.store.read(path),
+  }
+  const { files } = await sessionSnapshot({ ...project, store, previewDocuments }, { refresh, role })
+  const item = files.find(file => file.name === 'map')
+  const block = item ? fileBlock(item.path, item.text, item.name) : ''
+  const { counts, estimated } = await textCounts(project, [block])
+  return { preview: true, role, tokens: counts[0], estimated, map: item?.text ?? '' }
+}
+
+// The working store merges archived and loose names. Listing them needs
+// neither document discovery nor the contents of each knowledge record.
+export async function knowledgeNames(project: Project) {
+  const allowed = (await helperTerminal(project.root)) ? workerAccess(project) : undefined
+  const names: string[] = []
+  for (const file of await project.store.list(join(project.root, KNOWLEDGE), 'file')) {
+    if (!file.endsWith('.md')) continue
+    const path = KNOWLEDGE + '/' + file
+    const name = knowledgeLabel(path)
+    if (name === path || (allowed && !(await allowed(path)))) continue
+    if (file.includes(':') && !(await archivedKnowledge(project, path))) continue
+    names.push(name)
+  }
+  return names.sort()
 }
 
 export async function readableMap(project: Project) {
