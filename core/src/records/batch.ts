@@ -32,19 +32,18 @@ function singleSectionError(section: unknown, prepare: boolean) {
 }
 
 export function inspectOptions(raw: Args, prepare = raw.action === 'prepare') {
-  const { sections, details, allowLarge, descriptionOnly } = raw
-  if (
-    descriptionOnly !== undefined &&
-    (typeof descriptionOnly !== 'boolean' || !prepare || (descriptionOnly && (sections !== undefined || details || allowLarge)))
-  )
-    throw Error('Use descriptionOnly with prepare and a path, without sections or details.')
+  const { sections, details, allowLarge, full } = raw
+  if (full !== undefined && (typeof full !== 'boolean' || !prepare || (full && sections !== undefined)))
+    throw Error('Use full=true with prepare and a path, without sections.')
   if (raw.section !== undefined) throw singleSectionError(raw.section, prepare)
   if (allowLarge !== undefined && (typeof allowLarge !== 'boolean' || !prepare || sections === undefined))
     throw Error('Use allowLarge only with prepare and named sections.')
   if (details !== undefined && typeof details !== 'boolean') throw Error('Use a boolean for details.')
   if (sections !== undefined && (!Array.isArray(sections) || sections.some(name => typeof name !== 'string' || !name.trim())))
     throw Error('Use section titles in sections.')
-  if (prepare && sections?.length === 0) throw Error('Choose sections or omit sections to prepare the whole file.')
+  if (prepare && sections?.length === 0) throw Error('Choose sections, omit them for the description, or use full=true for the whole file.')
+  const descriptionOnly = prepare && sections === undefined && !full
+  if (descriptionOnly && details) throw Error('Use inspect with details=true for earlier hints or prepare with full=true for the source.')
   return { sections, details, prepare, allowLarge, descriptionOnly }
 }
 
@@ -62,7 +61,7 @@ function targets(project: Project, raw: Args) {
       action === 'inspect'
         ? ['path', 'sections']
         : action === 'prepare'
-          ? ['path', 'sections', 'allowLarge', 'descriptionOnly']
+          ? ['path', 'sections', 'allowLarge', 'full']
           : action === 'annotate'
             ? ['path', 'revision', 'hints']
             : ['name', 'path', 'revision', 'lines', 'find', 'section', 'replacement', 'edits'],

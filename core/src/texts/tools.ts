@@ -176,7 +176,7 @@ const targets = {
     name: textField,
     revision: textField,
     sections: sectionList,
-    descriptionOnly: flag,
+    full: flag,
     allowLarge: flag,
     hints: entries(hintFields, ['replacement']),
     edits,
@@ -320,10 +320,10 @@ export const TOOL_TEXTS: Record<string, ToolText> = {
           description: 'Limit inspection or preparation. For selective, choose startup sections.',
         },
         details: { ...flag, description: 'Include all sections and earlier hints for one whole document.' },
-        descriptionOnly: {
+        full: {
           ...flag,
           description:
-            'With prepare and path, return only description metadata and a revision for that field. Read the file separately before saving.',
+            'Prepare with path alone for the description. Use full=true for the entire numbered file or sections for selected passages.',
         },
         allowLarge: { ...flag, description: 'Prepare oversized parents for nested hints only.' },
         edits: {

@@ -1520,7 +1520,7 @@ test('a cold start retires cleared review receipts on replacement without anothe
   const path = 'docs/example.md'
   await writeFile(doc, '# Guide\n## Start\nOriginal')
   await call('shift_start', { sources: ['docs'] })
-  const revision = JSON.parse(await call('shift_record', { action: 'prepare', path })).revision
+  const revision = JSON.parse(await call('shift_record', { action: 'prepare', path, full: true })).revision
   await call('shift_record', { action: 'annotate', path, section: 'Guide → Start', revision, replacement: 'Check the startup procedure.' })
   const compact = () => hook('SessionStart', { source: 'compact' })
   await hook('UserPromptSubmit', { prompt: 'Read the guide.' })

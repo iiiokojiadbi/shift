@@ -801,7 +801,8 @@ test('OMP removes intent from record targets but preserves conflicting fields', 
   const path = 'docs/example.md'
   const batch = { i: 'prepare documents', action: 'prepare', targets: [{ path }] }
   const result = JSON.stringify(await h.execute('shift_record', batch))
-  const revision = result.match(/h-[a-f0-9]+/)?.[0]
+  expect(result).toContain('descriptionOnly')
+  const revision = result.match(/h-[a-f0-9]+:description/)?.[0]
   expect(revision).toBeDefined()
   await expect(h.execute('shift_record', { ...batch, path })).rejects.toThrow('only action, targets')
   const change = { i: 'describe documents', action: 'annotate', targets: [{ path, revision, hints: [{ replacement: 'Learn more' }] }] }

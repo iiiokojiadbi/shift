@@ -80,7 +80,7 @@ export function knowledgePlacement(knowledge: Placement | null): string {
   return 'Knowledge placement: local. Keep knowledge in Shift.'
 }
 
-export const HINT_ADVICE = `${RECORD_TOOL}(action="prepare", path, sections): include nested targets together; omit sections for file descriptions. Check prior hints against the source. Keep useful search terms, add missing ones. Save with action="annotate", the same path, the prepared h- revision, the section title and your hint as replacement. Omit section for a file description. Use the prepared revision for action="pin" too.`
+export const HINT_ADVICE = `${RECORD_TOOL}(action="prepare", path, sections): include nested targets together. Use path alone for a description or full=true for the whole file. Check prior hints against the source. Keep useful search terms, add missing ones. Save with action="annotate", the same path, the prepared h- revision, the section title and your hint as replacement. Omit section for a file description. Use action="pin" only within prepared text.`
 export const NAVIGATION_ADVICE =
   'For logs use action="selective" for startup, automatic to reset. Pin only rules needed on every task. Include section and lines for pins. Check flagged hints against the source.'
 

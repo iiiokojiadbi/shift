@@ -554,6 +554,8 @@ test('Shadow Docs explains the map at startup and teaches navigation on demand',
   }
   for (const text of [doctrine, worker]) {
     expect(text).toContain('action="prepare"')
+    expect(text).toContain('path alone for a description')
+    expect(text).toContain('full=true')
     expect(text).toContain('action="pin"')
     expect(text).toContain('action="selective"')
   }

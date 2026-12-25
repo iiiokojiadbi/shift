@@ -143,7 +143,7 @@ export function shadowOperation(history, store, r) {
   if (preparation?.descriptionOnly) {
     const edits = r.hints ?? [r]
     if (r.action !== 'shadow-annotate' || edits.length !== 1 || edits[0]?.section !== '' || edits[0].lines)
-      throw Error('This revision can only change the file description. Prepare sections separately.')
+      throw Error('This revision can only change the file description. Prepare with sections or full=true for passages.')
   }
   const scope = preparation?.ranges
   function publish(updated) {
@@ -201,7 +201,7 @@ export function shadowOperation(history, store, r) {
       throw Error('Update and restart Shift, then use prepare before saving a hint or pin.')
     if (!title) {
       if (lines) throw Error('Supply a virtual section title with lines.')
-      if (scope && value) throw Error('Prepare the whole file to describe it.')
+      if (scope && value) throw Error('Prepare with path alone for a description or full=true to include the whole file.')
       next.description = value
     } else {
       if (!title.trim() || title.trim() !== title || (lines && /<!--|\\$/.test(title))) throw Error('Invalid section title.')

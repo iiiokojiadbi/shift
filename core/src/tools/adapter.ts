@@ -22,8 +22,8 @@ export function handoverModules(level: SupportLevel, shift: () => ShiftPorts, re
 // Some tool callers fill every optional field, including an empty or repeated
 // single read alongside the batch. Accept only an unambiguous request.
 export function normalizeReadInput(name: string, args: Record<string, unknown>) {
-  if (name === 'shift_record' && args.descriptionOnly === false) {
-    const { descriptionOnly: _default, ...rest } = args
+  if (name === 'shift_record' && args.full === false) {
+    const { full: _default, ...rest } = args
     args = rest
   }
   if (name === 'shift_record' && args.entry === '') {

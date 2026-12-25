@@ -99,7 +99,7 @@ function navigationRequest(file: string, { text, revision, hints }: Inspection, 
   if (!prepared && change.revision !== revision) throw Error(DOCUMENT_CONFLICT)
   if (!prepared && (change.pin || change.hints.some(h => h.replacement.trim() || (h.lines && h.lines !== 'remove'))))
     throw Error(
-      'Use shift_record(action="prepare", path, sections) to read the source before annotating. Omit sections for the whole file.',
+      'Use shift_record(action="prepare", path) for a description. Add sections for specific passages or full=true for the whole file.',
     )
   const mode = shadowMode(file)
   const outline = shadowHeadings(text, mode)

@@ -295,7 +295,7 @@ async function cancelledReview(host: Awaited<ReturnType<typeof setup>>, root: st
   const original = '# Restore\n## Start\nRun this'
   await writeFile(join(root, path), original)
   const record = (input: object) => host.tools.get('shift_record')!.execute(input, { sessionID })
-  const revision = JSON.parse((await record({ action: 'prepare', path })).content).revision
+  const revision = JSON.parse((await record({ action: 'prepare', path, full: true })).content).revision
   await record({ action: 'annotate', path, revision, section: 'Restore → Start', replacement: 'Check the first step.' })
   await host.context(sessionID)
   await writeFile(join(root, path), '# Restore\n## Start\nStop here')
@@ -333,7 +333,7 @@ async function queuedSections(host: Awaited<ReturnType<typeof setup>>, root: str
     writeFile(join(root, path), `# Guide\n## Start\n${a}\n## Finish\n${b}\n## Cleanup\n${c}`)
   const annotate = async (section: string) => {
     const record = (input: object) => host.tools.get('shift_record')!.execute(input, { sessionID: 'other-writer' })
-    const revision = JSON.parse((await record({ action: 'prepare', path })).content).revision
+    const revision = JSON.parse((await record({ action: 'prepare', path, full: true })).content).revision
     await record({ action: 'annotate', path, revision, section, replacement: 'Check this step.' })
   }
   const queue = async (messageID: string) => {
@@ -480,7 +480,7 @@ async function queuedDocuments(
   const path = 'docs/review.md'
   await writeFile(join(root, path), '# Guide\n## Start\nRun this')
   const record = (input: object) => host.tools.get('shift_record')!.execute(input, { sessionID })
-  const revision = JSON.parse((await record({ action: 'prepare', path })).content).revision
+  const revision = JSON.parse((await record({ action: 'prepare', path, full: true })).content).revision
   await record({ action: 'annotate', path, revision, section: 'Guide → Start', replacement: 'Check the first step.' })
   await host.prompt(sessionID)
   await host.notify('session.execution.started', sessionID)
@@ -579,7 +579,7 @@ async function compactQueuedDocuments(root: string, sessionID: string, serverArg
     const path = 'docs/compact-review.md'
     await writeFile(join(root, path), '# Deploy\n## Check\nStart here')
     const record = (input: object) => host.tools.get('shift_record')!.execute(input, { sessionID })
-    const revision = JSON.parse((await record({ action: 'prepare', path })).content).revision
+    const revision = JSON.parse((await record({ action: 'prepare', path, full: true })).content).revision
     await record({ action: 'annotate', path, revision, section: 'Deploy → Check', replacement: 'Verify the deployment.' })
     await host.prompt(sessionID)
     await writeFile(join(root, path), '# Deploy\n## Check\nStop here')
