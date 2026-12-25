@@ -168,6 +168,20 @@ The first preview lists proposed moves and items needing review. A plan is a pri
 - If `sharedLetter` is true, review the old common letter privately. Preserve it in the original snapshot. To leave it out of the working records, add `"letter.md":{"keep":"backup"}` to the plan. Otherwise stop here. Move any useful instructions to the appropriate record separately. Existing private letters and historical snapshots retain their contents.
 - Save `revision` from the approved plan preview as `K`. Use it for the export and settings preview. Save the export command’s `digest` as `D` alongside `K`. Keep these values separate from the database. Do not calculate a replacement digest from a later copy. Review the resulting `NEW_FILE` and compare the actual replacement texts with the approved plan. Check the board, rules, terms, private letters, links, annotations, addresses and source checks. Edited claims and a different checkout may need review.
 
+To compare one replacement in `NEW_FILE` with the plan before installation, run this example from the target source checkout. Substitute the export path and record name.
+
+```sh
+NEW_FILE="/absolute/path/to/approved.db" bun --no-install -e '
+import { archiveCall } from "./storage/archive.mjs"
+const records = await archiveCall(process.env.NEW_FILE, { action: "working-list" })
+const item = records["experience:release"]
+if (!item) throw Error("Record missing from export")
+process.stdout.write(item.text)
+'
+```
+
+This prints only the selected text. Verify private letters, links and source bindings separately on the rehearsal copy.
+
 **With the original archive still in place**, select the exact verified file. The [settings preview](../scripts/transition-settings.ts) checks its origin, approved plan revision and digest from export. Save the returned `revision` as `S`. It includes a fingerprint of the selected closed database.
 
 ```sh
