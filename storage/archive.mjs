@@ -273,6 +273,7 @@ export async function archiveCall(path, raw) {
       })
       if (raw.action === 'annotation-preview') return plan.preview
       sameDirectory()
+      if (plan.receipt) return plan.receipt
       return onArchive(path, raw, store => {
         sameDirectory()
         return plan.publish(store)

@@ -285,7 +285,7 @@ export const TOOL_TEXTS: Record<string, ToolText> = {
         annotation: {
           ...textField,
           description:
-            'Shared mark ID (#42 or new). Prepare with final text and places. Annotate with identical edits and the preview revision. Delete by current revision.',
+            'Shared mark ID (#42 or new). Prepare with final text and places. Annotate with identical edits and the preview revision. Retry a lost creation with that same revision. Delete by current revision.',
         },
         places: {
           ...entries({ path: textField, name: textField, section: textField, lines: textField, symbol: textField, pointer: textField }),

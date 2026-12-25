@@ -8,6 +8,7 @@ import { contentID } from './records.mjs'
 import { compare, measurements, selector } from './sources.mjs'
 
 const key = 'meta:annotations'
+const creations = 'meta:annotation-creations'
 const glossaryKey = '.shift/GLOSSARY.md'
 const conflict = 'Annotation or evidence changed.'
 const rejected = () => Object.assign(Error(conflict), { code: 'ANNOTATION_CONFLICT' })
@@ -71,14 +72,38 @@ export function annotationReport(db, store, request) {
   return result
 }
 
+// A retry identifies one prepared creation, even if the evidence later
+// changed. An edit or deletion retires the receipt without reusing its ID.
+function creationReceipt(store, operation) {
+  const receipt = store?.proof(creations)?.[operation]
+  if (!receipt) return
+  const row = records(store).rows.find(item => item.id === receipt.id)
+  if (!row || row.revision !== receipt.revision)
+    throw Object.assign(Error('This creation already succeeded. The mark was edited or removed.'), { code: 'ANNOTATION_REJECTED' })
+  return { id: row.id, revision: row.revision, places: row.places.length }
+}
+
 // Only additions or explicitly reselected places receive a fresh proof.
 // A change to the common text must never certify other, possibly lost places.
 export function prepareAnnotation(db, store, request) {
   const root = tree(db)
   checkSettings(root, request.settings, rejected())
-  const { rows, sequence } = records(store)
+  const { rows } = records(store)
   const { id, previous, places, detach, replacement, remove } = request
   const create = id === 'new'
+  const origin = contentID(root)
+  let nonce, operation
+  if (create) {
+    if (remove || previous !== undefined) throw rejected()
+    if (request.action === 'annotation-preview') nonce = randomUUID()
+    else {
+      nonce = /^n-([0-9a-f-]{36}):[0-9a-f]{64}$/.exec(request.revision)?.[1]
+      if (!nonce) throw rejected()
+      operation = digest([origin, request.settings, request.revision, replacement ?? '', places, detach])
+      const receipt = creationReceipt(store, operation)
+      if (receipt) return { receipt }
+    }
+  }
   const old = rows.find(row => row.id === id)
   if (!create && (!old || old.revision !== previous)) throw rejected()
   const text = replacement ?? old?.text ?? ''
@@ -88,7 +113,6 @@ export function prepareAnnotation(db, store, request) {
     throw Error('Use the one-based place numbers from this annotation.')
   const next = before.filter((_, i) => !detach.includes(i + 1))
   const read = snapshot(db, store, request)
-  const origin = contentID(root)
   const measure = measurements()
   const evidence = []
   const added = []
@@ -112,24 +136,35 @@ export function prepareAnnotation(db, store, request) {
     added.push({ ...target, currentLines: proof.lines, excerpt: excerpt?.slice(0, 2000), truncated: excerpt?.length > 2000 || undefined })
   }
   if (!remove && !text.trim() && !next.length) throw Error('Supply text or at least one place. Use delete to remove a mark.')
-  const number = create ? '#' + (sequence + 1) : id
-  const revision = 'n-' + digest([origin, request.settings, number, previous, text, next, detach, evidence])
+  const proof = digest([origin, request.settings, nonce ?? id, previous, text, next, detach, evidence])
+  const revision = create ? 'n-' + nonce + ':' + proof : 'n-' + proof
   const preview = { id, text, detached: detach.map(n => before[n - 1].target), places: next.map(item => item.target), added, revision }
   function publish(writer) {
     const latest = records(writer)
     const current = latest.rows.find(row => row.id === id)
     checkSettings(root, request.settings, rejected())
-    if (create ? latest.sequence !== sequence : !current || current.revision !== previous) throw rejected()
+    if (!create && (!current || current.revision !== previous)) throw rejected()
+    if (create) {
+      // Another writer may have committed this same request since the read.
+      const receipt = creationReceipt(writer, operation)
+      if (receipt) return receipt
+    }
     if (remove ? create || request.revision !== previous : request.revision !== revision) throw rejected()
     const reread = snapshot(db, writer, request)
     for (const [path, signature, whole] of evidence) {
       const source = reread(path, whole)
       if (source == null || contentID(source) !== signature) throw rejected()
     }
+    const number = create ? '#' + (latest.sequence + 1) : id
     const updated = { id: number, text: text.trim(), places: next, revision: 'n-' + randomUUID() }
     const remaining = latest.rows.filter(row => row.id !== id)
     if (!remove) remaining.push(updated)
     writer.setProof(key, { sequence: latest.sequence + Number(create), rows: remaining })
+    if (create) {
+      const saved = writer.proof(creations) ?? {}
+      saved[operation] = { id: number, revision: updated.revision }
+      writer.setProof(creations, saved)
+    }
     return remove ? { id, removed: true } : { id: number, revision: updated.revision, places: next.length }
   }
   return { preview, publish }

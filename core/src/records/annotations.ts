@@ -267,10 +267,17 @@ export async function editAnnotation(p: Project, raw: Record<string, unknown>) {
     if (code === 'ANNOTATION_CONFLICT' || code === 'ANNOTATION_REJECTED') {
       const reason = code === 'ANNOTATION_CONFLICT' ? 'The request or stored state changed.' : (error as Error).message
       const advice = id === 'new' ? 'If a previous reply was lost or a similar mark may exist, check first. ' + check : check
-      const retry = remove ? '' : ' Prepare again with the final text and places. Repeat those exact edits with the new revision.'
+      const retry =
+        remove || (id === 'new' && code === 'ANNOTATION_REJECTED')
+          ? ''
+          : ' Prepare again with the final text and places. Repeat those exact edits with the new revision.'
       throw Error('Edit rejected. ' + reason + ' ' + advice + retry)
     }
-    throw Error('Save outcome unknown. ' + check + ' Stop if unsure.\n' + String(error), { cause: error })
+    const retry =
+      id === 'new'
+        ? 'Retry the identical annotate call with the same revision. Before preparing another creation, check what was saved. '
+        : ''
+    throw Error('Save outcome unknown. ' + retry + check + ' Stop if unsure.\n' + String(error), { cause: error })
   }
   return JSON.stringify(result, (key, value) => {
     if (value?.path === GLOSSARY) {

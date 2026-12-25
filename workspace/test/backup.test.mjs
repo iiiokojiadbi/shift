@@ -7,6 +7,7 @@ import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { cleanup, isolateGit, outsideTerminalEnv } from '../../adapters/npm/test/scratch.ts'
+import { prepareAnnotation } from '../../storage/annotations.mjs'
 import { archiveCall } from '../../storage/archive.mjs'
 import { configuration, queueKey } from '../../storage/backup/data.mjs'
 import { enable, info, report, sync } from '../../storage/backup/operations.mjs'
@@ -1111,6 +1112,27 @@ test('sft map prints local headings while JSON retains complete section paths', 
   assert.match(run(root, 'map'), /  - Auth → Users → Refresh\n  - Auth → Devices\n  - Auth → Devices → Refresh/)
 })
 
+test('mark plans recheck receipts and allocate against the latest writer under the lock', async () => {
+  const { root } = await setup()
+  const db = join(root, '.shift/history.db')
+  const state = new Map([['meta:annotations', { sequence: 9, rows: [{ id: '#9', text: 'Legacy', places: [], revision: 'n-legacy' }] }]])
+  const writer = { proof: key => structuredClone(state.get(key)), setProof: (key, value) => state.set(key, structuredClone(value)) }
+  const fields = { settings: 'schema_version = 3\n', working: true, id: 'new', replacement: 'Two reasons', places: [], detach: [] }
+  const plan = (action, revision) => prepareAnnotation(db, writer, { ...fields, action, revision })
+  const a = plan('annotation-preview').preview.revision
+  const b = plan('annotation-preview').preview.revision
+  const first = plan('annotation-save', a)
+  const second = plan('annotation-save', b)
+  const retry = plan('annotation-save', a)
+  const one = first.publish(writer)
+  assert.equal(one.id, '#10')
+  assert.equal(second.publish(writer).id, '#11')
+  const before = structuredClone(state)
+  assert.deepEqual(retry.publish(writer), one)
+  assert.deepEqual(state, before)
+  assert.equal(state.get('meta:annotations').rows[0].text, 'Legacy')
+})
+
 test('backup preserves shared marks, retired IDs and lost places without certifying a different tree', async () => {
   const { root, run, parent } = await setup()
   const note = (db, request) => call(db)({ settings: 'schema_version = 3\n', working: true, ...request })
@@ -1121,7 +1143,10 @@ test('backup preserves shared marks, retired IDs and lost places without certify
   }
   writeFileSync(join(root, 'guide.txt'), 'Check the release')
   const a = await create(root, { places: [{ path: 'guide.txt' }] })
-  const b = await create(root, { replacement: 'unattached' })
+  const fields = { id: 'new', replacement: 'unattached', places: [], detach: [] }
+  const token = (await note(root, { action: 'annotation-preview', ...fields })).revision
+  const save = { action: 'annotation-save', ...fields, revision: token }
+  const b = await note(root, save)
   run(root, 'backup', 'enable')
   await note(root, {
     action: 'annotation-save',
@@ -1145,6 +1170,18 @@ test('backup preserves shared marks, retired IDs and lost places without certify
   assert.equal(report[0].places[0].state, 'unverified')
   assert.equal(report[0].places[0].path, 'guide.txt')
   assert.equal((await create(target, { replacement: 'new question' })).id, '#3')
+  const receipts = db => {
+    const store = openStore(join(db, '.shift/history.db'), true)
+    try {
+      return store.get('meta:annotation-creations')
+    } finally {
+      store.close()
+    }
+  }
+  const original = receipts(root)
+  assert.equal(Object.keys(original).length, 2)
+  for (const operation of Object.keys(original)) assert.deepEqual(receipts(target)[operation], original[operation])
+  await assert.rejects(note(root, save), /edited or removed/)
 })
 
 test('manual map entries survive restore and reappear only with their project files', async () => {

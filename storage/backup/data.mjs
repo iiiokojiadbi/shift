@@ -67,6 +67,7 @@ export function view(db, name, config, transaction) {
   files['working-sequence.json'] = json(get('sequence:working') ?? 0n)
   if (get('meta:map-entries')?.length) files['map-entries.json'] = json(get('meta:map-entries'))
   if (get('meta:annotations')) files['annotations.json'] = json(get('meta:annotations'))
+  if (get('meta:annotation-creations')) files['annotation-creations.json'] = json(get('meta:annotation-creations'))
   files['links.json'] = json(store.links())
   if (get('meta:sources')?.length) files['sources.json'] = json(get('meta:sources'))
   for (const { key, value } of db.getRange({ start: 'shadow:', end: 'shadow;', transaction }))

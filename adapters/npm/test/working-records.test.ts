@@ -4848,13 +4848,15 @@ test('the archive process distinguishes rejection, failure to start and a lost s
     await runtime(request)
     throw Error('Lost reply')
   })
-  if ('deny' in lost) expect(lost.deny).toContain('Save outcome unknown. Check existing annotations')
+  if ('deny' in lost) expect(lost.deny).toContain('Retry the identical annotate call with the same revision')
   else throw Error('Expected an uncertain outcome')
-  const rejected = await attempt(runtime)
-  if ('deny' in rejected) {
-    expect(rejected.deny).toContain('Edit rejected. The request or stored state changed.')
-    expect(rejected.deny).not.toContain('Command failed')
-  } else throw Error('Expected rejection')
+  const receipt = await attempt(runtime)
+  if ('deny' in receipt) throw Error(receipt.deny)
+  expect(JSON.parse(receipt.result)).toMatchObject({ id: '#1', places: 0 })
+  expect(await attempt(runtime)).toEqual(receipt)
+  const [one, other] = await Promise.all([attempt(runtime), attempt(runtime)])
+  expect(one).toEqual(receipt)
+  expect(other).toEqual(receipt)
   expect(await edit(root, { annotation: 'annotations' })).toBe('- #1 Check once')
 }, 30000)
 
@@ -5024,27 +5026,75 @@ test('document starting points prioritize direct selections across a batch and k
   expect(await edit(root, { path, section: 'Neighbor' })).toContain('section not located')
 }, 30000)
 
-test('a rejected new mark keeps the preview strict and a previous success discoverable by place', async () => {
+test('independent mark preparations allocate IDs on save and only an identical retry reuses a receipt', async () => {
   const { root, path, write } = await addressing('mark-retry')
-  await write(
-    '# Guide\nRead the first paragraph before proceeding with this change.\nA different instruction describes how to finish the task.',
-  )
+  const original =
+    '# Guide\nRead the first paragraph before proceeding with this change.\nA different instruction describes how to finish the task.'
+  await write(original)
   const fields = { annotation: 'new', places: [{ path, lines: '2' }] }
   const prepare = async (input: object) => JSON.parse(await edit(root, { action: 'prepare', ...input })).revision
   const save = (input: object, revision: string) => edit(root, { action: 'annotate', revision, ...input })
   const first = { ...fields, replacement: 'Check the conditions.' }
-  await expect(save(first, await prepare(fields))).rejects.toThrow('final text and places')
   const second = { ...fields, places: [{ path, lines: '3' }], replacement: 'Check the result.' }
+  await expect(save(first, await prepare(fields))).rejects.toThrow('final text and places')
   const a = await prepare(first)
   const b = await prepare(second)
-  await save(first, a)
-  await expect(save(first, a)).rejects.toThrow('annotation="at"')
-  await expect(save(second, b)).rejects.toThrow('request or stored state')
-  expect(await edit(root, { annotation: 'at', path })).toContain('1 annotation ·')
-  const retry = await prepare(second)
-  await edit(root, { action: 'inspect', path })
-  expect(JSON.parse(await save(second, retry)).id).toBe('#2')
-}, 10000)
+  const c = await prepare(first)
+  expect(a).not.toBe(c)
+  expect(await edit(root, { annotation: 'annotations' })).toBe('No annotations.')
+  expect(JSON.parse(await save(second, b)).id).toBe('#1')
+  const receipt = await save(first, a)
+  expect(JSON.parse(receipt).id).toBe('#2')
+  expect(JSON.parse(await save(first, c)).id).toBe('#3')
+  expect(await save(first, a)).toBe(receipt)
+  await expect(save(second, a)).rejects.toThrow('Edit rejected')
+  await expect(save({ ...first, replacement: 'Changed.' }, a)).rejects.toThrow('Edit rejected')
+  const pending = await prepare(first)
+  await write(original.replace('first paragraph', 'new paragraph'))
+  await expect(save(first, pending)).rejects.toThrow('Edit rejected')
+  expect(await save(first, a)).toBe(receipt)
+  expect(await edit(root, { annotation: 'review' })).toContain('2 annotations')
+  await write(original)
+  const change = { annotation: '#2', replacement: 'Updated independently.' }
+  await save(change, await prepare(change))
+  await expect(save(first, a)).rejects.toThrow('edited or removed')
+  expect(await edit(root, { annotation: '#2' })).toContain('Updated independently.')
+  const saved = JSON.parse(await save(first, c))
+  await edit(root, { action: 'delete', annotation: saved.id, revision: saved.revision })
+  await expect(save(first, c)).rejects.toThrow('edited or removed')
+  expect(await edit(root, { annotation: 'at', path })).toContain('2 annotations')
+  expect(JSON.parse(await save(first, await prepare(first))).id).toBe('#4')
+}, 15000)
+
+test('parallel archive processes publish one mark per preparation and share a retry receipt', async () => {
+  const root = await scratch('mark-concurrent')
+  await begin(root)
+  const bin = join(native.plugin, 'archive/cli.mjs')
+  const call = (args: Record<string, unknown>) =>
+    TOOLS.find(t => t.name === 'shift_record')!
+      .run(
+        args,
+        main(() =>
+          loadProject(
+            { ...nodeStore, archive: async (_, request) => runArchive(process.execPath, bin, root, root, request) },
+            root,
+            'parallel',
+          ),
+        ),
+      )
+      .then(result => {
+        if ('deny' in result) throw Error(result.deny)
+        return JSON.parse(result.result)
+      })
+  const mark = { annotation: 'new', replacement: 'Same content, separate work.' }
+  const prepare = () => call({ ...mark, action: 'prepare' })
+  const [a, b] = await Promise.all([prepare(), prepare()])
+  const save = (revision: string) => call({ ...mark, action: 'annotate', revision })
+  const [one, two, retry] = await Promise.all([save(a.revision), save(b.revision), save(a.revision)])
+  expect(one).toEqual(retry)
+  expect(new Set([one.id, two.id])).toEqual(new Set(['#1', '#2']))
+  expect(await edit(root, { annotation: 'annotations' })).toContain('#2 Same content')
+}, 30000)
 
 test('a directly selected mechanism section precedes record-wide starting points', async () => {
   const root = await scratch('source-priority')
