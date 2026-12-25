@@ -31,6 +31,7 @@ async function fixture(options = {}, firstReply) {
   async function project(name) {
     const root = join(dir, name)
     await mkdir(join(root, '.shift'), { recursive: true })
+    await writeFile(join(root, '.shift/settings.toml'), 'schema_version = 4')
     const id = projectIdentity(root, true)
     const path = join(root, '.shift/history.db')
     const actions = []

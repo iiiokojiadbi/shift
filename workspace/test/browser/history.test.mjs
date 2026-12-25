@@ -8,7 +8,8 @@ test('SHIFT lists current records, keeps the map interactive and leaves OWNER in
   const { page, cwd, url, run } = await workspace()
   const put = (name, text) => writeFile(join(cwd, '.shift', name), text)
   await put('USER.md', '## Rules\n\n- Ours\n  Permanent')
-  await put('settings.toml', 'schema_version = 3\n[files]\nglossary = "terms.md"\n')
+  await writeFile(join(cwd, 'README.md'), '# Intro')
+  await put('settings.toml', 'schema_version = 4\n[files]\nglossary = "terms.md"\n[docs]\nsources=["README.md","terms.md"]\n')
   const glossary = '# Terms\n\n## Device\nVariants: devices\nMeans: The **current** term.'
   await writeFile(join(cwd, 'terms.md'), glossary)
   await put('GLOSSARY.md', 'Obsolete')
@@ -60,7 +61,7 @@ test('built-in instructions separate startup profiles from the main guide withou
   const { page, url, cwd } = await workspace()
   await writeFile(join(cwd, '.shift/USER.md'), 'Private decision')
   await writeFile(join(cwd, '.shift/letter.md'), 'Private letter')
-  await writeFile(join(cwd, '.shift/settings.toml'), 'schema_version = 3\nknowledge = "split"\n[docs]\ndirs = []\nshadow = ["docs"]\n')
+  await writeFile(join(cwd, '.shift/settings.toml'), 'schema_version = 4\nknowledge = "split"\n[docs]\nsources = ["docs"]\n')
   await page.goto(url)
   const nav = page.locator('[data-page=instructions]')
   const view = page.locator('#content')
@@ -344,7 +345,7 @@ test('long inline commands wrap between arguments and copy with their punctuatio
 test('a configured glossary at USER.md keeps its identity in sizes and captured reads', async () => {
   const { cwd, page, url } = await workspace()
   const path = '.shift/USER.md'
-  await writeFile(join(cwd, '.shift/settings.toml'), '[files]\nglossary=".shift/USER.md"')
+  await writeFile(join(cwd, '.shift/settings.toml'), 'schema_version = 4\n[files]\nglossary=".shift/USER.md"')
   await writeFile(join(cwd, path), '## Example\n\nMeans: selected glossary')
   await writeFile(join(cwd, '.shift/OWNER.md'), '## Rules\n\n- Selected decision\n  Permanent')
   const capture = input =>
@@ -375,7 +376,7 @@ test('a configured glossary at USER.md keeps its identity in sizes and captured 
   await view.locator('.entry.context', { hasText: 'legacy' }).click()
   await view.getByText('USER', { exact: true }).waitFor()
   assert.equal(await view.locator('article strong').count(), 0)
-  await writeFile(join(cwd, '.shift/settings.toml'), '[files]\nglossary="terms.md"\nalways=[".shift/USER.md"]')
+  await writeFile(join(cwd, '.shift/settings.toml'), 'schema_version = 4\n[files]\nglossary="terms.md"\nalways=[".shift/USER.md"]')
   await page.reload()
   await page.locator('[data-page=sizes]').click()
   await view.getByText('Main', { exact: true }).click()
@@ -406,7 +407,7 @@ test('glossary fields look the same in SHIFT, session files, reads and retained 
     .concat(['Means: see **Hello**', '', '~~~', '## Literal', '~~~'])
     .map((line, i) => `${i + 1} | ${line}`)
     .join('\r\n')
-  await writeFile(join(cwd, '.shift/settings.toml'), 'schema_version = 3\n[files]\nglossary = "terms.md"\n')
+  await writeFile(join(cwd, '.shift/settings.toml'), 'schema_version = 4\n[files]\nglossary = "terms.md"\n')
   await writeFile(join(cwd, 'terms.md'), glossary)
   const at = new Date().toISOString()
   const rows = [
@@ -584,7 +585,7 @@ test('history cleanup requires confirmation and only removes an interrupted snap
 
 test('memory versions show local status and open an individual commit as plain text', async () => {
   const { page, run, cwd, url } = await workspace()
-  await writeFile(join(cwd, '.shift/settings.toml'), 'schema_version = 3\n')
+  await writeFile(join(cwd, '.shift/settings.toml'), 'schema_version = 4\n')
   await archiveCall(join(cwd, '.shift/history.db'), {
     action: 'working-write',
     changes: { 'board.md': { text: '## Goal\n\n- Verify\n\n## Current focus\n\nTest' } },

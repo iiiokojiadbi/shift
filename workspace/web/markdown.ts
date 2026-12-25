@@ -3,7 +3,6 @@ import { toDom } from 'hast-util-to-dom'
 import sanitize from 'rehype-sanitize'
 import rehype from 'remark-rehype'
 import { visit } from 'unist-util-visit'
-import { TOC_END, TOC_START } from '../../core/src/markdown'
 import { markdownSource } from '../markdown-source'
 
 // Only the sanitizer prefixes IDs, keeping the generated footnote links and targets in sync.
@@ -85,7 +84,7 @@ export function fragment(text: string, linkCases: boolean | string[] = false, ki
   return tree.children.length ? toDom(tree, { fragment: true }) : document.createDocumentFragment()
 }
 
-export function markdownBlocks(text: string, generatedToc = false) {
+export function markdownBlocks(text: string) {
   const blocks = processor.parse(text).children.map(block => {
     let protectedSource = false
     visit(block, node => {
@@ -101,16 +100,5 @@ export function markdownBlocks(text: string, generatedToc = false) {
     if (start === undefined || end === undefined) throw Error('Missing Markdown block position')
     return { start, end, protectedSource }
   })
-  // Group only complete marker pairs on block boundaries. Examples in code
-  // fences and tables of contents maintained by the author stay editable.
-  if (generatedToc) {
-    const first = blocks.findIndex(b => text.slice(b.start, b.end).trim() === TOC_START)
-    if (first !== -1) {
-      const last = blocks.findIndex((b, i) => i > first && text.slice(b.start, b.end).trim() === TOC_END)
-      const start = blocks[first]?.start
-      const end = blocks[last]?.end
-      if (start !== undefined && end !== undefined) blocks.splice(first, last - first + 1, { start, end, protectedSource: true })
-    }
-  }
   return blocks
 }

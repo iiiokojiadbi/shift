@@ -13,7 +13,7 @@ test('web labels distinguish knowledge from files without changing saved targets
   await mkdir(join(cwd, '.shift/knowledge'))
   for (const name of entries) await writeFile(join(cwd, path(name)), `# ${name}\n\n## Checks\n\nDetails for ${name}.`)
   await writeFile(join(cwd, 'guide.md'), '# Guide')
-  await writeFile(join(cwd, '.shift/settings.toml'), 'commit = true\n[docs]\ndirs = []\nshadow = ["guide.md"]')
+  await writeFile(join(cwd, '.shift/settings.toml'), 'schema_version = 4\ncommit = true\n[docs]\nsources = ["guide.md"]')
   const task = run('case', 'create', 'Reference')
   const read = { id: 'c-1', session: 'current', role: 'main', kind: 'read', path: path('traps-tools'), text: 'Saved guide.md' }
   await page.route('**/contexts*', route => route.fulfill({ json: route.request().url().includes('?') ? read : [read] }))
@@ -151,9 +151,9 @@ test('knowledge has its own navigation and links to a document section without e
   ].join('\n')
   await mkdir(join(cwd, 'docs'))
   await mkdir(join(cwd, '.shift/knowledge'))
-  await writeFile(join(cwd, '.shift/settings.toml'), 'schema_version = 3\ncommit = true\n[docs]\ndirs = ["docs"]\n')
+  await writeFile(join(cwd, '.shift/settings.toml'), 'schema_version = 4\ncommit = true\n[docs]\nsources = ["docs"]\n')
   await writeFile(join(cwd, '.shift/SHIFT.md'), map)
-  await writeFile(join(cwd, document), '# Release\n\n## Publish\n\nProcedure')
+  await writeFile(join(cwd, document), '## Publish\n\nProcedure')
   await writeFile(join(cwd, file), '# Traps\n\n## Verify\n\nLocal detail')
   await page.goto(url)
   const button = name => page.getByRole('button', { name, exact: true })
@@ -175,8 +175,8 @@ test('knowledge has its own navigation and links to a document section without e
   assert.equal(run('document', file), '# Traps\n\n## Verify\n\nLocal detail')
   assert.equal(await readFile(join(cwd, '.shift/SHIFT.md'), 'utf8'), map)
   const projected = run('map')
-  assert.match(projected, /## Knowledge[\s\S]+traps.md` — Traps[\s\S]+## Documents with descriptions/)
-  assert.match(projected, /docs\/release.md` — Release\n\n  - Publish\\\n    Before publishing\.\n    ↳ traps.md → Verify/)
+  assert.match(projected, /## Knowledge[\s\S]+traps.md` — Traps[\s\S]+## Documents without descriptions/)
+  assert.match(projected, /docs\/release.md`[\s\S]+Publish\n +↳ traps.md → Verify/)
   await page.locator('[data-page=map]').click()
   await page.locator('article button', { hasText: '↳ traps → Verify' }).click()
   await page.getByText('Local detail', { exact: true }).waitFor()
@@ -191,23 +191,23 @@ test('knowledge has its own navigation and links to a document section without e
   const next = run('link', file, 'Verify', document)
   assert.notEqual(next.id, link.id)
   assert.throws(() => run('unlink', link.id), /Revision conflict/)
-  assert.match(run('map'), /— Release\n {2}↳ traps.md → Verify/)
+  assert.match(run('map'), /release.md`\n {2}↳ traps.md → Verify/)
   await writeFile(join(cwd, file), '## Verify\n\n### Verify')
   assert.match(run('links')[0].problem, /ambiguous/)
   assert.throws(() => run('link', file, 'Verify', document), /ambiguous/)
   run('unlink', next.id)
 })
 
-test('a runbook links to experience and to a mapped private document from the same panel', async () => {
+test('a runbook links to experience and to a mapped document from the same panel', async () => {
   const { cwd, page, run, url } = await workspace()
   const file = '.shift/knowledge/experience-build.md'
   const book = '.shift/knowledge/runbook-build.md'
-  const doc = '.shift/docs/build.md'
+  const doc = 'docs/build.md'
   const map = [
     '# Map',
     '<!-- shift:docs — generated -->',
     '## Documents',
-    '- `.shift/docs/build.md` — Build',
+    '- `docs/build.md` — Build',
     '  - Packaging',
     '## Knowledge',
     '### Runbooks',
@@ -220,12 +220,12 @@ test('a runbook links to experience and to a mapped private document from the sa
     '',
   ].join('\n')
   await mkdir(join(cwd, '.shift/knowledge'))
-  await mkdir(join(cwd, '.shift/docs'))
-  await writeFile(join(cwd, '.shift/settings.toml'), 'schema_version = 3\ncommit = true\n[docs]\ndirs = [".shift/docs"]\n')
+  await mkdir(join(cwd, 'docs'))
+  await writeFile(join(cwd, '.shift/settings.toml'), 'schema_version = 4\ncommit = true\n[docs]\nsources = ["docs"]\n')
   await writeFile(join(cwd, '.shift/SHIFT.md'), map)
   await writeFile(join(cwd, file), '# Checks\n## Cache\nClear cache.\n## Pitfall\nCheck the path.')
   await writeFile(join(cwd, book), '# Build steps\n## Check\nRun tests.')
-  await writeFile(join(cwd, doc), '# Build\n## Packaging\nPackaging details.')
+  await writeFile(join(cwd, doc), '## Packaging\nPackaging details.')
   await page.goto(url)
   const button = name => page.getByRole('button', { name, exact: true })
   await button('Процедуры (1)').click()
@@ -240,7 +240,7 @@ test('a runbook links to experience and to a mapped private document from the sa
     await button('Добавить связь').waitFor()
   }
   await connect('experience:build', 'Check')
-  await connect('.shift/docs/build.md', 'Packaging')
+  await connect('docs/build.md', 'Packaging')
   const links = run('links', book)
   assert.equal(links.length, 2)
   assert.deepEqual(
@@ -259,7 +259,7 @@ test('a runbook links to experience and to a mapped private document from the sa
   await page.getByText('Clear cache.', { exact: true }).waitFor()
   await page.locator('section button', { hasText: 'runbook:build → Check' }).click()
   await page.getByText('Run tests.', { exact: true }).waitFor()
-  await page.locator('section button', { hasText: '.shift/docs/build.md → Packaging' }).click()
+  await page.locator('section button', { hasText: 'docs/build.md → Packaging' }).click()
   await page.getByText('Packaging details.', { exact: true }).waitFor()
   const pick = async (field, name) => {
     await page.locator(`[aria-label="${field}"]`).click()
@@ -286,7 +286,7 @@ test('a runbook links to experience and to a mapped private document from the sa
   assert.equal(run('links', file).find(row => row.document === doc && row.topic === 'Cache').section, 'Packaging')
 })
 
-test('a standalone mechanism is visible in Native without a links panel or managed docs', async () => {
+test('a standalone mechanism is visible without a links panel or document sources', async () => {
   const { cwd, page, run, url } = await workspace()
   const path = '.shift/knowledge/mechanism-queue.md'
   const map = [
@@ -300,7 +300,7 @@ test('a standalone mechanism is visible in Native without a links panel or manag
     '<!-- /shift:docs -->',
   ].join('\n')
   await mkdir(join(cwd, '.shift/knowledge'))
-  await writeFile(join(cwd, '.shift/settings.toml'), 'schema_version = 3\ncommit = true\n[docs]\ndirs = []\n')
+  await writeFile(join(cwd, '.shift/settings.toml'), 'schema_version = 4\ncommit = true\n[docs]\nsources = []\n')
   await writeFile(join(cwd, '.shift/SHIFT.md'), map)
   await writeFile(join(cwd, 'queue.ts'), 'send()')
   const text =
@@ -339,7 +339,7 @@ test('Shadow Docs opens a unique heading path and keeps private hints outside th
   const file = 'manual.md'
   const source = '# Auth\n## Users\n### Refresh\nUser guide\n## Devices\n### Refresh\nDevice guide\n\n# Next\n'
   await writeFile(join(cwd, file), source)
-  await writeFile(join(cwd, '.shift/settings.toml'), 'commit = true\n[docs]\ndirs = []\nshadow = ["manual.md"]')
+  await writeFile(join(cwd, '.shift/settings.toml'), 'schema_version = 4\ncommit = true\n[docs]\nsources = ["manual.md"]')
   const call = request => archiveCall(join(cwd, '.shift/history.db'), request)
   const { revision } = (await call({ action: 'shadow-inspect', file, prepare: true })).prepared
   await call({ action: 'shadow-write', file, revision, section: 'Auth → Users → Refresh', text: 'Check rotation' })
@@ -395,7 +395,7 @@ test('Shadow Docs edits MDX source and TXT ranges without interpreting syntax', 
   const txt = '# Literal\rMore\r\n  Body  \r\nEnd\r\n'
   await writeFile(join(cwd, 'page.mdx'), mdx)
   await writeFile(join(cwd, 'manual.txt'), txt)
-  await writeFile(join(cwd, '.shift/settings.toml'), 'commit = true\n[docs]\ndirs = []\nshadow = ["page.mdx", "manual.txt"]')
+  await writeFile(join(cwd, '.shift/settings.toml'), 'schema_version = 4\ncommit = true\n[docs]\nsources = ["page.mdx", "manual.txt"]')
   const call = request => archiveCall(join(cwd, '.shift/history.db'), { file: 'manual.txt', ...request })
   const { revision } = (await call({ action: 'shadow-inspect', prepare: true })).prepared
   const note = 'See body and compare the literal text in the second line with the original manual.'
@@ -458,7 +458,7 @@ test('Always opens in the sidebar and Shadow warnings filter only mapped sources
   )
   await writeFile(
     join(cwd, '.shift/settings.toml'),
-    'commit=true\n[files]\nalways=["extra.txt","data.xml"]\n[docs]\ndirs=[]\nshadow=["extra.txt","page.md","source.mdx"]\ntoc=true\nmax_lines=4',
+    'schema_version = 4\ncommit=true\n[files]\nalways=["extra.txt","data.xml"]\n[docs]\nsources=["extra.txt","page.md","source.mdx"]\ntoc=true\nmax_lines=4',
   )
   await page.goto(url)
   const root = new URL(url)
@@ -501,7 +501,7 @@ test('the section picker saves the full Shadow path even when a hint looks like 
   const { page, run, url, cwd } = await workspace()
   const file = 'guide.md'
   await writeFile(join(cwd, file), '# Guide\n## Setup\nStart here.')
-  await writeFile(join(cwd, '.shift/settings.toml'), 'commit = true\n[docs]\ndirs = []\nshadow = ["guide.md"]')
+  await writeFile(join(cwd, '.shift/settings.toml'), 'schema_version = 4\ncommit = true\n[docs]\nsources = ["guide.md"]')
   const call = request => archiveCall(join(cwd, '.shift/history.db'), { file, ...request })
   const { revision } = (await call({ action: 'shadow-inspect', prepare: true })).prepared
   await call({ action: 'shadow-write', revision, section: 'Guide → Setup', text: 'pinned:' })
@@ -523,7 +523,7 @@ test('the section picker keeps a literal trailing backslash before a related top
   await mkdir(join(cwd, '.shift/knowledge'))
   await writeFile(join(cwd, record), '# Drives\n\n## Root\n\nCheck the drive.')
   await writeFile(join(cwd, 'guide.md'), '## C:\n\nFirst.\n\n## C:\\\n\nSecond.')
-  await writeFile(join(cwd, '.shift/settings.toml'), 'commit=true\n[docs]\ndirs=[]\nshadow=["guide.md"]')
+  await writeFile(join(cwd, '.shift/settings.toml'), 'schema_version = 4\ncommit=true\n[docs]\nsources=["guide.md"]')
   run('link', record, 'Root', 'guide.md', 'C:\\')
   const row = run('case', 'create', 'Drive root')
   await page.goto(url)
@@ -539,7 +539,7 @@ test('the section picker keeps a literal trailing backslash before a related top
 
 test('Shadow Code opens only the verified selection with its explanation and checks old links again', async () => {
   const { page, cwd, url, run } = await workspace()
-  await writeFile(join(cwd, '.shift/settings.toml'), 'commit=true\n[docs]\ndirs=[]\nshadow=["guide.md"]')
+  await writeFile(join(cwd, '.shift/settings.toml'), 'schema_version = 4\ncommit=true\n[docs]\nsources=["guide.md"]')
   await writeFile(join(cwd, 'guide.md'), '# Delivery\n\n## Retries\n\nStop retrying after a receipt.\n\n## Storage\nUnrelated topic')
   const source = join(cwd, 'deliver.ts')
   const declaration = 'export function shouldRetry(received: boolean) {\n  return !received\n}'

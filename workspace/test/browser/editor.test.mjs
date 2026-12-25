@@ -478,10 +478,10 @@ test('the visual document keeps text in place and follows protected footnotes bo
   assert.equal(await readFile(file, 'utf8'), source.replace('Opening', 'Opening edit'))
 })
 
-test('generated contents and annotations stay locked while heading edits rebuild the contents', async () => {
+test('protected source stays locked and editing headings leaves the authored contents alone', async () => {
   const { page, url, cwd } = await workspace()
   await mkdir(join(cwd, 'docs'))
-  await writeFile(join(cwd, '.shift/settings.toml'), 'schema_version = 3\n[docs]\ndirs = ["docs"]\ntoc = true\n')
+  await writeFile(join(cwd, '.shift/settings.toml'), 'schema_version = 4\n[docs]\nsources = ["docs"]\ntoc = true\n')
   const file = join(cwd, 'docs/guide.md')
   const source = [
     '---',
@@ -506,11 +506,10 @@ test('generated contents and annotations stay locked while heading edits rebuild
   await page.locator('[data-page=map]').click()
   await page.locator('#content button', { hasText: 'docs/guide.md' }).click()
   const doc = page.locator('[name=record]')
-  const toc = doc.locator('[data-source-block]').filter({ hasText: 'Оглавление обновляется автоматически' })
-  await toc.locator('li', { hasText: 'Slots' }).waitFor()
+  await doc.locator('li', { hasText: 'Slots' }).waitFor()
   const controls = page.locator('.md-rail button:visible')
   const locked = doc.locator('[data-source-block]')
-  assert.equal(await locked.count(), 3)
+  assert.equal(await locked.count(), 4)
   for (const block of await locked.all()) {
     assert.equal(await block.getAttribute('contenteditable'), 'false')
     assert.equal(await block.locator('svg').count(), 1)
@@ -537,7 +536,7 @@ test('generated contents and annotations stay locked while heading edits rebuild
   await page.mouse.move(metadata.x + 6, metadata.y + 6, { steps: 5 })
   await page.mouse.up()
   assert.equal(await doc.locator(':scope > [data-source-block]:first-child').count(), 1)
-  const row = await toc.locator('li').boundingBox()
+  const row = await doc.locator('li').boundingBox()
   await page.mouse.move(row.x + 1, row.y + 8)
   await page.mouse.down()
   await page.mouse.move(row.x + 60, row.y + 8, { steps: 5 })
@@ -551,11 +550,11 @@ test('generated contents and annotations stay locked while heading edits rebuild
     assert.equal(await heading.textContent(), level === 'h1' ? 'Guide revised' : 'Slots revised')
   }
   await saveRecord(page)
-  await toc.locator('li', { hasText: 'Slots revised' }).waitFor()
-  assert.equal(await readFile(file, 'utf8'), source.replace('Guide', 'Guide revised').replaceAll('Slots', 'Slots revised'))
+  await doc.locator('li', { hasText: 'Slots' }).waitFor()
+  assert.equal(await readFile(file, 'utf8'), source.replace('Guide', 'Guide revised').replace('## Slots', '## Slots revised'))
 })
 
-test('a stale section opens the full document and Backspace preserves its protected hint', async () => {
+test('a live map replaces a stale heading and Backspace preserves the protected comment', async () => {
   const { page, url, cwd } = await workspace()
   await mkdir(join(cwd, 'docs'))
   const file = join(cwd, 'docs/guide.md')
@@ -570,7 +569,8 @@ test('a stale section opens the full document and Backspace preserves its protec
   await page.clock.pauseAt(new Date('2026-01-01T00:01:00Z'))
   await page.goto(url)
   await page.locator('[data-page=map]').click()
-  await page.locator('#content').getByRole('button', { name: 'Old' }).click()
+  await page.locator('#content').getByRole('button', { name: 'New', exact: true }).waitFor()
+  await page.locator('#content button', { hasText: 'docs/guide.md' }).click()
   const doc = page.locator('[name=record]')
   const paragraph = doc.getByText('Text', { exact: true })
   const caret = () =>

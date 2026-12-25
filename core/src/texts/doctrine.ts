@@ -1,15 +1,4 @@
-import {
-  ABOUT_MAX,
-  atPlaces,
-  GUIDE_TOOL,
-  LETTER_SECTIONS,
-  MENTIONS_TOOL,
-  MOD,
-  OUTLINE_TOOL,
-  READ_TOOL,
-  RECORD_TOOL,
-  SETUP_TOOL,
-} from '../layout'
+import { ABOUT_MAX, atPlaces, GUIDE_TOOL, LETTER_SECTIONS, MENTIONS_TOOL, MOD, OUTLINE_TOOL, READ_TOOL, RECORD_TOOL } from '../layout'
 import type { Placement, Settings } from '../project/settings'
 import type { SupportLevel } from '../types'
 import { knowledgePlacement } from './prompts'
@@ -30,7 +19,6 @@ import { UPGRADE_GUIDE } from './upgrade-guide'
 import { builtInRules } from './user'
 
 export const OWNER_FORMAT = `Quote wording that determines a rule. Keep built-in rules and Shift defaults out. Group "- <rule>" bullets under ## headings. On the next line write Permanent, Permanent main, Permanent worker or Until <observable outcome>. Optionally prefix that line with [tasks ID, ID] · to link cases. Case closure expires a rule only if its condition names that closure. Preserve recipients and convert legacy rules in full on edit. No dates. Write "none" when empty.`
-const SECTION_SUMMARIES = `When you create or edit a \`##\` section in an active mapped document or a local runbook or experience file, put a one-line summary on the next nonblank line after the heading. Use \`<!-- shift:summary Read before changing delivery during a shift. -->\` and say when to open the section. When revising a section, check the summary against the finished text and update it if the meaning changed. When a section matches your situation, open it with \`${READ_TOOL}\` before acting.`
 const NEXT_CONTENT = 'the current result, the next concrete action and how to tell when it is complete'
 
 const SHADOW_START = `${SHADOW_READING}### Leave a better route when the heading is not enough
@@ -86,7 +74,8 @@ If text matches but dependencies changed, check the surrounding structure and an
 
 Prepare the current source to annotate or pin it again. An inspection revision suffices to clear a description or summary with an empty replacement. For a removed heading, use its exact title from review. To delete a virtual section, use annotate with its title, lines="remove" and an empty replacement. For source edits use the revision from ${READ_TOOL}(path, numbered=true). ${LINE_ADVICE}`
 
-const NATIVE_DOCS = 'Native documentation. Follow project conventions. Update shared docs with code. Keep them usable without Shift.'
+const NO_SOURCES =
+  'No automatic document sources. Follow project conventions. Update shared docs with code. Keep them usable without Shift.'
 
 const FIND_KNOWLEDGE = `## When you start or return to a task
 
@@ -178,13 +167,8 @@ ${instructions}
 On return, check Next against the board, the latest user request and the actual result of the previous step. Example: if the letter calls for an action that may already have succeeded, verify the outcome before doing it again. Use shift_history to list saved shifts. Open ${GUIDE_TOOL}(section="flow") for a missed restore or before searching, comparing, exporting or deleting saved shifts.`
 }
 
-export function doctrineBody(mode: boolean | 'shadow', knowledge: Placement = 'local', level: SupportLevel = 3): string {
-  const shadow = mode === 'shadow'
-  const docs = shadow
-    ? `${MAPPED_START}\n\n${SHADOW_START}`
-    : mode
-      ? `${MAPPED_START}\n\nIn Managed docs, write a frontmatter description and a \`<!-- shift:summary When to open. -->\` line below each ## heading. Keep the generated map and table of contents out of your edits. Open ${GUIDE_TOOL}(section="docs") before pinning passages or changing contents lists.`
-      : NATIVE_DOCS
+export function doctrineBody(shadow: boolean, knowledge: Placement = 'local', level: SupportLevel = 3): string {
+  const docs = shadow ? `${MAPPED_START}\n\n${SHADOW_START}` : NO_SOURCES
   return `# Shift
 
 ${builtInRules.main[level]}
@@ -197,7 +181,7 @@ ${docs}
 
 ### Describe what you have already explored
 
-If you understand an undescribed file or image you just examined, describe its purpose while it is fresh. ${mode ? 'For a mapped document use the file description above. ' : ''}For an asset or a path outside the configured sources, use ${RECORD_TOOL}(action="prepare", entry="src/payments/"), then action="annotate" with the same entry, the returned revision and a one-line replacement. An empty replacement removes the entry. Example paths: "docs/icons/", "docs/icons/expired.svg" and "src/payments/retry.ts". Use ordinary project tools to inspect these paths.
+If you understand an undescribed file or image you just examined, describe its purpose while it is fresh. ${shadow ? 'For a mapped document use the file description above. ' : ''}For an asset or a path outside the configured sources, use ${RECORD_TOOL}(action="prepare", entry="src/payments/"), then action="annotate" with the same entry, the returned revision and a one-line replacement. An empty replacement removes the entry. Example paths: "docs/icons/", "docs/icons/expired.svg" and "src/payments/retry.ts". Use ordinary project tools to inspect these paths.
 
 A manual entry lists only that path. What should a reader look for here? Would the description still help if the answer changed? Keep current values, conditions and conclusions in the source or a record with checkable evidence. When working there, correct outdated descriptions using what you verified. Group assets only when they serve one purpose. If a folder contains documentation, label only dedicated asset subfolders. Describe important exceptions separately. Never use a folder label in place of project documentation. Keep individual documents discoverable. No audit is required.
 
@@ -221,8 +205,8 @@ ${body}
 
 export const GRAPH_LAYOUT = `Default internal Markdown records live in the SQLite archive at .shift/history.db. Each chat writes its own letter. Use Shift names for records, paths for project documents. An explicit project file source, or commit = true, stays file-backed. .shift/history.db stores letters and versioned project records for retained shifts. Copy the whole project with all writers stopped to transfer both stores and configured files.`
 
-function editingRules(managed: boolean) {
-  const mapped = managed ? ` For existing mapped documents use ${READ_TOOL}(path, numbered=true).` : ''
+function editingRules(mappedDocs: boolean) {
+  const mapped = mappedDocs ? ` For existing mapped documents use ${READ_TOOL}(path, numbered=true).` : ''
   return `For several changes to one record, use edits with disjoint ranges such as lines="7-12" and lines="15-16" from the same original text. Alternatively, edit unique leaf sections with replacement or append. Internal records also accept a unique find outside edits.${mapped}
 
 ${LINE_ADVICE} If you insert two lines above line 12, the old line 12 is now 14.
@@ -233,10 +217,6 @@ For a draft use checkout, edit the returned file, then apply with its revision. 
 
 Use about to distinguish nearby records. Put the task or symptom in the ## title or summary so readers can find it without seeing ### entries. In experience name the clue that distinguishes this cause. Put stop conditions before the relevant runbook step. For a mechanism, test a condition that changes the outcome.`
 }
-const DOC_FORMAT = `Managed documentation. Follow the knowledge rules in \`map\`. Give each mapped document a frontmatter description saying when to open it. Group topics under ## headings. ${SECTION_SUMMARIES}
-
-Update the relevant passage when behavior changes. Verify commands and limits. Where enabled, pass all changed paths to ${MENTIONS_TOOL} in one files array. A > [!IMPORTANT] block in the document appears on every startup map. Keep pins brief and essential. Check max_pinned warnings. Shift generates the map and any enabled table of contents. Leave both to Shift. Use ${SETUP_TOOL} for missing summaries. With toc enabled, reread changed files after Shift updates their contents lists. Mark superseded references archived: true and explain when to consult them. Use ${OUTLINE_TOOL} to browse their headings. For a switch to Shadow Docs, follow the migration guide before upgrading.`
-
 export function preparedLetter(level: 2 | 3) {
   const mode = level === 2 ? WAIT_ONLY : "Choose continue for autonomous work and wait for the user's input."
   return `${LETTER_FORMAT}
@@ -256,13 +236,13 @@ The history window retains [history] full + brief shifts. Completed shifts suppl
 // Upgrade steps refer to literal destinations even when a configured source lives elsewhere.
 export function guideFor(
   section: (typeof GUIDE_SECTIONS)[number],
-  managed: boolean | 'shadow',
+  mappedDocs: boolean,
   files?: Settings['files'],
   level: SupportLevel = 3,
 ): string {
   if (section === 'migration') return UPGRADE_GUIDE
   const place = (text: string) => (files ? atPlaces(text, files) : text)
   if (section === 'flow') return place(flow(level))
-  if (section === 'editing') return place(editingRules(!!managed))
-  return place(managed === 'shadow' ? SHADOW_DOCS : managed ? DOC_FORMAT : NATIVE_DOCS) + '\n\n' + SHARED_MARKS
+  if (section === 'editing') return place(editingRules(!!mappedDocs))
+  return place(mappedDocs ? SHADOW_DOCS : NO_SOURCES) + '\n\n' + SHARED_MARKS
 }

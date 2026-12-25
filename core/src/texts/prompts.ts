@@ -29,19 +29,15 @@ export { MAIN_SHIFT, MEMORY_ONLY, SHADOW_OVERVIEW, WAIT_ONLY } from './terms'
 
 export const SERVER_HINT =
   'For level 3, start the shared App Server with `codex app-server daemon start`, then reopen the terminal without options that force embedded mode (e.g. --no-daemon, --profile or --strict-config).'
-export const UPGRADE_NOTE =
-  'Before other work, run shift_setup(section="migration") and shift_guide(section="migration"). Reconcile any waiting letter with the board. Complete the safe migration steps now. Once verified, prepare the shift, save a fresh letter preserving the original request and shift with after and review even before a hint.'
-
 export function documentationSwitch(mode: string, tools = true) {
-  if (!tools && mode !== 'Native') return `Documentation switched to ${mode}. Ask the main agent for the current map.`
-  return mode === 'Native'
-    ? 'Documentation switched to Native. Use the project files directly.'
+  if (!tools && mode !== 'No sources') return `Documentation switched to ${mode}. Ask the main agent for the current map.`
+  return mode === 'No sources'
+    ? 'Automatic document discovery is off. Use the project files directly.'
     : `Documentation switched to ${mode}. Refresh with ${READ_TOOL}(name="map").`
 }
 
 export const NOTE_KINDS = {
   recovery: 'optional recovery',
-  migration: 'one-time project upgrade',
   hint: 'a hint from the mod, not part of what it came with',
   records: "the mod's check of the records just changed",
   map: 'changes to the documentation map',
@@ -84,30 +80,25 @@ export const HINT_ADVICE = `${RECORD_TOOL}(action="prepare", path, sections): in
 export const NAVIGATION_ADVICE =
   'For logs use action="selective" for startup, automatic to reset. Pin only rules needed on every task. Include section and lines for pins. Check flagged hints against the source.'
 
-export function renderWorkerContext(records: readonly SessionFile[], managed: boolean | 'shadow' = true, tools = true, editShared = false) {
+export function renderWorkerContext(records: readonly SessionFile[], mappedDocs: boolean = true, tools = true, editShared = false) {
   const canEdit = tools && editShared
   const rules = builtInRules.worker[!tools ? 'context' : editShared ? 'edit' : 'read']
   const changes = canEdit
     ? 'To correct shared knowledge or the glossary, get the current text and revision. Example: shift_read(name="experience:example", numbered=true). Use shift_record with action="replace", the real name and returned revision, the original lines and the replacement text.' +
-      (managed ? ' For editable mapped documents use path instead of name in both calls.' : '') +
+      (mappedDocs ? ' For editable mapped documents use path instead of name in both calls.' : '') +
       ` Check for a new revision. ${LINE_ADVICE} On conflict reread the whole item and preserve the other change. When a connection is easy to miss, report the reason and locations to the main agent.` +
-      (managed === 'shadow'
-        ? ` Use line edits for MDX and plain text. Keep hints useful on their own. ${HINT_ADVICE} ${NAVIGATION_ADVICE}`
-        : '')
+      (mappedDocs ? ` Use line edits for MDX and plain text. Keep hints useful on their own. ${HINT_ADVICE} ${NAVIGATION_ADVICE}` : '')
     : 'Report the finding, the evidence and any stale guidance to the main agent. If a connection is easy to miss, report the locations and why they matter together. Do not save Shift records yourself.'
-  const docs =
-    managed === 'shadow'
-      ? 'Follow project conventions without adding Shift markup or editing the generated map.' +
-        (canEdit ? '' : ' Report missing descriptions and stale navigation to the main session.')
-      : managed
-        ? 'Follow the project style and use the map for managed docs.'
-        : 'Native docs: use project tools and conventions without adding Shift markup.'
+  const docs = mappedDocs
+    ? 'Follow project conventions without adding Shift markup or editing the generated map.' +
+      (canEdit ? '' : ' Report missing descriptions and stale navigation to the main session.')
+    : 'Use project tools and conventions without adding Shift markup.'
   const doctrine = `<${MOD} note="worker instructions">
 ${rules}
 
 ${MAIN_SHIFT} After resume or context restoration, follow your current worker permissions. The main agent owns the board, user decisions and handover.${canEdit ? '' : ' Your Shift access is read-only.'}
 
-${shiftTerms(managed === 'shadow')}
+${shiftTerms(mappedDocs)}
 
 ## Use the project records
 
@@ -117,7 +108,7 @@ ${MAP_READING}
 
 ${tools ? OPEN_RECORDS : 'Work from the supplied records. Tell the main agent if you need evidence you cannot access.'}
 
-${tools && managed ? MAPPED_READING + '\n\n' : ''}${tools && managed === 'shadow' ? SHADOW_READING : ''}${docs}
+${tools && mappedDocs ? MAPPED_READING + '\n\n' : ''}${tools && mappedDocs ? SHADOW_READING : ''}${docs}
 
 If a file or folder description is missing or outdated, report the path, what you verified and suggested wording to the main agent. Only main manages asset and manual path descriptions. Check advice behind an unresolved ↳ link before use. Report the link ID and evidence to main.
 

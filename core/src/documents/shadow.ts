@@ -13,7 +13,6 @@ import {
   textFingerprint,
   TOC_END,
   TOC_START,
-  withoutToc,
 } from '../markdown'
 import { noticeHeading } from '../texts/suggestions'
 
@@ -48,7 +47,6 @@ export function shadowToc(text: string, mode: HeadingMode = true) {
 type Boundary = [address: string, line: number, body: number, alias?: string]
 
 export function shadowShape(text: string, managed = false, mode: HeadingMode = true) {
-  const managedBody = mode === true ? withoutToc(text) : text
   const lines = text.split('\n')
   const topics = shadowBoundaries(text, mode)
   const counts = new Map<string, number>()
@@ -74,7 +72,6 @@ export function shadowShape(text: string, managed = false, mode: HeadingMode = t
     toc: shadowToc(text, mode)?.state ?? null,
     lines: lineCount(text),
     hash: textFingerprint(text),
-    ...(managedBody === text ? {} : { managedHash: textFingerprint(managedBody) }),
     intro: textFingerprint(
       lines
         .slice(0, (topics[0]?.line ?? lines.length + 1) - 1)
@@ -102,7 +99,7 @@ export function shadowTarget(path: string, shape: ShadowShape) {
 
 export function shadowPrint(shape: ShadowShape) {
   const { hash, boundaries, rows } = shape
-  const base = shape.managedHash === undefined ? { hash } : { hash, managedHash: shape.managedHash }
+  const base = { hash }
   if (!boundaries.length) return rows ? { ...base, rows } : base
   return { ...base, sections: boundaries.map(([name, , part]): [string, number] => [name, part]) }
 }

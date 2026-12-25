@@ -1,27 +1,24 @@
 import { omitted } from '../documents/exclusions'
-import { MAP_START, mapBounds } from '../documents/map-format'
 import { docStamps, shadowMapIndex } from '../documents/scan'
 import { reviewWatch } from '../documents/shadow'
-import { followWrite, refreshDocs, settleDocs } from '../documents/upkeep'
+import { followWrite, settleDocs } from '../documents/upkeep'
 import { KNOWLEDGE, LETTER, MOD, NAMES } from '../layout'
 import { textFingerprint } from '../markdown'
 import { fromRoot } from '../paths'
 import { archiveCall, deliveryStatus, missedShift, noticeId, readSaved } from '../project/archive'
 import { backupNotice } from '../project/backup'
 import type { Project } from '../project/load'
-import { staleLayout } from '../project/privacy'
-import { upgradeOffer } from '../project/upgrade'
 import type { OwnerTotals } from '../records/owner-budget'
 import { readAbout } from '../shift/about'
 import { handBack } from '../shift/flows'
 import { type Loop, loopHint, loopOffer, waitingNote } from '../shift/loop'
-import { continuePrompt, NOTE_KINDS, type NoteKind, retiredLetter, sinceLetter, UPGRADE_NOTE, waitContext } from '../texts/prompts'
+import { continuePrompt, NOTE_KINDS, type NoteKind, retiredLetter, sinceLetter, waitContext } from '../texts/prompts'
 import { TOLD } from '../texts/rows'
 import type { SupportLevel } from '../types'
 import type { NavigationReceipt } from './changes'
 import { outlinePrint } from './changes'
 import { type GaugeKeeper, PROGRESS_PREFIX, UNASSISTED_HINT } from './hint'
-import { currentMap, type MapPrints, sameSourceStamp, savedDocument } from './map-observer'
+import { currentMap, type MapPrints, savedDocument } from './map-observer'
 import { type ChangedBy, changedRecords, type ConfirmedEdit, recordFingerprint, recordPrint, type Seen } from './record-changes'
 import { changeSuggestions, type DocumentEvent, type DocumentEvents, mergeClaims, retainPending, shownReviews } from './suggestions'
 
@@ -50,8 +47,6 @@ export type Looks = {
   docs?: Record<string, string>
   ownerStarted?: boolean
   backupIssue?: string
-  upgradeDelivered?: boolean
-  docsFormat?: string
 }
 
 export function mapReader(port: Pick<Courier, 'updateLooks'>): import('./map-reads').MapUpdate {
@@ -66,24 +61,19 @@ export function mapReader(port: Pick<Courier, 'updateLooks'>): import('./map-rea
 export const FRESH_LOOKS: Looks = { seen: null, running: 0 }
 
 // Save only observations that need to survive reattachment. Running tools belong to the old process.
-export type MapCheckpoint = Pick<
-  Looks,
-  'map' | 'mapNotes' | 'seen' | 'docs' | 'docsFormat' | 'backupIssue' | 'upgradeDelivered' | 'ownerStarted'
->
+export type MapCheckpoint = Pick<Looks, 'map' | 'mapNotes' | 'seen' | 'docs' | 'backupIssue' | 'ownerStarted'>
 
 export function mapCheckpoint(looks: Looks): MapCheckpoint {
-  const { map, mapNotes, seen, docs, docsFormat, backupIssue, upgradeDelivered, ownerStarted } = looks
-  return { map, mapNotes, seen, docs, docsFormat, backupIssue, upgradeDelivered, ownerStarted }
+  const { map, mapNotes, seen, docs, backupIssue, ownerStarted } = looks
+  return { map, mapNotes, seen, docs, backupIssue, ownerStarted }
 }
 
 export function checkpointChanged(before: Looks, after: Looks): boolean {
   return (
     before.map !== after.map ||
     before.mapNotes !== after.mapNotes ||
-    before.docsFormat !== after.docsFormat ||
     before.ownerStarted !== after.ownerStarted ||
     before.backupIssue !== after.backupIssue ||
-    before.upgradeDelivered !== after.upgradeDelivered ||
     !same(before.seen, after.seen)
   )
 }
@@ -150,12 +140,12 @@ export function acknowledgeWrite(
   const matchesBase = () => {
     if (!doc || before === null) return false
     if (doc.navigation !== undefined) return doc.content === String(textFingerprint(before))
-    if (project.settings.docs.shadow.length && doc.outline) return doc.outline.hash === outlinePrint(before).hash
+    if (project.settings.docs.sources.length && doc.outline) return doc.outline.hash === outlinePrint(before).hash
     return doc.content === previous
   }
   if (map && doc && !path.startsWith(`${KNOWLEDGE}/`) && !project.settings.files.always.includes(path) && after !== null && matchesBase()) {
     if (navigation?.previous !== undefined && doc.navigation !== navigation.previous) return looks
-    const saved = savedDocument(project, path, after, fingerprint)
+    const saved = savedDocument(path, after, fingerprint)
     // A receipt covers only the text. A concurrent annotation still needs delivery.
     // Preserve the observed format until the mode notice has been delivered.
     if (doc.navigation === undefined) delete saved.navigation
@@ -253,7 +243,7 @@ export async function afterTool(
 
 export async function afterToolRecords(courier: RecordCourier, before: readonly Note[], done: ToolEnd | null): Promise<Note[]> {
   const project = done?.written ? await courier.project() : undefined
-  const shadowWrite = project?.settings.docs.shadow.length && done?.written
+  const shadowWrite = project?.settings.docs.sources.length && done?.written
   let scan = false
   let writes: Looks['batchWrites']
   let last = false
@@ -400,25 +390,11 @@ export async function promptRecords(
 ) {
   if (runStarts) await courier.updateLooks(current => ({ ...current, running: 0, scanAfterBatch: undefined, batchWrites: undefined }))
   const notes: Note[] = []
-  const { running, upgradeDelivered, backupIssue } = await courier.looks()
+  const { running, backupIssue } = await courier.looks()
   const project = await courier.project()
   const issue = running === 0 ? await backupNotice(project).catch(() => undefined) : undefined
   if (issue && issue !== backupIssue) notes.push({ kind: 'records', body: `${issue} Run shift_setup(section="backup").` })
   if (issue === '' && backupIssue) await courier.updateLooks(current => ({ ...current, backupIssue: '' }))
-  const acknowledge =
-    running === 0 && project.upgradeMark && !(await staleLayout(project)) ? await upgradeOffer(project).catch(() => undefined) : undefined
-  // A previous prompt already carried the note. Retry its receipt even if this prompt has no notes to deliver.
-  if (acknowledge && upgradeDelivered) {
-    const saved = await acknowledge().catch(() => false)
-    if (saved) await courier.updateLooks(current => ({ ...current, upgradeDelivered: false }))
-  } else if (acknowledge)
-    notes.push({
-      kind: 'migration',
-      body:
-        courier.level === 1
-          ? 'Before other work, run shift_setup(section="migration") and shift_guide(section="migration"). Verify the migration and update the board and working letter.'
-          : UPGRADE_NOTE,
-    })
   const session = project.actor
   const status = running === 0 && parkedWait ? await deliveryStatus(project, cached) : undefined
   const durableWait = status?.id || (status?.notice ? noticeId(status.notice.id) : '')
@@ -454,17 +430,10 @@ export async function promptRecords(
     mapOffer: offer?.body ? offer.receipt : undefined,
     delivered: async (includeMap = true) => {
       if (issue && issue !== backupIssue) await courier.updateLooks(current => ({ ...current, backupIssue: issue }))
-      if (acknowledge && !upgradeDelivered)
-        await acknowledge().catch(() => courier.updateLooks(current => ({ ...current, upgradeDelivered: true })))
       if (offer && (includeMap || !offer.body)) await offer.accept()
       // Kept unless a look since has kept newer records: putting back the older ones would tell their change again.
       if (outside?.body != null) await remember(courier, outside)
-      if (docs !== null) {
-        const skipped = await docs.write().catch(() => docs.paths)
-        const settled = docs.paths.filter(path => !skipped.includes(path))
-        await forget(courier, settled)
-        await restamp(courier, settled)
-      }
+      if (docs !== null) await docs.accept()
     },
   }
 }
@@ -500,17 +469,6 @@ async function checkMap(courier: RecordCourier, done?: ToolEnd, writes?: Looks['
   }).catch(() => null)
   if (!changed || changed.prints === previous) return
   await courier.updateLooks(current => {
-    // A parallel writer may have completed another file already. Only acknowledge this tool's path.
-    // The first idle observation checks every remaining path against its own previous contents.
-    if (file && done && !done.shellWrite && !project.settings.docs.shadow.length) {
-      const next = changed.prints.documents?.[file]
-      const map = current.map
-      if (!confirmedFile || !next || !map?.documents || map.documents[file]?.stamp !== previous.documents?.[file]?.stamp) return current
-      return {
-        ...current,
-        map: { ...map, documents: { ...map.documents, [file]: next }, map: { ...map.map, [file]: changed.prints.map[file] ?? '' } },
-      }
-    }
     if (JSON.stringify(previous) !== JSON.stringify(current.map)) return current
     const body: MapNote = events.size
       ? {
@@ -583,7 +541,7 @@ async function mapOffer(courier: RecordCourier, project: Project, snapshot: Look
     for (const held of courier.mapReservations) if (Object.keys(held.claims).length) prior = mergeClaims(prior, held.claims)
   }
   const cursor = { suggested: prior, introPending: !snapshot.map?.suggested }
-  if (snapshot.map && events.size && project.settings.docs.shadow.length) {
+  if (snapshot.map && events.size && project.settings.docs.sources.length) {
     const index = await shadowMapIndex(project, [...events.keys()]).catch(() => undefined)
     if (index) {
       const advice = await changeSuggestions(project, cursor, index, events, shown)
@@ -656,18 +614,22 @@ async function follow(courier: RecordCourier, file: string) {
 
 // The files written since the last settling, settled now and forgotten once told; a settling that fails says nothing.
 // Nothing to tell is settled and forgotten at once: an adapter calls `delivered` only when a note goes.
-async function settle(
-  courier: RecordCourier,
-): Promise<{ body: string; paths: readonly string[]; write(): Promise<readonly string[]> } | null> {
-  const written = (await courier.looks()).written ?? []
-  if (written.length === 0) return null
-  const settled = await settleDocs(await courier.project(), written).catch(() => null)
-  if (settled !== null && settled.lines.length > 0) return { body: settled.lines.join('\n'), paths: written, write: settled.write }
-  const skipped = (await settled?.write().catch(() => written)) ?? []
-  const done = written.filter(path => !skipped.includes(path))
-  await forget(courier, done)
-  await restamp(courier, done)
-
+async function settle(courier: RecordCourier) {
+  const { written, docs } = await courier.looks()
+  if (!written?.length) return null
+  const project = await courier.project()
+  const checked = await settleDocs(project, written).catch(() => null)
+  if (!checked) return null
+  const accept = async () => {
+    const now = await docStamps(project).catch(() => null)
+    if (now)
+      await forget(
+        courier,
+        written.filter(path => docs?.[path] === now[path]),
+      )
+  }
+  if (checked.lines.length) return { body: checked.lines.join('\n'), accept }
+  await accept()
   return null
 }
 
@@ -677,53 +639,16 @@ async function scripted(courier: RecordCourier): Promise<void> {
   try {
     const project = await courier.project()
     const now = await docStamps(project)
-    const { docs: before, docsFormat } = await courier.looks()
-    const rollback = !project.settings.docs.shadow.length && Object.values(before ?? {}).some(stamp => stamp.includes('#'))
-    const changed = Object.keys(now).filter(path => {
-      const prior = before?.[path]
-      // A rollback to Managed must not schedule a toc rewrite just because
-      // Shadow stamps carry more fields.
-      if (rollback && prior?.includes('#') && sameSourceStamp(prior, now[path])) return false
-      return prior !== now[path]
-    })
-    const removed = Object.keys(before ?? {}).some(path => now[path] === undefined)
-    if (before !== undefined && (changed.length > 0 || removed || rollback)) {
-      await courier.updateLooks(current => ({
-        ...current,
-        written: [
-          ...(current.written ?? []),
-          ...changed.filter(path => !path.startsWith(`${KNOWLEDGE}/`) && !(current.written ?? []).includes(path)),
-        ],
-      }))
-      await refreshDocs(project, { tocs: false })
-    } else if (docsFormat !== MAP_START && project.settings.enabled && !(await staleLayout(project))) {
-      // A running session can still have the old layout with every source stamp unchanged.
-      const map = await project.store.read(`${project.root}/${project.settings.files.shift}`)
-      const lines = map?.split('\n') ?? []
-      const { start, end } = mapBounds(lines)
-      if (end >= 0 && lines[start]?.trim() !== MAP_START) await refreshDocs(project, { tocs: false })
-    }
-    // Remembered once the map follows: a refresh that failed finds the same change at the next look.
-    await courier.updateLooks(current => ({ ...current, docs: now, docsFormat: MAP_START }))
+    const { docs: before } = await courier.looks()
+    const changed = before ? Object.keys(now).filter(path => !path.startsWith(`${KNOWLEDGE}/`) && before[path] !== now[path]) : []
+    await courier.updateLooks(current => ({
+      ...current,
+      docs: now,
+      written: [...new Set([...(current.written ?? []), ...changed])],
+    }))
   } catch {
     // A look that fails says nothing: the documents are settled at the next one, or at a shift.
   }
-}
-
-// A document settled is remembered as it is now, the toc the mod wrote included, so it is not taken for a script's change.
-async function restamp(courier: RecordCourier, paths: readonly string[]): Promise<void> {
-  if (paths.length === 0) return
-  const now = await docStamps(await courier.project()).catch(() => null)
-  if (now === null) return
-  await courier.updateLooks(current => {
-    if (current.docs === undefined) return current
-    const docs = { ...current.docs }
-    for (const path of paths) {
-      if (now[path] === undefined) delete docs[path]
-      else docs[path] = now[path]
-    }
-    return { ...current, docs }
-  })
 }
 
 // Seen records compared by value: a harness may keep them serialized.
@@ -736,12 +661,7 @@ async function forget(courier: RecordCourier, paths: readonly string[]): Promise
 }
 
 function tellOwner(note: Note) {
-  return (
-    note.kind !== 'recovery' &&
-    note.kind !== 'migration' &&
-    note.kind !== 'map' &&
-    (note.kind !== 'records' || note.body.includes('The shift refuses'))
-  )
+  return note.kind !== 'recovery' && note.kind !== 'map' && (note.kind !== 'records' || note.body.includes('The shift refuses'))
 }
 
 // Every note in the mod's tag, by its kind: the agent tells it from what it came with.

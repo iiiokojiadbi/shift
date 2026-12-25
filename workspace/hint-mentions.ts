@@ -20,7 +20,7 @@ async function destination(project: Project, id: string) {
 }
 
 export async function hintMentions(project: Project, id: string) {
-  if (!project.settings.docs.shadow.length) throw Error('Select Shadow Docs first.')
+  if (!project.settings.docs.sources.length) throw Error('Select Shadow Docs first.')
   if (!validAddress(id)) throw Error('Supply one complete short address from the map.')
   const target = await destination(project, id).catch(() => null)
   const candidates: { path: string; section: string; hint: string; state: 'current' | 'pending' }[] = []

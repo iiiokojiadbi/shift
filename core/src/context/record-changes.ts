@@ -1,6 +1,4 @@
-import { excludedDoc, isDoc } from '../documents/access'
 import { addAddresses, type AddressNotices, addressSource, hasAddresses, knowledgePath } from '../documents/addresses'
-import { withToc } from '../documents/checks'
 import { withMap } from '../documents/map-format'
 import { BOARD, BOARD_KEY, DIR, KNOWLEDGE, LEGACY_USER, LETTER, OWNER, SETTINGS } from '../layout'
 import { textFingerprint } from '../markdown'
@@ -30,12 +28,6 @@ export type ConfirmedEdit = (path: string, current: string | null, previous: str
 export function recordFingerprint(project: Project, path: string, text: string): string {
   let observed = text
   if (path === project.settings.files.shift) observed = withMap(text, '').trim()
-  else if (
-    project.settings.docs.toc &&
-    !excludedDoc(project.settings, path) &&
-    isDoc(path, project.settings.docs.dirs, project.settings.docs.maxDepth)
-  )
-    observed = withToc(text) ?? text
   return String(textFingerprint(observed))
 }
 

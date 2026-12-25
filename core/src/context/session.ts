@@ -1,9 +1,7 @@
 import { alwaysFiles, workerAccess } from '../documents/access'
-import { hasManualEntries } from '../documents/entries'
 import { withMap } from '../documents/map-format'
 import { presentedMap, type ShadowPresentation } from '../documents/map-render'
 import { type ShadowIndex, shadowInventory, shadowMapIndex } from '../documents/scan'
-import { refreshDocs } from '../documents/upkeep'
 import type { Project } from '../project/load'
 import { staleLayout } from '../project/privacy'
 import { recordLabel } from '../records/names'
@@ -35,7 +33,6 @@ export async function sessionSnapshot(
   { refresh = true, role = 'main', contextOnly }: SessionOptions = {},
 ): Promise<SessionSnapshot> {
   if (!project.settings.enabled || (await staleLayout(project)) !== null) return { files: [] }
-  if (role === 'main' && refresh === true) await refreshDocs(project)
   return sharedRecords(project, role, role === 'worker' ? workerAccess(project) : undefined, refresh ? 'observe' : 'map', { contextOnly })
 }
 
@@ -135,11 +132,9 @@ async function sharedRecords(
   { reuseFiles, contextOnly }: { reuseFiles?: boolean; contextOnly?: boolean },
 ): Promise<SessionSnapshot> {
   const { store, root, settings } = project
-  const { snapshot, assets } = !settings.docs.shadow.length
-    ? {}
-    : reuseFiles
-      ? { snapshot: await shadowMapIndex(project, undefined, mode), assets: undefined }
-      : await shadowInventory(project, mode)
+  const { snapshot, assets } = reuseFiles
+    ? { snapshot: await shadowMapIndex(project, undefined, mode), assets: undefined }
+    : await shadowInventory(project, mode)
   const { shift, owner, glossary } = settings.files
   const extras = role === 'main' ? await alwaysFiles(project, undefined, true) : new Map<string, string>()
   const paths = [...new Set([owner, glossary, shift, ...extras.keys()])]
@@ -150,7 +145,7 @@ async function sharedRecords(
       // A restored worker keeps its delivered files. Its watch compares only
       // the rules outside the map and the individual document fingerprints.
       if (path === shift && snapshot && reuseFiles) return { path, text: withMap(text || null, '') }
-      if (path === shift && (text !== null || settings.docs.shadow.length || extras.size || (await hasManualEntries(project))))
+      if (path === shift)
         return { path, ...(await presentedMap(project, text ?? '', { allowed, session: true, snapshot, assets, extras, contextOnly })) }
       return { path, text: path === owner && text !== null ? ownerForSession(text, role) : text }
     }),

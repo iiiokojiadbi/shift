@@ -15,7 +15,6 @@ import styles from './visual.module.css'
 export interface VisualProps {
   placeholder?: string
   owner?: Duration
-  generatedToc?: boolean
   initialRecipients?: readonly Recipient[][]
   groupCosts?: readonly (OwnerTotals | undefined)[]
   recipientsChanged?: (value: (Recipient | null)[]) => void
@@ -63,7 +62,6 @@ export function Visual(props: VisualProps) {
     const { serialize, parts } = loadDocument(editor, props.value, {
       record,
       prepare: audience?.load,
-      generatedToc: props.generatedToc,
       decisions: props.owner ? decisionDocument(editor.schema, props.value, props.initialRecipients?.flat()) : undefined,
     })
     if (props.owner === 'temporary') ownerRules(editor)

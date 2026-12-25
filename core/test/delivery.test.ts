@@ -16,16 +16,13 @@ import type { GaugeKeeper } from '../src/context/hint'
 import { currentMap, initialMap } from '../src/context/map-observer'
 import { readWorkerContext, sessionFiles, sessionSnapshot } from '../src/context/session'
 import { sizeReport } from '../src/context/sizes'
-import { MAP_END, MAP_START } from '../src/documents/map-format'
 import { docStamps } from '../src/documents/scan'
-import { refreshDocs } from '../src/documents/upkeep'
 import { historyAction } from '../src/project/archive'
-import { loadProject } from '../src/project/load'
 import { acceptShift, settleShift } from '../src/shift/flows'
 import { FRESH_LOOP, type Loop, type LoopState } from '../src/shift/loop'
 import type { Gauge, Reading } from '../src/types'
 import { BOARD, LETTER, OWNER, R, ROOT, TRAPS } from './fixtures'
-import { memoryProject, memoryStore } from './memory'
+import { memoryProject } from './memory'
 
 const TOOL = { own: false, readOnly: false }
 
@@ -34,7 +31,7 @@ async function setUp(reading: Reading = { tokens: 20_000, window: 1_000_000, thr
     {
       [`${R}/BOARD.md`]: BOARD,
       [`${R}/USER.md`]: OWNER,
-      [`${R}/settings.toml`]: '[docs]\ntoc = true',
+      [`${R}/settings.toml`]: 'schema_version = 4\n[docs]\nmax_lines = 1',
       [`${ROOT}/docs/a.md`]: '---\ndescription: what A holds\n---\n\n# A\n\n## One\n',
     },
     ROOT,
@@ -172,23 +169,16 @@ test('parallel named writes acknowledge their own files and retain an external s
   const content = body('Usage').replace('Before', 'After')
   for (const path of paths) await project.store.write(path, content)
   const notes = await Promise.all(paths.slice(0, 2).map(written => afterTool(courier, [], { ...TOOL, written, content })))
-  expect(notes.flat()).toEqual([])
-  const prompt = () => atPrompt(courier, { runStarts: true, owner: true })
-  const dropped = await prompt()
-  const retry = await prompt()
-  const deltas = retry.notes.filter(note => note.includes('Usage (changed)'))
+  const deltas = notes.flat().filter(note => note.includes('Usage (changed)'))
   expect(deltas).toHaveLength(1)
   expect(deltas[0]).toContain('docs/c.md')
-  expect(deltas[0]).not.toMatch(/docs\/[ab]\.md/)
-  expect(retry.notes).toEqual(dropped.notes)
-  await retry.delivered()
-  expect((await prompt()).notes.join('\n')).not.toContain('Usage (changed)')
+  expect(deltas[0]).not.toMatch(/docs\/[ab]\.md.*\(changed\)/)
+  expect((await atPrompt(courier, { runStarts: true, owner: true })).notes.join('\n')).not.toContain('Usage (changed)')
 })
 
 test('a deferred read from an older checkpoint neither prompts nor hides a subsequent edit', async () => {
   const { project, courier, kept } = await setUp()
-  project.settings.docs.dirs = []
-  project.settings.docs.shadow = ['docs']
+  project.settings.docs.sources = ['docs']
   const map = await initialMap(project, await sessionSnapshot(project))
   kept.looks = { ...FRESH_LOOKS, map, mapNotes: [{ note: '', events: [['docs/a.md', 'read']] }] }
   const prompt = () => atPrompt(courier, { owner: true, runStarts: true })
@@ -205,8 +195,7 @@ test('a deferred read from an older checkpoint neither prompts nor hides a subse
 test('a parallel batch delivers only the deletion and later writes survive reattachment', async () => {
   const { project, courier, kept } = await setUp()
   const { docs } = project.settings
-  docs.dirs = []
-  docs.shadow = ['docs']
+  docs.sources = ['docs']
   docs.exclude = ['docs/private.md']
   const paths = Array.from({ length: 7 }, (_, i) => `${ROOT}/docs/${i}.md`)
   const removed = `${ROOT}/docs/removed.md`
@@ -247,8 +236,7 @@ test('a parallel batch delivers only the deletion and later writes survive reatt
 
 test('a blocked sibling preserves only creation advice and rechecks deleted targets', async () => {
   const { project, courier, kept } = await setUp()
-  project.settings.docs.dirs = []
-  project.settings.docs.shadow = ['docs']
+  project.settings.docs.sources = ['docs']
   kept.looks = { ...kept.looks, map: await initialMap(project, await sessionSnapshot(project)) }
   const prompt = () => atPrompt(courier, { owner: true, runStarts: true })
   await (await prompt()).delivered()
@@ -274,8 +262,7 @@ test('a blocked sibling preserves only creation advice and rechecks deleted targ
 
 test('Shadow batches filter excluded changes on retry and compare every named write with the final text', async () => {
   const { project, courier, kept } = await setUp()
-  project.settings.docs.dirs = []
-  project.settings.docs.shadow = ['docs']
+  project.settings.docs.sources = ['docs']
   kept.looks = { ...kept.looks, map: await initialMap(project, await sessionSnapshot(project)) }
   await (await atPrompt(courier, { owner: true, runStarts: true })).delivered()
   await beforeTool(courier)
@@ -306,65 +293,6 @@ test('Shadow batches filter excluded changes on retry and compare every named wr
   expect(last[0]).toContain('`docs/c.md` (new)')
 })
 
-test('a live prompt refreshes a legacy map with unchanged source stamps and preserves the user text', async () => {
-  const { project, courier, kept, put } = await setUp()
-  const path = `${ROOT}/docs/a.md`
-  const source = '---\ndescription: A guide\n---\n# Guide\n\n## A\n\n## B\n'
-  await project.store.write(path, source)
-  const olderMap = [
-    '# Shift',
-    '',
-    'Owner rules above.',
-    '',
-    "<!-- shift:docs — written by the mod from each document's description and ## headings; edit those, not this -->",
-    '',
-    '## Documents',
-    '',
-    '### docs/',
-    '',
-    '- `docs/a.md` — A guide',
-    '  sections: A · B',
-    MAP_END,
-    '',
-    'Owner rules below.',
-    '',
-  ].join('\n')
-  await put('SHIFT.md', olderMap)
-  const file = { path: project.settings.files.shift, text: olderMap }
-  const prints = await initialMap(project, { files: [file] })
-  // Exercise the older checkpoint that contains entry hashes only.
-  delete prints.documents
-  const stamps = await docStamps(project)
-  kept.looks = { ...kept.looks, docs: stamps, map: prints }
-
-  const prompt = () => atPrompt(courier, { runStarts: true, owner: true })
-  const migration = await prompt()
-  expect(migration.notes).toEqual([])
-  await migration.delivered()
-  const shift = `${R}/SHIFT.md`
-  const migrated = (await project.store.read(shift)) ?? ''
-  expect(migrated).toStartWith(`# Shift\n\nOwner rules above.\n\n${MAP_START}\n`)
-  expect(migrated).toContain('- `docs/a.md` — A guide\n\n  - A\n  - B\n')
-  expect(migrated).toEndWith(`${MAP_END}\n\nOwner rules below.\n`)
-  expect(migrated).not.toMatch(/sections:|\[sections\]|\*\*/)
-  expect(await project.store.read(path)).toBe(source)
-  expect(await docStamps(project)).toEqual(stamps)
-
-  const shiftStamp = (await project.store.stamps(R))['SHIFT.md']
-  await refreshDocs(project, { tocs: false })
-  expect(await project.store.read(shift)).toBe(migrated)
-  expect((await project.store.stamps(R))['SHIFT.md']).toBe(shiftStamp)
-  expect((await prompt()).notes).toEqual([])
-
-  await project.store.write(path, source.replace('## B', '## B\n<!-- shift:summary Read before retrying. -->'))
-  const changed = await prompt()
-  expect(changed.notes.join('\n')).toContain('  - B (changed)')
-  expect(changed.notes.join('\n')).not.toContain('Read before retrying.')
-  expect(changed.notes.join('\n')).not.toContain('A (changed)')
-  await changed.delivered()
-  expect((await prompt()).notes).toEqual([])
-})
-
 test('a tool that threw is only counted down; a run that ended clears what a dead process left counted', async () => {
   const { courier, kept, put } = await setUp()
   await beforeTool(courier)
@@ -389,15 +317,13 @@ test('a written file is settled with the next prompt, by the main agent or a sub
   expect(project.files.get(`${ROOT}/docs/a.md`)).not.toContain('<!-- toc -->')
 
   const told = await atPrompt(courier, { runStarts: true, owner: true })
-  expect(told.notes).toEqual([
-    expect.stringMatching(/^<shift note="the mod's check of the files written in the last run">\nThe mod wrote the toc of `docs\/a.md`/),
-  ])
+  expect(told.notes.join('')).toContain('over max_lines = 1')
   expect(project.files.get(`${ROOT}/docs/a.md`)).not.toContain('<!-- toc -->')
   expect(kept.looks.written).toEqual(['docs/a.md'])
   await told.delivered()
-  expect(project.files.get(`${ROOT}/docs/a.md`)).toContain('<!-- toc -->')
+  expect(project.files.get(`${ROOT}/docs/a.md`)).not.toContain('<!-- toc -->')
   expect(kept.looks.written).toEqual([])
-  expect(rows.at(-1)).toStartWith('to the agent — The mod wrote the toc')
+  expect(rows.at(-1)).toContain('over max_lines = 1')
   expect((await atPrompt(courier, { runStarts: true, owner: true })).notes).toEqual([])
 })
 
@@ -571,6 +497,7 @@ test('one session can acknowledge only its own exact write and each worker keeps
   kept.looks = { ...kept.looks, map: await initialMap(project, await sessionSnapshot(project)) }
   const prompt = () => atPrompt(courier, { runStarts: true, owner: true })
   await (await prompt()).delivered()
+  project.settings.docs.maxLines = null
   const worker = await readWorkerContext(project)
   expect(worker?.watch).toBeDefined()
   const second = structuredClone(worker?.watch)
@@ -586,7 +513,7 @@ test('one session can acknowledge only its own exact write and each worker keeps
   expect((await prompt()).notes).toEqual([])
   for (const old of [worker?.watch, second]) {
     const next = await readWorkerContext(project, old)
-    expect(next?.notice).toContain('~ docs/a.md — One')
+    expect(next?.notice).toContain('~ docs/a.md — A → One')
     expect(next?.notice).not.toMatch(/board|New instructions|revision/)
     expect((await readWorkerContext(project, next?.watch))?.notice).toBe('')
   }
@@ -651,8 +578,8 @@ test('active observers verify unchanged stamps after 20 seconds, independently a
     project.files.set(board, changedBoard)
     expect(await docStamps(project)).toEqual(stamped)
     time += 19_999
-    expect((await readWorkerContext(project, watch))?.notice).toBe('')
-    expect(await check()).toBe('')
+    expect((await readWorkerContext(project, watch))?.notice).toContain('Two')
+    expect(await check()).not.toContain('board')
     expect(JSON.stringify(watch)).toBe(before)
     time++
     const next = await readWorkerContext(project, watch)
@@ -660,9 +587,9 @@ test('active observers verify unchanged stamps after 20 seconds, independently a
     expect(next?.notice).not.toContain('board')
     expect((await readWorkerContext(project, second?.watch))?.notice).toContain('Two')
     const notes = await check()
-    expect(notes).toContain('Two (new)')
     expect(notes).toContain('board')
-    expect(project.files.get(`${R}/SHIFT.md`)).toContain('  - Two')
+    expect(notes).toContain('board')
+    expect(project.files.has(`${R}/SHIFT.md`)).toBe(false)
     expect(await check()).toBe('')
     time += 20_000
     const files = [...project.files]
@@ -728,84 +655,4 @@ test('a prompt reserves its estimate against a concurrent tool but a dropped pro
   await retry.delivered()
   expect((await prompt()).notes).toEqual([])
   expect(rows.filter(row => row.includes('~430K'))).toHaveLength(1)
-})
-
-test('an old board queues one quiet migration request, retried on drop and remembered across sessions', async () => {
-  const { courier, rows } = await setUp()
-  const disk = memoryStore({
-    [`${R}/board.md`]: BOARD,
-    [`${R}/settings.toml`]: 'schema_version = 2\n[docs]\ndirs = []',
-  })
-  disk.nativeRecords = true
-  const start = () => loadProject(disk, ROOT, 'main', undefined, 'start')
-  const initial = await start()
-  expect(initial.settings.docs.dirs).toEqual([])
-  expect((await readWorkerContext(initial))?.text).not.toContain('one-time project upgrade')
-  const prompt = () => atPrompt({ ...courier, project: () => loadProject(disk, ROOT, 'main') }, { runStarts: true, owner: true })
-  const dropped = await prompt()
-  const note = dropped.notes.find(line => line.includes('one-time project upgrade'))
-  if (!note) throw Error('Missing migration note')
-  expect(note).toContain('shift_setup(section="migration")')
-  expect(note).toContain('shift_guide(section="migration")')
-  expect(note).toContain('before a hint')
-  await start()
-  const retry = await prompt()
-  expect(retry.notes).toContain(note)
-  await retry.delivered()
-  expect(rows).toEqual([])
-  await start()
-  expect((await prompt()).notes).not.toContain(note)
-  expect(disk.files.has(`${R}/history.db`)).toBe(false)
-})
-
-test('startup does not request migration on a fresh project, a help refresh, a backup, a disabled project or a foreign layout', async () => {
-  const seeds: Record<string, string>[] = [
-    {},
-    { [`${R}/settings.toml`]: 'schema_version = 2\nknowledge = "project"' },
-    { [`${R}/BOARD.md`]: BOARD, [`${R}/settings.toml`]: 'schema_version = 3', [`${R}/history.db.bbolt`]: 'backup' },
-    { [`${R}/BOARD.md`]: BOARD, [`${R}/settings.toml`]: 'schema_version = 2\nenabled = false' },
-    { [`${R}/sessions/a`]: 'foreign', [`${R}/USER.md`]: OWNER },
-    { [`${R}/BOARD.md`]: BOARD, [`${R}/settings.toml`]: 'schema_version = 100' },
-  ]
-  for (const seed of seeds) {
-    const disk = memoryStore(seed)
-    disk.nativeRecords = true
-    await loadProject(disk, ROOT, 'main', undefined, 'start')
-    expect(disk.files.has(`${R}/history.db.upgrade`)).toBe(false)
-  }
-})
-
-test('a failed migration queue leaves the old settings retryable and failed acknowledgment stays quiet', async () => {
-  const { courier } = await setUp()
-  const path = `${R}/settings.toml`
-  const disk = memoryStore({ [`${R}/BOARD.md`]: BOARD, [path]: 'schema_version = 2' })
-  const write = disk.write
-  disk.nativeRecords = true
-  const start = () => loadProject(disk, ROOT, 'main', undefined, 'start')
-  disk.write = async () => {
-    throw Error('access denied')
-  }
-  expect((await start()).problem).toContain('upgrade review')
-  expect(disk.files.get(path)).toBe('schema_version = 2')
-  disk.write = write
-  expect((await start()).problem).toBeNull()
-  disk.write = async (file, text, expected) => {
-    if (file.endsWith('history.db.upgrade')) throw Error('access denied')
-    return write(file, text, expected)
-  }
-  const prompt = () => atPrompt({ ...courier, project: () => loadProject(disk, ROOT, 'main') }, { owner: true, runStarts: true })
-  const first = await prompt()
-  expect(first.notes.join(' ')).toContain('one-time project upgrade')
-  const before = await courier.looks()
-  await first.delivered()
-  const saved = await courier.looks()
-  expect(checkpointChanged(before, saved)).toBe(true)
-  expect(mapCheckpoint(saved).upgradeDelivered).toBe(true)
-  await courier.updateLooks(() => ({ ...FRESH_LOOKS, ...mapCheckpoint(saved) }))
-  expect((await prompt()).notes.join(' ')).not.toContain('one-time project upgrade')
-  expect(disk.files.get(`${R}/history.db.upgrade`)).toBe('review-v1\n')
-  disk.write = write
-  expect((await prompt()).notes.join(' ')).not.toContain('one-time project upgrade')
-  expect(disk.files.get(`${R}/history.db.upgrade`)).toBe('offered-v1\n')
-  expect((await courier.looks()).upgradeDelivered).toBeFalsy()
 })

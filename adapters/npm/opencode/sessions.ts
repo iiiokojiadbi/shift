@@ -13,7 +13,6 @@ import {
   mapCheckpoint,
   type MapReceipt,
   type PendingShift,
-  refreshDocs,
   renderSessionFiles,
   type Replacement,
   type ReportReplacement,
@@ -21,7 +20,6 @@ import {
   SESSION_FILES_VERSION,
   sessionFiles,
   type ShiftStart,
-  staleLayout,
   startSession,
   type Suggestions,
   taskCounts,
@@ -66,6 +64,7 @@ export type Session = {
   // false in a project that has not started Shift: the one tool that starts it is shown, nothing else.
   started: boolean
   rows: { text: string; level: Level }[]
+  reportedProblem?: string
   loop: LoopState
   // The loop's last update, which the next one waits for.
   updating: Promise<void>
@@ -137,13 +136,6 @@ export function sessionStore(
     const current = await projectAt(root, sessionID, undefined, 'start')
     const begun = await startSession(current)
     await syncCatalog(begun.tools, begun.enabled)
-    if (begun.enabled && !(await staleLayout(current))) {
-      try {
-        await refreshDocs(current)
-      } catch (error) {
-        begun.rows.push({ level: 'warning', text: `Could not refresh project documentation: ${String(error)}` })
-      }
-    }
     const old = !!saved?.block && saved.version !== SESSION_FILES_VERSION
     const block = old
       ? {

@@ -28,6 +28,8 @@ type Registered = { name: string; executionMode?: string; execute: (...args: unk
 
 async function project(files: Record<string, string>): Promise<string> {
   const root = await scratch('pi')
+  if (Object.keys(files).some(name => name.startsWith('.shift/') && name.endsWith('.md')))
+    files = { '.shift/settings.toml': 'schema_version = 4', ...files }
   for (const [path, text] of Object.entries(files)) {
     await mkdir(dirname(join(root, path)), { recursive: true })
     await writeFile(join(root, path), text)
@@ -127,7 +129,7 @@ function load(root: string, chars = 200_000, entries?: () => unknown[]) {
 test('pi does not suggest hints for a read and still reports nested writes', async () => {
   const root = await project({
     '.shift/BOARD.md': BOARD,
-    '.shift/settings.toml': '[docs]\ndirs=[]\nshadow=["docs"]',
+    '.shift/settings.toml': 'schema_version = 4\n[docs]\nsources=["docs"]',
     'docs/guide.md': '# First',
   })
   const h = load(root)
@@ -191,7 +193,7 @@ test.each(['rpc', 'print', 'json'])('pi %s leaves tools and context to the host'
 
 test('a project without docs shows no docs tools, neither as tools nor in the doctrine; the tools run over the records', async () => {
   const root = await project({
-    '.shift/settings.toml': '[docs]\ndirs = []\n',
+    '.shift/settings.toml': 'schema_version = 4\n[docs]\nsources = []\n',
   })
   const pi = load(root)
   await pi.on('session_start')
@@ -210,7 +212,7 @@ test('a project without docs shows no docs tools, neither as tools nor in the do
 
 test('pi classifies configured records by role, even when their names equal their paths', async () => {
   const root = await project({
-    '.shift/settings.toml': '[files]\nowner="decisions"\nglossary="glossary"\nalways=[".shift/knowledge/traps.md"]\n',
+    '.shift/settings.toml': 'schema_version = 4\n[files]\nowner="decisions"\nglossary="glossary"\nalways=[".shift/knowledge/traps.md"]\n',
     decisions: '- Shared rule\n  Permanent',
     glossary: '## Term\nMeans: A fixture',
     '.shift/knowledge/traps.md': 'Extra material',
@@ -282,7 +284,7 @@ test('the status counts what the history grew from; settings that turn the mod o
   await pi.on('message_end', { message: { role: 'assistant', content: [{ type: 'text', text: 'x'.repeat(5000) }] } })
   expect(await pi.call('shift_status')).toContain('Grown mostly from: your responses 100%.')
 
-  const off = load(await project({ '.shift/settings.toml': 'enabled = false\n' }))
+  const off = load(await project({ '.shift/settings.toml': 'schema_version = 4\nenabled = false\n' }))
   await off.on('session_start')
   expect(off.active()).toEqual(['read', 'bash'])
 })
@@ -292,7 +294,7 @@ test('a shift lets go once the run settles and continues; an aborted run lets no
     '.shift/letter.md': ['## Where I am', 'here', '## Next', 'go', '## Unverified', 'none', '## Hold', 'HOLD'].join('\n'),
     '.shift/board.md': ['## Goal', 'g', '## Decisions', 'none', '## Dead ends', 'none'].join('\n'),
     '.shift/USER.md': 'none\n',
-    '.shift/settings.toml': 'commit = true\n',
+    '.shift/settings.toml': 'schema_version = 4\ncommit = true\n',
   }
   const root = await project(records)
   await writeFile(join(root, '.shift/workspace-id'), '3ae6434e-2939-48f5-bc7d-f64660177371')
@@ -397,7 +399,7 @@ test("a waiting letter: pi's own let-go waits for the shift, an extension's mess
     '.shift/letter.md': ['## Where I am', 'here', '## Next', 'go', '## Unverified', 'none', '## Hold', 'HOLD'].join('\n'),
     '.shift/board.md': ['## Goal', 'g', '## Decisions', 'none', '## Dead ends', 'none'].join('\n'),
     '.shift/USER.md': 'none\n',
-    '.shift/settings.toml': 'commit = true\n',
+    '.shift/settings.toml': 'schema_version = 4\ncommit = true\n',
   }
   const pi = load(await project(records))
   await pi.on('session_start')
@@ -433,10 +435,7 @@ test("a waiting letter: pi's own let-go waits for the shift, an extension's mess
   ])
   await told.on('session_start')
   await told.on('input', { text: 'hi', source: 'interactive' })
-  // This old project still needs its upgrade note, but its letter has already reached the branch.
-  const first = (await told.on('before_agent_start', run())) as { message: { content: string } }
-  expect(first.message.content).toContain('one-time project upgrade')
-  expect(first.message.content).not.toContain(note.context)
+  expect(await told.on('before_agent_start', run())).toBeUndefined()
   await told.on('context_with_system', { messages: [] })
   await told.on('input', { text: 'again', source: 'interactive' })
   expect(await told.on('before_agent_start', run())).toBeUndefined()
@@ -495,7 +494,7 @@ test.each(['wait', 'continue'])('a sibling cannot consume a %s letter; the origi
     '.shift/letter.md': '## Where I am\nBRANCH A ONLY\n## Next\ngo\n## Unverified\nnone\n## Hold\nhold',
     '.shift/board.md': '## Goal\ng\n## Decisions\nnone\n## Dead ends\nnone',
     '.shift/USER.md': 'none',
-    '.shift/settings.toml': 'commit = true',
+    '.shift/settings.toml': 'schema_version = 4\ncommit = true',
   })
   const id = 's-0000000000000001'
   let entries: unknown[] = []
@@ -614,7 +613,7 @@ test('a queued shift command keeps its waiting letter until pi records the match
 test('branch checkpoints keep a stable map for two observers, a resumed observer and a fresh stretch', async () => {
   const path = 'docs/api.md'
   const body = '---\ndescription: API guide\n---\n# API\n## Slots\none\n## Stable\ntwo\n'
-  const root = await project({ [path]: body, '.shift/settings.toml': '[docs]\ndirs = ["docs"]\n' })
+  const root = await project({ [path]: body, '.shift/settings.toml': 'schema_version = 4\n[docs]\nsources = ["docs"]\n' })
   const writer = load(root)
   const reader = load(root)
   await writer.on('session_start')
@@ -628,7 +627,7 @@ test('branch checkpoints keep a stable map for two observers, a resumed observer
   }
   await reader.on('session_start')
   const first = await run(reader)
-  expect(first.block).toContain('\n\n  - Slots\n  - Stable')
+  expect(first.block).toMatch(/Slots\n.*Stable/)
   expect((await run(writer)).block).toBe(first.block)
   const content = body.replace('one', 'new body').replace('## Stable', '## Revised')
   const call = { toolCallId: 'write1', toolName: 'write', input: { path, content } }
@@ -645,7 +644,7 @@ test('branch checkpoints keep a stable map for two observers, a resumed observer
   expect(after.message).not.toContain('API guide')
   expect((await run(resumed)).message).not.toContain('(changed)')
   await resumed.on('session_compact', { reason: 'manual' })
-  expect((await run(resumed)).block).toContain('\n\n  - Slots\n  - Revised')
+  expect((await run(resumed)).block).toMatch(/Slots\n.*Revised/)
 })
 
 test('a project that has not started Shift shows one tool, no doctrine and no note, and writes nothing; the start tool starts it', async () => {
@@ -706,7 +705,7 @@ test('a task command from an earlier project is not offered once the project has
   const first = load(root)
   await first.on('session_start')
   await first.call('shift_start')
-  await writeFile(join(root, '.shift/settings.toml'), '[tasks]\nprepare = "on_start"\n')
+  await writeFile(join(root, '.shift/settings.toml'), 'schema_version = 4')
   const chat = load(root)
   await chat.on('session_start')
   const run = { systemPromptOptions: { sections: {} as Record<string, string>, contextFiles: [] }, messageType: 'user' }
@@ -753,7 +752,7 @@ test('a pi child process receives the map while keeping its own tools and system
     expect(context).toContain('# Shared term')
     expect(context).toContain('worker instructions')
     expect(child.saved).toEqual([])
-    expect((await readdir(join(root, '.shift'))).sort()).toEqual(['GLOSSARY.md', 'SHIFT.md', 'USER.md'])
+    expect((await readdir(join(root, '.shift'))).sort()).toEqual(['GLOSSARY.md', 'SHIFT.md', 'USER.md', 'settings.toml'])
     expect(await load(await scratch('pi-child-cold')).on('context_with_system', { messages })).toBeUndefined()
   } finally {
     if (saved === undefined) delete process.env.SHIFT_PI_MAIN
@@ -767,7 +766,7 @@ test('a persisted pi child restores the delivered block until the branch replace
     process.env.SHIFT_PI_MAIN = `parent:${process.cwd()}`
     const root = await project({
       '.shift/SHIFT.md': '# First map',
-      '.shift/settings.toml': '[docs]\ndirs=[]\nshadow=[]',
+      '.shift/settings.toml': 'schema_version = 4\n[docs]\nsources=[]',
       'docs/a.md': '# Topic',
     })
     const messages = [{ role: 'system', content: 'Original prompt', timestamp: 0 }]
@@ -778,7 +777,7 @@ test('a persisted pi child restores the delivered block until the branch replace
     expect(original).toContain('First map')
     expect(first.saved).toMatchObject([{ customType: 'shift:child-watch' }])
     await writeFile(join(root, '.shift/SHIFT.md'), '# Changed map')
-    await writeFile(join(root, '.shift/settings.toml'), '[docs]\ndirs=[]\nshadow=["docs"]')
+    await writeFile(join(root, '.shift/settings.toml'), 'schema_version = 4\n[docs]\nsources=["docs"]')
     const branchEntries = [...first.saved]
     const resumed = load(root, 0, () => branchEntries)
     resumed.ctx.sessionManager.getSessionFile = first.ctx.sessionManager.getSessionFile
@@ -804,7 +803,11 @@ test('a persisted pi child restores the delivered block until the branch replace
 })
 
 test.skipIf(process.platform === 'win32')('a blocked sibling leaves a real edit for delivery, not system composition', async () => {
-  const root = await project({ '.shift/BOARD.md': BOARD, '.shift/settings.toml': '[docs]\ndirs=[]\nshadow=["docs"]', 'docs/a.md': '# A' })
+  const root = await project({
+    '.shift/BOARD.md': BOARD,
+    '.shift/settings.toml': 'schema_version = 4\n[docs]\nsources=["docs"]',
+    'docs/a.md': '# A',
+  })
   const bin = await scratch('pi-worker')
   await writeFile(join(bin, 'hc'), `#!/bin/sh\necho '{"address":"t2","parent":"t1","state":"live"}'\n`, { mode: 0o755 })
   const saved = {
@@ -887,7 +890,7 @@ test('a terminal worker starts scoped, survives reopening, and leaves the main b
     expect(await prepare()).not.toContain('Project knowledge updated')
     await expect(reopened.call('shift_status')).rejects.toThrow('Only the main')
     expect(await reopened.call('doc_outline', { path: 'docs/a.md' })).toContain('A → Updated')
-    await writeFile(join(root, '.shift/settings.toml'), 'enabled = false\n')
+    await writeFile(join(root, '.shift/settings.toml'), 'schema_version = 4\nenabled = false\n')
     await worker.on('before_agent_start', run)
     expect(await worker.on('context_with_system', { messages })).toBeUndefined()
     expect(worker.active()).toEqual(['read', 'bash'])
@@ -915,7 +918,7 @@ test('Shift commands are available before the first prompt of a main chat', asyn
 })
 
 test('context progress reaches the next prompt once when enabled', async () => {
-  const pi = load(await project({ '.shift/settings.toml': '[hints]\nprogress = true\n' }))
+  const pi = load(await project({ '.shift/settings.toml': 'schema_version = 4\n[hints]\nprogress = true\n' }))
   await pi.on('session_start')
   const prompt = async () =>
     JSON.stringify(
@@ -986,7 +989,7 @@ test('a queued warning with held input never acknowledges a letter that was not 
     '.shift/letter.md': '## Where I am\nRETRY LETTER\n## Next\ngo\n## Unverified\nnone\n## Hold\nhold',
     '.shift/BOARD.md': '## Goal\ng\n## Current focus\nnow',
     '.shift/USER.md': 'none',
-    '.shift/settings.toml': 'commit = true',
+    '.shift/settings.toml': 'schema_version = 4\ncommit = true',
   })
   const pi = load(root)
   await pi.on('session_start')
@@ -1068,7 +1071,7 @@ test.each(['receipt', 'held', 'late error', 'command'])('pi restores branch evid
     '.shift/letter.md': '## Where I am\nBRANCH LETTER\n## Next\ngo\n## Unverified\nnone\n## Hold\nhold',
     '.shift/BOARD.md': '## Goal\ng\n## Current focus\nnow',
     '.shift/USER.md': 'none',
-    '.shift/settings.toml': 'commit = true',
+    '.shift/settings.toml': 'schema_version = 4\ncommit = true',
   })
   if (scenario === 'command') await writeFile(join(root, '.shift/workspace-id'), '3ae6434e-2939-48f5-bc7d-f64660177371')
   const pi = load(root)
@@ -1138,7 +1141,7 @@ test('pi holds input through compaction and does not queue a competing shift or 
     '.shift/BOARD.md': BOARD,
     '.shift/USER.md': 'none',
     '.shift/letter.md': LETTER,
-    '.shift/settings.toml': 'commit = true',
+    '.shift/settings.toml': 'schema_version = 4\ncommit = true',
   })
   const pi = load(root)
   const commands: string[] = []
@@ -1172,7 +1175,7 @@ test.each(['wait', 'continue'])('a late %s result cannot change the new pi branc
     '.shift/letter.md': '## Where I am\nBRANCH LETTER\n## Next\ngo\n## Unverified\nnone\n## Hold\nhold',
     '.shift/BOARD.md': '## Goal\ng\n## Current focus\nnow',
     '.shift/USER.md': 'none',
-    '.shift/settings.toml': 'commit = true',
+    '.shift/settings.toml': 'schema_version = 4\ncommit = true',
   })
   const pi = load(root)
   await pi.on('session_start')
@@ -1203,7 +1206,7 @@ test('the whole main block survives edits, a dropped prompt and branch reload', 
     '.shift/GLOSSARY.md': 'First term',
     '.shift/SHIFT.md': '# First map',
     'details.md': 'Initial file',
-    '.shift/settings.toml': '[files]\nalways=["details.md"]\n',
+    '.shift/settings.toml': 'schema_version = 4\n[files]\nalways=["details.md"]\n',
   })
   const pi = load(root)
   const prepare = async (h: ReturnType<typeof load>) => {
@@ -1248,7 +1251,7 @@ test('the whole main block survives edits, a dropped prompt and branch reload', 
   }
   expect((await prepare(resumed)).note).not.toContain('decisions')
   await writeFile(join(root, 'rules.md'), 'Another rule')
-  await writeFile(join(root, '.shift/settings.toml'), '[files]\nowner="rules.md"\n')
+  await writeFile(join(root, '.shift/settings.toml'), 'schema_version = 4\n[files]\nowner="rules.md"\n')
   expect((await prepare(resumed)).systemPromptOptions).toEqual(first.systemPromptOptions)
   await resumed.on('session_compact', { reason: 'manual' })
   expect(JSON.stringify((await prepare(resumed)).systemPromptOptions)).toContain('Another rule')
@@ -1287,7 +1290,7 @@ test('pi uses the active session settings for model overrides, disabling and the
     await project({
       '.shift/BOARD.md': BOARD,
       '.shift/letter.md': LETTER,
-      '.shift/settings.toml': 'commit = true',
+      '.shift/settings.toml': 'schema_version = 4\ncommit = true',
       '.pi/settings.json': '{"compaction":{"reserveTokens":80000}}',
     }),
     40_000,

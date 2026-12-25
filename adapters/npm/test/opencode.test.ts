@@ -664,7 +664,7 @@ test.skipIf(process.platform === 'win32')(
     await writeFile(join(root, 'docs/retry-read.md'), '# Retry')
     await mkdir(join(root, '.shift'))
     await writeFile(join(root, '.shift/BOARD.md'), BOARD)
-    await writeFile(join(root, '.shift/settings.toml'), '[docs]\ndirs=[]\nshadow=["docs"]')
+    await writeFile(join(root, '.shift/settings.toml'), 'schema_version = 4\n[docs]\nsources=["docs"]')
     await writeFile(join(root, 'docs/a.md'), '# A')
     await writeFile(join(bin, 'hc'), `#!/bin/sh\necho '{"address":"t2","parent":"t1","state":"live"}'\n`, { mode: 0o755 })
     const saved = { PATH: process.env.PATH, HC_TERMINAL_ID: process.env.HC_TERMINAL_ID, HC_PARENT: process.env.HC_PARENT }
@@ -714,15 +714,15 @@ test('session hooks keep per-chat map changes across plugin reload and refresh t
   await writeFile(join(root, path), body)
 
   await mkdir(join(root, '.shift'), { recursive: true })
-  await writeFile(join(root, '.shift/settings.toml'), '[docs]\ndirs = ["docs"]\n')
+  await writeFile(join(root, '.shift/settings.toml'), 'schema_version = 4\n[docs]\nsources = ["docs"]\n')
   const original = await setup(root, storage)
   await original.tools.get('shift_start')?.execute({}, { sessionID: 'reader' })
   // The next request publishes the tools the started project shows, and reads its block.
   const first = await original.context('reader')
   const docs = await original.tools.get('shift_guide')?.execute({ section: 'docs' }, { sessionID: 'reader' })
-  expect(docs?.content).toContain('<!-- shift:summary')
+  expect(docs?.content).toContain('Advanced Shadow Docs')
   expect(docs?.content).not.toContain('## What goes where')
-  expect(first).toContain('\n\n  - Slots\n  - Stable')
+  expect(first).toMatch(/Slots\n.*Stable/)
   const map = await original.tools.get('shift_read')?.execute({ name: 'map' }, { sessionID: 'reader' })
   expect(map?.content).toBe('Map is up to date.')
   expect(await original.context('writer')).toBe(first)
@@ -732,7 +732,8 @@ test('session hooks keep per-chat map changes across plugin reload and refresh t
   await writeFile(join(root, path), content)
   const done = { ...call, status: 'completed', result: { content: 'ok' } }
   await original.send('execute.after', done)
-  expect(done.result.content).toBe('ok')
+  expect(JSON.stringify(done.result.content)).toContain('ok')
+  expect(JSON.stringify(done.result.content)).not.toContain('Slots (changed)')
   expect(await original.prompt('writer')).not.toContain('Slots (changed)')
   await original.close()
   const restarted = await setup(root, storage)
@@ -746,7 +747,7 @@ test('session hooks keep per-chat map changes across plugin reload and refresh t
   expect(await refresh()).toBe('Map is up to date.')
   expect(await restarted.prompt('reader')).not.toContain('Slots (changed)')
   await restarted.notify('session.compaction.ended', 'reader')
-  expect(await restarted.context('reader')).toContain('\n\n  - Slots\n  - Revised')
+  expect(await restarted.context('reader')).toMatch(/Slots\n.*Revised/)
   await restarted.close()
 
   const cache = storage.get('context:reader') as { version?: number; block: { files: string }; checkpoint: { mapNotes: string[] } }
@@ -792,6 +793,7 @@ test('reload keeps a saved introduction paired with its decisions until history 
 test('the shift tool refuses an invalid review before creating a pending archive entry', async () => {
   const root = await scratch('opencode-review')
   await mkdir(join(root, '.shift'))
+  await writeFile(join(root, '.shift/settings.toml'), 'schema_version = 4')
   await writeFile(join(root, '.shift/board.md'), BOARD)
   await writeFile(join(root, '.shift/letter.md'), LETTER)
   await writeFile(join(root, '.shift/USER.md'), OWNER)
@@ -814,6 +816,7 @@ test('the shift tool refuses an invalid review before creating a pending archive
 test.each(['loading', 'saving'])('an interruption while %s a shift cannot queue a status turn', async stage => {
   const root = await scratch('opencode-interrupt')
   await mkdir(join(root, '.shift'))
+  await writeFile(join(root, '.shift/settings.toml'), 'schema_version = 4')
   await writeFile(join(root, '.shift/board.md'), BOARD)
   await writeFile(join(root, '.shift/letter.md'), LETTER)
   await writeFile(join(root, '.shift/USER.md'), OWNER)
@@ -854,6 +857,7 @@ test.each(['before', 'during'])(
     const root = await scratch('opencode-disabled-shift')
     const records = join(root, '.shift')
     await mkdir(records)
+    await writeFile(join(records, 'settings.toml'), 'schema_version = 4')
     await writeFile(join(records, 'BOARD.md'), BOARD)
     await writeFile(join(records, 'letter.md'), LETTER)
     await writeFile(join(records, 'USER.md'), OWNER)
@@ -864,7 +868,7 @@ test.each(['before', 'during'])(
       await host.tools.get('shift')!.execute({ letter: 'letter', after: 'continue', review: 'updated' }, { sessionID: 'main' })
       const settings = join(records, 'settings.toml')
       if (timing === 'before') {
-        await writeFile(settings, 'enabled = false')
+        await writeFile(settings, 'schema_version = 4\nenabled = false')
         expect(await host.prompt('main', 'Unmodified input')).toBe('Unmodified input')
         await host.notify('session.execution.succeeded', 'main')
       } else {
@@ -879,13 +883,13 @@ test.each(['before', 'during'])(
         }
         const waiting = host.prompt('main', 'Unmodified input')
         await loaded.promise
-        await writeFile(settings, 'enabled = false')
+        await writeFile(settings, 'schema_version = 4\nenabled = false')
         await host.notify('session.execution.succeeded', 'main')
         expect(await waiting).toBe('Unmodified input')
       }
       expect(host.compacted).toEqual([])
       expect(host.synthetic).toEqual([])
-      await writeFile(join(records, 'settings.toml'), 'enabled = true')
+      await writeFile(join(records, 'settings.toml'), 'schema_version = 4\nenabled = true')
       const resumed = await host.prompt('main', 'New input')
       expect(resumed).toContain('New input')
       expect(resumed).toContain('the turn was aborted')
@@ -901,6 +905,7 @@ test.each(['before', 'during'])(
 test('an owner prompt cannot turn an interrupted run into an idle compaction while project loading is stalled', async () => {
   const root = await scratch('opencode-racing-interrupt')
   await mkdir(join(root, '.shift'))
+  await writeFile(join(root, '.shift/settings.toml'), 'schema_version = 4')
   await writeFile(join(root, '.shift/BOARD.md'), BOARD)
   await writeFile(join(root, '.shift/letter.md'), LETTER)
   await writeFile(join(root, '.shift/USER.md'), OWNER)
@@ -941,6 +946,7 @@ test('an owner prompt cannot turn an interrupted run into an idle compaction whi
 test.each(['early', 'late'])('a prompt during the end handler takes the letter without a second wake (%s start)', async timing => {
   const root = await scratch('opencode-late-start')
   await mkdir(join(root, '.shift'))
+  await writeFile(join(root, '.shift/settings.toml'), 'schema_version = 4')
   await writeFile(join(root, '.shift/BOARD.md'), BOARD)
   await writeFile(join(root, '.shift/letter.md'), LETTER)
   await writeFile(join(root, '.shift/USER.md'), OWNER)
@@ -999,6 +1005,7 @@ test.each(['early', 'late'])('a prompt during the end handler takes the letter w
 test('an OpenCode prompt arriving during replacement carries the letter once without a competing command or wake', async () => {
   const root = await scratch('opencode-racing-prompt')
   await mkdir(join(root, '.shift'))
+  await writeFile(join(root, '.shift/settings.toml'), 'schema_version = 4')
   await writeFile(join(root, '.shift/BOARD.md'), BOARD)
   await writeFile(join(root, '.shift/letter.md'), LETTER)
   await writeFile(join(root, '.shift/USER.md'), OWNER)
@@ -1033,6 +1040,7 @@ test('an OpenCode prompt arriving during replacement carries the letter once wit
 test.each(['manual', 'foreign first', 'closed'])('the active shift needs its own manual result (%s)', async scenario => {
   const root = await scratch('opencode-fill')
   await mkdir(join(root, '.shift'))
+  await writeFile(join(root, '.shift/settings.toml'), 'schema_version = 4')
   await writeFile(join(root, '.shift/board.md'), BOARD)
   await writeFile(join(root, '.shift/letter.md'), LETTER)
   await writeFile(join(root, '.shift/USER.md'), OWNER)
@@ -1353,7 +1361,7 @@ test('a chat that follows a publication another chat has under way waits for it'
   }
 })
 
-test('each main chat upgrades settings and refreshes the shared catalog in a running server', async () => {
+test('each main chat validates settings and refreshes the shared catalog in a running server', async () => {
   const root = await scratch('new-chat-settings')
   const path = join(root, '.shift/settings.toml')
   const server = await setup(root, new Map())
@@ -1364,11 +1372,12 @@ test('each main chat upgrades settings and refreshes the shared catalog in a run
     expect(await server.context('first')).toContain('<shift')
     await writeFile(path, 'schema_version = 1\nenabled = false\nretired = true\n')
     expect(await server.context('second')).toBe('')
+    expect(await server.context('second')).toBe('')
+    expect(server.synthetic.filter(row => row.sessionID === 'second' && row.description.includes('explicit upgrade'))).toHaveLength(1)
     const migrated = await readFile(path, 'utf8')
-    expect(migrated).toContain('schema_version = 3')
-    expect(migrated).not.toContain('retired')
+    expect(migrated).toBe('schema_version = 1\nenabled = false\nretired = true\n')
     expect(server.tools.size).toBe(0)
-    await writeFile(path, 'enabled = true\n[docs]\ndirs = []')
+    await writeFile(path, 'schema_version = 4\nenabled = true\n[docs]\nsources = []')
     expect(await server.context('third')).toContain('<shift')
     expect(server.tools.has('shift')).toBe(true)
     expect(server.tools.has('doc_outline')).toBe(false)
@@ -1398,7 +1407,7 @@ test('a dedicated worker server scopes its first chat and a shared server ignore
     await start.execute({}, { sessionID: 'main' })
     await mkdir(join(root, 'docs'))
     await writeFile(join(root, 'docs', 'a.md'), '---\ndescription: Reference\n---\n# A\n')
-    await writeFile(join(root, '.shift', 'settings.toml'), '[docs]\ndirs = ["docs"]\n')
+    await writeFile(join(root, '.shift', 'settings.toml'), 'schema_version = 4\n[docs]\nsources = ["docs"]\n')
     await writeFile(join(root, '.shift', 'SHIFT.md'), '# Existing terminal map')
     replaceInitialOwner(root, '# Terminal rule\n- Terminal policy\n  Permanent')
     expect(await worker.prompt('worker', 'Read it again.')).toBe('Read it again.')
@@ -1414,7 +1423,7 @@ test('a dedicated worker server scopes its first chat and a shared server ignore
         'Only the main',
       )
       expect((await restarted.tools.get('doc_outline')?.execute({ path: 'docs/a.md' }, { sessionID: 'worker' }))?.content).toContain(
-        'Reference',
+        'docs/a.md',
       )
       expect(await restarted.context('main')).toContain('<shift')
       const tasks = restarted.commands.get('shift-tasks')
@@ -1437,7 +1446,7 @@ test('without a terminal, context progress uses the smaller reported window', as
   const root = await scratch('opencode-progress')
   await mkdir(join(root, '.shift'))
   await writeFile(join(root, '.shift/BOARD.md'), BOARD)
-  await writeFile(join(root, '.shift/settings.toml'), '[hints]\nprogress = true\n')
+  await writeFile(join(root, '.shift/settings.toml'), 'schema_version = 4\n[hints]\nprogress = true\n')
   const host = await setup(root, new Map(), 0, { window: 200_000, input: 300_000 })
   try {
     const prompt = async (input: number) => {
@@ -1487,6 +1496,7 @@ test('only the first user input can offer another chat’s letter, even across a
 async function reminderSession() {
   const root = await scratch('main-admit')
   await mkdir(join(root, '.shift'))
+  await writeFile(join(root, '.shift/settings.toml'), 'schema_version = 4')
   await writeFile(join(root, '.shift/BOARD.md'), BOARD)
   await writeFile(join(root, '.shift/USER.md'), OWNER)
   const sessionID = 'main'
@@ -1862,6 +1872,7 @@ test('only a current ticket for this session, model and window can supply a thre
 test('slow model lookups cannot use an old window or displace a newer terminal report', async () => {
   const root = await scratch('opencode-late-limits')
   await mkdir(join(root, '.shift'))
+  await writeFile(join(root, '.shift/settings.toml'), 'schema_version = 4')
   await writeFile(join(root, '.shift/BOARD.md'), BOARD)
   let handlers!: LimitHandlers
   const control = {
@@ -1920,6 +1931,7 @@ test('slow model lookups cannot use an old window or displace a newer terminal r
 test('terminals share a session report and refresh after settings or model changes in either event order', async () => {
   const root = await scratch('opencode-limits')
   await mkdir(join(root, '.shift'))
+  await writeFile(join(root, '.shift/settings.toml'), 'schema_version = 4')
   await writeFile(join(root, '.shift/BOARD.md'), BOARD)
   let handlers!: LimitHandlers
   const control = {

@@ -108,7 +108,7 @@ test('an absence proposal cannot retire a restored file, newer annotation or cha
   assert.equal(await retire(missing), 0)
   const fresh = (await scan()).missing
   const settings = join(root, '.shift/settings.toml')
-  writeFileSync(settings, '[docs]\ndirs=[]\nshadow=[]')
+  writeFileSync(settings, 'schema_version = 4\n[docs]\nsources=[]')
   await assert.rejects(retire(fresh), /changed|conflict/i)
   rmSync(settings)
   assert.equal(await retire(fresh), 1)
@@ -792,7 +792,7 @@ test('A warm private pin reuses the outline without persisting the quoted passag
 test('Confirming a description cannot verify an unselected legacy hint without an anchor', async () => {
   const { root, path, call } = fixture()
   const file = 'guide.md'
-  const settings = '[docs]\ndirs=[]\nshadow=["guide.md"]'
+  const settings = 'schema_version = 4\n[docs]\nsources=["guide.md"]'
   const expected = { settings }
   writeFileSync(join(root, '.shift/settings.toml'), settings)
   const prefix = '# Guide\n<!-- toc -->\n- Topic\n<!-- /toc -->\n## Topic\n'

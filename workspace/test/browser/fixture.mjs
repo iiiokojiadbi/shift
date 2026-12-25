@@ -29,6 +29,7 @@ export async function workspace(launch = {}) {
     SHIFT_WEB_PORT: undefined,
   }
   await mkdir(join(cwd, '.shift'))
+  await writeFile(join(cwd, '.shift/settings.toml'), 'schema_version = 4')
   await writeFile(join(cwd, '.shift/board.md'), '# Project')
   const run = (...args) => JSON.parse(execFileSync(process.execPath, [cli, ...args, '--json'], { cwd, env, encoding: 'utf8' }))
   await startServer(cwd, env)

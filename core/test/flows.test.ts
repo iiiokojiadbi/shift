@@ -83,7 +83,7 @@ test("records the project's git does not ignore are excluded locally, unless the
   expect(accepted.result).toContain('the mod added ".shift/" to /p/.git/info/exclude')
   expect(store.files.get(`${ROOT}/.git/info/exclude`)).toBe('# git ls-files --others --exclude-from=.git/info/exclude\n.shift/\n')
 
-  const committed = await project({ [`${R}/settings.toml`]: 'commit = true' }, false)
+  const committed = await project({ [`${R}/settings.toml`]: 'schema_version = 4\ncommit = true' }, false)
   const kept = await acceptShift(committed, call)
   if ('deny' in kept) throw new Error(kept.deny)
   expect(kept.result).not.toContain('exclude')
@@ -271,7 +271,10 @@ test("records changed by the agent's tools are told only when broken, by someone
 })
 
 test('a USER.md the settings put in the root is looked at as one in .shift/', async () => {
-  const p = await project({ [`${R}/settings.toml`]: '[files]\nowner = "USER.md"', [`${ROOT}/USER.md`]: '# Owner decisions\n\nnone' })
+  const p = await project({
+    [`${R}/settings.toml`]: 'schema_version = 4\n[files]\nowner = "USER.md"',
+    [`${ROOT}/USER.md`]: '# Owner decisions\n\nnone',
+  })
   const first = await changedRecords(p, null, 'agent')
   expect(Object.keys(first.seen)).toContain('USER.md')
   await p.store.write(`${ROOT}/USER.md`, '# Owner decisions\n\n## Work\n\n- «green first»')
@@ -356,7 +359,7 @@ test('a loose board and its old checkpoint keep a single identity across the ren
   const p = await memoryProject({ [`${R}/board.md`]: BOARD })
   expect(p.started).toBe(true)
   const { seen } = await changedRecords(p, null, 'other')
-  const old = { '.shift/board.md': seen['.shift/BOARD.md'] ?? '' }
+  const old = { ...seen, '.shift/board.md': seen['.shift/BOARD.md'] ?? '' }
   expect((await changedRecords(p, old, 'other')).body).toBeNull()
   await p.store.write(`${R}/BOARD.md`, `${BOARD}\nChanged.`)
   expect(p.files.has(`${R}/BOARD.md`)).toBe(false)

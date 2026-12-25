@@ -9,7 +9,8 @@ import { shownTools } from '../src/tools/registry'
 import { memoryProject, started } from './memory'
 
 const path = 'documentation/backend/auth.md'
-const settings = '[docs]\ndirs = []\nshadow = ["documentation"]\ntoc = true\nmax_lines = 1\nexclude = ["documentation/excluded.md"]'
+const settings =
+  'schema_version = 4\n[docs]\nsources = ["documentation"]\ntoc = true\nmax_lines = 1\nexclude = ["documentation/excluded.md"]'
 const auth = [
   '# Auth',
   '## Users',
@@ -31,7 +32,7 @@ const auth = [
 const fixture = () =>
   memoryProject(
     started({
-      '/p/.shift/settings.toml': '[files]\nalways = ["documentation/extra.md"]\n' + settings,
+      '/p/.shift/settings.toml': settings + '\n[files]\nalways = ["documentation/extra.md"]',
       ['/p/' + path]: auth,
       '/p/documentation/plain.md': 'Plain text',
       '/p/documentation/extra.md': '## Main only',
@@ -61,17 +62,16 @@ test('Shadow Docs maps a plain worktree without imposing project markup', async 
   await followWrite(p, '/p/' + path)
   const settled = await settleDocs(p, [path])
   expect(settled.lines.join('')).toContain('max_lines = 1')
-  await settled.write()
   expect(p.files.get('/p/' + path)).toBe(auth)
   expect(sessionDoctrine(p.settings).doctrine).toContain('Shadow Docs')
   expect((await readWorkerContext(p))?.text).toContain('Shadow Docs')
   expect(shownTools(p.settings, true, 'worker').map(t => t.name)).toContain('doc_outline')
 })
 test('empty Shadow maps name only accessible configured sources for main and workers', async () => {
-  const p = await memoryProject(started({ '/p/.shift/settings.toml': '[docs]\ndirs=[]\nshadow=["docs"]' }))
+  const p = await memoryProject(started({ '/p/.shift/settings.toml': 'schema_version = 4\n[docs]\nsources=["docs"]' }))
   const main = async () => (await sessionFiles(p)).find(f => f.name === 'map')!.text
   expect(await main()).toContain('Shadow Docs maps `docs/`. No documents yet.')
-  p.settings.docs.shadow = ['manual', 'manual/', 'start.mdx', 'guide.txt', 'docs', 'hidden.md', '.shift/docs', 'extra.md', 'blocked']
+  p.settings.docs.sources = ['manual', 'manual/', 'start.mdx', 'guide.txt', 'docs', 'hidden.md', '.shift/docs', 'extra.md', 'blocked']
   p.settings.docs.exclude = ['docs/**', 'hidden.md']
   p.settings.files.always = ['extra.md']
   p.store.exists = async path => path === '/p/blocked'
@@ -81,16 +81,12 @@ test('empty Shadow maps name only accessible configured sources for main and wor
     expect(text).toContain('sources are unavailable')
     expect(text).not.toMatch(/`docs\/`|hidden\.md|\.shift\/docs|extra\.md|blocked|No documents yet/)
   }
-  p.settings.docs.shadow = ['.git/notes', 'extra.md']
+  p.settings.docs.sources = ['.git/notes', 'extra.md']
   expect(await main()).toContain('No visible document sources.')
-  p.settings.docs.shadow = Array.from({ length: 100 }, (_, i) => `long-directory-${i}`)
+  p.settings.docs.sources = Array.from({ length: 100 }, (_, i) => `long-directory-${i}`)
   p.settings.docs.startupTokens = 64
   expect(await main()).toContain('See full map for sources.')
   expect(await readMapped(p, '.shift/SHIFT.md')).toContain('`long-directory-99/`')
-})
-
-test('a Shadow selection cannot silently coexist with managed roots', () => {
-  expect(parseSettings('[docs]\nshadow = ["documentation"]')).toContain('dirs = []')
 })
 
 test('Shadow Docs uses the same heading boundaries for edits and reads', async () => {
@@ -307,7 +303,7 @@ test('only Shadow roots discover MDX and TXT and use the same syntax for reads a
     started({
       ...files,
       '/p/.shift/settings.toml':
-        '[files]\nalways = ["docs/private.mdx"]\n[docs]\ndirs = []\nshadow = ["docs", "only.mdx", "only.txt"]\nexclude = ["docs/excluded.txt"]',
+        'schema_version = 4\n[files]\nalways = ["docs/private.mdx"]\n[docs]\nsources = ["docs", "only.mdx", "only.txt"]\nexclude = ["docs/excluded.txt"]',
     }),
   )
   expect(Object.keys(await docStamps(p)).sort()).toEqual(['docs/notes.txt', 'docs/old.md', 'docs/one.mdx', 'only.mdx', 'only.txt'])
@@ -327,9 +323,6 @@ test('only Shadow roots discover MDX and TXT and use the same syntax for reads a
       await expect(docOutline(p, name, role === 'worker')).rejects.toThrow('Choose a visible Shadow Docs path.')
     }
   }
-  const managed = await memoryProject(started(files))
-  expect(Object.keys(await docStamps(managed))).toEqual(['docs/old.md'])
-  await expect(readMapped(managed, 'docs/one.mdx')).rejects.toThrow()
 })
 
 test('MDX ignores code after a BOM and handles multiline exports and regexp literals', async () => {
@@ -433,240 +426,6 @@ test('fold small counters before dropping the size of a large outline', async ()
   expect(plan.text.match(/\(4\)/g)?.length).toBeLessThan(items.length - 1)
 })
 
-test('a mode switch keeps equal-stamp edits and skips differences in headings, generated contents and archives', async () => {
-  const { initialMap, currentMap } = await import('../src/context/map-observer')
-  const { workerMemory } = await import('../src/context/session')
-  const body = '# Guide\n\n<!-- toc -->\n- Users\n<!-- /toc -->\n\n## Users\nFirst\n### Nested\nLast'
-  const p = await memoryProject(
-    started({
-      '/p/docs/book.md': body,
-      '/p/docs/edited.md': body,
-      '/p/docs/archive.md': '---\narchived: true\n---\n' + body,
-      '/p/docs/example.md': '# Sample\n\n```\n<!-- toc -->\nexample\n<!-- /toc -->\n```',
-    }),
-  )
-  p.settings.docs.toc = false
-  let main = await initialMap(p, await sessionSnapshot(p))
-  let worker = (await workerMemory(p))!
-  const delivered = worker.text
-  for (const mode of ['Shadow Docs', 'Managed'] as const) {
-    const shadow = mode === 'Shadow Docs'
-    p.settings.docs.dirs = shadow ? [] : ['docs']
-    p.settings.docs.shadow = shadow ? ['docs'] : []
-    // Mutate the contents without advancing any stamp, including the edited file's.
-    p.files.set('/p/docs/edited.md', body.replace('Last', mode))
-    p.files.set(
-      '/p/docs/example.md',
-      p.files.get('/p/docs/example.md')!.replace(shadow ? 'example' : 'updated', shadow ? 'updated' : 'example'),
-    )
-    const next = await currentMap(p, main)
-    worker = (await workerMemory(p, worker.memory))!
-    for (const note of [next.note, worker.notice]) {
-      expect(note.match(/Documentation switched/g)).toHaveLength(1)
-      expect(note).toContain(mode)
-      expect(note).toContain('docs/edited.md')
-      expect(note).toContain('docs/example.md')
-      expect(note).not.toMatch(/archive.md|book.md|Nested|Users|navigation changed/)
-    }
-    expect(worker.text).toBe(delivered)
-    expect(worker.persistWatch).toBe(true)
-    main = next.prints
-    expect((await currentMap(p, main)).note).toBe('')
-    expect((await workerMemory(p, worker.memory))!.notice).toBe('')
-    await p.store.write('/p/docs/edited.md', body.replace('First', 'New').replace('Last', mode))
-    const changed = await currentMap(p, main)
-    worker = (await workerMemory(p, worker.memory))!
-    for (const note of [changed.note, worker.notice]) {
-      expect(note).toContain(shadow ? 'Guide → Users' : 'Users')
-      expect(note).not.toContain('switched')
-    }
-    main = changed.prints
-  }
-})
-
-test('saved observations before the mode field compare unchanged source in both directions', async () => {
-  const { initialMap, currentMap } = await import('../src/context/map-observer')
-  const { workerMemory } = await import('../src/context/session')
-  const p = await memoryProject(started({ '/p/docs/book.md': '# Book\n\n## Users\nBody' }))
-  p.settings.docs.toc = true
-  for (const shadow of [true, false]) {
-    const main = structuredClone(await initialMap(p, await sessionSnapshot(p)))
-    const worker = structuredClone((await workerMemory(p))!.memory)
-    delete main.mode
-    delete worker.watch!.mode
-    for (const print of [main.documents!['docs/book.md']!.outline!, worker.watch!.files['docs/book.md']!.print]) {
-      delete print.managedHash
-      delete print.sourceHash
-    }
-    p.settings.docs.dirs = shadow ? [] : ['docs']
-    p.settings.docs.shadow = shadow ? ['docs'] : []
-    for (const note of [(await currentMap(p, main)).note, (await workerMemory(p, worker))!.notice]) {
-      expect(note).toContain('Documentation switched')
-      expect(note).not.toContain('book.md')
-    }
-  }
-})
-
-test('a switch reports added and removed files without naming paths leaving the visible roots', async () => {
-  const { initialMap, currentMap } = await import('../src/context/map-observer')
-  const { workerMemory } = await import('../src/context/session')
-  const p = await fixture()
-  const main = await initialMap(p, await sessionSnapshot(p))
-  const worker = (await workerMemory(p))!
-  p.settings.docs.shadow = []
-  p.settings.docs.dirs = ['documentation']
-  p.settings.docs.exclude.push('documentation/plain.md')
-  p.files.delete('/p/' + path)
-  p.files.set('/p/documentation/added.md', '# New')
-  for (const note of [(await currentMap(p, main)).note, (await workerMemory(p, worker.memory))!.notice]) {
-    expect(note).toContain('switched to Managed')
-    expect(note).toContain('added.md')
-    expect(note).toContain(path)
-    expect(note).not.toMatch(/plain.md|excluded.md|extra.md/)
-  }
-})
-
-test('a legacy worker notices the switch even if no old document remains visible', async () => {
-  const p = await memoryProject(started({ '/p/docs/a.md': '# A' }))
-  const watch = (await readWorkerContext(p))!.watch!
-  delete watch.mode
-  p.settings.docs.dirs = []
-  p.settings.docs.shadow = ['docs']
-  p.settings.docs.exclude = ['docs/a.md']
-  const next = (await readWorkerContext(p, watch))!
-  expect(next.notice).toContain('switched to Shadow Docs')
-  expect(next.notice).not.toContain('a.md')
-  expect((await readWorkerContext(p, next.watch))!.notice).toBe('')
-})
-
-test('receipts before a mode check cover only the author’s edit, including in legacy watches', async () => {
-  const { acknowledgeWorkerWrite } = await import('../src/context/changes')
-  const { acknowledgeWrite, FRESH_LOOKS } = await import('../src/context/delivery')
-  const { initialMap, currentMap } = await import('../src/context/map-observer')
-  const name = 'docs/guide.md'
-  const before = '# Guide\n\n<!-- toc -->\n- Users\n<!-- /toc -->\n\n## Users\nFirst'
-  for (const shadow of [true, false]) {
-    const p = await memoryProject(started({ '/p/docs/guide.md': before }))
-    const switchTo = (active: boolean) => {
-      p.settings.docs.dirs = active ? [] : ['docs']
-      p.settings.docs.shadow = active ? ['docs'] : []
-    }
-    switchTo(!shadow)
-    const observed = await initialMap(p, await sessionSnapshot(p))
-    const watch = (await readWorkerContext(p))!.watch!
-    delete observed.mode
-    delete watch.mode
-    switchTo(shadow)
-    const after = before + ' and second'
-    const main = acknowledgeWrite({ ...FRESH_LOOKS, map: observed }, p, name, before, after).map!
-    const worker = acknowledgeWorkerWrite(watch, p, name, before, after)
-    for (const other of ['', ' and third']) {
-      await p.store.write('/p/' + name, after + other)
-      const next = await currentMap(p, main)
-      for (const note of [next.note, (await readWorkerContext(p, worker))!.notice]) {
-        expect(note).toContain('Documentation switched')
-        expect(note.includes(name)).toBe(!!other)
-        expect(note).not.toContain('Users')
-      }
-    }
-  }
-})
-
-test('a worker observing rollback first ignores a generated map but still sees new rules', async () => {
-  const { initialMap, currentMap } = await import('../src/context/map-observer')
-  const p = await fixture()
-  const main = await initialMap(p, await sessionSnapshot(p))
-  const first = await readWorkerContext(p)
-  p.settings.docs.shadow = []
-  p.settings.docs.dirs = ['documentation']
-  const next = (await readWorkerContext(p, first!.watch))!
-  expect(next.notice).toContain('switched to Managed')
-  expect(next.notice).not.toContain('- .shift/SHIFT.md')
-  await currentMap(p, main)
-  const after = (await readWorkerContext(p, next.watch))!
-  expect(after.notice).toBe('')
-  await p.store.write('/p/.shift/SHIFT.md', '# Project rules')
-  expect((await readWorkerContext(p, after.watch))!.notice).toContain('map')
-})
-test('a separate map observer sees the published Managed map on rollback without a toc rewrite', async () => {
-  const { FRESH_LOOKS, promptRecords } = await import('../src/context/delivery')
-  const { initialMap, observeMap, currentMap } = await import('../src/context/map-observer')
-  const p = await fixture()
-  p.files.delete('/p/documentation/extra.md')
-  const previous = await initialMap(p, await sessionSnapshot(p))
-  const docs = await docStamps(p)
-  for (const key of Object.keys(docs)) docs[key] += '#revision'
-  let looks: import('../src/context/delivery').Looks = { ...FRESH_LOOKS, docs }
-  p.settings.docs.shadow = []
-  p.settings.docs.dirs = ['documentation']
-  p.settings.docs.toc = true
-  await promptRecords(
-    {
-      project: async () => p,
-      looks: async () => looks,
-      updateLooks: async change => {
-        looks = change(looks)
-      },
-    },
-    true,
-  )
-  const session = await sessionSnapshot(p, { refresh: false })
-  const next = await observeMap(p, previous, session, looks.docs!)
-  expect(next.note).toContain('switched to Managed')
-  expect(next.prints.map[path]).toBeDefined()
-  expect(p.files.get('/p/' + path)).toBe(auth)
-  expect((await currentMap(p, next.prints)).note).toBe('')
-})
-
-test('entry-only observations report pending reviews on a switch even with a matching edit receipt', async () => {
-  const { initialMap, observeMap, currentMap } = await import('../src/context/map-observer')
-  const key = 'docs/book.md'
-  const text = '## Users\nFirst'
-  const p = await memoryProject(started({ ['/p/' + key]: text }))
-  const previous = await initialMap(p, await sessionSnapshot(p))
-  delete previous.documents
-  const stamps = await docStamps(p)
-  p.settings.docs.shadow = ['docs']
-  p.settings.docs.dirs = []
-  const archive = p.store.archive!
-  p.store.nativeRecords = true
-  p.store.archive = async (root, input) => {
-    if (JSON.parse(input).action !== 'shadow-list') return archive(root, input)
-    const hints = { description: '', sections: [], reviews: [{ title: 'Users', reason: 'changed' }] }
-    return JSON.stringify({ entries: { [key]: { text, stamp: stamps[key] + '#a', hints } } })
-  }
-  for (const confirmed of [undefined, () => true]) {
-    const next = await observeMap(p, previous, undefined, {}, confirmed, stamps)
-    expect(next.note).toContain('switched to Shadow Docs')
-    expect(next.note).toContain('Users — needs review')
-    expect(next.note).not.toContain('book.md` (changed)')
-    expect((await currentMap(p, next.prints)).note).toBe('')
-  }
-})
-
-test('a receipt after enabling Managed tocs matches the original Shadow source', async () => {
-  const { acknowledgeWrite, FRESH_LOOKS } = await import('../src/context/delivery')
-  const { initialMap, currentMap } = await import('../src/context/map-observer')
-  const { withToc } = await import('../src/documents/checks')
-  const before = '# Example\n\n## Topic\nFirst'
-  const after = withToc(before + ' updated')!
-  const p = await memoryProject(started({ '/p/docs/book.md': before }))
-  p.settings.docs.shadow = ['docs']
-  p.settings.docs.dirs = []
-  const map = await initialMap(p, await sessionSnapshot(p))
-  p.settings.docs.shadow = []
-  p.settings.docs.dirs = ['docs']
-  p.settings.docs.toc = true
-  await p.store.write('/p/docs/book.md', after)
-  for (const legacy of [false, true]) {
-    if (legacy) delete map.mode
-    const receipt = acknowledgeWrite({ ...FRESH_LOOKS, map }, p, 'docs/book.md', before, after)
-    const next = await currentMap(p, receipt.map!)
-    expect(next.note).toContain('switched to Managed')
-    expect(next.note).not.toContain('book.md')
-  }
-})
-
 test('the startup map keeps verified pins before other hints and signals an omitted pin within the base budget', async () => {
   const { fitDocuments } = await import('../src/documents/startup-map')
   const { countTokens } = await import('gpt-tokenizer/encoding/o200k_base')
@@ -697,11 +456,7 @@ test('folded maps preserve the pin length warning even with the smallest budget'
   const path = 'docs/manual.md'
   const sections = Array.from({ length: 120 }, (_, i) => ({ title: 'Rules ' + i, summary: '' }))
   const pins = [{ section: 'Recovery', text: 'Restore the copy.', virtual: true }]
-  const full = renderMap(
-    [{ path, description: null, sections, pins }],
-    { ...DEFAULT_SETTINGS.docs, shadow: ['docs'], dirs: [], maxPinned: 5 },
-    [],
-  )
+  const full = renderMap([{ path, description: null, sections, pins }], { ...DEFAULT_SETTINGS.docs, sources: ['docs'], maxPinned: 5 }, [])
   const items = [{ path, entry: mapParts(full).entries.get(path)!, description: 'missing' as const, headings: 120, virtual: 1 }]
   const count = (text: string) => new TextEncoder().encode(text).length
   for (const limit of [64, 256]) {
@@ -728,7 +483,7 @@ test('a summary reading pinned: does not turn a heading into a pin', async () =>
   const { DEFAULT_SETTINGS } = await import('../src/project/settings')
   const path = 'a.md'
   const sections = [{ title: 'FAQ', summary: 'pinned:' }]
-  const full = renderMap([{ path, description: null, sections, pins: [] }], { ...DEFAULT_SETTINGS.docs, shadow: [path], dirs: [] }, [])
+  const full = renderMap([{ path, description: null, sections, pins: [] }], { ...DEFAULT_SETTINGS.docs, sources: [path] }, [])
   const items = [{ path, entry: mapParts(full).entries.get(path)!, description: 'missing' as const, headings: 1, virtual: 0 }]
   const plan = fitDocuments({ full, items, limit: 64 }, text => new TextEncoder().encode(text).length)
   expect(plan.text).not.toContain('Pins omitted')
@@ -771,7 +526,7 @@ test('Shadow warnings use strict limits and never write or require a contents li
   const stale = '# Title\n<!-- toc -->\n- Old\n<!-- /toc -->\n## New'
   p.files.set('/p/' + path, stale)
   expect(await docsReport(p)).toContain('stale toc')
-  await (await settleDocs(p, [path])).write()
+  await settleDocs(p, [path])
   expect(p.files.get('/p/' + path)).toBe(stale)
   docs.toc = false
   expect(await docsReport(p)).toBeNull()

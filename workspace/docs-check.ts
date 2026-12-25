@@ -12,7 +12,7 @@ import { markdownSource } from './markdown-source'
 // against that same snapshot, never by following a path outside the map.
 export async function checkDocs(project: Project) {
   const { docs } = project.settings
-  if (!docs.shadow.length) throw Error('Select Shadow Docs first.')
+  if (!docs.sources.length) throw Error('Select Shadow Docs first.')
   const index = await shadowIndex(project)
   const issues: { path: string; line: number; reason: string }[] = []
   const links: { path: string; line: number; url: string }[] = []

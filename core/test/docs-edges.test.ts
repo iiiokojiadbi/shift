@@ -2,11 +2,10 @@ import { expect, test } from 'bun:test'
 import { afterWrite, atPrompt, type Courier, FRESH_LOOKS, type Looks } from '../src/context/delivery'
 import { FRESH_GAUGE, type GaugeKeeper, letGoGauge, offerHint } from '../src/context/hint'
 import { sessionFiles } from '../src/context/session'
-import { brokenLinks, withToc } from '../src/documents/checks'
+import { brokenLinks } from '../src/documents/checks'
 import { MAP_END, MAP_START, withMap } from '../src/documents/map-format'
 import { docOutline } from '../src/documents/read'
-import { docStamps } from '../src/documents/scan'
-import { docsReport, refreshDocs, settleDocs } from '../src/documents/upkeep'
+import { docsReport, settleDocs } from '../src/documents/upkeep'
 import { findDate } from '../src/markdown'
 import { parseSettings } from '../src/project/settings'
 import { checkGlossary } from '../src/records/glossary'
@@ -26,21 +25,6 @@ test('a marker named in a sentence or an example is the user’s, never the bloc
   expect(out).toContain('new map\n')
   expect(out).not.toContain('old map')
   expect(out).toContain('OWNER TAIL')
-
-  const example = '# Guide\n\n```md\n<!-- toc -->\nKEEP THIS EXAMPLE\n<!-- /toc -->\n```\n\n## Actual\n'
-  const toc = withToc(example) ?? ''
-  expect(toc).toContain('KEEP THIS EXAMPLE')
-  expect(toc).toStartWith('# Guide\n\n<!-- toc -->\n- Actual\n<!-- /toc -->\n')
-})
-
-test('a toc goes under the title, never into the frontmatter; a CRLF file keeps its line ends', () => {
-  const meta = '---\n# metadata comment\ndescription: valid\n---\n\n# Title\n\n## Section\n'
-  expect(withToc(meta)).toBe(
-    '---\n# metadata comment\ndescription: valid\n---\n\n# Title\n\n<!-- toc -->\n- Section\n<!-- /toc -->\n\n## Section\n',
-  )
-  const crlf = withToc('# A\r\n\r\n## One\r\n') ?? ''
-  expect(crlf).toBe('# A\r\n\r\n<!-- toc -->\r\n- One\r\n<!-- /toc -->\r\n\r\n## One\r\n')
-  expect(withToc(crlf)).toBe(crlf)
 })
 
 test('links: relative in Markdown, outside fences, decoded, without query, by reference, never a URL', async () => {
@@ -59,7 +43,7 @@ test('links: relative in Markdown, outside fences, decoded, without query, by re
 test('a document at the root is reported once; `./docs` is the folder docs', async () => {
   const pinnedAgents = await memoryProject(
     {
-      [`${R}/settings.toml`]: '[docs]\ndirs = ["AGENTS.md"]\nmax_pinned = 15',
+      [`${R}/settings.toml`]: 'schema_version = 4\n[docs]\nsources = ["AGENTS.md"]\nmax_pinned = 15',
       [`${ROOT}/AGENTS.md`]: '---\ndescription: good\n---\n# A\n\n> [!IMPORTANT]\n> 1234567890\n',
     },
     ROOT,
@@ -68,7 +52,7 @@ test('a document at the root is reported once; `./docs` is the folder docs', asy
 
   const dotted = await memoryProject(
     {
-      [`${R}/settings.toml`]: '[docs]\ndirs = ["./docs/"]\ntoc = true',
+      [`${R}/settings.toml`]: 'schema_version = 4\n[docs]\nsources = ["./docs/"]\nmax_lines = 1',
       [`${ROOT}/docs/a.md`]: '---\ndescription: a\n---\n# A\n\n## One\n',
     },
     ROOT,
@@ -78,7 +62,10 @@ test('a document at the root is reported once; `./docs` is the folder docs', asy
 })
 
 test('a document written again before its note went is settled again', async () => {
-  const project = await memoryProject(started({ [`${R}/settings.toml`]: '[docs]\ntoc = false', [`${ROOT}/docs/a.md`]: '# A' }), ROOT)
+  const project = await memoryProject(
+    started({ [`${R}/settings.toml`]: 'schema_version = 4\n[docs]\nmax_lines = 1', [`${ROOT}/docs/a.md`]: '# A\nFirst' }),
+    ROOT,
+  )
   let looks: Looks = FRESH_LOOKS
   let loop: LoopState = FRESH_LOOP
   let gauge: Gauge = { ...FRESH_GAUGE, whole: true }
@@ -107,12 +94,12 @@ test('a document written again before its note went is settled again', async () 
   }
   await afterWrite(courier, `${ROOT}/docs/a.md`)
   const first = await atPrompt(courier, { runStarts: true, owner: true })
-  expect(first.notes.join('')).toContain('no `description:`')
+  expect(first.notes.join('')).toContain('over max_lines')
   await project.store.write(`${ROOT}/docs/a.md`, '# A\n\n[broken](gone.md)')
   await afterWrite(courier, `${ROOT}/docs/a.md`)
   await first.delivered()
   expect(looks.written).toEqual(['docs/a.md'])
-  expect((await atPrompt(courier, { runStarts: true, owner: true })).notes.join('')).toContain('gone.md')
+  expect((await atPrompt(courier, { runStarts: true, owner: true })).notes.join('')).toContain('over max_lines')
 })
 
 test('a hint offered before a let-go is not taken into the stretch after it', async () => {
@@ -180,27 +167,29 @@ test("a hint found by a change the harness ran again on a newer gauge is the las
 // Cases the review of the plumbing found.
 
 test('settings: a key set twice, an unknown table, an empty item are refused; quoted commas and ./ are paths', () => {
-  expect(parseSettings('enabled = false\nenabled = true')).toContain('set twice')
-  expect(parseSettings('enabled = false\n[enabled]')).toContain('unknown table `[enabled]`')
-  expect(parseSettings('[docs]\ndirs = [,]')).toContain('line 2')
-  expect(parseSettings('[docs]\ndirs = ["docs,old", "x",]')).toMatchObject({ settings: { docs: { dirs: ['docs,old', 'x'] } } })
-  expect(parseSettings('[files]\nowner = "./USER.md"')).toMatchObject({ settings: { files: { owner: 'USER.md' } } })
-  expect(parseSettings('[docs]\ndirs = ["."]')).toContain('inside the project')
+  expect(parseSettings('schema_version = 4\nenabled = false\nenabled = true')).toContain('set twice')
+  expect(parseSettings('schema_version = 4\nenabled = false\n[enabled]')).toContain('unknown table `[enabled]`')
+  expect(parseSettings('schema_version = 4\n[docs]\nsources = [,]')).toContain('line 3')
+  expect(parseSettings('schema_version = 4\n[docs]\nsources = ["docs,old", "x",]')).toMatchObject({
+    settings: { docs: { sources: ['docs,old', 'x'] } },
+  })
+  expect(parseSettings('schema_version = 4\n[files]\nowner = "./USER.md"')).toMatchObject({ settings: { files: { owner: 'USER.md' } } })
+  expect(parseSettings('schema_version = 4\n[docs]\nsources = ["."]')).toContain('inside the project')
 })
 
-test("the map's opener is one comment; a reference may sit in angle brackets; an outline reads an absolute path", async () => {
+test("the map's opener is one comment; a reference may sit in angle brackets; an outline rejects an outside path", async () => {
   const shift = `# Shift\n${MAP_START} explained <!-- note -->\n\nOWNER RULE\n\n${MAP_START}\nold\n${MAP_END}\n`
   expect(withMap(shift, `${MAP_START}\nnew\n${MAP_END}`)).toContain('OWNER RULE')
   const store = memoryStore({})
   expect(await brokenLinks(store, ROOT, 'docs/a.md', '[x][r]\n\n[r]: <my guide.md>', ['docs'])).toEqual(['my guide.md'])
   const project = await memoryProject({ '/elsewhere/guide.md': '# G\n\n## One\n' }, ROOT)
-  expect(await docOutline(project, '/elsewhere/guide.md')).toContain('One')
+  await expect(docOutline(project, '/elsewhere/guide.md')).rejects.toThrow('visible Shadow Docs path')
 })
 
 test('shift_setup writes nothing, names what is missing, and moves its paths where the settings put them', async () => {
   const doc = '---\ndescription: d\n---\n# D\n\n## One\n'
   const project = await memoryProject(
-    { [`${R}/settings.toml`]: '[docs]\ntoc = true\n[files]\nowner = "USER.md"', [`${ROOT}/docs/d.md`]: doc },
+    { [`${R}/settings.toml`]: 'schema_version = 4\n[docs]\ntoc = true\n[files]\nowner = "USER.md"', [`${ROOT}/docs/d.md`]: doc },
     ROOT,
   )
   const report = await setupReport(project, null)
@@ -214,7 +203,7 @@ test('shift_setup writes nothing, names what is missing, and moves its paths whe
 test('shift_setup: a file tag inside a record is no file; a moved record is named under the tree', async () => {
   const owner = '# Owner decisions\n\n```\n<file path="example.md">\n```\n'
   const project = await memoryProject(
-    { [`${R}/settings.toml`]: '[files]\nowner = "rules/USER.md"', [`${ROOT}/rules/USER.md`]: owner },
+    { [`${R}/settings.toml`]: 'schema_version = 4\n[files]\nowner = "rules/USER.md"', [`${ROOT}/rules/USER.md`]: owner },
     ROOT,
   )
   const loaded = renderSessionFiles(await sessionFiles(project, { refresh: false }))
@@ -226,68 +215,10 @@ test('shift_setup: a file tag inside a record is no file; a moved record is name
   expect(report).toContain('Moved by the settings: `.shift/USER.md` is at `rules/USER.md` here.')
 })
 
-test('a document a script changed gets its toc with the next prompt, once', async () => {
-  const doc = '---\ndescription: d\n---\n# D\n\n## One\n'
-  const project = await memoryProject({ [`${R}/settings.toml`]: '[docs]\ntoc = true', [`${ROOT}/docs/d.md`]: doc }, ROOT)
-  let looks: Looks = FRESH_LOOKS
-  let loop: LoopState = FRESH_LOOP
-  let gauge: Gauge = { ...FRESH_GAUGE, whole: true }
-  const courier: Courier = {
-    project: async () => project,
-    looks: async () => looks,
-    updateLooks: async change => {
-      looks = change(looks)
-    },
-    loop: {
-      read: async () => loop,
-      update: async change => {
-        loop = change(loop)
-      },
-      tell: () => {},
-    },
-    gauge: {
-      read: async () => gauge,
-      update: async change => {
-        gauge = change(gauge)
-      },
-      base: async () => null,
-      history: async () => ({}),
-      reading: async () => ({ tokens: undefined, window: 1_000_000, threshold: undefined }),
-    },
-  }
-  expect((await atPrompt(courier, { runStarts: true, owner: true })).notes).toEqual([])
-  await project.store.write(`${ROOT}/docs/d.md`, `${doc}\n## Two\n`)
-  const after = await atPrompt(courier, { runStarts: true, owner: true })
-  expect(after.notes.join('')).toContain('The mod wrote the toc of `docs/d.md`')
-  await after.delivered()
-  expect(await project.store.read(`${ROOT}/docs/d.md`)).toContain('<!-- toc -->\n- One\n- Two\n<!-- /toc -->')
-  expect((await atPrompt(courier, { runStarts: true, owner: true })).notes).toEqual([])
-})
-
 test('shift_setup names a file the block held that the settings no longer load, and no example inside a record', async () => {
   const owner = '# Owner decisions\n\n```\n<file path=".shift/GLOSSARY.md">\n```\n'
   const project = await memoryProject({ [`${R}/USER.md`]: owner, [`${ROOT}/extra.md`]: 'x' }, ROOT)
   const loaded = renderSessionFiles([...(await sessionFiles(project, { refresh: false })), { path: 'extra.md', text: 'x' }])
   const report = await setupReport(project, loaded)
   expect(report).toContain("Changed or removed since this session's block was read: `extra.md`.")
-})
-
-test("the map is the mod's own, not a script's change; a map that cannot be read is not written over", async () => {
-  const project = await memoryProject(
-    { [`${R}/settings.toml`]: '[docs]\ndirs = ["docs"]\n[files]\nshift = "docs/map.md"', [`${ROOT}/docs/d.md`]: '# D\n' },
-    ROOT,
-  )
-  await refreshDocs(project)
-  expect(await project.store.read(`${ROOT}/docs/map.md`)).toBeNull()
-  expect(await project.store.read(`${R}/SHIFT.md`)).toContain(MAP_START)
-  expect(Object.keys(await docStamps(project))).toEqual(['docs/d.md'])
-
-  const owned = await memoryProject({ [`${R}/settings.toml`]: '[docs]\ndirs = ["docs"]', [`${ROOT}/docs/d.md`]: '# D\n' }, ROOT)
-  await owned.store.write(`${R}/SHIFT.md`, 'OWNER TEXT')
-  const unreadable = {
-    ...owned,
-    store: { ...owned.store, read: async (path: string) => (path.endsWith('SHIFT.md') ? null : owned.store.read(path)) },
-  }
-  await refreshDocs(unreadable)
-  expect(owned.files.get(`${R}/SHIFT.md`)).toBe('OWNER TEXT')
 })

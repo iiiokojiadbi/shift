@@ -5,12 +5,10 @@ import {
   initialSession,
   mapCheckpoint,
   type Project,
-  refreshDocs,
   renderSessionFiles,
   savedIntroduction,
   SESSION_FILES_VERSION,
   sessionFiles,
-  staleLayout,
   taskCounts,
   withTaskCounts,
 } from '../../../core/src/index'
@@ -65,7 +63,6 @@ export async function loadFiles($: EngineInterface, project: Project, doctrine: 
     if (old) await persistMap($)
     return
   }
-  if (refresh && !resume && project.settings.enabled && !(await staleLayout(project))) await refreshDocs(project, { tocs: false })
   const suggested = resume ? saved?.checkpoint.map?.suggested : (await read($, looks)).map?.suggested
   const { files: loaded, map } = await initialSession(project, suggested, refresh && resume ? true : 'observe')
   await update($, doctrineText, () => doctrine)

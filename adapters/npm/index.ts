@@ -410,7 +410,10 @@ export default function shift(pi: ExtensionAPI): void {
 
   // What an owner who types a command in a project without Shift is told: nothing is run, nothing is written.
   const withoutShift = (ctx: ExtensionContext, project: Project) =>
-    ctx.ui.notify(project.started ? `${MOD} is off in this project: ${SETTINGS} has enabled = false.` : OWNER_NOT_STARTED, 'info')
+    ctx.ui.notify(
+      project.problem ?? (project.started ? `${MOD} is off in this project: ${SETTINGS} has enabled = false.` : OWNER_NOT_STARTED),
+      'info',
+    )
 
   function ownerCommand(ctx: ExtensionContext) {
     if (nonTerminal(ctx)) return false

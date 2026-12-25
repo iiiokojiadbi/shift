@@ -3,27 +3,13 @@ import { basename, isInside, normalize } from '../paths'
 import { WorkingRecords } from '../records/working'
 import { FIRST_DECISION, OFF_START } from '../texts/prompts'
 import { ARCHIVE_DB, archiveCall } from './archive'
-import { pendingMap, prepareMapImport } from './map-import'
 import { keepRecordsOut, staleLayout } from './privacy'
-import {
-  DEFAULT_SETTINGS,
-  type ParsedSettings,
-  parseSettings,
-  projectGlossarySettings,
-  type Settings,
-  SETTINGS_SCHEMA,
-  settingsDocument,
-} from './settings'
+import { DEFAULT_SETTINGS, type ParsedSettings, parseSettings, projectGlossarySettings, type Settings, settingsDocument } from './settings'
 import { legacyRecordStore, type Store } from './store'
-import { queueUpgrade, UPGRADE_MARK } from './upgrade'
 
 // One project as an operation of the mod sees it: its files and its settings, read once when the operation starts.
-// A settings file that does not parse leaves the mod on with the defaults — turning it off by a typo would be silent —
-// and its problem is told to the owner at the session's start and refuses a shift until the owner fixes it.
+// A load error disables the project until a fresh load succeeds.
 export type Project = {
-  // Prospective startup writes for a read-only preview, keyed by project path.
-  previewDocuments?: Map<string, string>
-  upgradeMark?: boolean
   actor?: string | undefined
   // Some hosts scope delivery receipts to a branch or a particular accepted shift.
   deliveryKey?: string
@@ -40,29 +26,6 @@ export type Project = {
   // false in a project that never started Shift: nothing of the mod's is there, and nothing is written or told until
   // the owner asks for it. Such a project reads as off, with the defaults.
   started: boolean
-}
-
-// The keys a start leaves commented: one of them set, even to the default path, is the owner's own choice.
-const OPTIONAL = ['knowledge', 'files.owner', 'files.glossary']
-
-// A settings file that is nothing but the defaults a start writes: every value at its default, and none of the
-// optional keys the generated file leaves commented. Anything else — a value, a choice, a key this Shift does not
-// know, a file from a newer one, a file that cannot be read — is the owner's own.
-function plainDefaults(source: string): boolean {
-  const parsed = parseSettings(source)
-  return (
-    typeof parsed !== 'string' && canonical(parsed.settings) === canonical(DEFAULT_SETTINGS) && !OPTIONAL.some(key => parsed.set.has(key))
-  )
-}
-
-function canonical(value: unknown): string {
-  if (Array.isArray(value)) return `[${value.map(canonical).join(',')}]`
-  if (value !== null && typeof value === 'object')
-    return `{${Object.entries(value)
-      .sort(([a], [b]) => (a < b ? -1 : 1))
-      .map(([key, each]) => `${JSON.stringify(key)}:${canonical(each)}`)
-      .join(',')}}`
-  return JSON.stringify(value)
 }
 
 // The files of `.shift/` that make a project started: a record, or the native archive. Folders — `bin/`, `beads/`,
@@ -94,16 +57,7 @@ async function hasRecords(store: Store, root: string, listed: Record<string, str
     : false
 }
 
-export function visibleMap(project: Project, text: string | null) {
-  const pending = pendingMap(text)
-  if (!pending) return text
-  // An interrupted import is private to startup. Once settings commit, its
-  // selected rules can be read even before startup removes the marker.
-  if (project.problem || project.settings.files.legacyMap) return null
-  return project.settings.docs.exclude.includes(pending.path) ? pending.rules : ''
-}
-
-// `lifecycle` says what the caller may write: `'start'` is a session's start, which migrates existing projects and
+// `lifecycle` says what the caller may write: `'start'` is a session's start, which checks existing projects and
 // never starts a new one; `'init'` is the owner's word to start Shift in a project that has none. Every other load is read-only.
 export async function loadProject(
   store: Store,
@@ -113,17 +67,15 @@ export async function loadProject(
   lifecycle?: 'start' | 'init',
 ): Promise<Project> {
   const path = `${root}/${SETTINGS}`
-  let upgradeMark = false
   const project = (text: string | null, parsed: ParsedSettings | string): Project => {
     const problem = typeof parsed === 'string' ? parsed : null
     const p: Project = {
       store,
       root,
       actor,
-      ...(upgradeMark ? { upgradeMark } : {}),
       settingsText: text,
       problem,
-      settings: typeof parsed === 'string' ? DEFAULT_SETTINGS : parsed.settings,
+      settings: typeof parsed === 'string' ? { ...DEFAULT_SETTINGS, enabled: false } : parsed.settings,
       set: typeof parsed === 'string' ? new Set() : parsed.set,
       started: true,
     }
@@ -132,7 +84,6 @@ export async function loadProject(
       p.store = p.working.store()
     }
     const records = p.store
-    const map = `${root}/${p.settings.files.shift}`
     const glossary = p.settings.files.glossary
     p.store = {
       ...records,
@@ -141,9 +92,7 @@ export async function loadProject(
           if (!(await records.exists(path))) return null
           return archiveCall<string | null>(p, { action: 'glossary-read', file: glossary }).catch(() => null)
         }
-        const text = await records.read(path)
-        if (path !== map) return text
-        return visibleMap(p, text)
+        return records.read(path)
       },
     }
     return p
@@ -165,7 +114,6 @@ export async function loadProject(
   // the defaults, has not started Shift.
   const dir = `${root}/${DIR}`
   const listed = await store.stamps(dir).catch(() => null)
-  upgradeMark = listed?.[UPGRADE_MARK] !== undefined
   const looseBoard =
     listed && Object.keys(listed).length
       ? Object.hasOwn(listed, BOARD_KEY) && !Object.hasOwn(listed, NAMES.board)
@@ -179,7 +127,7 @@ export async function loadProject(
     looseUser &&
     !(configured && typeof configured !== 'string' && (configured.set.has('files.owner') || configured.settings.files.owner !== OWNER))
   if (looseBoard || aliasUser) store = legacyRecordStore(store, root, looseBoard, aliasUser)
-  const cold = !looseBoard && !(await hasRecords(store, root, listed)) && (source === null || plainDefaults(source))
+  const cold = !looseBoard && !(await hasRecords(store, root, listed)) && (source === null || !source.trim())
   if (lifecycle !== 'init' && cold)
     return {
       store,
@@ -193,68 +141,8 @@ export async function loadProject(
     }
   // A start initializes only what is cold. A project with records, with settings of the owner's, with settings that
   // need them or with Shift turned off is returned as it is: a start writes nothing in it.
-  if (lifecycle === 'init') return { ...project(source, parseSettings(source ?? '')), started: !cold }
-  if (!lifecycle) {
-    const parsed = parseSettings(source ?? '')
-    if (typeof parsed === 'string') {
-      // A retired key can survive a failed upgrade. Honor a valid off switch while reporting it.
-      const recoverable = settingsDocument(source ?? '', true)
-      if (typeof recoverable !== 'string' && !recoverable.settings.enabled) {
-        const disabled = project(source, recoverable)
-        disabled.problem = parsed
-        return disabled
-      }
-    }
-    return project(source, parsed)
-  }
-  const document = settingsDocument(source ?? '', true)
-  if (typeof document === 'string') return project(source, document)
-  const current = project(source, document)
-  const initialize = source !== document.next || current.settings.docs.exclude.length > 0
-  if (await staleLayout(current)) return current
-  if (lifecycle === 'start' && !current.upgradeMark) {
-    try {
-      await queueUpgrade(current, document.version < SETTINGS_SCHEMA)
-    } catch (error) {
-      current.problem = String(error).includes('Shift 0.63.0')
-        ? 'Preserve the archive. For older databases, finish conversion with Shift 0.63.0 before upgrading.'
-        : 'Unable to prepare the upgrade review. Check archive access, Git exclusions and write access to .shift/, then reopen the project.'
-      return current
-    }
-    upgradeMark = Boolean(current.upgradeMark)
-  }
-  if (!initialize && current.settings.enabled) return current
-  const updated = parseSettings(document.next)
-  if (typeof updated === 'string') return project(source, updated)
-  const legacy = current.settings.files.legacyMap
-  const map = `${root}/${current.settings.files.shift}`
-  try {
-    // Migration may create private records even when the project is disabled.
-    const kept = await keepRecordsOut(current)
-    if ('deny' in kept) throw new Error(kept.deny)
-    if (!initialize) return current
-    // Migration alone reads the raw staging marker.
-    const records =
-      !current.settings.enabled && !current.settings.commit && store.nativeRecords
-        ? new WorkingRecords(current, store, letterSession ?? '').store()
-        : (current.working?.store() ?? store)
-    const staged =
-      legacy || current.settings.docs.exclude.length
-        ? await prepareMapImport(records, store, root, map, legacy, current.settings.docs.exclude)
-        : null
-    if (source !== document.next) {
-      if ((await store.read(path)) !== source || (source === null && (await store.exists(path, 'checked'))))
-        throw new Error('Settings changed during initialization. Retry at the next session start.')
-      await store.write(path, document.next, source)
-    }
-    if (staged) await records.write(map, staged.rules, staged.text)
-    return project(document.next, updated)
-  } catch (error) {
-    if (source !== document.next && !legacy && !current.settings.docs.exclude.length && (await store.read(path)) === document.next)
-      return project(document.next, updated)
-    current.problem = `Could not initialize ${SETTINGS}: ${String(error)}`
-    return current
-  }
+  if (lifecycle === 'init' && cold) return { ...project(source, { settings: DEFAULT_SETTINGS, set: new Set() }), started: false }
+  return project(source, parseSettings(source ?? ''))
 }
 
 // Whether the project has a board: an internal record, or a file in `.shift/`. It need not be readable to be there.

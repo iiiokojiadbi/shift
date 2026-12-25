@@ -8,7 +8,7 @@ test('case views, decisions and document editors align their toolbars and conten
   const { page, cwd, url, run } = await workspace()
   run('case', 'create', 'Example')
   await writeFile(join(cwd, '.shift/USER.md'), '## Access\n\n- One rule\n  Permanent')
-  await writeFile(join(cwd, '.shift/settings.toml'), 'commit=true\n[docs]\ndirs=[]\nshadow=["guide.md"]')
+  await writeFile(join(cwd, '.shift/settings.toml'), 'schema_version = 4\ncommit=true\n[docs]\nsources=["guide.md"]')
   await writeFile(join(cwd, 'guide.md'), '# Guide\n\n' + 'Paragraph\n\n'.repeat(70))
   const db = join(cwd, '.shift/history.db')
   const { revision } = (await archiveCall(db, { action: 'shadow-inspect', file: 'guide.md', prepare: true })).prepared
@@ -81,7 +81,7 @@ test('classic scrollbars keep the notes mode and the reading column stable besid
   const file = 'guide.md'
   const hints = Array.from({ length: 12 }, (_, i) => ({ section: 'Note ' + i, text: 'Read here', lines: String(i + 1) }))
   await writeFile(join(cwd, file), hints.map(hint => hint.section).join('\n'))
-  await writeFile(join(cwd, '.shift/settings.toml'), 'commit=true\n[docs]\ndirs=[]\nshadow=["guide.md"]')
+  await writeFile(join(cwd, '.shift/settings.toml'), 'schema_version = 4\ncommit=true\n[docs]\nsources=["guide.md"]')
   const call = request => archiveCall(join(cwd, '.shift/history.db'), { file, ...request })
   const { revision } = (await call({ action: 'shadow-inspect', prepare: true })).prepared
   await call({ action: 'shadow-annotate', revision, hints })
@@ -142,7 +142,7 @@ test('ideas, shifts, context, journal and documents share a viewport-centered re
     await resize(1920)
   }
   await page.locator('[data-page=map]').click()
-  await page.locator('article button').click()
+  await page.locator('article button', { hasText: 'guide.md' }).first().click()
   await page.locator('article h2', { hasText: 'Guide' }).waitFor()
   assert.deepEqual(await column('article'), map)
   assert.deepEqual(await column('#content:has(article) > div:last-child > div'), map)

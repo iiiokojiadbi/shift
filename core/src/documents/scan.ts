@@ -1,17 +1,16 @@
-import { DOCS_MAX_DEPTH, KNOWLEDGE } from '../layout'
+import { KNOWLEDGE } from '../layout'
 import { type ShadowHints, shadowMode } from '../markdown'
 import { basename, dirname, documentFile, isInside, normalize } from '../paths'
-import { archiveCall } from '../project/archive'
+import { archiveCall, hasArchive } from '../project/archive'
 import { type Project } from '../project/load'
 import { canCacheDocuments } from '../project/privacy'
 import { type Store } from '../project/store'
-import { excludedDoc, isDoc, isFile, projectFileAccess, trimDir, workerAccess } from './access'
+import { excludedDoc, isDoc, projectFileAccess, trimDir, workerAccess } from './access'
 import { type AddressWatch } from './addresses'
 import { omitted } from './exclusions'
 import { type DocumentSizes, type ShadowShape, shadowShape } from './shadow'
 
-// A directory link can lead back to an ancestor. Track physical paths on this branch
-// so an independently listed alias can still appear under its configured name.
+// Resolve each directory before descending. Do not follow aliases.
 async function walkDocDirs(
   store: Store,
   root: string,
@@ -50,45 +49,18 @@ async function checkDirectory(store: Store, path: string) {
   if ((await store.listing?.(path)) === 'denied') throw Error('Document directory unavailable.')
 }
 
-// Every document the settings name, from the project's root, sorted: each .md file under a folder — a missing folder
-// has none, a hidden one is skipped — and a named document that is there.
-export async function docPaths(
-  store: Store,
-  root: string,
-  dirs: readonly string[],
-  maxDepth = DOCS_MAX_DEPTH,
-  exclude: readonly string[] = [],
-  strict = false,
-): Promise<string[]> {
-  return docCandidates(store, root, dirs, maxDepth, {
-    exclude,
-    strict,
-    exists: async entry => {
-      const path = `${root}/${entry}`
-      if ((await store.read(path)) !== null) return true
-      if (strict && (await store.exists(path, 'checked'))) throw Error('Document unavailable.')
-      return false
-    },
-  })
-}
-
-// A caller that reads the contents itself can check named documents in the same pass.
-export async function docCandidates(
+async function docCandidates(
   store: Store,
   root: string,
   dirs: readonly string[],
   maxDepth: number,
   {
-    exists,
     physicalRoot,
-    shadow = false,
     strict = false,
     assets,
     exclude,
   }: {
-    exists?: (entry: string) => Promise<boolean>
     physicalRoot?: string | undefined
-    shadow?: boolean
     strict?: boolean
     assets?: Set<string>
     exclude: readonly string[]
@@ -101,13 +73,13 @@ export async function docCandidates(
     for (const name of names) {
       const path = dir + '/' + name
       if (omitted(exclude, path)) continue
-      if (documentFile(name, shadow)) paths.add(path)
+      if (documentFile(name, true)) paths.add(path)
       else if (assets && !name.startsWith('.') && !/[\\:\x60\p{Cc}]/u.test(path)) assets.add(path)
     }
   }
   for (const entry of dirs.map(trimDir)) {
-    if (!documentFile(entry, shadow)) await walkDocDirs(store, root, entry, maxDepth, visit, exclude, physicalRoot, strict)
-    else if (!omitted(exclude, entry) && (!exists || (await exists(entry)))) paths.add(entry)
+    if (!documentFile(entry, true)) await walkDocDirs(store, root, entry, maxDepth, visit, exclude, physicalRoot, strict)
+    else if (!omitted(exclude, entry)) paths.add(entry)
   }
 
   return [...paths].sort((a, b) => a.localeCompare(b))
@@ -128,14 +100,14 @@ export async function shadowIndex(
     store,
     settings: { docs },
   } = project
+  if (!docs.sources.length || project.problem || !project.settings.enabled) return Object.create(null) as ShadowIndex
   const base = await store.realPath?.(root)
   if (store.realPath && !base) throw Error('Cannot resolve the project root.')
-  const dirs = docs.shadow.filter(dir => !dir.split('/').some(part => /^\.(git|shift)$/i.test(part)))
+  const dirs = docs.sources.filter(dir => !dir.split('/').some(part => /^\.(git|shift)$/i.test(part)))
   const candidates =
     selection ??
     (await docCandidates(store, root, dirs, docs.maxDepth, {
       physicalRoot: base ?? undefined,
-      shadow: true,
       assets,
       exclude: docs.exclude,
       strict: mode === 'review',
@@ -150,7 +122,7 @@ export async function shadowIndex(
     const cache = metadata && paths.length > 0 && (await canCacheDocuments(project).catch(() => false))
     // Only a complete observation can propose retirements. A fresh session
     // may have no previous watch, no issued addresses and no remaining files.
-    const scan = mode === 'observe' && !selection && project.started && !project.problem && project.settings.enabled
+    const scan = mode === 'observe' && !selection && project.started && (paths.length > 0 || (await hasArchive(project)))
     let missing: [string, string][] | undefined
     let start = 0
     while (start < paths.length || (scan && !start)) {
@@ -242,22 +214,9 @@ export async function docStamps(project: Project, snapshot?: Record<string, Shad
   const { store, root, settings } = project
   const found: Record<string, string> = {}
   if (!settings.enabled) return found
-  if (settings.docs.shadow.length) {
+  if (settings.docs.sources.length) {
     for (const [path, { stamp }] of Object.entries(snapshot ?? (await shadowIndex(project, undefined, 'stamps')))) found[path] = stamp
   }
-  const visit = async (dir: string): Promise<void> => {
-    for (const [name, stamp] of Object.entries(await store.stamps(`${root}/${dir}`)))
-      if (name.endsWith('.md') && `${dir}/${name}` !== settings.files.shift) found[`${dir}/${name}`] = stamp
-  }
-  for (const entry of settings.docs.dirs.map(trimDir)) {
-    if (!isFile(entry)) await walkDocDirs(store, root, entry, settings.docs.maxDepth, visit, settings.docs.exclude)
-    else if (!excludedDoc(settings, entry)) {
-      const folder = dirname(entry)
-      const stamp = (await store.stamps(folder === '.' ? root : `${root}/${folder}`))[basename(entry)]
-      if (stamp !== undefined && entry !== settings.files.shift) found[entry] = stamp
-    }
-  }
-
   for (const path of Object.keys(found)) if (excludedDoc(settings, path)) delete found[path]
   for (const [name, stamp] of Object.entries(await store.stamps(`${root}/${KNOWLEDGE}`))) {
     if (name.endsWith('.md')) found[`${KNOWLEDGE}/${name}`] = stamp
@@ -272,7 +231,7 @@ export async function emptyShadowScope(project: Project) {
   const access = projectFileAccess(project)
   const names: string[] = []
   let unavailable = false
-  for (const path of new Set(settings.docs.shadow.map(trimDir))) {
+  for (const path of new Set(settings.docs.sources.map(trimDir))) {
     const file = documentFile(path, true)
     if (
       !isInside(path) ||

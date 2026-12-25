@@ -8,7 +8,6 @@ import { keepRecordsOut } from '../project/privacy'
 import { docRoots } from '../project/settings'
 import { excludedDoc, isDoc, SHADOW_PATH_ERROR, workerAccess } from './access'
 import { addAddresses, type AddressNotices, addressSource, type AddressWatch, hasAddresses, observeAddressSource } from './addresses'
-import { withToc } from './checks'
 import { reviewWatch, shadowPrint } from './shadow'
 
 type DocumentVersion = { text: string; revision: string; hints?: ShadowHints }
@@ -23,7 +22,7 @@ export function documentPath(project: Project, path: string) {
     problem ||
     !project.started ||
     !settings.enabled ||
-    !isDoc(path, docRoots(docs), docs.maxDepth, !!docs.shadow.length) ||
+    !isDoc(path, docRoots(docs), docs.maxDepth, !!docs.sources.length) ||
     excludedDoc(settings, path) ||
     [files.shift, files.owner, files.glossary].includes(path) ||
     /[\\:\0]/.test(path) ||
@@ -31,7 +30,7 @@ export function documentPath(project: Project, path: string) {
     dirname(path).toLowerCase() === KNOWLEDGE ||
     project.working?.key(path)
   )
-    throw Error(docs.shadow.length ? SHADOW_PATH_ERROR : 'Use an existing editable Markdown document from the project map.')
+    throw Error(SHADOW_PATH_ERROR)
   return path
 }
 
@@ -42,7 +41,7 @@ export async function documentVersion(
   navigation = false,
 ): Promise<DocumentVersion> {
   const file = documentPath(project, path)
-  if (project.settings.docs.shadow.length && !(await workerAccess(project)(path))) throw Error(SHADOW_PATH_ERROR)
+  if (project.settings.docs.sources.length && !(await workerAccess(project)(path))) throw Error(SHADOW_PATH_ERROR)
   const kept = await keepRecordsOut(project, true)
   if ('deny' in kept) throw Error(kept.deny)
   const observe = !change && hasAddresses(project)
@@ -53,14 +52,14 @@ export async function documentVersion(
           action: 'document-write',
           file,
           revision: change.revision,
-          text: !project.settings.docs.shadow.length && project.settings.docs.toc ? (withToc(change.text) ?? change.text) : change.text,
+          text: change.text,
         }
-      : { action: 'document-read', file, navigation: navigation || observe, shadow: !!project.settings.docs.shadow.length },
+      : { action: 'document-read', file, navigation: navigation || observe, shadow: !!project.settings.docs.sources.length },
   )
   if (!row) throw Error(DOCUMENT_CONFLICT)
   if (observe) await observeAddressSource(project, file, row.text, row.hints, row.stamp)
   if (row.text === null)
-    throw Error(project.settings.docs.shadow.length ? SHADOW_PATH_ERROR : 'Document removed. Read the current map before editing.')
+    throw Error(project.settings.docs.sources.length ? SHADOW_PATH_ERROR : 'Document removed. Read the current map before editing.')
   return { text: row.text, revision: row.revision, ...(row.hints ? { hints: row.hints } : {}) }
 }
 
@@ -211,7 +210,7 @@ export async function shadowRecords(project: Project, targets: ShadowTarget[], r
   for (const [index, target] of targets.entries()) {
     try {
       const file = documentPath(project, target.label)
-      if (!project.settings.docs.shadow.length || !(await allowed(file))) throw Error(SHADOW_PATH_ERROR)
+      if (!project.settings.docs.sources.length || !(await allowed(file))) throw Error(SHADOW_PATH_ERROR)
       visible.push({ ...target, index })
     } catch (error) {
       if (target.change) throw error

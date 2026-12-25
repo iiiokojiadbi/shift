@@ -134,7 +134,7 @@ async function readNamed(p: Project, raw: Record<string, unknown>, call: ReadAcc
     const refresh = !raw.numbered && raw.sections === undefined && raw.section === undefined
     const selection =
       refresh && !raw.full && (call.updateMap || raw.missing) ? addressRows(call.updateMap, raw.missing as string | undefined) : undefined
-    const source = await mappedSource(p, path, worker ? 'worker' : 'main', { issued: selection, allowEmpty: refresh && !!call.updateMap })
+    const source = await mappedSource(p, path, worker ? 'worker' : 'main', { issued: selection })
     if (refresh) {
       if (call.mapCancelled?.()) throw Error('Map read cancelled.')
       return {
@@ -207,7 +207,7 @@ async function readOne(project: Project, call: ReadAccess, raw: Record<string, u
     const role = !call.subagent && call.role === 'main' ? 'main' : 'worker'
     result = numberedText(await readMapped(project, path, undefined, role), raw.section)
   } else if (raw.numbered === true) {
-    const shadow = !!project.settings.docs.shadow.length && !resolved.startsWith('.shift/')
+    const shadow = !!project.settings.docs.sources.length && !resolved.startsWith('.shift/')
     const editable =
       !call.subagent && (call.role === 'main' || (call.editShared && (await workerAccess(project)(path)) && !knowledgePath(path)))
     if (!editable) {

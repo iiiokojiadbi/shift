@@ -1,7 +1,7 @@
 import { afterAll, expect, test } from 'bun:test'
 import { mkdir, readFile, readlink, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { docPaths, docStamps } from '../../../core/src/index'
+import { docStamps } from '../../../core/src/index'
 import { nodeStore, projectAt } from '../store'
 import { cleanup, scratch } from './scratch'
 
@@ -54,18 +54,18 @@ test('settings initialization preserves a file another writer has created or edi
   expect(await readFile(file, 'utf8')).toBe('migration')
 })
 
-test('map and edit observation skip ancestor links and preserve an independent directory alias', async () => {
+test('map and edit observation skip ancestor links and independent directory aliases', async () => {
   const root = await scratch('document-links')
   await mkdir(join(root, 'docs/guide'), { recursive: true })
   await writeFile(join(root, 'docs/guide/guide.md'), '# Guide')
   await symlink('guide', join(root, 'docs/alias'))
   await symlink('..', join(root, 'docs/guide/back'))
   await symlink('.', join(root, 'docs/again'))
-  const expected = ['docs/alias/guide.md', 'docs/guide/guide.md']
-  expect(await docPaths(nodeStore, root, ['docs'], 50)).toEqual(expected)
+  const expected = ['docs/guide/guide.md']
   // The documents are observed only where Shift was started.
   expect(await docStamps(await projectAt(root))).toEqual({})
   await mkdir(join(root, '.shift'))
+  await writeFile(join(root, '.shift/settings.toml'), 'schema_version = 4')
   await writeFile(join(root, '.shift/board.md'), '## Goal\n\nnone\n\n## Current focus\n\nnone\n')
   expect(Object.keys(await docStamps(await projectAt(root))).sort()).toEqual(expected)
 })

@@ -1,10 +1,8 @@
 import { expect, test } from 'bun:test'
 import { sessionFiles } from '../src/context/session'
-import { MAP_END, mapParts, renderMap } from '../src/documents/map-format'
-import { refreshDocs } from '../src/documents/upkeep'
 import { readSaved } from '../src/project/archive'
 import { loadProject } from '../src/project/load'
-import { DEFAULT_SETTINGS, type DocsSettings, parseSettings } from '../src/project/settings'
+import { parseSettings } from '../src/project/settings'
 import type { Store } from '../src/project/store'
 import { checkGlossary } from '../src/records/glossary'
 import { acceptShift } from '../src/shift/flows'
@@ -12,12 +10,9 @@ import { renderSessionFiles } from '../src/texts/prompts'
 import { BOARD, LETTER, R, ROOT } from './fixtures'
 import { memoryStore } from './memory'
 
-const docsOf = (dirs: string[]) => ({ ...DEFAULT_SETTINGS.docs, dirs })
-
 const at = (store: Store) => loadProject(store, ROOT)
-const withDocs = async (store: Store, docs: DocsSettings) => ({ ...(await at(store)), settings: { ...DEFAULT_SETTINGS, docs } })
 test('an older working-list reply supplies records without links or source metadata', async () => {
-  const store = memoryStore({ [`${R}/history.db`]: 'existing' })
+  const store = memoryStore({ [`${R}/settings.toml`]: 'schema_version = 4', [`${R}/history.db`]: 'existing' })
   store.nativeRecords = true
   const record = { text: BOARD, revision: 'r-0000000000000001' }
   store.archive = async (_root, input) => {
@@ -41,68 +36,10 @@ test('the glossary: one article a word, Means present, an avoided word used nowh
   expect(checkGlossary(`${good}\n\n## Compaction\nMeans: the harness's own let-go.`, where)).toContain('says to avoid "compaction"')
 })
 
-test('the docs map lists each document with its description and sections, and rewrites only its block', async () => {
-  const store = memoryStore({
-    [`${ROOT}/docs/a.md`]:
-      '---\ndescription: what A holds\n---\n\n# A\n\n## One `path` and *emphasis*\n\n<!-- shift:summary Open before editing. -->\n\n```\n## not a heading\n<!-- shift:summary Hidden. -->\n```\n\n## Two\n> Legacy quote.\n<!-- shift:summary Too late. -->',
-    [`${ROOT}/docs/deep/b.md`]: '# B',
-  })
-  await refreshDocs(await withDocs(store, docsOf(['docs'])))
-  const first = store.files.get(`${R}/SHIFT.md`) ?? ''
-  expect(first).toContain('- `docs/a.md` — what A holds\n\n  - One `path` and *emphasis*\\\n    Open before editing.\n  - Two')
-  expect(first).not.toMatch(/not a heading|Hidden|Too late|Legacy quote/)
-  expect(Bun.markdown.html(first)).toContain('One <code>path</code> and <em>emphasis</em><br />\nOpen before editing.')
-  const entry = mapParts(first).entries.get('docs/a.md') ?? ''
-  expect(entry).toEndWith('    Open before editing.\n  - Two')
-  expect(first).toContain('- `docs/deep/b.md` — no description')
-
-  store.files.set(`${R}/SHIFT.md`, first.replace('# Shift', '# Shift\n\nMY RULES'))
-  store.files.set(`${ROOT}/docs/c.md`, '---\ndescription: C\n---')
-  await refreshDocs(await withDocs(store, docsOf(['docs'])))
-  const second = store.files.get(`${R}/SHIFT.md`) ?? ''
-  expect(second).toContain('MY RULES')
-  expect(second).toContain('  - Two\n\n- `docs/c.md` — C')
-  expect(second.split(MAP_END).length).toBe(2)
-
-  const many = Array.from({ length: 400 }, (_, i) => ({
-    path: `docs/x/${i}.md`,
-    description: 'd'.repeat(80),
-    sections: [{ title: 's', summary: '' }],
-    pins: [],
-  }))
-  const map = renderMap(many, docsOf(['docs']), [])
-  expect(map.match(/^ {2}- s$/gm)).toHaveLength(many.length)
-  expect(map).toContain(`- \`docs/x/399.md\` — ${'d'.repeat(80)}\n\n  - s`)
-})
-
-test('a folder with nothing to list is named as missing or empty; with no SHIFT.md and no documents nothing is written', async () => {
-  const store = memoryStore({ [`${R}/SHIFT.md`]: '# Shift\n\nMY RULES' })
-  await refreshDocs(await withDocs(store, docsOf(['docs/'])))
-  const shift = store.files.get(`${R}/SHIFT.md`) ?? ''
-  expect(shift).toContain('MY RULES')
-  expect(shift).toContain('## Documents\n\nnone:\n- `docs/` — no such folder')
-  expect(shift).not.toContain('Open a document')
-
-  store.files.set(`${ROOT}/notes/n.md`, '# N')
-  store.files.set(`${ROOT}/empty/.keep`, '')
-  await refreshDocs(await withDocs(store, docsOf(['docs', 'notes', 'empty'])))
-  const some = store.files.get(`${R}/SHIFT.md`) ?? ''
-  expect(some).toContain('`notes/n.md`')
-  expect(some).toContain('Nothing to list:\n- `docs/` — no such folder\n- `empty/` — no documents')
-
-  await refreshDocs(await withDocs(store, docsOf([])))
-  const off = store.files.get(`${R}/SHIFT.md`) ?? ''
-  expect(off).toContain('## Documents\n\noff: the user set `[docs] dirs = []`')
-  expect(off).not.toContain('notes/n.md')
-
-  const bare = memoryStore()
-  await refreshDocs(await withDocs(bare, docsOf(['docs'])))
-  expect(bare.files.size).toBe(0)
-})
-
 test('every session gets SHIFT.md, USER.md, GLOSSARY.md and configured files, at the places the settings give', async () => {
   const store = memoryStore({
-    [`${R}/settings.toml`]: '[files]\nowner = "USER.md"\nalways = ["USER.md", "always.md"]\n[docs]\ndirs = ["notes"]',
+    [`${R}/settings.toml`]:
+      'schema_version = 4\n[files]\nowner = "USER.md"\nalways = ["USER.md", "always.md"]\n[docs]\nsources = ["notes"]',
     [`${ROOT}/USER.md`]: '# Owner decisions\n\nnone',
     [`${ROOT}/always.md`]: 'none',
     [`${ROOT}/notes/n.md`]: '---\ndescription: N\n---',
@@ -110,11 +47,13 @@ test('every session gets SHIFT.md, USER.md, GLOSSARY.md and configured files, at
   const block = renderSessionFiles(await sessionFiles(await at(store))) ?? ''
   expect(block.split('<shift-record name="decisions">')).toHaveLength(2)
   expect(block).toContain('<file path="always.md">')
-  expect(block).toContain('`notes/n.md` — N')
-  expect(await sessionFiles(await at(memoryStore({ [`${R}/settings.toml`]: 'enabled = false', [`${ROOT}/always.md`]: 'none' })))).toEqual(
-    [],
-  )
-  expect(parseSettings('[docs]\ndirs = ["../out"]')).toContain('folders or documents inside the project')
+  expect(block).toContain('`notes/n.md`')
+  expect(
+    await sessionFiles(
+      await at(memoryStore({ [`${R}/settings.toml`]: 'schema_version = 4\nenabled = false', [`${ROOT}/always.md`]: 'none' })),
+    ),
+  ).toEqual([])
+  expect(parseSettings('schema_version = 4\n[docs]\nsources = ["../out"]')).toContain('folders or documents inside the project')
 })
 
 test('older boards still shift and knowledge refusals stay actionable', async () => {
@@ -124,6 +63,7 @@ test('older boards still shift and knowledge refusals stay actionable', async ()
     sessionId: 's',
   }
   const base = {
+    [`${R}/settings.toml`]: 'schema_version = 4',
     [`${R}/letter.md`]: LETTER,
     [`${R}/BOARD.md`]: BOARD,
     [`${R}/USER.md`]: '# Owner decisions\n\nnone',
@@ -140,6 +80,7 @@ test('saving a native shift uses only its own board and the configured owner fil
   const current = '# Owner decisions\n\n- Ship when tested.'
   const project = await at(
     memoryStore({
+      [`${R}/settings.toml`]: 'schema_version = 4',
       [`${R}/letter.md`]: LETTER,
       [`${R}/BOARD.md`]: BOARD,
       [`${R}/USER.md`]: current,

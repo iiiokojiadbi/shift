@@ -20,7 +20,7 @@ export function annotationIndex(store) {
   return records(store).rows.map(({ id, revision, places }) => ({ id, revision, paths: places.map(item => item.target.path) }))
 }
 
-function snapshot(db, store, { working, glossary }, preview = new Map()) {
+function snapshot(db, store, { working, glossary }) {
   const files = new Map()
   return (path, whole = false) => {
     const cacheKey = JSON.stringify([path, whole])
@@ -31,8 +31,7 @@ function snapshot(db, store, { working, glossary }, preview = new Map()) {
         const filePath = term ? glossary?.path : path
         const archived = term ? glossary?.working : working && path.startsWith('.shift/knowledge/')
         const internal = archived && store?.working.get(path.slice(7))
-        if (preview.has(path)) text = whole ? contentID(preview.get(path)) : preview.get(path)
-        else if (internal) text = whole ? contentID(internal.text) : internal.text
+        if (internal) text = whole ? contentID(internal.text) : internal.text
         else if (whole) {
           const file = physical(tree(db), filePath, false)
           if (file) text = contents(file, undefined, true)
@@ -50,7 +49,7 @@ const wholeFile = target => Object.keys(target).length === 1
 
 export function annotationReport(db, store, request) {
   checkSettings(tree(db), request.settings, conflict)
-  const read = snapshot(db, store, request, new Map(request.preview))
+  const read = snapshot(db, store, request)
   const measure = measurements()
   const root = contentID(tree(db))
   const selected = new Map(request.selected.map(item => [item.id, item.revision]))

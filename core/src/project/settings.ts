@@ -15,7 +15,7 @@ export type Settings = {
   commit: boolean
   // Where the files loaded into every session live, relative to the project's root; `always` are the project's own
   // files the owner wants whole in every session too.
-  files: { legacyMap?: string; shift: string; owner: string; glossary: string; always: string[] }
+  files: { shift: string; owner: string; glossary: string; always: string[] }
   docs: DocsSettings
 }
 
@@ -23,8 +23,7 @@ export type Settings = {
 // document), whether each document carries a toc, and the limits a document is
 // checked against after an edit (null — no such check).
 export type DocsSettings = {
-  dirs: string[]
-  shadow: string[]
+  sources: string[]
   exclude: string[]
   maxDepth: number
   startupTokens: number
@@ -34,9 +33,8 @@ export type DocsSettings = {
   maxLines: number | null
 }
 
-// Keep managed roots empty in Shadow mode so older readers cannot maintain these files.
 export function docRoots(docs: DocsSettings) {
-  return docs.shadow.length ? docs.shadow : docs.dirs
+  return docs.sources
 }
 
 export const PLACEMENTS = ['local', 'project', 'split'] as const
@@ -54,8 +52,7 @@ export const DEFAULT_SETTINGS: Settings = {
   commit: false,
   files: { shift: SHIFT_FILE, owner: OWNER, glossary: GLOSSARY, always: [] },
   docs: {
-    dirs: ['docs'],
-    shadow: [],
+    sources: ['docs'],
     exclude: [],
     maxDepth: DOCS_MAX_DEPTH,
     startupTokens: 12000,
@@ -181,19 +178,11 @@ export const SETTING_KEYS: readonly Key[] = [
       'Project-relative files, folders or patterns to omit from documentation. * matches within one name, ** spans directories. [] excludes none.',
   },
   {
-    key: 'docs.dirs',
-    since: '0.3.0',
+    key: 'docs.sources',
     kind: 'docs',
-    at: ['docs', 'dirs'],
-    about:
-      'List of project-relative directories or individual Markdown files to map and maintain. [] selects Native unless shadow is set. A nonempty list selects Managed.',
-  },
-  {
-    key: 'docs.shadow',
-    since: '0.63.0',
-    kind: 'docs',
-    at: ['docs', 'shadow'],
-    about: 'Shadow Docs roots. Set dirs = [] before selecting .md, .mdx or .txt files or directories here. No markup or automatic edits.',
+    since: 'schema 4',
+    at: ['docs', 'sources'],
+    about: 'Folders or individual files for Shadow Docs. Use [] to skip automatic document discovery.',
   },
   {
     key: 'docs.startup_tokens',
@@ -214,7 +203,7 @@ export const SETTING_KEYS: readonly Key[] = [
     since: '0.5.0',
     kind: 'flag',
     at: ['docs', 'toc'],
-    about: 'true checks existing contents lists in Shadow Docs and maintains them in Managed. false disables both.',
+    about: 'Check existing contents lists against headings without editing the document.',
   },
   {
     key: 'docs.max_description',
@@ -242,10 +231,8 @@ function slot(settings: Settings, { at }: Key): [Record<string, unknown>, string
 // The settings a file gives and the keys it sets itself; what is wrong with it otherwise.
 export type ParsedSettings = { settings: Settings; set: ReadonlySet<string> }
 
-// An index in this table is the source schema. Each step sees the original
-// keys, including retired ones. Cleanup and validation run after the last step.
-const MIGRATIONS = [migrateUnversioned, migrateHistoryWindow, retireTaskLauncher]
-export const SETTINGS_SCHEMA = MIGRATIONS.length
+export const SETTINGS_SCHEMA = 4
+export const INCOMPATIBLE_SETTINGS = `${SETTINGS} requires an explicit upgrade. Back up the project and follow the settings transition in docs/records.md before opening it with this build.`
 
 const EXAMPLES: Record<string, string> = {
   knowledge: '"local"',
@@ -256,94 +243,9 @@ const EXAMPLES: Record<string, string> = {
   'docs.max_lines': '150',
 }
 
-const SCHEMA_HELP = 'Settings format version, maintained by Shift during migration.'
-const OLD_DOCS_HELP = new Set([
-  '# Shift: true maintains a table of contents below each document title. false leaves the document as written.',
-  '# Shift: List of project-relative directories or individual Markdown files to map and maintain. [] disables project documentation.',
-  '# Shift: Combined character budget for pinned blocks (integer >= 1). Excess produces a remark. All pins still appear.',
-])
-const GENERATED_HELP = new Set(
-  [
-    SCHEMA_HELP,
-    'Choose "local" for private knowledge, "project" for project docs, or "split" for both. Unset keeps knowledge local until the owner chooses.',
-    'Project-relative path to the owner Markdown file. Unset uses the project record store.',
-    'List of individual project-relative documents to omit from the map, tocs and checks. [] excludes none.',
-    'List of project-relative directories or individual Markdown files to map and maintain. [] selects Native (use existing docs as written). A nonempty list selects Managed.',
-    ...SETTING_KEYS.map(key => key.about),
-  ].map(help => `# Shift: ${help}`),
-)
-
 type Row = { raw: string; name?: string; value?: Value }
 type Sections = Map<string, Row[]>
 type Document = ParsedSettings & { next: string; version: number }
-
-function commentsOf(row: Row): Row[] {
-  const comment = row.raw.slice(withoutComment(row.raw).length)
-  return comment ? [{ raw: comment }] : []
-}
-
-function migrateUnversioned(sections: Sections): { legacyMap?: string } | string {
-  const documents = sections.get('docs')
-  if (documents)
-    sections.set(
-      'docs',
-      documents.flatMap(row => (row.name === 'max_chars' ? commentsOf(row) : [row])),
-    )
-  const files = sections.get('files') ?? []
-  const old = files.find(row => row.name === 'shift')
-  if (!old) return {}
-  const former = old.value === undefined ? null : asPaths(old.value)
-  if (typeof former !== 'string' || !isInside(former)) return `${SETTINGS}: \`files.shift\` must be a path inside the project.`
-  files.splice(files.indexOf(old), 1, ...commentsOf(old))
-  if (former === SHIFT_FILE) return {}
-  const docs = sections.get('docs') ?? [{ raw: '[docs]' }]
-  const exclude = docs.find(row => row.name === 'exclude')
-  if (exclude && !Array.isArray(exclude.value)) return `${SETTINGS}: \`docs.exclude\` must be a list of files inside the project.`
-  const paths = exclude && Array.isArray(exclude.value) ? exclude.value : []
-  if (!paths.some(path => (normalize(path) ?? path) === former)) {
-    const value = [...paths, former]
-    // Both forms are accepted by the flat reader. A literal string can include a backslash or double quote.
-    const array = value.map(path => (/["\\]/.test(path) ? `'${path}'` : `"${path}"`)).join(', ')
-    const comment = exclude ? exclude.raw.slice(withoutComment(exclude.raw).length) : ''
-    const row = { name: 'exclude', value, raw: `exclude = [${array}]${comment ? ` ${comment}` : ''}` }
-    if (exclude) docs[docs.indexOf(exclude)] = row
-    else docs.push(row)
-    sections.set('docs', docs)
-  }
-  return { legacyMap: former }
-}
-
-function retireTaskLauncher(sections: Sections): Record<string, never> {
-  const rows = sections.get('tasks')
-  if (rows) {
-    const comments = rows.filter(row => !row.raw.startsWith('# Shift: Prepare the optional tracker on first request')).flatMap(commentsOf)
-    sections.get('')?.push(...comments)
-    sections.delete('tasks')
-  }
-  return {}
-}
-
-function migrateHistoryWindow(sections: Sections): Record<string, never> | string {
-  const root = sections.get('') ?? []
-  const old = root.find(row => row.name === 'history_limit')
-  if (!old) return {}
-  if (typeof old.value !== 'number' || KINDS.limit(old.value)) return `${SETTINGS}: history_limit must be a safe whole number above 0.`
-  const history = sections.get('history') ?? [{ raw: '[history]' }]
-  // Schema 1 silently capped the old total at ten, even when the file said more.
-  for (const [name, value] of [
-    ['full', 1],
-    ['brief', Math.min(10, old.value) - 1],
-  ] as const) {
-    if (!history.some(row => row.name === name)) history.push({ name, value, raw: `${name} = ${value}` })
-  }
-  root.splice(root.indexOf(old), 1, ...commentsOf(old))
-  sections.set('history', history)
-  return {}
-}
-
-function exampleName(row: Row): string | undefined {
-  return row.name ?? /^\s*#\s*([a-z_]+)\s*=/.exec(row.raw)?.[1]
-}
 
 function readSections(text: string): { sections: Sections; version: number } | string {
   let rows: Row[] = []
@@ -421,11 +323,24 @@ export function clientPolicy(host: ContextHost, text?: string, override?: string
   return policy
 }
 
-// Normal reads diagnose unknown names; a session start removes them. Both use the same checks.
-export function settingsDocument(text: string, upgrade: boolean, sources?: string[]): Document | string {
+// Startup creates one current file. Reads never upgrade, repair or reformat it.
+export function settingsDocument(text: string, create: boolean, sources: string[] = ['docs']): Document | string {
+  if (create && !text.trim()) {
+    const blocks = new Map<string, string[]>([['', [`schema_version = ${SETTINGS_SCHEMA}`]]])
+    for (const row of SETTING_KEYS) {
+      const [group, key] = row.key.includes('.') ? row.key.split('.') : ['', row.key]
+      const lines = blocks.get(group!) ?? [`[${group}]`]
+      const example = EXAMPLES[row.key]
+      const value = row.key === 'docs.sources' ? JSON.stringify(sources) : (example ?? settingValue(DEFAULT_SETTINGS, row.key))
+      lines.push(`# Shift: ${row.about}`, `${example ? '# ' : ''}${key} = ${value}`)
+      blocks.set(group!, lines)
+    }
+    text = [...blocks.values()].map(lines => lines.join('\n')).join('\n\n') + '\n'
+  }
   const file = readSections(text)
   if (typeof file === 'string') return file
   const { sections, version } = file
+  if (version !== SETTINGS_SCHEMA) return INCOMPATIBLE_SETTINGS
   const settings: Settings = {
     ...DEFAULT_SETTINGS,
     history: { ...DEFAULT_SETTINGS.history },
@@ -434,114 +349,31 @@ export function settingsDocument(text: string, upgrade: boolean, sources?: strin
     docs: { ...DEFAULT_SETTINGS.docs },
   }
   const set = new Set<string>()
-  for (const migrate of MIGRATIONS.slice(version)) {
-    const result = migrate(sections)
-    if (typeof result === 'string') return result
-    Object.assign(settings.files, result)
-  }
-  let changed = version < SETTINGS_SCHEMA
-  // Select roots before migration fills missing keys with historical defaults.
-  if (sources && upgrade) {
-    const docs = sections.get('docs') ?? [{ raw: '[docs]' }]
-    if (!docs.some(row => row.name === 'dirs' || row.name === 'shadow')) {
-      docs.push(
-        { name: 'dirs', value: [], raw: 'dirs = []' },
-        { name: 'shadow', value: sources, raw: `shadow = ${JSON.stringify(sources)}` },
-      )
-      sections.set('docs', docs)
-      changed = true
-    }
-  }
   for (const [table, rows] of sections) {
-    if (table && !TABLES.has(table)) {
-      if (!upgrade) return `${SETTINGS}: unknown table \`[${table}]\`.`
-      sections.get('')?.push(...rows.flatMap(commentsOf))
-      sections.delete(table)
-      changed = true
-      continue
-    }
-    const kept: Row[] = []
+    if (table && !TABLES.has(table)) return `${SETTINGS}: unknown table \`[${table}]\`.`
     for (const row of rows) {
-      if (row.name && row.value !== undefined) {
-        const name = table ? `${table}.${row.name}` : row.name
-        if (name === 'schema_version' && version < SETTINGS_SCHEMA) {
-          row.raw = row.raw.replace(/\d+(?=\s*(?:#|$))/, String(SETTINGS_SCHEMA))
-        }
-        if (name !== 'schema_version') {
-          const key = SETTING_KEYS.find(each => each.key === name)
-          if (!key) {
-            if (!upgrade)
-              return `${SETTINGS}: unknown key \`${name}\`; the keys are ${SETTING_KEYS.map(each => `\`${each.key}\``).join(', ')}.`
-            kept.push(...commentsOf(row))
-            changed = true
-            continue
-          }
-          const given = PATH_KINDS.has(key.kind) ? asPaths(row.value) : row.value
-          const wanted = KINDS[key.kind](given)
-          if (wanted !== null) return `${SETTINGS}: \`${name}\` is ${wanted}, got ${JSON.stringify(row.value)}.`
-          const [holder, field] = slot(settings, key)
-          holder[field] = given
-          set.add(name)
-        }
-      }
-      kept.push(row)
+      if (!row.name || row.value === undefined) continue
+      const name = table ? `${table}.${row.name}` : row.name
+      if (name === 'schema_version') continue
+      const key = SETTING_KEYS.find(each => each.key === name)
+      if (!key) return `${SETTINGS}: unknown key \`${name}\`.`
+      const given = PATH_KINDS.has(key.kind) ? asPaths(row.value) : row.value
+      const wanted = KINDS[key.kind](given)
+      if (wanted !== null) return `${SETTINGS}: \`${name}\` is ${wanted}, got ${JSON.stringify(row.value)}.`
+      const [holder, field] = slot(settings, key)
+      holder[field] = given
+      set.add(name)
     }
-    sections.set(table, kept)
   }
-  // A configured project file must not become the shared decisions file after an upgrade.
   if (
     !set.has('files.owner') &&
     [settings.files.glossary, ...settings.files.always].some(path => path.toLowerCase() === OWNER.toLowerCase())
   )
     settings.files.owner = LEGACY_USER
-  if (settings.docs.shadow.length && settings.docs.dirs.length)
-    return `${SETTINGS}: Shadow Docs requires [docs] dirs = [] to disable Managed documentation.`
+  if (settings.docs.sources.some(path => path.split('/').some(part => /^\.(git|shift)$/i.test(part))))
+    return `${SETTINGS}: choose sources outside .git and .shift.`
   if (!Number.isSafeInteger(historyWindow(settings))) return `${SETTINGS}: history.full + history.brief must be a safe whole number.`
-  if (!upgrade) return { settings, set, version, next: text }
-  if (version < SETTINGS_SCHEMA) {
-    const root = sections.get('') ?? []
-    if (!root.some(row => row.name === 'schema_version'))
-      root.unshift({ name: 'schema_version', raw: `schema_version = ${SETTINGS_SCHEMA}` })
-    for (const { key } of SETTING_KEYS) {
-      if (set.has(key)) continue
-      const [group, name] = key.includes('.') ? key.split('.') : ['', key]
-      const section = group ?? ''
-      const rows = sections.get(section) ?? [{ raw: `[${section}]` }]
-      if (rows.some(row => exampleName(row) === name)) continue
-      const example = EXAMPLES[key]
-      rows.push({
-        ...(example ? {} : { name }),
-        raw: example ? `# ${name} = ${example}` : `${name} = ${settingValue(DEFAULT_SETTINGS, key)}`,
-      })
-      sections.set(section, rows)
-    }
-  }
-  for (const [table, rows] of sections) {
-    const annotated: Row[] = []
-    for (const row of rows) {
-      if (GENERATED_HELP.has(row.raw) || (table === 'docs' && OLD_DOCS_HELP.has(row.raw))) continue
-      if (table === 'files' && row.raw === '# owner = ".shift/OWNER.md"') {
-        row.raw = `# owner = ${EXAMPLES['files.owner']}`
-        changed = true
-      }
-      const name = exampleName(row)
-      const key = table ? `${table}.${name}` : name
-      const about = key === 'schema_version' ? SCHEMA_HELP : SETTING_KEYS.find(setting => setting.key === key)?.about
-      if (about) annotated.push({ raw: `# Shift: ${about}` })
-      annotated.push(row)
-    }
-    if (annotated.length !== rows.length || annotated.some((row, index) => row.raw !== rows[index]?.raw)) changed = true
-    sections.set(table, annotated)
-  }
-  if (!changed) return { settings, set, version, next: text }
-  const newline = text.includes('\r\n') ? '\r\n' : '\n'
-  const blocks = [...sections.values()].map(rows =>
-    rows
-      .map(row => row.raw)
-      .join(newline)
-      .trimEnd(),
-  )
-  return { settings, set, version, next: blocks.join(newline + newline) + newline }
+  return { settings, set, version, next: text }
 }
 
 // Preserve user comments and every unrelated setting. The caller already

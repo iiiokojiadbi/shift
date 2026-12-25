@@ -30,10 +30,10 @@ import {
   withAddresses,
 } from './addresses'
 import { description, escapeRegExp, outline } from './checks'
-import { folderSummary, hasManualEntries } from './entries'
+import { folderSummary } from './entries'
 import { omitted } from './exclusions'
 import { presentedMap } from './map-render'
-import { docCandidates, shadowIndex, shadowInventory } from './scan'
+import { shadowIndex, shadowInventory } from './scan'
 import { outlineRows } from './shadow'
 
 const OUTLINE_PAGE = 50
@@ -59,7 +59,7 @@ export async function docOutline(
   const path = fromRoot(root, file)
   const { page, section, filter } = options
   if (page !== undefined && (!Number.isSafeInteger(page) || page < 1)) throw Error('Use a positive page number.')
-  if (project.settings.docs.shadow.length) {
+  if (project.settings.docs.sources.length) {
     if (!documentFile(path, true)) {
       const folder = file === './' || file === '.' ? '' : path.replace(/\/+$/, '')
       if ((folder === '' && file !== '.' && file !== './') || (folder && (!isInside(folder) || normalize(folder) !== folder)))
@@ -172,7 +172,7 @@ export async function mappedSource(
   project: Project,
   input: string,
   role?: 'main' | 'worker',
-  { issued, allowEmpty }: { issued?: (text: string) => Promise<string>; allowEmpty?: boolean } = {},
+  { issued }: { issued?: (text: string) => Promise<string> } = {},
 ) {
   const requested = input.replace(/^\.\//, '')
   if (role !== 'worker' && alwaysPath(project, requested)) {
@@ -194,30 +194,21 @@ export async function mappedSource(
     return { text: record.text, shadow: false as const, hints: undefined }
   }
   const { docs } = project.settings
-  const doc = !excludedDoc(project.settings, path) && isDoc(path, docRoots(docs), docs.maxDepth, !!docs.shadow.length)
+  const doc = !excludedDoc(project.settings, path) && isDoc(path, docRoots(docs), docs.maxDepth, !!docs.sources.length)
   if (
     !isInside(path) ||
     /[\\:]/.test(path) ||
     path.includes('\0') ||
-    !documentFile(path, doc && !!docs.shadow.length) ||
+    !documentFile(path, doc && !!docs.sources.length) ||
     (allowed && !(await allowed(path, false))) ||
     (!map && !knowledge && !doc && !shared)
   ) {
-    if (docs.shadow.length) throw Error(SHADOW_PATH_ERROR)
+    if (docs.sources.length) throw Error(SHADOW_PATH_ERROR)
     throw new Error(`Choose a Shift name or a document path from the project map.`)
   }
-  const shadow = doc && project.settings.docs.shadow.length ? await shadowIndex(project, [path]) : undefined
+  const shadow = doc && project.settings.docs.sources.length ? await shadowIndex(project, [path]) : undefined
   // A cursor can outlive the last manual path in a project without a stored map.
-  const source = shadow
-    ? (shadow[path]?.text ?? null)
-    : ((await project.store.read(`${project.root}/${path}`)) ??
-      (map &&
-      (allowEmpty ||
-        project.settings.docs.shadow.length ||
-        (!allowed && project.settings.files.always.length) ||
-        (await hasManualEntries(project)))
-        ? ''
-        : null))
+  const source = shadow ? (shadow[path]?.text ?? null) : ((await project.store.read(`${project.root}/${path}`)) ?? (map ? '' : null))
   if (shadow || knowledge) await observeAddressSource(project, path, source, shadow?.[path]?.hints, shadow?.[path]?.stamp)
   if (source === null) throw new Error(shadow ? SHADOW_PATH_ERROR : `Not found: ${recordLabel(path, project.settings.files)}.`)
   const view = map ? await presentedMap(project, source, { allowed, agent: true, issued }) : undefined
@@ -240,10 +231,10 @@ export async function readMapped(project: Project, input: string, section?: stri
 
 // Return each matching document once, without echoing the list of changed files.
 export async function docsMentioning(project: Project, file: string | readonly string[], worker = false): Promise<string> {
-  const { store, root, settings } = project
+  const { root, settings } = project
   const allowed = worker ? workerAccess(project) : undefined
   const dirs = docRoots(settings.docs)
-  if (dirs.length === 0) return 'The user turned the docs off: `[docs] dirs = []`.'
+  if (dirs.length === 0) return 'The user turned the docs off: `[docs] sources = []`.'
   const batch = typeof file !== 'string'
   const queries = new Map<string, { pattern: RegExp; skip: string | null }>()
   for (const input of batch ? file : [file]) {
@@ -257,21 +248,10 @@ export async function docsMentioning(project: Project, file: string | readonly s
     else if (prior.skip !== path) prior.skip = null
   }
   const found: string[] = []
-  const shadow = settings.docs.shadow.length ? await shadowIndex(project) : null
-  const candidates = shadow
-    ? Object.keys(shadow)
-    : await docCandidates(store, root, dirs, settings.docs.maxDepth, { exclude: settings.docs.exclude })
-  for (const path of candidates) {
-    if (
-      (excludedDoc(settings, path) && !(settings.docs.dirs.length && !worker && alwaysPath(project, path))) ||
-      (allowed && !(await allowed(path)))
-    )
-      continue
-    const body = shadow
-      ? shadow[path]?.text
-      : alwaysPath(project, path)
-        ? (await alwaysFiles(project, path)).get(path)
-        : await store.read(`${root}/${path}`)
+  const shadow = await shadowIndex(project)
+  for (const path of Object.keys(shadow)) {
+    if (allowed && !(await allowed(path))) continue
+    const body = shadow[path]?.text
     if (!body) continue
     for (const { pattern, skip } of queries.values()) {
       if (path === skip || !pattern.test(body)) continue

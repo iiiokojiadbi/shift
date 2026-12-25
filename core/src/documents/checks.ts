@@ -1,15 +1,4 @@
-import {
-  frontmatter,
-  type Heading,
-  headings,
-  lineCount,
-  lineOutside,
-  linkTargets,
-  type MappedSection,
-  TOC_END,
-  TOC_START,
-  unfenced,
-} from '../markdown'
+import { frontmatter, type Heading, headings, linkTargets, type MappedSection, unfenced } from '../markdown'
 import { dirname, normalize } from '../paths'
 import { type DocsSettings } from '../project/settings'
 import { type Store } from '../project/store'
@@ -22,51 +11,12 @@ export function outline(text: string): Heading[] {
   return headings(text).filter(heading => heading.level === 2 || heading.level === 3)
 }
 
-// The text with its toc block written from its headings: in place of the old block — its markers on lines of their own,
-// outside code fences — else right under the `# ` title; null when there is neither.
-export function withToc(text: string): string | null {
-  const rows = outline(text).map(
-    heading => `${'  '.repeat(heading.level - 2)}- ${heading.title}${heading.note === '' ? '' : ` - ${heading.note}`}`,
-  )
-  const lines = text.split('\n')
-  const start = lineOutside(lines, line => line.trim() === TOC_START)
-  const end = start === -1 ? -1 : lineOutside(lines, line => line.trim() === TOC_END, start + 1)
-  const eol = lines[0]?.endsWith('\r') ? '\r' : ''
-  const block = [TOC_START, ...rows, TOC_END].map(line => `${line}${eol}`)
-  if (end !== -1) return [...lines.slice(0, start), ...block, ...lines.slice(end + 1)].join('\n')
-  const title = headings(text).find(heading => heading.level === 1)
-  if (title === undefined) return null
-
-  return [...lines.slice(0, title.line), eol, ...block, ...lines.slice(title.line)].join('\n')
-}
-
 export function description(text: string): string | null {
   const found = frontmatter(text).get('description') ?? ''
 
   return found === '' ? null : found
 }
 
-// What a document breaks of the settings: its description and its length.
-export function docRemarks(text: string, docs: DocsSettings): string[] {
-  const remarks: string[] = []
-  const about = description(text)
-  if (about === null) remarks.push(NO_DESCRIPTION)
-  else if (docs.maxDescription !== null && about.length > docs.maxDescription) {
-    remarks.push(`a description of ${about.length} characters, over \`[docs] max_description = ${docs.maxDescription}\``)
-  }
-  const lines = lineCount(text)
-  if (docs.maxLines !== null && lines > docs.maxLines) {
-    remarks.push(`${lines} lines, over \`[docs] max_lines = ${docs.maxLines}\` — split it by topic`)
-  }
-  if (docs.toc && withToc(text) === null) remarks.push('no `# ` title line for the toc to go under')
-
-  return remarks
-}
-
-// Links to documents that are not there: in a Markdown file, outside code fences, a link — `[text](file.md)` or a
-// reference's `[ref]: file.md` — from the file's own folder (from the root with a leading `/`); then a bare
-// `<folder>/….md` path anywhere else in the text, from the project's root. A path with `<` or `*` is a pattern, a URL
-// is not the project's, and a link's `?query` and `#fragment` are not part of its file.
 export async function brokenLinks(store: Store, root: string, path: string, text: string, dirs: readonly string[]): Promise<string[]> {
   const targets = new Map<string, string | null>()
   let bare = text
@@ -126,8 +76,6 @@ export function missingSummaryRows(path: string, sections: readonly MappedSectio
   const missing = sections.filter(section => !section.summary).map(section => section.title)
   return missing.length ? [`- \`${path}\` — ${missing.join(' · ')}`] : []
 }
-
-export const NO_DESCRIPTION = 'no `description:` in its frontmatter'
 
 // How many documents the report after a shift names one by one.
 export const REPORT_DOCS = 10

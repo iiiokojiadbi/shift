@@ -7,12 +7,12 @@ import type { SessionFile, SupportLevel } from '../types'
 
 // Preview and measurement use the same profiles as delivery, without loading a project or registering tools.
 function documentMode({ docs }: Settings) {
-  return docs.shadow.length ? ('shadow' as const) : docs.dirs.length > 0
+  return !!docs.sources.length
 }
 
 export function sessionDoctrine(settings: Settings, level: SupportLevel = 3) {
   const mode = documentMode(settings)
-  const body = atPlaces(doctrineBody(settings.enabled || mode === 'shadow' ? mode : false, settings.knowledge, level), settings.files)
+  const body = atPlaces(doctrineBody(settings.enabled && mode, settings.knowledge, level), settings.files)
   return { doctrine: doctrine(body), doctrineBody: body }
 }
 

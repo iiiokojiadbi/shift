@@ -57,5 +57,5 @@ test('about.md keeps a known fill without the one before, and a reason over line
 })
 
 test('a settings table is opened once', () => {
-  expect(parseSettings('[docs]\ntoc = true\n[docs]\nmax_lines = 9')).toContain('opened twice')
+  expect(parseSettings('schema_version = 4\n[docs]\ntoc = true\n[docs]\nmax_lines = 9')).toContain('opened twice')
 })

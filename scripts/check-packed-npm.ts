@@ -92,6 +92,7 @@ try {
         },
       ),
     )
+  await writeFile(join(project, '.shift/settings.toml'), 'schema_version = 4\n')
   await writeFile(join(project, '.shift/workspace.toml'), 'schema_version = 1\n[cases]\ndefault_status = "hold"')
   assert.equal(cli('settings').cases.default_status, 'hold')
   const card = cli('case', 'create', 'Pack smoke')

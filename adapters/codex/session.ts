@@ -63,10 +63,8 @@ import {
   TASKS_DESCRIPTION,
   tasksView,
   TOOL,
-  UPGRADE_NOTE,
   waitingNote,
   type WorkerWatch,
-  wrap,
 } from '../../core/src'
 import { projectAt } from '../npm/store'
 import { hookMapRead, hookStarted, hookWrite, requireMainBinding } from './checkpoint'
@@ -224,7 +222,6 @@ export class Session {
       stage: () => {
         const looks = mapCheckpoint(this.looks)
         if (owner) looks.ownerStarted = true
-        if (notes.notes.includes(wrap({ kind: 'migration', body: UPGRADE_NOTE }))) looks.upgradeDelivered = true
         this.launcher?.stage({ role: 'main', looks, prints: changes.prints, mapOffset: edits.offset }, offered, text, notes.waiting)
       },
       delivered: async () => {

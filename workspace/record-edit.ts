@@ -73,7 +73,7 @@ async function destination(project: Project, section: string, id?: string) {
     !isInside(path) ||
     /[\\:\0]/.test(path) ||
     path.split('/').some(name => !name || name === '.') ||
-    !documentFile(path, alwaysPath(project, path) || (!!docs.shadow.length && path !== files.owner && dirname(path) !== KNOWLEDGE))
+    !documentFile(path, alwaysPath(project, path) || (!!docs.sources.length && path !== files.owner && dirname(path) !== KNOWLEDGE))
   )
     throw Error('Invalid Markdown path')
   const owner = path === files.owner
@@ -139,15 +139,14 @@ export async function editRecord(
           : { action: 'document-read', file: path, shadow: true },
       )
       if (row?.text == null) throw Error(DOCUMENT_CONFLICT)
-      return { revision: row.revision, text: row.text, generatedToc: false, shadow: false, sourceFile: true }
+      return { revision: row.revision, text: row.text, shadow: false, sourceFile: true }
     }
-    const saved = await documentVersion(project, path, change, report && !!project.settings.docs.shadow.length)
-    if (project.settings.docs.shadow.length) {
+    const saved = await documentVersion(project, path, change, report)
+    {
       const hints = report && change ? await currentHints(project, path, saved.text).catch(() => undefined) : saved.hints
       if (selected && saved.text !== selected.fullText) throw Error(unavailableID)
-      return { ...saved, generatedToc: false, shadow: true, hints, range: selected?.range }
+      return { ...saved, shadow: true, hints, range: selected?.range }
     }
-    return { ...saved, generatedToc: project.settings.docs.toc }
   }
   const location = `${project.root}/${path}`
   const base = selected?.fullText ?? (section === 'decisions' ? await project.store.read(location) : await readMapped(project, path))

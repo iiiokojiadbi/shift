@@ -55,7 +55,7 @@ export const GUIDE_DESCRIPTION =
 export const LINE_ADVICE = 'After a save that moves lines, reread with numbered=true before using line numbers again.'
 
 export const SETUP_DESCRIPTION =
-  "Show the project's effective settings, defaults and the version that introduced each key, the record checks a shift makes, the files loaded into the session and any changes since they were loaded, document remarks and the layout of .shift/. Call without a section to list every missing map summary in active Managed documents and local knowledge."
+  "Show the project's effective settings, defaults and the version that introduced each key, the record checks a shift makes, the files loaded into the session and any changes since they were loaded, document remarks and the layout of .shift/. Call without a section to list every missing map summary in local knowledge."
 
 export const TASKS_DESCRIPTION = 'Show how to list cases and open the Shift board with sft'
 

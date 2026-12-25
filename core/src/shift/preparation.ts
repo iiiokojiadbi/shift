@@ -4,7 +4,7 @@ import type { MapUpdate } from '../context/map-reads'
 import { reviewTargets } from '../context/suggestions'
 import { workerAccess } from '../documents/access'
 import { mapInventory } from '../documents/entries'
-import { docPaths, shadowInventory } from '../documents/scan'
+import { shadowInventory } from '../documents/scan'
 import { BOARD, EMPTY_BOARD, KNOWLEDGE, knowledgeGroup } from '../layout'
 import type { Project } from '../project/load'
 import { pendingAnnotations } from '../records/annotations'
@@ -16,14 +16,7 @@ import type { Reading } from '../types'
 
 async function documents(p: Project, inventorySnapshot?: Awaited<ReturnType<typeof shadowInventory>>) {
   const { docs } = p.settings
-  if (!docs.shadow.length) {
-    if (!docs.dirs.length) return 'Documents: no mapped sources.'
-    const paths = await docPaths(p.store, p.root, docs.dirs, docs.maxDepth, docs.exclude, true)
-    const visible = workerAccess(p)
-    let count = 0
-    for (const path of paths) if (await visible(path)) count++
-    return `Managed documents: ${count}.`
-  }
+  if (!docs.sources.length) return 'Documents: no mapped sources.'
   if (!inventorySnapshot) return 'Document check unavailable.'
   const { snapshot: index, assets } = inventorySnapshot
   const inventory = await mapInventory(p, assets)
@@ -120,7 +113,7 @@ export async function prepareShift(p: Project, reading?: () => Promise<Reading>,
   else {
     const board = await p.store.read(`${p.root}/${BOARD}`).catch(() => null)
     lines.push(`Board: ${board === null ? 'missing or unavailable' : board.trim() === EMPTY_BOARD.trim() ? 'empty' : 'present'}.`)
-    const inventory = p.settings.docs.shadow.length ? await shadowInventory(p, 'review').catch(() => undefined) : undefined
+    const inventory = p.settings.docs.sources.length ? await shadowInventory(p, 'review').catch(() => undefined) : undefined
     lines.push(await documents(p, inventory).catch(() => 'Document check unavailable.'))
     const links = await pendingLinks(p, inventory?.snapshot, update).catch(() => 'Knowledge link check unavailable.')
     if (links) lines.push(links)

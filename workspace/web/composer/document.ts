@@ -6,7 +6,6 @@ import type { Node as Block, Schema } from '@tiptap/pm/model'
 import { DOMSerializer, Fragment } from '@tiptap/pm/model'
 import { Plugin } from '@tiptap/pm/state'
 import { StarterKit } from '@tiptap/starter-kit'
-import { TOC_END, TOC_START } from '../../../core/src/markdown'
 import { t } from '../i18n'
 import { fragment, markdownBlocks, noteBlocks } from '../markdown'
 import { icon, localize } from '../ui'
@@ -31,17 +30,15 @@ const sourceBlock = Node.create({
     box.contentEditable = 'false'
     // Without its own focus target, a click puts a caret in a neighboring editable heading.
     if (node.type.spec.selectable === false) box.tabIndex = -1
-    const toc = raw.trimStart().startsWith(TOC_START) && raw.trimEnd().endsWith(TOC_END)
     const note = notes.get(node)
     const label = isMetadata(node) ? 'metadataBlock' : /^\s*<!--/.test(raw) ? 'annotationBlock' : undefined
     const caption = document.createTextNode('')
     box.append(icon('lock'), caption)
     localize(box, () => {
       box.title = t('sourceOnly')
-      caption.data = toc ? t('generatedToc') : label ? t(label) : ''
+      caption.data = label ? t(label) : ''
     })
-    if (toc) box.append(fragment(raw.trim().slice(TOC_START.length, -TOC_END.length)))
-    else if (note) box.append(note.cloneNode(true))
+    if (note) box.append(note.cloneNode(true))
     else if (!label) {
       // An isolated note has no reference/definition partner for the Markdown parser.
       const display = raw.replace(/^\[\^([^\]]+)\]:\s*/gm, '$1. ').replace(/\[\^([^\]]+)\]/g, '⁽$1⁾')
@@ -111,7 +108,6 @@ export type SourceBlock = Pick<ReturnType<typeof markdownBlocks>[number], 'start
 interface LoadOptions {
   record: boolean
   prepare?: (node: Block) => Block
-  generatedToc?: boolean
   decisions?: {
     parts: ReturnType<typeof markdownBlocks>
     read: (raw: string) => Block
@@ -120,9 +116,9 @@ interface LoadOptions {
 }
 
 // Only rewrite modified blocks. ProseMirror reuses untouched nodes across transactions.
-export function loadDocument(editor: Editor, source: string, { record, prepare, generatedToc, decisions }: LoadOptions) {
+export function loadDocument(editor: Editor, source: string, { record, prepare, decisions }: LoadOptions) {
   const eol = source.includes('\r\n') ? '\r\n' : '\n'
-  const parts = decisions?.parts ?? markdownBlocks(source, generatedToc)
+  const parts = decisions?.parts ?? markdownBlocks(source)
   const rendered = !decisions && record ? noteBlocks(source) : undefined
   const original = parts.map(({ start, end, protectedSource }, index) => {
     const raw = source.slice(start, end)

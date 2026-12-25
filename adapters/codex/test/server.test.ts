@@ -35,13 +35,13 @@ for (const scenario of ['continue', 'continue with steering', 'wait', 'wait with
         writeFile(join(records, 'USER.md'), 'none'),
         writeFile(join(records, 'board.md'), BOARD),
         writeFile(join(records, 'SHIFT.md'), '# Shift\n\nKeep lessons here.\n'),
-        writeFile(join(records, 'settings.toml'), '[docs]\ndirs = ["docs"]\n'),
+        writeFile(join(records, 'settings.toml'), 'schema_version = 4\n[docs]\nsources = ["docs"]\n'),
         writeFile(join(project, 'docs', 'guide.md'), '---\ndescription: Fixture document.\n---\n# Guide\n\n## First section\n'),
       ])
       const checkLongMap = scenario === 'continue'
       if (checkLongMap) {
         await writeFile(join(records, 'workspace-id'), crypto.randomUUID())
-        await writeFile(join(records, 'settings.toml'), '[docs]\ndirs = []\nshadow = ["docs"]\n')
+        await writeFile(join(records, 'settings.toml'), 'schema_version = 4\n[docs]\nsources = ["docs"]\n')
         const topics = Array.from({ length: 350 }, (_, i) => '## Topic ' + i + ' — Unicode navigation 🗺️ for a long document')
         await writeFile(join(project, 'docs', 'manual.md'), ['# Reference', ...topics].join('\n'))
       }

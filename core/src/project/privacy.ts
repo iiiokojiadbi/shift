@@ -15,24 +15,17 @@ export async function staleLayout({ store, root }: Project): Promise<string | nu
 // adds them to the repository's own exclude file. The exclude file's path when it did; null when nothing was needed.
 export async function keepRecordsOut(
   project: Project,
-  documents: boolean | 'history' | 'upgrade' = false,
+  documents: boolean | 'history' = false,
 ): Promise<{ excluded: string | null } | { deny: string }> {
   const { store, root } = project
+  if (project.problem) return { deny: project.problem }
+  if (project.started && !project.settings.enabled) return { deny: 'Shift is off.' }
   if (project.settings.commit && !documents) return { excluded: null }
-  const db = documents === 'history' || documents === 'upgrade' ? 'history.db' : 'documents.db'
+  const db = documents === 'history' ? 'history.db' : 'documents.db'
   const pattern = project.settings.commit ? `**/${DIR}/${db}*` : `${DIR}/`
   const check = async () => {
-    if (!project.settings.commit) {
-      const result = await store.git(root, ['check-ignore', '-q', pattern])
-      if (documents !== 'upgrade' || result?.code !== 0) return result
-      return store.git(root, ['check-ignore', '-q', `${DIR}/history.db.upgrade`])
-    }
-    for (const name of [
-      db,
-      `${db}-lock`,
-      ...['-journal', '-wal', '-shm', '.stage-test', '.lmdb', '.bbolt'].map(suffix => db + suffix),
-      ...(documents === 'upgrade' ? [`${db}.upgrade`] : []),
-    ]) {
+    if (!project.settings.commit) return store.git(root, ['check-ignore', '-q', pattern])
+    for (const name of [db, `${db}-lock`, ...['-journal', '-wal', '-shm', '.stage-test', '.lmdb', '.bbolt'].map(suffix => db + suffix)]) {
       const result = await store.git(root, ['check-ignore', '-q', `${DIR}/${name}`])
       if (result?.code !== 0) return result
     }

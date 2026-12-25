@@ -100,7 +100,6 @@ export default {
   removeLink: 'Remove link',
   findBlock: 'Find block',
   blockHint: 'Type text or / to insert',
-  generatedToc: 'Automatically updated contents',
   sourceOnly: 'Read-only block',
   metadataBlock: 'Document metadata',
   annotationBlock: 'Document annotation',

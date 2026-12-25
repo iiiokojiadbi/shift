@@ -52,7 +52,6 @@ function recordPaths({ files }: Settings) {
     files.owner,
     files.glossary,
     files.shift,
-    files.legacyMap,
   ].filter((path): path is string => !!path)
 }
 
@@ -118,7 +117,7 @@ export function projectFileAccess({ settings, store, root }: Project) {
   const privatePaths = new Set([
     ...recordPaths(settings),
     ...files.always,
-    ...(docs.shadow.length ? docs.exclude.filter(rule => !rule.includes('*')) : []),
+    ...(docs.sources.length ? docs.exclude.filter(rule => !rule.includes('*')) : []),
   ])
   const physical = (path: string) => (path === OWNER ? (store.userPath ?? path) : path === BOARD ? (store.boardPath ?? path) : path)
   const targets =
@@ -149,7 +148,7 @@ export function workerAccess(project: Project) {
   const privateFile = (path: string) => internalFile(settings, path) || extra.has(path.toLowerCase())
   const visible = async (path: string, document: boolean) => {
     if (!isInside(path) || normalize(path) !== path || /[\\:\0]/.test(path)) return false
-    const shadow = !!docs.shadow.length && !shared.includes(path) && dirname(path) !== KNOWLEDGE
+    const shadow = !!docs.sources.length && !shared.includes(path) && dirname(path) !== KNOWLEDGE
     if (shadow && (!linkablePath(path, true) || path.split('/').some(part => /^\.(git|shift)$/i.test(part)))) return false
     if (shared.includes(path)) {
       if (project.problem || extra.has(path.toLowerCase())) return false
@@ -181,12 +180,12 @@ export function readingPath(input: string, dirs: readonly string[], maxDepth = D
   return input.replace(/^\.\//, '')
 }
 
-// An entry of `[docs] dirs` as paths from the root are written: `./docs/` is `docs`.
+// An entry of `[docs] sources` as paths from the root are written: `./docs/` is `docs`.
 export function trimDir(dir: string): string {
   return dir.replace(/^(\.\/)+/, '').replace(/\/+$/, '')
 }
 
-// An entry of `[docs] dirs` that names one document rather than a folder.
+// An entry of `[docs] sources` that names one document rather than a folder.
 export function isFile(entry: string): boolean {
   return entry.endsWith('.md')
 }

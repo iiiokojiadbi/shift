@@ -187,7 +187,7 @@ Selecting text and following links leave the record unchanged. Opening a section
 
 **Always in context** lists project files loaded in full for main. Open Markdown, MDX or TXT here to edit the file with a revision check. Other text files open for reading. These files stay outside the documentation budget and the worker preview.
 
-Save writes the existing mapped document, or the working user or knowledge record in the project's configured store. Linked paths are unavailable for editing. In Managed mode, the document table of contents follows the project setting. The map follows the normal Shift refresh cycle.
+Save writes the existing mapped document, or the working user or knowledge record in the project's configured store. Linked paths are unavailable for editing. The map reflects the latest saved text. Heading edits leave authored contents lists unchanged.
 
 [Shadow Docs](records.md#shadow-docs) leaves the project's formatting conventions intact. Open a heading path or a verified virtual section in the map to edit its current lines. For MDX and TXT, edit the source directly in the text field. JSX and plain text bypass visual Markdown formatting.
 

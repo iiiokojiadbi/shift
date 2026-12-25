@@ -61,9 +61,7 @@ export async function annotations(p: Project, id?: string, path?: string) {
   const selected = (await visible(p)).filter(row => (!id || row.id === id) && (!path || row.paths.includes(path)))
   if (id && !selected.length) throw Error(unavailable)
   if (!selected.length) return []
-  const paths = p.previewDocuments?.size ? new Set(selected.flatMap(item => item.paths)) : undefined
-  const preview = paths && [...p.previewDocuments!].filter(([file]) => paths.has(file))
-  return archiveCall<Annotation[]>(p, { action: 'annotation-report', ...annotationContext(p), selected, preview })
+  return archiveCall<Annotation[]>(p, { action: 'annotation-report', ...annotationContext(p), selected })
 }
 
 function place(raw: unknown): Place {

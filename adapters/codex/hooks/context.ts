@@ -13,11 +13,9 @@ import {
   type Project,
   promptRecords,
   type RecordCourier,
-  refreshDocs,
   renderSessionFiles,
   retainPending,
   sessionSnapshot,
-  staleLayout,
   startSession,
   taskCounts,
   TOOLS,
@@ -146,20 +144,12 @@ export async function contextFor(input: Fields, project: Project, state: HookSta
   const present = await Promise.all(docRoots(project.settings.docs).map(path => project.store.exists(`${project.root}/${path}`)))
   const docsSettings = JSON.stringify([project.settings.docs, project.settings.files.shift, present])
   if (fresh) {
-    if (!(await staleLayout(project))) await refreshDocs(project)
     state.looks = {
       ...FRESH_LOOKS,
       ownerStarted: state.looks.ownerStarted,
-      upgradeDelivered: state.looks.upgradeDelivered,
       backupIssue: state.looks.backupIssue,
       docs: await docStamps(project),
     }
-  } else if (state.docsSettings !== docsSettings) {
-    if (!(await staleLayout(project))) await refreshDocs(project, { tocs: false })
-  }
-  if (state.map && !state.map.documents && !state.map.mode && state.docsSettings) {
-    const [prior] = JSON.parse(state.docsSettings)
-    state.map.mode = prior.shadow?.length ? 'Shadow Docs' : prior.dirs?.length ? 'Managed' : 'Native'
   }
   state.docsSettings = docsSettings
   const legacyStamps = state.looks.docs

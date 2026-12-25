@@ -36,10 +36,10 @@ test('the board and case editor use the same checkbox states and preserve line p
 
 test('instruction previews match startup and every requested guide section without reading records or logging tool use', async () => {
   const guide = TOOLS.find(tool => tool.name === 'shift_guide')!
-  for (const docs of ['dirs = ["docs"]', 'dirs = []', 'dirs = []\nshadow = ["docs"]']) {
+  for (const docs of ['sources = ["docs"]', 'sources = []']) {
     const project = await memoryProject(
       started({
-        '/p/.shift/settings.toml': `schema_version = 3\nknowledge = "split"\n[files]\nowner = "rules.md"\n[docs]\n${docs}`,
+        '/p/.shift/settings.toml': `schema_version = 4\nknowledge = "split"\n[files]\nowner = "rules.md"\n[docs]\n${docs}`,
         '/p/rules.md': 'Private decision',
       }),
     )
@@ -105,17 +105,16 @@ test('prepared context separates whole files and preserves examples inside them'
   expect(contextFiles(files.slice(0, -1))).toEqual([])
 })
 
-test('only a complete generated table of contents is locked, outside fenced examples', () => {
+test('contents lists remain editable between protected comments', () => {
   const contents = '<!-- toc -->\r\n- Overview\r\n  - Details\r\n<!-- /toc -->'
   const example = ['```md', contents, '```'].join('\r\n')
   const source = [example, contents, 'After'].join('\r\n\r\n')
-  const editable = (input: string, generated: boolean) =>
-    markdownBlocks(input, generated)
+  const editable = (input: string) =>
+    markdownBlocks(input)
       .filter(block => !block.protectedSource)
       .map(block => input.slice(block.start, block.end))
-  expect(editable(source, true)).toEqual([example, 'After'])
-  expect(editable(source, false)).toEqual([example, '- Overview\r\n  - Details', 'After'])
-  expect(editable('<!-- toc -->\n- Incomplete', true)).toEqual(['- Incomplete'])
+  expect(editable(source)).toEqual([example, '- Overview\r\n  - Details', 'After'])
+  expect(editable('<!-- toc -->\n- Incomplete')).toEqual(['- Incomplete'])
 })
 
 test('only the live map supplies document and section links', () => {
@@ -350,7 +349,7 @@ test('a private pin stays a section target while imported quote labels remain pl
         ],
       },
     ],
-    { ...DEFAULT_SETTINGS.docs, dirs: [], shadow: ['docs'] },
+    { ...DEFAULT_SETTINGS.docs, sources: ['docs'] },
     [],
   )
   expect(mapLinks(map).filter(row => row.section)).toEqual([expect.objectContaining({ path, section: 'Recovery' })])
@@ -368,7 +367,7 @@ test('human map labels keep targets, passage titles, summaries and links under t
   }
   const map = renderMap(
     [{ path, description: null, sections: shadowSections(shape, hints), pins: [] }],
-    { ...DEFAULT_SETTINGS.docs, dirs: [], shadow: ['docs'] },
+    { ...DEFAULT_SETTINGS.docs, sources: ['docs'] },
     [],
   ).replace('Renew user credentials.', 'Renew user credentials.\n    ↳ runbook-help.md → Next')
   const rows = mapLinks(map, mapLabels(map, { [path]: { stamp: '1', shape, hints } }))
@@ -414,7 +413,7 @@ test('an unnamed boundary ends passage nesting and a trailing backslash stays in
   }
   const map = renderMap(
     [{ path, description: null, sections: shadowSections(shape, hints), pins: [] }],
-    { ...DEFAULT_SETTINGS.docs, dirs: [], shadow: ['docs'] },
+    { ...DEFAULT_SETTINGS.docs, sources: ['docs'] },
     [],
   )
   const rows = mapLinks(map, mapLabels(map, { [path]: { stamp: '1', shape, hints } }))
@@ -431,7 +430,7 @@ test('a knowledge link after a single backslash heading keeps that target and it
   const shape = shadowShape('## \\\n### Setup')
   const map = renderMap(
     [{ path, description: null, sections: shadowSections(shape), pins: [] }],
-    { ...DEFAULT_SETTINGS.docs, dirs: [], shadow: ['docs'] },
+    { ...DEFAULT_SETTINGS.docs, sources: ['docs'] },
     [],
   ).replace('  - \\\n', '  - \\\n    ↳ runbook-help.md → Next\n')
   const rows = mapLinks(map, mapLabels(map, { [path]: { stamp: '1', shape } }))

@@ -93,7 +93,7 @@ for (const mode of ['continue', 'wait', 'continue twice', 'continue with owner',
           ),
         ),
         writeFile(join(records, 'OWNER.md'), 'none'),
-        writeFile(join(records, 'settings.toml'), '[docs]\ndirs = ["docs"]\n'),
+        writeFile(join(records, 'settings.toml'), 'schema_version = 4\n[docs]\nsources = ["docs"]\n'),
         writeFile(join(root, 'docs', 'work.md'), '---\ndescription: Map fixture.\n---\n# Work\n\n## Acceptance marker\n'),
         writeFile(
           join(home, 'config.toml'),
@@ -313,7 +313,7 @@ test.skipIf(!Bun.which('codex'))(
       await writeFile(owner, '## Project\n- Session fixture marker.\n  Permanent main\n')
       const doc = join(root, 'docs/behavior.md')
       await mkdir(join(root, 'docs'))
-      await writeFile(join(root, '.shift/settings.toml'), '[docs]\ndirs = ["docs"]\n')
+      await writeFile(join(root, '.shift/settings.toml'), 'schema_version = 4\n[docs]\nsources = ["docs"]\n')
       const document = '---\ndescription: Project procedures\n---\n# Work\n\n## Stable neighbor\n\n## Verification\nOne check.\n'
       await writeFile(doc, document)
       await writeFile(

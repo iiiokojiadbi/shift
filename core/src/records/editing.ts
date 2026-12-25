@@ -4,11 +4,10 @@ import { addAddresses, addressSource, type AddressWatch, hasAddresses, knowledge
 import { DOCUMENT_CONFLICT, documentVersion, shadowRecord } from '../documents/edits'
 import { shadowIndex } from '../documents/scan'
 import { reviewWatch, shadowPrint } from '../documents/shadow'
-import { DIR, NAMES, READ_TOOL, SHIFT_FILE, storageName } from '../layout'
+import { DIR, NAMES, READ_TOOL, storageName } from '../layout'
 import { shadowMode } from '../markdown'
 import { archiveCall } from '../project/archive'
 import { type Project } from '../project/load'
-import { pendingMap } from '../project/map-import'
 import { keepRecordsOut } from '../project/privacy'
 import { recordHelp } from '../texts/tools'
 import { field } from '../tools/input'
@@ -26,7 +25,7 @@ async function editDocument(p: Project, raw: Record<string, unknown>, replace: R
   const revision = field(raw, 'revision')
   const current = await documentVersion(p, path, undefined, hasAddresses(p))
   if (current.revision !== revision) throw new RevisionConflict(DOCUMENT_CONFLICT)
-  let text = replace(current.text, p.settings.docs.shadow.length ? shadowMode(path) : false)
+  let text = replace(current.text, p.settings.docs.sources.length ? shadowMode(path) : false)
   if (raw.lines !== 'all' && current.text.startsWith('\uFEFF') && !text.startsWith('\uFEFF')) text = '\uFEFF' + text
   return async () => {
     const saved = await documentVersion(p, path, { revision, text })
@@ -190,7 +189,6 @@ async function prepareRecord(
   if (w.key(w.path(name)) !== name)
     throw new Error(`File-backed record. Edit ${diskPath(p, recordPath(raw.name, p.settings.files))} directly.`)
   const r = all[name] ?? { revision: '', text: '' }
-  if (`${DIR}/${name}` === SHIFT_FILE && pendingMap(r.text)) throw new Error('Map import is pending. Retry at the next session start.')
   if (!r.revision && (await w.disk.exists(`${p.root}/${w.path(name)}`)))
     throw new Error('Existing Markdown record. Use import to adopt the internal files, or edit the original file.')
   if (action === 'list') return `${label} ${r.revision || 'new'}`

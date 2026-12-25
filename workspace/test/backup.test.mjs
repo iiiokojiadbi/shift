@@ -40,7 +40,7 @@ async function setup() {
   const root = join(parent, 'one')
   const dir = join(root, '.shift')
   mkdirSync(dir, { recursive: true })
-  writeFileSync(join(dir, 'settings.toml'), 'schema_version = 3\n')
+  writeFileSync(join(dir, 'settings.toml'), 'schema_version = 4\n')
   const run = (cwd, ...args) =>
     JSON.parse(
       execFileSync(process.execPath, [cli, '--json', ...args], { cwd, env: outsideTerminalEnv(), encoding: 'utf8', stdio: 'pipe' }),
@@ -191,7 +191,7 @@ async function prepareHint(request, file) {
 
 test('an empty CLI map lists visible roots; deleting a document preserves the private backup history', async () => {
   const { root, dir, run } = await setup()
-  const settings = '[docs]\ndirs=[]\nshadow=["manual", "guide.md", "extra.txt"]\nexclude=["extra.txt"]\n'
+  const settings = 'schema_version = 4\n[docs]\nsources=["manual", "guide.md", "extra.txt"]\nexclude=["extra.txt"]\n'
   writeFileSync(join(dir, 'settings.toml'), settings)
   const map = () => execFileSync(process.execPath, [cli, 'map'], { cwd: root, encoding: 'utf8' })
   assert.match(map(), /Shadow Docs maps `manual\/`, `guide.md`\. No documents yet\./)
@@ -268,7 +268,7 @@ test('Shadow Docs backup retains authored hints without the source and requires 
 
 test('a previously imported page keeps public pins, private hints and archive flags', async () => {
   const { root, dir, run } = await setup()
-  const settings = 'schema_version=3\n[docs]\ndirs=[]\nshadow=["docs"]\nexclude=["docs/excluded.md"]\ntoc=true\n'
+  const settings = 'schema_version=4\n[docs]\nsources=["docs"]\nexclude=["docs/excluded.md"]\ntoc=true\n'
   writeFileSync(join(dir, 'settings.toml'), settings)
   mkdirSync(join(root, 'docs'))
   const request = call(root)
@@ -310,7 +310,7 @@ test('retired document conversion requests cannot change a project', async () =>
   const file = 'guide.md'
   const body = '# Guide\n## Topic\n<!-- shift:summary Keep this -->\n'
   writeFileSync(join(root, file), body)
-  const settings = '[docs]\ndirs=["guide.md"]\n'
+  const settings = 'schema_version = 4\n[docs]\nsources=["guide.md"]\n'
   writeFileSync(join(dir, 'settings.toml'), settings)
   const history = dataPath(join(dir, 'history.db'))
   const before = readFileSync(history)
@@ -342,11 +342,11 @@ test('Glossary export requires a reviewed version, keeps the original and never 
     rmSync(join(root, file))
   }
   for (const collision of ['owner = "glossary.md"', 'always = ["Glossary.md"]']) {
-    writeFileSync(join(dir, 'settings.toml'), `schema_version = 3\n[files]\n${collision}\n`)
+    writeFileSync(join(dir, 'settings.toml'), `schema_version = 4\n[files]\n${collision}\n`)
     assert.throws(() => apply(preview().revision), /glossary selection/)
     assert.equal(existsSync(join(root, file)), false)
   }
-  writeFileSync(join(dir, 'settings.toml'), 'schema_version = 3\n')
+  writeFileSync(join(dir, 'settings.toml'), 'schema_version = 4\n')
   writeFileSync(join(root, file), 'Other')
   assert.throws(() => apply(first.revision), /Revision conflict/)
   assert.equal(preview().conflict, true)
@@ -359,12 +359,12 @@ test('Glossary export requires a reviewed version, keeps the original and never 
   const changed = source.replace('Current', 'Updated')
   writeFileSync(join(root, file), changed)
   assert.equal(run(root, 'glossary'), changed)
-  writeFileSync(join(dir, 'settings.toml'), 'schema_version = 3\n')
+  writeFileSync(join(dir, 'settings.toml'), 'schema_version = 4\n')
   assert.equal(run(root, 'glossary'), source)
-  writeFileSync(join(dir, 'settings.toml'), '[files]\nglossary="terms.md"\n')
+  writeFileSync(join(dir, 'settings.toml'), 'schema_version = 4\n[files]\nglossary="terms.md"\n')
   assert.equal(preview().selected, 'terms.md')
   writeFileSync(join(root, 'terms.md'), changed)
-  writeFileSync(join(dir, 'settings.toml'), '[files]\nglossary="terms.md"\nalways=["terms.md"]\n')
+  writeFileSync(join(dir, 'settings.toml'), 'schema_version = 4\n[files]\nglossary="terms.md"\nalways=["terms.md"]\n')
   assert.equal(run(root, 'glossary'), changed)
   assert.equal(run(root, 'records', file), changed)
 })
@@ -372,7 +372,7 @@ test('Glossary export requires a reviewed version, keeps the original and never 
 test('Shadow Docs audits links, fragments and ambiguous paths only in visible sources', async () => {
   const { root, dir, run } = await setup()
   mkdirSync(join(root, 'docs'))
-  writeFileSync(join(dir, 'settings.toml'), '[docs]\ndirs=[]\nshadow=["docs"]\nexclude=["docs/hidden.md"]')
+  writeFileSync(join(dir, 'settings.toml'), 'schema_version = 4\n[docs]\nsources=["docs"]\nexclude=["docs/hidden.md"]')
   writeFileSync(join(root, 'docs/hidden.md'), '[link](ignored.md)')
   writeFileSync(join(root, 'docs/log.txt'), '# Text\n[link](ignored.md)\n~~~')
   writeFileSync(join(root, 'docs/target.mdx'), '# First\n## Topic\n# Other\n## Topic\n{/*\n[link](ignored.md)\n*/}')
@@ -399,7 +399,7 @@ test('CLI reflow confirms only the selected paragraph against its prior document
   const before = '# Guide\n## Setup\nRead the full procedure before continuing.\n'
   const after = before.replace('full procedure', 'full\nprocedure')
   mkdirSync(join(root, 'docs'))
-  writeFileSync(join(dir, 'settings.toml'), '[docs]\ndirs=[]\nshadow=["docs"]')
+  writeFileSync(join(dir, 'settings.toml'), 'schema_version = 4\n[docs]\nsources=["docs"]')
   writeFileSync(join(root, file), before)
   const inspect = () => request({ action: 'shadow-inspect', file })
   const title = 'Guide → Setup'
@@ -459,7 +459,7 @@ test('A filtered reflow preview and confirmation spend the comparison budget on 
   const title = 'Guide → Setup'
   const previous = join(parent, 'previous.md')
   const before = '# Guide\n## Setup\nRead ' + 'x'.repeat(200000) + ' before continuing.\n'
-  writeFileSync(join(dir, 'settings.toml'), '[docs]\ndirs=[]\nshadow=["guide.md"]')
+  writeFileSync(join(dir, 'settings.toml'), 'schema_version = 4\n[docs]\nsources=["guide.md"]')
   writeFileSync(previous, before)
   writeFileSync(join(root, file), before)
   const { revision } = await prepareHint(request, file)
@@ -482,7 +482,7 @@ test('short address mentions separate incoming hints from target access and gene
   const file = 'target.md'
   const owner = 'guide.md'
   const configure = extra =>
-    writeFileSync(join(dir, 'settings.toml'), '[docs]\ndirs=[]\nstartup_tokens=64\nshadow=["target.md","guide.md"]\n' + extra)
+    writeFileSync(join(dir, 'settings.toml'), 'schema_version = 4\n[docs]\nstartup_tokens=64\nsources=["target.md","guide.md"]\n' + extra)
   configure('')
   const writeTarget = text => writeFileSync(join(root, file), text)
   writeTarget('## Recovery\nKeep a copy.')
@@ -551,7 +551,7 @@ test('Pending advice can be found by a symptom, but not after removal or outside
   const { root, dir, run } = await setup()
   const request = call(root)
   const file = 'docs/a.md'
-  const settings = '[docs]\ndirs=[]\nshadow=["docs"]'
+  const settings = 'schema_version = 4\n[docs]\nsources=["docs"]'
   mkdirSync(join(root, 'docs'))
   const configure = extra => writeFileSync(join(dir, 'settings.toml'), settings + extra)
   configure('')
@@ -594,7 +594,7 @@ test('Pending advice can be found by a symptom, but not after removal or outside
 test('Shadow Docs review confirms selected pending entries per file with one navigation revision', async () => {
   const { root, dir, run, parent } = await setup()
   mkdirSync(join(root, 'docs'))
-  writeFileSync(join(dir, 'settings.toml'), '[docs]\ndirs=[]\nshadow=["docs"]')
+  writeFileSync(join(dir, 'settings.toml'), 'schema_version = 4\n[docs]\nsources=["docs"]')
   const req = call(root)
   const file = 'docs/a.md'
   const other = 'docs/b.md'
@@ -664,7 +664,7 @@ test('batch confirmation keeps a concurrent edit pending across 98 files', async
   mkdirSync(join(root, 'docs'))
   const paths = Array.from({ length: 98 }, (_, i) => 'docs/doc-' + i + '.md')
   const source = '# Book\n## Start\nText\n'
-  writeFileSync(join(dir, 'settings.toml'), '[docs]\ndirs=[]\nshadow=["docs"]')
+  writeFileSync(join(dir, 'settings.toml'), 'schema_version = 4\n[docs]\nsources=["docs"]')
   const request = call(root)
   for (const file of paths) {
     writeFileSync(join(root, file), source)
@@ -713,7 +713,7 @@ test('selected sources explain individual claims, follow moved passages and surv
   const { root, dir, parent, run } = await setup()
   const put = (path, text) => writeFileSync(join(root, path), text)
   mkdirSync(join(root, 'docs'))
-  put('.shift/settings.toml', '[docs]\ndirs=[]\nshadow=["docs"]\n')
+  put('.shift/settings.toml', 'schema_version = 4\n[docs]\nsources=["docs"]\n')
   const file = 'docs/guide.md'
   put(file, '# Guide\n## Setup\nRun.\n## Details\nFirst.\n')
   put('package.json', '{"version":1,"omp":{"extensions":["./main.ts"]}}')
@@ -757,10 +757,10 @@ test('selected sources explain individual claims, follow moved passages and surv
   assert.equal(points('src.ts')[0].lines, '2')
   assert.deepEqual(points('package.json'), [])
   assert.equal(points()[0].excerpt, undefined)
-  put('.shift/settings.toml', '[files]\nglossary="docs/guide.md"\n[docs]\ndirs=[]\nshadow=["docs"]\n')
+  put('.shift/settings.toml', 'schema_version = 4\n[files]\nglossary="docs/guide.md"\n[docs]\nsources=["docs"]\n')
   assert.deepEqual(points(), [])
   assert.equal(report().state, 'match')
-  put('.shift/settings.toml', '[docs]\ndirs=[]\nshadow=["docs"]\n')
+  put('.shift/settings.toml', 'schema_version = 4\n[docs]\nsources=["docs"]\n')
   assert.deepEqual(run(root, 'sources', 'unrelated.ts', file, 'src.ts', 'package.json', 'src.ts'), [report()])
   assert.deepEqual(run(root, 'sources', 'unrelated.ts', 'example.txt'), [report()])
   put('package.json', '{"version":2,"omp":{"extensions":["./main.ts"]}}')
@@ -815,7 +815,7 @@ test('selected sources explain individual claims, follow moved passages and surv
 test('sources track a case decision and glossary entry independently of status and other terms', async () => {
   const { root, run } = await setup()
   const put = (p, text) => writeFileSync(join(root, p), text)
-  put('.shift/settings.toml', '[files]\nglossary="Terms.md"\n')
+  put('.shift/settings.toml', 'schema_version = 4\n[files]\nglossary="Terms.md"\n')
   put('Terms.md', '# Terms\n## Clock\nMeans: a timer.\n## Other\nMeans: one.')
   put('guide.md', '# Clock\nConfig')
   const issue = run(root, 'case', 'create', 'Time', '--decision', '- Use a timer')
@@ -840,12 +840,12 @@ test('sources track a case decision and glossary entry independently of status a
   assert.deepEqual(states(), ['review', 'review'])
 })
 
-test('sources keep Managed claims, reject weak ranges and check code context and TypeScript imports', async () => {
+test('sources keep document claims, reject weak ranges and check code context and TypeScript imports', async () => {
   const { root, run } = await setup()
   const put = (path, text) => writeFileSync(join(root, path), text)
-  mkdirSync(join(root, '.shift/docs'))
-  put('.shift/settings.toml', '[docs]\ndirs=[".shift/docs"]\n')
-  const path = '.shift/docs/guide.md'
+  mkdirSync(join(root, 'docs'))
+  put('.shift/settings.toml', 'schema_version = 4\n[docs]\nsources=["docs"]\n')
+  const path = 'docs/guide.md'
   put(path, '# Guide\nUse run().')
   put('text.txt', 'Header\n\nON\n\nFooter')
   const code = 'import dep = require("./a")\nexport function run(){\n  return dep()\n}'
@@ -917,7 +917,7 @@ test('backup commands read and revert USER.md across legacy storage keys', async
 
 test('sft map prints local headings while JSON retains complete section paths', async () => {
   const { root, dir, run } = await setup()
-  writeFileSync(join(dir, 'settings.toml'), 'schema_version = 3\n[docs]\ndirs = []\nshadow = ["guide.md"]\n')
+  writeFileSync(join(dir, 'settings.toml'), 'schema_version = 4\n[docs]\nsources = ["guide.md"]\n')
   writeFileSync(join(root, 'guide.md'), '# Auth\n## Users\n### Refresh\n## Devices\n### Refresh\n')
   const map = execFileSync(process.execPath, [cli, 'map'], { cwd: root, encoding: 'utf8' })
   assert.match(map, /  - Auth\n    - Users\n      - Refresh\n    - Devices\n      - Refresh/)
@@ -930,7 +930,7 @@ test('mark plans recheck receipts and allocate against the latest writer under t
   const db = join(root, '.shift/history.db')
   const state = new Map([['meta:annotations', { sequence: 9, rows: [{ id: '#9', text: 'Legacy', places: [], revision: 'n-legacy' }] }]])
   const writer = { proof: key => structuredClone(state.get(key)), setProof: (key, value) => state.set(key, structuredClone(value)) }
-  const fields = { settings: 'schema_version = 3\n', working: true, id: 'new', replacement: 'Two reasons', places: [], detach: [] }
+  const fields = { settings: 'schema_version = 4\n', working: true, id: 'new', replacement: 'Two reasons', places: [], detach: [] }
   const plan = (action, revision) => prepareAnnotation(db, writer, { ...fields, action, revision })
   const a = plan('annotation-preview').preview.revision
   const b = plan('annotation-preview').preview.revision
@@ -948,7 +948,7 @@ test('mark plans recheck receipts and allocate against the latest writer under t
 
 test('backup preserves shared marks, retired IDs and lost places without certifying a different tree', async () => {
   const { root, run, parent } = await setup()
-  const note = (db, request) => call(db)({ settings: 'schema_version = 3\n', working: true, ...request })
+  const note = (db, request) => call(db)({ settings: 'schema_version = 4\n', working: true, ...request })
   const create = async (db, data) => {
     const fields = { id: 'new', places: [], detach: [], ...data }
     const preview = await note(db, { action: 'annotation-preview', ...fields })
@@ -1002,7 +1002,7 @@ test('manual map entries survive restore and reappear only with their project fi
   const path = 'src/widget.ts'
   mkdirSync(join(root, 'src'))
   writeFileSync(join(root, path), 'export const widget=1')
-  const request = { path, settings: 'schema_version = 3\n' }
+  const request = { path, settings: 'schema_version = 4\n' }
   const { revision } = await call(root)({ ...request, action: 'map-entry-prepare' })
   run(root, 'backup', 'enable')
   await call(root)({ ...request, action: 'map-entry-save', revision, replacement: 'Widget code' })

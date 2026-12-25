@@ -26,7 +26,7 @@ export async function observeContext(
   source: string,
   observation: PreparedContext | ObservedRead | StartObservation,
 ): Promise<void> {
-  if (!session || !store.archive) return
+  if (!settings.enabled || !session || !store.archive) return
   try {
     if (!(await store.exists(`${root}/${DIR}/workspace-id`))) return
     await store.archive(

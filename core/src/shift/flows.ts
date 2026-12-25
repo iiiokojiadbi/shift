@@ -1,4 +1,4 @@
-import { docsReport, refreshDocs } from '../documents/upkeep'
+import { docsReport } from '../documents/upkeep'
 import { ABOUT_MAX, BOARD, HOLD, LETTER_SECTIONS, NAMES } from '../layout'
 import { formatK, frontmatter, openingParagraph, sections } from '../markdown'
 import { basename, resolvePath } from '../paths'
@@ -49,7 +49,6 @@ export async function acceptShift(project: Project, call: ShiftCall): Promise<{ 
 
   const kept = await keepRecordsOut(project)
   if ('deny' in kept) return kept
-  if (settings.enabled) await refreshDocs(project)
   const work = await readRecords(project)
   if (work === null) return { deny: `No board. Create it before retrying. ${BOARD_FORMAT}` }
   const entries = await savedEntries(project)

@@ -1,18 +1,17 @@
 import { KNOWLEDGE } from '../layout'
-import { frontmatter, headings } from '../markdown'
+import { headings } from '../markdown'
 import { dirname } from '../paths'
 import type { Project } from '../project/load'
 import { isMechanism } from '../records/validation'
 import { excludedDoc, workerAccess } from './access'
 import { type KnowledgeLink, knowledgeLinks, linkablePath, linkProblem, type LinkTarget, linkTarget } from './links'
-import { docPaths, type ShadowIndex, shadowMapIndex } from './scan'
+import { type ShadowIndex, shadowMapIndex } from './scan'
 import { shadowTarget } from './shadow'
 
 // Resolve against the current inventory, including headings omitted from the startup map.
 // A stored link is never authority to open an arbitrary path.
 export async function linkTargets(project: Project, wanted?: Set<string>, snapshot?: ShadowIndex) {
   const { root, settings, store } = project
-  const { dirs, maxDepth } = settings.docs
   const rows: LinkTarget[] = []
   for (const name of await store.list(`${root}/${KNOWLEDGE}`, 'file')) {
     const path = KNOWLEDGE + '/' + name
@@ -22,18 +21,11 @@ export async function linkTargets(project: Project, wanted?: Set<string>, snapsh
   }
   const selected = wanted && [...wanted].filter(path => dirname(path) !== KNOWLEDGE)
   if (selected?.length === 0) return rows
-  const shadow = settings.docs.shadow.length ? (snapshot ?? (await shadowMapIndex(project, selected))) : null
-  const candidates = shadow ? (selected ?? Object.keys(shadow)) : await docPaths(store, root, dirs, maxDepth, settings.docs.exclude)
-  for (const path of candidates) {
-    if (wanted && !wanted.has(path)) continue
-    if (!linkablePath(path, !!shadow) || path.startsWith(`${KNOWLEDGE}/`) || excludedDoc(settings, path)) continue
-    if (shadow) {
-      const shape = shadow[path]?.shape
-      if (shape && !shape.archived) rows.push(shadowTarget(path, shape))
-    } else {
-      const text = await store.read(`${root}/${path}`)
-      if (text !== null && frontmatter(text).get('archived') !== 'true') rows.push(linkTarget(path, text))
-    }
+  const shadow = snapshot ?? (await shadowMapIndex(project, selected))
+  for (const path of selected ?? Object.keys(shadow)) {
+    if (!linkablePath(path, true) || path.startsWith(`${KNOWLEDGE}/`) || excludedDoc(settings, path)) continue
+    const shape = shadow[path]?.shape
+    if (shape && !shape.archived) rows.push(shadowTarget(path, shape))
   }
   return rows
 }

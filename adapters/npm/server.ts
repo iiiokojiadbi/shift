@@ -38,7 +38,6 @@ import {
   OWNER_NOT_STARTED,
   ownerStarted,
   type Project,
-  refreshDocs,
   registerShift,
   registerSub,
   renderSessionFiles,
@@ -60,7 +59,6 @@ import {
   type ShiftStart,
   shownTools,
   SOURCES,
-  staleLayout,
   START_TOOL,
   startupRole,
   startWithCounts,
@@ -280,7 +278,7 @@ const plugin: Definition = {
       if (!session.enabled) {
         await tell(
           sessionID,
-          project.started ? `${MOD} is off in this project: ${SETTINGS} has enabled = false.` : OWNER_NOT_STARTED,
+          project.problem ?? (project.started ? `${MOD} is off in this project: ${SETTINGS} has enabled = false.` : OWNER_NOT_STARTED),
           'info',
         )
         return
@@ -465,12 +463,19 @@ const plugin: Definition = {
       if (role !== 'main') return restrictedContext(role)
       const session = await state(event.sessionID)
       const project = await refresh(event.sessionID, session)
-      if (!session.enabled) return
+      if (!session.enabled) {
+        session.rows.length = 0
+        if (project.problem && project.problem !== session.reportedProblem) {
+          session.reportedProblem = project.problem
+          await tell(event.sessionID, project.problem, 'warning')
+        }
+        return
+      }
+      delete session.reportedProblem
       if (session.pendingNotes || session.queuedHint || session.queuedMaps.length)
         await receive(session, () => confirmNotes(event.sessionID, session))
       for (const row of session.rows.splice(0)) await tell(event.sessionID, row.text, row.level)
       if (session.block === undefined) {
-        if (!(await staleLayout(project))) await refreshDocs(project, { tocs: false })
         const { files, map } = await initialSession(project, session.carried ?? session.looks.map?.suggested, 'observe')
         session.block = {
           doctrine: sessionDoctrine(project.settings).doctrine,
@@ -804,7 +809,10 @@ const plugin: Definition = {
             const project = await projectAt(root, call.sessionID)
             if (role === 'main' && (await sessionRole(call.sessionID)) !== 'main') throw new Error(MAIN_SHIFT_TOOLS)
             if (tool.name !== START_TOOL && !(project.started && project.settings.enabled))
-              throw new Error(project.started ? `${MOD} is off in this project: its settings say enabled = false.` : OWNER_NOT_STARTED)
+              throw new Error(
+                project.problem ??
+                  (project.started ? `${MOD} is off in this project: its settings say enabled = false.` : OWNER_NOT_STARTED),
+              )
             const done = await registerShift({
               knowledge: {
                 host: 'opencode',

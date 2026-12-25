@@ -34,7 +34,6 @@ type Origin = 'Main' | 'Worker' | 'Web' | 'CLI'
 type WorkingView = {
   records: Current
   links: KnowledgeLink[]
-  upgrade?: boolean
   sources?: SourceEntry[]
   annotations?: AnnotationEntry[]
   hasEntries?: boolean
@@ -55,7 +54,6 @@ export function workingCall(
   request: { action: 'working-list'; key: 'with-links'; session: string },
 ): Promise<Current | WorkingView>
 export function workingCall(p: Project, request: { action: 'working-list'; key: 'migration' }): Promise<MigrationView>
-export function workingCall(p: Project, request: { action: 'working-list'; key: 'upgrade' }): Promise<boolean>
 export function workingCall(p: Project, request: { action: 'working-list'; session: string; key?: never }): Promise<Current>
 export function workingCall(
   p: Project,
@@ -83,7 +81,6 @@ export class WorkingRecords {
   sources: SourceEntry[] = []
   annotations: AnnotationEntry[] = []
   hasEntries = false
-  upgrade = false
   private loaded: Promise<Current> | undefined
   constructor(
     private project: Project,
@@ -105,7 +102,6 @@ export class WorkingRecords {
         this.annotations = view.annotations ?? []
         this.hasEntries = view.hasEntries === true
         this.sources = Array.isArray(view.sources) ? view.sources : []
-        this.upgrade = view.upgrade === true
         return logicalRecords(view.records)
       }
       return logicalRecords(view)

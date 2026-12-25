@@ -1,14 +1,12 @@
 import { KNOWLEDGE } from '../layout'
-import { frontmatter } from '../markdown'
 import { basename, dirname } from '../paths'
 import { archiveCall } from '../project/archive'
 import { type Project } from '../project/load'
-import { docRoots, type Settings } from '../project/settings'
 import { readKnowledge } from '../project/store'
 import { agentName } from '../records/names'
 import { knowledgeMap } from '../records/validation'
 import { type KnowledgeFile } from '../types'
-import { alwaysFiles, alwaysPath, excludedDoc, isDoc, mainKnowledge, workerAccess } from './access'
+import { alwaysFiles, alwaysPath, mainKnowledge, workerAccess } from './access'
 import { addressedEntry, addressSources, retainAddresses } from './address-map'
 import { type AddressSource, type FileAddresses, hasAddresses, withAddresses } from './addresses'
 import { annotateMap, type KnowledgeLink, knowledgeLinks, linkablePath, linkProblem, type LinkTarget, linkTarget } from './links'
@@ -181,32 +179,9 @@ async function projectDocuments(
   return { text: joined(plan.text), presentation: { source, full, plan } }
 }
 
-// Stored Managed entries can predate a rule change, even after a refresh
-// if the map could not be published. Keep knowledge independent of the rules.
-function managedFilter(settings: Settings) {
-  if (!settings.docs.dirs.length || (!settings.docs.exclude.length && !settings.files.always.length)) return undefined
-  return async (path: string) => dirname(path) === KNOWLEDGE || !excludedDoc(settings, path.replace(/\/$/, ''), path.endsWith('/'))
-}
-
-// An old Managed header can contain both a valid shorter path and the
-// actual key. Rebuild the generated group before filtering or assigning IDs.
-async function managedKnowledge(project: Project, raw: string) {
-  if (!/^- `\.shift\/knowledge\/[^`\n]*(?:$|`[^\n]*\.md`)/m.test(raw)) return raw
-  const lines = raw.split('\n')
-  const { start, end } = mapBounds(lines)
-  const at = mapHeading(lines, '## Knowledge', start, end)
-  if (at < 0) return raw
-  const knowledge = knowledgeMap(await readKnowledge(project))
-  return [...lines.slice(0, at), ...(knowledge ? ['## Knowledge', '', knowledge, ''] : []), ...lines.slice(end)].join('\n')
-}
-
 export async function mapForObservation(project: Project, snapshot?: ShadowIndex) {
   const raw = await project.store.read(`${project.root}/${project.settings.files.shift}`)
-  if (project.settings.docs.shadow.length) return (await presentedMap(project, raw ?? '', { snapshot, extras: new Map() })).text
-  if (!raw) return raw
-  const text = await managedKnowledge(project, raw)
-  const allowed = managedFilter(project.settings)
-  return allowed ? workerMap(text, allowed) : text
+  return (await presentedMap(project, raw ?? '', { snapshot, extras: new Map() })).text
 }
 
 type MapOptions = {
@@ -227,32 +202,14 @@ export async function presentedMap(
   raw: string,
   { allowed, session = false, contextOnly, snapshot, assets, inventory, issued, agent = false, extras, arrow }: MapOptions = {},
 ): Promise<MapView> {
-  let knowledgeFiles: KnowledgeFile[] = []
+  const rawRules = raw
   const targets: LinkTarget[] = []
-  // A worker or the workspace may open the previous map before the next main refresh.
-  if (project.settings.docs.shadow.length) {
-    if (!snapshot) ({ snapshot, assets } = await shadowInventory(project))
-    const docs = shadowDocs(snapshot, targets)
-    knowledgeFiles = await readKnowledge(project)
-    const knowledge = knowledgeMap(knowledgeFiles)
-    const scope = docs.length ? undefined : await emptyShadowScope(project)
-    raw = withMap(raw || null, renderMap(docs, project.settings.docs, [], knowledge, scope))
-  } else raw = await managedKnowledge(project, raw)
-  if (!project.settings.docs.shadow.length && !project.settings.docs.dirs.length) {
-    const lines = raw.split('\n')
-    const { start, end } = mapBounds(lines)
-    if (end >= 0) {
-      const at = mapHeading(lines, '## Knowledge', start, end)
-      const knowledge =
-        at < 0
-          ? ''
-          : lines
-              .slice(at + 1, end)
-              .join('\n')
-              .trim()
-      raw = [...lines.slice(0, start), renderMap([], project.settings.docs, [], knowledge), ...lines.slice(end + 1)].join('\n')
-    }
-  }
+  if (!snapshot) ({ snapshot, assets } = await shadowInventory(project))
+  const docs = shadowDocs(snapshot, targets)
+  const knowledgeFiles = await readKnowledge(project)
+  const knowledge = knowledgeMap(knowledgeFiles)
+  const scope = docs.length ? undefined : await emptyShadowScope(project)
+  raw = withMap(raw || null, renderMap(docs, project.settings.docs, [], knowledge, scope))
   const extra =
     session || agent || arrow || inventory
       ? await mapSupplement(project, assets ?? [], session, contextOnly).catch((error: unknown) => {
@@ -271,7 +228,6 @@ export async function presentedMap(
       : undefined
   const supplement = extra?.complete
   const worker = !!allowed
-  allowed ??= managedFilter(project.settings)
   const text = allowed ? await workerMap(raw, allowed) : raw
   const linked = await addMapLinks(project, text, targets, allowed)
   // An authored summary can be identical to a link. Mark only generated
@@ -316,18 +272,13 @@ export async function presentedMap(
       const last = mapHeading(lines, '## Knowledge', first, end)
       const after = last < 0 ? end : last
       if (first >= 0) {
-        const docs = documentGroups(lines.slice(first, after).join('\n').trimEnd(), (path, line) =>
-          snapshot
-            ? !!snapshot[path]?.hints?.description
-            : !/^-[^\n]*?` — (?:\[archived\] )?(?:no description: add `description:` to its frontmatter|no such file|no such folder|no documents)$/.test(
-                line,
-              ),
-        )
+        const docs = documentGroups(lines.slice(first, after).join('\n').trimEnd(), path => !!snapshot[path]?.hints?.description)
         result = [...lines.slice(0, first), docs, '', ...lines.slice(after)].join('\n')
       }
     }
     result = orderMap(result, extra)
   }
+  if (!project.settings.docs.sources.length && !knowledge && !supplement && !rawRules.trim() && !result.includes('## Always')) result = ''
   if (!arrow || !links?.length || !linkTag)
     return {
       text: result,
@@ -373,13 +324,9 @@ async function addMapLinks(project: Project, text: string, targets: LinkTarget[]
   for (const path of new Set(links.flatMap(row => [row.file, row.document]))) {
     if (allowed && !(await allowed(path))) continue
     if (path === project.settings.files.shift || !linkablePath(path)) continue
-    const knowledge = dirname(path) === KNOWLEDGE
-    const { maxDepth } = project.settings.docs
-    const dirs = docRoots(project.settings.docs)
-    if (!knowledge && project.settings.docs.shadow.length) continue
-    if (!knowledge && (excludedDoc(project.settings, path) || !isDoc(path, dirs, maxDepth))) continue
+    if (dirname(path) !== KNOWLEDGE) continue
     const source = await project.store.read(`${project.root}/${path}`)
-    if (source !== null && (knowledge || frontmatter(source).get('archived') !== 'true')) targets.push(linkTarget(path, source))
+    if (source !== null) targets.push(linkTarget(path, source))
   }
   return annotateMap(
     lines,

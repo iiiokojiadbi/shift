@@ -12,7 +12,7 @@ type Health = {
   pushedAt?: string
 }
 async function health(project: Project, retry = false): Promise<Health> {
-  if (!(await project.store.exists(`${project.root}/.shift/backup-id`))) return { state: 'off' }
+  if (!project.settings.enabled || !(await project.store.exists(`${project.root}/.shift/backup-id`))) return { state: 'off' }
   return archiveCall(project, { action: 'backup-status', retry })
 }
 function warning(state: Health) {

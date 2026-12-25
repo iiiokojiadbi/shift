@@ -26,7 +26,7 @@ async function project(title: string) {
   await mkdir(join(root, 'docs'))
   await writeFile(join(root, '.shift/BOARD.md'), BOARD)
   await writeFile(join(root, '.shift/USER.md'), '## Group\n- Main secret\n  Permanent main\n- Worker rule\n  Permanent worker\n')
-  await writeFile(join(root, '.shift/settings.toml'), '[docs]\ndirs=["docs"]\n')
+  await writeFile(join(root, '.shift/settings.toml'), 'schema_version = 4\n[docs]\nsources=["docs"]\n')
   await writeFile(join(root, 'docs/example.md'), '---\ndescription: Learn more\n---\n## ' + title + '\n')
   return root
 }
@@ -237,7 +237,7 @@ const stop = () => ({
 
 async function terminal(level = 3) {
   const root = await project('Topic')
-  await writeFile(join(root, '.shift/settings.toml'), 'commit = true\n[docs]\ndirs=[]\n')
+  await writeFile(join(root, '.shift/settings.toml'), 'schema_version = 4\ncommit = true\n[docs]\nsources=[]\n')
   await writeFile(join(root, '.shift/letter.md'), LETTER)
   const sent: string[] = []
   const h = host(
@@ -298,7 +298,7 @@ test('range reads use slash-separated project keys on drives and shares without 
 
 test('OMP range reads, nested results and Shift batches are quiet until a document changes', async () => {
   const root = await project('Range')
-  await writeFile(join(root, '.shift/settings.toml'), '[docs]\ndirs=[]\nshadow=["docs"]\n')
+  await writeFile(join(root, '.shift/settings.toml'), 'schema_version = 4\n[docs]\nsources=["docs"]\n')
   const h = host(root)
   await h.emit('session_start')
   const prefix = await h.prompt()
@@ -795,7 +795,7 @@ test('named OMP terminals can edit shared records without a launcher and retain 
 
 test('OMP removes intent from record targets but preserves conflicting fields', async () => {
   const root = await project('Example')
-  await writeFile(join(root, '.shift/settings.toml'), '[docs]\ndirs=[]\nshadow=["docs"]\n')
+  await writeFile(join(root, '.shift/settings.toml'), 'schema_version = 4\n[docs]\nsources=["docs"]\n')
   const h = host(root)
   await h.emit('session_start')
   const path = 'docs/example.md'
@@ -837,7 +837,7 @@ echo '{"address":"t2","parent":"t1","state":"live"}'
     process.env.PATH = bin + ':' + path
     process.env.HC_TERMINAL_ID = 't2'
     process.env.HC_PARENT = 't1'
-    await writeFile(join(root, '.shift/settings.toml'), '[docs]\ndirs=[]\nshadow=["docs"]')
+    await writeFile(join(root, '.shift/settings.toml'), 'schema_version = 4\n[docs]\nsources=["docs"]')
     await writeFile(join(root, 'docs/other.md'), 'Another topic')
     await writeFile(join(root, 'docs/retry.md'), '# Retry')
     const h = host(root)
@@ -991,7 +991,7 @@ test('OMP ignores a delayed breakdown after a model change, even at the same win
 
 test('OMP reports an unknown threshold without a valid breakdown and respects disabled soft reminders', async () => {
   const root = await project('Limits')
-  await writeFile(join(root, '.shift/settings.toml'), '[hints]\nsoft = false\n')
+  await writeFile(join(root, '.shift/settings.toml'), 'schema_version = 4\n[hints]\nsoft = false\n')
   const h = host(root)
   let tokens = 10_000
   h.ctx.getContextUsage = () => ({ tokens, contextWindow: 1_000_000 })

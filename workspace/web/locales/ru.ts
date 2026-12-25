@@ -100,7 +100,6 @@ export default {
   removeLink: 'Убрать ссылку',
   findBlock: 'Найти блок',
   blockHint: 'Введите текст или / для вставки',
-  generatedToc: 'Оглавление обновляется автоматически',
   sourceOnly: 'Блок только для чтения',
   metadataBlock: 'Метаданные документа',
   annotationBlock: 'Служебная пометка',

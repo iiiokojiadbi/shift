@@ -98,7 +98,7 @@ test('a restricted caller reads only shared material, with stable context until 
   expect(names).toEqual(['shift_read', 'doc_outline', 'docs_mentioning'])
   for (const t of TOOLS) if (!names.includes(t.name)) expect(await sub.run(t, {})).toHaveProperty('deny')
   expect(await sub.run(tool('shift_read'), { name: 'board' })).toHaveProperty('deny')
-  expect(await sub.run(tool('shift_read'), { name: 'map' })).toHaveProperty('result', '# Shared map')
+  expect(await sub.run(tool('shift_read'), { name: 'map' })).toHaveProperty('result', expect.stringContaining('# Shared map'))
   const first = await sub.context()
   await project.store.write(R + '/GLOSSARY.md', 'Updated term')
   const second = await sub.context(first?.memory)
@@ -119,8 +119,8 @@ test('a restricted caller reads only shared material, with stable context until 
   expect((await sub.context(grant?.memory))?.text).toBe(first?.text)
   expect(noTools?.memory.watch).toBeUndefined()
   const main = registerShift({ knowledge: { role: 'main', project: async () => project }, memory: unavailable, shift: unavailable })
-  expect(await main.run(tool('shift_read'), { name: 'map' })).toHaveProperty('result', '# Shared map')
-  project.settings.docs.dirs = []
+  expect(await main.run(tool('shift_read'), { name: 'map' })).toHaveProperty('result', expect.stringContaining('# Shared map'))
+  project.settings.docs.sources = []
   expect(await main.run(tool('doc_outline'), { name: 'map' })).toHaveProperty('deny')
   expect((await main.tools()).map(t => t.name)).not.toContain('doc_outline')
 })
@@ -219,4 +219,12 @@ test('only empty defaults disappear beside an annotation, continuation or addres
     { name: 'map', after: '#1' },
   ])
     expect(await role.run(read, normal(input))).toHaveProperty('deny')
+})
+
+test('a helper with no document sources or rules sees no phantom map on reuse', async () => {
+  const project = await memoryProject(started({ [R + '/settings.toml']: 'schema_version = 4\n[docs]\nsources=[]' }))
+  const sub = registerShift({ knowledge: { project: async () => project, role: 'worker', tools: true, notifyChanges: true } })
+  const first = await sub.context()
+  expect(first?.memory.watch).toBeDefined()
+  expect((await sub.context(first?.memory))?.notice).toBe('')
 })

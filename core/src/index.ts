@@ -42,20 +42,9 @@ export {
   readingPath,
   trimDir,
 } from './documents/access'
-export { outline, withToc, docRemarks, brokenLinks, shadowChecks } from './documents/checks'
-export {
-  workerMap,
-  MAP_START,
-  MAP_END,
-  type Doc,
-  savedHeader,
-  renderMap,
-  withMap,
-  mapBounds,
-  mapParts,
-  pinnedOver,
-} from './documents/map-format'
-export { followWrite, settleDocs, docsReport, refreshDocs } from './documents/upkeep'
+export { outline, brokenLinks, shadowChecks } from './documents/checks'
+export { workerMap, MAP_START, MAP_END, type Doc, renderMap, withMap, mapBounds, mapParts, pinnedOver } from './documents/map-format'
+export { followWrite, settleDocs, docsReport } from './documents/upkeep'
 export {
   docOutline,
   archivedKnowledge,
@@ -65,7 +54,7 @@ export {
   exactHeadingRange,
   addressedReads,
 } from './documents/read'
-export { docPaths, shadowIndex, shadowMapIndex, type ShadowIndex, docStamps } from './documents/scan'
+export { shadowIndex, shadowMapIndex, type ShadowIndex, docStamps } from './documents/scan'
 export { type ShadowPresentation, mapForObservation, presentedMap } from './documents/map-render'
 export {
   type ShiftCall,

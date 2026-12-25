@@ -1,10 +1,9 @@
-import { DIR, KNOWLEDGE, MOD } from '../layout'
-import { frontmatter, lineOutside, type MappedSection, mappedSections, mapSectionRows, type Pin, pinned } from '../markdown'
+import { DIR, MOD } from '../layout'
+import { lineOutside, type MappedSection, mapSectionRows, type Pin } from '../markdown'
 import { dirname } from '../paths'
-import { docRoots, type DocsSettings } from '../project/settings'
+import { type DocsSettings } from '../project/settings'
 import { knowledgeFile } from '../records/names'
-import { entryName, isDoc, isFile, trimDir, workerAccess } from './access'
-import { omitted } from './exclusions'
+import { workerAccess } from './access'
 
 export function mapEntryPath(label: string | undefined, knowledge: boolean) {
   if (!knowledge || !label || label.includes('/')) return label
@@ -45,58 +44,30 @@ export async function workerMap(text: string, allowed: ReturnType<typeof workerA
   return [...kept, ...lines.slice(end)].join('\n')
 }
 
-// The map in SHIFT.md: per folder, each document's path, its `description:` and its `##` sections, so the agent knows
-// what the docs hold without opening one. Built from the files every time, so it cannot go stale; the mod rewrites only
-// the block between its markers.
-
-export const MAP_START = `<!-- ${MOD}:docs — generated from document descriptions, ## headings and shift:summary comments -->`
+// Replace the generated block in the reader's copy only.
+export const MAP_START = `<!-- ${MOD}:docs — Shadow Docs -->`
 
 export const MAP_END = `<!-- /${MOD}:docs -->`
 
 export type Doc = { path: string; description: string | null; archived?: boolean; sections: MappedSection[]; pins: Pin[] }
 
-function documentHeader(doc: Doc, shadow = false) {
-  if (shadow && !doc.description) return `- \`${doc.path}\`${doc.archived ? ' — [archived]' : ''}`
-  return `- \`${doc.path}\` — ${doc.archived ? '[archived] ' : ''}${doc.description ?? 'no description: add `description:` to its frontmatter'}`
-}
-
-export function savedHeader(path: string, text: string) {
-  return documentHeader(readDoc(path, text))
+function documentHeader(doc: Doc) {
+  const description = (doc.archived ? '[archived] ' : '') + (doc.description ?? '')
+  return '- `' + doc.path + '`' + (description ? ' — ' + description.trimEnd() : '')
 }
 
 // Each active entry keeps its sections regardless of the size of its siblings.
 export function renderMap(
   docs: readonly Doc[],
   settings: DocsSettings,
-  missing: readonly string[],
+  _missing: readonly string[],
   knowledge = '',
   scope?: string,
 ): string {
-  const start = settings.shadow.length ? `<!-- ${MOD}:docs — Shadow Docs -->` : MAP_START
-  const dirs = docRoots(settings)
+  const start = MAP_START
   const end = [...(knowledge ? ['', '## Knowledge', '', knowledge] : []), '', MAP_END]
-  if (dirs.length === 0) {
-    const off =
-      'off: the user set `[docs] dirs = []` in the settings. Native documentation. Use project tools and conventions. No document map or Shift formatting.'
-
-    return [MAP_START, '', `## Documents`, '', off, ...end].join('\n')
-  }
-  const empty = settings.shadow.length
-    ? []
-    : dirs
-        .map(trimDir)
-        .filter(
-          entry =>
-            entry !== KNOWLEDGE &&
-            dirname(entry) !== KNOWLEDGE &&
-            !omitted(settings.exclude, entry, !isFile(entry)) &&
-            !docs.some(doc => isDoc(doc.path, [entry], settings.maxDepth)),
-        )
-        .map(
-          entry =>
-            `- ${entryName(entry)} — ${isFile(entry) ? 'no such file' : missing.includes(entry) ? 'no such folder' : 'no documents'}`,
-        )
-  if (docs.length === 0) return [start, '', `## Documents`, '', scope ?? 'none:', ...empty, ...end].join('\n')
+  if (!settings.sources.length) return [start, ...end].join('\n')
+  if (docs.length === 0) return [start, '', '## Documents', '', scope ?? 'none:', ...end].join('\n')
   const folders = new Map<string, Doc[]>()
   for (const doc of docs) {
     const folder = dirname(doc.path)
@@ -111,7 +82,7 @@ export function renderMap(
       inside
         .map(doc =>
           [
-            documentHeader(doc, !!settings.shadow.length),
+            documentHeader(doc),
             ...mapSectionRows(doc.archived ? [] : doc.sections),
             ...(!doc.archived && doc.sections.length && doc.pins.length ? [''] : []),
             ...pinRows(doc.pins),
@@ -120,7 +91,6 @@ export function renderMap(
         .join('\n\n'),
     ].join('\n'),
   )
-  const nothing = empty.length === 0 ? [] : ['', 'Nothing to list:', ...empty]
   const pins = pinnedOver(docs, settings)
 
   return [
@@ -132,7 +102,6 @@ export function renderMap(
     ...(pins === null ? [] : ['', pins]),
     '',
     body.join('\n\n'),
-    ...nothing,
     ...end,
   ].join('\n')
 }
@@ -222,16 +191,4 @@ export function pinnedOver(docs: readonly Doc[], settings: DocsSettings): string
   return size <= settings.maxPinned
     ? null
     : `Pinned: ${size} characters, over \`[docs] max_pinned = ${settings.maxPinned}\` in the settings — every block still shows in the full map. Unpin what is not needed in every task, or tell the user to raise the limit.`
-}
-
-// What the map shows of a document.
-export function readDoc(path: string, text: string): Doc {
-  const meta = frontmatter(text)
-  return {
-    path,
-    description: meta.get('description') || null,
-    archived: meta.get('archived') === 'true',
-    sections: mappedSections(text),
-    pins: pinned(text),
-  }
 }

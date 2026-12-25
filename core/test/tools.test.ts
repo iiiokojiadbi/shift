@@ -45,7 +45,7 @@ test('every row has its texts; the docs tools only where the mod keeps docs, non
   for (const each of TOOLS) expect(each.description.length * each.label.length).toBeGreaterThan(0)
   const names = (settings: typeof DEFAULT_SETTINGS) => shownTools(settings).map(each => each.name)
   expect(names(DEFAULT_SETTINGS)).toContain('doc_outline')
-  expect(names({ ...DEFAULT_SETTINGS, docs: { ...DEFAULT_SETTINGS.docs, dirs: [] } })).not.toContain('docs_mentioning')
+  expect(names({ ...DEFAULT_SETTINGS, docs: { ...DEFAULT_SETTINGS.docs, sources: [] } })).not.toContain('docs_mentioning')
   expect(names({ ...DEFAULT_SETTINGS, enabled: false })).toEqual([])
   expect(shownTools(DEFAULT_SETTINGS, false).map(each => each.name)).toEqual(['shift_start'])
   expect(TOOLS.filter(each => each.writes).map(each => each.name)).toEqual([
@@ -77,7 +77,7 @@ test('simplified schemas keep old inputs out of new menus', async () => {
 test('docs_mentioning scans once per batch and lists matching documents only once', async () => {
   const project = await memoryProject(
     started({
-      [`${R}/settings.toml`]: '[docs]\ndirs = ["docs", "README.md", "missing.md"]\nexclude = ["docs/old.md"]',
+      [`${R}/settings.toml`]: 'schema_version = 4\n[docs]\nsources = ["docs", "README.md", "missing.md"]\nexclude = ["docs/old.md"]',
       [`${ROOT}/README.md`]: 'fetch.js, fetch.js and docs/a.md',
       [`${ROOT}/docs/a.md`]: 'a.md, fetch.js, fetchXjs, prefetch.js, old-file.ts',
       [`${ROOT}/docs/b.md`]: 'docs/a.md and prefetch.js',
@@ -184,7 +184,7 @@ test('blank legacy descriptions use the checked opening paragraph while explicit
 test('preparation is a repeatable main-only review, not consent to a shift', async () => {
   const p = await memoryProject(
     started({
-      [`${R}/settings.toml`]: '[docs]\ndirs=[]\nshadow=["docs"]\nexclude=["docs/private.md"]',
+      [`${R}/settings.toml`]: 'schema_version = 4\n[docs]\nsources=["docs"]\nexclude=["docs/private.md"]',
       [`${ROOT}/docs/private.md`]: 'Not in the map',
       [`${ROOT}/RUNBOOK.md`]: 'Outside',
       ...Object.fromEntries(Array.from({ length: 7 }, (_, i) => [`${ROOT}/docs/${i}.md`, '# Topic'])),
@@ -232,7 +232,7 @@ test('preparation is a repeatable main-only review, not consent to a shift', asy
   expect(denied.result).toContain('Document check unavailable')
   expect(denied.result).toContain('Knowledge count unavailable')
   expect(denied.result).not.toContain('Review: 0')
-  p.settings.docs.shadow = ['private/docs']
+  p.settings.docs.sources = ['private/docs']
   p.store.realPath = async path => (path === ROOT ? path : null)
   expect(await shift.run({ action: 'prepare' }, call)).toMatchObject({ result: expect.stringContaining('Document check unavailable') })
   p.settings.docs.exclude = ['private/docs']
@@ -240,12 +240,12 @@ test('preparation is a repeatable main-only review, not consent to a shift', asy
   p.settings.docs.exclude = []
   p.store.listing = async () => 'missing'
   expect(await shift.run({ action: 'prepare' }, call)).toMatchObject({ result: expect.stringContaining('Review: 0 documents') })
-  p.settings.docs.shadow = []
-  p.settings.docs.dirs = ['README.md']
-  expect(await shift.run({ action: 'prepare' }, call)).toMatchObject({ result: expect.stringContaining('Managed documents: 0') })
+  delete p.store.realPath
+  p.settings.docs.sources = ['README.md']
+  expect(await shift.run({ action: 'prepare' }, call)).toMatchObject({ result: expect.stringContaining('Documents: 0') })
   await p.store.write(`${ROOT}/README.md`, '# Private')
   const read = p.store.read
-  p.store.read = async path => (path === `${ROOT}/README.md` ? null : read(path))
+  p.store.read = async path => (path === `${ROOT}/README.md` ? Promise.reject(Error('EACCES')) : read(path))
   expect(await shift.run({ action: 'prepare' }, call)).toMatchObject({ result: expect.stringContaining('Document check unavailable') })
 })
 
@@ -348,7 +348,7 @@ test("a project that has not started Shift shows the start tool alone, refuses e
   })
   expect(await own.store.read(`${R}/BOARD.md`)).toBeNull()
   // The owner's own off switch stands.
-  const off = await memoryProject({ [`${R}/settings.toml`]: 'enabled = false' })
+  const off = await memoryProject({ [`${R}/settings.toml`]: 'schema_version = 4\nenabled = false' })
   expect(await tool('shift_start').run({}, callOn(off))).toEqual({ deny: expect.stringContaining('enabled = false') })
   expect((await startSession(off)).tools).toEqual([])
   // A tool a harness registered while the project ran is refused once the owner turns it off.
@@ -356,12 +356,12 @@ test("a project that has not started Shift shows the start tool alone, refuses e
 })
 
 test('a session starts with the rows for the user, the tools shown and instructions for available tools', async () => {
-  const broken = await startSession(await memoryProject({ [`${R}/settings.toml`]: 'enabled = nope' }))
-  expect(broken.enabled).toBe(true)
-  expect(broken.rows[0]).toEqual({ text: expect.stringContaining('The mod stays on.'), level: 'warning' })
+  const broken = await startSession(await memoryProject({ [`${R}/settings.toml`]: 'schema_version = 4\nenabled = nope' }))
+  expect(broken.enabled).toBe(false)
+  expect(broken.rows[0]).toEqual({ text: expect.stringContaining('The mod stays off.'), level: 'warning' })
 
   const docsOff = await startSession(
-    await memoryProject({ [`${R}/settings.toml`]: '[docs]\ndirs = []', [`${R}/BOARD.md`]: 'x' }, '/p', false),
+    await memoryProject({ [`${R}/settings.toml`]: 'schema_version = 4\n[docs]\nsources = []', [`${R}/BOARD.md`]: 'x' }, '/p', false),
   )
   expect(docsOff.tools.map(each => each.name)).not.toContain('doc_outline')
   expect(docsOff.doctrine).not.toContain('doc_outline')
@@ -370,7 +370,7 @@ test('a session starts with the rows for the user, the tools shown and instructi
   expect(docsOff.doctrineBody).not.toContain('docs_mentioning')
   expect(docsOff.rows).toEqual([{ text: expect.stringContaining('the mod added ".shift/"'), level: 'info' }])
 
-  const off = await startSession(await memoryProject({ [`${R}/settings.toml`]: 'enabled = false' }))
+  const off = await startSession(await memoryProject({ [`${R}/settings.toml`]: 'schema_version = 4\nenabled = false' }))
   expect(off).toMatchObject({ enabled: false, tools: [], rows: [] })
 })
 
@@ -397,7 +397,7 @@ test('a doctrine built without a session start names the files where the setting
   const settings = {
     ...DEFAULT_SETTINGS,
     files: { ...DEFAULT_SETTINGS.files, owner: 'USER.md' },
-    docs: { ...DEFAULT_SETTINGS.docs, dirs: [] },
+    docs: { ...DEFAULT_SETTINGS.docs, sources: [] },
   }
   const { doctrine, doctrineBody } = sessionDoctrine(settings)
   expect(doctrine).toStartWith('<shift note=')
@@ -409,7 +409,7 @@ test('a doctrine built without a session start names the files where the setting
 
 test('the main session and guides name the effective knowledge placement before the first shift', async () => {
   for (const mode of [undefined, 'local', 'project', 'split']) {
-    const settings = mode ? `knowledge = "${mode}"\n` : ''
+    const settings = mode ? `schema_version = 4\nknowledge = "${mode}"\n` : 'schema_version = 4\n'
     const p = await memoryProject({ ...started(), [`${R}/settings.toml`]: `${settings}[files]\nowner = "rules.md"` })
     const expected = `Knowledge placement: ${mode ?? 'local'}.`
     const start = await startSession(p)
@@ -468,13 +468,13 @@ test('a fresh project supplies Shift terms once to every role without writing a 
 })
 
 test('the introduction matches the current documentation mode and shift level', async () => {
-  for (const docs of ['dirs = ["docs"]', 'dirs = []', 'dirs = []\nshadow = ["docs"]']) {
-    const project = await memoryProject(started({ [`${R}/settings.toml`]: `knowledge = "split"\n[docs]\n${docs}` }))
-    const shadow = !!project.settings.docs.shadow.length
+  for (const docs of ['sources = ["docs"]', 'sources = []']) {
+    const project = await memoryProject(started({ [`${R}/settings.toml`]: `schema_version = 4\nknowledge = "split"\n[docs]\n${docs}` }))
+    const shadow = !!project.settings.docs.sources.length
     for (const level of [1, 2, 3] as const) {
       const { doctrine, doctrineBody } = sessionDoctrine(project.settings, level)
       expect(doctrine).toContain('Save yourself a second investigation')
-      expect(doctrine.includes('shift_read(path=')).toBe(!!project.settings.docs.dirs.length || shadow)
+      expect(doctrine.includes('shift_read(path=')).toBe(!!project.settings.docs.sources.length || shadow)
       const call = callOn(project, { level })
       const terms = await tool('shift_guide').run({ section: 'terms' }, call)
       const full = await tool('shift_guide').run({}, call)
@@ -542,7 +542,7 @@ test('role instructions explain Shift access without any project decisions', asy
 })
 
 test('Shadow Docs explains the map at startup and teaches navigation on demand', async () => {
-  const project = await memoryProject(started({ [`${R}/settings.toml`]: '[docs]\ndirs = []\nshadow = ["docs"]' }))
+  const project = await memoryProject(started({ [`${R}/settings.toml`]: 'schema_version = 4\n[docs]\nsources = ["docs"]' }))
   const { doctrine } = sessionDoctrine(project.settings)
   const worker = (await readWorkerContext(project, undefined, { editShared: true }))!.observation.doctrine
   const sub = (await readWorkerContext(project))!.observation.doctrine
@@ -598,14 +598,14 @@ test('Shadow Docs explains the map at startup and teaches navigation on demand',
 
 test('line edit guidance distinguishes a single batch from consecutive saves', async () => {
   expect(tool('shift_record').description).toContain('reread with numbered=true')
-  for (const settings of ['', '[docs]\ndirs = []', '[docs]\ndirs = []\nshadow = ["docs"]']) {
-    const project = await memoryProject(started({ [`${R}/settings.toml`]: settings }))
+  for (const settings of ['[docs]\nsources = []', '[docs]\nsources = ["docs"]']) {
+    const project = await memoryProject(started({ [`${R}/settings.toml`]: 'schema_version = 4\n' + settings }))
     const reply = await tool('shift_guide').run({ section: 'editing' }, callOn(project))
     if ('deny' in reply) throw Error(reply.deny)
     expect(reply.result).toContain('reread with numbered=true')
     const writer = (await readWorkerContext(project, undefined, { editShared: true }))!.observation.doctrine
     expect(writer).toContain('report the reason and locations to the main agent')
-    expect(writer.includes('Keep hints useful on their own')).toBe(!!project.settings.docs.shadow.length)
+    expect(writer.includes('Keep hints useful on their own')).toBe(!!project.settings.docs.sources.length)
     expect(reply.result).toContain('old line 12 is now 14')
     expect(reply.result).toContain('same original text')
   }
@@ -676,7 +676,7 @@ test('the standing instructions route to small topics without repeating the cata
     glossary: 'Variants:',
     knowledge: '**Shows.**',
     mechanism: '## Verification',
-    docs: '<!-- shift:summary',
+    docs: 'Advanced Shadow Docs',
     editing: 'lines="7-12"',
   }
   for (const [section, detail] of Object.entries(topics)) {
@@ -684,7 +684,7 @@ test('the standing instructions route to small topics without repeating the cata
     if (!('result' in result)) throw Error(result.deny)
     expect(result.result).toContain(detail)
     if (section === 'docs') expect(result.result).toContain('### Shared marks')
-    expect(countTokens(result.result)).toBeLessThanOrEqual(section === 'docs' ? 500 : 300)
+    expect(countTokens(result.result)).toBeLessThanOrEqual(section === 'docs' ? 1300 : 300)
   }
   const intro = await guide.run({}, callOn(project))
   if (!('result' in intro)) throw Error(intro.deny)
@@ -694,7 +694,7 @@ test('the standing instructions route to small topics without repeating the cata
 })
 
 test('complex failures point main to the relevant guide and leave ordinary corrections inline', async () => {
-  const project = await memoryProject(started({ [`${R}/settings.toml`]: '[docs]\ndirs = []\nshadow = ["docs"]' }))
+  const project = await memoryProject(started({ [`${R}/settings.toml`]: 'schema_version = 4\n[docs]\nsources = ["docs"]' }))
   const call = callOn(project)
   const record = tool('shift_record')
   for (const [name, args, section] of [
@@ -736,7 +736,10 @@ test('opening task help leaves legacy task data alone', async () => {
 })
 
 test('a knowledge-only project delivers topics at startup and reads an entry without the tracker', async () => {
-  const project = await memoryProject({ [`${R}/settings.toml`]: '[docs]\ndirs = []', [`${R}/knowledge/traps.md`]: TRAPS })
+  const project = await memoryProject({
+    [`${R}/settings.toml`]: 'schema_version = 4\n[docs]\nsources = []',
+    [`${R}/knowledge/traps.md`]: TRAPS,
+  })
   project.store.archive = async () => {
     throw new Error('tracker offline')
   }
@@ -783,7 +786,7 @@ test('a knowledge-only project delivers topics at startup and reads an entry wit
 
 test('workers receive shared records without extra files, board, letter or direct access to internal records', async () => {
   const disk = memoryStore({
-    [`${R}/settings.toml`]: '[docs]\ndirs = ["docs", ".shift/docs"]\n[files]\nalways = ["extra.md"]\n',
+    [`${R}/settings.toml`]: 'schema_version = 4\n[docs]\nsources = []\n[files]\nalways = ["extra.md"]\n',
     [`${ROOT}/extra.md`]: 'Private extra',
     [`${R}/docs/ref.md`]: '# Configured reference',
     [`${R}/SHIFT.md`]: '# Loose map',
@@ -809,9 +812,9 @@ test('workers receive shared records without extra files, board, letter or direc
     expect(block?.text).toContain(part)
   for (const part of ['Loose', 'Private', 'When to shift']) expect(block?.text).not.toContain(part)
   expect((await sessionFiles(project, { refresh: false })).map(file => file.path)).toContain('extra.md')
-  expect(await read('map')).toEqual({ result: map })
+  expect(await read('map')).toEqual({ result: expect.stringContaining(map.trim()) })
   expect(await read('map', 'Documents')).toEqual({ result: '## Documents\nCurrent map.\n\n' })
-  expect(await byPath('.shift/docs/ref.md')).toEqual({ result: '# Configured reference' })
+  expect(await byPath('.shift/docs/ref.md')).toHaveProperty('deny')
   expect(await read('decisions')).toEqual({ result: 'Owner rule' })
   expect(await read('glossary')).toEqual({ result: 'Project term' })
   for (const path of ['.shift/letter.md', '.shift/BOARD.md', '.shift//USER.md']) expect(await byPath(path)).toHaveProperty('deny')
@@ -822,7 +825,7 @@ test('workers receive shared records without extra files, board, letter or direc
 test('named worker decisions use the configured path, even under a knowledge directory', async () => {
   for (const owner of ['knowledge/rules.md', '.shift/knowledge/rules.md']) {
     const project = await memoryProject({
-      [R + '/settings.toml']: '[files]\nowner="' + owner + '"',
+      [R + '/settings.toml']: 'schema_version = 4\n[files]\nowner="' + owner + '"',
       [R + '/knowledge/rules.md']: 'Other note',
       [ROOT + '/' + owner]: '- Shared\n  Permanent\n- Hidden\n  Permanent main',
     })
@@ -840,7 +843,7 @@ test('named worker decisions use the configured path, even under a knowledge dir
 })
 
 test('worker context follows custom paths without a map and stays absent when inactive', async () => {
-  const settings = '[files]\nowner = "decisions.md"\nglossary = "terms.md"'
+  const settings = 'schema_version = 4\n[files]\nowner = "decisions.md"\nglossary = "terms.md"'
   const files = {
     [`${R}/BOARD.md`]: 'Private board',
     [`${ROOT}/decisions.md`]: 'Project rule',
@@ -851,7 +854,7 @@ test('worker context follows custom paths without a map and stays absent when in
   const block = await context(settings)
   expect(block?.text).toContain('<shift-record name="decisions">')
   expect(block?.text).toContain('Shared term')
-  expect(await context('enabled = false')).toBeNull()
+  expect(await context('schema_version = 4\nenabled = false')).toBeNull()
   expect(await readWorkerContext(await loadProject(memoryStore({}), ROOT))).toBeNull()
 })
 
@@ -860,7 +863,7 @@ test('permanent rules are delivered to their recipient while edits retain the co
     '# Rules\r\n\r\n## Private\r\n- Only lead\r\n  [tasks CASE-1] · Permanent main\r\n\r\n## Shared\r\n- Only helper\r\n  Permanent worker\r\n- Everyone\r\n  Permanent\r\n- Temporary\r\n  Until approved'
   const disk = memoryStore({
     [`${R}/BOARD.md`]: 'Stage',
-    [`${R}/settings.toml`]: '[files]\nowner = "docs/rules.md"',
+    [`${R}/settings.toml`]: 'schema_version = 4\n[files]\nowner = "docs/rules.md"',
     [`${ROOT}/docs/rules.md`]: text,
   })
   const project = await loadProject(disk, ROOT)
@@ -892,8 +895,7 @@ test('mapping private files cannot expose them in a worker map, outline, read, r
       '\r\n',
     )
   const seed = {
-    [`${R}/settings.toml`]:
-      '[docs]\ndirs = [".shift", ".shift/BOARD.md", "docs"]\n[files]\nalways = ["docs/private.md"]\nowner = "docs/USER.md"',
+    [`${R}/settings.toml`]: 'schema_version = 4\n[docs]\nsources = ["docs"]\n[files]\nalways = ["docs/private.md"]\nowner = "docs/USER.md"',
     [`${R}/SHIFT.md`]: map,
     [`${ROOT}/docs/USER.md`]: '## Hidden rules\n- Read needle.ts\n  Permanent main\n\n## Shared rules\n- Use the handbook\n  Permanent',
     [`${ROOT}/${path}`]: '# Guide\n\n## Visible topic\n',
@@ -901,9 +903,9 @@ test('mapping private files cannot expose them in a worker map, outline, read, r
   }
   const project = await memoryProject(seed, ROOT)
   const prior = await readWorkerContext(project)
-  expect(prior?.text).toContain('Shared page')
+  expect(prior?.text).toContain('Visible topic')
   expect(prior?.text).toContain('Shared rules')
-  expect(prior?.text).not.toMatch(/Hidden|Private|needle|(?:board|BOARD)\.md|letter\.md|private\.md/)
+  expect(prior?.text).not.toMatch(/Hidden|Private notice|needle|(?:board|BOARD)\.md|letter\.md|private\.md/)
   const copied = await tool('shift_read').run({ name: 'map' }, callOn(project, { role: 'worker' }))
   expect(JSON.stringify(copied)).not.toMatch(/Hidden|Private/)
   const files = await sessionFiles(project)
@@ -917,8 +919,8 @@ test('mapping private files cannot expose them in a worker map, outline, read, r
     }
     for (const name of ['shift_read', 'doc_outline']) {
       const read = async (file: string) => JSON.stringify(await tool(name).run({ path: file }, args))
-      expect(await read('.shift/SHIFT.md')).not.toMatch(/Hidden|Private|needle|(?:board|BOARD)\.md|letter\.md|private\.md/)
-      expect(await read('docs/USER.md')).toContain('Shared rules')
+      expect(await read('.shift/SHIFT.md')).not.toMatch(/Hidden|Private notice|needle|(?:board|BOARD)\.md|letter\.md|private\.md/)
+      expect(await read('docs/USER.md')).toContain(name === 'doc_outline' ? 'deny' : 'Shared rules')
       expect(await read('docs/USER.md')).not.toContain('Hidden rules')
       expect(await read(path)).toContain('Visible topic')
     }
@@ -936,7 +938,7 @@ test('mapping private files cannot expose them in a worker map, outline, read, r
   expect(JSON.stringify(next?.watch)).not.toMatch(/Hidden|(?:board|BOARD)\.md|letter\.md|private\.md/)
 })
 
-test('Native hands off project docs even with a stale managed map, retaining standalone mechanisms for both roles', async () => {
+test('Empty sources remove project documents, retaining standalone mechanisms for both roles', async () => {
   const path = `${R}/knowledge/mechanism-resume.md`
   const text =
     '---\nkind: mechanism\nabout: Retry safety\n---\n# Letter delivery\n## Entry points\n- `secret-path.ts` — run\n## Verification\nRetry once.'
@@ -944,17 +946,17 @@ test('Native hands off project docs even with a stale managed map, retaining sta
     started({
       [path]: text,
       [`${ROOT}/docs/old.md`]: '# Team notes\n## Obsolete\n',
-      [`${R}/settings.toml`]: 'commit = true\n[docs]\ndirs = ["docs", ".shift/knowledge"]\ntoc = true',
+      [`${R}/settings.toml`]: 'schema_version = 4\ncommit = true\n[docs]\nsources = ["docs"]\ntoc = true',
     }),
   )
-  const managed = await loadProject(store, ROOT)
-  const map = (await sessionFiles(managed)).find(file => file.name === 'map')?.text ?? ''
+  const mapped = await loadProject(store, ROOT)
+  const map = (await sessionFiles(mapped)).find(file => file.name === 'map')?.text ?? ''
   expect(map).toContain('docs/old.md')
   expect(map.match(/mechanism:resume/g)).toHaveLength(1)
   expect(store.files.get(path)).toBe(text)
   const teamDoc = store.files.get(`${ROOT}/docs/old.md`)
-  expect(sessionDoctrine(managed.settings).doctrine).toContain('Managed docs')
-  store.files.set(`${R}/settings.toml`, '[docs]\ndirs = []\ntoc = true')
+  expect(sessionDoctrine(mapped.settings).doctrine).toContain('Shadow Docs')
+  store.files.set(`${R}/settings.toml`, 'schema_version = 4\n[docs]\nsources = []\ntoc = true')
   const p = await loadProject(store, ROOT)
   const worker = await readWorkerContext(p)
   const native = await tool('shift_read').run({ name: 'map' }, callOn(p))
@@ -966,7 +968,7 @@ test('Native hands off project docs even with a stale managed map, retaining sta
   }
   expect(store.files.get(`${ROOT}/docs/old.md`)).toBe(teamDoc)
   const doctrine = sessionDoctrine(p.settings).doctrine
-  expect(doctrine).toContain('Native documentation')
+  expect(doctrine).toContain('No automatic document sources')
   expect(doctrine).not.toContain('docs_mentioning')
   expect(doctrine).toContain('experience:topic')
   expect(doctrine).toContain('mechanism:topic')
@@ -974,7 +976,7 @@ test('Native hands off project docs even with a stale managed map, retaining sta
   for (const section of ['docs', 'records', undefined]) {
     const reply = await tool('shift_guide').run({ section }, callOn(p))
     if ('deny' in reply) throw Error(reply.deny)
-    expect(reply.result).toContain('Native documentation')
+    expect(reply.result).toContain('No automatic document sources')
     expect(reply.result).not.toContain('Give each mapped document')
   }
   const guide = await tool('shift_guide').run({ section: 'mechanism' }, callOn(p))
@@ -1004,7 +1006,7 @@ test('migration setup compares the shared import sources and hidden glossary wit
         'letter.md': { text: 'private letter', revision: '3' },
       },
     }),
-    [`${R}/settings.toml`]: 'schema_version = 3\n[files]\nglossary = "terms.md"\n[docs]\ndirs = []',
+    [`${R}/settings.toml`]: 'schema_version = 4\n[files]\nglossary = "terms.md"\n[docs]\nsources = []',
     [`${ROOT}/terms.md`]: 'private stored terms',
     [`${R}/SHIFT.md`]: '# Rules\n\n<!-- shift:docs — earlier version -->\nbacklog\n<!-- /shift:docs -->',
     [`${R}/tasks/42`]: 'private task',
@@ -1019,7 +1021,7 @@ test('migration setup compares the shared import sources and hidden glossary wit
   const result = await setup.run(section, callOn(p))
   if ('deny' in result) throw Error(result.deny)
   for (const phrase of [
-    'Native',
+    'No sources',
     'Waiting letters: 1',
     'Configured GLOSSARY.md: terms.md',
     'loose .shift/GLOSSARY.md differ',
@@ -1047,7 +1049,7 @@ test('migration setup compares the shared import sources and hidden glossary wit
 test('the migration check flags unreadable directories and never quotes invalid glossary text', async () => {
   const p = await memoryProject(
     started({
-      [`${R}/settings.toml`]: '[files]\nglossary="terms.md"',
+      [`${R}/settings.toml`]: 'schema_version = 4\n[files]\nglossary="terms.md"',
       [`${ROOT}/terms.md`]: '## PRIVATE_HEADING\nSECRET_LINE',
     }),
   )
@@ -1176,8 +1178,7 @@ test('shift_start maps only the selected sources and leaves an occupied glossary
     if ('deny' in result) throw Error(result.deny)
     const project = await loadProject(store, ROOT)
     expect(project.settings.docs).toMatchObject({
-      dirs: [],
-      shadow: sources === undefined ? ['docs'] : sources.length ? ['manual', 'read me#1.txt'] : [],
+      sources: sources === undefined ? ['docs'] : sources.length ? ['manual', 'read me#1.txt'] : [],
     })
     expect(project.settings.files.glossary).toBe('.shift/GLOSSARY.md')
     expect(result.result.includes('Default document')).toBe(sources === undefined)

@@ -51,7 +51,7 @@ test('the sidebar opens projects and leaves browser shortcuts alone', async () =
 test('the sidebar toggle stays reachable while scrolling documents and ideas', async () => {
   const { page, cwd, url, run } = await workspace()
   await writeFile(join(cwd, 'guide.md'), '# Guide\n\n' + 'Paragraph\n\n'.repeat(60))
-  await writeFile(join(cwd, '.shift/settings.toml'), 'commit=true\n[docs]\ndirs=[]\nshadow=["guide.md"]')
+  await writeFile(join(cwd, '.shift/settings.toml'), 'schema_version = 4\ncommit=true\n[docs]\nsources=["guide.md"]')
   const db = join(cwd, '.shift/history.db')
   const { revision } = (await archiveCall(db, { action: 'shadow-inspect', file: 'guide.md', prepare: true })).prepared
   await archiveCall(db, { action: 'shadow-write', file: 'guide.md', revision, section: 'Guide', text: 'Note' })
@@ -94,6 +94,7 @@ test('the sidebar toggle stays reachable while scrolling documents and ideas', a
   // With a second project open the tabs wrap onto another line on phones.
   const other = join(cwd, 'other')
   await mkdir(join(other, '.shift'), { recursive: true })
+  await writeFile(join(other, '.shift/settings.toml'), 'schema_version = 4')
   await writeFile(join(other, '.shift/board.md'), '# Other')
   run('idea', 'create', 'Group', '--project', other, ...Array.from({ length: 40 }, (_, i) => ['--point', 'Point ' + i]).flat())
   await page.goto(run('web', '--project', other, '--no-open').url)
@@ -109,6 +110,8 @@ test('the sidebar toggle stays reachable while scrolling documents and ideas', a
 
 test('collapsed navigation previews the nearest group over the board without moving it', async () => {
   const { page, url, cwd } = await workspace()
+  await mkdir(join(cwd, 'docs'))
+  await writeFile(join(cwd, 'docs/guide.md'), '# Guide')
   await writeFile(join(cwd, '.shift/SHIFT.md'), '# Map\n<!-- shift:docs — generated -->\n- `docs/guide.md` — Guide\n<!-- /shift:docs -->\n')
   await page.goto(url)
   const toggle = page.locator('#collapse button')
@@ -191,6 +194,8 @@ test('collapsed navigation previews the nearest group over the board without mov
 test('a folded section can preview a folder and open a file without changing the layout', async () => {
   const { page, url, cwd } = await workspace()
   await mkdir(join(cwd, 'docs'))
+  await writeFile(join(cwd, 'README.md'), '# Intro')
+  await writeFile(join(cwd, '.shift/settings.toml'), 'schema_version=4\n[docs]\nsources=["README.md","docs"]')
   await writeFile(join(cwd, 'docs/guide.md'), '## Example\n\nOpened from the folder')
   await writeFile(
     join(cwd, '.shift/SHIFT.md'),
@@ -480,6 +485,7 @@ test('the current project stays visible until the next project is ready', async 
   run('case', 'create', 'First project case')
   const other = join(cwd, 'other')
   await mkdir(join(other, '.shift'), { recursive: true })
+  await writeFile(join(other, '.shift/settings.toml'), 'schema_version = 4')
   await writeFile(join(other, '.shift/board.md'), '# Other')
   await writeFile(
     join(other, '.shift/workspace.toml'),

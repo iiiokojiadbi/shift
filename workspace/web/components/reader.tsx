@@ -40,7 +40,6 @@ interface Reader {
     addressHeading?: string
     range?: ReturnType<typeof sectionRange>
     topic?: string
-    generatedToc?: boolean
     shadow?: boolean
     hints?: ShadowHints
     guard: (check: () => boolean) => void
@@ -501,7 +500,6 @@ function TextView(props: Reader) {
                   <Visual
                     name="record"
                     owner={owner}
-                    generatedToc={!!edit.generatedToc}
                     groupCosts={owner ? groupCosts(original, owner, budget()) : undefined}
                     initialRecipients={originalRecipients()}
                     recipientsChanged={setAudience}

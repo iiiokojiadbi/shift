@@ -9,7 +9,6 @@ import { sessionSnapshot } from '../core/src/context/session'
 import { contextSizes } from '../core/src/context/sizes'
 import { sourceAccess, workerAccess } from '../core/src/documents/access'
 import { addressTargets } from '../core/src/documents/addresses'
-import { hasManualEntries } from '../core/src/documents/entries'
 import { presentedMap } from '../core/src/documents/map-render'
 import { archivedKnowledge } from '../core/src/documents/read'
 import { shadowIndex, shadowInventory } from '../core/src/documents/scan'
@@ -17,7 +16,6 @@ import { join as recordPath, loadProject, type Project, readMapped } from '../co
 import { BOARD, decisionPaths, GLOSSARY, KNOWLEDGE, LETTER, NAMES, recordName, SETTINGS } from '../core/src/layout'
 import { isInside, normalize, stripDotPrefix } from '../core/src/paths'
 import { archiveCall, hasArchive, isSaved, readSaved, savedEntries } from '../core/src/project/archive'
-import { visibleMap } from '../core/src/project/load'
 import { keepRecordsOut } from '../core/src/project/privacy'
 import { startupRole } from '../core/src/project/role'
 import { parseSettings, projectGlossarySettings } from '../core/src/project/settings'
@@ -93,7 +91,7 @@ export async function docsReview(
   document?: { path: string; text?: string; section?: string },
   query?: string,
 ) {
-  if (!project.settings.docs.shadow.length) throw Error('Select Shadow Docs first.')
+  if (!project.settings.docs.sources.length) throw Error('Select Shadow Docs first.')
   const visible = await shadowIndex(project, undefined, 'stamps')
   if (document && !Object.hasOwn(visible, document.path)) throw Error('Choose a visible Shadow Docs path.')
   const paths = document ? [document.path] : Object.keys(visible).sort()
@@ -147,7 +145,7 @@ function currentRecords(project: Project) {
 // link. Check the file we actually opened before reading any of its contents.
 async function currentText(project: Project, path: string) {
   const { root, working } = project
-  const visible = (text: string) => (path === project.settings.files.shift ? visibleMap(project, text) : text)
+  const visible = (text: string) => text
   const privatePaths = [LETTER, ...decisionPaths(project.settings.files)]
   if (privatePaths.some(name => resolve(root, name) === resolve(root, path))) return null
   const glossary = path === project.settings.files.glossary && path !== GLOSSARY
@@ -175,16 +173,13 @@ async function currentText(project: Project, path: string) {
       await file.close()
     }
   } catch {
-    return path === project.settings.files.shift &&
-      (project.settings.docs.shadow.length || project.settings.files.always.length || (await hasManualEntries(project)))
-      ? ''
-      : null
+    return path === project.settings.files.shift ? '' : null
   }
 }
 
 async function navigationMap(project: Project, text: string | null, role?: 'main' | 'worker') {
   if (text === null) return { map: '' }
-  const { snapshot, assets } = project.settings.docs.shadow.length ? await shadowInventory(project) : {}
+  const { snapshot, assets } = project.settings.docs.sources.length ? await shadowInventory(project) : {}
   const allowed = role === 'worker' ? workerAccess(project) : undefined
   const related: RelatedRows = {}
   const linkOwners = new Map<number, string>()
@@ -212,15 +207,7 @@ async function navigationMap(project: Project, text: string | null, role?: 'main
 export async function startupMap(project: Project, role: 'main' | 'worker') {
   if (role !== 'main' && role !== 'worker') throw Error('Choose --startup main or --startup worker.')
   if (role === 'main' && (await helperTerminal(project.root))) throw Error('Use --startup worker in a helper terminal.')
-  // Main proposes updates to Managed contents lists and the stored map.
-  // Workers see only the published version until main actually starts.
-  const refresh = role === 'main' && !project.settings.docs.shadow.length
-  const previewDocuments = new Map<string, string>()
-  const store: Project['store'] = {
-    ...project.store,
-    read: async path => previewDocuments.get(relative(project.root, path).split(sep).join('/')) ?? project.store.read(path),
-  }
-  const { files } = await sessionSnapshot({ ...project, store, previewDocuments }, { refresh, role })
+  const { files } = await sessionSnapshot(project, { refresh: false, role })
   const item = files.find(file => file.name === 'map')
   const block = item ? fileBlock(item.path, item.text, item.name) : ''
   const { counts, estimated } = await textCounts(project, [block])

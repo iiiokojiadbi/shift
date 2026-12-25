@@ -327,7 +327,7 @@ export const TOOLS: readonly Tool[] = ROWS.map(row => {
     if (row.name === START_TOOL) return 'status' in call ? row.run(raw, call) : { deny: MAIN_SHIFT_TOOLS }
     const project = await call.project()
     if (!project.started) return { deny: NOT_STARTED }
-    if (!project.settings.enabled) return { deny: DISABLED }
+    if (!project.settings.enabled) return { deny: project.problem ?? DISABLED }
     if (row.docs && docRoots(project.settings.docs).length === 0) return { deny: 'No documentation is configured for Shift.' }
 
     const properties = text.schema.properties as Record<string, { enum?: string[] }>
@@ -409,7 +409,7 @@ async function sessionBlock(project: Project, word: string, { host, level = 3, m
   const doctrine = sessionDoctrine(project.settings, level).doctrineBody
   if (host) await observeContext(project, host, project.actor, 'shift-start', { role: 'main', doctrine, files })
   const result = [word, doctrine, files, level === 1 && host === 'codex' ? SERVER_HINT : ''].filter(Boolean).join('\n\n')
-  if (project.settings.docs.shadow.length && host && host !== 'claude-code') {
+  if (project.settings.docs.sources.length && host && host !== 'claude-code') {
     return { result, startMap: await initialMap(project, loaded, undefined, mapHash) }
   }
   return { result }
@@ -427,7 +427,7 @@ export type SessionStart = {
   doctrineBody: string
 }
 
-// A broken settings file is told and leaves the mod on; records in an older layout are named; records the project's
+// A broken settings file disables Shift and reports the problem; records in an older layout are named; records the project's
 // git would take in are kept out before the first shift too. `settle` false brings a session up to date with a
 // project that runs — the tools, the commands, the doctrine — without what a session's start does to the project.
 export async function startSession(project: Project, settle = true, openWorkspace = true, level: SupportLevel = 3): Promise<SessionStart> {

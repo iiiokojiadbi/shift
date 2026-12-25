@@ -756,7 +756,6 @@ function workingCopy(data, path, key) {
     edit: {
       revision: data.revision,
       budget: data.budget,
-      generatedToc: data.generatedToc,
       shadow: data.shadow,
       sourceFile: data.sourceFile,
       addressHeading: data.addressHeading,

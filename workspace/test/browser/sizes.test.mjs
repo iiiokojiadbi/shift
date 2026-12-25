@@ -8,6 +8,7 @@ test('context size opens before the count finishes and reuses only the active pr
   const { page, url, cwd, run } = await workspace()
   const other = join(cwd, 'other')
   await mkdir(join(other, '.shift'), { recursive: true })
+  await writeFile(join(other, '.shift/settings.toml'), 'schema_version = 4')
   await writeFile(join(other, '.shift/board.md'), '# Other')
   const second = run('web', '--project', other, '--no-open')
   const first = new URL(url).searchParams.get('project')
@@ -128,6 +129,7 @@ test('context size keeps a pending count when a save in the previous project fin
   run('case', 'create', 'Move me')
   const other = join(cwd, 'other')
   await mkdir(join(other, '.shift'), { recursive: true })
+  await writeFile(join(other, '.shift/settings.toml'), 'schema_version = 4')
   await writeFile(join(other, '.shift/board.md'), '# Other')
   run('web', '--project', other, '--no-open')
   const moved = Promise.withResolvers()
@@ -188,7 +190,10 @@ test('context size offers a retry after a failed count and aligns bars across ne
 test('the size report distinguishes startup, overflow and full navigation and opens grouped files', async () => {
   const { page, url, cwd } = await workspace()
   await mkdir(join(cwd, 'docs'))
-  await writeFile(join(cwd, '.shift/settings.toml'), '[docs]\ndirs=[]\nshadow=["docs"]\nstartup_tokens=64\nexclude=["docs/hidden.md"]')
+  await writeFile(
+    join(cwd, '.shift/settings.toml'),
+    'schema_version = 4\n[docs]\nsources=["docs"]\nstartup_tokens=64\nexclude=["docs/hidden.md"]',
+  )
   await writeFile(join(cwd, 'docs/hidden.md'), '## Hidden')
   await writeFile(join(cwd, 'docs/plain.txt'), 'A standalone note.')
   await writeFile(join(cwd, 'docs/invalid.md'), '\0')
@@ -225,7 +230,7 @@ test('the size report distinguishes startup, overflow and full navigation and op
 test('a worker sees instructions but not a private owner file in the size tree', async () => {
   const { page, url, cwd } = await workspace()
   await writeFile(join(cwd, 'USER.md'), '- Hidden project rule\n  Permanent')
-  await writeFile(join(cwd, '.shift/settings.toml'), '[files]\nowner="USER.md"\nalways=["USER.md"]\n')
+  await writeFile(join(cwd, '.shift/settings.toml'), 'schema_version = 4\n[files]\nowner="USER.md"\nalways=["USER.md"]\n')
   await page.goto(url)
   await page.locator('[data-page=sizes]').click()
   const view = page.locator('#content')
@@ -247,7 +252,7 @@ test('context size separates worker, previews and on-demand files and opens file
     '# Map\n<!-- shift:docs — generated -->\n- `docs/guide.md` — Guide\n- `docs/extra.md` — Private\n<!-- /shift:docs -->\n',
   )
   await writeFile(join(cwd, 'docs/extra.md'), 'Only for main')
-  await writeFile(join(cwd, '.shift/settings.toml'), '[files]\nalways=["docs/extra.md"]\n')
+  await writeFile(join(cwd, '.shift/settings.toml'), 'schema_version = 4\n[files]\nalways=["docs/extra.md"]\n')
   await page.goto(url)
   const view = page.locator('#content')
   const result = page.waitForResponse(r => r.url().endsWith('/sizes?id=main'))
@@ -282,9 +287,9 @@ test('context size separates worker, previews and on-demand files and opens file
   assert.doesNotMatch(await view.textContent(), /Main only/)
   await view.locator('.back').click()
   await open('map').click()
-  await view.getByText('docs/guide.md', { exact: true }).waitFor()
+  await view.getByText('guide.md', { exact: true }).waitFor()
   assert.doesNotMatch(await view.textContent(), /extra.md/)
-  await view.getByText('docs/guide.md', { exact: true }).click()
+  await view.getByText('guide.md', { exact: true }).click()
   await view.getByText('Only visible on opening').first().waitFor()
   await view.locator('.back').click()
   await toggle('Доступны по запросу')
@@ -294,74 +299,67 @@ test('context size separates worker, previews and on-demand files and opens file
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
 })
 
-for (const shadow of [false, true]) {
-  test(`session map opens named knowledge and related topics in ${shadow ? 'Shadow Docs' : 'Managed'}`, async () => {
-    const { cwd, page, run, url } = await workspace()
-    const path = '.shift/knowledge/traps-a.md → b.md'
-    const other = '.shift/knowledge/traps-a → b.md.md'
-    const topic = 'Verify → receipt'
-    const name = 'traps:a.md → b'
-    const doc = 'docs/release.md'
-    await mkdir(join(cwd, '.shift/knowledge'))
-    await mkdir(join(cwd, 'docs'))
-    await writeFile(join(cwd, doc), '## Publish\nProcedure')
-    await writeFile(
-      join(cwd, path),
-      `# Deploy\n\n## Deploy\n\nShip.\n\n## ${topic}\n\nRead the receipt.\n\n## Rollback\n\nOnly in the full record.`,
-    )
-    await writeFile(join(cwd, other), `# Other\n\n## ${topic}\n\nWrong record.`)
-    await writeFile(join(cwd, 'private.md'), 'Main only')
-    await writeFile(
-      join(cwd, '.shift/settings.toml'),
-      `[files]\nalways=["private.md"]\n[docs]\n${shadow ? 'dirs=[]\nshadow=["docs"]' : 'dirs=["docs"]'}\n`,
-    )
-    await writeFile(
-      join(cwd, '.shift/SHIFT.md'),
-      `# Map\n<!-- shift:docs — generated -->\n## Documents\n- \`${doc}\`\n\n  - Publish\n\n## Knowledge\n- \`${path}\` — Deploy\n\n  - Deploy\n  - ${topic}\n  - Rollback\n- \`${other}\` — Other\n\n  - ${topic}\n<!-- /shift:docs -->\n`,
-    )
-    run('link', path, topic, doc, 'Publish')
-    await page.goto(url)
-    const view = page.locator('#content')
-    const button = name => view.getByRole('button', { name, exact: true })
-    await page.locator('[data-page=map]').click()
-    await button(`↳ ${name} → ${topic}`).click()
-    await view.getByText('Read the receipt.', { exact: true }).waitFor()
-    assert.doesNotMatch(await view.innerText(), /Only in the full record/)
-    await page.locator('[data-page=sizes]').click()
-    for (const role of ['Main', 'Worker']) {
-      if (role === 'Worker') {
-        await view.getByText(role, { exact: true }).click()
-        await view.getByText('Воркер получает общие записи без продолжения сдвига.').waitFor()
-      }
-      for (const label of [name, shadow ? /^[a-z]+\d* Verify → receipt$/ : topic, `↳ ${name} → ${topic}`]) {
-        await button('Открыть map').click()
-        await button(name).waitFor()
-        assert.equal((await view.innerText()).includes('private.md'), role === 'Main')
-        if (label === topic || label instanceof RegExp)
-          await view
-            .locator('li', { has: page.getByRole('button', { name, exact: true }) })
-            .getByRole('button', { name: label, exact: true })
-            .click()
-        else await button(label).click()
-        await view.getByText('Read the receipt.', { exact: true }).first().waitFor()
-        assert.equal((await view.innerText()).includes('Only in the full record.'), label === name)
-        await view.locator('.back').click()
-      }
+test(`session map opens named knowledge and related topics in the current map`, async () => {
+  const { cwd, page, run, url } = await workspace()
+  const path = '.shift/knowledge/traps-a.md → b.md'
+  const other = '.shift/knowledge/traps-a → b.md.md'
+  const topic = 'Verify → receipt'
+  const name = 'traps:a.md → b'
+  const doc = 'docs/release.md'
+  await mkdir(join(cwd, '.shift/knowledge'))
+  await mkdir(join(cwd, 'docs'))
+  await writeFile(join(cwd, doc), '## Publish\nProcedure')
+  await writeFile(
+    join(cwd, path),
+    `# Deploy\n\n## Deploy\n\nShip.\n\n## ${topic}\n\nRead the receipt.\n\n## Rollback\n\nOnly in the full record.`,
+  )
+  await writeFile(join(cwd, other), `# Other\n\n## ${topic}\n\nWrong record.`)
+  await writeFile(join(cwd, 'private.md'), 'Main only')
+  await writeFile(join(cwd, '.shift/settings.toml'), `schema_version = 4\n[files]\nalways=["private.md"]\n[docs]\nsources=["docs"]\n`)
+  await writeFile(
+    join(cwd, '.shift/SHIFT.md'),
+    `# Map\n<!-- shift:docs — generated -->\n## Documents\n- \`${doc}\`\n\n  - Publish\n\n## Knowledge\n- \`${path}\` — Deploy\n\n  - Deploy\n  - ${topic}\n  - Rollback\n- \`${other}\` — Other\n\n  - ${topic}\n<!-- /shift:docs -->\n`,
+  )
+  run('link', path, topic, doc, 'Publish')
+  await page.goto(url)
+  const view = page.locator('#content')
+  const button = name => view.getByRole('button', { name, exact: true })
+  await page.locator('[data-page=map]').click()
+  await button(`↳ ${name} → ${topic}`).click()
+  await view.getByText('Read the receipt.', { exact: true }).waitFor()
+  assert.doesNotMatch(await view.innerText(), /Only in the full record/)
+  await page.locator('[data-page=sizes]').click()
+  for (const role of ['Main', 'Worker']) {
+    if (role === 'Worker') {
+      await view.getByText(role, { exact: true }).click()
+      await view.getByText('Воркер получает общие записи без продолжения сдвига.').waitFor()
+    }
+    for (const label of [name, /^[a-z]+\d* Verify → receipt$/, `↳ ${name} → ${topic}`]) {
       await button('Открыть map').click()
-      const response = page.waitForResponse(r => r.url().includes('document?id='))
-      await button(shadow ? /^[a-z]+\d* Deploy$/ : 'Deploy').click()
-      await view.getByText('Ship.', { exact: true }).first().waitFor()
-      assert.doesNotMatch(await view.innerText(), /Only in the full record|Read the receipt/)
-      const request = new URL((await response).url())
-      assert.equal(request.searchParams.get('view'), role === 'Main' ? 'edit' : 'worker')
-      if (shadow) {
-        request.searchParams.set('address', '9999z')
-        assert.equal((await fetch(request)).status, 400)
-      }
+      await button(name).waitFor()
+      assert.equal((await view.innerText()).includes('private.md'), role === 'Main')
+      if (label === topic || label instanceof RegExp)
+        await view
+          .locator('li', { has: page.getByRole('button', { name, exact: true }) })
+          .getByRole('button', { name: label, exact: true })
+          .click()
+      else await button(label).click()
+      await view.getByText('Read the receipt.', { exact: true }).first().waitFor()
+      assert.equal((await view.innerText()).includes('Only in the full record.'), label === name)
       await view.locator('.back').click()
     }
-  })
-}
+    await button('Открыть map').click()
+    const response = page.waitForResponse(r => r.url().includes('document?id='))
+    await button(/^[a-z]+\d* Deploy$/).click()
+    await view.getByText('Ship.', { exact: true }).first().waitFor()
+    assert.doesNotMatch(await view.innerText(), /Only in the full record|Read the receipt/)
+    const request = new URL((await response).url())
+    assert.equal(request.searchParams.get('view'), role === 'Main' ? 'edit' : 'worker')
+    request.searchParams.set('address', '9999z')
+    assert.equal((await fetch(request)).status, 400)
+    await view.locator('.back').click()
+  }
+})
 
 test('the size map resolves nested document codes across identical file and heading labels', async () => {
   const { cwd, page, url } = await workspace()
@@ -389,7 +387,7 @@ Stop.
     await writeFile(join(cwd, file(folder)), source(folder))
   }
   const settings = join(cwd, '.shift/settings.toml')
-  const shared = '[docs]\ndirs=[]\nshadow=["docs"]\n'
+  const shared = 'schema_version = 4\n[docs]\nsources=["docs"]\n'
   await writeFile(settings, shared)
   await page.goto(url)
   await page.locator('[data-page=sizes]').click()
@@ -444,7 +442,7 @@ Stop.
   await back()
   await writeFile(join(cwd, file('two')), updated.replace('## Alpha', '## Changed'))
   assert.equal((await fetch(worker)).status, 400)
-  await writeFile(settings, `[files]\nalways=["${file('one')}"]\n${shared}`)
+  await writeFile(settings, `${shared}[files]\nalways=["${file('one')}"]\n`)
   first.searchParams.set('view', 'worker')
   assert.equal((await fetch(first)).status, 400)
   const filtered = page.waitForResponse('**/map?view=worker')
@@ -460,7 +458,7 @@ test('saving an addressed excerpt keeps a passage ending on the blank line befor
   const { cwd, page, url } = await workspace()
   const file = 'guide.md'
   await writeFile(join(cwd, file), '## A\n\nIntro\n\nA sufficiently long unique passage.\n\n## B\n\nSibling.')
-  await writeFile(join(cwd, '.shift/settings.toml'), 'commit=true\n[docs]\ndirs=[]\nshadow=["guide.md"]')
+  await writeFile(join(cwd, '.shift/settings.toml'), 'schema_version = 4\ncommit=true\n[docs]\nsources=["guide.md"]')
   const call = request => archiveCall(join(cwd, '.shift/history.db'), { file, ...request })
   const { revision } = (await call({ action: 'shadow-inspect', prepare: true })).prepared
   await call({ action: 'shadow-write', revision, section: 'Passage', lines: '5-6', text: 'Read this part' })
@@ -484,7 +482,7 @@ test('literal arrows keep knowledge topics flat and a colliding label cannot ope
   const file = '.shift/knowledge/traps-a → b.md'
   await mkdir(join(cwd, '.shift/knowledge'))
   await mkdir(join(cwd, 'docs'))
-  await writeFile(join(cwd, '.shift/settings.toml'), '[docs]\ndirs=[]\nshadow=["docs"]\n')
+  await writeFile(join(cwd, '.shift/settings.toml'), 'schema_version = 4\n[docs]\nsources=["docs"]\n')
   await writeFile(join(cwd, 'docs/release.md'), '## Publish\nProcedure')
   await writeFile(
     join(cwd, file),
@@ -527,7 +525,7 @@ test('only saved links open knowledge, even after a literal backslash or an iden
   await writeFile(join(cwd, book), '# Release\n\n## Directory C:\\\n\nChoose a folder.')
   await writeFile(join(cwd, file), '# Checklists\n\n## Check\n\nVerify receipt.')
   await writeFile(join(cwd, 'manual.md'), '## Start\n\nSee details.\n\n## Keep\n\nRetain this heading.')
-  await writeFile(join(cwd, '.shift/settings.toml'), 'commit=true\n[docs]\ndirs=[]\nshadow=["manual.md"]\n')
+  await writeFile(join(cwd, '.shift/settings.toml'), 'schema_version = 4\ncommit=true\n[docs]\nsources=["manual.md"]\n')
   const call = input => archiveCall(join(cwd, '.shift/history.db'), { file: 'manual.md', ...input })
   const { revision } = (await call({ action: 'shadow-inspect', prepare: true })).prepared
   const arrow = '↳ traps:deploy → Check'
@@ -574,17 +572,16 @@ test('only saved links open knowledge, even after a literal backslash or an iden
   }
 })
 
-for (const mode of ['Managed', 'Managed CRLF', 'Shadow Docs']) {
+for (const mode of ['LF', 'CRLF']) {
   test(`session map distinguishes a legacy header delimiter from a shorter key in ${mode}`, async () => {
-    const shadow = mode === 'Shadow Docs'
     const { cwd, page, url } = await workspace()
     const files = ['knowledge/traps-a.md', 'knowledge/traps-a.md` — b.md', 'knowledge/traps-a.md%60 — b.md']
     const names = ['traps:a', 'traps:a.md%60 — b', 'traps:a.md%2560 — b']
-    await writeFile(join(cwd, '.shift/settings.toml'), shadow ? '[docs]\ndirs=[]\nshadow=["manual.md"]' : '[docs]\ndirs=["manual.md"]')
+    await writeFile(join(cwd, '.shift/settings.toml'), 'schema_version = 4\n[docs]\nsources=["manual.md"]')
     await writeFile(join(cwd, 'manual.md'), '# Start')
     const legacy = files.map(file => `- \`.shift/${file}\` — Example\n\n  - Check\n  - Other`).join('\n\n')
     const map = `# Map\n<!-- shift:docs — generated -->\n## Documents\n- \`manual.md\`\n## Knowledge\n${legacy}\n<!-- /shift:docs -->\n`
-    await writeFile(join(cwd, '.shift/SHIFT.md'), mode === 'Managed CRLF' ? map.replaceAll('\n', '\r\n') : map)
+    await writeFile(join(cwd, '.shift/SHIFT.md'), mode === 'CRLF' ? map.replaceAll('\n', '\r\n') : map)
     await archiveCall(join(cwd, '.shift/history.db'), {
       action: 'working-write',
       changes: Object.fromEntries(
@@ -602,7 +599,7 @@ for (const mode of ['Managed', 'Managed CRLF', 'Shadow Docs']) {
       for (const [i, name] of names.entries()) {
         await view.getByRole('button', { name: 'Открыть map' }).click()
         const entry = view.locator('li', { has: page.getByRole('button', { name, exact: true }) })
-        await entry.getByRole('button', { name: shadow ? /^[a-z]+\d* Check$/ : 'Check', exact: true }).click()
+        await entry.getByRole('button', { name: /^[a-z]+\d* Check$/, exact: true }).click()
         await view.getByText(`Record ${i}.`, { exact: true }).waitFor()
         assert.doesNotMatch(await view.innerText(), /Sibling\./)
         await view.locator('.back').click()
@@ -611,53 +608,51 @@ for (const mode of ['Managed', 'Managed CRLF', 'Shadow Docs']) {
   })
 }
 
-for (const shadow of [false, true]) {
-  test(`session map opens escaped archive keys and keeps Markdown labels literal in ${shadow ? 'Shadow Docs' : 'Managed'}`, async () => {
-    const { cwd, page, run, url } = await workspace()
-    const file = 'knowledge/traps-api:v2.md'
-    const shared = '.shift/knowledge/traps-build.md'
-    const topics = ['Check', '**Check**']
-    await mkdir(join(cwd, '.shift/knowledge'))
-    await writeFile(join(cwd, '.shift/settings.toml'), shadow ? '[docs]\ndirs=[]\nshadow=["manual.md"]' : '[docs]\ndirs=["manual.md"]')
-    await writeFile(join(cwd, 'manual.md'), '## Start\nProcedure')
-    await writeFile(join(cwd, shared), '## Check\n\nFirst topic.\n\n## **Check**\n\nSecond topic.')
-    await writeFile(
-      join(cwd, '.shift/SHIFT.md'),
-      `# Map\n<!-- shift:docs — generated -->\n## Documents\n- \`manual.md\`\n  - Start\n## Knowledge\n- \`.shift/${file}\`\n  - API\n  - Other\n- \`${shared}\`\n  - Check\n  - **Check**\n<!-- /shift:docs -->\n`,
-    )
-    await archiveCall(join(cwd, '.shift/history.db'), {
-      action: 'working-write',
-      changes: { [file]: { text: '---\nkind: traps\nabout: Legacy\n---\n## API\n\nArchive record.\n\n## Other\n\nSibling.' } },
-    })
-    for (const topic of topics) run('link', shared, topic, 'manual.md', 'Start')
-    await page.goto(url)
-    await page.locator('[data-page=sizes]').click()
-    const view = page.locator('#content')
-    const button = name => view.getByRole('button', { name, exact: true })
-    const preview = () => button('Открыть map').click()
-    for (const label of ['traps:api%3av2', shadow ? /^[a-z]+\d* API$/ : 'API']) {
+test(`session map opens escaped archive keys and keeps Markdown labels literal in the current map`, async () => {
+  const { cwd, page, run, url } = await workspace()
+  const file = 'knowledge/traps-api:v2.md'
+  const shared = '.shift/knowledge/traps-build.md'
+  const topics = ['Check', '**Check**']
+  await mkdir(join(cwd, '.shift/knowledge'))
+  await writeFile(join(cwd, '.shift/settings.toml'), 'schema_version = 4\n[docs]\nsources=["manual.md"]')
+  await writeFile(join(cwd, 'manual.md'), '## Start\nProcedure')
+  await writeFile(join(cwd, shared), '## Check\n\nFirst topic.\n\n## **Check**\n\nSecond topic.')
+  await writeFile(
+    join(cwd, '.shift/SHIFT.md'),
+    `# Map\n<!-- shift:docs — generated -->\n## Documents\n- \`manual.md\`\n  - Start\n## Knowledge\n- \`.shift/${file}\`\n  - API\n  - Other\n- \`${shared}\`\n  - Check\n  - **Check**\n<!-- /shift:docs -->\n`,
+  )
+  await archiveCall(join(cwd, '.shift/history.db'), {
+    action: 'working-write',
+    changes: { [file]: { text: '---\nkind: traps\nabout: Legacy\n---\n## API\n\nArchive record.\n\n## Other\n\nSibling.' } },
+  })
+  for (const topic of topics) run('link', shared, topic, 'manual.md', 'Start')
+  await page.goto(url)
+  await page.locator('[data-page=sizes]').click()
+  const view = page.locator('#content')
+  const button = name => view.getByRole('button', { name, exact: true })
+  const preview = () => button('Открыть map').click()
+  for (const label of ['traps:api%3av2', /^[a-z]+\d* API$/]) {
+    await preview()
+    await button(label).click()
+    await view.getByText('Archive record.', { exact: true }).waitFor()
+    assert.equal((await view.innerText()).includes('Sibling.'), label === 'traps:api%3av2')
+    await view.locator('.back').click()
+  }
+  for (const role of ['Main', 'Worker']) {
+    if (role === 'Worker') {
+      await view.getByText(role, { exact: true }).click()
+      await view.getByText('Воркер получает общие записи без продолжения сдвига.').waitFor()
+    }
+    for (const [i, topic] of topics.entries()) {
       await preview()
-      await button(label).click()
-      await view.getByText('Archive record.', { exact: true }).waitFor()
-      assert.equal((await view.innerText()).includes('Sibling.'), label === 'traps:api%3av2')
+      await button(`↳ traps:build → ${topic}`).waitFor()
+      if (role === 'Worker') assert.doesNotMatch(await view.innerText(), /traps:api/)
+      await button(`↳ traps:build → ${topic}`).click()
+      await view.getByText(i ? 'Second topic.' : 'First topic.', { exact: true }).waitFor()
       await view.locator('.back').click()
     }
-    for (const role of ['Main', 'Worker']) {
-      if (role === 'Worker') {
-        await view.getByText(role, { exact: true }).click()
-        await view.getByText('Воркер получает общие записи без продолжения сдвига.').waitFor()
-      }
-      for (const [i, topic] of topics.entries()) {
-        await preview()
-        await button(`↳ traps:build → ${topic}`).waitFor()
-        if (role === 'Worker') assert.doesNotMatch(await view.innerText(), /traps:api/)
-        await button(`↳ traps:build → ${topic}`).click()
-        await view.getByText(i ? 'Second topic.' : 'First topic.', { exact: true }).waitFor()
-        await view.locator('.back').click()
-      }
-    }
-  })
-}
+  }
+})
 
 test('only distinct addresses can select repeated topics in the original session map', async () => {
   const { cwd, page, url } = await workspace()
@@ -665,7 +660,7 @@ test('only distinct addresses can select repeated topics in the original session
   const file = join(cwd, '.shift/knowledge/traps-repeat.md')
   await writeFile(file, '# One\n## Check\nFirst.\n## Check\nSecond.\n# Two\n## Read\nThird.\n# Three\n## Read\nFourth.')
   await writeFile(join(cwd, 'manual.md'), '# Instructions')
-  await writeFile(join(cwd, '.shift/settings.toml'), '[docs]\ndirs=[]\nshadow=["manual.md"]\n')
+  await writeFile(join(cwd, '.shift/settings.toml'), 'schema_version = 4\n[docs]\nsources=["manual.md"]\n')
   await page.goto(url)
   await page.locator('[data-page=sizes]').click()
   const view = page.locator('#content')
@@ -695,7 +690,7 @@ test('saving a new H1 inside an addressed topic never expands the next edit into
   const sibling = '## Rollback\n\nUndo.\n'
   await writeFile(file, '---\nkind: runbook\nabout: Release checks\n---\n\n## Deploy\n\nShip.\n\n' + sibling)
   await writeFile(join(cwd, 'manual.md'), '# Instructions')
-  await writeFile(join(cwd, '.shift/settings.toml'), 'commit=true\n[docs]\ndirs=[]\nshadow=["manual.md"]\n')
+  await writeFile(join(cwd, '.shift/settings.toml'), 'schema_version = 4\ncommit=true\n[docs]\nsources=["manual.md"]\n')
   await page.goto(url)
   await page.locator('[data-page=sizes]').click()
   const view = page.locator('#content')
@@ -730,7 +725,7 @@ test('an old topic address cannot open a new file title that inherited its headi
   const body = '## Deploy\n\nShip.\n\n## Rollback\n\nUndo.'
   await writeFile(file, body)
   await writeFile(join(cwd, 'manual.md'), '# Instructions')
-  await writeFile(join(cwd, '.shift/settings.toml'), '[docs]\ndirs=[]\nshadow=["manual.md"]\n')
+  await writeFile(join(cwd, '.shift/settings.toml'), 'schema_version = 4\n[docs]\nsources=["manual.md"]\n')
   await page.goto(url)
   await page.locator('[data-page=sizes]').click()
   const view = page.locator('#content')
@@ -757,7 +752,7 @@ test('session map keeps main-only knowledge private and rejects retired file num
   await mkdir(join(cwd, '.shift/knowledge'))
   await mkdir(join(cwd, 'docs'))
   await writeFile(join(cwd, 'docs/release.md'), '## Publish\nProcedure')
-  await writeFile(join(cwd, '.shift/settings.toml'), `[files]\nalways=["${hidden}"]\n[docs]\ndirs=[]\nshadow=["docs"]\n`)
+  await writeFile(join(cwd, '.shift/settings.toml'), `schema_version = 4\n[files]\nalways=["${hidden}"]\n[docs]\nsources=["docs"]\n`)
   // The file selected by always shadows an older import in the archive.
   await archiveCall(join(cwd, '.shift/history.db'), {
     action: 'working-write',

@@ -150,7 +150,7 @@ export class FileAddresses {
 }
 
 export function hasAddresses(p: Project) {
-  return !!p.settings.docs.shadow.length && !!p.store.nativeRecords && !p.problem
+  return !!p.settings.docs.sources.length && !!p.store.nativeRecords && !p.problem
 }
 
 // The tokenizer runs outside the SQLite transaction. A competing allocation

@@ -4,7 +4,7 @@ import { withMap } from '../documents/map-format'
 import { docStamps, type ShadowIndex, shadowMapIndex } from '../documents/scan'
 import { reviewChanges, type ReviewWatch, reviewWatch, shadowPrint, shadowShape } from '../documents/shadow'
 import { KNOWLEDGE } from '../layout'
-import { type HeadingMode, mappedSections, type ShadowHints, shadowMode, textFingerprint, withoutToc } from '../markdown'
+import { type HeadingMode, mappedSections, type ShadowHints, shadowMode, textFingerprint } from '../markdown'
 import type { Project } from '../project/load'
 import { recordLabel } from '../records/names'
 import { observeSources, type SourceWatch } from '../records/sources'
@@ -34,15 +34,15 @@ export function contentCheck(previous?: object | null) {
 
 // A session remembers only fingerprints and section names, never a second copy
 // of a document. Small unsectioned files can also identify a changed span.
-export type OutlinePrint = { hash: number; managedHash?: number; sourceHash?: number; sections?: [string, number][]; rows?: number[] }
+export type OutlinePrint = { hash: number; sections?: [string, number][]; rows?: number[] }
 export function outlinePrint(text: string, shadow: HeadingMode = false): OutlinePrint {
   if (shadow) return shadowPrint(shadowShape(text, false, shadow))
-  const body = withoutToc(text)
+  const body = text
   const lines = body.split('\n')
   const hash = textFingerprint(body)
-  const base = body === text ? { hash } : { hash, sourceHash: textFingerprint(text) }
+  const base = { hash }
   const topics = mappedSections(body)
-  if (!topics.length) return lines.length <= 512 && body === text ? { hash, rows: lines.map(textFingerprint) } : base
+  if (!topics.length) return lines.length <= 512 ? { hash, rows: lines.map(textFingerprint) } : base
   const sections: [string, number][] = topics.map((heading, i) => [
     heading.title,
     textFingerprint(
@@ -83,23 +83,9 @@ export function describeChange(old: OutlinePrint, now: OutlinePrint) {
 }
 
 export function mapMode({ settings: { docs } }: Project) {
-  return docs.shadow.length ? 'Shadow Docs' : docs.dirs.length ? 'Managed' : 'Native'
+  return docs.sources.length ? 'Shadow Docs' : 'No sources'
 }
 export type MapMode = ReturnType<typeof mapMode>
-
-// Checkpoints predating the mode field still distinguish Shadow documents by navigation.
-export function changedFormat(prior: { navigation?: number }, current: { navigation?: number }) {
-  return (prior.navigation === undefined) !== (current.navigation === undefined)
-}
-
-// Compare the same view of the file in both modes. Older Shadow observations
-// only have the raw hash, so also compare the unstripped source on rollback.
-export function sameDocumentBody(before: OutlinePrint, after: OutlinePrint) {
-  return (
-    (before.managedHash ?? before.hash) === (after.managedHash ?? after.hash) ||
-    (before.sourceHash ?? before.hash) === (after.sourceHash ?? after.hash)
-  )
-}
 
 export type NavigationReceipt = AddressWatch & ({ previous: number; next: number; hints: ShadowHints } | { previous?: undefined })
 export type WorkerWatch = SuggestionCursor & {
@@ -135,7 +121,7 @@ export function acknowledgeWorkerWrite(
   if (!watch || watch.root !== project.root || after === null) return watch
   const old = watch.files[path]
   const shadow =
-    (old ? old.navigation !== undefined : !!project.settings.docs.shadow.length) &&
+    (old ? old.navigation !== undefined : !!project.settings.docs.sources.length) &&
     !path.startsWith(`${KNOWLEDGE}/`) &&
     path !== project.settings.files.glossary &&
     shadowMode(path)
@@ -183,14 +169,14 @@ export async function workerChanges(
   const old = sameProject && !previous.replaced ? previous.files : undefined
   const files: WorkerWatch['files'] = Object.create(null)
   const check = contentCheck(old)
-  const snapshot = project.settings.docs.shadow.length ? (current ?? (await shadowMapIndex(project, undefined, 'observe'))) : undefined
+  const snapshot = project.settings.docs.sources.length ? (current ?? (await shadowMapIndex(project, undefined, 'observe'))) : undefined
   const stamps = await docStamps(project, snapshot)
   const settings = project.settings.files
   for (const path of [settings.owner, settings.glossary, settings.shift]) delete stamps[path]
   for (const { path, text } of shared) {
     const key = project.working?.key(path)
     const stamp = key ? ((await project.working?.all())?.[key]?.revision ?? '') : ''
-    files[path] = { stamp, print: outlinePrint(path === settings.shift ? withMap(text, '').trim() : text) }
+    files[path] = { stamp, print: outlinePrint(path === settings.shift ? withMap(text || null, '').trim() : text) }
   }
   // A worker may see the generated map before a main session has published it.
   // Only changes to the owner's rules should surface as a shared record edit.
@@ -230,23 +216,14 @@ export async function workerChanges(
   const events: DocumentEvents = new Map()
   let shown: Suggestions | undefined
   if (old) {
-    const switched = previous?.mode
-      ? previous.mode !== mode
-      : Object.entries(old).some(
-          ([path, entry]) =>
-            ![settings.owner, settings.glossary, settings.shift].includes(path) &&
-            !path.startsWith(`${KNOWLEDGE}/`) &&
-            (entry.navigation !== undefined) !== !!snapshot,
-        )
+    const switched = previous?.mode !== undefined && previous.mode !== mode
     if (switched) rows.push(documentationSwitch(mode, profile !== 'context'))
     for (const [path, entry] of Object.entries(files)) {
       const prior = old[path]
       const index = rows.length
       if (!prior && path === settings.shift && entry.print.hash === generated) continue
       if (!prior) rows.push(`+ ${recordLabel(path, settings)}${await sourceOf(project, path, '', entry.stamp)}`)
-      else if (changedFormat(prior, entry)) {
-        if (!sameDocumentBody(prior.print, entry.print)) rows.push(`~ ${recordLabel(path, settings)}`)
-      } else if (prior.print.hash !== entry.print.hash) {
+      else if (prior.print.hash !== entry.print.hash) {
         const detail = describeChange(prior.print, entry.print)
         rows.push(
           `~ ${recordLabel(path, settings)}${await sourceOf(project, path, prior.stamp, entry.stamp)}${detail ? ` — ${detail}` : ''}`,

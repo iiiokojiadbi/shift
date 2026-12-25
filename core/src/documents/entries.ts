@@ -10,7 +10,7 @@ type Label = { path: string; description: string }
 
 function mappedDocument(p: Project, path: string) {
   const { docs } = p.settings
-  return isDoc(path, docRoots(docs), docs.maxDepth, !!docs.shadow.length)
+  return isDoc(path, docRoots(docs), docs.maxDepth, !!docs.sources.length)
 }
 
 function visibleEntry(p: Project) {
@@ -61,10 +61,6 @@ export async function editMapEntry(p: Project, raw: Record<string, unknown>) {
 }
 
 // A restored project may have labels before its first generated map.
-export async function hasManualEntries(p: Project) {
-  return (await descriptions(p)).size > 0
-}
-
 async function descriptions(p: Project) {
   const labels = new Map<string, string>()
   if (!p.store.nativeRecords || p.problem) return labels
@@ -95,7 +91,7 @@ type AssetGroup = { folder: string; description?: string; individual: string[]; 
 // before separating individual exceptions, so each file contributes once.
 export async function mapInventory(p: Project, assets: string[]) {
   const labels = await descriptions(p)
-  const roots = p.settings.docs.shadow.map(trimDir)
+  const roots = p.settings.docs.sources.map(trimDir)
   const folders = new Set([...labels.keys()].filter(path => path.endsWith('/') && roots.some(root => path.startsWith(root + '/'))))
   const groups = new Map<string, AssetGroup>()
   let individual = 0,
