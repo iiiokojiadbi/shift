@@ -32,6 +32,7 @@ for (const mode of ['continue', 'wait', 'continue twice', 'continue with owner',
       const socket = join(home, 'app-server-control', 'app-server-control.sock')
       await Promise.all([mkdir(records), mkdir(join(root, 'docs')), mkdir(join(home, 'app-server-control'))])
       const requests: string[] = []
+      const firstResume = deferred<void>()
       const end = deferred<void>()
       let threadId: unknown
       let hintSeen = false
@@ -42,6 +43,7 @@ for (const mode of ['continue', 'wait', 'continue twice', 'continue with owner',
           if (request.method !== 'POST') return Response.json({ data: [] })
           const body = await request.json()
           const step = requests.push(JSON.stringify(body.input))
+          if (step === 4) firstResume.resolve()
           const id = `response${step}`
           // Tool hooks can see the preceding usage sample. Keep taking readings through
           // one tool after the reminder, then check the actual retained model input.
@@ -190,12 +192,23 @@ trust_level = "trusted"
           expect(requests).toHaveLength(3)
           await rpc.call('turn/start', { threadId, input: [textInput('Owner reply.')] })
         }
-        await Promise.race([
-          end.promise,
-          Bun.sleep(8000).then(() => {
-            throw new Error(`Received ${requests.length} model requests: ${requests[1]?.slice(-1100)}; ${notices.join('\n').slice(-900)}`)
-          }),
-        ])
+        // The second shift and the status probes start only after the first letter arrives.
+        // Give each phase its own deadline within the overall test timeout.
+        async function waitFor(phase: string, done: Promise<void>) {
+          const timer = setTimeout(() => {
+            end.reject(new Error(`Waiting for ${phase} after ${requests.length} model requests: ${notices.join('\n').slice(-900)}`))
+          }, 8000)
+          try {
+            await done
+          } finally {
+            clearTimeout(timer)
+          }
+        }
+        await waitFor('first resume', Promise.race([firstResume.promise, end.promise]))
+        expect(requests[3]?.split('Unique fixture letter body').length).toBe(2)
+        expect(requests[3]?.split('how the shift mod works:').length).toBe(2)
+        expect(requests[3]?.split('Acceptance marker').length).toBe(2)
+        await waitFor(twice ? 'second resume' : 'final response', end.promise)
         expect(requests[0]).toContain('The user asks you to shift now')
         expect(requests[0]).not.toContain('Estimated text tokens (4 characters per token).')
         expect(requests.join('')).not.toContain('to see your cases or sft web to open the Shift board')
@@ -214,9 +227,6 @@ trust_level = "trusted"
           expect(firstOwnerRequest?.split('First letter private next step')).toHaveLength(2)
           expect(firstOwnerRequest).toContain('input_image')
         }
-        expect(requests[3]?.split('Unique fixture letter body').length).toBe(2)
-        expect(requests[3]?.split('how the shift mod works:').length).toBe(2)
-        expect(requests[3]?.split('Acceptance marker').length).toBe(2)
         if (twice) {
           const second = requests[6]
           expect(second?.split('Unique fixture letter body. The first restore is ready.')).toHaveLength(2)

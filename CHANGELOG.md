@@ -2,6 +2,20 @@
 
 The adapters share the project's version number. Newest first.
 
+## 0.87.0
+
+### Upgrade note
+
+- **Existing projects need an offline migration, including projects already using Shadow Docs.** Keep 0.86.0 available. [Review the project with 0.86.0](docs/install.md#upgrade-an-existing-project), finish pending shifts and backups, stop all writers and take an independent snapshot. If you still use Managed documents, complete their conversion with 0.86.0 first.
+- Rehearse the [archive export and settings upgrade](docs/records.md#upgrading-an-existing-project) on a copy using the 0.87.0 source checkout. Verify recovery before repeating the steps on the original project. Update all clients together and start fresh histories. Restoring the old settings alone does not roll back the archive.
+
+### Changed
+
+- [Shadow Docs](docs/records.md#documentation-sources) now uses one list, `[docs].sources`, in settings schema 4. Set `sources = []` to turn off automatic document discovery. New projects map `docs/` by default.
+- Shift keeps [working records](docs/records.md#layout) in SQLite. Decisions and glossary entries live in Shift. Former external files stay in place. [Private Git backups](docs/records.md#private-memory-versions) remain optional.
+- Use [knowledge names](docs/records.md#knowledge-and-where-it-goes) such as `runbook:build` in tools and CLI commands. The supported kinds are `runbook`, `experience` and `mechanism`.
+- When [requesting a shift](docs/records.md#what-the-mod-refuses), pass only `after` and `review`. Remove `letter`, `about` and `action="execute"` from older calls.
+
 ## 0.86.0
 
 ### Upgrade note
