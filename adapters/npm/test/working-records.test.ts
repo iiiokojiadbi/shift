@@ -1852,6 +1852,72 @@ async function addressing(name: string, path = 'docs/guide.md') {
   }
 }
 
+test('Shadow notices abbreviate a collapsed document without changing its address or checkpoint', async () => {
+  const { root, path, write, read, outline } = await addressing('long-notice')
+  const original = '# Guide\n\n' + 'Details 🐙 '.repeat(2000) + 'PrivateTail379\n\n## Checks\nVerify'
+  const collapsed = original.replaceAll('\n', '\\n')
+  await write(original)
+  const p = await project(root)
+  let main = await initialMap(p, await sessionSnapshot(p))
+  const profiles = [{ editShared: true }, {}, { tools: false }].map(profile => ({ ...profile, notifyChanges: true }))
+  const watches = await Promise.all(profiles.map(async profile => (await readWorkerContext(p, undefined, profile))!.watch))
+  async function observe(text: string) {
+    await write(text)
+    const update = await currentMap(await project(root), main)
+    main = update.prints
+    const notices = [update.note]
+    for (const [i, profile] of profiles.entries()) {
+      const next = await readWorkerContext(await project(root), watches[i], profile)
+      watches[i] = next!.watch
+      notices.push(next!.notice)
+    }
+    return notices
+  }
+
+  const broken = await observe(collapsed)
+  const id = broken[0]!.match(/\+(\d+[a-z]+\d*) Guide/)![1]!
+  expect(await outline()).toContain('PrivateTail379')
+  expect(await read(id)).toContain(collapsed)
+  const restored = await observe(original)
+  for (const notice of [...broken, ...restored]) {
+    expect(notice).toContain(path)
+    expect(notice.length).toBeLessThan(1200)
+    expect(notice).toContain('Guide\\n')
+    expect(notice).toContain('…')
+    expect(notice).not.toContain('PrivateTail379')
+  }
+  expect(restored[0]).toContain('-' + id)
+  await expect(read(id)).rejects.toThrow('unavailable')
+  expect(await observe(original)).toEqual(['', '', '', ''])
+}, 20000)
+
+test('long headings keep distinct review targets even when their previews match', async () => {
+  const { prepareShift } = await import('../../../core/src/shift/preparation')
+  const { root, path, write, annotate, read, map } = await addressing('long-review')
+  const prefix = '🐙'.repeat(119)
+  const first = prefix + '…'
+  const second = '🐙'.repeat(1000)
+  const source = `# ${first}\nFirst\n# ${second}\nSecond`
+  await write(source)
+  await map()
+  await annotate(second)
+  const p = await project(root)
+  const baseline = await initialMap(p, await sessionSnapshot(p))
+  await write(source.replace('First', 'Changed first').replace('Second', 'Changed second'))
+  const changed = await currentMap(await project(root), baseline)
+  expect(changed.note).toContain(`~1a ${first}`)
+  expect(changed.note).toContain(`~1b ${prefix}…`)
+  expect(changed.note).toContain(`${prefix}… — needs review`)
+  expect(changed.note).not.toContain(second)
+  expect(await prepareShift(await project(root))).toContain(`1b ${path} → ${prefix}…`)
+  expect(await read('1a')).toContain(first)
+  expect(await read('1b')).toContain(second)
+  await write(source)
+  const restored = await currentMap(await project(root), changed.prints)
+  expect(restored.note).toContain(`${prefix}… — verified`)
+  expect(restored.note).not.toContain(second)
+}, 10000)
+
 test('a confirmed deletion retires every local version once, even for an identical replacement', async () => {
   const { root, file, path, write, map, annotate } = await addressing('retire-document')
   const body = '# Guide\n## Start\nRead the instructions.'

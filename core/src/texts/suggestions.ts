@@ -1,3 +1,13 @@
+// A broken line ending can turn the whole document into a heading. Keep
+// lookup keys intact and bound only the label shown in automatic notices.
+export function noticeHeading(title: string) {
+  const limit = 120
+  if (title.length <= limit) return title
+  // Inspect one extra code point even if every character takes two UTF-16 units.
+  const prefix = Array.from(title.slice(0, (limit + 1) * 2))
+  return prefix.length <= limit ? title : prefix.slice(0, limit - 1).join('') + '…'
+}
+
 export function reviewList(total: number, targets: string[]) {
   return `Hints to review (${total}): ${targets.join('; ')}${targets.length < total ? `; +${total - targets.length} more` : ''}.`
 }

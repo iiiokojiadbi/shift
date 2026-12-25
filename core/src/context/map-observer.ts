@@ -12,6 +12,7 @@ import type { Project } from '../project/load'
 import { staleLayout } from '../project/privacy'
 import { recordLabel } from '../records/names'
 import { documentationSwitch } from '../texts/prompts'
+import { noticeHeading } from '../texts/suggestions'
 import { changedFormat, contentCheck, describeChange, type MapMode, mapMode, outlinePrint, sameDocumentBody } from './changes'
 import { deliveredMap, type MapCursor } from './map-reads'
 import { type ConfirmedEdit, recordFingerprint } from './record-changes'
@@ -175,7 +176,7 @@ function documentDelta(label: string, old: DocumentPrint, current: ReturnType<ty
     detail.push(next.sections.length ? '  Introduction (changed)' : `  Text (changed)${span ? ` — ${span}` : ''}`)
   }
   for (const section of next.archived ? [] : compareParts(old.sections, next.sections))
-    detail.push(section.name ? `  - ${section.name} (${section.status})` : '  Text (changed)')
+    detail.push(section.name ? `  - ${noticeHeading(section.name)} (${section.status})` : '  Text (changed)')
   if (!detail.length && old.outline && old.outline.hash !== next.outline?.hash) detail.push('  Text (changed)')
   return detail.length ? `${label} (changed)\n${detail.join('\n')}` : ''
 }

@@ -4,6 +4,7 @@ import { dirname } from '../paths'
 import { archiveCall } from '../project/archive'
 import type { Project } from '../project/load'
 import { canCacheDocuments } from '../project/privacy'
+import { noticeHeading } from '../texts/suggestions'
 import { hintPrint, type ShadowShape, shadowShape } from './shadow'
 
 export class StaleAddressSource extends Error {}
@@ -344,7 +345,7 @@ export async function addAddresses(
           if (!code && !previous) continue
           const id = code ? file.id + code : previous
           const sign = !code ? '-' : old.has(name) || annotated.has(name) ? '~' : '+'
-          ids.push(sign + id + ' ' + name)
+          ids.push(sign + id + ' ' + noticeHeading(name))
         }
         return { version: file.version, text: 'IDs ' + ids.join(' · ') }
       }),

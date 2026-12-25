@@ -15,6 +15,7 @@ import {
   TOC_START,
   withoutToc,
 } from '../markdown'
+import { noticeHeading } from '../texts/suggestions'
 
 // Only an existing pair of standalone markers can be maintained in Shadow Docs.
 // Preserve the delimiters and use their line ending for generated rows.
@@ -162,11 +163,11 @@ export function reviewChanges(prior: ReviewWatch, hints?: ShadowHints) {
   const pending = new Set(prior.pending)
   const changes: string[] = []
   for (const review of hints?.reviews ?? []) {
-    if (!pending.delete(review.title)) changes.push(reviewLabel(review))
+    if (!pending.delete(review.title)) changes.push(reviewLabel({ ...review, title: noticeHeading(review.title) }))
   }
   for (const title of pending) {
     const active = title ? hints?.sections.some(row => row.title === title) : hints?.description
-    changes.push(`${title || 'File description'} — ${active ? 'verified' : 'annotation removed'}`)
+    changes.push(`${noticeHeading(title) || 'File description'} — ${active ? 'verified' : 'annotation removed'}`)
   }
   return changes
 }

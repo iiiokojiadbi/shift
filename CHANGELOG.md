@@ -2,6 +2,12 @@
 
 The adapters share the project's version number. Newest first.
 
+## 0.83.1
+
+### Fixed
+
+- [Change notices](docs/records.md#usermd-glossarymd-shiftmd) shorten long headings to 120 characters. If a file loses its line breaks, Shift no longer repeats the whole page when the change appears or when the line breaks return. Short addresses still open the full section.
+
 ## 0.83.0
 
 ### Added

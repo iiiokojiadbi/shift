@@ -3,7 +3,7 @@ import type { ShadowIndex } from '../documents/scan'
 import { textFingerprint } from '../markdown'
 import type { Project } from '../project/load'
 import { staleLayout } from '../project/privacy'
-import { documentAdvice, reviewList } from '../texts/suggestions'
+import { documentAdvice, noticeHeading, reviewList } from '../texts/suggestions'
 
 // Keep only the reminder receipt and fingerprints of flagged targets. A
 // shorter list of pending titles does not constitute a new warning.
@@ -67,7 +67,7 @@ export async function reviewTargets(p: Project, index: ShadowIndex, paths: strin
   for (const [path, source] of sources) {
     for (const { title } of source.hints!.reviews!) {
       const id = codes?.get(path)?.get(title)
-      targets.push(`${id ? id + ' ' : ''}${path}${title ? ' → ' + title : ' (description)'}`)
+      targets.push(`${id ? id + ' ' : ''}${path}${title ? ' → ' + noticeHeading(title) : ' (description)'}`)
       if (targets.length === 5) return reviewList(total, targets)
     }
   }

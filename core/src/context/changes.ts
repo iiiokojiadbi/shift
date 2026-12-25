@@ -10,6 +10,7 @@ import { recordLabel } from '../records/names'
 import { observeSources, type SourceWatch } from '../records/sources'
 import { sourceOf } from '../records/working'
 import { documentationSwitch } from '../texts/prompts'
+import { noticeHeading } from '../texts/suggestions'
 import type { SessionFile } from '../types'
 import type { WorkerProfile } from './instructions'
 import type { MapCursor } from './map-reads'
@@ -64,7 +65,7 @@ export function describeChange(old: OutlinePrint, now: OutlinePrint) {
     else names.push(name)
   }
   for (const [name] of missing) if (!names.includes(name)) names.push(name)
-  if (names.length) return [...new Set(names)].filter(Boolean).join(' · ')
+  if (names.length) return [...new Set(names)].filter(Boolean).map(noticeHeading).join(' · ')
   const a = old.rows
   const b = now.rows
   if (!a || !b) return ''
