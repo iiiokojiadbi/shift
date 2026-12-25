@@ -111,7 +111,8 @@ export function shadowRemarks(index: ShadowIndex, docs: DocsSettings, overview =
     const reasons = []
     if (longFile) reasons.push(lines + ' lines, over max_lines = ' + docs.maxLines + ' — consider splitting by topic')
     if (longDescription) reasons.push(descriptionLength + ' description characters, over max_description = ' + docs.maxDescription)
-    if (toc) reasons.push(toc === 'stale' ? 'stale toc — preview with sft shadow-toc' : 'check toc markers and contents manually')
+    if (toc)
+      reasons.push(toc === 'stale' ? 'stale toc — compare the contents list with the headings' : 'check toc markers and contents manually')
     if (reasons.length) issues.push('- ' + path + ' — ' + reasons.join(', '))
   }
   const shown = issues.slice(0, REPORT_DOCS)

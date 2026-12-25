@@ -8,7 +8,6 @@ import { shadowRecords } from './documents/annotations.mjs'
 import { shadowMap } from './documents/cache.mjs'
 import { checkoutGuard } from './documents/checkout.mjs'
 import { glossaryText, physical } from './documents/files.mjs'
-import { publishCleanup } from './documents/migration.mjs'
 import { documentCall, shadowOperation } from './documents/operations.mjs'
 import { mapEntries } from './map-entries.mjs'
 import { prepareMechanism } from './mechanisms.mjs'
@@ -401,7 +400,6 @@ export async function archiveCall(path, raw) {
     }
     return { confirmed, conflicts }
   }
-  const cleanup = r.action === 'shadow-clean' || r.action === 'shadow-clean-preview'
   if (r.action === 'shadow-inspect') Object.assign(r, inspection(raw), { details: raw.details !== false && !raw.sections })
   if (r.action === 'shadow-annotate') {
     if (!Array.isArray(raw.hints) || !raw.hints.length) throw Error('Supply navigation hints.')
@@ -412,7 +410,7 @@ export async function archiveCall(path, raw) {
       throw Error('Expected section titles')
     r.selection = raw.selection
   }
-  if (cleanup || ['shadow-list', 'shadow-import', 'shadow-preview'].includes(r.action)) {
+  if (r.action === 'shadow-list') {
     if (!Array.isArray(raw.paths) || !raw.paths.every(path => typeof path === 'string')) throw Error('Invalid document selection')
     r.paths = raw.paths
     r.stampsOnly = raw.stampsOnly === true
@@ -425,12 +423,6 @@ export async function archiveCall(path, raw) {
         shadowMap(path, records, raw.cache === true, sameDirectory, missing ?? (raw.observe ? [] : undefined)),
       raw.scan === true,
     )
-  if (r.action === 'shadow-clean') {
-    // Commit both versions before replacing any files. Reacquire the writer
-    // and check the receipt so a concurrent annotation cannot be lost.
-    const plan = await onArchive(path, r, store => shadowOperation(path, store, r))
-    return onArchive(path, r, store => publishCleanup(path, store, plan))
-  }
   if (r.action.startsWith('shadow-')) return onArchive(path, r, store => shadowOperation(path, store, r))
   return onArchive(path, r)
 }

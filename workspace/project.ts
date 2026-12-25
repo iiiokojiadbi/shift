@@ -87,38 +87,6 @@ const disk = {
     return runArchive(process.execPath, bin, dirname(bin), root, request)
   },
 }
-export async function shadowImport(project: Project, revision?: string, cleanup?: 'switch' | 'imported' | 'update' | 'remove') {
-  const { docs } = project.settings
-  if (!docs.shadow.length && !docs.dirs.length) throw Error('Documentation mapping is off.')
-  if (cleanup && cleanup !== 'switch' && !docs.shadow.length) throw Error('Use shadow-cleanup only in Shadow Docs.')
-  if (cleanup === 'switch' && !docs.dirs.length) throw Error('Already using Shadow Docs. Preview with sft shadow-cleanup.')
-  const preview = docs.shadow.length
-    ? project
-    : { ...project, settings: { ...project.settings, docs: { ...docs, dirs: [], shadow: docs.dirs } } }
-  const paths = Object.keys(await shadowIndex(preview, undefined, 'stamps'))
-    .filter(path => path.endsWith('.md'))
-    .sort()
-  if (!paths.length) throw Error('No eligible project documents. Check the roots and exclusions.')
-  if (revision !== undefined) {
-    if (!revision) throw Error('Supply the preview revision.')
-    const kept = await keepRecordsOut(project, 'history')
-    if ('deny' in kept) throw Error(kept.deny)
-    if (cleanup) {
-      const cache = await keepRecordsOut(project, true)
-      if ('deny' in cache) throw Error(cache.deny)
-    }
-  }
-  if (cleanup)
-    return archiveCall(project, {
-      action: revision ? 'shadow-clean' : 'shadow-clean-preview',
-      paths,
-      revision,
-      state: cleanup,
-      expected: { settings: project.settingsText ?? undefined },
-    })
-  return archiveCall(project, { action: revision ? 'shadow-import' : 'shadow-preview', paths, revision })
-}
-
 export async function docsReview(
   project: Project,
   selection?: unknown,

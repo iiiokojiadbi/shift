@@ -19,7 +19,6 @@ import {
 } from './annotations.mjs'
 import { documentCheckout, retireMissing } from './checkout.mjs'
 import { checkSettings, document, physical, shadowFile } from './files.mjs'
-import { importManaged, prepareCleanup } from './migration.mjs'
 
 export async function documentCall(history, request, record) {
   const dir = dirname(history)
@@ -45,8 +44,6 @@ export async function documentCall(history, request, record) {
 export function shadowOperation(history, store, r) {
   const root = realpathSync(dirname(dirname(history)))
   if (r.action === 'shadow-retire') return retireMissing(history, root, store, r)
-  if (r.action === 'shadow-clean' || r.action === 'shadow-clean-preview') return prepareCleanup(root, store, r)
-  if (r.action === 'shadow-preview' || r.action === 'shadow-import') return importManaged(root, store, r)
   if (r.action === 'shadow-list') {
     const entries = {}
     let bytes = 0

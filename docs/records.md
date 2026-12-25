@@ -150,6 +150,8 @@ If conversion was interrupted, keep the originals, backups and journals in place
 
 ### Update the installed plugin
 
+If you plan to switch from Managed or finish a partial import, use the [0.86.0 conversion procedure](https://github.com/iiiokojiadbi/shift/blob/shift--v0.86.0/docs/records.md#move-from-managed-to-shadow-docs) before updating. Skip this step if the project already uses Shadow Docs and the conversion is complete.
+
 Update the Shift package in each host you use, then reload the plugin or reopen the session to load the new tools. On the next main-session map refresh, Shift updates the generated block in `.shift/SHIFT.md` and preserves the project-authored rules outside it. As the agent works, it adds one-line `shift:summary` comments to sections it creates or revises in managed documentation, runbooks and experience. Upgrade all clients before creating mechanisms. Earlier versions can refuse shifts containing the new kind. Run `shift_setup` when you want to see all outstanding gaps.
 
 Saved shifts retain their original snapshots. A pending shift accepted by an earlier version can finish without a `review` value. Each new `shift` call requires `review="updated"` or `review="no_changes_needed"`.
@@ -532,7 +534,7 @@ Set optional limits under the existing `[docs]` table. For example, `max_lines =
 
 In Shadow Docs, `toc = true` checks existing contents lists against the document's `##` and `###` headings. It never adds or updates a list automatically. Leave it unset or false to skip routine checks. Run `sft docs check` for a read-only audit, including contents lists, local Markdown links and images, fragments in mapped Markdown and MDX, unclosed code fences and ambiguous full heading paths. The audit skips examples in code and treats TXT as plain text. Add `--json` for paths and line numbers. Check custom anchors and site-specific routes in the project's own renderer.
 
-For [imported Markdown](#move-from-managed-to-shadow-docs), preview `sft shadow-toc` to update a list or `sft shadow-cleanup --toc` to remove it. Examine the proposed lines, especially any hand-written bullets between `<!-- toc -->` and `<!-- /toc -->`. Apply only the reviewed operation with the same command and `--revision REV`. Both commands leave summary comments in place. They skip archives, missing lists and malformed blocks. Removal also skips a list if joining its neighbors would change how Markdown parses the rest of the page. They rebind verified hints and descriptions while keeping existing doubts and affected virtual ranges for review. After an interruption or conflict, preview again.
+Maintain the contents list as part of the document. Preserve custom links and hand-written items. After an edit, check pending hints with `sft docs review`. To finish an earlier conversion, see [Move from Managed to Shadow Docs](#move-from-managed-to-shadow-docs).
 
 ### MDX and plain text
 
@@ -696,23 +698,12 @@ Check the numbered source from `shift_record(action="prepare", path=…, full=tr
 
 ### Move from Managed to Shadow Docs
 
-Try the migration on an isolated copy first. Keep Managed if you need automatic tables of contents or private documentation roots such as `.shift/docs`. Check the Managed roots in `.shift/settings.toml` before using `--clean`. Create the file first if missing. Back up the checkout and private records together. Pause other editors during the switch.
+Use the [Shift 0.86.0 CLI and conversion instructions](https://github.com/iiiokojiadbi/shift/blob/shift--v0.86.0/docs/records.md#move-from-managed-to-shadow-docs) for this one-time operation. That release includes the import, summary cleanup and contents list commands. Finish the conversion before upgrading. Projects already using Shadow Docs can keep their existing hints, archived pages and pins.
 
-| Goal | Preview | Apply the reviewed plan |
-|---|---|---|
-| Copy hints only, keeping settings and files unchanged | `sft shadow-import` | `sft shadow-import --revision REV` |
-| Import, switch public Managed roots to Shadow Docs and clean Markdown | `sft shadow-import --clean` | `sft shadow-import --clean --revision REV` |
-| Clean previously imported files after switching | `sft shadow-cleanup` | `sft shadow-cleanup --revision REV` |
-
-Use the revision from the same preview. Add `--json` to inspect paths, descriptions, section hints, conflicts and the original line numbers of comments to remove or retain. Resolve conflicts and preview again. With a copy-only import, switch manually by setting `dirs = []` and putting the same public roots in `shadow`. Only `.md` files qualify for import and cleanup. Shadow Docs can also map `.mdx` and `.txt` files under those roots.
-
-Cleanup removes a standalone `<!-- shift:summary ... -->` on the first nonblank line under an eligible `##` heading. It skips archived documents, ambiguous headings and examples in code. A comment added or revised since import stays in place. For older imports without a per-comment receipt, Shift needs a matching saved hint. It preserves private edits and deletions. It rebinds verified hints to the cleaned text. Existing doubts and passages crossing a removed line still need [review](#review-a-changed-hint). If you already stripped comments manually, restore the original bytes before previewing or check the affected hints individually.
-
-Read the remaining markup in context. Keep metadata, tables of contents and public warnings that readers or other tools use. Move private advice to [navigation hints](#private-hints-and-virtual-sections) or [pins](#pin-a-passage) where appropriate. Imported files still use the archive flag and public pins from the checkout. Compare `sft map`, `sft links` and section reads.
-
-Shift saves annotations for both versions before switching settings and replacing files individually. If interrupted, check which mode is active. Preview again with `sft shadow-import --clean` in Managed or `sft shadow-cleanup` in Shadow Docs. Review the remaining changes before applying the new revision. Switching the settings back alone cannot restore removed comments.
-
-When an open chat switches between Managed and Shadow Docs, Shift announces the new mode once. Reread the map for the current section names. For documents visible in both modes, the notice lists files whose text changed during the switch. It ignores the generated table of contents and differences in heading paths. Later edits identify sections as usual. Each observer keeps its own place, and the map already in the conversation stays intact.
+1. Pause all writers and back up the checkout and private records together. Rehearse on a copy. Use a separate installation of the old CLI so other projects keep their installed version.
+2. Check the source list. Keep private roots such as `.shift/docs` private. Stop if they are still needed on the map. Check which additional MDX, text files and assets a folder would expose. An explicitly empty list should stay empty.
+3. Review the preview before applying its revision. Preserve public metadata, pins, warnings and manual contents lists. Shadow Docs can check lists but never updates them automatically.
+4. Compare the full map and both startup maps, open representative sections and review links and pending hints. If interrupted, use the same release to preview again. For rollback restore the complete backup. Reverting the settings alone cannot restore removed comments.
 
 ### Settings upgrades and defaults
 

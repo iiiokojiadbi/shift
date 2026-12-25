@@ -102,14 +102,6 @@ export const commands = {
   records: ['[NAME | --knowledge]', 'List or read current Shift records', 0, 1, 'records BOARD.md'],
   'glossary-export': ['[--revision REV]', 'Preview or export the glossary and its source checks to GLOSSARY.md', 0, 0, 'glossary-export'],
   glossary: ['', 'Read the project glossary', 0, 0, 'glossary'],
-  'shadow-import': [
-    '[--clean] [--revision REV]',
-    'Preview Managed hints or import them privately. Only --clean switches to Shadow Docs and edits Markdown.',
-    0,
-    0,
-    'shadow-import',
-  ],
-  'shadow-toc': ['[--revision REV]', 'Preview or update existing contents lists in imported Markdown', 0, 0, 'shadow-toc'],
   'docs mentions': ['ID', 'Find a short address in visible private hints and locate its current target', 1, 1, 'docs mentions 125b'],
   'docs check': ['', 'Audit visible Shadow Docs, local links, heading paths and code fences', 0, 0, 'docs check'],
   'docs review': ['[PATH [--from BEFORE]] [--search TEXT]', 'Find pending hints and inspect changes', 0, 1, 'docs review --json'],
@@ -119,13 +111,6 @@ export const commands = {
     0,
     1,
     'docs confirm --from -',
-  ],
-  'shadow-cleanup': [
-    '[--toc] [--revision REV]',
-    'Preview or remove recognized shift:summary lines or contents lists (--toc) from imported Markdown',
-    0,
-    0,
-    'shadow-cleanup',
   ],
   map: ['[--startup main|worker]', 'Read the documentation map', 0, 0, 'map'],
   annotations: [
@@ -173,9 +158,7 @@ export function optionsFor(key) {
   if (key === 'source') return ['from', 'revision']
   if (key === 'docs review') return ['from', 'search']
   if (key === 'docs confirm') return ['from', 'reflow', 'revision']
-  if (key === 'shadow-cleanup') return ['toc', 'revision']
-  if (key === 'shadow-import') return ['clean', 'revision']
-  if (key === 'backup revert' || key === 'shadow-toc' || key === 'glossary-export') return ['revision']
+  if (key === 'backup revert' || key === 'glossary-export') return ['revision']
   if (key === 'case item') return ['revision', 'check', 'uncheck', 'delete']
   if (key === 'idea item') return ['revision', 'delete']
   if (key === 'case comment') return ['reply', 'revision', 'from']
@@ -222,9 +205,6 @@ const sections = [
       'glossary-export',
       'decisions',
       'map',
-      'shadow-import',
-      'shadow-cleanup',
-      'shadow-toc',
       'document',
       'annotations',
       'sources',
@@ -240,11 +220,9 @@ const sections = [
 ]
 const hints = {
   focus: '       Show only selected Shadow Code starting points.',
-  toc: '       Remove existing contents lists only. Preview first.',
   glossary: '   List marks on the active glossary, including individual terms.',
   knowledge: '   List knowledge names only. Open one with sft document NAME [HEADING].',
   startup: 'main|worker   Preview the current startup map and its token cost for this role.',
-  clean: '       Switch Managed roots and remove recognized shift:summary lines. Preview first.',
   history: ' Include retained completed shifts. Letters require --letters.',
   letters: ' Include working letters and any letters in saved shifts.',
   project: 'PATH   Use another started project.',
@@ -362,11 +340,6 @@ const examples = {
     'Use a knowledge name or path for the claim. Nested source paths always name files.',
     'Verify the whole claim and repeat with --revision REV. A match only compares evidence. Saving replaces the entire source list.',
   ],
-  'shadow-import': [
-    'sft shadow-import --clean',
-    'sft shadow-import --clean --revision REV',
-    'After switching, preview any remaining changes with sft shadow-cleanup.',
-  ],
   'docs mentions': [
     'Include the generation suffix. Candidates can be examples or quoted errors. Pending hints are unverified.',
     'Check the reason against the source. Use sft links PATH and sft sources PATH for declared relations.',
@@ -382,12 +355,6 @@ const examples = {
     'Use --reflow only for a section marked reflow in the comparison. Otherwise --from takes a JSON selection:',
     'Read the current sources and sft docs review --json. Select pending entries only. Virtual sections require current lines.',
     '[{"path":"docs/a.md","revision":"a-...","description":"When to read this","sections":[{"title":"A → B","summary":"Check this first"}]}]',
-  ],
-  'shadow-toc': ['sft shadow-toc --revision REV'],
-  'shadow-cleanup': [
-    'sft shadow-cleanup --toc --revision REV',
-    'sft shadow-cleanup --revision REV',
-    'Review other markup separately. After interruption, preview again.',
   ],
   links: ['sft links --review k-12', 'sft links --review', 'sft links --review docs/guide.md', 'sft links --review --json'],
   link: [

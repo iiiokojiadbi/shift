@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, onTestFinished, test } from 'bun:test'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -12,7 +12,8 @@ import { archiveCall } from '../../storage/archive.mjs'
 import { configuration, queueKey } from '../../storage/backup/data.mjs'
 import { enable, info, report, sync } from '../../storage/backup/operations.mjs'
 import { restore } from '../../storage/backup/restore.mjs'
-import { openStore } from '../../storage/store.mjs'
+import { contentID } from '../../storage/records.mjs'
+import { dataPath, openStore } from '../../storage/sqlite.mjs'
 
 beforeAll(isolateGit)
 afterAll(cleanup)
@@ -265,43 +266,64 @@ test('Shadow Docs backup retains authored hints without the source and requires 
   assert.deepEqual(recovered.positions, [])
 })
 
-test('Shadow Docs imports Managed navigation from a reviewed snapshot only once and never switches mode', async () => {
+test('a previously imported page keeps public pins, private hints and archive flags', async () => {
   const { root, dir, run } = await setup()
-  const file = 'manual.md'
-  const sources = ['manual.md', 'archived.md', 'excluded.md']
-  const settings = (shadow = false) =>
-    `schema_version = 3\n[docs]\ndirs = ${shadow ? '[]' : JSON.stringify(sources)}\nshadow = ${shadow ? JSON.stringify(sources) : '[]'}\nexclude = ["excluded.md"]\ntoc = true\n`
-  const text =
-    '---\ndescription: Use this guide\n---\n# Guide\n## Topic\n<!-- shift:summary Start here -->\n\n> [!IMPORTANT]\n> Keep this pin\n'
-  for (const path of sources)
-    writeFileSync(join(root, path), path === 'archived.md' ? text.replace('description:', 'archived: true\ndescription:') : text)
-  const configure = mode => writeFileSync(join(dir, 'settings.toml'), settings(mode))
-  configure(false)
-  const preview = () => run(root, 'shadow-import')
-  const apply = revision => run(root, 'shadow-import', '--revision', revision)
-  const first = preview()
-  assert.equal(first.documents.length, 2)
-  writeFileSync(join(root, file), text + 'Extra')
-  assert.throws(() => apply(first.revision), /Revision conflict/)
-  writeFileSync(join(root, file), text)
-  assert.equal(apply(preview().revision).imported, 2)
-  assert.equal(readFileSync(join(dir, 'settings.toml'), 'utf8'), settings(false))
-  configure(true)
+  const settings = 'schema_version=3\n[docs]\ndirs=[]\nshadow=["docs"]\nexclude=["docs/excluded.md"]\ntoc=true\n'
+  writeFileSync(join(dir, 'settings.toml'), settings)
+  mkdirSync(join(root, 'docs'))
+  const request = call(root)
+  const file = 'docs/manual.md'
+  const body = '# Guide\n## Topic\n\n> [!IMPORTANT]\n> Keep this pin\n'
+  for (const path of [file, 'docs/archived.md', 'docs/excluded.md']) {
+    const archived = path === 'docs/archived.md'
+    writeFileSync(join(root, path), archived ? '---\narchived: true\n---\n' + body : body)
+    const { revision } = await prepareHint(request, path)
+    const hints = [{ section: '', text: 'Use this guide' }]
+    if (!archived) hints.push({ section: 'Guide → Topic', text: 'Start here' })
+    await request({ action: 'shadow-annotate', file: path, revision, hints })
+  }
+  const db = openStore(join(dir, 'history.db'))
+  try {
+    db.transactionSync(() => {
+      for (const path of [file, 'docs/archived.md', 'docs/excluded.md']) {
+        const key = 'shadow:' + contentID(path)
+        db.putSync(key, { ...db.get(key), managed: [contentID(realpathSync(root))] })
+      }
+    })
+  } finally {
+    db.close()
+  }
   const map = run(root, 'map')
   assert.match(map, /Start here/)
   assert.match(map, /Keep this pin/)
   assert.match(map, /\[archived\] Use this guide/)
   assert.doesNotMatch(map, /excluded.md/)
-  const request = call(root)
   const { revision } = await prepareHint(request, file)
   await request({ action: 'shadow-write', file, revision, section: 'Guide → Topic', text: 'Newer advice' })
-  assert.equal(apply(preview().revision).imported, 0)
   assert.match(run(root, 'map'), /Newer advice/)
-  assert.equal(readFileSync(join(root, file), 'utf8'), text)
-  configure(false)
-  assert.equal(readFileSync(join(root, file), 'utf8'), text)
-  writeFileSync(join(dir, 'settings.toml'), 'schema_version = 3\n[docs]\ndirs = []\n')
-  assert.throws(preview, /mapping is off/)
+  assert.equal(readFileSync(join(root, file), 'utf8'), body)
+  assert.equal(readFileSync(join(dir, 'settings.toml'), 'utf8'), settings)
+})
+
+test('retired document conversion requests cannot change a project', async () => {
+  const { root, dir, run } = await setup()
+  const file = 'guide.md'
+  const body = '# Guide\n## Topic\n<!-- shift:summary Keep this -->\n'
+  writeFileSync(join(root, file), body)
+  const settings = '[docs]\ndirs=["guide.md"]\n'
+  writeFileSync(join(dir, 'settings.toml'), settings)
+  const history = dataPath(join(dir, 'history.db'))
+  const before = readFileSync(history)
+  for (const name of ['shadow-import', 'shadow-cleanup', 'shadow-toc']) {
+    assert.throws(() => run(root, name), /Unknown command/)
+  }
+  for (const action of ['shadow-preview', 'shadow-import', 'shadow-clean-preview', 'shadow-clean']) {
+    await assert.rejects(call(root)({ action, paths: [file], expected: { settings } }), /unknown archive operation/)
+  }
+  assert.deepEqual(readFileSync(history), before)
+  assert.equal(readFileSync(join(root, file), 'utf8'), body)
+  assert.equal(readFileSync(join(dir, 'settings.toml'), 'utf8'), settings)
+  assert.equal(existsSync(join(dir, 'documents.db')), false)
 })
 
 test('Glossary export requires a reviewed version, keeps the original and never overwrites project terms', async () => {
@@ -347,171 +369,6 @@ test('Glossary export requires a reviewed version, keeps the original and never 
   assert.equal(run(root, 'records', file), changed)
 })
 
-test('Shadow Docs clean import switches only reviewed roots and removes only standalone Managed hints', async () => {
-  const { root, dir, run } = await setup()
-  const request = call(root)
-  const docs = join(root, 'docs')
-  mkdirSync(docs)
-  const settings = join(dir, 'settings.toml')
-  const before = '\uFEFF[docs] # policy\r\ndirs = [\'docs\'] # keep\r\nshadow = [] # reserved\nexclude = ["docs/copy.md"]\ntoc = true\n'
-  writeFileSync(settings, before)
-  const file = 'docs/manual.md'
-  const path = join(root, file)
-  const marker = '<!-- shift:summary Read the instructions -->'
-  const examples = [
-    '---',
-    'description: Getting started',
-    '---',
-    '# Manual',
-    '<!-- toc -->',
-    '- Install',
-    '<!-- /toc -->',
-    '## Install',
-    '',
-    marker,
-    '> [!IMPORTANT]',
-    '> Public',
-    '### Nested',
-    marker,
-    '## Prose',
-    'Keep this.',
-    marker,
-    '## Indent',
-    '    ' + marker,
-    '## Other',
-    '<!-- other -->',
-    '## Broken',
-    '<!-- shift:summary first',
-    'second -->',
-    '## Inline',
-    marker + ' inline',
-    '~~~',
-    '## Example',
-    marker,
-    '~~~',
-    '<pre>',
-    '## HTML',
-    marker,
-    '</pre>',
-    '',
-    '## Repeat',
-    marker,
-    marker,
-    '## Last',
-    marker,
-  ]
-  const text = '\uFEFF' + examples.join('\n').replace('## Install\n\n' + marker + '\n', '## Install\r\n\n' + marker + '\r\n')
-  const after = text.replace(marker + '\r\n', '').slice(0, -marker.length)
-  writeFileSync(path, text, { mode: 0o640 })
-  for (const name of ['copy.md', 'example.mdx', 'example.txt']) writeFileSync(join(docs, name), text)
-  const archived = '\uFEFF---\narchived: true\ndescription: Previous steps\n---\n## Old intro\n' + marker
-  writeFileSync(join(docs, 'old.md'), archived)
-  const preview = () => run(root, 'shadow-import', '--clean')
-  const apply = rev => run(root, 'shadow-import', '--clean', '--revision', rev)
-  const read = () => request({ action: 'shadow-inspect', file })
-  assert.throws(() => run(root, 'shadow-cleanup'), /only in Shadow Docs/)
-  const plan = preview()
-  assert.equal(plan.comments, 2)
-  assert.deepEqual(
-    plan.documents.map(doc => doc.path),
-    [file, 'docs/old.md'],
-  )
-  assert.equal((await read()).hints.managed, undefined)
-  assert.equal(readFileSync(path, 'utf8'), text)
-  assert.equal(readFileSync(settings, 'utf8'), before)
-  assert.throws(() => apply(run(root, 'shadow-import').revision), /Revision conflict/)
-  writeFileSync(settings, before + '# keep\n')
-  assert.throws(() => apply(plan.revision), /Revision conflict/)
-  writeFileSync(settings, before)
-  writeFileSync(join(docs, 'extra.md'), '## Test')
-  assert.throws(() => apply(plan.revision), /Revision conflict/)
-  rmSync(join(docs, 'extra.md'))
-  writeFileSync(path, text + '\nMore')
-  assert.throws(() => apply(plan.revision), /Revision conflict/)
-  assert.equal((await read()).hints.managed, undefined)
-  writeFileSync(path, text)
-  const editor = await request({ action: 'document-read', file })
-  assert.equal(apply(plan.revision).imported, 2)
-  assert.equal(readFileSync(settings, 'utf8'), before.replace("dirs = ['docs']", 'dirs = []').replace('shadow = []', "shadow = ['docs']"))
-  assert.equal(readFileSync(path, 'utf8'), after)
-  assert.equal(readFileSync(join(docs, 'old.md'), 'utf8'), archived)
-  const map = run(root, 'map')
-  assert.match(map, /\[archived\] Previous steps/)
-  assert.doesNotMatch(map, /Old intro/)
-  for (const name of ['copy.md', 'example.mdx', 'example.txt']) assert.equal(readFileSync(join(docs, name), 'utf8'), text)
-  const current = await read()
-  assert.equal(current.hints.description, 'Getting started')
-  assert.deepEqual(
-    current.positions.map(row => row.state),
-    ['verified', 'verified'],
-  )
-  assert.equal(await request({ action: 'document-write', file, revision: editor.revision, text: 'Stale' }), null)
-  assert.throws(preview, /Already using Shadow Docs/)
-  assert.equal(run(root, 'shadow-cleanup').comments, 0)
-  assert.equal((await read()).revision, current.revision)
-})
-
-test('Shadow Docs cleanup preserves private edits, deletions, pins and pending reviews across a retry', async () => {
-  const { root, dir, run } = await setup()
-  const request = call(root)
-  const file = 'docs/guide.md'
-  mkdirSync(join(root, 'docs'))
-  const path = join(root, file)
-  const section = name => '## ' + name + '\n<!-- shift:summary Old ' + name + ' -->\nDetails for section ' + name + ' in the handbook.\n'
-  const text = '---\ndescription: Old advice\n---\n' + section('A') + section('B') + section('C')
-  writeFileSync(path, text)
-  run(root, 'shadow-import', '--revision', run(root, 'shadow-import').revision)
-  writeFileSync(join(dir, 'settings.toml'), '[docs]\ndirs=[]\nshadow=["docs"]\n')
-  writeFileSync(join(root, 'docs/new.md'), text)
-  const preview = () => run(root, 'shadow-cleanup')
-  const apply = rev => run(root, 'shadow-cleanup', '--revision', rev)
-  const read = () => request({ action: 'shadow-inspect', file })
-  const annotate = async (section, text, lines) =>
-    request({
-      action: lines ? 'shadow-pin' : 'shadow-write',
-      file,
-      section,
-      text,
-      lines,
-      revision: (await prepareHint(request, file)).revision,
-    })
-  const initial = preview()
-  await annotate('A', 'New advice')
-  assert.throws(() => apply(initial.revision), /Revision conflict/)
-  await annotate('B', '')
-  await annotate('Pin', '', '6')
-  await annotate('Overlap', '', '7-9')
-  const binding = (await read()).hints.sections.find(row => row.title === 'Pin').binding
-  const added = section('Later')
-  const edited = text.replace('Details for section C', 'Different section C') + added
-  writeFileSync(path, edited)
-  const plan = preview()
-  assert.equal(plan.comments, 3)
-  assert.deepEqual(plan.documents[0].review.sort(), ['C', 'File description', 'Overlap'])
-  // Fail after committing private versions and before the first document replacement.
-  const cache = join(dir, 'documents.db')
-  writeFileSync(cache, 'unavailable')
-  assert.throws(() => apply(plan.revision))
-  assert.equal(readFileSync(path, 'utf8'), edited)
-  rmSync(cache)
-  assert.equal(apply(preview().revision).comments, 3)
-  const current = await read()
-  assert.equal(current.hints.description, '')
-  assert.deepEqual(current.hints.reviews.map(row => row.title).sort(), ['', 'C', 'Overlap'])
-  assert.deepEqual(current.hints.sections.map(row => row.title).sort(), ['A', 'Pin'])
-  assert.equal(current.hints.sections.find(row => row.title === 'A').summary, 'New advice')
-  assert.deepEqual(
-    current.hints.sections.find(row => row.title === 'Pin'),
-    { title: 'Pin', summary: '', pin: true, first: 4, after: 5, binding },
-  )
-  assert.equal(readFileSync(join(root, 'docs/new.md'), 'utf8'), text)
-  const done = preview()
-  assert.equal(done.comments, 0)
-  apply(done.revision)
-  assert.equal((await read()).revision, current.revision)
-  assert.equal(current.text, edited.slice(0, -added.length).replaceAll(/<!-- shift:summary .* -->\n/g, '') + added)
-})
-
 test('Shadow Docs audits links, fragments and ambiguous paths only in visible sources', async () => {
   const { root, dir, run } = await setup()
   mkdirSync(join(root, 'docs'))
@@ -532,57 +389,6 @@ test('Shadow Docs audits links, fragments and ambiguous paths only in visible so
   writeFileSync(join(root, 'docs/guide.md'), '- ~~~md\n  [test](ignored.md)\n  ~~~\n\n[test](after-list.md)')
   assert.deepEqual(run(root, 'docs', 'check').issues, [{ path: 'docs/guide.md', line: 5, reason: 'Missing local target — after-list.md' }])
   assert.equal(existsSync(join(dir, 'documents.db')), false)
-})
-
-test('Shadow Docs contents previews isolate updates and removals and rebind only verified hints', async () => {
-  const { root, dir, run } = await setup()
-  const file = 'guide.md',
-    path = join(root, file)
-  const original =
-    '\uFEFF---\r\ndescription: Read first\r\n---\r\n# Guide\r\n<!-- toc -->\r\n- Old\r\n<!-- /toc -->\r\n## Intro\n<!-- shift:summary Use first -->\n### Next\nDetails'
-  writeFileSync(path, original)
-  writeFileSync(join(dir, 'settings.toml'), '[docs]\ndirs=["guide.md"]')
-  run(root, 'shadow-import', '--revision', run(root, 'shadow-import').revision)
-  writeFileSync(join(dir, 'settings.toml'), '[docs]\ndirs=[]\nshadow=["guide.md"]\ntoc=true')
-  const req = call(root)
-  const inspect = () => req({ action: 'shadow-inspect', file })
-  await req({ action: 'shadow-pin', file, section: 'Detail', text: '', lines: '11', revision: (await prepareHint(req, file)).revision })
-  const preview = run(root, 'shadow-toc')
-  assert.equal(preview.blocks, 1)
-  assert.equal(preview.documents[0].edit.before, '- Old\r\n')
-  assert.equal(readFileSync(path, 'utf8'), original)
-  assert.throws(() => run(root, 'shadow-cleanup', '--toc', '--revision', preview.revision), /Revision conflict/)
-  run(root, 'shadow-toc', '--revision', preview.revision)
-  const updated = original.replace('- Old', '- Intro\r\n  - Next')
-  assert.equal(readFileSync(path, 'utf8'), updated)
-  assert.equal((await inspect()).hints.description, 'Read first')
-  assert.equal((await inspect()).hints.sections.find(row => row.pin).first, 11)
-  assert.equal(run(root, 'shadow-toc').blocks, 0)
-  const remove = run(root, 'shadow-cleanup', '--toc')
-  writeFileSync(path, updated + '!')
-  assert.throws(() => run(root, 'shadow-cleanup', '--toc', '--revision', remove.revision), /Revision conflict/)
-  writeFileSync(path, updated)
-  run(root, 'shadow-cleanup', '--toc', '--revision', remove.revision)
-  assert.equal(readFileSync(path, 'utf8'), original.replace('<!-- toc -->\r\n- Old\r\n<!-- /toc -->\r\n', ''))
-  const { hints } = await inspect()
-  assert.equal(hints.description, 'Read first')
-  assert.equal(hints.sections.find(row => row.pin).first, 7)
-  assert.equal(hints.reviews, undefined)
-  const dependent = 'Intro\n<!-- toc -->\n- Topic\n<!-- /toc -->\n[ref]: old.md\n\n## Topic\n[See][ref]\n\n[ref]: new.md'
-  writeFileSync(path, dependent)
-  assert.equal(run(root, 'shadow-cleanup', '--toc').blocks, 0)
-  assert.equal(readFileSync(path, 'utf8'), dependent)
-  for (const unsafe of [
-    '<!-- toc -->\nKeep me\n<!-- /toc -->',
-    '<!-- toc -->\n- [ref]: old.md\n<!-- /toc -->\n## Topic\n[See][ref]\n\n[ref]: new.md',
-    '<!-- toc -->\n- Missing',
-    '~~~\n<!-- toc -->\n- Old\n<!-- /toc -->\n~~~',
-    '<!-- toc -->\n- Old\n<!-- /toc -->\n~~~',
-  ]) {
-    writeFileSync(path, unsafe + '\n## New')
-    assert.equal(run(root, 'shadow-toc').blocks, 0)
-    assert.equal(run(root, 'shadow-cleanup', '--toc').blocks, 0)
-  }
 })
 
 test('CLI reflow confirms only the selected paragraph against its prior document and the reviewed revision', async () => {
@@ -853,23 +659,30 @@ test('Shadow Docs review confirms selected pending entries per file with one nav
   assert.equal(readFileSync(join(root, file), 'utf8'), '## Topic\nNew text')
 })
 
-test('98 imported files keep verified hints after removing contents lists and confirm independently', async () => {
+test('batch confirmation keeps a concurrent edit pending across 98 files', async () => {
   const { root, dir, run } = await setup()
   mkdirSync(join(root, 'docs'))
   const paths = Array.from({ length: 98 }, (_, i) => 'docs/doc-' + i + '.md')
-  const source =
-    '---\ndescription: Read first\n---\n# Book\n<!-- toc -->\n- Start\n<!-- /toc -->\n## Start\n<!-- shift:summary Check setup -->\nText\n'
-  for (const path of paths) writeFileSync(join(root, path), source)
-  run(root, 'shadow-import', '--revision', run(root, 'shadow-import').revision)
+  const source = '# Book\n## Start\nText\n'
   writeFileSync(join(dir, 'settings.toml'), '[docs]\ndirs=[]\nshadow=["docs"]')
-  const preview = run(root, 'shadow-cleanup', '--toc')
-  assert.equal(preview.blocks, 98)
-  assert.equal(run(root, 'shadow-cleanup', '--toc', '--revision', preview.revision).review, 0)
+  const request = call(root)
+  for (const file of paths) {
+    writeFileSync(join(root, file), source)
+    await request({
+      action: 'shadow-annotate',
+      file,
+      revision: (await prepareHint(request, file)).revision,
+      hints: [
+        { section: '', text: 'Read first' },
+        { section: 'Book → Start', text: 'Check setup' },
+      ],
+    })
+  }
   assert.deepEqual(run(root, 'docs', 'review').documents, [])
   for (const path of paths) {
     const file = join(root, path)
     const text = readFileSync(file, 'utf8')
-    assert.equal(text, source.replace('<!-- toc -->\n- Start\n<!-- /toc -->\n', ''))
+    assert.equal(text, source)
     writeFileSync(file, text + 'More\n')
   }
   const batch = run(root, 'docs', 'review').documents.map(({ path, revision }) => ({

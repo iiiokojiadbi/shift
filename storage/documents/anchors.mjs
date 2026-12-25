@@ -1,12 +1,11 @@
 // Only hashes and positions cross the archive boundary. Never trust a fuzzy
 // match as the source of a section read or as evidence for a navigation hint.
 import { createHash } from 'node:crypto'
-import { shadowToc } from '../../core/src/documents/shadow.ts'
-import { codeBlocks, frontmatter, managedSections, pinned, shadowBoundaries } from '../../core/src/markdown.ts'
+import { codeBlocks, shadowBoundaries } from '../../core/src/markdown.ts'
 import { comparePassages, plainProse, tokenPattern, windowSize as window } from './comparison.mjs'
 
 export { GLOSSARY, NAMES, SETTINGS } from '../../core/src/layout.ts'
-export { parseSettings, projectGlossarySettings, shadowSettings } from '../../core/src/project/settings.ts'
+export { parseSettings, projectGlossarySettings } from '../../core/src/project/settings.ts'
 export { documentFile } from '../../core/src/paths.ts'
 export { shadowMode, textFingerprint } from '../../core/src/markdown.ts'
 export { shadowShape, outlineText, characterCount } from '../../core/src/documents/shadow.ts'
@@ -469,72 +468,4 @@ export function anchorIndex(text, mode = true) {
     unique: title => names.get(title)?.address === title,
     compare: before => comparePassages(before, { text, rows, mode, dependencies, maxLines }),
   }
-}
-
-// For destructive cleanup also require two standalone blocks in the renderer.
-// The lightweight Managed scanner alone can see headings inside raw HTML.
-function removable(text, rows) {
-  if (!rows.length || /\r(?!\n)/.test(text)) return []
-  const { markdownSource } = require('../../workspace/markdown-source.ts')
-  const blocks = markdownSource.parse(text).children
-  const comments = new Map()
-  for (const [i, node] of blocks.entries()) {
-    const prev = blocks[i - 1]
-    if (node.type !== 'html' || prev?.type !== 'heading' || prev.depth !== 2) continue
-    if (node.position.start.line !== node.position.end.line || node.value.indexOf('<!--', 4) >= 0) continue
-    const next = blocks[i + 1]
-    if (next?.type === 'html' && next.value.trimStart().startsWith('<!-- shift:summary')) continue
-    comments.set(prev.position.start.line, node.position.start.line)
-  }
-  const lines = text.split('\n')
-  let toc = false
-  const inside = codeBlocks(lines, true).inside
-  for (const [i, line] of lines.entries()) {
-    if (inside.has(i)) continue
-    if (line.trim() === '<!-- toc -->') toc = true
-    if (toc) comments.delete(i + 1)
-    if (line.trim() === '<!-- /toc -->') toc = false
-  }
-  return rows.filter(row => comments.get(row.line) === row.commentLine)
-}
-
-// A pair inside an HTML example or a nested block cannot authorize a rewrite.
-export function editableToc(text, remove) {
-  const plan = shadowToc(text)
-  if (!plan || plan.state === 'manual') return plan
-  const { markdownSource } = require('../../workspace/markdown-source.ts')
-  const blocks = markdownSource.parse(text).children
-  const standalone = at =>
-    blocks.some(node => node.type === 'html' && node.position.start.line === at + 1 && node.position.end.line === at + 1)
-  if (!standalone(plan.first) || !standalone(plan.end)) return { state: 'manual' }
-  if (remove) {
-    // Removing the separators can merge adjacent paragraphs, change reference
-    // definitions or join two lists. Only positions may change outside the block.
-    const rows = text.split(/(?<=\n)/)
-    rows.splice(plan.first, plan.end - plan.first + 1)
-    const outside = blocks.filter(node => node.position.end.line <= plan.first || node.position.start.line > plan.end + 1)
-    const structure = nodes => JSON.stringify(nodes, (key, value) => (key === 'position' ? undefined : value))
-    if (structure(outside) !== structure(markdownSource.parse(rows.join('')).children)) return { state: 'manual' }
-  }
-  return plan
-}
-
-export function managedNavigation(text, clean = false) {
-  const source = clean ? text.replace(/^\uFEFF/, '') : text
-  const meta = frontmatter(source.replace(/^\uFEFF/, ''))
-  const archived = meta.get('archived') === 'true'
-  const headings = new Map(shadowBoundaries(source).map(h => [h.line, h.address]))
-  const rows = archived ? [] : managedSections(source).filter(row => row.summary)
-  const sections = (clean ? removable(source, rows).filter(row => headings.get(row.line)) : rows).map(row => ({
-    title: headings.get(row.line),
-    summary: row.summary,
-    ...(clean ? { line: row.commentLine } : {}),
-  }))
-  const report = { description: meta.get('description') ?? '', sections, archived, pins: pinned(source).length }
-  if (clean) {
-    const lines = source.split('\n')
-    report.markers = lines.flatMap((line, i) => (line.includes('<!-- shift:summary') ? [i + 1] : []))
-    report.toc = lines.some(line => line.trim() === '<!-- toc -->')
-  }
-  return report
 }

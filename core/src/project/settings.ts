@@ -544,45 +544,6 @@ export function settingsDocument(text: string, upgrade: boolean, sources?: strin
   return { settings, set, version, next: blocks.join(newline + newline) + newline }
 }
 
-// Move the original array verbatim, including quoted paths containing # or quotes.
-// Do not run a settings upgrade as a side effect of selecting Shadow Docs.
-export function shadowSettings(text: string) {
-  const eol = text.includes('\r\n') ? '\r\n' : '\n'
-  const lines = text.split(/(?<=\n)/)
-  let header = -1
-  let dirs = -1
-  let shadow = -1
-  for (const [i, raw] of lines.entries()) {
-    const line = withoutComment(raw).trim()
-    if (line.startsWith('[')) {
-      if (header >= 0) break
-      if (line === '[docs]') header = i
-    } else if (header >= 0) {
-      if (/^dirs\s*=/.test(line)) dirs = i
-      if (/^shadow\s*=/.test(line)) shadow = i
-    }
-  }
-  const roots = dirs < 0 ? JSON.stringify(DEFAULT_SETTINGS.docs.dirs) : withoutComment(lines[dirs]!).split('=').slice(1).join('=').trim()
-  const insert = []
-  for (const [at, key, value] of [
-    [dirs, 'dirs', '[]'],
-    [shadow, 'shadow', roots],
-  ] as const) {
-    if (at === -1) insert.push(key + ' = ' + value)
-    else {
-      const raw = lines[at]!
-      const end = withoutComment(raw).trimEnd().length
-      lines[at] = raw.slice(0, raw.indexOf('[')) + value + raw.slice(end)
-    }
-  }
-  if (header < 0) return text + (text && !text.endsWith('\n') ? eol : '') + '[docs]' + eol + insert.join(eol) + eol
-  if (insert.length) {
-    if (!lines[header]!.endsWith('\n')) lines[header] += eol
-    lines.splice(header + 1, 0, insert.join(eol) + eol)
-  }
-  return lines.join('')
-}
-
 // Preserve user comments and every unrelated setting. The caller already
 // checked that the project has no explicit glossary selection.
 export function projectGlossarySettings(text: string) {

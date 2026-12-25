@@ -60,7 +60,7 @@ Use ${READ_TOOL}(reads=[{id:"125b"},{name:"board"},{path:"docs/auth.md",numbered
 
 ### Check changed documents
 
-With the workspace CLI, run sft docs check for local links, heading paths and fences. Inspect stale contents lists with sft shadow-toc. Review the preview before applying a revision. Use sft docs review --json to find pending hints. Leave sft docs confirm to manual review. Never use it to bypass a failed preparation.
+With the workspace CLI, run sft docs check for local links, heading paths and fences. Check stale contents lists against the current headings. Use sft docs review --json to find pending hints. Leave sft docs confirm to manual review. Never use it to bypass a failed preparation.
 
 ### Prepare nested hints, virtual sections and pins
 
@@ -77,10 +77,6 @@ Do not read a large file just because it folded. Skip low-value hints. For overs
 - For a rule needed on every task, prepare the relevant section or use full=true, then use ${RECORD_TOOL}(action="pin", path="docs/auth.md", revision=…, section="Token safety", lines="7-8"). Choose a unique title and current lines. Shift quotes the verified source. Pins survive selection but the startup budget still applies.
 
 Use inspect with sections to see those hints and the total review count. For several files pass targets=[{path,sections},…]. Omit sections for all pending hints. A single inspect with details=true includes earlier versions. For several documents, use ${RECORD_TOOL}(action="prepare", targets=[{path:"docs/auth.md",full:true},…]). Save hints together with action="annotate", targets=[{path,revision,hints:[{replacement:"…"},{section:"Users → Refresh",replacement:"…"}]},…]. Each file saves once. Check every result and prepare again on conflict.
-
-### Review a Managed migration
-
-When the user requests cleanup, preview sft shadow-cleanup for previously imported Markdown. In Managed mode, sft shadow-import --clean also imports hints and switches the roots. Check the plan before applying it with --revision. Read the remaining markup in context. Keep public guidance, navigation and metadata that readers or other tools need. Move only private advice to verified hints. Never confirm a batch of changed sections without checking the source.
 
 ### Check changes
 
@@ -239,7 +235,7 @@ Use about to distinguish nearby records. Put the task or symptom in the ## title
 }
 const DOC_FORMAT = `Managed documentation. Follow the knowledge rules in \`map\`. Give each mapped document a frontmatter description saying when to open it. Group topics under ## headings. ${SECTION_SUMMARIES}
 
-Update the relevant passage when behavior changes. Verify commands and limits. Where enabled, pass all changed paths to ${MENTIONS_TOOL} in one files array. A > [!IMPORTANT] block in the document appears on every startup map. Keep pins brief and essential. Check max_pinned warnings. Shift generates the map and any enabled table of contents. Leave both to Shift. Use ${SETUP_TOOL} for missing summaries. With toc enabled, reread changed files after Shift updates their contents lists. Mark superseded references archived: true and explain when to consult them. Use ${OUTLINE_TOOL} to browse their headings. If the user requests a switch to Shadow Docs with cleanup, preview sft shadow-import --clean and review the plan before applying it with --revision.`
+Update the relevant passage when behavior changes. Verify commands and limits. Where enabled, pass all changed paths to ${MENTIONS_TOOL} in one files array. A > [!IMPORTANT] block in the document appears on every startup map. Keep pins brief and essential. Check max_pinned warnings. Shift generates the map and any enabled table of contents. Leave both to Shift. Use ${SETUP_TOOL} for missing summaries. With toc enabled, reread changed files after Shift updates their contents lists. Mark superseded references archived: true and explain when to consult them. Use ${OUTLINE_TOOL} to browse their headings. For a switch to Shadow Docs, follow the migration guide before upgrading.`
 
 export function preparedLetter(level: 2 | 3) {
   const mode = level === 2 ? WAIT_ONLY : "Choose continue for autonomous work and wait for the user's input."

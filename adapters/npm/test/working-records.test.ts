@@ -1,7 +1,8 @@
 import { afterAll, beforeAll, expect, test } from 'bun:test'
 import { execFileSync, spawnSync } from 'node:child_process'
-import { chmod, link, mkdir, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
+import { chmod, link, mkdir, readdir, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import {
   acceptShift,
   acknowledgeWorkerWrite,
@@ -2546,12 +2547,21 @@ test('Short addresses retire even when the requested outline is ambiguous', asyn
   await expect(read('1a')).rejects.toThrow('unavailable')
 }, 15000)
 
-test('Short addresses keep virtual pins attached to their own rows after importing an archive', async () => {
+test('Short addresses keep virtual pins attached to their own rows on an archived page', async () => {
   const { root, path, write, map, read } = await addressing('archived-pin')
   await write('---\narchived: true\ndescription: History\n---\n# Old\nFirst\nRecover the account here.')
-  const paths = [path]
-  const preview = native.query<any>(root, { action: 'shadow-preview', paths })
-  native.query(root, { action: 'shadow-import', paths, revision: preview.revision })
+  // The archive already carries the import receipt from the previous release.
+  const archive = (file: string) => import(pathToFileURL(join(native.plugin, 'archive', file)).href)
+  const { openStore } = await archive('store.mjs')
+  const { contentID } = await archive('records.mjs')
+  const db = openStore(join(root, '.shift/history.db'))
+  try {
+    const managed = [contentID(await realpath(root))]
+    db.transactionSync(() => db.putSync('shadow:' + contentID(path), { path, versions: [], revision: 'imported', managed }))
+  } finally {
+    db.close()
+  }
+  expect(await map()).toContain('[archived]')
   const revision = async () => JSON.parse(await edit(root, { action: 'prepare', path, full: true })).revision
   await edit(root, { action: 'pin', path, revision: await revision(), section: 'Recovery', lines: '7' })
   const check = async () => {

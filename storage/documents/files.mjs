@@ -181,11 +181,9 @@ export function knowledgeContents(history, path) {
   return file ? contents(file) : null
 }
 
-export const cleanupConflict = 'Revision conflict. Preview Shadow Docs cleanup again.'
-
 export const settingsPath = '.shift/settings.toml'
 
-export function checkSettings(root, expected, conflict = cleanupConflict) {
+export function checkSettings(root, expected, conflict = 'Revision conflict. Check the current settings.') {
   const file = physical(root, settingsPath, false)
   if (!file || contents(file) !== expected) throw conflict instanceof Error ? conflict : Error(conflict)
   return file

@@ -13,7 +13,6 @@ export const archiveFiles = [
   'documents/cache.mjs',
   'documents/checkout.mjs',
   'documents/files.mjs',
-  'documents/migration.mjs',
   'documents/operations.mjs',
   'map-entries.mjs',
   'mechanisms.mjs',

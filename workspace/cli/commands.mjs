@@ -24,7 +24,6 @@ import {
   projectView,
   readableMap,
   saveSources,
-  shadowImport,
   sourceInventory,
   sourcePath,
   startupMap,
@@ -104,8 +103,6 @@ export async function execute() {
           'check',
           'uncheck',
           'delete',
-          'clean',
-          'toc',
         ].map(name => [name, { type: 'boolean' }]),
       ),
       ...Object.fromEntries(
@@ -321,65 +318,6 @@ export async function execute() {
     const result = await docsReview(project, selection)
     if (result.conflicts.length) process.exitCode = 1
     return output(result, values.json)
-  }
-  if (key === 'shadow-import' || key === 'shadow-cleanup' || key === 'shadow-toc') {
-    const mode =
-      key === 'shadow-toc' ? 'update' : values.toc ? 'remove' : key === 'shadow-cleanup' ? 'imported' : values.clean ? 'switch' : undefined
-    const result = await shadowImport(project, values.revision, mode)
-    if (values.json || !mode) return output(result, values.json)
-    if (result.tocMode) {
-      const apply = 'sft ' + key + (values.toc ? ' --toc' : '') + ' --revision ' + result.revision
-      return [
-        result.revision ? 'Preview' : 'Applied',
-        result.tocMode + ' — ' + result.blocks + ' contents lists, ' + result.review + ' hints needing review',
-        ...result.documents.flatMap(row =>
-          row.edit
-            ? [
-                row.path + ' — ' + (row.conflicts?.join(', ') ?? row.tocState) + ' at line ' + (row.edit.first + 1),
-                ...row.edit.before
-                  .split(/\r?\n/)
-                  .filter(Boolean)
-                  .map(line => '- ' + line),
-                ...row.edit.replacement
-                  .split(/\r?\n/)
-                  .filter(Boolean)
-                  .map(line => '+ ' + line),
-              ]
-            : row.toc && row.tocState !== 'current'
-              ? [row.path + ' — ' + (row.tocState ?? row.status)]
-              : [],
-        ),
-        result.documents.some(row => row.conflicts)
-          ? 'Resolve conflicts and preview again.'
-          : result.revision && result.blocks
-            ? apply
-            : '',
-      ]
-        .filter(Boolean)
-        .join('\n')
-    }
-    const conflicts = result.documents.filter(row => row.conflicts)
-    return [
-      result.revision ? 'Preview' : 'Applied',
-      result.switching
-        ? `Switch to Shadow Docs at ${JSON.stringify(result.roots)}. The map also includes eligible .mdx and .txt files.`
-        : 'Previously imported Markdown in Shadow Docs',
-      `${result.imported} imports, ${result.comments} shift:summary lines, ${result.review} hints needing review.`,
-      ...result.documents.map(
-        row =>
-          `${row.path} — ${row.conflicts?.join(', ') ?? row.status}, remove ${row.lines.length}, keep ${row.retained.length} markers, review ${row.review.length} hints`,
-      ),
-      'Review retained markers, frontmatter, contents lists and public pins in context. Use --json for details.',
-      conflicts.length
-        ? 'Resolve conflicts and preview again.'
-        : !result.switching && !result.comments
-          ? 'No comments to remove.'
-          : result.revision
-            ? `Apply with sft ${key}${values.clean ? ' --clean' : ''} --revision ${result.revision}`
-            : '',
-    ]
-      .filter(Boolean)
-      .join('\n')
   }
   if (key === 'settings') return output(workspaceSettings(root), values.json)
   let result
