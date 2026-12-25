@@ -23,6 +23,7 @@ const access = {
   'annotation-report': read,
   'annotation-preview': read,
   'annotation-save': create,
+  'glossary-select': write,
   'source-index': read,
   'source-report': read,
   'source-preview': read,

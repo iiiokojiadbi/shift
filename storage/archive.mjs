@@ -14,7 +14,7 @@ import { mapEntries } from './map-entries.mjs'
 import { prepareMechanism } from './mechanisms.mjs'
 import { historyAccess, missingArchive, transact } from './operations.mjs'
 import { draftOperation } from './records.mjs'
-import { prepareSource, sourceIndex, sourceReport } from './sources.mjs'
+import { prepareSource, selectGlossary, sourceIndex, sourceReport } from './sources.mjs'
 import { requireReady } from './sqlite.mjs'
 import { archiveStore, openStore, publishArchive, readStore } from './store.mjs'
 
@@ -280,6 +280,7 @@ export async function archiveCall(path, raw) {
       })
     })
   }
+  if (raw?.action === 'glossary-select') return onArchive(path, raw, store => selectGlossary(path, store, raw))
   if (raw?.action === 'source-index') return onArchive(path, raw, sourceIndex)
   if (raw?.action === 'source-report') return onArchive(path, raw, store => sourceReport(path, store, raw))
   if (raw?.action === 'source-preview' || raw?.action === 'source-save') {

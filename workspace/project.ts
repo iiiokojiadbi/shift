@@ -7,7 +7,7 @@ import { nodeStore, runArchive, startupPort } from '../adapters/npm/store'
 import { guideText, sessionDoctrine, workerContext, type WorkerProfile } from '../core/src/context/instructions'
 import { sessionSnapshot } from '../core/src/context/session'
 import { contextSizes } from '../core/src/context/sizes'
-import { workerAccess } from '../core/src/documents/access'
+import { sourceAccess, workerAccess } from '../core/src/documents/access'
 import { addressTargets } from '../core/src/documents/addresses'
 import { hasManualEntries } from '../core/src/documents/entries'
 import { presentedMap } from '../core/src/documents/map-render'
@@ -16,7 +16,7 @@ import { shadowIndex, shadowInventory } from '../core/src/documents/scan'
 import { join as recordPath, loadProject, type Project, readMapped } from '../core/src/index'
 import { BOARD, decisionPaths, GLOSSARY, KNOWLEDGE, LETTER, NAMES, recordName, SETTINGS } from '../core/src/layout'
 import { isInside, normalize, stripDotPrefix } from '../core/src/paths'
-import { archiveCall, isSaved, readSaved, savedEntries } from '../core/src/project/archive'
+import { archiveCall, hasArchive, isSaved, readSaved, savedEntries } from '../core/src/project/archive'
 import { visibleMap } from '../core/src/project/load'
 import { keepRecordsOut } from '../core/src/project/privacy'
 import { startupRole } from '../core/src/project/role'
@@ -24,7 +24,7 @@ import { parseSettings, projectGlossarySettings } from '../core/src/project/sett
 import { checkGlossary } from '../core/src/records/glossary'
 import { agentName, knowledgeFile } from '../core/src/records/names'
 import { textCounts } from '../core/src/records/owner-budget'
-import { codeMap } from '../core/src/records/sources'
+import { codeMap, type SourceEntry } from '../core/src/records/sources'
 import { ownerForSession } from '../core/src/records/validation'
 import { fileBlock } from '../core/src/texts/prompts'
 import { GUIDE_SECTIONS } from '../core/src/texts/tools'
@@ -387,8 +387,36 @@ export { addDecision, decisionPage } from './decisions'
 export async function exportGlossary(project: Project, expected?: string) {
   const { root, settings, settingsText, set, store } = project
   const file = NAMES.glossary
-  if (set.has('files.glossary')) return { selected: settings.files.glossary, changed: false }
-  const source = await currentText(project, GLOSSARY)
+  const repair = set.has('files.glossary')
+  const unchanged = { selected: settings.files.glossary, changed: false }
+  if (repair && settings.files.glossary !== file) return unchanged
+  const next = repair ? settingsText! : projectGlossarySettings(settingsText ?? '')
+  const parsed = parseSettings(next)
+  if (typeof parsed === 'string' || parsed.settings.files.glossary !== file) throw Error('Check the glossary selection.')
+  const destination = { ...project, settings: parsed.settings }
+  const privateView = { ...project, settings: { ...settings, files: { ...settings.files, glossary: GLOSSARY } } }
+  const canSelect = await workerAccess(destination)(file, false)
+  const canRead = await workerAccess(privateView)(GLOSSARY, false)
+  if (repair && (!canSelect || !canRead)) return unchanged
+  if (!canRead) throw Error('Check the private glossary selection.')
+
+  const archived = await hasArchive(project)
+  const entries = archived ? await archiveCall<SourceEntry[]>(project, { action: 'source-index' }) : []
+  const bindings = entries.filter(row => row.path === GLOSSARY || row.path === file).map(row => [row.id, row.revision])
+  const allowed = sourceAccess(project)
+  const after = sourceAccess(destination)
+  const selected = []
+  let losesAccess = false
+  for (const row of entries) {
+    if (row.path !== GLOSSARY || !(await allowed(row.sources))) continue
+    if (!(await after(row.sources))) losesAccess = true
+    selected.push(row)
+  }
+  if (repair && !selected.length) return unchanged
+  // A previously selected project file could be a manual choice. Only an
+  // explicit revision may attach old checks, and only to an identical copy.
+  const retained = repair && !settings.commit ? (await project.working?.all())?.[file]?.text : undefined
+  const source = retained ?? (await currentText(project, GLOSSARY))
   if (!source?.trim()) throw Error('No private glossary to export.')
   const problem = checkGlossary(source, file)
   if (problem) throw Error(problem)
@@ -402,24 +430,39 @@ export async function exportGlossary(project: Project, expected?: string) {
   }
   await regular(SETTINGS)
   const target = (await regular(file)) ? await archiveCall<string | null>(project, { action: 'glossary-read', file }) : null
-  const conflict = target !== null && target !== source
+  const hiddenSource = 'A source would become private after export. Review the glossary bindings with sft sources before continuing.'
+  const collision = selected.some(row => entries.some(other => other.path === file && other.section === row.section))
+  const different = (repair || target !== null) && target !== source
+  const warning = collision
+    ? 'Resolve the conflicting glossary checks before export. Both copies have a binding for the same term.'
+    : losesAccess
+      ? hiddenSource
+      : different
+        ? 'GLOSSARY.md already has different content. Resolve the conflict before exporting.'
+        : undefined
+  const checks = selected.map(row => row.id)
   const revision = createHash('sha256')
-    .update(JSON.stringify([root, settingsText, source, target]))
+    .update(JSON.stringify([root, settingsText, source, target, bindings, checks, warning]))
     .digest('hex')
-  if (expected === undefined) return { path: file, revision, source, conflict }
+  if (expected === undefined)
+    return {
+      ...(repair ? unchanged : { path: file, source }),
+      revision,
+      conflict: !!warning,
+      checks: checks.length,
+      ...(warning && { warning }),
+      ...(repair && !warning && { action: 'Transfer private checks to the selected glossary with --revision.' }),
+    }
   if (expected !== revision) throw Error('Revision conflict. Preview the glossary again.')
-  if (conflict) throw Error('GLOSSARY.md already has different content. Resolve the conflict before exporting.')
-  const next = projectGlossarySettings(settingsText ?? '')
-  const parsed = parseSettings(next)
-  if (
-    typeof parsed === 'string' ||
-    parsed.settings.files.glossary !== file ||
-    !(await workerAccess({ ...project, settings: parsed.settings })(file, false))
-  )
-    throw Error('Check the glossary selection and other shared paths.')
+  if (warning) throw Error(warning)
+  if (!canSelect) throw Error('Check the glossary selection and other shared paths.')
   const fresh = await loadProject(disk, root)
-  if (fresh.problem || fresh.settingsText !== settingsText || (await currentText(fresh, GLOSSARY)) !== source)
+  if (fresh.problem || fresh.settingsText !== settingsText || (!repair && (await currentText(fresh, GLOSSARY)) !== source))
     throw Error('Revision conflict. Preview the glossary again.')
+  if (archived) {
+    const kept = await keepRecordsOut(fresh, 'history')
+    if ('deny' in kept) throw Error(kept.deny)
+  }
   if (target === null) {
     const temporary = join(root, `.shift-${randomUUID()}.tmp`)
     await writeFile(temporary, source, { flag: 'wx', mode: 0o600 })
@@ -431,6 +474,20 @@ export async function exportGlossary(project: Project, expected?: string) {
   }
   if (!(await regular(file)) || (await archiveCall(project, { action: 'glossary-read', file })) !== source)
     throw Error('Glossary changed during export.')
+  // Creating the file can resolve a previously dangling private alias.
+  if (!(await workerAccess(destination)(file, false))) throw Error('Check the glossary selection and other shared paths.')
+  const visible = sourceAccess(destination)
+  for (const row of selected) if (!(await visible(row.sources))) throw Error(hiddenSource)
+  if (archived)
+    return archiveCall(project, {
+      action: 'glossary-select',
+      settings: settingsText,
+      source,
+      bindings,
+      selected: checks,
+      repair,
+    })
+  if (await hasArchive(fresh)) throw Error('Revision conflict. Preview the glossary again.')
   await store.write(join(root, SETTINGS), next, settingsText)
   return { selected: file, changed: true }
 }

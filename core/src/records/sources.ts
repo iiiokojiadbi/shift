@@ -165,7 +165,7 @@ export async function codeMap(p: Project, paths: string[] = [], point?: string, 
   return codePoints(rows, undefined, filter)
 }
 
-type StartingPoint = { key: string; line: string; direct: boolean; section?: string }
+type StartingPoint = { key: string; line: string; direct: boolean; located: boolean; section?: string }
 export type SourceNotice = { warnings: string[]; points: StartingPoint[]; unavailable?: boolean }
 
 // Warnings apply to overlapping passages, including a parent of the selected
@@ -213,6 +213,7 @@ export async function sourceNotice(p: Project, path: string, text: string, range
           key,
           line,
           section,
+          located: !!lines,
           direct: ranges ? ranges.some(r => r.first === first) : !section,
         })
       }
@@ -226,7 +227,7 @@ export async function sourceNotice(p: Project, path: string, text: string, range
 // Allocate one budget after all successful reads are known. Repeated IDs
 // and overlapping selections must not crowd out a later direct selection.
 export function renderSources(rows: (SourceNotice | undefined)[]) {
-  const seen = new Set<string>()
+  const winners = new Map<string, { index: number; point: StartingPoint }>()
   const warnings = new Set<string>()
   const lines = rows.map(() => [] as string[])
   const omitted = rows.map(() => [] as string[])
@@ -234,12 +235,18 @@ export function renderSources(rows: (SourceNotice | undefined)[]) {
     for (const [i, row] of rows.entries()) {
       if (!row) continue
       for (const item of row.points) {
-        if (item.direct !== direct || seen.has(item.key)) continue
-        seen.add(item.key)
-        if (seen.size <= 3) lines[i]!.push(item.line)
-        else omitted[i]!.push(item.section ?? 'the record')
+        if (item.direct !== direct) continue
+        const prior = winners.get(item.key)?.point
+        // Preserve the first slot, but place a verified link with the
+        // owner that supports it. A nested hit cannot replace a direct one.
+        if (!prior || (prior.direct === direct && item.located && !prior.located)) winners.set(item.key, { index: i, point: item })
       }
     }
+  }
+  let count = 0
+  for (const { index, point } of winners.values()) {
+    if (++count <= 3) lines[index]!.push(point.line)
+    else omitted[index]!.push(point.section ?? 'the record')
   }
   return rows.map((row, i) => {
     if (!row) return ''

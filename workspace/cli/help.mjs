@@ -100,13 +100,7 @@ export const commands = {
     'decisions temporary "Keep the old path" --group Storage --until "Migration is verified"',
   ],
   records: ['[NAME | --knowledge]', 'List or read current Shift records', 0, 1, 'records BOARD.md'],
-  'glossary-export': [
-    '[--revision REV]',
-    'Preview the private glossary or copy reviewed terms to project GLOSSARY.md and select it',
-    0,
-    0,
-    'glossary-export',
-  ],
+  'glossary-export': ['[--revision REV]', 'Preview or export the glossary and its source checks to GLOSSARY.md', 0, 0, 'glossary-export'],
   glossary: ['', 'Read the project glossary', 0, 0, 'glossary'],
   'shadow-import': [
     '[--clean] [--revision REV]',
@@ -344,6 +338,11 @@ export function help(key = '') {
   ].join('\n')
 }
 const examples = {
+  'glossary-export': [
+    'Preview first. After review, run sft glossary-export --revision REV.',
+    'For an earlier export, preview again to find private checks. Transfer them only after comparing both copies.',
+    'Moving checks keeps the original evidence. Use sft sources --review GLOSSARY.md after export.',
+  ],
   sources: [
     'sft sources --review experience:build ./src/check.ts',
     'A match only compares selected evidence. Verify the claim before relying on it.',

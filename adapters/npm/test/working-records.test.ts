@@ -5367,3 +5367,251 @@ test('Managed startup previews recheck a marked file against the proposed conten
   const delivered = (await sessionFiles(await project(root))).find(row => row.name === 'map')
   expect(preview.map).toBe(delivered!.text)
 }, 30000)
+
+test('glossary export keeps an outstanding source check visible', async () => {
+  const { root, path, write } = await addressing('ux-glossary')
+  const cli = queryCli(root)
+  await write('# Setup\n## Delivery\nRead the release definition.')
+  await writeFile(join(root, '.shift/settings.toml'), 'schema_version = 3\n[docs]\ndirs=[]\nshadow=["docs"]\n')
+  await applyText(root, 'glossary', '## Release\nMeans: The live build.\n')
+  const file = join(root, 'release.ts')
+  await writeFile(file, 'export const tag = "live"')
+  const mark = {
+    annotation: 'new',
+    places: [
+      { name: 'glossary', section: 'Release' },
+      { path, section: 'Setup → Delivery' },
+    ],
+  }
+  const preview = JSON.parse(await edit(root, { action: 'prepare', ...mark }))
+  await edit(root, { action: 'annotate', ...mark, revision: preview.revision })
+  const binding = {
+    path: '.shift/GLOSSARY.md',
+    section: 'Release',
+    sources: [{ path: 'release.ts' }],
+    reason: 'Compared the release channel with the term.',
+  }
+  const draft = await saveSources(await project(root), binding)
+  await saveSources(await project(root), binding, draft.revision)
+  const checks = () => JSON.parse(cli('sources', '--review', 'release.ts', '--json')).map((r: { state: string }) => r.state)
+  await writeFile(file, 'export const tag = "staging"')
+  const prior = JSON.parse(cli('sources', 'release.ts', '--json'))[0]
+  expect(checks()).toEqual(['review'])
+  const plan = JSON.parse(cli('glossary-export', '--json'))
+  expect(plan.checks).toBe(1)
+  cli('glossary-export', '--revision', plan.revision)
+  expect(cli('annotations', '--glossary')).toContain('#1')
+  expect(checks()).toEqual(['review'])
+  const after = JSON.parse(cli('sources', 'GLOSSARY.md', '--json'))
+  expect(after).toHaveLength(1)
+  expect(after[0]).toMatchObject({ path: 'GLOSSARY.md', reason: prior.reason, at: prior.at, sources: prior.sources, owner: prior.owner })
+  expect(JSON.parse(cli('sources', '.shift/GLOSSARY.md', '--json'))).toEqual([])
+  const read = () => edit(root, { name: 'glossary', section: 'Release' })
+  expect(await read()).toContain('Recheck sources for glossary → Release')
+  expect(await read()).toContain('[Annotations: #1]')
+  expect(await prepareShift(await project(root))).toContain('Sources: 1 changed')
+  const published = { ...binding, path: 'GLOSSARY.md' }
+  const rev = (await saveSources(await project(root), published)).revision
+  await saveSources(await project(root), published, rev)
+  expect(checks()).toEqual([])
+  expect(JSON.parse(cli('sources', '--json'))).toHaveLength(1)
+  await writeFile(file, 'export const tag = "another"')
+  expect(checks()).toEqual(['review'])
+}, 30000)
+
+test('keep a verified focus when another claim shares its symbol', async () => {
+  const { root, path, write } = await addressing('ux-focus')
+  await write('# Build\n## Alpha\nRun tool for stable.\n## Beta\nRun tool for preview.')
+  await writeFile(join(root, 'tool.ts'), 'export function run(){return 1}')
+  await writeFile(join(root, 'extra.ts'), 'export const v = 1')
+  for (const topic of ['Alpha', 'Beta']) {
+    const binding = {
+      path,
+      section: 'Build → ' + topic,
+      reason: 'Checked the entry point.',
+      sources: [{ path: 'tool.ts', symbol: 'run', focus: true }, ...(topic === 'Alpha' ? [{ path: 'extra.ts' }] : [])],
+    }
+    const draft = await saveSources(await project(root), binding)
+    await saveSources(await project(root), binding, draft.revision)
+  }
+  await writeFile(join(root, 'extra.ts'), 'export const v = 2')
+  for (const topics of [
+    ['Beta', 'Alpha'],
+    ['Alpha', 'Beta'],
+  ]) {
+    const result = await edit(root, { reads: topics.map(section => ({ path, section })) })
+    expect(result).toContain('Recheck sources for ' + path + ' → Build → Alpha')
+    expect(result).not.toContain('Alpha → tool.ts L1')
+    expect(result).toContain('Beta → tool.ts L1 run')
+    expect(result.match(/tool\.ts/g)).toHaveLength(1)
+    expect(result).not.toContain('more. Read')
+  }
+}, 30000)
+
+async function glossaryChecks(label: string) {
+  const { root } = await addressing(label)
+  const cli = queryCli(root)
+  const settings = join(root, '.shift/settings.toml')
+  const original = 'schema_version = 3\n[docs]\ndirs=[]\nshadow=["docs"]\n'
+  const active = original + '[files]\nglossary="GLOSSARY.md"\n'
+  await writeFile(settings, original)
+  const text = '## Release\nMeans: The live build.\n\n## Other\nMeans: Another build.\n'
+  await applyText(root, 'glossary', text)
+  const target = join(root, 'GLOSSARY.md')
+  const code = join(root, 'release.ts')
+  await writeFile(code, 'export const channel = "live"')
+  const bind = async (path: string, section = 'Release', source = 'release.ts') => {
+    const data = { path, section, reason: 'Inspected ' + path, sources: [{ path: source }] }
+    const preview = await saveSources(await project(root), data)
+    await saveSources(await project(root), data, preview.revision)
+  }
+  const preview = () => JSON.parse(cli('glossary-export', '--json'))
+  const publish = (revision: string) => JSON.parse(cli('glossary-export', '--json', '--revision', revision))
+  const checks = () => JSON.parse(cli('sources', '--json'))
+  const prior = '.shift/GLOSSARY.md'
+  await bind(prior)
+  return { root, settings, original, active, text, target, code, bind, preview, publish, checks, prior, cli }
+}
+
+test('glossary export fences competing checks and keeps a matched term sensitive to later source edits', async () => {
+  const { root, preview, publish, checks, prior, bind, code, target, cli } = await glossaryChecks('export-current')
+  const outdated = preview()
+  await bind(prior, 'Other')
+  expect(() => publish(outdated.revision)).toThrow('Revision conflict')
+  await expect(readFile(target, 'utf8')).rejects.toThrow()
+  expect(publish(preview().revision).transferred).toBe(2)
+  expect(checks().map((row: { state: string }) => row.state)).toEqual(['match', 'match'])
+  await writeFile(code, 'export const channel = "preview"')
+  expect(JSON.parse(cli('sources', '--review', 'release.ts', '--json'))).toHaveLength(2)
+  const read = await registerSub(await project(root, 'reader')).run(
+    TOOLS.find(t => t.name === 'shift_read')!,
+    { name: 'glossary', section: 'Release' },
+  )
+  expect(read).toMatchObject({ result: expect.stringContaining('Recheck sources for glossary → Release') })
+  expect(preview()).toEqual({ selected: 'GLOSSARY.md', changed: false })
+}, 30000)
+
+test('glossary export recovers older checks only on explicit review of matching copies', async () => {
+  const { settings, active, target, code, text, preview, publish, checks, original, root, cli } = await glossaryChecks('export-legacy')
+  await writeFile(code, 'export const channel = "dev"')
+  await writeFile(target, text)
+  await writeFile(settings, original + '[files]\nglossary="terms.md"\n')
+  await writeFile(join(root, 'terms.md'), text)
+  expect(preview()).toEqual({ selected: 'terms.md', changed: false })
+  expect(checks()).toEqual([])
+  await writeFile(settings, active)
+  const plan = preview()
+  expect(plan).toMatchObject({ selected: 'GLOSSARY.md', changed: false, checks: 1, conflict: false })
+  expect(plan.source).toBeUndefined()
+  expect(checks()).toEqual([])
+  await writeFile(target, text.replace('live', 'different'))
+  expect(() => publish(plan.revision)).toThrow('Revision conflict')
+  expect(preview().conflict).toBe(true)
+  expect(() => publish(preview().revision)).toThrow('different content')
+  expect(checks()).toEqual([])
+  await writeFile(target, text)
+  expect(publish(preview().revision).transferred).toBe(1)
+  expect(await readFile(settings, 'utf8')).toBe(active)
+  expect(checks()).toMatchObject([{ state: 'review', path: 'GLOSSARY.md' }])
+  expect(JSON.parse(cli('sources', '--review', 'release.ts', '--json'))).toHaveLength(1)
+  expect(preview()).toEqual({ selected: 'GLOSSARY.md', changed: false })
+}, 30000)
+
+test('glossary export refuses duplicate owners and leaves both original claims intact', async () => {
+  const { settings, active, original, target, text, preview, publish, checks, bind, prior } = await glossaryChecks('export-collision')
+  await writeFile(target, text)
+  await writeFile(settings, active)
+  await bind('GLOSSARY.md')
+  const current = checks()
+  expect(preview().conflict).toBe(true)
+  expect(() => publish(preview().revision)).toThrow('conflicting glossary checks')
+  expect(checks()).toEqual(current)
+  await writeFile(settings, original)
+  expect(() => publish(preview().revision)).toThrow('conflicting glossary checks')
+  expect(await readFile(settings, 'utf8')).toBe(original)
+  expect(checks()).toMatchObject([{ path: prior, reason: 'Inspected ' + prior }])
+}, 30000)
+
+test('glossary export omits restricted sources and rechecks visibility on each preview', async () => {
+  const { root, prior, settings, original, preview, publish, checks, bind } = await glossaryChecks('export-filtered')
+  await writeFile(join(root, 'restricted.ts'), 'unavailable later')
+  await bind(prior, 'Other', 'restricted.ts')
+  const before = preview()
+  expect(before.checks).toBe(2)
+  await writeFile(settings, original + '[files]\nalways=["restricted.ts"]\n')
+  expect(() => publish(before.revision)).toThrow('Revision conflict')
+  const allowed = preview()
+  expect(allowed.checks).toBe(1)
+  expect(JSON.stringify(allowed)).not.toContain('restricted.ts')
+  expect(publish(allowed.revision).transferred).toBe(1)
+  expect(checks()).toMatchObject([{ section: 'Release', path: 'GLOSSARY.md' }])
+  expect(preview()).toEqual({ selected: 'GLOSSARY.md', changed: false })
+}, 30000)
+
+test('glossary export warns if its destination would hide a dependency', async () => {
+  const { target, text, prior, bind, preview, publish, checks } = await glossaryChecks('export-self')
+  await writeFile(target, text)
+  await bind(prior, 'Other', 'GLOSSARY.md')
+  const planned = preview()
+  expect(planned).toMatchObject({ checks: 2, conflict: true })
+  expect(() => publish(planned.revision)).toThrow('would become private')
+  expect(checks()).toHaveLength(2)
+}, 30000)
+
+test('glossary export creates missing settings without losing archived checks', async () => {
+  const { settings, preview, publish, checks } = await glossaryChecks('export-default')
+  await rm(settings)
+  const plan = preview()
+  expect(plan.checks).toBe(1)
+  await expect(readFile(settings, 'utf8')).rejects.toThrow()
+  expect(publish(plan.revision).transferred).toBe(1)
+  expect(await readFile(settings, 'utf8')).toContain('glossary = "GLOSSARY.md"')
+  expect(checks()).toMatchObject([{ path: 'GLOSSARY.md', state: 'match' }])
+}, 30000)
+
+test('glossary export rechecks private aliases after creating the destination', async () => {
+  const { root, settings, original, preview, publish, checks, prior } = await glossaryChecks('export-alias')
+  const config = original + '[files]\nalways=["extra.md"]\n'
+  await writeFile(settings, config)
+  const alias = join(root, 'extra.md')
+  await symlink('GLOSSARY.md', alias)
+  expect(() => publish(preview().revision)).toThrow('glossary selection')
+  expect(await readFile(settings, 'utf8')).toBe(config)
+  expect(checks()).toMatchObject([{ path: prior }])
+  await rm(alias)
+  expect(publish(preview().revision).transferred).toBe(1)
+  expect(checks()).toMatchObject([{ path: 'GLOSSARY.md' }])
+}, 30000)
+
+test('glossary export protects source history before copying or repairing', async () => {
+  const { root, settings, original, active, preview, publish, prior, target, text, checks } = await glossaryChecks('export-git')
+  execFileSync('git', ['init', '-q', root])
+  await writeFile(join(root, prior), text)
+  await writeFile(settings, 'commit=true\n' + original)
+  const ignore = join(root, '.gitignore')
+  await writeFile(ignore, '!.shift/history.db\n')
+  expect(() => publish(preview().revision)).toThrow('could not be excluded')
+  await expect(readFile(target, 'utf8')).rejects.toThrow()
+  expect(checks()).toMatchObject([{ path: prior }])
+  await writeFile(target, text)
+  await writeFile(settings, 'commit=true\n' + active)
+  expect(() => publish(preview().revision)).toThrow('could not be excluded')
+  expect(checks()).toEqual([])
+  await rm(ignore)
+  expect(publish(preview().revision).transferred).toBe(1)
+  expect(checks()).toMatchObject([{ path: 'GLOSSARY.md' }])
+}, 30000)
+
+test('glossary export rechecks source aliases resolved by the new file', async () => {
+  const { settings, original, prior, code, preview, publish, checks } = await glossaryChecks('export-source-alias')
+  await rm(code)
+  await symlink('GLOSSARY.md', code)
+  expect(checks()).toMatchObject([{ path: prior, state: 'review' }])
+  expect(() => publish(preview().revision)).toThrow('would become private')
+  expect(await readFile(settings, 'utf8')).toBe(original)
+  expect(checks()).toMatchObject([{ path: prior, state: 'review' }])
+  await rm(code)
+  await writeFile(code, 'export const channel = "dev"')
+  expect(publish(preview().revision).transferred).toBe(1)
+  expect(checks()).toMatchObject([{ path: 'GLOSSARY.md', state: 'review' }])
+}, 30000)
