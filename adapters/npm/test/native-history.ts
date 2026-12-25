@@ -44,7 +44,7 @@ export async function historyRuntime() {
   }
   function seed(root: string, letter: string, board: string) {
     const about = '---\ndescription: Saved fixture\nresult: shifted\nafter: wait\n---'
-    const id = query<string>(root, { action: 'begin', key: 'fixture', about, files: { 'letter.md': letter, 'board.md': board } })
+    const id = query<string>(root, { action: 'begin', key: 'fixture', about, files: { letter: letter, board: board } })
     query(root, { action: 'finish', id, state: 'complete', about, limit: 30 })
     return id
   }

@@ -1,9 +1,11 @@
 import {
-  atPlaces,
   BOARD,
   BOARD_MAX_LINES,
   BOARD_SECTIONS,
+  DECISIONS,
+  DECISIONS_SECTION,
   DIR,
+  GLOSSARY,
   KINDS,
   KNOWLEDGE,
   KNOWLEDGE_GROUPS,
@@ -11,7 +13,6 @@ import {
   knowledgeGroup,
   LETTER_SECTIONS,
   NAMES,
-  OWNER_SECTION,
   SETTINGS,
 } from '../layout'
 import {
@@ -45,19 +46,13 @@ export function checkLetter(text: string): string | null {
 
 // The records against the previous shift's snapshot; a refusal names the files at the places the settings give.
 export function checkWork(work: Work, project: Pick<Project, 'settings' | 'problem'>): string | null {
-  const problem = checkRecords(work, project)
-
-  return problem === null ? null : atPlaces(problem, project.settings.files)
-}
-
-function checkRecords(work: Work, project: Pick<Project, 'settings' | 'problem'>): string | null {
   const settingsProblem = checkSettings(project)
   if (settingsProblem !== null) return settingsProblem
   const boardProblem = checkBoard(work.board)
   if (boardProblem !== null) return boardProblem
 
-  const ownerProblem = checkOwner(work.owner)
-  if (ownerProblem !== null) return ownerProblem
+  const decisionsProblem = checkDecisions(work.decisions)
+  if (decisionsProblem !== null) return decisionsProblem
 
   for (const file of work.knowledge) {
     const problem = checkKnowledge(file)
@@ -73,20 +68,19 @@ function checkRecords(work: Work, project: Pick<Project, 'settings' | 'problem'>
 // After the agent wrote one record: only the checks of that file, so a broken record is seen as it is written, not
 // hundreds of K later at the shift. `path` is from the project's root; null for a file that is not a record.
 export function checkWritten(path: string, work: Work, project: Pick<Project, 'settings' | 'problem'>): string | null {
-  const { files } = project.settings
   const [dir, name = '', rest] = path.split('/').slice(1)
   const inShift = path.startsWith(`${DIR}/`)
   let problem: string | null = null
   if (path === SETTINGS) problem = checkSettings(project)
   else if (path === BOARD) problem = checkBoard(work.board)
-  else if (path === files.owner) problem = checkOwner(work.owner)
-  else if (path === files.glossary) problem = checkGlossary(work.glossary, 'glossary')
+  else if (path === DECISIONS) problem = checkDecisions(work.decisions)
+  else if (path === GLOSSARY) problem = checkGlossary(work.glossary, 'glossary')
   else if (inShift && dir === NAMES.knowledge && rest === undefined && name.endsWith('.md')) {
     const file = work.knowledge.find(each => each.name === name)
     problem = file === undefined ? null : checkKnowledge(file)
   }
 
-  return problem === null ? null : atPlaces(problem, files)
+  return problem
 }
 
 function checkSettings(project: Pick<Project, 'problem'>): string | null {
@@ -95,7 +89,7 @@ function checkSettings(project: Pick<Project, 'problem'>): string | null {
 
 export function checkBoard(board: string): string | null {
   const headings = sections(board)
-  const misplaced = headings.has('User decisions') ? 'User decisions' : OWNER_SECTION
+  const misplaced = headings.has('User decisions') ? 'User decisions' : DECISIONS_SECTION
   if (headings.has(misplaced)) {
     return `The board has an "## ${misplaced}" section. Move project-wide rules to the decisions record. Move case-specific decisions to their Shift cards. Then remove the section from the board and call again.`
   }
@@ -120,7 +114,7 @@ export function decisionScope(line: string) {
 }
 
 // Select only the delivered copy. Keep the original record intact for edits and snapshots.
-export function ownerForSession(text: string, role: 'main' | 'worker', compact = false) {
+export function decisionsForSession(text: string, role: 'main' | 'worker', compact = false) {
   const lines = text.split('\n')
   const selected: string[] = []
   let heading: string | undefined
@@ -150,13 +144,13 @@ export function ownerForSession(text: string, role: 'main' | 'worker', compact =
   return selected.some(line => line.trim().startsWith('- ')) ? selected.join('\n') : 'none'
 }
 
-export function checkOwner(owner: string | null): string | null {
-  if (owner === null) return `No decisions: create it with the user's decisions every new main chat needs to know, or "none".`
-  if (owner.trim() === '') return `decisions is empty. No decisions yet — write "none".`
-  const general = dated('decisions', owner, "The user's decisions have no dates: a newer word rewrites the older line.")
+export function checkDecisions(decisions: string | null): string | null {
+  if (decisions === null) return `No decisions: create it with the user's decisions every new main chat needs to know, or "none".`
+  if (decisions.trim() === '') return `decisions is empty. No decisions yet — write "none".`
+  const general = dated('decisions', decisions, "The user's decisions have no dates: a newer word rewrites the older line.")
   if (general) return general
 
-  const lines = owner.split('\n').map(line => line.trim())
+  const lines = decisions.split('\n').map(line => line.trim())
   if (lines.filter(line => line && !/^#{1,2} /.test(line)).join('\n') === 'none') return null
   let rules = 0
   for (let index = 0; index < lines.length; index++) {
@@ -268,13 +262,13 @@ export function recordProblem(name: string, text: string) {
   switch (name) {
     case NAMES.board:
       return checkBoard(text)
-    case NAMES.owner:
-      return checkOwner(text)
+    case NAMES.decisions:
+      return checkDecisions(text)
     case NAMES.glossary:
       return checkGlossary(text, 'glossary')
     case NAMES.letter:
       return checkLetter(text)
-    case NAMES.shift:
+    case NAMES.map:
       return null
     default:
       return checkKnowledge({ name: name.slice('knowledge/'.length), text })

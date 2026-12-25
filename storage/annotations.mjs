@@ -3,13 +3,14 @@
 import { randomUUID } from 'node:crypto'
 import { realpathSync } from 'node:fs'
 import { dirname } from 'node:path'
+import { agentName, GLOSSARY } from './documents/anchors.mjs'
 import { checkSettings, contents, glossaryText, physical } from './documents/files.mjs'
 import { contentID } from './records.mjs'
 import { compare, measurements, selector } from './sources.mjs'
 
 const key = 'meta:annotations'
 const creations = 'meta:annotation-creations'
-const glossaryKey = '.shift/GLOSSARY.md'
+
 const conflict = 'Annotation or evidence changed.'
 const rejected = () => Object.assign(Error(conflict), { code: 'ANNOTATION_CONFLICT' })
 const records = store => store?.proof(key) ?? { sequence: 0, rows: [] }
@@ -20,22 +21,20 @@ export function annotationIndex(store) {
   return records(store).rows.map(({ id, revision, places }) => ({ id, revision, paths: places.map(item => item.target.path) }))
 }
 
-function snapshot(db, store, { working, glossary }) {
+function snapshot(db, store) {
   const files = new Map()
   return (path, whole = false) => {
     const cacheKey = JSON.stringify([path, whole])
     if (!files.has(cacheKey)) {
       let text = null
       try {
-        const term = path === glossaryKey
-        const filePath = term ? glossary?.path : path
-        const archived = term ? glossary?.working : working && path.startsWith('.shift/knowledge/')
-        const internal = archived && store?.working.get(path.slice(7))
-        if (internal) text = whole ? contentID(internal.text) : internal.text
-        else if (whole) {
-          const file = physical(tree(db), filePath, false)
+        if (path === GLOSSARY || path.startsWith('.shift/knowledge/')) {
+          const internal = store?.working.get(agentName(path.slice(7)))
+          if (internal) text = whole ? contentID(internal.text) : internal.text
+        } else if (whole) {
+          const file = physical(tree(db), path, false)
           if (file) text = contents(file, undefined, true)
-        } else text = glossaryText(db, filePath)
+        } else text = glossaryText(db, path)
       } catch {
         // Preserve unresolved selectors even when a file becomes unreadable.
       }
@@ -118,7 +117,7 @@ export function prepareAnnotation(db, store, request) {
   for (const target of places) {
     const { path } = target
     const knowledge = /^\.shift\/knowledge\/[^/\\]+\.md$/.test(path)
-    selector(knowledge || path === glossaryKey ? { ...target, path: path.slice(7) } : target)
+    selector(knowledge || path === GLOSSARY ? { ...target, path: path === GLOSSARY ? 'glossary.md' : path.slice(7) } : target)
     const whole = wholeFile(target)
     const source = read(path, whole)
     if (source == null) throw Error('Missing, linked or unreadable place.')

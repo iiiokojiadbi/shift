@@ -2,7 +2,7 @@ import type { TestBody } from 'claude-code/testing'
 import { expect, mock, test } from 'claude-code/testing'
 import { growthOf, MOD_HOST, SHIFT_NOW, shiftFill } from '../../../core/src/index'
 import { archiveFixture, emptyArchive } from '../../../core/test/archive-fixture'
-import { BOARD, EXPERIENCE_EDITS, LETTER, OWNER } from '../../../core/test/data'
+import { BOARD, DECISIONS, EXPERIENCE_EDITS, LETTER } from '../../../core/test/data'
 import { claudeStore, projectOf } from '../hooks/disk'
 import { directRefusal } from '../hooks/handover'
 
@@ -60,6 +60,9 @@ function stubSession(
       rateLimits: [],
     },
   }))
+  const seed = () =>
+    [...files].filter(([path]) => /^\/proj\/\.shift\/(board|letter|decisions|glossary|map|knowledge\/[^/]+\.md)$/.test(path))
+
   on('fs.write', (_$: unknown, e: { path: string; text: string }) => {
     files.set(e.path, e.text)
     return { value: undefined }
@@ -72,14 +75,16 @@ function stubSession(
   on('fs.stat', (_$, { path }) => {
     const text = files.get(path)
     if (path === '/proj/docs/board-link.md')
-      return { value: { kind: 'file', size: 0, mtimeMs: 0, isLink: true, realPath: '/proj/.shift/BOARD.md' } }
+      return { value: { kind: 'file', size: 0, mtimeMs: 0, isLink: true, realPath: '/proj/.shift/board' } }
     if (text !== undefined) return { value: { kind: 'file', size: text.length, mtimeMs: 0, isLink: false, realPath: path } }
     if ([...files.keys()].some(file => file.startsWith(`${path}/`)))
       return { value: { kind: 'dir', size: 0, mtimeMs: 0, isLink: false, realPath: path } }
     return { deny: `ENOENT: ${path}` }
   })
   on('fs.exists', (_$: unknown, e: { path: string }) => ({
-    value: [...files.keys()].some(path => path === e.path || path.startsWith(`${e.path}/`)),
+    value:
+      (e.path === '/proj/.shift/history.db' && !!seed().length) ||
+      [...files.keys()].some(path => path === e.path || path.startsWith(`${e.path}/`)),
   }))
   on('fs.list', (_$: unknown, e: { path: string }) => {
     const names = new Set<string>()
@@ -117,6 +122,21 @@ function stubSession(
     if (input.action === 'context-put') {
       archive.contexts.push(input)
       throw new Error('Context observation failed.')
+    }
+    if (input.action === 'working-list' && seed().length) {
+      const fixture = Object.fromEntries(
+        seed().map(([path, text]) => [
+          path.slice(13).replace(/^knowledge\/([a-z]+)-(.+)\.md$/, '$1:$2'),
+          { revision: String(text.length), text },
+        ]),
+      )
+      yield {
+        stream: 'stdout',
+        text: JSON.stringify(
+          input.key === 'with-links' ? { records: { ...fixture, ...archive.working }, links: [] } : { ...fixture, ...archive.working },
+        ),
+      }
+      return { value: { code: 0, signal: null } }
     }
     const text = archiveFixture(archive, request.input ?? '')
     if (archive.entries.length || archive.working) files.set('/proj/.shift/history.db', '')
@@ -161,16 +181,16 @@ function stubSession(
 function project(): Map<string, string> {
   return new Map([
     ['/proj/.shift/settings.toml', 'schema_version = 4'],
-    ['/proj/.shift/letter.md', LETTER],
-    ['/proj/.shift/BOARD.md', BOARD],
-    ['/proj/.shift/USER.md', OWNER],
+    ['/proj/.shift/letter', LETTER],
+    ['/proj/.shift/board', BOARD],
+    ['/proj/.shift/decisions', DECISIONS],
     ['/proj/.shift/knowledge/experience-edits.md', EXPERIENCE_EDITS],
   ])
 }
 
 test('numbered letter edits use the registered tool and return only the saved revision', async ($, on) => {
   const files = project()
-  files.delete('/proj/.shift/letter.md')
+  files.delete('/proj/.shift/letter')
   stubSession(on, files)
   const tool = 'mcp__shift__shift_record'
   const name = 'letter'
@@ -189,7 +209,7 @@ test('a legacy saved file selector cannot silently return a different record', a
     tool: 'mcp__shift__shift_history',
     action: 'read',
     id: 's-0000000000000001',
-    file: 'BOARD.md',
+    file: 'board',
   } as never)
   expect(response.deny).toContain('Use name')
 })
@@ -219,7 +239,7 @@ test('the hook preserves misplaced hint batches and short addresses for rejectio
 
 test('batched reads through the host keep event metadata out of tool arguments', async ($, on) => {
   const files = project()
-  files.delete('/proj/.shift/letter.md')
+  files.delete('/proj/.shift/letter')
   files.set('/proj/docs/a.md', '# Reference\n## Usage\nFirst\n## Related\nSecond\n')
   stubSession(on, files)
   const tool = 'mcp__shift__shift_record'
@@ -263,11 +283,11 @@ test('the shift tool snapshots the letter and the project records, and accepts o
   })
   expect(answer.deny).toBeUndefined()
   expect(String(answer.result)).toContain('Shift accepted')
-  expect(archive.entries[0]?.files['letter.md']).toBe(LETTER)
-  expect(archive.entries[0]?.files['board.md']).toBe(BOARD)
+  expect(archive.entries[0]?.files['letter']).toBe(LETTER)
+  expect(archive.entries[0]?.files['board']).toBe(BOARD)
   expect(Object.keys(archive.entries[0]?.files ?? {})).not.toContain('tasks/tests/track.md')
-  expect(archive.entries[0]?.files['OWNER.md']).toBe(OWNER)
-  expect(archive.entries[0]?.files['knowledge/experience-edits.md']).toBe(EXPERIENCE_EDITS)
+  expect(archive.entries[0]?.files['decisions']).toBe(DECISIONS)
+  expect(archive.entries[0]?.files['experience:edits']).toBe(EXPERIENCE_EDITS)
   expect(archive.entries[0]?.about).toContain('result: pending')
   expect(archive.entries[0]?.about).toContain('review: no_changes_needed')
 
@@ -282,7 +302,7 @@ test('the shift tool snapshots the letter and the project records, and accepts o
 test('the shift tool refuses without a board or a letter', async ($, on) => {
   const files = new Map([
     ['/proj/.shift/settings.toml', 'schema_version = 4'],
-    ['/proj/.shift/letter.md', LETTER],
+    ['/proj/.shift/letter', LETTER],
   ])
   stubSession(on, files)
   mock.clock(on, { now: AT })
@@ -352,8 +372,8 @@ test('continue: after the turn the history is let go with the hold, and the lett
   expect(submitted[0]).not.toContain('.shift/tasks/')
   expect(submitted[0]).not.toContain('«тесты зеленые перед коммитом»')
   expect(submitted[0]).not.toContain('knowledge/experience-edits.md')
-  expect(archive.entries[0]?.files['SHIFT.md']).toBeUndefined()
-  expect(archive.entries[0]?.files['knowledge/experience-edits.md']).toBe(EXPERIENCE_EDITS)
+  expect(archive.entries[0]?.files['map']).toBeUndefined()
+  expect(archive.entries[0]?.files['experience:edits']).toBe(EXPERIENCE_EDITS)
   expect(submitted[0]).not.toContain('third replacement')
   expect(archive.entries[0]?.files['summary.md']).toBeUndefined()
   expect(archive.entries[0]?.about).not.toContain('summary_chars:')
@@ -574,14 +594,14 @@ test("the user's message while a shift is under way is held and goes after the l
   })
   await $.turn.complete({ turnId: 't1', answer: 'ok', durationMs: 1, isAborted: false, reason: 'answer' })
   // Typed after the turn that shifted ended, before the history is let go: the engine would run it first.
-  const typed = await $.prompt.submit({ text: 'OWNER WORDS', origin: { kind: 'composer' }, wait: false })
+  const typed = await $.prompt.submit({ text: 'DECISIONS WORDS', origin: { kind: 'composer' }, wait: false })
   expect(typed).toEqual({ drop: expect.stringContaining('waits for the shift') })
   expect(submitted).toEqual([])
   await clock.advance(1500)
 
   expect(submitted).toHaveLength(1)
   expect(submitted[0]).toContain('Shift done')
-  expect(submitted[0]).toEndWith('OWNER WORDS')
+  expect(submitted[0]).toEndWith('DECISIONS WORDS')
   // The shift is over: the next message goes as it is.
   await $.prompt.submit({ text: 'NEXT', origin: { kind: 'composer' }, wait: false })
   expect(submitted.at(-1)).toBe('NEXT')
@@ -716,7 +736,7 @@ test("wait: the letter rides along with the user's next prompt, once", async ($,
     expect.stringContaining('waiting for you, the letter goes with your next message'),
     'entered: a notification',
     'entered: owner speaks',
-    expect.stringContaining('went with your message: letter.md, BOARD.md — '),
+    expect.stringContaining('went with your message: letter, board — '),
     'entered: owner again',
   ])
   expect(logs.some(line => line.startsWith('status:'))).toBe(false)
@@ -732,7 +752,7 @@ test('an SDK-origin prompt in a terminal keeps the full waiting letter and its r
     id: ID,
     about: '---\ndescription: Saved SDK fixture\nresult: shifted\nafter: wait\n---',
     state: 'complete',
-    files: { 'board.md': BOARD, 'letter.md': LETTER.replace('HOLD-THIS', `${large}LAST-LINE-OF-WAITING-LETTER`) },
+    files: { board: BOARD, letter: LETTER.replace('HOLD-THIS', `${large}LAST-LINE-OF-WAITING-LETTER`) },
   })
   archive.waiting.sess = ID
   files.set('/proj/.shift/history.db', '')
@@ -803,7 +823,7 @@ test('precompute guides only the main summary and leaves the stretch and session
   const original = await block()
   expect(original).toContain('decisions')
   files.set('/proj/.shift/settings.toml', 'schema_version = 4')
-  files.set('/proj/.shift/USER.md', '# Owner decisions\n\n## Scope\n\n- FRESH RULE')
+  files.set('/proj/.shift/decisions', '# Owner decisions\n\n## Scope\n\n- FRESH RULE')
   tokens = 250_000
   await $.session.compact({ trigger: 'precompute', messages, instructions: 'prior' })
   await $.session.compact({ trigger: 'precompute', messages, instructions: 'child', agentId: 'child' })
@@ -822,7 +842,7 @@ test('precompute guides only the main summary and leaves the stretch and session
 
 test('automatic installation without a new compact call needs both cause and a stored main boundary', async ($, on) => {
   const files = project()
-  files.delete('/proj/.shift/letter.md')
+  files.delete('/proj/.shift/letter')
   let tokens = 20_000
   const archive = stubSession(on, files, [], () => tokens, 0, [], undefined, 1_000_000)
   archive.letterState = 'changed'
@@ -978,7 +998,7 @@ test('after Edit and Write the live map follows and warnings come with the next 
   expect(files.get('/proj/docs/a.md')).not.toContain('<!-- toc -->')
   const map = await $.tool.call({ tool: 'mcp__shift__shift_read', name: 'map' })
   expect(String(map.result)).toContain('docs/a.md')
-  expect(files.has('/proj/.shift/SHIFT.md')).toBe(false)
+  expect(files.has('/proj/.shift/map')).toBe(false)
   const written = await $.tool.call({ tool: 'Write', file_path: '/proj/src/x.ts', content: '// docs/gone.md', agentId: 'child' } as never)
   expect(written.context).toBeUndefined()
   await $.tool.call({
@@ -1037,12 +1057,12 @@ test('a shell interval cannot establish authorship of record changes', async ($,
   const bash = () => $.tool.call({ tool: 'Bash', command: 'x' } as never)
 
   await bash()
-  edit = () => files.set('/proj/.shift/USER.md', `${OWNER}\n- confirmed\n  Permanent`)
+  edit = () => files.set('/proj/.shift/decisions', `${DECISIONS}\n- confirmed\n  Permanent`)
   expect(String((await bash()).context)).toContain('decisions` changed')
-  edit = () => files.set('/proj/.shift/BOARD.md', '## Goal\nthe mod')
+  edit = () => files.set('/proj/.shift/board', '## Goal\nthe mod')
   expect(String((await bash()).context)).toContain('`board`: The board lacks sections')
   edit = null
-  files.set('/proj/.shift/USER.md', `${OWNER}\n- by the user's hand\n  Permanent`)
+  files.set('/proj/.shift/decisions', `${DECISIONS}\n- by the user's hand\n  Permanent`)
   const outside = String((await bash()).context)
   expect(outside).toContain('`decisions` changed outside your tools')
   expect(outside).not.toContain('board')
@@ -1062,7 +1082,7 @@ test('/unshift hands the last saved letter and current board to a fresh session'
     id: ID,
     state: 'complete',
     about: '---\ndescription: Old shift\n---',
-    files: { 'letter.md': LETTER, 'board.md': BOARD },
+    files: { letter: LETTER, board: BOARD },
   })
   archive.waiting.sess = ID
   const clock = mock.clock(on, { now: AT })
@@ -1117,7 +1137,7 @@ test('a shift accepted before the restore timer suppresses the wake but keeps ty
     id: ID,
     state: 'complete',
     about: '---\ndescription: Old shift\n---',
-    files: { 'letter.md': LETTER, 'board.md': BOARD },
+    files: { letter: LETTER, board: BOARD },
   })
   const clock = mock.clock(on, { now: AT })
   const submitted: string[] = []
@@ -1137,7 +1157,7 @@ test('a shift accepted before the restore timer suppresses the wake but keeps ty
     })
     expect(result.context?.[0]).toContain('fixing tests')
   }
-  files.set('/proj/.shift/letter.md', LETTER.replace('fixing tests', 'Current snapshot'))
+  files.set('/proj/.shift/letter', LETTER.replace('fixing tests', 'Current snapshot'))
   await $.tool.call({ tool: 'mcp__shift__shift', after: 'continue', review: 'updated' })
   await clock.advance(200)
   expect(submitted).toEqual([])
@@ -1282,13 +1302,13 @@ test('a terminal worker receives the shared records, including after compaction'
   expect(files.size).toBe(1)
   expect((await $.prompt.submit({ text: 'Read this.', origin: { kind: 'composer' }, wait: false })).text).toBe('Read this.')
 
-  files.set('/proj/.shift/BOARD.md', BOARD)
+  files.set('/proj/.shift/board', BOARD)
   files.set('/proj/.shift/settings.toml', 'schema_version = 4')
-  files.set('/proj/.shift/USER.md', '- Shared decisions.\n  Permanent\n- Lead rule\n  Permanent main\n- Helper rule\n  Permanent worker')
+  files.set('/proj/.shift/decisions', '- Shared decisions.\n  Permanent\n- Lead rule\n  Permanent main\n- Helper rule\n  Permanent worker')
   const initial = (await compose()).sections
   expect(initial[1]?.text).toContain('Shared decisions.')
-  files.set('/proj/.shift/GLOSSARY.md', 'Shared term.')
-  files.set('/proj/.shift/SHIFT.md', '# Current map')
+  files.set('/proj/.shift/glossary', 'Shared term.')
+  files.set('/proj/.shift/map', '# Current map')
   const before = [...files]
   expect((await compose()).sections).toEqual(initial)
   const ask = async () => (await $.prompt.submit({ text: 'go', origin: { kind: 'composer' }, wait: false })).context?.join(' ') ?? ''
@@ -1320,7 +1340,7 @@ test('a terminal worker receives the shared records, including after compaction'
   expect([...files]).toEqual(before)
 
   await $.session.compact({ trigger: 'auto', messages: [{ role: 'user', text: 'long history', toolUses: [] }] })
-  files.set('/proj/.shift/SHIFT.md', '# Map after compaction')
+  files.set('/proj/.shift/map', '# Map after compaction')
   const compacted = (await compose()).sections.map(section => section.text).join('\n')
   expect(compacted).toContain('# Map after compaction')
   expect(compacted).not.toContain('Project knowledge updated')
@@ -1352,7 +1372,7 @@ test('a context observation failure leaves the prepared Claude sections in place
   expect(archive.contexts).toEqual([
     {
       action: 'context-put',
-      glossaryPath: '.shift/GLOSSARY.md',
+      glossaryPath: '.shift/glossary',
       host: 'claude-code',
       session: 'sess',
       role: 'main',
@@ -1366,7 +1386,7 @@ test('a context observation failure leaves the prepared Claude sections in place
 
 test('an interactive native child retains worker access when terminal lookup is inconclusive', async ($, on) => {
   const files = project()
-  files.set('/proj/.shift/SHIFT.md', '# Child map')
+  files.set('/proj/.shift/map', '# Child map')
   stubSession(on, files, [], undefined, undefined, undefined, undefined, undefined, 'manual', {
     env: { HC_TERMINAL_ID: 'invalid terminal' },
   })
@@ -1380,8 +1400,8 @@ test('an interactive native child retains worker access when terminal lookup is 
 
 test('native startup adds a filtered snapshot without requiring composition', async ($, on) => {
   const files = project()
-  files.set('/proj/.shift/SHIFT.md', '# Child map')
-  files.set('/proj/.shift/USER.md', '- Main secret\n  Permanent main\n- Child rule\n  Permanent worker')
+  files.set('/proj/.shift/map', '# Child map')
+  files.set('/proj/.shift/decisions', '- Main secret\n  Permanent main\n- Child rule\n  Permanent worker')
   stubSession(on, files, [], undefined, undefined, undefined, undefined, undefined, 'manual')
   stubRoleStore(on)
   on('classic.SubagentStart', () => ({ additionalContext: ['Other plugin'] }))
@@ -1401,7 +1421,7 @@ test('native startup adds a filtered snapshot without requiring composition', as
     agentId: 'child',
   } as never)
   expect(composed.sections).toEqual([])
-  files.set('/proj/.shift/USER.md', 'New worker rule')
+  files.set('/proj/.shift/decisions', 'New worker rule')
   const read = { tool: 'mcp__shift__shift_read', name: 'map', agentId: 'child' }
   expect(JSON.stringify((await $.tool.call(read as never)).context)).toContain('Project knowledge updated')
   expect((await $.tool.call(read as never)).context).toBeUndefined()
@@ -1409,7 +1429,7 @@ test('native startup adds a filtered snapshot without requiring composition', as
 
 test('a native child in a main session gets its own current map', async ($, on) => {
   const files = project()
-  files.set('/proj/.shift/settings.toml', 'schema_version = 4\ncommit = true\n')
+  files.set('/proj/.shift/settings.toml', 'schema_version = 4\n')
   const archive = stubSession(on, files, [], undefined, undefined, undefined, undefined, undefined, 'manual')
   const roles = stubRoleStore(on)
   on('tool.register', () => ({ value: undefined as never }))
@@ -1422,9 +1442,9 @@ test('a native child in a main session gets its own current map', async ($, on) 
   await $.session.start({ cwd: '/proj', surface: null } as never)
   expect((await compose()).sections.map(section => section.id)).toContain('shift:doctrine')
   const child = { agentId: 'child' }
-  files.set('/proj/.shift/SHIFT.md', '# Child map')
+  files.set('/proj/.shift/map', '# Child map')
   files.set('/proj/.shift/workspace-id', '3ae6434e-2939-48f5-bc7d-f64660177371')
-  files.set('/proj/.shift/USER.md', 'Child rule.')
+  files.set('/proj/.shift/decisions', 'Child rule.')
   await compose({ traits: ['teammate'] })
   expect(archive.contexts).toEqual([])
   const initial = (await compose(child)).sections
@@ -1439,19 +1459,19 @@ test('a native child in a main session gets its own current map', async ($, on) 
   expect(archive.contexts.filter(row => row.kind === 'read')).toEqual([
     {
       action: 'context-put',
-      glossaryPath: '.shift/GLOSSARY.md',
+      glossaryPath: '.shift/glossary',
       kind: 'read',
       host: 'claude-code',
       session: 'child',
       role: 'worker',
       source: 'shift-read',
-      path: '.shift/SHIFT.md',
+      path: '.shift/map',
       text: reply.result,
     },
   ])
   expect((await $.tool.call({ ...read, full: true } as never)).result).toContain('# Child map')
   await $.session.compact({ trigger: 'auto', messages: [{ role: 'user', text: 'long history', toolUses: [] }], ...child })
-  files.set('/proj/.shift/SHIFT.md', '# Child map after compaction')
+  files.set('/proj/.shift/map', '# Child map after compaction')
   expect((await compose(child)).sections[1]?.text).toContain('# Child map after compaction')
   expect(roles.get('role:sess')).toBeUndefined()
   expect((await compose()).sections.map(section => section.id)).toContain('shift:doctrine')
@@ -1519,13 +1539,13 @@ test('a project that has not started Shift registers the start tool alone — no
   // The board is an internal record: the settings are the only file the start wrote.
   expect(files.get('/proj/.shift/settings.toml')).toContain('schema_version = 4')
   expect(files.has('/proj/.shift/history.db')).toBe(true)
-  expect(files.has('/proj/.shift/BOARD.md')).toBe(false)
+  expect(files.has('/proj/.shift/board')).toBe(false)
 })
 
 test('a project of its own without a board is left as it is, and a tool of a project turned off is refused', async ($, on) => {
   const files = new Map<string, string>([
     ['/proj/.shift/settings.toml', 'schema_version = 4'],
-    ['/proj/.shift/USER.md', OWNER],
+    ['/proj/.shift/decisions', DECISIONS],
   ])
   stubSession(on, files)
   on('tool.register', () => ({ value: undefined as never }))
@@ -1540,7 +1560,7 @@ test('a project of its own without a board is left as it is, and a tool of a pro
   expect(String(begun.result)).toContain('it has no board')
   // The start wrote nothing: no board, no settings.
   expect([...files.keys()]).toEqual(before)
-  expect(files.has('/proj/.shift/BOARD.md')).toBe(false)
+  expect(files.has('/proj/.shift/board')).toBe(false)
 
   for (const [path, text] of project()) files.set(path, text)
   await $.session.start({ cwd: '/proj', surface: null } as never)
@@ -1568,12 +1588,12 @@ test('a project started again in a session that left it is read anew, not restor
   files.clear()
   expect(await block()).toBe('')
   files.set('/proj/.shift/settings.toml', 'schema_version = 4')
-  files.set('/proj/.shift/USER.md', '# Owner decisions\n\n## Scope\n\n- a fresh rule\n  Permanent')
+  files.set('/proj/.shift/decisions', '# Owner decisions\n\n## Scope\n\n- a fresh rule\n  Permanent')
   expect(String((await $.tool.call({ tool: 'mcp__shift__shift_start' })).result)).toContain('it has no board')
   expect(await block()).toContain('a fresh rule')
   expect(await block()).not.toContain('тесты зеленые')
   // Nothing was written for the answer: no settings, no board.
-  expect([...files.keys()]).toEqual(['/proj/.shift/settings.toml', '/proj/.shift/USER.md'])
+  expect([...files.keys()]).toEqual(['/proj/.shift/settings.toml', '/proj/.shift/decisions'])
 })
 
 test('a project that lost its records goes quiet at the next prompt, and its command says so', async ($, on) => {
@@ -1683,7 +1703,7 @@ test("a resumed or cleared session reads the session's files again; shift_setup 
   await $.session.start({ cwd: '/proj', surface: null } as never)
   expect(await compose()).not.toContain('NEW RULE')
   files.set('/proj/.shift/settings.toml', 'schema_version = 4')
-  files.set('/proj/.shift/USER.md', '# Owner decisions\n\n## Scope\n\n- NEW RULE')
+  files.set('/proj/.shift/decisions', '# Owner decisions\n\n## Scope\n\n- NEW RULE')
   expect(await compose()).not.toContain('NEW RULE')
   expect(String((await $.tool.call({ tool: 'mcp__shift__shift_setup' })).result)).toContain(
     "Changed or removed since this session's block was read: `decisions`.",
@@ -1812,7 +1832,7 @@ for (const profile of ['sub', 'off'])
   test('the local profile limits the parent and native child: ' + profile, async ($, on) => {
     const files = project()
     files.set('/user/.shift/clients.toml', '[clients]\nclaude-code = "' + profile + '"')
-    files.set('/proj/.shift/SHIFT.md', '# Shared marker')
+    files.set('/proj/.shift/map', '# Shared marker')
     stubSession(on, files, [], undefined, undefined, undefined, undefined, undefined, 'manual', {
       env: { HOME: '/user', SHIFT_PROFILE: 'sub' },
     })
@@ -1840,7 +1860,7 @@ for (const profile of ['sub', 'off'])
 
 test('a dropped child prompt leaves one restore for the next parallel tool results', async ($, on) => {
   const files = project()
-  files.set('/proj/.shift/SHIFT.md', '# Restored map')
+  files.set('/proj/.shift/map', '# Restored map')
   stubSession(on, files, [], undefined, undefined, undefined, undefined, undefined, 'manual')
   stubRoleStore(on)
   on('classic.PostCompact', () => ({}))
@@ -1899,8 +1919,8 @@ for (const first of ['name', 'terminal'])
   test('a named worker waits for both startup events, first ' + first, async ($, on) => {
     const files = project()
     files.set('/user/.shift/clients.toml', `[${MOD_HOST}.roles]\nwriter="worker"`)
-    files.set('/proj/.shift/SHIFT.md', '# Named map')
-    files.set('/proj/.shift/USER.md', '## Test\n- Hidden marker\n  Permanent main\n- Shared marker\n  Permanent worker')
+    files.set('/proj/.shift/map', '# Named map')
+    files.set('/proj/.shift/decisions', '## Test\n- Hidden marker\n  Permanent main\n- Shared marker\n  Permanent worker')
     files.set('/proj/.shift/workspace-id', '3ae6434e-2939-48f5-bc7d-f64660177371')
     const archive = stubSession(on, files, [], undefined, undefined, undefined, undefined, undefined, 'manual', { env: { HOME: '/user' } })
     const store = stubRoleStore(on)
@@ -2067,7 +2087,7 @@ test('keeping only the final reminder leaves the record notice for the next tool
     return { text: e.text, context: offered.filter(entry => entry.includes('Shift now')) }
   })
   await run()
-  files.set('/proj/.shift/USER.md', OWNER + '\n- Changed\n  Permanent')
+  files.set('/proj/.shift/decisions', DECISIONS + '\n- Changed\n  Permanent')
   tokens = 170_000
   await $.prompt.submit({ text: 'go', origin: { kind: 'composer' }, wait: false })
   expect(offered.some(entry => entry.includes('decisions') && !entry.includes('Shift now'))).toBe(true)

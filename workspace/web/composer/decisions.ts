@@ -32,7 +32,7 @@ export function checkDecisionBlocks(editor: Editor) {
     if (!heading && node.type.name !== 'listItem') return
     const text = heading ? node : node.firstChild
     if (!text || (text.textContent.trim() && text.firstChild?.type.name !== 'hardBreak')) return false
-    problem = t(heading ? 'ownerBlankGroup' : 'ownerBlankRule')
+    problem = t(heading ? 'decisionBlankGroup' : 'decisionBlankRule')
     editor.commands.focus(pos + (heading ? 1 : 2))
     return false
   })
@@ -40,9 +40,9 @@ export function checkDecisionBlocks(editor: Editor) {
 }
 
 // Keep conditions in the same undo history as the rule. The localized label is a decoration.
-export function ownerRules(editor: Editor) {
+export function decisionRules(editor: Editor) {
   function prompt(end: number) {
-    const button = el('button', () => t('ownerCondition'), styles.condition)
+    const button = el('button', () => t('decisionCondition'), styles.condition)
     button.onmousedown = (e: MouseEvent) => e.preventDefault()
     button.onclick = () => {
       if (!editor.isEditable) return
@@ -67,7 +67,7 @@ export function ownerRules(editor: Editor) {
             } else {
               const start = doc.resolve(pos + 1).posAtIndex(offset + 1)
               widgets.push(
-                Decoration.widget(start, () => el('span', () => `${t('ownerUntil')} `, styles.until), { side: -1, key: 'until' }),
+                Decoration.widget(start, () => el('span', () => `${t('decisionUntil')} `, styles.until), { side: -1, key: 'until' }),
               )
             }
           })
@@ -78,21 +78,21 @@ export function ownerRules(editor: Editor) {
   )
 }
 
-export function ownerError(error: Error, value: string) {
+export function decisionError(error: Error, value: string) {
   const message = error.message
   if (error instanceof DecisionError) {
-    if (error.problem === 'mixed') return t('ownerMixed')
-    if (error.problem === 'legacy') return t('ownerLegacy')
-    return t(error.problem === 'condition' ? 'ownerMissingDuration' : 'ownerInvalidRule', { rule: error.rule.slice(0, 90) })
+    if (error.problem === 'mixed') return t('decisionMixed')
+    if (error.problem === 'legacy') return t('decisionLegacy')
+    return t(error.problem === 'condition' ? 'decisionMissingDuration' : 'decisionInvalidRule', { rule: error.rule.slice(0, 90) })
   }
-  if (message.startsWith('A date in ')) return t('ownerDate')
+  if (message.startsWith('A date in ')) return t('decisionDate')
   const match = / line (\d+): (write a decision|follow the decision)/.exec(message)
   if (match) {
     const duration = match[2] === 'follow the decision'
     const lines = value.split('\n')
     const rule = lines[Number(match[1]) - (duration ? 2 : 1)]?.trim().replace(/^- /, '') ?? ''
-    return t(duration ? 'ownerMissingDuration' : 'ownerInvalidRule', { rule: rule.slice(0, 90) })
+    return t(duration ? 'decisionMissingDuration' : 'decisionInvalidRule', { rule: rule.slice(0, 90) })
   }
-  if (message.includes('write a decision or') || message === 'Expected nonempty Markdown') return t('ownerEmpty')
+  if (message.includes('write a decision or') || message === 'Expected nonempty Markdown') return t('decisionEmpty')
   return message
 }

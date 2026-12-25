@@ -1,5 +1,5 @@
 import { join } from 'node:path'
-import { protectBackup, recordName, recordProblem, storageName } from '../project.mjs'
+import { protectBackup, recordFile, recordProblem } from '../project.mjs'
 import { backup, runtime } from '../storage/backup.mjs'
 
 export async function restoreBackup([source, target, id]) {
@@ -19,8 +19,7 @@ export async function backupCommand(project, key, args, values) {
       return backup.diff(dir, id)
     case 'backup enable': {
       const records = await project.working?.all()
-      if (project.settings.commit || !records?.['BOARD.md'] || !project.working.key(project.settings.files.owner))
-        throw Error('Backup requires internal records. Review shift_setup(section="migration") before importing.')
+      if (!records?.board) throw Error('Backup requires a working board.')
       await protectBackup(project.root)
       return backup.enable(dir, values)
     }
@@ -31,20 +30,20 @@ export async function backupCommand(project, key, args, values) {
     case 'backup sync':
       return backup.sync(dir)
     case 'backup read': {
-      const label = recordName(id)
+      const label = id
       const current = (await project.working?.all())?.[label]
-      if (!current || !project.working.key(project.working.path(label)) || label === 'letter.md')
+      if (!current || !project.working.key(project.working.path(label)) || label === 'letter')
         throw Error('Expected an internal project record')
       return { name: label, revision: current.revision, text: current.text }
     }
     case 'backup revert': {
-      const name = recordName(requested)
-      const text = backup.previous(dir, id, name === 'USER.md' ? storageName(name) : name)
+      const name = requested
+      const text = backup.previous(dir, id, name)
       const current = (await project.working?.all())?.[name]
       if (!current || !project.working.key(project.working.path(name))) throw Error('Expected an existing internal record')
       if (!values.revision || current.revision !== values.revision)
         throw Error('Revision conflict. Reread the whole record and review the change.')
-      const error = recordProblem(name, text)
+      const error = recordProblem(recordFile(name), text)
       if (error) throw Error(error)
       const result = await project.working.put({ [name]: { revision: current.revision, text } }, undefined, 'CLI')
       return { name, revision: result[name].revision }

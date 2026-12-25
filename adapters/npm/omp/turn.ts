@@ -129,7 +129,7 @@ export class OmpTurn implements Loop {
       const id = checkpoint.id
       const status = await deliveryStatus(project, id, project.actor, 'cache')
       if (status.saved?.id === id && status.saved.state === 'complete' && !status.removed) {
-        this.state.note = { dir: id, context: await archivedWait(project, id, status.saved), files: ['letter.md'] }
+        this.state.note = { dir: id, context: await archivedWait(project, id, status.saved), files: ['letter'] }
       }
     }
     if (project.started && project.settings.enabled) await this.confirm(project)

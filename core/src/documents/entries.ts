@@ -46,7 +46,7 @@ export async function editMapEntry(p: Project, raw: Record<string, unknown>) {
   if (!(await visibleEntry(p)(entry))) throw Error('Choose a visible project file or folder.')
   if (mappedDocument(p, entry)) throw Error('This document is already mapped. Use path instead of entry for its description.')
   if (save) {
-    const kept = await keepRecordsOut(p, 'history')
+    const kept = await keepRecordsOut(p)
     if ('deny' in kept) throw Error(kept.deny)
   }
   const result = await archiveCall(p, {

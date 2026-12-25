@@ -1,7 +1,8 @@
 import { afterAll, beforeAll, expect, onTestFinished, setSystemTime, test } from 'bun:test'
 import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { BOARD, EXPERIENCE_EDITS, LETTER, OWNER } from '../../../core/test/data'
+import { BOARD, DECISIONS, EXPERIENCE_EDITS, LETTER } from '../../../core/test/data'
+import { writeFixture } from '../../../core/test/project-fixture'
 import { sessionLimits } from '../opencode/limits'
 import plugin from '../server'
 import { nodeStore } from '../store'
@@ -13,9 +14,9 @@ beforeAll(isolateClients)
 
 function replaceInitialOwner(root: string, text: string) {
   const records = native.query<Record<string, { revision: string }>>(root, { action: 'working-list', session: '' })
-  const revision = records['OWNER.md']?.revision
+  const revision = records['decisions']?.revision
   expect(revision).toBeDefined()
-  native.query(root, { action: 'working-write', session: '', changes: { 'OWNER.md': { revision, text } } })
+  native.query(root, { action: 'working-write', session: '', changes: { decisions: { revision, text } } })
 }
 
 const bundled = nodeStore.archive
@@ -197,10 +198,10 @@ test('a native child loses owner tools at the first prompt and cannot claim the 
     expect(storage.has('context:child')).toBe(false)
     expect(await host.context('main')).toContain('Cases · To Do 0 · Hold 0 · In Progress 0 | Idea groups 0')
     const ownerState = structuredClone(storage)
-    await writeFile(join(root, '.shift/SHIFT.md'), '# Current map')
+    await writeFixture(join(root, '.shift/map'), '# Current map')
     replaceInitialOwner(root, '# Owner rule\n- Lead rule\n  Permanent main\n- Helper rule\n  Permanent worker')
-    await writeFile(join(root, 'GLOSSARY.md'), '# Shared term')
-    await writeFile(join(root, '.shift/workspace-id'), '3ae6434e-2939-48f5-bc7d-f64660177371')
+    await writeFixture(join(root, '.shift/glossary'), '# Shared term')
+    await writeFixture(join(root, '.shift/workspace-id'), '3ae6434e-2939-48f5-bc7d-f64660177371')
     const tools = Object.fromEntries([...host.tools.keys(), 'external'].map(name => [name, {}]))
     const system = [{ type: 'text', text: 'Other plugin' }]
     await host.send('context', { sessionID: 'child', tools, system })
@@ -223,12 +224,12 @@ test('a native child loses owner tools at the first prompt and cannot claim the 
     const result = await read.execute({ name: 'map', full: true }, { sessionID: 'child' })
     expect(result.content).toContain('# Current map\n')
     expect(result.content).toContain('## Documents')
-    await expect(read.execute({ path: '.shift/board.md' }, { sessionID: 'child' })).rejects.toThrow('visible Shadow Docs path')
+    await expect(read.execute({ path: '.shift/board' }, { sessionID: 'child' })).rejects.toThrow('Use shift_read')
     const reads = native.query<{ id: string }[]>(root, { action: 'context-list', kind: 'read' })
-    expect(reads).toMatchObject([{ kind: 'read', session: 'child', host: 'opencode', role: 'worker', path: '.shift/SHIFT.md' }])
+    expect(reads).toMatchObject([{ kind: 'read', session: 'child', host: 'opencode', role: 'worker', path: '.shift/map' }])
     expect(native.query(root, { action: 'context-read', id: reads[0]?.id })).toEqual({
       ...reads[0],
-      glossaryPath: 'GLOSSARY.md',
+      glossaryPath: '.shift/glossary',
       text: result.content,
     })
     expect(Object.keys(tools).sort()).toEqual(['doc_outline', 'docs_mentioning', 'external', 'shift_read'])
@@ -239,7 +240,7 @@ test('a native child loses owner tools at the first prompt and cannot claim the 
       await expect(tool.execute({}, { sessionID: 'child' })).rejects.toThrow('Only the main')
     }
     await host.commands.get('shift')?.execute({ sessionID: 'child', prompt: { text: '' } })
-    await writeFile(join(root, '.shift/SHIFT.md'), '# Map after let-go')
+    await writeFixture(join(root, '.shift/map'), '# Map after let-go')
     const change = await host.prompt('child')
     expect(change).toContain('~ map')
     expect(change).not.toContain('Map after let-go')
@@ -250,7 +251,7 @@ test('a native child loses owner tools at the first prompt and cannot claim the 
     expect(restored).not.toContain('Project knowledge updated')
     expect(await host.context('child')).not.toContain('Project knowledge updated')
     expect(storage.delete('worker-block:child')).toBe(true)
-    expect((await readdir(join(root, '.shift'))).sort()).toContain('SHIFT.md')
+    expect((await readdir(join(root, '.shift'))).sort()).not.toContain('map')
     expect(storage).toEqual(ownerState)
     expect(await host.prompt('main')).toContain('Main-only letter.')
   } finally {
@@ -263,7 +264,7 @@ test('a completed file read stays quiet across chats, reload and compaction', as
   const storage = new Map<string, unknown>()
   const filePath = join(root, 'docs/guide.md')
   await mkdir(join(root, 'docs'))
-  await writeFile(filePath, 'Guide')
+  await writeFixture(filePath, 'Guide')
   let host = await setup(root, storage)
   await host.tools.get('shift_start')!.execute({ sources: ['docs'] }, { sessionID: 'reader' })
   const read = async (sessionID: string, firstBlock = true) => {
@@ -293,18 +294,18 @@ async function cancelledReview(host: Awaited<ReturnType<typeof setup>>, root: st
   const sessionID = 'review-before-admission'
   const path = 'docs/restore.md'
   const original = '# Restore\n## Start\nRun this'
-  await writeFile(join(root, path), original)
+  await writeFixture(join(root, path), original)
   const record = (input: object) => host.tools.get('shift_record')!.execute(input, { sessionID })
   const revision = JSON.parse((await record({ action: 'prepare', path, full: true })).content).revision
   await record({ action: 'annotate', path, revision, section: 'Restore → Start', replacement: 'Check the first step.' })
   await host.context(sessionID)
-  await writeFile(join(root, path), '# Restore\n## Start\nStop here')
+  await writeFixture(join(root, path), '# Restore\n## Start\nStop here')
   const prompt = { text: 'go' }
   await host.send('prompt', { sessionID, messageID: 'held-review', prompt })
   expect(prompt.text).toContain('needs review')
   expect(prompt.text).toContain('not necessarily this conversation')
   await host.enqueue(sessionID, 'held-review', prompt.text)
-  await writeFile(join(root, path), original)
+  await writeFixture(join(root, path), original)
   const call = { sessionID, tool: 'shell', id: 'verify', input: {} }
   await host.send('execute.before', call)
   const done = { ...call, status: 'completed', result: { content: 'ok' } }
@@ -312,12 +313,12 @@ async function cancelledReview(host: Awaited<ReturnType<typeof setup>>, root: st
   expect(JSON.stringify(done.result.content)).toContain('verified')
   expect(JSON.stringify(done.result.content)).not.toContain('not necessarily this conversation')
   await host.notify('session.inbox.cancelled', sessionID, { inboxID: 'held-review' })
-  await writeFile(join(root, 'docs/fresh.md'), '# New')
+  await writeFixture(join(root, 'docs/fresh.md'), '# New')
   const fresh = await host.prompt(sessionID)
   expect(fresh).toContain('New: docs/fresh.md')
   expect(fresh).not.toContain('needs review')
   expect(fresh).toContain('not necessarily this conversation')
-  await writeFile(join(root, path), original + '\n## Extra\nDetails')
+  await writeFixture(join(root, path), original + '\n## Extra\nDetails')
   const edited = await host.prompt(sessionID)
   expect(edited).toContain('Edited: docs/restore.md')
   expect(edited).not.toContain('not necessarily this conversation')
@@ -435,10 +436,10 @@ async function firstReminder(host: Awaited<ReturnType<typeof setup>>, root: stri
     if (blocked) await host.send('execute.after', { ...other, status: 'failed' })
     return JSON.stringify(result.result.content)
   }
-  await writeFile(join(root, 'docs/new-first.md'), '# New')
+  await writeFixture(join(root, 'docs/new-first.md'), '# New')
   expect(await send('first')).toContain('New: docs/new-first.md')
   expect(await read('docs/first.md')).not.toContain('navigation hints:')
-  await writeFile(join(root, 'docs/first.md'), '# Changed')
+  await writeFixture(join(root, 'docs/first.md'), '# Changed')
   const delivered = await read('docs/first.md')
   expect(delivered).toContain('Edited: docs/first.md')
   expect(delivered).toContain('not necessarily this conversation')
@@ -447,14 +448,14 @@ async function firstReminder(host: Awaited<ReturnType<typeof setup>>, root: stri
   expect(retry).toContain('New: docs/new-first.md')
   expect(retry).not.toContain('not necessarily this conversation')
   expect(await read('docs/retry-read.md', true)).not.toContain('navigation hints:')
-  await writeFile(join(root, 'docs/retry-read.md'), '# Changed')
+  await writeFixture(join(root, 'docs/retry-read.md'), '# Changed')
   expect(await send('deferred')).toContain('Edited: docs/retry-read.md')
   expect(await read('docs/first.md')).not.toContain('navigation hints:')
   await cancel('deferred')
   expect(await host.prompt(sessionID)).toContain('Edited: docs/retry-read.md')
   expect(await host.prompt(sessionID)).not.toContain('Edited: docs/retry-read.md')
   expect(await read('docs/retry-read.md')).not.toContain('navigation hints:')
-  await writeFile(join(root, 'docs/old-read.md'), '# Old read')
+  await writeFixture(join(root, 'docs/old-read.md'), '# Old read')
   await host.notify('session.compaction.ended', sessionID)
   await host.context(sessionID)
   await read('docs/old-read.md', true)
@@ -478,13 +479,13 @@ async function queuedDocuments(
     return prompt.text
   }
   const path = 'docs/review.md'
-  await writeFile(join(root, path), '# Guide\n## Start\nRun this')
+  await writeFixture(join(root, path), '# Guide\n## Start\nRun this')
   const record = (input: object) => host.tools.get('shift_record')!.execute(input, { sessionID })
   const revision = JSON.parse((await record({ action: 'prepare', path, full: true })).content).revision
   await record({ action: 'annotate', path, revision, section: 'Guide → Start', replacement: 'Check the first step.' })
   await host.prompt(sessionID)
   await host.notify('session.execution.started', sessionID)
-  await writeFile(join(root, 'docs/held.md'), '# Held')
+  await writeFixture(join(root, 'docs/held.md'), '# Held')
   const held = await send('held')
   expect(held).toContain('New: docs/held.md')
   await host.enqueue(sessionID, 'held', held)
@@ -496,16 +497,16 @@ async function queuedDocuments(
     return JSON.stringify(done.result.content)
   }
   expect(await read('docs/held.md')).not.toContain('No navigation hints')
-  await writeFile(join(root, 'docs/held.md'), '# Held\nChanged after enqueue')
+  await writeFixture(join(root, 'docs/held.md'), '# Held\nChanged after enqueue')
   const changed = await read('docs/held.md')
   expect(changed).toContain('held.md')
   expect(changed).not.toMatch(/No navigation hints:|Edited:|New:/)
-  await writeFile(join(root, path), '# Guide\n## Start\nStop here')
+  await writeFixture(join(root, path), '# Guide\n## Start\nStop here')
   const warning = await read(path)
   expect(warning).toContain('needs review')
   expect(warning).toContain('Compare the flagged hints')
   expect(warning).not.toContain('held.md')
-  await writeFile(join(root, 'docs/next.md'), '# Next')
+  await writeFixture(join(root, 'docs/next.md'), '# Next')
   const next = await send('next')
   expect(next).toContain('New: docs/next.md')
   expect(next).not.toContain('held.md')
@@ -525,7 +526,7 @@ async function queuedDocuments(
   for (const cancel of [true, false]) {
     const key = cancel ? 'retry' : 'accept'
     const file = `docs/${key}.md`
-    await writeFile(join(root, file), '# New')
+    await writeFixture(join(root, file), '# New')
     const first = await send(key)
     const second = await send(key + '-second')
     expect(first).toContain('New: ' + file)
@@ -554,7 +555,7 @@ async function compactQueuedDocuments(root: string, sessionID: string, serverArg
     for (const cancel of [false, true]) {
       const messageID = cancel ? 'cancel' : 'accept'
       const filePath = `docs/compact-${messageID}.md`
-      await writeFile(join(root, filePath), '# New')
+      await writeFixture(join(root, filePath), '# New')
       const prompt = { text: 'go' }
       await host.send('prompt', { sessionID, messageID, prompt })
       expect(prompt.text).toContain('New: ' + filePath)
@@ -577,12 +578,12 @@ async function compactQueuedDocuments(root: string, sessionID: string, serverArg
     }
 
     const path = 'docs/compact-review.md'
-    await writeFile(join(root, path), '# Deploy\n## Check\nStart here')
+    await writeFixture(join(root, path), '# Deploy\n## Check\nStart here')
     const record = (input: object) => host.tools.get('shift_record')!.execute(input, { sessionID })
     const revision = JSON.parse((await record({ action: 'prepare', path, full: true })).content).revision
     await record({ action: 'annotate', path, revision, section: 'Deploy → Check', replacement: 'Verify the deployment.' })
     await host.prompt(sessionID)
-    await writeFile(join(root, path), '# Deploy\n## Check\nStop here')
+    await writeFixture(join(root, path), '# Deploy\n## Check\nStop here')
     const prompt = { text: 'go' }
     await host.send('prompt', { sessionID, messageID: 'review', prompt })
     expect(prompt.text).toContain('needs review')
@@ -615,7 +616,7 @@ test.each(['accept', 'cancel'])('a queued document reminder survives reload befo
     const sessionID = 'main'
     await host.tools.get('shift_start')!.execute({ sources: ['docs'] }, { sessionID })
     await host.context(sessionID)
-    await writeFile(join(root, 'docs/new.md'), '# New')
+    await writeFixture(join(root, 'docs/new.md'), '# New')
     const prompt = { text: 'go' }
     await host.send('prompt', { sessionID, messageID: 'one', prompt })
     expect(prompt.text).toContain('New: docs/new.md')
@@ -637,8 +638,8 @@ test.each(['accept', 'cancel'])('a queued document reminder survives reload befo
 test('a queued document reminder belongs to one main input until acceptance or cancellation', async () => {
   const root = await scratch('queued-docs')
   await mkdir(join(root, 'docs'))
-  await writeFile(join(root, 'docs/first.md'), '# First')
-  await writeFile(join(root, 'docs/retry-read.md'), '# Retry')
+  await writeFixture(join(root, 'docs/first.md'), '# First')
+  await writeFixture(join(root, 'docs/retry-read.md'), '# Retry')
   const history = new Map<string, OwnerMessage[]>()
   const host = await setup(root, new Map(), 0, { history })
   try {
@@ -660,13 +661,13 @@ test.skipIf(process.platform === 'win32')(
     const root = await scratch('editor-restore')
     const bin = await scratch('editor-bin')
     await mkdir(join(root, 'docs'))
-    await writeFile(join(root, 'docs/first.md'), '# First')
-    await writeFile(join(root, 'docs/retry-read.md'), '# Retry')
+    await writeFixture(join(root, 'docs/first.md'), '# First')
+    await writeFixture(join(root, 'docs/retry-read.md'), '# Retry')
     await mkdir(join(root, '.shift'))
-    await writeFile(join(root, '.shift/BOARD.md'), BOARD)
-    await writeFile(join(root, '.shift/settings.toml'), 'schema_version = 4\n[docs]\nsources=["docs"]')
-    await writeFile(join(root, 'docs/a.md'), '# A')
-    await writeFile(join(bin, 'hc'), `#!/bin/sh\necho '{"address":"t2","parent":"t1","state":"live"}'\n`, { mode: 0o755 })
+    await writeFixture(join(root, '.shift/board'), BOARD)
+    await writeFixture(join(root, '.shift/settings.toml'), 'schema_version = 4\n[docs]\nsources=["docs"]')
+    await writeFixture(join(root, 'docs/a.md'), '# A')
+    await writeFixture(join(bin, 'hc'), `#!/bin/sh\necho '{"address":"t2","parent":"t1","state":"live"}'\n`, { mode: 0o755 })
     const saved = { PATH: process.env.PATH, HC_TERMINAL_ID: process.env.HC_TERMINAL_ID, HC_PARENT: process.env.HC_PARENT }
     onTestFinished(() => {
       for (const [key, value] of Object.entries(saved))
@@ -691,7 +692,7 @@ test.skipIf(process.platform === 'win32')(
       expect(await tool('read', 'docs/a.md')).not.toContain('No navigation hints:')
       await host.notify('session.compaction.ended', sessionID, { reason: 'auto' })
       await host.context(sessionID)
-      await writeFile(join(root, 'docs/b.md'), '# B')
+      await writeFixture(join(root, 'docs/b.md'), '# B')
       expect(await tool('write', 'docs/b.md')).toContain('New: docs/b.md')
       expect(await tool('read', 'docs/a.md')).not.toContain('No navigation hints:')
       await queuedDocuments(host, root, sessionID, history)
@@ -711,10 +712,10 @@ test('session hooks keep per-chat map changes across plugin reload and refresh t
   const path = 'docs/guide.md'
   const body = '---\ndescription: API guide\n---\n# API\n## Slots\none\n## Stable\ntwo\n'
   await mkdir(join(root, 'docs'))
-  await writeFile(join(root, path), body)
+  await writeFixture(join(root, path), body)
 
   await mkdir(join(root, '.shift'), { recursive: true })
-  await writeFile(join(root, '.shift/settings.toml'), 'schema_version = 4\n[docs]\nsources = ["docs"]\n')
+  await writeFixture(join(root, '.shift/settings.toml'), 'schema_version = 4\n[docs]\nsources = ["docs"]\n')
   const original = await setup(root, storage)
   await original.tools.get('shift_start')?.execute({}, { sessionID: 'reader' })
   // The next request publishes the tools the started project shows, and reads its block.
@@ -729,7 +730,7 @@ test('session hooks keep per-chat map changes across plugin reload and refresh t
   const content = body.replace('one', 'changed body').replace('Stable', 'Revised')
   const call = { id: 'write', tool: 'write', sessionID: 'writer', input: { path, content } }
   await original.send('execute.before', call)
-  await writeFile(join(root, path), content)
+  await writeFixture(join(root, path), content)
   const done = { ...call, status: 'completed', result: { content: 'ok' } }
   await original.send('execute.after', done)
   expect(JSON.stringify(done.result.content)).toContain('ok')
@@ -793,10 +794,10 @@ test('reload keeps a saved introduction paired with its decisions until history 
 test('the shift tool refuses an invalid review before creating a pending archive entry', async () => {
   const root = await scratch('opencode-review')
   await mkdir(join(root, '.shift'))
-  await writeFile(join(root, '.shift/settings.toml'), 'schema_version = 4')
-  await writeFile(join(root, '.shift/board.md'), BOARD)
-  await writeFile(join(root, '.shift/letter.md'), LETTER)
-  await writeFile(join(root, '.shift/USER.md'), OWNER)
+  await writeFixture(join(root, '.shift/settings.toml'), 'schema_version = 4')
+  await writeFixture(join(root, '.shift/board'), BOARD)
+  await writeFixture(join(root, '.shift/letter'), LETTER)
+  await writeFixture(join(root, '.shift/decisions'), DECISIONS)
   const host = await setup(root, new Map())
   try {
     const tool = host.tools.get('shift')
@@ -816,10 +817,10 @@ test('the shift tool refuses an invalid review before creating a pending archive
 test.each(['loading', 'saving'])('an interruption while %s a shift cannot queue a status turn', async stage => {
   const root = await scratch('opencode-interrupt')
   await mkdir(join(root, '.shift'))
-  await writeFile(join(root, '.shift/settings.toml'), 'schema_version = 4')
-  await writeFile(join(root, '.shift/board.md'), BOARD)
-  await writeFile(join(root, '.shift/letter.md'), LETTER)
-  await writeFile(join(root, '.shift/USER.md'), OWNER)
+  await writeFixture(join(root, '.shift/settings.toml'), 'schema_version = 4')
+  await writeFixture(join(root, '.shift/board'), BOARD)
+  await writeFixture(join(root, '.shift/letter'), LETTER)
+  await writeFixture(join(root, '.shift/decisions'), DECISIONS)
   const host = await setup(root, new Map())
   const archive = nodeStore.archive
   const read = nodeStore.read
@@ -857,10 +858,10 @@ test.each(['before', 'during'])(
     const root = await scratch('opencode-disabled-shift')
     const records = join(root, '.shift')
     await mkdir(records)
-    await writeFile(join(records, 'settings.toml'), 'schema_version = 4')
-    await writeFile(join(records, 'BOARD.md'), BOARD)
-    await writeFile(join(records, 'letter.md'), LETTER)
-    await writeFile(join(records, 'USER.md'), OWNER)
+    await writeFixture(join(records, 'settings.toml'), 'schema_version = 4')
+    await writeFixture(join(records, 'board'), BOARD)
+    await writeFixture(join(records, 'letter'), LETTER)
+    await writeFixture(join(records, 'decisions'), DECISIONS)
     const host = await setup(root, new Map())
     const read = nodeStore.read
     try {
@@ -868,7 +869,7 @@ test.each(['before', 'during'])(
       await host.tools.get('shift')!.execute({ after: 'continue', review: 'updated' }, { sessionID: 'main' })
       const settings = join(records, 'settings.toml')
       if (timing === 'before') {
-        await writeFile(settings, 'schema_version = 4\nenabled = false')
+        await writeFixture(settings, 'schema_version = 4\nenabled = false')
         expect(await host.prompt('main', 'Unmodified input')).toBe('Unmodified input')
         await host.notify('session.execution.succeeded', 'main')
       } else {
@@ -883,13 +884,13 @@ test.each(['before', 'during'])(
         }
         const waiting = host.prompt('main', 'Unmodified input')
         await loaded.promise
-        await writeFile(settings, 'schema_version = 4\nenabled = false')
+        await writeFixture(settings, 'schema_version = 4\nenabled = false')
         await host.notify('session.execution.succeeded', 'main')
         expect(await waiting).toBe('Unmodified input')
       }
       expect(host.compacted).toEqual([])
       expect(host.synthetic).toEqual([])
-      await writeFile(join(records, 'settings.toml'), 'schema_version = 4\nenabled = true')
+      await writeFixture(join(records, 'settings.toml'), 'schema_version = 4\nenabled = true')
       const resumed = await host.prompt('main', 'New input')
       expect(resumed).toContain('New input')
       expect(resumed).toContain('the turn was aborted')
@@ -905,10 +906,10 @@ test.each(['before', 'during'])(
 test('an owner prompt cannot turn an interrupted run into an idle compaction while project loading is stalled', async () => {
   const root = await scratch('opencode-racing-interrupt')
   await mkdir(join(root, '.shift'))
-  await writeFile(join(root, '.shift/settings.toml'), 'schema_version = 4')
-  await writeFile(join(root, '.shift/BOARD.md'), BOARD)
-  await writeFile(join(root, '.shift/letter.md'), LETTER)
-  await writeFile(join(root, '.shift/USER.md'), OWNER)
+  await writeFixture(join(root, '.shift/settings.toml'), 'schema_version = 4')
+  await writeFixture(join(root, '.shift/board'), BOARD)
+  await writeFixture(join(root, '.shift/letter'), LETTER)
+  await writeFixture(join(root, '.shift/decisions'), DECISIONS)
   const host = await setup(root, new Map())
   const read = nodeStore.read
   const loading = Promise.withResolvers<void>()
@@ -946,10 +947,10 @@ test('an owner prompt cannot turn an interrupted run into an idle compaction whi
 test.each(['early', 'late'])('a prompt during the end handler takes the letter without a second wake (%s start)', async timing => {
   const root = await scratch('opencode-late-start')
   await mkdir(join(root, '.shift'))
-  await writeFile(join(root, '.shift/settings.toml'), 'schema_version = 4')
-  await writeFile(join(root, '.shift/BOARD.md'), BOARD)
-  await writeFile(join(root, '.shift/letter.md'), LETTER)
-  await writeFile(join(root, '.shift/USER.md'), OWNER)
+  await writeFixture(join(root, '.shift/settings.toml'), 'schema_version = 4')
+  await writeFixture(join(root, '.shift/board'), BOARD)
+  await writeFixture(join(root, '.shift/letter'), LETTER)
+  await writeFixture(join(root, '.shift/decisions'), DECISIONS)
   const storage = new Map<string, unknown>()
   const compacting = Promise.withResolvers<void>()
   const host = await setup(root, storage, 0, { onCompact: compacting.resolve })
@@ -1005,10 +1006,10 @@ test.each(['early', 'late'])('a prompt during the end handler takes the letter w
 test('an OpenCode prompt arriving during replacement carries the letter once without a competing command or wake', async () => {
   const root = await scratch('opencode-racing-prompt')
   await mkdir(join(root, '.shift'))
-  await writeFile(join(root, '.shift/settings.toml'), 'schema_version = 4')
-  await writeFile(join(root, '.shift/BOARD.md'), BOARD)
-  await writeFile(join(root, '.shift/letter.md'), LETTER)
-  await writeFile(join(root, '.shift/USER.md'), OWNER)
+  await writeFixture(join(root, '.shift/settings.toml'), 'schema_version = 4')
+  await writeFixture(join(root, '.shift/board'), BOARD)
+  await writeFixture(join(root, '.shift/letter'), LETTER)
+  await writeFixture(join(root, '.shift/decisions'), DECISIONS)
   const started = Promise.withResolvers<void>()
   const host = await setup(root, new Map(), 0, { onCompact: started.resolve })
   const sessionID = 'main'
@@ -1040,10 +1041,10 @@ test('an OpenCode prompt arriving during replacement carries the letter once wit
 test.each(['manual', 'foreign first', 'closed'])('the active shift needs its own manual result (%s)', async scenario => {
   const root = await scratch('opencode-fill')
   await mkdir(join(root, '.shift'))
-  await writeFile(join(root, '.shift/settings.toml'), 'schema_version = 4')
-  await writeFile(join(root, '.shift/board.md'), BOARD)
-  await writeFile(join(root, '.shift/letter.md'), LETTER)
-  await writeFile(join(root, '.shift/USER.md'), OWNER)
+  await writeFixture(join(root, '.shift/settings.toml'), 'schema_version = 4')
+  await writeFixture(join(root, '.shift/board'), BOARD)
+  await writeFixture(join(root, '.shift/letter'), LETTER)
+  await writeFixture(join(root, '.shift/decisions'), DECISIONS)
   const started = Promise.withResolvers<void>()
   const reply = Promise.withResolvers<void>()
   const host = await setup(root, new Map(), 0, {
@@ -1097,7 +1098,7 @@ test('a restarted plugin ignores former folder receipts and passes each user mes
         dir,
         context: 'Obsolete folder letter.',
         held: [{ text: 'Owner words from before restart.', attachments: [{ uri: 'file:///first.png' }] }],
-        files: ['letter.md'],
+        files: ['letter'],
       },
     ],
     ['pending:writer', { dir, after: 'wait', hold: 'Obsolete Hold.', sessionId: 'writer', at: 1 }],
@@ -1145,7 +1146,7 @@ test.each(['event', 'history', 'restart', 'receipt retry', 'restart after enqueu
         action: 'begin',
         key: body,
         about,
-        files: { 'letter.md': body, 'board.md': 'Current work.' },
+        files: { letter: body, board: 'Current work.' },
       })
       native.query(root, { action: 'finish', id, state: 'complete', about, limit: 30, session: sessionID, wait: true })
       return id
@@ -1160,14 +1161,14 @@ test.each(['event', 'history', 'restart', 'receipt retry', 'restart after enqueu
     }
     try {
       await server.tools.get('shift_start')?.execute({}, { sessionID: 'setup' })
-      await writeFile(join(root, '.shift/workspace-id'), '3ae6434e-2939-48f5-bc7d-f64660177371')
+      await writeFixture(join(root, '.shift/workspace-id'), '3ae6434e-2939-48f5-bc7d-f64660177371')
       const letter = 'WAITING PRIVATE LETTER'
       const id = seed(letter)
       storage.set(`wait:${sessionID}`, {
         dir: id,
         context: letter,
         held: [{ text: 'Owner words previously held.', attachments: [{ uri: 'file:///held.png' }] }],
-        files: ['letter.md'],
+        files: ['letter'],
       })
       const lost = await submit('lost', 'First owner prompt.')
       expect(lost.text).toContain(letter)
@@ -1370,14 +1371,14 @@ test('each main chat validates settings and refreshes the shared catalog in a ru
     expect([...server.tools.keys()]).toEqual(['shift_start'])
     expect((await server.tools.get('shift_start')?.execute({}, { sessionID: 'first' }))?.content).toContain('# Shift')
     expect(await server.context('first')).toContain('<shift')
-    await writeFile(path, 'schema_version = 1\nenabled = false\nretired = true\n')
+    await writeFixture(path, 'schema_version = 1\nenabled = false\nretired = true\n')
     expect(await server.context('second')).toBe('')
     expect(await server.context('second')).toBe('')
     expect(server.synthetic.filter(row => row.sessionID === 'second' && row.description.includes('explicit upgrade'))).toHaveLength(1)
     const migrated = await readFile(path, 'utf8')
     expect(migrated).toBe('schema_version = 1\nenabled = false\nretired = true\n')
     expect(server.tools.size).toBe(0)
-    await writeFile(path, 'schema_version = 4\nenabled = true\n[docs]\nsources = []')
+    await writeFixture(path, 'schema_version = 4\nenabled = true\n[docs]\nsources = []')
     expect(await server.context('third')).toContain('<shift')
     expect(server.tools.has('shift')).toBe(true)
     expect(server.tools.has('doc_outline')).toBe(false)
@@ -1406,9 +1407,9 @@ test('a dedicated worker server scopes its first chat and a shared server ignore
     await expect(start.execute({}, { sessionID: 'worker' })).rejects.toThrow('Only the main')
     await start.execute({}, { sessionID: 'main' })
     await mkdir(join(root, 'docs'))
-    await writeFile(join(root, 'docs', 'a.md'), '---\ndescription: Reference\n---\n# A\n')
-    await writeFile(join(root, '.shift', 'settings.toml'), 'schema_version = 4\n[docs]\nsources = ["docs"]\n')
-    await writeFile(join(root, '.shift', 'SHIFT.md'), '# Existing terminal map')
+    await writeFixture(join(root, 'docs', 'a.md'), '---\ndescription: Reference\n---\n# A\n')
+    await writeFixture(join(root, '.shift', 'settings.toml'), 'schema_version = 4\n[docs]\nsources = ["docs"]\n')
+    await writeFixture(join(root, '.shift', 'map'), '# Existing terminal map')
     replaceInitialOwner(root, '# Terminal rule\n- Terminal policy\n  Permanent')
     expect(await worker.prompt('worker', 'Read it again.')).toBe('Read it again.')
     const restarted = await setup(root, storage, 0, { serverArgv: service })
@@ -1445,8 +1446,8 @@ test('a dedicated worker server scopes its first chat and a shared server ignore
 test('without a terminal, context progress uses the smaller reported window', async () => {
   const root = await scratch('opencode-progress')
   await mkdir(join(root, '.shift'))
-  await writeFile(join(root, '.shift/BOARD.md'), BOARD)
-  await writeFile(join(root, '.shift/settings.toml'), 'schema_version = 4\n[hints]\nprogress = true\n')
+  await writeFixture(join(root, '.shift/board'), BOARD)
+  await writeFixture(join(root, '.shift/settings.toml'), 'schema_version = 4\n[hints]\nprogress = true\n')
   const host = await setup(root, new Map(), 0, { window: 200_000, input: 300_000 })
   try {
     const prompt = async (input: number) => {
@@ -1473,7 +1474,7 @@ test('only the first user input can offer another chat’s letter, even across a
       action: 'begin',
       key: 'old',
       about,
-      files: { 'board.md': BOARD, 'letter.md': 'No automatic text' },
+      files: { board: BOARD, letter: 'No automatic text' },
     })
     native.query(root, { action: 'finish', id, session: 'original', state: 'complete', about, limit: 10, wait: true })
     expect(await host.prompt('already-here')).not.toContain('action="take"')
@@ -1496,9 +1497,9 @@ test('only the first user input can offer another chat’s letter, even across a
 async function reminderSession() {
   const root = await scratch('main-admit')
   await mkdir(join(root, '.shift'))
-  await writeFile(join(root, '.shift/settings.toml'), 'schema_version = 4')
-  await writeFile(join(root, '.shift/BOARD.md'), BOARD)
-  await writeFile(join(root, '.shift/USER.md'), OWNER)
+  await writeFixture(join(root, '.shift/settings.toml'), 'schema_version = 4')
+  await writeFixture(join(root, '.shift/board'), BOARD)
+  await writeFixture(join(root, '.shift/decisions'), DECISIONS)
   const sessionID = 'main'
   const history = new Map<string, OwnerMessage[]>()
   const storage = new Map<string, unknown>()
@@ -1559,7 +1560,7 @@ test('a visible prompt carries its own reminder without asking the runner for an
 
 test('a record change observed before a tool precedes its reminder in the same result', async () => {
   const h = await reminderSession()
-  await writeFile(join(h.root, '.shift/USER.md'), OWNER + '\n- Changed\n  Permanent')
+  await writeFixture(join(h.root, '.shift/decisions'), DECISIONS + '\n- Changed\n  Permanent')
   const content = await h.tool()
   expect(content).toMatch(/decisions.*Shift now/)
   expect(h.synthetic).toEqual([])
@@ -1661,7 +1662,7 @@ test('a failed wait offer releases the reminder for a tool and preserves the let
     action: 'begin',
     key: 'wait',
     about,
-    files: { 'letter.md': LETTER, 'board.md': BOARD },
+    files: { letter: LETTER, board: BOARD },
   })
   native.query(h.root, { action: 'finish', id, state: 'complete', about, limit: 30, session: h.sessionID, wait: true })
   const set = h.storage.set.bind(h.storage)
@@ -1685,7 +1686,7 @@ test('a failed wait offer releases the reminder for a tool and preserves the let
 
 test('a main reminder can enter history without its neighboring record notice', async () => {
   const h = await reminderSession()
-  await writeFile(join(h.root, '.shift/USER.md'), OWNER + '\n- Changed\n  Permanent')
+  await writeFixture(join(h.root, '.shift/decisions'), DECISIONS + '\n- Changed\n  Permanent')
   const first = await h.submit('one')
   expect(first).toContain('`decisions` changed')
   const hint = first.slice(first.lastIndexOf('<shift note='))
@@ -1710,8 +1711,8 @@ test('a worker retries cancelled link notices and remembers accepted losses and 
     const document = 'docs/guide.md'
     await mkdir(join(root, '.shift/knowledge'), { recursive: true })
     await mkdir(join(root, 'docs'), { recursive: true })
-    await writeFile(join(root, file), EXPERIENCE_EDITS)
-    await writeFile(join(root, document), '# Guide')
+    await writeFixture(join(root, file), EXPERIENCE_EDITS)
+    await writeFixture(join(root, document), '# Guide')
     const { id } = native.query<{ id: string }>(root, { action: 'link-add', file, document, topic: 'Edits', section: '' })
     await host.context('child')
     const run = async (messageID: string) => {
@@ -1736,7 +1737,7 @@ test('a worker retries cancelled link notices and remembers accepted losses and 
     await duringAdmission()
     history.set('child', [ownerMessage('two', retry)])
     expect(await run('three')).toBe('go')
-    await writeFile(join(root, document), '# Guide')
+    await writeFixture(join(root, document), '# Guide')
     const restored = await run('four')
     expect(restored).toContain('Knowledge links resolve again: ' + id)
     history.set('child', [ownerMessage('four', restored)])
@@ -1872,8 +1873,8 @@ test('only a current ticket for this session, model and window can supply a thre
 test('slow model lookups cannot use an old window or displace a newer terminal report', async () => {
   const root = await scratch('opencode-late-limits')
   await mkdir(join(root, '.shift'))
-  await writeFile(join(root, '.shift/settings.toml'), 'schema_version = 4')
-  await writeFile(join(root, '.shift/BOARD.md'), BOARD)
+  await writeFixture(join(root, '.shift/settings.toml'), 'schema_version = 4')
+  await writeFixture(join(root, '.shift/board'), BOARD)
   let handlers!: LimitHandlers
   const control = {
     model: 'first',
@@ -1931,8 +1932,8 @@ test('slow model lookups cannot use an old window or displace a newer terminal r
 test('terminals share a session report and refresh after settings or model changes in either event order', async () => {
   const root = await scratch('opencode-limits')
   await mkdir(join(root, '.shift'))
-  await writeFile(join(root, '.shift/settings.toml'), 'schema_version = 4')
-  await writeFile(join(root, '.shift/BOARD.md'), BOARD)
+  await writeFixture(join(root, '.shift/settings.toml'), 'schema_version = 4')
+  await writeFixture(join(root, '.shift/board'), BOARD)
   let handlers!: LimitHandlers
   const control = {
     window: 300_000,

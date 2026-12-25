@@ -5,7 +5,7 @@ import { mapParts } from '../documents/map-format'
 import { mapForObservation } from '../documents/map-render'
 import { docStamps, shadowIndex, shadowMapIndex } from '../documents/scan'
 import { reviewChanges, type ReviewWatch, reviewWatch, shadowPrint, type ShadowShape, shadowShape } from '../documents/shadow'
-import { KNOWLEDGE } from '../layout'
+import { DECISIONS, GLOSSARY, KNOWLEDGE, MAP } from '../layout'
 import { shadowMode, textFingerprint } from '../markdown'
 import type { Project } from '../project/load'
 import { staleLayout } from '../project/privacy'
@@ -116,7 +116,7 @@ function documentDelta(label: string, old: DocumentPrint, next: DocumentPrint, r
 // Working records (including local knowledge) already have their own observer.
 function recordPath(project: Project, path: string) {
   const files = project.settings.files
-  return path.startsWith(`${KNOWLEDGE}/`) || [files.shift, files.owner, files.glossary, ...files.always].includes(path)
+  return path.startsWith(`${KNOWLEDGE}/`) || [MAP, DECISIONS, GLOSSARY, ...files.always].includes(path)
 }
 
 export async function observeMap(
@@ -174,7 +174,7 @@ export async function observeMap(
   if (previous?.cursor) prints.cursor = previous.cursor
   else if (!previous && session)
     prints.cursor = deliveredMap(
-      session.files.find(file => file.path === project.settings.files.shift)?.text ?? '',
+      session.files.find(file => file.path === MAP)?.text ?? '',
       session.presentation?.full,
       session.supplement,
       session.assetRoots,
@@ -250,7 +250,7 @@ export async function observeMap(
         }
       }
     }
-    const label = `- \`${recordLabel(key, project.settings.files)}\``
+    const label = `- \`${recordLabel(key)}\``
     if (!current && old) {
       changes.push(`${label} (deleted)`)
       continue
@@ -291,7 +291,7 @@ export async function observeMap(
     ) {
       if (snapshot) addresses.push({ index: -1, path: key, source: null, before: {} })
       if (confirmed?.(key, null, previous?.documents?.[key]?.content)) continue
-      changes.push(`- \`${recordLabel(key, project.settings.files)}\` (deleted)`)
+      changes.push(`- \`${recordLabel(key)}\` (deleted)`)
     }
   }
   await addAddresses(project, changes, addresses)

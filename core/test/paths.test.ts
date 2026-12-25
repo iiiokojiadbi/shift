@@ -2,12 +2,12 @@ import { expect, test } from 'bun:test'
 import { basename, dirname, fromRoot, isInside, join, normalize, resolvePath } from '../src/paths'
 
 test('a path with no folder is in `.`, and `.` joins to the name alone', () => {
-  expect(dirname('USER.md')).toBe('.')
-  expect(dirname('.shift/USER.md')).toBe('.shift')
+  expect(dirname('decisions')).toBe('.')
+  expect(dirname('.shift/decisions')).toBe('.shift')
   expect(dirname('/USER.md')).toBe('/')
-  expect(join(dirname('USER.md'), 'USER.md')).toBe('USER.md')
+  expect(join(dirname('decisions'), 'decisions')).toBe('decisions')
   expect(join('/p', '.')).toBe('/p')
-  expect(join('.shift', 'board.md')).toBe('.shift/board.md')
+  expect(join('.shift', 'board')).toBe('.shift/board')
   expect(basename('.shift/knowledge/experience-edits.md')).toBe('experience-edits.md')
   expect(basename('docs/')).toBe('docs')
   expect(basename('')).toBe('')
@@ -20,7 +20,7 @@ test('a link is folded from its folder, and one climbing out of the project is n
 })
 
 test('paths from the root and back, and what counts as inside the project', () => {
-  expect(resolvePath('/p', './.shift/letter.md')).toBe('/p/.shift/letter.md')
+  expect(resolvePath('/p', './.shift/letter')).toBe('/p/.shift/letter')
   expect(resolvePath('/p', '/q/letter.md')).toBe('/q/letter.md')
   expect(fromRoot('/p', '/p/docs/a.md')).toBe('docs/a.md')
   expect(fromRoot('/p', './docs/a.md')).toBe('docs/a.md')

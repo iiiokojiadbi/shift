@@ -2,7 +2,7 @@
 import { lstatSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { archiveStore, openStore, publishArchive, readStore } from '../store.mjs'
-import { digest, json, stores, view } from './data.mjs'
+import { digest, json, recordPath, stores, view } from './data.mjs'
 import { repository } from './git.mjs'
 
 function restoreMemory(db, files) {
@@ -38,7 +38,7 @@ function restoreMemory(db, files) {
     }
     if (path.startsWith('revisions/') || path.startsWith('letters/')) {
       const { name, revision, text } = value(path)
-      const body = path.startsWith('letters/') ? text : files[`records/${name === 'board.md' ? 'BOARD.md' : name}`]
+      const body = path.startsWith('letters/') ? text : files[recordPath(name)]
       if (!/^r-[a-f0-9]{16}$/.test(revision) || typeof body !== 'string') throw Error('Invalid record revision')
       const number = BigInt(`0x${revision.slice(2)}`)
       if (number > high) high = number
@@ -46,7 +46,7 @@ function restoreMemory(db, files) {
     }
     if (/^shifts\/s-[a-f0-9]{16}\.json$/.test(path)) {
       const { id, about, completion, files: rows } = value(path)
-      if (!rows['letter.md']) rows['letter.md'] = '[Letter omitted from backup]'
+      if (!rows['letter']) rows['letter'] = '[Letter omitted from backup]'
       const hashes = Object.fromEntries(
         Object.entries(rows).map(([key, body]) => {
           const hash = digest(body)
@@ -96,7 +96,7 @@ export async function restore(source, target, revision, protect) {
         : repo.head()
   const files = Object.fromEntries(Object.keys(repo.tree(commit)).map(path => [path, repo.content(commit, path)]))
   const config = JSON.parse(files['format.json'])
-  if (config.format !== 1 || !files['records/BOARD.md'] || !files['settings.toml']) throw Error('Expected a complete Shift backup')
+  if (config.format !== 2 || !files['records/board.md'] || !files['settings.toml']) throw Error('Expected a complete Shift backup')
   const root = resolve(target)
   mkdirSync(root, { recursive: true, mode: 0o700 })
   const destination = join(root, '.shift')

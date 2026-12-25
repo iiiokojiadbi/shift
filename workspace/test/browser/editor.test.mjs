@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
-import { mkdir, readFile, symlink, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, symlink } from 'node:fs/promises'
 import { join } from 'node:path'
+import { readFixture, writeFixture } from '../../../core/test/project-fixture.ts'
 import { dragWithGuide, saveRecord, test, textOrigin, workspace } from './fixture.mjs'
 
 test('visual Markdown preserves unsupported blocks and their original source when another paragraph changes', async () => {
@@ -205,9 +206,9 @@ test('visual Markdown formats short items and sends a formatted reply from the b
 test('visual Markdown uses English shortcuts in Russian, with a mapped section picker and literal code', async () => {
   const { page, run, url, cwd } = await workspace()
   await mkdir(join(cwd, 'docs'))
-  await writeFile(join(cwd, 'docs/guide.md'), '## Rules\n\nSection body')
-  await writeFile(
-    join(cwd, '.shift/SHIFT.md'),
+  await writeFixture(join(cwd, 'docs/guide.md'), '## Rules\n\nSection body')
+  await writeFixture(
+    join(cwd, '.shift/map'),
     '# Map\n<!-- shift:docs — generated -->\n- `docs/guide.md` — Guide\n\n  - Rules\n<!-- /shift:docs -->\n',
   )
   const row = run('case', 'create', 'Links')
@@ -249,11 +250,11 @@ test('workspace Markdown saves mapped files conditionally and validates the arch
     })
   await mkdir(join(cwd, 'docs'))
   const path = join(cwd, 'docs/guide.md')
-  await writeFile(path, '## Original')
+  await writeFixture(path, '## Original')
   const file = 'document?id=docs/guide.md'
   const first = await (await begin(file)).json()
   assert.equal(first.text, '## Original')
-  await writeFile(path, '## External')
+  await writeFixture(path, '## External')
   assert.equal((await save(file, first.revision, '## Revised')).status, 409)
   assert.equal(await readFile(path, 'utf8'), '## External')
   const { revision } = await (await begin(file)).json()
@@ -263,10 +264,10 @@ test('workspace Markdown saves mapped files conditionally and validates the arch
     [200, 409],
   )
   if (process.platform !== 'win32') {
-    await symlink(join(cwd, '.shift/board.md'), join(cwd, 'docs/link.md'))
+    await symlink(join(cwd, '.shift/board'), join(cwd, 'docs/link.md'))
     assert.equal((await begin('document?id=docs/link.md')).status, 400)
   }
-  for (const id of ['.shift/board.md', '.shift/SHIFT.md', 'docs/../README.md', 'docs/missing.md']) {
+  for (const id of ['.shift/board', '.shift/map', 'docs/../README.md', 'docs/missing.md']) {
     assert.equal((await begin(`document?id=${id}`)).status, 400)
   }
   const owner = await (await begin('decisions')).json()
@@ -274,7 +275,7 @@ test('workspace Markdown saves mapped files conditionally and validates the arch
   const rule = '## Rules\n\n- Check before saving.\n  Permanent'
   assert.equal((await save('decisions', owner.revision, rule)).status, 200)
   assert.equal(run('decisions'), rule)
-  await assert.rejects(readFile(join(cwd, '.shift/USER.md')), { code: 'ENOENT' })
+  await assert.rejects(readFile(join(cwd, '.shift/decisions')), { code: 'ENOENT' })
   assert.equal((await save('decisions', owner.revision, 'none')).status, 409)
   assert.equal((await save('history', owner.revision, 'none')).status, 405)
 })
@@ -286,9 +287,9 @@ test('workspace Markdown edits a section in place, keeps drafts on conflict and 
   const map =
     '# Map\n<!-- shift:docs — generated -->\n- `docs/guide.md` — Guide\n\n  - Rules\\\n    When to use them.\n<!-- /shift:docs -->\n'
   const original = '---\ndescription: Project\n---\n\n## Rules\n<!-- shift:summary Keep this. -->\n\nStart\n\n## Elsewhere\n\nKeep.'
-  await writeFile(file, original)
-  await writeFile(join(cwd, '.shift/SHIFT.md'), map)
-  await writeFile(join(cwd, '.shift/USER.md'), '## Rules\n\n- First rule\n  Permanent\n- Next rule\n  Until tested')
+  await writeFixture(file, original)
+  await writeFixture(join(cwd, '.shift/map'), map)
+  await writeFixture(join(cwd, '.shift/decisions'), '## Rules\n\n- First rule\n  Permanent\n- Next rule\n  Until tested')
   await page.goto(url)
   const button = name => page.locator('#content').getByRole('button', { name, exact: true })
   await page.locator('[data-page=map]').click()
@@ -312,16 +313,16 @@ test('workspace Markdown edits a section in place, keeps drafts on conflict and 
   await saveRecord(page)
   await page.locator('article').getByText('Start updated').waitFor()
   const saved = original.replace('Start', 'Start updated')
-  assert.equal(await readFile(file, 'utf8'), saved)
+  assert.equal(await readFixture(file), saved)
   await page.locator('article').getByText('Start updated').click()
   await editor.waitFor()
   await page.keyboard.press('End')
   await page.keyboard.insertText(' Draft')
-  await writeFile(file, 'External change')
+  await writeFixture(file, 'External change')
   await button('Сохранить').click()
   await page.locator('[role=alert]:visible').waitFor()
   await editor.getByText('Start updated Draft').waitFor()
-  assert.equal(await readFile(file, 'utf8'), 'External change')
+  assert.equal(await readFixture(file), 'External change')
   await button('Отмена').click()
   await page.getByRole('button', { name: 'Не сохранять', exact: true }).click()
   await page.locator('[data-page=decisions]').click()
@@ -458,8 +459,8 @@ test('the visual document keeps text in place and follows protected footnotes bo
   await mkdir(join(cwd, 'docs'))
   const file = join(cwd, 'docs/guide.md')
   const source = '## Guide\n\nOpening\n\nText[^1]\n\n[^1]: Source'
-  await writeFile(file, source)
-  await writeFile(join(cwd, '.shift/SHIFT.md'), '# Map\n<!-- shift:docs — generated -->\n- `docs/guide.md` — Guide\n<!-- /shift:docs -->\n')
+  await writeFixture(file, source)
+  await writeFixture(join(cwd, '.shift/map'), '# Map\n<!-- shift:docs — generated -->\n- `docs/guide.md` — Guide\n<!-- /shift:docs -->\n')
   await page.goto(url)
   await page.locator('[data-page=map]').click()
   await page.locator('#content button', { hasText: 'docs/guide.md' }).click()
@@ -475,13 +476,13 @@ test('the visual document keeps text in place and follows protected footnotes bo
   await page.keyboard.insertText(' edit')
   await saveRecord(page)
   await page.locator('article sup a').waitFor()
-  assert.equal(await readFile(file, 'utf8'), source.replace('Opening', 'Opening edit'))
+  assert.equal(await readFixture(file), source.replace('Opening', 'Opening edit'))
 })
 
 test('protected source stays locked and editing headings leaves the authored contents alone', async () => {
   const { page, url, cwd } = await workspace()
   await mkdir(join(cwd, 'docs'))
-  await writeFile(join(cwd, '.shift/settings.toml'), 'schema_version = 4\n[docs]\nsources = ["docs"]\ntoc = true\n')
+  await writeFixture(join(cwd, '.shift/settings.toml'), 'schema_version = 4\n[docs]\nsources = ["docs"]\ntoc = true\n')
   const file = join(cwd, 'docs/guide.md')
   const source = [
     '---',
@@ -500,8 +501,8 @@ test('protected source stays locked and editing headings leaves the authored con
     'Text',
     '',
   ].join('\n')
-  await writeFile(file, source)
-  await writeFile(join(cwd, '.shift/SHIFT.md'), '# Map\n<!-- shift:docs — generated -->\n- `docs/guide.md` — Guide\n<!-- /shift:docs -->\n')
+  await writeFixture(file, source)
+  await writeFixture(join(cwd, '.shift/map'), '# Map\n<!-- shift:docs — generated -->\n- `docs/guide.md` — Guide\n<!-- /shift:docs -->\n')
   await page.goto(url)
   await page.locator('[data-page=map]').click()
   await page.locator('#content button', { hasText: 'docs/guide.md' }).click()
@@ -551,7 +552,7 @@ test('protected source stays locked and editing headings leaves the authored con
   }
   await saveRecord(page)
   await doc.locator('li', { hasText: 'Slots' }).waitFor()
-  assert.equal(await readFile(file, 'utf8'), source.replace('Guide', 'Guide revised').replace('## Slots', '## Slots revised'))
+  assert.equal(await readFixture(file), source.replace('Guide', 'Guide revised').replace('## Slots', '## Slots revised'))
 })
 
 test('a live map replaces a stale heading and Backspace preserves the protected comment', async () => {
@@ -559,9 +560,9 @@ test('a live map replaces a stale heading and Backspace preserves the protected 
   await mkdir(join(cwd, 'docs'))
   const file = join(cwd, 'docs/guide.md')
   const source = '---\ndescription: Example\n---\n\n## New\n<!-- shift:summary Keep this. -->\n\nText\n'
-  await writeFile(file, source)
-  await writeFile(
-    join(cwd, '.shift/SHIFT.md'),
+  await writeFixture(file, source)
+  await writeFixture(
+    join(cwd, '.shift/map'),
     '# Map\n<!-- shift:docs — generated -->\n- `docs/guide.md` — Guide\n\n  - Old\n<!-- /shift:docs -->\n',
   )
   // Deliver Home before deferred focus work, then let that work run before Backspace.
@@ -592,5 +593,5 @@ test('a live map replaces a stale heading and Backspace preserves the protected 
   await page.keyboard.press('End')
   await page.keyboard.insertText(' updated')
   await saveRecord(page)
-  assert.equal(await readFile(file, 'utf8'), source.replace('Text', 'Text updated'))
+  assert.equal(await readFixture(file), source.replace('Text', 'Text updated'))
 })

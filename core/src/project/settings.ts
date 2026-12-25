@@ -1,5 +1,5 @@
 import { CONTEXT_HOSTS, type ContextHost, MOD_HOST } from '../context/observations'
-import { DOCS_MAX_DEPTH, DOCS_PINNED_MAX_CHARS, GLOSSARY, LEGACY_USER, OWNER, SETTINGS, SHIFT_FILE } from '../layout'
+import { DOCS_MAX_DEPTH, DOCS_PINNED_MAX_CHARS, SETTINGS } from '../layout'
 import { quote } from '../markdown'
 import { isInside, normalize } from '../paths'
 
@@ -11,11 +11,7 @@ export type Settings = {
   knowledge: Placement
   history: { full: number; brief: number }
   hints: { soft: boolean; progress: boolean }
-  // true lets the project's git take the records in; false keeps them out, the mod excludes them itself.
-  commit: boolean
-  // Where the files loaded into every session live, relative to the project's root; `always` are the project's own
-  // files the owner wants whole in every session too.
-  files: { shift: string; owner: string; glossary: string; always: string[] }
+  files: { always: string[] }
   docs: DocsSettings
 }
 
@@ -49,8 +45,7 @@ export const DEFAULT_SETTINGS: Settings = {
   knowledge: 'local',
   history: { full: 1, brief: 9 },
   hints: { soft: true, progress: false },
-  commit: false,
-  files: { shift: SHIFT_FILE, owner: OWNER, glossary: GLOSSARY, always: [] },
+  files: { always: [] },
   docs: {
     sources: ['docs'],
     exclude: [],
@@ -107,13 +102,6 @@ export const SETTING_KEYS: readonly Key[] = [
       'Choose "local" for private knowledge, "project" for project docs, or "split" for both. Unset keeps knowledge local until the user chooses.',
   },
   {
-    key: 'commit',
-    since: '0.2.9',
-    kind: 'flag',
-    at: ['commit'],
-    about: 'true allows the project to commit Shift records. false keeps them private using the local Git exclude file.',
-  },
-  {
     key: 'history.full',
     since: 'schema 2',
     kind: 'limit',
@@ -147,20 +135,6 @@ export const SETTING_KEYS: readonly Key[] = [
     kind: 'count',
     at: ['docs', 'maxDepth'],
     about: 'Subfolder levels below each listed directory (integer >= 0). Zero reads its direct files. Explicit files are always eligible.',
-  },
-  {
-    key: 'files.owner',
-    since: '0.3.0',
-    kind: 'path',
-    at: ['files', 'owner'],
-    about: 'Project-relative path to the user Markdown file. Unset uses the project record store.',
-  },
-  {
-    key: 'files.glossary',
-    since: '0.3.0',
-    kind: 'path',
-    at: ['files', 'glossary'],
-    about: 'Project-relative path to the glossary Markdown file. Unset uses the project record store.',
   },
   {
     key: 'files.always',
@@ -236,8 +210,6 @@ export const INCOMPATIBLE_SETTINGS = `${SETTINGS} requires an explicit upgrade. 
 
 const EXAMPLES: Record<string, string> = {
   knowledge: '"local"',
-  'files.owner': `"${OWNER}"`,
-  'files.glossary': `"${GLOSSARY}"`,
   'docs.startup_tokens': String(DEFAULT_SETTINGS.docs.startupTokens),
   'docs.max_description': '200',
   'docs.max_lines': '150',
@@ -365,30 +337,10 @@ export function settingsDocument(text: string, create: boolean, sources: string[
       set.add(name)
     }
   }
-  if (
-    !set.has('files.owner') &&
-    [settings.files.glossary, ...settings.files.always].some(path => path.toLowerCase() === OWNER.toLowerCase())
-  )
-    settings.files.owner = LEGACY_USER
   if (settings.docs.sources.some(path => path.split('/').some(part => /^\.(git|shift)$/i.test(part))))
     return `${SETTINGS}: choose sources outside .git and .shift.`
   if (!Number.isSafeInteger(historyWindow(settings))) return `${SETTINGS}: history.full + history.brief must be a safe whole number.`
   return { settings, set, version, next: text }
-}
-
-// Preserve user comments and every unrelated setting. The caller already
-// checked that the project has no explicit glossary selection.
-export function projectGlossarySettings(text: string) {
-  const eol = text.includes('\r\n') ? '\r\n' : '\n'
-  const key = 'glossary = "GLOSSARY.md"'
-  const sample = /^# glossary = "\.shift\/GLOSSARY\.md"$/m
-  if (sample.test(text)) {
-    const selected = text.replace(sample, key)
-    const parsed = parseSettings(selected)
-    if (typeof parsed !== 'string' && parsed.settings.files.glossary === 'GLOSSARY.md') return selected
-  }
-  const header = /^\s*\[files\][ \t]*(?:#[^\r\n]*)?$/m
-  return header.test(text) ? text.replace(header, line => line + eol + key) : text + eol + '[files]' + eol + key + eol
 }
 
 export function parseSettings(text: string): ParsedSettings | string {
@@ -409,7 +361,7 @@ export function settingValue(settings: Settings, key: string): string | null {
 // The tables the keys live in: a header naming anything else is a mistake.
 const TABLES = new Set(SETTING_KEYS.flatMap(({ key }) => (key.includes('.') ? [key.slice(0, key.indexOf('.'))] : [])))
 
-// Paths as the mod writes them, from the root: `./USER.md` is `USER.md`, `.` the root itself (no file or folder),
+// Paths as the mod writes them, from the root: `./example.md` is `example.md`, `.` the root itself (no file or folder),
 // a path that climbs out left as given for the check to refuse.
 const PATH_KINDS = new Set<string>(['path', 'files', 'docs'])
 

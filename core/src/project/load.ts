@@ -1,11 +1,11 @@
-import { BOARD, BOARD_KEY, DIR, EMPTY_BOARD, GLOSSARY, KINDS, KNOWLEDGE, NAMES, OWNER, SETTINGS, USER_KEY } from '../layout'
+import { BOARD, DECISIONS, DIR, EMPTY_BOARD, KINDS, KNOWLEDGE, NAMES, SETTINGS } from '../layout'
 import { basename, isInside, normalize } from '../paths'
 import { WorkingRecords } from '../records/working'
 import { FIRST_DECISION, OFF_START } from '../texts/prompts'
-import { ARCHIVE_DB, archiveCall } from './archive'
+import { ARCHIVE_DB } from './archive'
 import { keepRecordsOut, staleLayout } from './privacy'
-import { DEFAULT_SETTINGS, type ParsedSettings, parseSettings, projectGlossarySettings, type Settings, settingsDocument } from './settings'
-import { legacyRecordStore, type Store } from './store'
+import { DEFAULT_SETTINGS, type ParsedSettings, parseSettings, type Settings, settingsDocument } from './settings'
+import { type Store } from './store'
 
 // One project as an operation of the mod sees it: its files and its settings, read once when the operation starts.
 // A load error disables the project until a fresh load succeeds.
@@ -30,7 +30,9 @@ export type Project = {
 
 // The files of `.shift/` that make a project started: a record, or the native archive. Folders — `bin/`, `beads/`,
 // another tool's `sessions/`, or a folder named like a record — are not records.
-const RECORD_FILES = [NAMES.board, NAMES.letter, NAMES.owner, USER_KEY, NAMES.glossary, NAMES.shift, basename(ARCHIVE_DB)]
+const RECORD_FILES = [NAMES.board, NAMES.letter, NAMES.decisions, NAMES.glossary, NAMES.map, basename(ARCHIVE_DB)]
+// Loose Markdown is only a stop signal. Starting over it would conceal an existing project.
+const hasRecord = (name: string) => RECORD_FILES.includes(name) || name.toLowerCase().endsWith('.md')
 const KIND_FILES = Object.keys(KINDS).map(kind => `${kind}.md`)
 
 // Whether a path is a file that can be read: a folder of the same name is not one.
@@ -44,8 +46,10 @@ async function hasRecords(store: Store, root: string, listed: Record<string, str
   if (await store.exists(`${root}/${ARCHIVE_DB}/data.mdb`)) return true
   const dir = `${root}/${DIR}`
   if (listed === null || (Object.keys(listed).length === 0 && (await store.exists(dir).catch(() => false)))) {
+    if ((await store.listing?.(dir)) === 'denied') return true
     if ((await Promise.all(RECORD_FILES.map(name => readable(store, `${dir}/${name}`)))).some(Boolean)) return true
-  } else if (RECORD_FILES.some(name => Object.hasOwn(listed, name))) return true
+    if ((await store.list(dir, 'file').catch(() => [])).some(hasRecord)) return true
+  } else if (Object.keys(listed).some(hasRecord)) return true
   const knowledge = `${root}/${KNOWLEDGE}`
   const files = await store.list(knowledge, 'file').catch(() => [])
   if (files.some(name => name.endsWith('.md') && name.length > 3)) return true
@@ -79,21 +83,9 @@ export async function loadProject(
       set: typeof parsed === 'string' ? new Set() : parsed.set,
       started: true,
     }
-    if (!problem && store.nativeRecords && p.settings.enabled && !p.settings.commit) {
+    if (!problem && store.nativeRecords && p.settings.enabled) {
       p.working = new WorkingRecords(p, store, letterSession ?? '')
       p.store = p.working.store()
-    }
-    const records = p.store
-    const glossary = p.settings.files.glossary
-    p.store = {
-      ...records,
-      read: async path => {
-        if (store.nativeRecords && glossary !== GLOSSARY && path === `${root}/${glossary}`) {
-          if (!(await records.exists(path))) return null
-          return archiveCall<string | null>(p, { action: 'glossary-read', file: glossary }).catch(() => null)
-        }
-        return records.read(path)
-      },
     }
     return p
   }
@@ -110,24 +102,10 @@ export async function loadProject(
       return project(null, `Cannot read ${SETTINGS}: ${String(error)}`)
     }
   }
-  // Classified from what was read last: a project with no record and no settings, or settings that are nothing but
-  // the defaults, has not started Shift.
+  // Do not start over an older project even when it is missing its settings.
   const dir = `${root}/${DIR}`
   const listed = await store.stamps(dir).catch(() => null)
-  const looseBoard =
-    listed && Object.keys(listed).length
-      ? Object.hasOwn(listed, BOARD_KEY) && !Object.hasOwn(listed, NAMES.board)
-      : (await readable(store, `${dir}/${BOARD_KEY}`)) && !(await store.exists(`${root}/${BOARD}`))
-  const looseUser =
-    listed && Object.keys(listed).length
-      ? Object.hasOwn(listed, USER_KEY) && !Object.hasOwn(listed, NAMES.owner)
-      : (await readable(store, `${dir}/${USER_KEY}`)) && !(await store.exists(`${root}/${OWNER}`))
-  const configured = looseUser ? parseSettings(source ?? '') : null
-  const aliasUser =
-    looseUser &&
-    !(configured && typeof configured !== 'string' && (configured.set.has('files.owner') || configured.settings.files.owner !== OWNER))
-  if (looseBoard || aliasUser) store = legacyRecordStore(store, root, looseBoard, aliasUser)
-  const cold = !looseBoard && !(await hasRecords(store, root, listed)) && (source === null || !source.trim())
+  const cold = !(await hasRecords(store, root, listed)) && (source === null || !source.trim())
   if (lifecycle !== 'init' && cold)
     return {
       store,
@@ -205,18 +183,12 @@ export async function startProject(
   const current = await loadProject(store, root, actor, actor, 'init')
   const again = await plan(current)
   if (again !== null) return again
-  const owner = `${root}/${OWNER}`
-  const ownerExists = await store.exists(owner, 'checked')
-  if (ownerExists && !(await readable(store, owner))) return { deny: `Could not create ${OWNER}. Check the path and retry.` }
-
+  const decisions = `${root}/${DECISIONS}`
   // Publish the final selection once. A failed settings write must never leave a board with different roots.
   const original = current.settingsText
   const document = settingsDocument(original ?? '', true, [...paths])
   if (typeof document === 'string') return { deny: document }
-  const free = store.nativeRecords
-    ? await archiveCall<boolean>(current, { action: 'glossary-free' }).catch(() => false)
-    : !(await store.exists(`${root}/${NAMES.glossary}`, 'checked'))
-  const next = free ? projectGlossarySettings(document.next) : document.next
+  const next = document.next
   const parsed = parseSettings(next)
   if (typeof parsed === 'string') return { deny: parsed }
   const kept = await keepRecordsOut(current)
@@ -253,17 +225,18 @@ export async function startProject(
   let failure: string | null = null
   try {
     // Initialize both records in one archive transaction. Never restore a revoked decision.
-    if (current.working && !ownerExists && !(await store.exists(board))) {
+    if (current.working) {
       await current.working.put({
         [NAMES.board]: { text: EMPTY_BOARD, revision: '' },
-        [NAMES.owner]: { text: FIRST_DECISION[language], revision: '' },
+        [NAMES.decisions]: { text: FIRST_DECISION[language], revision: '' },
       })
     } else {
       await current.store.write(board, EMPTY_BOARD, null)
       try {
-        await current.store.write(owner, FIRST_DECISION[language], null)
+        await current.store.write(decisions, FIRST_DECISION[language], null)
       } catch (error) {
-        if (!(await readable(current.store, owner))) return { deny: `Created ${BOARD} but could not create ${OWNER}: ${String(error)}` }
+        if (!(await readable(current.store, decisions)))
+          return { deny: `Created ${BOARD} but could not create ${DECISIONS}: ${String(error)}` }
       }
     }
   } catch (error) {

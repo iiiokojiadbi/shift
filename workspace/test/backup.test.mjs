@@ -10,7 +10,8 @@ import { cleanup, isolateGit, outsideTerminalEnv } from '../../adapters/npm/test
 import { prepareAnnotation } from '../../storage/annotations.mjs'
 import { archiveCall } from '../../storage/archive.mjs'
 import { configuration, queueKey } from '../../storage/backup/data.mjs'
-import { enable, info, report, sync } from '../../storage/backup/operations.mjs'
+import { repository } from '../../storage/backup/git.mjs'
+import { enable, info, previous, report, sync } from '../../storage/backup/operations.mjs'
 import { restore } from '../../storage/backup/restore.mjs'
 import { contentID } from '../../storage/records.mjs'
 import { dataPath, openStore } from '../../storage/sqlite.mjs'
@@ -22,7 +23,7 @@ const cli = fileURLToPath(new URL('../cli.mjs', import.meta.url))
 const board = '## Goal\n\n- Verify\n\n## Current focus\n\nFirst\n'
 const git = (dir, ...args) => execFileSync('git', [`--git-dir=${dir}`, ...args], { encoding: 'utf8' })
 const call = root => r => archiveCall(join(root, '.shift/history.db'), r)
-const write = (text, revision = '') => ({ action: 'working-write', changes: { 'board.md': { text, revision } } })
+const write = (text, revision = '') => ({ action: 'working-write', changes: { board: { text, revision } } })
 async function setup() {
   const base = join(tmpdir(), 'shift')
   mkdirSync(base, { recursive: true })
@@ -55,11 +56,11 @@ test('a private backup restores IDs, text, revision fences, links and counters w
   const runHere = (...args) => run(root, ...args)
   const source = await request({
     action: 'working-write',
-    changes: { 'letter.md': { text: 'NEVER EXPORT' }, 'knowledge/experience-edits.md': { text: 'A' }, 'knowledge/drop.md': { text: 'B' } },
+    changes: { letter: { text: 'NEVER EXPORT' }, 'experience:edits': { text: 'A' }, 'experience:drop': { text: 'B' } },
   })
-  const revision = source['knowledge/drop.md'].revision
-  await request({ action: 'working-delete', file: 'knowledge/drop.md', revision })
-  const link = { action: 'link-add', topic: 'Test', file: 'knowledge/experience-edits.md', document: 'guide.md' }
+  const revision = source['experience:drop'].revision
+  await request({ action: 'working-delete', file: 'experience:drop', revision })
+  const link = { action: 'link-add', topic: 'Test', file: 'experience:edits', document: 'guide.md' }
   await request(link)
   await request({ ...link, topic: 'Other' })
   await request({ action: 'link-remove', id: 'k-2' })
@@ -81,27 +82,27 @@ test('a private backup restores IDs, text, revision fences, links and counters w
   await assert.rejects(restore(repository, target), /without .shift/)
   const recovered = call(target)
   const working = await recovered({ action: 'working-list' })
-  assert.equal(working['knowledge/experience-edits.md'].text, 'A')
-  assert.equal(working['letter.md'], undefined)
-  assert.equal(run(target, 'backup', 'read', 'BOARD.md').text, board)
-  assert.throws(() => runHere('backup', 'read', 'letter.md'), /internal project record/)
-  const change = { action: 'working-write', changes: { 'knowledge/drop.md': { text: 'C' } } }
+  assert.equal(working['experience:edits'].text, 'A')
+  assert.equal(working['letter'], undefined)
+  assert.equal(run(target, 'backup', 'read', 'board').text, board)
+  assert.throws(() => runHere('backup', 'read', 'letter'), /internal project record/)
+  const change = { action: 'working-write', changes: { 'experience:drop': { text: 'C' } } }
   await recovered(change)
-  await assert.rejects(recovered({ ...change, changes: { 'knowledge/drop.md': { text: 'D', revision } } }), /changed/)
+  await assert.rejects(recovered({ ...change, changes: { 'experience:drop': { text: 'D', revision } } }), /changed/)
   assert.equal((await recovered({ ...link, topic: 'Restored' })).id, 'k-3')
   assert.equal(run(target, 'case', 'show', 'DOC-2').archived, true)
   assert.equal(run(target, 'case', 'show', 'DOC-2').parent, 'DOC-1')
   assert.equal(run(target, 'case', 'create', 'New').id, 'DOC-3')
   assert.equal(run(target, 'idea', 'create', 'Next').id, 3)
-  const saved = await request(write(`${board}Second`, source['board.md'].revision))
-  const current = saved['board.md'].revision
+  const saved = await request(write(`${board}Second`, source['board'].revision))
+  const current = saved['board'].revision
   runHere('backup', 'sync')
   const log = runHere('backup', 'log')
   assert.match(runHere('backup', 'diff', log[0].id), /Second/)
-  const revert = ['backup', 'revert', initial.commit, 'BOARD.md', '--revision']
-  assert.throws(() => runHere(...revert, source['board.md'].revision), /Revision conflict/)
+  const revert = ['backup', 'revert', initial.commit, 'board', '--revision']
+  assert.throws(() => runHere(...revert, source['board'].revision), /Revision conflict/)
   runHere(...revert, current)
-  assert.equal((await request({ action: 'working-list' }))['board.md'].text, board)
+  assert.equal((await request({ action: 'working-list' }))['board'].text, board)
   const id = runHere('backup', 'sync').commit
   assert.equal(runHere('backup', 'sync').commit, id)
   renameSync(join(dir, 'history.db'), join(dir, 'missing'))
@@ -117,7 +118,7 @@ test('failed Git keeps intermediate edits, automatic recovery is idempotent and 
   renameSync(repository, `${repository}.away`)
   const edit = call(root)
   const a = await edit(write(`${board}Second`, 'r-0000000000000001'))
-  await edit(write(`${board}Third`, a['board.md'].revision))
+  await edit(write(`${board}Third`, a['board'].revision))
   assert.equal((await sync(dir)).state, 'local-error')
   assert.equal((await report(dir)).count, 2)
   renameSync(`${repository}.away`, repository)
@@ -165,14 +166,14 @@ test('failed Git keeps intermediate edits, automatic recovery is idempotent and 
 test('saved shifts and private letters require individual opt-ins and restore never rearms waiting', async () => {
   const { root, dir, parent } = await setup()
   const request = call(root)
-  const id = await request({ action: 'begin', key: 'x', about: 'pending', files: { 'board.md': board, 'letter.md': 'private-body' } })
+  const id = await request({ action: 'begin', key: 'x', about: 'pending', files: { board: board, letter: 'private-body' } })
   await request({ action: 'finish', id, about: 'description: private-body', state: 'complete', limit: 2, wait: true, session: 'one' })
   await enable(dir, { history: true })
   const { repository } = info(dir)
   assert.doesNotMatch(git(repository, 'log', '-p'), /private-body/)
   const target = join(parent, 'recovered')
   await restore(repository, target)
-  assert.equal((await call(target)({ action: 'read', id })).files['board.md'], board)
+  assert.equal((await call(target)({ action: 'read', id })).files['board'], board)
   assert.equal(await call(target)({ action: 'waiting', session: 'one' }), '')
   const base = configuration(dir).base
   writeFileSync(join(base, 'scheduled'), '')
@@ -181,7 +182,7 @@ test('saved shifts and private letters require individual opt-ins and restore ne
   await request(write(`${board}New`, 'r-0000000000000002'))
   const recovered = await sync(dir)
   assert.equal(recovered.gap, recovered.commit)
-  assert.equal(git(repository, 'show', 'HEAD:records/BOARD.md'), `${board}New`)
+  assert.equal(git(repository, 'show', 'HEAD:records/board.md'), `${board}New`)
   assert.equal((await report(dir)).overflow, false)
 })
 
@@ -324,49 +325,6 @@ test('retired document conversion requests cannot change a project', async () =>
   assert.equal(readFileSync(join(root, file), 'utf8'), body)
   assert.equal(readFileSync(join(dir, 'settings.toml'), 'utf8'), settings)
   assert.equal(existsSync(join(dir, 'documents.db')), false)
-})
-
-test('Glossary export requires a reviewed version, keeps the original and never overwrites project terms', async () => {
-  const { root, dir, run } = await setup()
-  const file = 'GLOSSARY.md'
-  const source = '## Live\nMeans: Current terms\n'
-  await call(root)({ action: 'working-write', changes: { [file]: { text: source, revision: '' } } })
-  const preview = () => run(root, 'glossary-export')
-  const apply = revision => run(root, 'glossary-export', '--revision', revision)
-  const first = preview()
-  assert.equal(first.source, source)
-  if (process.platform !== 'win32') {
-    symlinkSync('unreviewed.md', join(root, file))
-    assert.throws(() => apply(first.revision), /independent project files/)
-    assert.equal(existsSync(join(root, 'unreviewed.md')), false)
-    rmSync(join(root, file))
-  }
-  for (const collision of ['owner = "glossary.md"', 'always = ["Glossary.md"]']) {
-    writeFileSync(join(dir, 'settings.toml'), `schema_version = 4\n[files]\n${collision}\n`)
-    assert.throws(() => apply(preview().revision), /glossary selection/)
-    assert.equal(existsSync(join(root, file)), false)
-  }
-  writeFileSync(join(dir, 'settings.toml'), 'schema_version = 4\n')
-  writeFileSync(join(root, file), 'Other')
-  assert.throws(() => apply(first.revision), /Revision conflict/)
-  assert.equal(preview().conflict, true)
-  assert.throws(() => apply(preview().revision), /different content/)
-  assert.equal(readFileSync(join(root, file), 'utf8'), 'Other')
-  rmSync(join(root, file))
-  assert.equal(apply(preview().revision).selected, file)
-  assert.equal(readFileSync(join(root, file), 'utf8'), source)
-  assert.equal(preview().changed, false)
-  const changed = source.replace('Current', 'Updated')
-  writeFileSync(join(root, file), changed)
-  assert.equal(run(root, 'glossary'), changed)
-  writeFileSync(join(dir, 'settings.toml'), 'schema_version = 4\n')
-  assert.equal(run(root, 'glossary'), source)
-  writeFileSync(join(dir, 'settings.toml'), 'schema_version = 4\n[files]\nglossary="terms.md"\n')
-  assert.equal(preview().selected, 'terms.md')
-  writeFileSync(join(root, 'terms.md'), changed)
-  writeFileSync(join(dir, 'settings.toml'), 'schema_version = 4\n[files]\nglossary="terms.md"\nalways=["terms.md"]\n')
-  assert.equal(run(root, 'glossary'), changed)
-  assert.equal(run(root, 'records', 'glossary'), changed)
 })
 
 test('Shadow Docs audits links, fragments and ambiguous paths only in visible sources', async () => {
@@ -757,10 +715,6 @@ test('selected sources explain individual claims, follow moved passages and surv
   assert.equal(points('src.ts')[0].lines, '2')
   assert.deepEqual(points('package.json'), [])
   assert.equal(points()[0].excerpt, undefined)
-  put('.shift/settings.toml', 'schema_version = 4\n[files]\nglossary="docs/guide.md"\n[docs]\nsources=["docs"]\n')
-  assert.deepEqual(points(), [])
-  assert.equal(report().state, 'match')
-  put('.shift/settings.toml', 'schema_version = 4\n[docs]\nsources=["docs"]\n')
   assert.deepEqual(run(root, 'sources', 'unrelated.ts', file, 'src.ts', 'package.json', 'src.ts'), [report()])
   assert.deepEqual(run(root, 'sources', 'unrelated.ts', 'example.txt'), [report()])
   put('package.json', '{"version":2,"omp":{"extensions":["./main.ts"]}}')
@@ -815,12 +769,15 @@ test('selected sources explain individual claims, follow moved passages and surv
 test('sources track a case decision and glossary entry independently of status and other terms', async () => {
   const { root, run } = await setup()
   const put = (p, text) => writeFileSync(join(root, p), text)
-  put('.shift/settings.toml', 'schema_version = 4\n[files]\nglossary="Terms.md"\n')
-  put('Terms.md', '# Terms\n## Clock\nMeans: a timer.\n## Other\nMeans: one.')
+  const terms = async text => {
+    const records = await call(root)({ action: 'working-list' })
+    await call(root)({ action: 'working-write', changes: { glossary: { text, revision: records.glossary?.revision ?? '' } } })
+  }
+  await terms('# Terms\n## Clock\nMeans: a timer.\n## Other\nMeans: one.')
   put('guide.md', '# Clock\nConfig')
   const issue = run(root, 'case', 'create', 'Time', '--decision', '- Use a timer')
   for (const [path, section] of [
-    ['Terms.md', 'Terms → Clock'],
+    ['glossary', 'Terms → Clock'],
     ['case:' + issue.id, 'decision'],
   ]) {
     put(
@@ -832,7 +789,7 @@ test('sources track a case decision and glossary entry independently of status a
   }
   const states = () => run(root, 'sources', 'guide.md').map(row => row.state)
   run(root, 'case', 'archive', issue.id, '--revision', '1')
-  put('Terms.md', '# Terms\n## Clock\nMeans: a timer.\n## Other\nMeans: two.')
+  await terms('# Terms\n## Clock\nMeans: a timer.\n## Other\nMeans: two.')
   assert.deepEqual(states(), ['match', 'match'])
   run(root, 'case', 'edit', issue.id, '--revision', '2', '--decision', '- Use a counter')
   assert.deepEqual(states(), ['match', 'review'])
@@ -899,20 +856,28 @@ test('sources reject duplicate bindings, handle patterns, and use LF for JavaScr
   assert.equal(status(), 'unavailable')
 })
 
-test('backup commands read and revert USER.md across legacy storage keys', async () => {
+test('a previous backup format cannot select an unrelated record with the same escaped filename', async () => {
+  const { dir } = await setup()
+  await enable(dir, {})
+  const repo = repository(configuration(dir).base)
+  const id = repo.commit({ 'format.json': '{"format":1}', 'records/knowledge/runbook-a%25.md': 'Different subject' }, 'Older name')
+  assert.throws(() => previous(dir, id, 'runbook:a%25'), /matching Shift version/)
+})
+
+test('backup commands read and revert decisions by the same name', async () => {
   const { root, run } = await setup()
   const request = call(root)
-  const put = (text, revision = '') => request({ action: 'working-write', changes: { 'OWNER.md': { text, revision } } })
+  const put = (text, revision = '') => request({ action: 'working-write', changes: { decisions: { text, revision } } })
   await put('none')
   const backup = (...args) => run(root, 'backup', ...args)
   backup('enable')
   const initial = backup('sync')
-  const before = backup('read', 'USER.md')
-  assert.deepEqual(before, backup('read', 'OWNER.md'))
-  assert.equal(before.name, 'USER.md')
+  const before = backup('read', 'decisions')
+  assert.deepEqual(before, backup('read', 'decisions'))
+  assert.equal(before.name, 'decisions')
   await put('- Test\n  Permanent', before.revision)
-  backup('revert', initial.commit, 'USER.md', '--revision', backup('read', 'USER.md').revision)
-  assert.equal(backup('read', 'USER.md').text, 'none')
+  backup('revert', initial.commit, 'decisions', '--revision', backup('read', 'decisions').revision)
+  assert.equal(backup('read', 'decisions').text, 'none')
 })
 
 test('sft map prints local headings while JSON retains complete section paths', async () => {

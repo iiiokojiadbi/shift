@@ -13,24 +13,21 @@ type Annotation = { id: string; revision: string; text: string; places: Located[
 const unavailable = 'Annotation unavailable.'
 const internal = (path: string) => path.startsWith(KNOWLEDGE + '/')
 
-// The logical glossary keeps the same identity across export. Resolve its
-// current file only when checking access or reading evidence.
 function annotationContext(p: Project) {
-  const path = p.settings.files.glossary
-  return { working: !!p.working, settings: p.settingsText, glossary: { path, working: !!p.working?.key(path) } }
+  return { settings: p.settingsText }
 }
 
 function placeAccess(p: Project) {
   const shared = workerAccess(p)
   const source = sourceAccess(p)
   return (path: string) => {
-    if (path === GLOSSARY) return shared(p.settings.files.glossary, false)
+    if (path === GLOSSARY) return shared(GLOSSARY, false)
     return internal(path) ? shared(path) : source([{ path }])
   }
 }
 
-function placeLabel(p: Project, path: string) {
-  return path === GLOSSARY ? 'glossary' : recordLabel(path, p.settings.files)
+function placeLabel(_p: Project, path: string) {
+  return path === GLOSSARY ? 'glossary' : recordLabel(path)
 }
 
 async function visible(p: Project) {
@@ -89,7 +86,6 @@ function label(p: Project, row: Located) {
   )
 }
 export async function annotationNotice(p: Project, path: string, range?: import('./sources').ReadRange | import('./sources').ReadRange[]) {
-  if (path === p.settings.files.glossary) path = GLOSSARY
   const selected = range ? (Array.isArray(range) ? range : [range]) : []
   const rows = await annotations(p, undefined, path).catch(() => null)
   if (!rows) return '[Annotation check unavailable.]\n\n'
@@ -157,10 +153,7 @@ export async function annotationPage(p: Project, selection: Selection, path?: un
   if (after !== undefined && (typeof after !== 'string' || !/^#[1-9]\d*$/.test(after) || !Number.isSafeInteger(Number(after.slice(1)))))
     throw Error('Continue after a positive annotation ID, e.g. "#19".')
   const start = typeof after === 'string' ? Number(after.slice(1)) : 0
-  // An exported glossary leaves the original private copy behind. A path
-  // query for that copy must not resolve to the active record by accident.
-  const active = file === p.settings.files.glossary
-  const rows = file === GLOSSARY && !active ? [] : await selectedAnnotations(p, selection, active ? GLOSSARY : file)
+  const rows = await selectedAnnotations(p, selection, file)
   const items: { id: string; review: boolean; line: string }[] = []
   let length = 0
   let next: string | undefined
@@ -224,7 +217,7 @@ export async function editAnnotation(p: Project, raw: Record<string, unknown>) {
   for (const target of targets)
     if (!(await allowed(target.path))) throw Error('Choose a shared knowledge record, glossary or a visible project source.')
   if (action !== 'prepare') {
-    const kept = await keepRecordsOut(p, 'history')
+    const kept = await keepRecordsOut(p)
     if ('deny' in kept) throw Error(kept.deny)
   }
   let result
@@ -292,9 +285,7 @@ export async function editAnnotation(p: Project, raw: Record<string, unknown>) {
 
 export async function annotationMap(p: Project) {
   const rows = await annotations(p)
-  const locations = new Map(
-    rows.map(row => [row.id, row.places.map(place => (place.path === GLOSSARY ? p.settings.files.glossary : place.path))]),
-  )
+  const locations = new Map(rows.map(row => [row.id, row.places.map(place => place.path)]))
   const marks = rows
     .sort((a, b) => Number(b.places.some(pending)) - Number(a.places.some(pending)) || Number(a.id.slice(1)) - Number(b.id.slice(1)))
     .map(row => annotationLine(p, row))

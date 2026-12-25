@@ -5,7 +5,7 @@ import { blockCommands, gutter } from './blocks'
 import { popup } from './popup'
 import { referenceOptions } from './references'
 
-export type EditorMode = 'document' | 'owner' | 'list'
+export type EditorMode = 'document' | 'decisions' | 'list'
 
 export function commands(
   editor: Editor,
@@ -16,15 +16,17 @@ export function commands(
   const listItem = mode === 'list'
   const options = (index: number, range?: { from: number; to: number }) => {
     const blocks = blockCommands(editor, index, range)
-    if (mode === 'owner')
+    if (mode === 'decisions')
       return blocks
         .filter(item => item.command === 'h2' || item.command === 'bullet')
-        .map(item => ({ ...item, label: t(item.command === 'h2' ? 'ownerGroup' : 'ownerRule') }))
+        .map(item => ({ ...item, label: t(item.command === 'h2' ? 'decisionGroup' : 'decisionRule') }))
     return [...blocks, ...referenceOptions(editor, menu, index, range)]
   }
   const dispose = listItem
     ? undefined
-    : gutter(editor, root, menu, { owner: mode === 'owner', record, locked }, (index, at) => menu.show(at, options(index), 'search'))
+    : gutter(editor, root, menu, { decisions: mode === 'decisions', record, locked }, (index, at) =>
+        menu.show(at, options(index), 'search'),
+      )
   function suggest() {
     const { selection } = editor.state
     const { $from } = selection

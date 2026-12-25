@@ -4,7 +4,7 @@ import { addAddresses, addressSource, type AddressWatch, hasAddresses, knowledge
 import { DOCUMENT_CONFLICT, documentVersion, shadowRecord } from '../documents/edits'
 import { shadowIndex } from '../documents/scan'
 import { reviewWatch, shadowPrint } from '../documents/shadow'
-import { DIR, NAMES, READ_TOOL, storageName } from '../layout'
+import { DIR, GLOSSARY, NAMES, READ_TOOL } from '../layout'
 import { shadowMode } from '../markdown'
 import { archiveCall } from '../project/archive'
 import { type Project } from '../project/load'
@@ -13,10 +13,9 @@ import { recordHelp } from '../texts/tools'
 import { field } from '../tools/input'
 import { checkNewKnowledge } from './authoring'
 import { inspectOptions, type PreparedRecord, recordBatch, RevisionConflict } from './batch'
-import { diskPath, glossaryVersion, projectGlossary } from './location'
+import { budgetNotice, decisionSnapshot } from './decision-budget'
 import { verifyMechanism } from './mechanisms'
-import { agentName, recordFile, recordPath } from './names'
-import { budgetNotice, ownerSnapshot } from './owner-budget'
+import { agentName, recordFile } from './names'
 import { parseReplacement, type Replacement } from './replacement'
 import { recordProblem } from './validation'
 
@@ -146,7 +145,7 @@ async function prepareRecord(
       if (raw.action !== 'replace' || !(await allowed(field(raw, 'path')))) throw Error(denied)
     } else {
       const glossary = file === NAMES.glossary
-      const path = glossary ? p.settings.files.glossary : `${DIR}/${file}`
+      const path = glossary ? GLOSSARY : `${DIR}/${file}`
       if ((!glossary && !knowledgePath(path)) || !(await allowed(path, !glossary))) throw Error(denied)
     }
   }
@@ -158,22 +157,12 @@ async function prepareRecord(
     return editDocument(p, raw, replace, receipt)
   }
   if (raw.action === 'inspect' || raw.action === 'confirm') return verifyMechanism(p, raw)
-  if (file === NAMES.glossary && projectGlossary(p)) return editProjectGlossary(p, raw, replace, receipt)
   const w = p.working
-  if (!w)
-    throw new Error(
-      file
-        ? `File-backed record. Edit ${diskPath(p, recordPath(label, p.settings.files))} directly.`
-        : 'This project uses file-backed records. Edit its Markdown files directly.',
-    )
+  if (!w) throw Error('Shift memory is unavailable.')
   const action = field(raw, 'action')
   if (!['list', 'drafts'].includes(action)) {
     const kept = await keepRecordsOut(p)
     if ('deny' in kept) throw new Error(kept.deny)
-  }
-  if (action === 'import') {
-    const names = await w.importFiles()
-    return names.length ? `Imported ${names.map(agentName).join(', ')}. Originals remain on disk.` : 'No new internal files to import.'
   }
   const all = await w.all()
   if (action === 'list' && raw.name === undefined)
@@ -181,21 +170,16 @@ async function prepareRecord(
       Object.entries(all)
         .filter(([n]) => w.key(w.path(n)))
         .map(([n, r]) => `${agentName(n)} ${r.revision}`)
-        .join('\n') ||
-      (w.session ? 'No current records. Use checkout to create one, or import existing internal files.' : 'No current records.')
+        .join('\n') || (w.session ? 'No current records. Use checkout to create one.' : 'No current records.')
     )
   if (!file) throw Error('Supply a Shift record name.')
-  const name = file
-  if (w.key(w.path(name)) !== name)
-    throw new Error(`File-backed record. Edit ${diskPath(p, recordPath(raw.name, p.settings.files))} directly.`)
+  const name = agentName(file)
   const r = all[name] ?? { revision: '', text: '' }
-  if (!r.revision && (await w.disk.exists(`${p.root}/${w.path(name)}`)))
-    throw new Error('Existing Markdown record. Use import to adopt the internal files, or edit the original file.')
   if (action === 'list') return `${label} ${r.revision || 'new'}`
   const session = w.session
   if (!session) throw new Error('A session identity is required to edit records.')
   const draft = <T>(op: string, revision: string, text = '') =>
-    archiveCall<T>(p, { action: `draft-${op}`, session, file: storageName(name), revision, text })
+    archiveCall<T>(p, { action: `draft-${op}`, session, file: name, revision, text })
   if (action === 'drafts') return JSON.stringify(await draft('list', ''))
   if (action === 'checkout') {
     const path = await draft<string>('open', r.revision, r.text)
@@ -204,13 +188,11 @@ async function prepareRecord(
   const version = field(raw, 'revision')
   const revision = version === 'new' ? '' : version
   if (action === 'delete') {
-    if (!name.startsWith('knowledge/')) throw new Error('Only current knowledge records can be deleted.')
-    if (await w.disk.exists(`${p.root}/${DIR}/${name}`))
-      throw new Error('A loose source still exists. Move or retire that file before deleting the imported record.')
+    if (!file.startsWith('knowledge/')) throw new Error('Only current knowledge records can be deleted.')
     await w.remove(name, revision)
-    await receipt?.(p, `${DIR}/${name}`, r.text, null).catch(() => {})
+    await receipt?.(p, w.path(name), r.text, null).catch(() => {})
     const lines = [`Deleted ${label}.`]
-    await addAddresses(p, lines, [{ index: 0, path: DIR + '/' + name, source: null, before: {} }])
+    await addAddresses(p, lines, [{ index: 0, path: w.path(name), source: null, before: {} }])
     return lines[0]!
   }
   if (action === 'discard') {
@@ -228,9 +210,9 @@ async function prepareRecord(
       throw new RevisionConflict('Record changed. Read the whole record, review the changes and reapply only the edits still needed.')
     next = replace(r.text)
   }
-  const bad = recordProblem(name, next)
+  const bad = recordProblem(file, next)
   if (bad) throw new Error(bad)
-  const advice = !r.revision && name.startsWith('knowledge/') ? checkNewKnowledge(agentName(name), next) : ''
+  const advice = !r.revision && file.startsWith('knowledge/') ? checkNewKnowledge(name, next) : ''
   // A crash after committing an apply can leave its draft. Identical text is
   // already saved, so the same request can finish cleaning up without a write.
   const expected = action === 'apply' && r.text === next && r.revision ? r.revision : revision
@@ -238,12 +220,12 @@ async function prepareRecord(
     const written = await w.put({ [name]: { text: next, revision: expected } }, undefined, worker ? 'Worker' : 'Main')
     const saved = written[name]
     if (!saved) throw new Error('Missing record after write.')
-    const budget = name === NAMES.owner ? await ownerSnapshot(p, saved.text) : undefined
+    const budget = name === NAMES.decisions ? await decisionSnapshot(p, saved.text) : undefined
     const warning =
-      budget && r.text !== saved.text && (budget.main || budget.worker) ? budgetNotice(await ownerSnapshot(p, r.text), budget) : ''
+      budget && r.text !== saved.text && (budget.main || budget.worker) ? budgetNotice(await decisionSnapshot(p, r.text), budget) : ''
     await receipt?.(p, w.path(name), r.revision ? r.text : null, saved.text, budget).catch(() => {})
     const response = [`${label} ${saved.revision}`, warning, advice].filter(Boolean)
-    const path = DIR + '/' + name
+    const path = w.path(name)
     if (hasAddresses(p) && knowledgePath(path) && (await workerAccess(p)(path)))
       await addAddresses(p, response, [
         { index: 0, direct: true, path, source: addressSource(path, saved.text), before: shadowPrint(addressSource(path, r.text).shape) },
@@ -257,29 +239,5 @@ async function prepareRecord(
       }
     }
     return result
-  }
-}
-
-async function editProjectGlossary(p: Project, raw: Record<string, unknown>, replace: Replacement | undefined, receipt?: Receipt) {
-  const file = p.settings.files.glossary
-  const current = await glossaryVersion(p)
-  const revision = current.text === null ? 'new' : current.revision
-  if (raw.action === 'list') return `glossary ${revision}`
-  if (!replace) throw Error('Use shift_read or replace for a project glossary.')
-  if (raw.revision !== revision) throw new RevisionConflict(DOCUMENT_CONFLICT)
-  const text = replace(current.text ?? '')
-  const problem = recordProblem(NAMES.glossary, text)
-  if (problem) throw Error(problem)
-  return async () => {
-    const result = await archiveCall<{ revision: string } | null>(p, {
-      action: 'document-write',
-      file,
-      revision,
-      text,
-      create: current.text === null,
-    })
-    if (!result) throw new RevisionConflict(DOCUMENT_CONFLICT)
-    await receipt?.(p, file, current.text, text).catch(() => {})
-    return `glossary ${result.revision}`
   }
 }

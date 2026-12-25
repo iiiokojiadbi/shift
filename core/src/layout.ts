@@ -35,7 +35,7 @@ export const SHIFT_COMMAND = 'shift'
 // The board is the state of the work; past this it has turned into a diary.
 export const BOARD_MAX_LINES = 150
 
-// GLOSSARY.md comes into every session whole.
+// The glossary comes into every session whole.
 export const GLOSSARY_MAX_LINES = 400
 
 // The pinned blocks of the docs, in characters; past it the map says so, and shows them all still.
@@ -50,58 +50,23 @@ export const KNOWLEDGE_MAX_LINES = 400
 
 export const DIR = '.shift'
 
-// Canonical file identities for working records, saved shifts and the workspace.
+// Shared selectors use a reserved namespace to separate records from project paths.
 export const NAMES = {
-  board: 'BOARD.md',
-  letter: 'letter.md',
-  owner: 'USER.md',
-  glossary: 'GLOSSARY.md',
-  shift: 'SHIFT.md',
-  settings: 'settings.toml',
+  board: 'board',
+  letter: 'letter',
+  decisions: 'decisions',
+  glossary: 'glossary',
+  map: 'map',
+  settings: 'settings',
   knowledge: 'knowledge',
-  about: 'about.md',
+  about: 'about',
 } as const
-
-// Keep the original storage key for existing revisions, draft hashes and snapshot identities.
-export const BOARD_KEY = 'board.md'
-export const USER_KEY = 'OWNER.md'
-export const LEGACY_USER = `${DIR}/${USER_KEY}`
-export const recordName = (name: string) => (name === BOARD_KEY ? NAMES.board : name === USER_KEY ? NAMES.owner : name)
-export const storageName = (name: string) => (name === NAMES.board ? BOARD_KEY : name === NAMES.owner ? USER_KEY : name)
-
-export function logicalRecords<T>(records: Record<string, T>): Record<string, T> {
-  if (!Object.hasOwn(records, BOARD_KEY) && !Object.hasOwn(records, USER_KEY)) return records
-  return Object.fromEntries(Object.entries(records).map(([name, value]) => [recordName(name), value]))
-}
-
 export const BOARD = `${DIR}/${NAMES.board}`
-
 export const LETTER = `${DIR}/${NAMES.letter}`
-// The owner's settings for the project.
-export const SETTINGS = `${DIR}/${NAMES.settings}`
-// Loaded into every session, at these places unless the settings move them.
-export const SHIFT_FILE = `${DIR}/${NAMES.shift}`
+export const SETTINGS = `${DIR}/settings.toml`
+export const DECISIONS = `${DIR}/${NAMES.decisions}`
 export const GLOSSARY = `${DIR}/${NAMES.glossary}`
-
-export const OWNER = `${DIR}/${NAMES.owner}`
-
-// A project predating USER.md may have explicitly assigned that path to its glossary.
-export function decisionPaths({ owner, glossary }: { owner: string; glossary: string }) {
-  return glossary.toLowerCase() === OWNER.toLowerCase() ? [owner, LEGACY_USER] : [owner, OWNER, LEGACY_USER]
-}
-
-// A text written with the default places of USER.md, GLOSSARY.md and SHIFT.md, at the places the project's settings
-// give instead: every text names its files once, by the defaults, and is moved here.
-// One pass, so a moved path is never moved again, whatever it looks like.
-export function atPlaces(text: string, files: { owner: string; glossary: string; shift: string }): string {
-  const places: Record<string, string> = { [OWNER]: files.owner, [GLOSSARY]: files.glossary, [SHIFT_FILE]: files.shift }
-
-  return text.replace(new RegExp([OWNER, GLOSSARY, SHIFT_FILE].map(escapeRegExp).join('|'), 'g'), found => places[found] ?? found)
-}
-
-function escapeRegExp(text: string): string {
-  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-}
+export const MAP = `${DIR}/${NAMES.map}`
 
 export const KNOWLEDGE = `${DIR}/${NAMES.knowledge}`
 
@@ -110,8 +75,8 @@ export const BOARD_SECTIONS = ['Goal', 'Current focus'] as const
 // The board a start writes: both sections, each saying there is nothing in it yet.
 export const EMPTY_BOARD = `${BOARD_SECTIONS.map(name => `## ${name}\n\nnone`).join('\n\n')}\n`
 
-// Owner decisions moved from the board to their own file; a board that still has the section is refused with the move to make.
-export const OWNER_SECTION = 'Owner decisions'
+// Detect rules left in the board and direct the author to decisions.
+export const DECISIONS_SECTION = 'Owner decisions'
 
 export const LETTER_SECTIONS = ['Where I am', 'Next', 'Unverified', 'Hold'] as const
 // The letter's steps, the ones the agent continues from, and what the summarizer is told to keep.

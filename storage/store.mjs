@@ -13,10 +13,9 @@ export function readStore(db, callback) {
 }
 
 function table(db, name, transaction) {
-  // Preserve hashed keys from previous archives.
-  const hashed = name === 'waiting' || name === 'working'
-  const prefix = `${name}:`
-  const range = { start: prefix, end: `${name};`, transaction }
+  const hashed = name === 'waiting'
+  const prefix = name === 'working' ? 'record:' : `${name}:`
+  const range = { start: prefix, end: prefix.slice(0, -1) + ';', transaction }
   const physicalKey = key => prefix + (hashed ? contentID(key) : key)
   // Keep the original entry array encoding for arbitrary file names.
   const decode = value => (name === 'shifts' && value !== undefined ? { ...value, files: Object.fromEntries(value.files) } : value)
@@ -51,7 +50,7 @@ function table(db, name, transaction) {
 }
 
 export function archiveStore(db, transaction) {
-  if (db.get(formatKey, { transaction }) !== 'shift-sqlite-v1') throw new Error('unrecognized shift archive')
+  if (db.get(formatKey, { transaction }) !== 'shift-sqlite-v2') throw new Error('unrecognized shift archive')
   const buckets = Object.fromEntries(bucketNames.map(name => [name, table(db, name, transaction)]))
   return {
     ...buckets,
@@ -84,7 +83,7 @@ export async function publishArchive(path) {
     if (directory) mkdirSync(staged, { mode: 0o700 })
     const db = openStore(staged)
     try {
-      db.transactionSync(() => db.putSync(formatKey, 'shift-sqlite-v1'))
+      db.transactionSync(() => db.putSync(formatKey, 'shift-sqlite-v2'))
     } finally {
       db.close()
     }

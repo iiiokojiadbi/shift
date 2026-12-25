@@ -80,7 +80,7 @@ async function sources(p: Project) {
       continue
     }
     if (row.state === 'unverified') unverified++
-    checks.add(recordLabel(row.path, p.settings.files))
+    checks.add(recordLabel(row.path))
     for (const source of row.sources) {
       if (source.state === 'unverified') {
         unmeasured.add(source.path)

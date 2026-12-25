@@ -17,7 +17,7 @@ test('a mismatched archive runtime cannot silently drop link and source metadata
   const record = { text: BOARD, revision: 'r-0000000000000001' }
   store.archive = async (_root, input) => {
     expect(JSON.parse(input)).toMatchObject({ action: 'working-list', key: 'with-links' })
-    return JSON.stringify({ 'board.md': record })
+    return JSON.stringify({ board: record })
   }
   const project = await loadProject(store, ROOT, 'reader')
   await expect(project.working!.all()).rejects.toThrow('matching archive runtime')
@@ -26,7 +26,7 @@ test('a mismatched archive runtime cannot silently drop link and source metadata
 })
 
 test('the glossary: one article a word, Means present, an avoided word used nowhere', () => {
-  const where = 'GLOSSARY.md'
+  const where = 'glossary'
   const good =
     '# Glossary\n\n## Shift\nVariants: shifts\nMeans: the boundary between stretches.\nAvoid: compaction\n\n## ОПЕРУ\nMeans: old name of УРПЗ.\nUnconfirmed: is it renamed already?'
   expect(checkGlossary(good, where)).toBeNull()
@@ -36,11 +36,10 @@ test('the glossary: one article a word, Means present, an avoided word used nowh
   expect(checkGlossary(`${good}\n\n## Compaction\nMeans: the harness's own let-go.`, where)).toContain('says to avoid "compaction"')
 })
 
-test('every session gets SHIFT.md, USER.md, GLOSSARY.md and configured files, at the places the settings give', async () => {
+test('a session includes shared records and configured files', async () => {
   const store = memoryStore({
-    [`${R}/settings.toml`]:
-      'schema_version = 4\n[files]\nowner = "USER.md"\nalways = ["USER.md", "always.md"]\n[docs]\nsources = ["notes"]',
-    [`${ROOT}/USER.md`]: '# Owner decisions\n\nnone',
+    [`${R}/settings.toml`]: 'schema_version = 4\n[files]\nalways = [ "always.md"]\n[docs]\nsources = ["notes"]',
+    [`${R}/decisions`]: '# Owner decisions\n\nnone',
     [`${ROOT}/always.md`]: 'none',
     [`${ROOT}/notes/n.md`]: '---\ndescription: N\n---',
   })
@@ -64,16 +63,16 @@ test('older boards and invalid knowledge block shifts', async () => {
   }
   const base = {
     [`${R}/settings.toml`]: 'schema_version = 4',
-    [`${R}/letter.md`]: LETTER,
-    [`${R}/BOARD.md`]: BOARD,
-    [`${R}/USER.md`]: '# Owner decisions\n\nnone',
+    [`${R}/letter`]: LETTER,
+    [`${R}/board`]: BOARD,
+    [`${R}/decisions`]: '# Owner decisions\n\nnone',
   }
   const deny = async (extra: Record<string, string>) => {
     const result = await acceptShift(await at(memoryStore({ ...base, ...extra })), call)
     return 'deny' in result ? result.deny : null
   }
   expect(await deny({})).toBeNull()
-  expect(await deny({ [`${R}/BOARD.md`]: '## Goal\nold goal\n## Decisions\nold choice\n## Dead ends\nnone' })).toContain('Current focus')
+  expect(await deny({ [`${R}/board`]: '## Goal\nold goal\n## Decisions\nold choice\n## Dead ends\nnone' })).toContain('Current focus')
   expect(await deny({ [`${R}/knowledge/glossary.md`]: '---\nkind: glossary\nabout: a\n---' })).toContain('one of runbook')
 })
 test('saving a native shift uses only its own board and the configured owner file', async () => {
@@ -81,9 +80,9 @@ test('saving a native shift uses only its own board and the configured owner fil
   const project = await at(
     memoryStore({
       [`${R}/settings.toml`]: 'schema_version = 4',
-      [`${R}/letter.md`]: LETTER,
-      [`${R}/BOARD.md`]: BOARD,
-      [`${R}/USER.md`]: current,
+      [`${R}/letter`]: LETTER,
+      [`${R}/board`]: BOARD,
+      [`${R}/decisions`]: current,
       [`${R}/owner.md`]: 'unrelated lowercase file',
       [`${ROOT}/.infinity-shift/board.md`]: 'unrelated folder',
     }),
@@ -95,8 +94,8 @@ test('saving a native shift uses only its own board and the configured owner fil
   })
   if ('deny' in result) throw new Error(result.deny)
   const saved = await readSaved(project, result.shift.dir)
-  expect(saved.files['USER.md']).toBe(current)
-  expect(saved.files['BOARD.md']).toBe(BOARD)
+  expect(saved.files['decisions']).toBe(current)
+  expect(saved.files['board']).toBe(BOARD)
   expect(Object.values(saved.files)).not.toContain('unrelated lowercase file')
   expect(await project.store.read(`${R}/owner.md`)).toBe('unrelated lowercase file')
   expect(await project.store.read(`${ROOT}/.infinity-shift/board.md`)).toBe('unrelated folder')
@@ -108,9 +107,9 @@ test('a conflicting workspace is refused before writing its records or documenta
     at: 0,
     sessionId: 's',
   }
-  const skill = memoryStore({ [`${R}/sessions/example/unfinished.md`]: 'x', [`${R}/SHIFT.md`]: 'keep', [`${ROOT}/docs/a.md`]: '# A' })
+  const skill = memoryStore({ [`${R}/sessions/example/unfinished.md`]: 'x', [`${R}/map`]: 'keep', [`${ROOT}/docs/a.md`]: '# A' })
   const project = await at(skill)
   expect(await acceptShift(project, call)).toMatchObject({ deny: expect.stringContaining("shift skill's") })
   expect(await sessionFiles(project)).toEqual([])
-  expect(skill.files.get(`${R}/SHIFT.md`)).toBe('keep')
+  expect(skill.files.get(`${R}/map`)).toBe('keep')
 })

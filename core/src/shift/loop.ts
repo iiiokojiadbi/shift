@@ -140,7 +140,7 @@ export async function discarded(project: Project, pending: PendingShift) {
 }
 
 // Once the turn has ended: a pending shift lets the history go, unless the turn was aborted. Every outcome is written
-// to the shift's about.md and told to the owner; nothing is lost silently.
+// to the shift's about and told to the owner; nothing is lost silently.
 export async function afterTurn(project: Project, loop: Loop, harness: LetGoHarness, aborted: boolean, expected?: string): Promise<void> {
   // Claim in the same update that takes responsibility for arriving owner input.
   const claim: { shift?: LoopState['pending'] } = {}

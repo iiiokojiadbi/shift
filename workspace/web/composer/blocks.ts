@@ -74,14 +74,14 @@ interface Row {
   group?: Group | undefined
 }
 
-function rowsOf(doc: Block, owner: boolean) {
+function rowsOf(doc: Block, decisions: boolean) {
   const rows: Row[] = []
   let group: Group | undefined
   doc.forEach((node, from, index) => {
-    if (owner && node.type.name === 'heading' && node.attrs.level === 2) {
+    if (decisions && node.type.name === 'heading' && node.attrs.level === 2) {
       group = { first: rows.length, last: rows.length, from, to: from }
     }
-    if (owner && node.type.name === 'bulletList') {
+    if (decisions && node.type.name === 'bulletList') {
       node.forEach((item, offset) => {
         rows.push({ node: item, from: from + 1 + offset, index, group })
       })
@@ -127,8 +127,8 @@ function ruleOptions(editor: Editor, row: Row): Option[] {
     focusRow(editor, tr, at)
   }
   return [
-    { label: t('ownerGroup'), glyph: 'H2', command: 'h2', run: () => add(true) },
-    { label: t('ownerRule'), glyph: '•', command: 'bullet', run: () => add(false) },
+    { label: t('decisionGroup'), glyph: 'H2', command: 'h2', run: () => add(true) },
+    { label: t('decisionRule'), glyph: '•', command: 'bullet', run: () => add(false) },
   ]
 }
 
@@ -136,7 +136,7 @@ export function gutter(
   editor: Editor,
   root: HTMLElement,
   menu: ReturnType<typeof popup>,
-  { record, owner, locked }: { record: boolean; owner: boolean; locked: () => boolean },
+  { record, decisions, locked }: { record: boolean; decisions: boolean; locked: () => boolean },
   open: (index: number, rect: DOMRect) => void,
 ) {
   const doc = editor.view.dom
@@ -157,7 +157,7 @@ export function gutter(
   const grip = button('blockActions', 'grip')
   root.append(rail)
   const firstMovable = record && isMetadata(editor.state.doc.firstChild) ? 1 : 0
-  let rows = rowsOf(editor.state.doc, owner)
+  let rows = rowsOf(editor.state.doc, decisions)
   function element(index: number) {
     const row = rows[index]
     const dom = row && editor.view.nodeDOM(row.from)
@@ -167,9 +167,9 @@ export function gutter(
   let anchor: Element | undefined
   function align() {
     if (!anchor) return
-    // Both owner views start on the same grid, even when one opens on an empty paragraph.
+    // Both decisions views start on the same grid, even when one opens on an empty paragraph.
     const center =
-      owner && anchor === doc.firstElementChild
+      decisions && anchor === doc.firstElementChild
         ? Number.parseFloat(getComputedStyle(doc).lineHeight) / 2
         : lineCenter(anchor) - root.getBoundingClientRect().top
     rail.style.top = `${center}px`
@@ -197,11 +197,11 @@ export function gutter(
   }
   function follow(e: PointerEvent) {
     if (drag || menu.visible() || rail.contains(e.target as Node)) return
-    if (owner && (e.target as Element).closest('[role=listbox]')) return
+    if (decisions && (e.target as Element).closest('[role=listbox]')) return
     track(indexAt(e.clientY))
   }
   function current() {
-    rows = rowsOf(editor.state.doc, owner)
+    rows = rowsOf(editor.state.doc, decisions)
     if (!drag) {
       const pos = editor.state.selection.from
       const index = rows.findIndex(row => pos < row.from + row.node.nodeSize)

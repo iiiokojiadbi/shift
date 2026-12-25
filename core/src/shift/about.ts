@@ -2,7 +2,7 @@ import { AFTER, SHIFT_REVIEWS } from '../layout'
 import { formatK, frontmatter, isOneOf } from '../markdown'
 import type { AboutMeta, ShiftAfter, ShiftReview } from '../types'
 
-// about.md, a shift in brief with a strict structure: written once when the shift is accepted and again with its
+// about, a shift in brief with a strict structure: written once when the shift is accepted and again with its
 // outcome, read by the history, by the message after a shift and by a fresh process for its base. One module writes
 // and reads it, so the keys, the sections and the outcomes cannot drift between them.
 

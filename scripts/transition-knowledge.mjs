@@ -9,7 +9,8 @@ import { agentName, knowledgeFile } from '../core/src/records/names.ts'
 import { checkKnowledge } from '../core/src/records/validation.ts'
 import { contentID } from '../storage/records.mjs'
 import { dataPath, requireCleanTarget } from '../storage/sqlite.mjs'
-import { archiveStore, openStore } from '../storage/store.mjs'
+import { openStore } from '../storage/store.mjs'
+import { fileRecords, importRecords, previousArchive, publishRecords, transitionProof } from './transition-records.mjs'
 
 const kinds = new Set(['traps', 'facts', 'lessons'])
 const legacy = /^knowledge\/(traps|facts|lessons)(?=-|\.md$)/
@@ -68,7 +69,7 @@ function planRecords(store, choices, dir, settings) {
       .filter(Boolean)
       .map(path => (normalize(path) ?? path).toLowerCase()),
   )
-  const inactive = file => config.commit === true || protectedPaths.has('.shift/' + file.toLowerCase())
+  const inactive = file => protectedPaths.has('.shift/' + file.toLowerCase())
 
   const paths = new Set(
     [...working.keys(), ...list(join(dir, 'knowledge')).map(file => 'knowledge/' + file)].map(file => file.toLowerCase()),
@@ -94,7 +95,7 @@ function planRecords(store, choices, dir, settings) {
   const unused = new Set(Object.keys(choices))
   for (const [file, record] of working) {
     if (!file.startsWith('knowledge/')) continue
-    if (record && !oldKind(file, record.text)) {
+    if (record && !oldKind(file, record.text) && !inactive(file)) {
       if (!knowledgeFile(agentName(file)) || checkKnowledge({ name: file.slice(10), text: record.text }))
         throw Error('Reconcile unsupported record with 0.86.0 first: ' + file)
       continue
@@ -226,11 +227,9 @@ export function transitionKnowledge(directory, choices = {}, output, revision) {
   const dir = join(realpathSync(directory), '.shift')
   if (!lstatSync(dir).isDirectory()) throw Error('Check the project directory.')
   if (list(join(dir, 'drafts')).length) throw Error('Finish or preserve drafts with 0.86.0 first.')
-  if (list(join(dir, 'knowledge')).some(file => file.endsWith('.md') && !knowledgeFile(agentName('knowledge/' + file))))
-    throw Error('Reconcile loose records with 0.86.0 first.')
   const source = dataPath(join(dir, 'history.db'))
-  const info = lstatSync(source)
-  if (!info.isFile() || info.nlink !== 1 || realpathSync(source) !== source) throw Error('Expected an independent archive.')
+  const info = exists(source)
+  if (info && (!info.isFile() || info.nlink !== 1 || realpathSync(source) !== source)) throw Error('Expected an independent archive.')
   requireCleanTarget(source)
   const readSettings = () => {
     const path = join(dir, 'settings.toml')
@@ -239,8 +238,13 @@ export function transitionKnowledge(directory, choices = {}, output, revision) {
     return readFileSync(path, 'utf8')
   }
   const settings = readSettings()
-  const original = readFileSync(source)
-  const token = contentID(JSON.stringify([dir, settings, contentID(original), choices]))
+  const readInputs = () => fileRecords(dir, settings, list(join(dir, 'knowledge')))
+  const inputs = readInputs()
+  const absent = inputs.filter(row => row.absent).map(row => row.relative)
+  const original = info ? readFileSync(source) : null
+  const sourceID = original ? contentID(original) : 'empty'
+  const proof = transitionProof(dir, settings, inputs, sourceID)
+  const token = contentID(JSON.stringify([proof, choices]))
   if (output && revision !== token) throw Error('Preview the current archive and choices again.')
   const file = output ? resolve(output) + '.stage-' + randomUUID() : source
   if (output) {
@@ -248,24 +252,52 @@ export function transitionKnowledge(directory, choices = {}, output, revision) {
     if (rel !== '..' && !rel.startsWith('..' + sep) && !isAbsolute(rel)) throw Error('Choose a private output outside the project.')
     if (exists(resolve(output))) throw Error('Choose a new output file.')
     requireCleanTarget(resolve(output))
-    writeFileSync(file, original, { mode: 0o600, flag: 'wx' })
+    if (original) writeFileSync(file, original, { mode: 0o600, flag: 'wx' })
+  }
+  if (!original && !output) {
+    const store = previousArchive()
+    const imported = importRecords(store, inputs, false, settings)
+    const { moves, review } = planRecords(store, choices, dir, settings)
+    return {
+      revision: token,
+      imported,
+      absent,
+      records: store.working.size,
+      unsettled: [],
+      moves: moves.map(({ file, target }) => ({ file, target })),
+      review,
+    }
   }
   try {
-    const db = openStore(file, !output, { create: false, recover: false })
+    const db = openStore(file, !output, { create: !original, recover: false })
     let plan
     try {
       db.verify()
       const operation = () => {
-        const store = archiveStore(db)
+        if (!original) {
+          db.putSync('meta:format', 'shift-sqlite-v1')
+          db.putSync('meta:initialized', true)
+        }
+        const store = previousArchive(db)
+        const imported = importRecords(store, inputs, !!output, settings)
         const { moves, review } = planRecords(store, choices, dir, settings)
+        const unsettled = [...db.getRange({ start: 'shifts:', end: 'shifts;' })]
+          .filter(({ value }) => ['pending', 'unsettled'].includes(value.state))
+          .map(({ value }) => value.id)
         plan = {
           revision: token,
+          unsettled,
+          imported,
+          absent,
+          records: store.working.size,
           moves: moves.map(({ file, target, missing }) => ({ file, target, ...(missing ? { missing } : {}) })),
           review,
         }
         if (!output) return
         if (review.length) throw Error('Resolve all review items before export.')
         rewrite(store, db, moves)
+        publishRecords(db, store, settings)
+        db.putSync('meta:transition', proof)
       }
       if (output) db.transactionSync(operation)
       else db.read(operation)
@@ -275,7 +307,12 @@ export function transitionKnowledge(directory, choices = {}, output, revision) {
     }
     if (output) {
       requireCleanTarget(source)
-      if (settings !== readSettings() || !original.equals(readFileSync(source))) throw Error('Archive changed during export.')
+      if (
+        JSON.stringify(inputs) !== JSON.stringify(readInputs()) ||
+        settings !== readSettings() ||
+        (original ? !original.equals(readFileSync(source)) : exists(source))
+      )
+        throw Error('Archive changed during export.')
       requireCleanTarget(resolve(output))
       linkSync(file, resolve(output))
     }

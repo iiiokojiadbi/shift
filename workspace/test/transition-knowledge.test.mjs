@@ -1,8 +1,9 @@
 import { expect, onTestFinished, test } from 'bun:test'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { transitionKnowledge } from '../../scripts/transition-knowledge.mjs'
+import { mechanismOperation } from '../../storage/mechanisms.mjs'
 import { contentID } from '../../storage/records.mjs'
 import { dataPath } from '../../storage/sqlite.mjs'
 import { archiveStore, openStore, publishArchive } from '../../storage/store.mjs'
@@ -39,7 +40,17 @@ async function fixture() {
   function update(write) {
     const db = openStore(path)
     try {
-      db.transactionSync(() => write(archiveStore(db)))
+      db.transactionSync(() => {
+        db.putSync('meta:format', 'shift-sqlite-v2')
+        const store = archiveStore(db)
+        const path = file => 'working:' + contentID(file)
+        store.working = {
+          set: (file, value) => db.putSync(path(file), [file, value]),
+          delete: file => db.removeSync(path(file)),
+        }
+        write(store)
+        db.putSync('meta:format', 'shift-sqlite-v1')
+      })
     } finally {
       db.close()
     }
@@ -80,7 +91,7 @@ test('a knowledge export preserves evidence, original snapshots, addresses and i
   try {
     const store = archiveStore(db)
     expect(store.working.has(old)).toBe(false)
-    expect(store.working.get(next)).toEqual({
+    expect(store.working.get('experience:test')).toEqual({
       text: text.replace('kind: traps', 'kind: experience').replace('**Cause.**', '**Why.**'),
       revision: 'r-0000000000000002',
     })
@@ -154,7 +165,7 @@ test('loose records, drafts, retired addresses and surviving claims cannot be ov
   }
   for (const folder of ['knowledge', 'drafts']) {
     mkdirSync(join(dir, folder))
-    writeFileSync(join(dir, folder, 'traps-test.md'), text)
+    writeFileSync(join(dir, folder, 'traps-test.md'), text + 'different')
     expect(() => transitionKnowledge(root)).toThrow(folder === 'knowledge' ? 'loose records' : 'drafts')
     rmSync(join(dir, folder), { recursive: true })
   }
@@ -170,6 +181,8 @@ test('a bare mechanism carries only its original confirmation and keeps stale ev
     const { root, update, output } = await fixture()
     const evidence = { record: contentID(body), revision: stale ? 'stale' : 'current', files: [['src.ts', 'previous']], at: 'original' }
     update(store => {
+      store.working.set('knowledge/mechanism-other.md', { text: body, revision: 'current' })
+      store.setProof(mark('knowledge/mechanism-other.md'), evidence)
       store.working.set(file, { text: body, revision: 'current' })
       store.setProof(mark(file), evidence)
     })
@@ -178,9 +191,13 @@ test('a bare mechanism carries only its original confirmation and keeps stale ev
     const db = openStore(output, true)
     try {
       const store = archiveStore(db)
-      const moved = 'knowledge/mechanism-queue.md'
       expect(store.proof(mark(file))).toBeUndefined()
-      expect(store.proof(mark(moved))).toEqual({ ...evidence, revision: stale ? 'stale' : store.working.get(moved).revision })
+      expect(store.proof(mark('knowledge/mechanism-queue.md'))).toBeUndefined()
+      expect(store.proof(mark('knowledge/mechanism-other.md'))).toBeUndefined()
+      for (const key of [name, 'mechanism:other']) {
+        const saved = mechanismOperation(store, { action: 'mechanism-status', file: key, compareProof: proof => proof })
+        expect(saved).toEqual({ ...evidence, revision: stale ? 'stale' : store.working.get(key).revision })
+      }
     } finally {
       db.close()
     }
@@ -218,7 +235,7 @@ test('private paths, orphaned references and altered Shadow heading chains block
   const db = openStore(output, true)
   try {
     const store = archiveStore(db)
-    expect(store.working.has(next)).toBe(false)
+    expect(store.working.has('experience:test')).toBe(false)
     expect(store.proof('meta:annotations').rows[0].places[0].target.path).toBe(target)
     expect(store.proof('meta:sources')[0].path).toBe(target)
   } finally {
@@ -244,3 +261,126 @@ test('a visible escaped name may be replaced explicitly while private names stay
   update(store => store.working.set(hidden, { text }))
   expect(transitionKnowledge(root, { ...choices, [hidden]: { name: 'experience:api' } }).review).toHaveLength(1)
 })
+
+test('archive export carries revisions, each letter channel and the exact snapshot text digests', async () => {
+  const { root, output, update, input } = await fixture()
+  const channel = contentID('chat')
+  const file = 'session/' + channel + '/letter.md'
+  const proof = { revision: 'r-0000000000000003', digest: contentID('personal') }
+  update(store => {
+    store.working.set('board.md', { text: 'goals', revision: 'r-0000000000000002' })
+    store.working.set(file, { text: 'personal', revision: proof.revision })
+    store.working.set('letter.md', { text: 'shared', revision: 'r-0000000000000004' })
+    store.working.set('OWNER.md', { text: 'decision', revision: 'r-0000000000000005' })
+    for (let i = 0; i < 4; i++) store.next('working')
+    store.setProof('meta:letter:' + contentID(file), proof)
+    store.shifts.set('s-0000000000000001', {
+      state: 'complete',
+      files: { 'board.md': 'b', 'letter.md': 'l', 'OWNER.md': 'u' },
+      letterSource: { channel: contentID(file) },
+    })
+  })
+  const raw = readFileSync(input)
+  const preview = transitionKnowledge(root)
+  transitionKnowledge(root, {}, output, preview.revision)
+  expect(readFileSync(input)).toEqual(raw)
+  const db = openStore(output, true)
+  try {
+    const store = archiveStore(db)
+    expect(db.get('record:letter:' + channel)).toEqual({ text: 'personal', revision: proof.revision })
+    expect(db.get('record:letter').text).toBe('shared')
+    expect(db.get('record:board').revision).toBe('r-0000000000000002')
+    expect(db.get('record:decisions').text).toBe('decision')
+    expect([...db.getRange({ start: 'working:', end: 'working;' })]).toHaveLength(0)
+    const snapshot = store.shifts.get('s-0000000000000001')
+    expect(snapshot.files).toEqual({ board: 'b', letter: 'l', decisions: 'u' })
+    expect(store.proof('meta:letter:' + snapshot.letterSource.channel)).toEqual(proof)
+  } finally {
+    db.close()
+  }
+})
+
+test('a private file cannot become shared through an external record setting', async () => {
+  const { root, dir } = await fixture()
+  writeFileSync(join(dir, 'letter.md'), 'Private')
+  for (const field of ['glossary', 'owner']) {
+    writeFileSync(join(dir, 'settings.toml'), 'schema_version=3\n[files]\n' + field + '=".shift/./letter.md"')
+    expect(() => transitionKnowledge(root)).toThrow('private record source')
+  }
+})
+
+test('applying settings needs the export of this project and the archive seen in preview', async () => {
+  const { transition } = await import('../../scripts/transition-settings.ts')
+  const a = await fixture()
+  const b = await fixture()
+  const settings = 'schema_version=3\n[docs]\ndirs=[]\nshadow=[]'
+  for (const project of [a, b]) writeFileSync(join(project.dir, 'settings.toml'), settings)
+  const path = dataPath(join(a.dir, 'history.db'))
+  const backup = a.output + '.settings'
+  const { revision } = await transition(['preview', a.root])
+  const apply = () => transition(['apply', a.root, revision, backup])
+  a.update(store => store.working.set('board.md', { text: 'Later', revision: 'later' }))
+  for (const project of [a, b]) transitionKnowledge(project.root, {}, project.output, transitionKnowledge(project.root).revision)
+  for (const project of [a, b]) {
+    writeFileSync(path, readFileSync(project.output))
+    await expect(apply()).rejects.toThrow('verified')
+    expect(readFileSync(join(a.dir, 'settings.toml'), 'utf8')).toBe(settings)
+  }
+})
+
+test('a private alias keeps its glossary out of the export even after preview', async () => {
+  const { root, dir, output } = await fixture()
+  writeFileSync(join(dir, 'settings.toml'), 'schema_version=3\n[files]\nalways=["private.md"]\nglossary="terms.md"')
+  writeFileSync(join(root, 'terms.md'), 'Private')
+  const { revision } = transitionKnowledge(root)
+  symlinkSync('terms.md', join(root, 'private.md'))
+  expect(() => transitionKnowledge(root, {}, output, revision)).toThrow('private record source')
+})
+
+test('an empty default glossary stays absent without activating an older copy', async () => {
+  const { root, dir, update } = await fixture()
+  writeFileSync(join(dir, 'settings.toml'), 'schema_version=3\n[files]\nglossary="GLOSSARY.md"')
+  expect(transitionKnowledge(root).absent).toEqual(['GLOSSARY.md'])
+  update(store => store.working.set('GLOSSARY.md', { text: 'Inactive', revision: 'hidden' }))
+  expect(() => transitionKnowledge(root)).toThrow('conflicting')
+})
+
+test('file-backed projects cannot silently reactivate deleted records or private letters', async () => {
+  const { root, dir, update } = await fixture()
+  writeFileSync(join(dir, 'settings.toml'), 'schema_version=3\ncommit=true')
+  writeFileSync(join(dir, 'BOARD.md'), 'Current board')
+  writeFileSync(join(dir, 'letter.md'), 'Current letter')
+  expect(() => transitionKnowledge(root)).toThrow('inactive')
+  update(store => {
+    store.working.delete(old)
+    store.working.set('session/' + contentID('private') + '/letter.md', { text: 'Old', revision: 'prior' })
+  })
+  expect(() => transitionKnowledge(root)).toThrow('inactive')
+})
+
+for (const duplicate of [false, true])
+  test(`an unchanged file mechanism carries its confirmation (stored copy: ${duplicate})`, async () => {
+    const { root, dir, update, output } = await fixture()
+    const body =
+      '---\nkind: mechanism\nabout: Queue\n---\n# Queue\n## Entry points\n- `src.ts` — Queue\n## Flow\nRead.\n## Verification\nCheck.'
+    mkdirSync(join(dir, 'knowledge'))
+    const file = 'knowledge/mechanism-queue.md'
+    writeFileSync(join(dir, file), body)
+    writeFileSync(join(dir, 'settings.toml'), 'schema_version=3\ncommit=true')
+    writeFileSync(join(dir, 'BOARD.md'), 'Current board')
+    update(store => {
+      store.working.delete(old)
+      if (duplicate) store.working.set(file, { text: body, revision: 'r-0000000000000001' })
+      store.setProof('meta:mechanism:' + contentID(file), { revision: '', record: contentID(body) })
+    })
+    transitionKnowledge(root, {}, output, transitionKnowledge(root).revision)
+    const db = openStore(output, true)
+    try {
+      const name = 'mechanism:queue'
+      const saved = db.get('meta:mechanism:' + contentID(name))
+      expect(saved.revision).toMatch(/^r-/)
+      expect(saved.revision).toBe(db.get('record:' + name).revision)
+    } finally {
+      db.close()
+    }
+  })

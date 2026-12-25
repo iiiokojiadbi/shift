@@ -13,7 +13,7 @@ import { mapEntries } from './map-entries.mjs'
 import { prepareMechanism } from './mechanisms.mjs'
 import { historyAccess, missingArchive, transact } from './operations.mjs'
 import { draftOperation } from './records.mjs'
-import { prepareSource, selectGlossary, sourceIndex, sourceReport } from './sources.mjs'
+import { prepareSource, sourceIndex, sourceReport } from './sources.mjs'
 import { requireReady } from './sqlite.mjs'
 import { archiveStore, openStore, publishArchive, readStore } from './store.mjs'
 
@@ -218,7 +218,6 @@ export async function archiveCall(path, raw) {
   if (raw?.action === 'backup-status') return raw.retry ? retryIfNeeded(dirname(path)) : report(dirname(path))
   if (raw?.action === 'case-read') return readCases(dirname(path), raw.key)
   if (raw?.action === 'task-counts') return taskCounts(dirname(path))
-  if (raw?.action === 'glossary-free') return !lstatSync(join(dirname(dirname(path)), 'GLOSSARY.md'), { throwIfNoEntry: false })
   if (raw?.action === 'asset-list') {
     const root = realpathSync(dirname(dirname(path)))
     return raw.paths.filter(name => {
@@ -243,7 +242,6 @@ export async function archiveCall(path, raw) {
     }
     return files
   }
-  if (raw?.action === 'glossary-read') return glossaryText(path, raw.file)
   if (raw?.action === 'document-read' && raw.navigation === true)
     return withAnnotations(path, [raw.file], ([record]) => documentCall(path, raw, record))
   if (raw?.action === 'document-read' || raw?.action === 'document-write') return documentCall(path, raw)
@@ -279,7 +277,6 @@ export async function archiveCall(path, raw) {
       })
     })
   }
-  if (raw?.action === 'glossary-select') return onArchive(path, raw, store => selectGlossary(path, store, raw))
   if (raw?.action === 'source-index') return onArchive(path, raw, sourceIndex)
   if (raw?.action === 'source-report') return onArchive(path, raw, store => sourceReport(path, store, raw))
   if (raw?.action === 'source-preview' || raw?.action === 'source-save') {

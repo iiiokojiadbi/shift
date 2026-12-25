@@ -1,5 +1,5 @@
-import { ABOUT_MAX, atPlaces, GUIDE_TOOL, LETTER_SECTIONS, MENTIONS_TOOL, MOD, OUTLINE_TOOL, READ_TOOL, RECORD_TOOL } from '../layout'
-import type { Placement, Settings } from '../project/settings'
+import { ABOUT_MAX, GUIDE_TOOL, LETTER_SECTIONS, MENTIONS_TOOL, MOD, OUTLINE_TOOL, READ_TOOL, RECORD_TOOL } from '../layout'
+import type { Placement } from '../project/settings'
 import type { SupportLevel } from '../types'
 import { knowledgePlacement } from './prompts'
 import { CASE_READING, MAP_READING, MAPPED_READING, OPEN_RECORDS, SHADOW_READING } from './reading'
@@ -18,7 +18,7 @@ import { type GUIDE_SECTIONS, LINE_ADVICE, REVIEW_DESCRIPTION } from './tools'
 import { UPGRADE_GUIDE } from './upgrade-guide'
 import { builtInRules } from './user'
 
-export const OWNER_FORMAT = `Quote wording that determines a rule. Keep built-in rules and Shift defaults out. Group "- <rule>" bullets under ## headings. On the next line write Permanent, Permanent main, Permanent worker or Until <observable outcome>. Optionally prefix that line with [tasks ID, ID] · to link cases. Case closure expires a rule only if its condition names that closure. Preserve recipients on edit. No dates. Write "none" when empty.`
+export const DECISIONS_FORMAT = `Quote wording that determines a rule. Keep built-in rules and Shift defaults out. Group "- <rule>" bullets under ## headings. On the next line write Permanent, Permanent main, Permanent worker or Until <observable outcome>. Optionally prefix that line with [tasks ID, ID] · to link cases. Case closure expires a rule only if its condition names that closure. Preserve recipients on edit. No dates. Write "none" when empty.`
 const NEXT_CONTENT = 'the current result, the next concrete action and how to tell when it is complete'
 
 const SHADOW_START = `${SHADOW_READING}### Leave a better route when the heading is not enough
@@ -81,7 +81,7 @@ const FIND_KNOWLEDGE = `## When you start or return to a task
 
 The records after this introduction belong to the project. Use what is already in front of you. You do not need to read every file or request this guide before starting. On an upgrade notice or a request to migrate an existing project, open ${GUIDE_TOOL}(section="migration") before making changes.
 
-- \`decisions\` holds project-wide user rules. Follow the rules for your role. Revise changed rules in place. Read it in full before editing: the startup copy can be filtered. Remove expired rules and empty groups without asking. Keep case-specific decisions and evidence on the card. On closure preserve lasting rules here. ${OWNER_FORMAT}
+- \`decisions\` holds project-wide user rules. Follow the rules for your role. Revise changed rules in place. Read it in full before editing: the startup copy can be filtered. Remove expired rules and empty groups without asking. Keep case-specific decisions and evidence on the card. On closure preserve lasting rules here. ${DECISIONS_FORMAT}
 - \`glossary\` explains what words mean here. If a familiar term has several possible meanings, check the agreed definition before choosing. Record a new project meaning when it is settled, not every technical term you encounter. ${GLOSSARY_FORMAT}
 ${MAP_READING}
 - \`board\` holds shared goals and current focus. Use ${READ_TOOL}(name="board") unless supplied. ${BOARD_FORMAT} Your next private step belongs in your letter, not on the shared board.
@@ -110,9 +110,9 @@ const SAVE_KNOWLEDGE = `### Read, change and check the result
 
 1. Read the current record. For example, ${READ_TOOL}(name="experience:example", numbered=true) gives you line numbers and the revision identifying the text you saw. Never infer a revision from the map.
 2. Change only the passage that needs it. Keep useful terms and exceptions. Recheck affected examples, headings and summaries if meaning changes. Example: ${RECORD_TOOL}(action="replace", name="experience:example", revision=…, lines="7", replacement="Check the conditions before applying the fix."). Substitute the real name, revision, line number and verified advice. Lines start at 1; a revision or result header is not part of the text.
-3. Look for the saved name and new revision. On conflict reread the whole item and reconcile the other change. After a save that moves lines, read the numbered text again. Do not reuse old line numbers with a newer revision. If Shift reports that a record is file-backed, edit its source file instead.
+3. Look for the saved name and new revision. On conflict reread the whole item and reconcile the other change. After a save that moves lines, read the numbered text again. Do not reuse old line numbers with a newer revision.
 
-For a genuinely missing record, use revision="new", lines="all" and the complete text. For multiple edits to one record, use disjoint line ranges from the same numbered read in edits. Before changing several records with targets, using drafts, importing or deleting records, open ${GUIDE_TOOL}(section="editing").
+For a genuinely missing record, use revision="new", lines="all" and the complete text. For multiple edits to one record, use disjoint line ranges from the same numbered read in edits. Before changing several records with targets, using drafts or deleting records, open ${GUIDE_TOOL}(section="editing").
 
 ${KNOWLEDGE_FORMAT}
 
@@ -141,7 +141,7 @@ export const LETTER_FORMAT = `Use four ## headings. Write "none" for empty secti
 - **${LETTER_SECTIONS[2]}:** what is still a hypothesis or has not been checked.
 - **${LETTER_SECTIONS[3]}:** constraints or details you cannot afford to lose.
 
-If needed, get the revision with ${RECORD_TOOL}(action="list", name="letter"). Save with ${RECORD_TOOL}(action="replace", name="letter", revision=…, lines="all", replacement=…). Use revision="new" for a missing internal letter. On conflict reread and reconcile. Edit file-backed letters directly.`
+If needed, get the revision with ${RECORD_TOOL}(action="list", name="letter"). Save with ${RECORD_TOOL}(action="replace", name="letter", revision=…, lines="all", replacement=…). Use revision="new" for a missing internal letter. On conflict reread and reconcile.`
 
 function continueWork(level: SupportLevel) {
   const instructions =
@@ -203,7 +203,7 @@ ${body}
 </${MOD}>`
 }
 
-export const GRAPH_LAYOUT = `Default internal Markdown records live in the SQLite archive at .shift/history.db. Each chat writes its own letter. Use Shift names for records, paths for project documents. An explicit project file source, or commit = true, stays file-backed. .shift/history.db stores letters and versioned project records for retained shifts. Copy the whole project with all writers stopped to transfer both stores and configured files.`
+export const GRAPH_LAYOUT = `Shift keeps records and saved shifts in .shift/history.db. Each chat writes its own letter. Use names for records and paths for project documents.`
 
 function editingRules(mappedDocs: boolean) {
   const mapped = mappedDocs ? ` For existing mapped documents use ${READ_TOOL}(path, numbered=true).` : ''
@@ -213,7 +213,7 @@ ${LINE_ADVICE} If you insert two lines above line 12, the old line 12 is now 14.
 
 Batch replace with targets=[{name,revision,edits},{path,revision,lines,replacement}]. Group edits per target. Check each result.
 
-For a draft use checkout, edit the returned file, then apply with its revision. Recover with drafts or remove with discard. Import validates all candidate records before adopting them together. To retire current knowledge, move any loose original first, then delete at its revision. Edit file-backed records directly. For a project upgrade, check ${GUIDE_TOOL}(section="migration") before importing loose records.
+For a draft use checkout, edit the returned file, then apply with its revision. Recover with drafts or remove with discard. Delete current knowledge by name at its revision.
 
 Use about to distinguish nearby records. Put the task or symptom in the ## title or summary so readers can find it without seeing ### entries. In experience name the clue that distinguishes this cause. Put stop conditions before the relevant runbook step. For a mechanism, test a condition that changes the outcome.`
 }
@@ -233,16 +233,10 @@ List saved shifts with shift_history. Pass the oldest listed ID as before for an
 The history window retains [history] full + brief shifts. Completed shifts supply the earlier descriptions and full letters, in that order. An explicit wait expires after a full window of later completions. Pending shifts remain protected.`
 }
 
-// Upgrade steps refer to literal destinations even when a configured source lives elsewhere.
-export function guideFor(
-  section: (typeof GUIDE_SECTIONS)[number],
-  mappedDocs: boolean,
-  files?: Settings['files'],
-  level: SupportLevel = 3,
-): string {
+export function guideFor(section: (typeof GUIDE_SECTIONS)[number], mappedDocs: boolean, level: SupportLevel = 3): string {
   if (section === 'migration') return UPGRADE_GUIDE
-  const place = (text: string) => (files ? atPlaces(text, files) : text)
-  if (section === 'flow') return place(flow(level))
-  if (section === 'editing') return place(editingRules(!!mappedDocs))
-  return place(mappedDocs ? SHADOW_DOCS : NO_SOURCES) + '\n\n' + SHARED_MARKS
+
+  if (section === 'flow') return flow(level)
+  if (section === 'editing') return editingRules(!!mappedDocs)
+  return (mappedDocs ? SHADOW_DOCS : NO_SOURCES) + '\n\n' + SHARED_MARKS
 }

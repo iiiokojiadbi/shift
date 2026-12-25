@@ -8,7 +8,7 @@ import { projectView, workspaceProject } from '../project.mjs'
 import { webArchive } from '../server/archive.mjs'
 import { projectIdentity } from '../storage/catalog.mjs'
 
-const write = (text, revision = '') => ({ action: 'working-write', changes: { 'board.md': { text, revision } } })
+const write = (text, revision = '') => ({ action: 'working-write', changes: { board: { text, revision } } })
 const list = { action: 'working-list' }
 
 async function fixture(options = {}, firstReply) {
@@ -84,8 +84,8 @@ test('one web archive serves both projects, including contexts, and reopens repl
     a.actions.filter(action => action.startsWith('context-')),
     ['context-list', 'context-read'],
   )
-  const edited = await archiveCall(b.path, write('Changed elsewhere', second['board.md'].revision))
-  await assert.rejects(b.call(write('Stale', second['board.md'].revision)), /BOARD.md changed/)
+  const edited = await archiveCall(b.path, write('Changed elsewhere', second['board'].revision))
+  await assert.rejects(b.call(write('Stale', second['board'].revision)), /board changed/)
   assert.deepEqual(await b.call(list), edited)
   await rename(b.path, b.path + '.old')
   assert.deepEqual(await b.call(list), {})
@@ -104,7 +104,7 @@ test('a lost response never replays a committed write and only unsent requests m
   const failed = assert.rejects(a.call(write('Saved')), /process exited/)
   const after = a.call(list)
   await failed
-  assert.equal((await after)['board.md'].text, 'Saved')
+  assert.equal((await after)['board'].text, 'Saved')
   assert.equal(children.length, 2)
 })
 

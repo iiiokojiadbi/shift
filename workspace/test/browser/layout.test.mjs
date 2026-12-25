@@ -1,15 +1,16 @@
 import assert from 'node:assert/strict'
-import { mkdir, writeFile } from 'node:fs/promises'
+import { mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
+import { writeFixture } from '../../../core/test/project-fixture.ts'
 import { archiveCall } from '../../../storage/archive.mjs'
 import { test, textOrigin, workspace } from './fixture.mjs'
 
 test('case views, decisions and document editors align their toolbars and content', async () => {
   const { page, cwd, url, run } = await workspace()
   run('case', 'create', 'Example')
-  await writeFile(join(cwd, '.shift/USER.md'), '## Access\n\n- One rule\n  Permanent')
-  await writeFile(join(cwd, '.shift/settings.toml'), 'schema_version = 4\ncommit=true\n[docs]\nsources=["guide.md"]')
-  await writeFile(join(cwd, 'guide.md'), '# Guide\n\n' + 'Paragraph\n\n'.repeat(70))
+  await writeFixture(join(cwd, '.shift/decisions'), '## Access\n\n- One rule\n  Permanent')
+  await writeFixture(join(cwd, '.shift/settings.toml'), 'schema_version = 4\n[docs]\nsources=["guide.md"]')
+  await writeFixture(join(cwd, 'guide.md'), '# Guide\n\n' + 'Paragraph\n\n'.repeat(70))
   const db = join(cwd, '.shift/history.db')
   const { revision } = (await archiveCall(db, { action: 'shadow-inspect', file: 'guide.md', prepare: true })).prepared
   await archiveCall(db, { action: 'shadow-write', file: 'guide.md', revision, section: 'Guide', text: 'Note' })
@@ -22,7 +23,7 @@ test('case views, decisions and document editors align their toolbars and conten
   assert.equal(await top('.case-row'), canvas)
   await page.locator('[data-page=decisions]').click()
   const save = '#content button[data-variant=solid]'
-  await page.locator('[data-owner-budget]').waitFor()
+  await page.locator('[data-decision-budget]').waitFor()
   assert.equal(await top('article'), canvas)
   assert.equal(await top(save), action)
   const paper = page.locator('article')
@@ -80,8 +81,8 @@ test('classic scrollbars keep the notes mode and the reading column stable besid
   await page.setViewportSize({ width: 1440, height: 800 })
   const file = 'guide.md'
   const hints = Array.from({ length: 12 }, (_, i) => ({ section: 'Note ' + i, text: 'Read here', lines: String(i + 1) }))
-  await writeFile(join(cwd, file), hints.map(hint => hint.section).join('\n'))
-  await writeFile(join(cwd, '.shift/settings.toml'), 'schema_version = 4\ncommit=true\n[docs]\nsources=["guide.md"]')
+  await writeFixture(join(cwd, file), hints.map(hint => hint.section).join('\n'))
+  await writeFixture(join(cwd, '.shift/settings.toml'), 'schema_version = 4\n[docs]\nsources=["guide.md"]')
   const call = request => archiveCall(join(cwd, '.shift/history.db'), { file, ...request })
   const { revision } = (await call({ action: 'shadow-inspect', prepare: true })).prepared
   await call({ action: 'shadow-annotate', revision, hints })
@@ -112,8 +113,8 @@ test('classic scrollbars keep the notes mode and the reading column stable besid
 test('ideas, shifts, context, journal and documents share a viewport-centered reading column', async () => {
   const { page, url, cwd } = await workspace()
   await mkdir(join(cwd, 'docs'))
-  await writeFile(join(cwd, 'docs/guide.md'), `## Guide\n\n${'long'.repeat(80)}`)
-  await writeFile(join(cwd, '.shift/SHIFT.md'), '# Map\n<!-- shift:docs — generated -->\n- `docs/guide.md` — Guide\n<!-- /shift:docs -->\n')
+  await writeFixture(join(cwd, 'docs/guide.md'), `## Guide\n\n${'long'.repeat(80)}`)
+  await writeFixture(join(cwd, '.shift/map'), '# Map\n<!-- shift:docs — generated -->\n- `docs/guide.md` — Guide\n<!-- /shift:docs -->\n')
   const resize = width => page.setViewportSize({ width, height: 800 })
   const column = async (selector, centered = true) => {
     const panel = page.locator(selector)

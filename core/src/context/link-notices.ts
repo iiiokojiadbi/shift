@@ -54,7 +54,7 @@ export async function pendingLinks(project: Project, snapshot?: ShadowIndex, upd
   })
   const counts = new Map<string, number>()
   for (const row of broken) counts.set(row.file, (counts.get(row.file) ?? 0) + 1)
-  const records = [...counts].slice(0, 3).map(([file, n]) => noticeHeading(recordLabel(file, project.settings.files)) + ' (' + n + ')')
+  const records = [...counts].slice(0, 3).map(([file, n]) => noticeHeading(recordLabel(file)) + ' (' + n + ')')
   if (counts.size > 3) records.push(`+${counts.size - 3} more records`)
   return `Knowledge links: ${broken.length} unresolved${recent}. ${records.join(', ')}. Inspect with sft links --review or shift_setup().`
 }

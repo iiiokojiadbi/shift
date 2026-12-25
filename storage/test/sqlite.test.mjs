@@ -17,7 +17,7 @@ function fixture() {
 }
 
 const read = { action: 'working-list' }
-const write = { action: 'working-write', changes: { 'board.md': { text: 'Prior' } } }
+const write = { action: 'working-write', changes: { board: { text: 'Prior' } } }
 
 test('SQLite archives reopen in either layout with the same revisions and delivery state', async () => {
   const { path } = fixture()
@@ -26,7 +26,7 @@ test('SQLite archives reopen in either layout with the same revisions and delive
     action: 'begin',
     key: 'first',
     about: 'Starting',
-    files: { 'board.md': 'Prior', 'letter.md': 'Next' },
+    files: { board: 'Prior', letter: 'Next' },
   })
   await archiveCall(path, { action: 'finish', id, about: 'Complete', state: 'complete', limit: 2, session: 'reader', wait: true })
   assert.equal(dataPath(path), process.platform === 'win32' ? join(path, 'data.mdb') : path)
@@ -36,9 +36,9 @@ test('SQLite archives reopen in either layout with the same revisions and delive
     copyFileSync(dataPath(path), dataPath(target))
     assert.deepEqual(await archiveCall(target, read), records)
     assert.equal(await archiveCall(target, { action: 'waiting', session: 'reader' }), id)
-    const revision = records['board.md'].revision
-    const next = await archiveCall(target, { action: 'working-write', changes: { 'board.md': { text: 'After', revision } } })
-    assert.notEqual(next['board.md'].revision, revision)
+    const revision = records['board'].revision
+    const next = await archiveCall(target, { action: 'working-write', changes: { board: { text: 'After', revision } } })
+    assert.notEqual(next['board'].revision, revision)
     assert.deepEqual(await archiveCall(target, read), next)
   }
 })
@@ -118,7 +118,7 @@ function child(source, ...args) {
 
 test('the first reader after a writer crash rolls back spilled pages', async () => {
   const { path } = fixture()
-  const write = await archiveCall(path, { action: 'working-write', changes: { 'board.md': { text: 'Prior' } } })
+  const write = await archiveCall(path, { action: 'working-write', changes: { board: { text: 'Prior' } } })
   const result = child(
     `import {openStore} from '../sqlite.mjs'
  const db=openStore(process.argv[1])
@@ -152,7 +152,7 @@ test('recover the exact staging link after a crash during initial publication', 
   const result = child(
     `const fs=require('node:fs')
  const {archiveCall}=await import('../archive.mjs')
- await archiveCall(process.argv[1],{action:'working-write',changes:{'board.md':{text:'First'}}})`,
+ await archiveCall(process.argv[1],{action:'working-write',changes:{'board':{text:'First'}}})`,
     archive,
   )
   const path = dataPath(archive)
@@ -164,7 +164,7 @@ test('recover the exact staging link after a crash during initial publication', 
   linkSync(path, stage)
   assert.equal(formatOf(path), 'sqlite')
   assert.equal(existsSync(stage), false)
-  assert.equal((await archiveCall(path, { action: 'working-list' }))['board.md'].text, 'First')
+  assert.equal((await archiveCall(path, { action: 'working-list' }))['board'].text, 'First')
 })
 
 test('a linked rollback journal is still rejected before opening an existing store', async () => {

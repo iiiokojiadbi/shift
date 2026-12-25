@@ -1,15 +1,16 @@
+import { DECISIONS } from '../layout'
 import { archiveCall } from '../project/archive'
 import type { Project } from '../project/load'
 import { fileBlock } from '../texts/prompts'
-import { ownerForSession } from './validation'
+import { decisionsForSession } from './validation'
 
-export const OWNER_REVIEW = 3000
-export const OWNER_HIGH = 5000
-export type OwnerTotals = { main: number; worker: number }
-export type OwnerBudget = OwnerTotals & { estimated: boolean; groups: OwnerTotals[] }
+export const DECISIONS_REVIEW = 3000
+export const DECISIONS_HIGH = 5000
+export type DecisionTotals = { main: number; worker: number }
+export type DecisionBudget = DecisionTotals & { estimated: boolean; groups: DecisionTotals[] }
 
 export function budgetLevel(tokens: number) {
-  return tokens >= OWNER_HIGH ? 2 : tokens >= OWNER_REVIEW ? 1 : 0
+  return tokens >= DECISIONS_HIGH ? 2 : tokens >= DECISIONS_REVIEW ? 1 : 0
 }
 
 export async function textCounts(project: Project, texts: string[]) {
@@ -23,7 +24,7 @@ export async function textCounts(project: Project, texts: string[]) {
 
 // Keep the unnamed slot and repeated titles distinct. Only the full role block
 // determines the budget. Encoding adjacent groups separately can change token boundaries.
-export function ownerGroups(text: string) {
+export function decisionGroups(text: string) {
   const groups = ['']
   for (const line of text.split('\n')) {
     if (line.trim().startsWith('## ')) groups.push('')
@@ -38,16 +39,16 @@ export function ownerGroups(text: string) {
   })
 }
 
-export async function ownerBudget(project: Project, text: string, details = false): Promise<OwnerBudget> {
-  const path = project.settings.files.owner
+export async function decisionBudget(project: Project, text: string, details = false): Promise<DecisionBudget> {
+  const path = DECISIONS
   const roles = ['main', 'worker'] as const
-  const delivered = roles.map(role => ownerForSession(text, role))
+  const delivered = roles.map(role => decisionsForSession(text, role))
   const texts = delivered.map(body => fileBlock(path, body, 'decisions'))
-  const groups = details ? ownerGroups(text) : []
+  const groups = details ? decisionGroups(text) : []
   for (const group of groups) {
     // Omitting even one rule normalizes spacing across the entire delivered file.
     roles.forEach((role, i) => {
-      const part = ownerForSession(group.text, role, delivered[i] !== text)
+      const part = decisionsForSession(group.text, role, delivered[i] !== text)
       texts.push(part === 'none' ? '' : part.trim())
     })
   }
@@ -56,14 +57,14 @@ export async function ownerBudget(project: Project, text: string, details = fals
   return { ...totals(0), estimated, groups: groups.map((_, i) => totals(i + 1)) }
 }
 
-export function budgetNotice(before: OwnerTotals | undefined, after: OwnerTotals) {
+export function budgetNotice(before: DecisionTotals | undefined, after: DecisionTotals) {
   if (!before || (budgetLevel(after.main) <= budgetLevel(before.main) && budgetLevel(after.worker) <= budgetLevel(before.worker))) return ''
   return `Decisions · main ${after.main} · worker ${after.worker} tokens. Review duplicates and expired rules. Keep independent rules separate.`
 }
 // Observation checkpoints need only the two totals. Even at one token per
 // UTF-8 byte, small records cannot cross the first threshold.
-export async function ownerSnapshot(project: Project, text: string): Promise<OwnerTotals | undefined> {
-  if (text.length * 3 + fileBlock('', '', 'decisions').length < OWNER_REVIEW) return { main: 0, worker: 0 }
-  const { main, worker, estimated } = await ownerBudget(project, text)
+export async function decisionSnapshot(project: Project, text: string): Promise<DecisionTotals | undefined> {
+  if (text.length * 3 + fileBlock('', '', 'decisions').length < DECISIONS_REVIEW) return { main: 0, worker: 0 }
+  const { main, worker, estimated } = await decisionBudget(project, text)
   return estimated ? undefined : { main, worker }
 }

@@ -21,7 +21,7 @@ import { historyAction } from '../src/project/archive'
 import { acceptShift, settleShift } from '../src/shift/flows'
 import { FRESH_LOOP, type Loop, type LoopState } from '../src/shift/loop'
 import type { Gauge, Reading } from '../src/types'
-import { BOARD, EXPERIENCE_EDITS, LETTER, OWNER, R, ROOT } from './fixtures'
+import { BOARD, DECISIONS, EXPERIENCE_EDITS, LETTER, R, ROOT } from './fixtures'
 import { memoryProject } from './memory'
 
 const TOOL = { own: false, readOnly: false }
@@ -29,8 +29,8 @@ const TOOL = { own: false, readOnly: false }
 async function setUp(reading: Reading = { tokens: 20_000, window: 1_000_000, threshold: undefined }) {
   const project = await memoryProject(
     {
-      [`${R}/BOARD.md`]: BOARD,
-      [`${R}/USER.md`]: OWNER,
+      [`${R}/board`]: BOARD,
+      [`${R}/decisions`]: DECISIONS,
       [`${R}/settings.toml`]: 'schema_version = 4\n[docs]\nmax_lines = 1',
       [`${ROOT}/docs/a.md`]: '---\ndescription: what A holds\n---\n\n# A\n\n## One\n',
     },
@@ -125,11 +125,11 @@ test('unattributed changes during a tool remain visible and record validation is
   expect(await afterTool(courier, [], TOOL)).toEqual([])
   expect(kept.looks.running).toBe(0)
 
-  await put('USER.md', `${OWNER}\n- «a new rule»`)
+  await put('decisions', `${DECISIONS}\n- «a new rule»`)
   const before = await beforeTool(courier)
   expect(before.map(note => note.kind)).toEqual(['records'])
   // Another tool starts while the first runs: what changes now may be the first one's, not looked at before it.
-  await put('BOARD.md', '## Goal\nbroken')
+  await put('board', '## Goal\nbroken')
   expect(await beforeTool(courier)).toEqual([])
   expect(await afterTool(courier, [], { ...TOOL, readOnly: true })).toEqual([])
   const notes = await afterTool(courier, before, TOOL)
@@ -141,8 +141,8 @@ test('unattributed changes during a tool remain visible and record validation is
   expect(rows[0]).toStartWith('to the agent — `decisions` changed outside your tools')
   expect(rows[0]).not.toContain('\n')
 
-  await put('BOARD.md', `${BOARD}\n`)
-  await put('USER.md', ' ')
+  await put('board', `${BOARD}\n`)
+  await put('decisions', ' ')
   const pending = await beforeTool(courier)
   expect((await afterTool(courier, pending, { ...TOOL, own: true })).join('')).toContain('decisions')
   // Remembered: the next look does not tell it again.
@@ -288,7 +288,7 @@ test('Shadow batches filter excluded changes on retry and compare every named wr
 test('a tool that threw is only counted down; a run that ended clears what a dead process left counted', async () => {
   const { courier, kept, put } = await setUp()
   await beforeTool(courier)
-  await put('BOARD.md', '## Goal\nbroken')
+  await put('board', '## Goal\nbroken')
   expect(await afterTool(courier, [], null)).toEqual([])
   expect(kept.looks.running).toBe(0)
   kept.looks = { ...kept.looks, running: 3 }
@@ -334,8 +334,8 @@ test('a hint goes last in a tool result, in its own tag, and is told to the user
 test("with the prompt: someone else's change and a hint, the waiting letter last for the user, told once it went", async () => {
   const { courier, kept, rows, put } = await setUp()
   await atPrompt(courier, { runStarts: true, owner: false })
-  kept.loop = { ...kept.loop, note: { context: '<letter/>', dir: 's-0000000000000001', files: ['BOARD.md'] } }
-  await put('USER.md', `${OWNER}\n- «a new rule»`)
+  kept.loop = { ...kept.loop, note: { context: '<letter/>', dir: 's-0000000000000001', files: ['board'] } }
+  await put('decisions', `${DECISIONS}\n- «a new rule»`)
   kept.looks = { ...kept.looks, running: 2 }
 
   // A tool runs (a message queued mid-run): its change is not looked at.
@@ -349,7 +349,7 @@ test("with the prompt: someone else's change and a hint, the waiting letter last
   expect(rows).toEqual([])
   await told.delivered()
   expect(rows[0]).toStartWith('to the agent — `decisions`')
-  expect(rows[1]).toStartWith('went with your message: BOARD.md')
+  expect(rows[1]).toStartWith('went with your message: board')
   expect(kept.loop.note).toBeNull()
 })
 
@@ -357,7 +357,7 @@ test('tools started together tell an outside change once', async () => {
   const { courier, put } = await setUp()
   await beforeTool(courier)
   await afterTool(courier, [], TOOL)
-  await put('USER.md', `${OWNER}\n- «a new rule»`)
+  await put('decisions', `${DECISIONS}\n- «a new rule»`)
   const [first, second] = await Promise.all([beforeTool(courier), beforeTool(courier)])
   expect([...(first ?? []), ...(second ?? [])].map(note => note.kind)).toEqual(['records'])
   await afterTool(courier, [], TOOL)
@@ -369,7 +369,7 @@ test('tools started together tell an outside change once', async () => {
 test('a prompt that did not go keeps its notes — the records, the docs, the hint — for the next one', async () => {
   const { courier, kept, put } = await setUp()
   await atPrompt(courier, { runStarts: true, owner: true })
-  await put('USER.md', `${OWNER}\n- «a new rule»`)
+  await put('decisions', `${DECISIONS}\n- «a new rule»`)
   await afterWrite(courier, `${ROOT}/docs/a.md`)
   kept.reading = { tokens: 600_000, window: 1_000_000, threshold: undefined }
 
@@ -411,7 +411,7 @@ test('a failed record checkpoint after delivery cannot undo a final reminder', a
   const { courier, kept, put } = await setUp()
   await (await atPrompt(courier, { runStarts: true, owner: true })).delivered()
   kept.reading.tokens = 850_000
-  await put('USER.md', OWNER + '\n- Changed\n  Permanent')
+  await put('decisions', DECISIONS + '\n- Changed\n  Permanent')
   const told = await atPrompt(courier, { runStarts: true, owner: true })
   expect(told.hint?.text).toContain('Shift now')
   const update = courier.updateLooks.bind(courier)
@@ -431,7 +431,7 @@ test('a broken task store cannot interrupt a shift, prompt or archive report', a
   project.actor = 'writer'
   await put('history.db', '')
   await put('beads/.beads/metadata.json', 'broken')
-  await put('letter.md', LETTER)
+  await put('letter', LETTER)
   const id = 's-0000000000000001'
   const store = project.store
   const calls: string[] = []
@@ -498,7 +498,7 @@ test('one session can acknowledge only its own exact write and each worker keeps
   const before = await beforeTool(courier)
   await project.store.write(file, edit)
   kept.looks = acknowledgeWrite(kept.looks, project, path, source, edit)
-  await put('BOARD.md', `${BOARD}\nParallel edit.\n`)
+  await put('board', `${BOARD}\nParallel edit.\n`)
   const result = await afterTool(courier, before, { ...TOOL, own: true })
   expect(result.join('')).toContain('board` changed — Current focus')
   expect(result.join('')).not.toContain('Parallel edit')
@@ -520,11 +520,11 @@ test('workers observe only role-visible updates, new files, line spans and remov
   const { project, put } = await setUp()
   const owner = (lead: string, helper: string) =>
     `## Private topic\n- ${lead}\n  Permanent main\n\n## Shared topic\n- ${helper}\n  Permanent worker`
-  await put('USER.md', owner('Secret', 'A'))
+  await put('decisions', owner('Secret', 'A'))
   const old = await readWorkerContext(project)
-  await put('USER.md', owner('Changed secret', 'A'))
+  await put('decisions', owner('Changed secret', 'A'))
   expect((await readWorkerContext(project, old?.watch))?.notice).toBe('')
-  await put('USER.md', owner('Changed secret', 'B'))
+  await put('decisions', owner('Changed secret', 'B'))
   const extra = `${ROOT}/docs/short.md`
   await project.store.write(extra, 'First\nSecond\nThird')
   const changed = await readWorkerContext(project, old?.watch)
@@ -545,7 +545,7 @@ test('active observers verify unchanged stamps after 20 seconds, independently a
   Date.now = () => time
   try {
     const doc = `${ROOT}/docs/a.md`
-    const board = `${R}/BOARD.md`
+    const board = `${R}/board`
     const worker = () => readWorkerContext(project)
     const check = async () => {
       const pending = await atPrompt(courier, { owner: true, runStarts: true })
@@ -581,7 +581,7 @@ test('active observers verify unchanged stamps after 20 seconds, independently a
     const notes = await check()
     expect(notes).toContain('board')
     expect(notes).toContain('board')
-    expect(project.files.has(`${R}/SHIFT.md`)).toBe(false)
+    expect(project.files.has(`${R}/map`)).toBe(false)
     expect(await check()).toBe('')
     time += 20_000
     const files = [...project.files]
@@ -601,11 +601,11 @@ test('active observers verify unchanged stamps after 20 seconds, independently a
 test('a delayed notice for one record keeps a concurrent receipt for another', async () => {
   const { courier, project, kept, put } = await setUp()
   await (await atPrompt(courier, { runStarts: true, owner: true })).delivered()
-  await put('USER.md', `${OWNER}\n- Keep records current\n  Permanent`)
+  await put('decisions', `${DECISIONS}\n- Keep records current\n  Permanent`)
   const before = await beforeTool(courier)
   const edit = `${BOARD}\nCurrent action.`
-  await put('BOARD.md', edit)
-  kept.looks = acknowledgeWrite(kept.looks, project, '.shift/BOARD.md', BOARD, edit)
+  await put('board', edit)
+  kept.looks = acknowledgeWrite(kept.looks, project, '.shift/board', BOARD, edit)
   const result = (await afterTool(courier, before, { ...TOOL, own: true })).join('')
   expect(result).toContain('decisions')
   expect(result).not.toContain('board')

@@ -6,17 +6,17 @@ import { addressTargets, knowledgePath, observeAddressSource, unavailableID } fr
 import { documentVersion } from '../documents/edits'
 import { reviewLinks } from '../documents/link-review'
 import { isLinkId } from '../documents/links'
-import { addressedReads, mappedSource, readMapped } from '../documents/read'
+import { addressedReads, mappedSource } from '../documents/read'
+import { GLOSSARY } from '../layout'
 import { type HeadingMode, sectionRange, type ShadowHints, shadowMode } from '../markdown'
 import { type Project } from '../project/load'
 import type { ShiftRole } from '../project/role'
 import { annotationPage, formatAnnotationPage, readAnnotations } from '../records/annotations'
-import { diskPath, glossaryVersion, projectGlossary } from '../records/location'
 import { readNotice } from '../records/mechanisms'
 import { knowledgeFile, recordLabel, recordPath } from '../records/names'
 import { recordLines } from '../records/replacement'
 import { renderSources } from '../records/sources'
-import { ownerForSession } from '../records/validation'
+import { decisionsForSession } from '../records/validation'
 import { resultHeader } from '../texts/tools'
 import { field, parsePath } from './input'
 
@@ -119,15 +119,15 @@ type ReadBlock = {
 async function readNamed(p: Project, raw: Record<string, unknown>, call: ReadAccess) {
   const worker = call.role === 'worker' || !!call.subagent
   const name = field(raw, 'name')
-  const path = recordPath(name, p.settings.files)
+  const path = recordPath(name)
   const knowledge = name !== 'decisions' && name !== 'glossary' && knowledgePath(path)
   if (worker && (name === 'board' || name === 'letter' || !(await workerAccess(p)(path, knowledge))))
     throw Error('Workers can read the shared map, decisions, glossary and knowledge only.')
-  if (call.checkRead) await call.checkRead(diskPath(p, path))
+  if (call.checkRead) await call.checkRead(path)
   if (worker && name === 'decisions') {
     const text = await p.store.read(`${p.root}/${path}`)
     if (text === null) throw Error('Record missing.')
-    return { path, text: readSelection(ownerForSession(text, 'worker'), raw).body }
+    return { path, text: readSelection(decisionsForSession(text, 'worker'), raw).body }
   }
   if (name === 'map') {
     const refresh = !raw.numbered && raw.sections === undefined && raw.section === undefined
@@ -153,25 +153,16 @@ async function readNamed(p: Project, raw: Record<string, unknown>, call: ReadAcc
   const editable = !worker || (call.editShared === true && !call.subagent)
   const key = p.working?.key(path)
   const current = key ? (await p.working!.all())[key] : undefined
-  let revision = editable ? current?.revision : undefined
-  let text: string | null
-  if (editable && name === 'glossary' && projectGlossary(p)) {
-    const entry = await glossaryVersion(p)
-    text = entry.text
-    if (text !== null) revision = entry.revision
-  } else {
-    text = current?.text ?? (await p.store.read(`${p.root}/${path}`))
-  }
+  const revision = editable ? current?.revision : undefined
+  const text = current?.text ?? (await p.store.read(`${p.root}/${path}`))
   if (knowledge) await observeAddressSource(p, path, text)
   if (text === null) {
     if (!editable) throw Error('Record missing.')
-    if (!key && !(name === 'glossary' && projectGlossary(p)))
-      return { path, text: `Record missing. Create the configured file at ${path}.` }
     if (key && !p.working?.session) return { path, text: 'Record missing. A session identity is required to edit records.' }
     const draft = key && !worker ? 'checkout or ' : ''
     return { path, text: `Record missing. Use ${draft}replace with revision="new", lines="all" and the complete text in replacement.` }
   }
-  const prefix = revision ? `${revision}\n` : editable ? `File-backed record: ${diskPath(p, path)}\n` : ''
+  const prefix = revision ? revision + '\n' : ''
   const selection = readSelection(text, raw)
   const notice = !raw.numbered && (knowledge || name === 'glossary') ? await readNotice(p, path, text, selection.ranges, worker) : undefined
   return { path, prefix, notice, text: selection.body }
@@ -196,15 +187,12 @@ async function readOne(project: Project, call: ReadAccess, raw: Record<string, u
   const requested = path.replace(/^\.\//, '')
   const extra = project.settings.files.always.includes(requested)
   const resolved = extra ? requested : readingPath(path)
-  const label = recordLabel(resolved, project.settings.files)
+  const label = recordLabel(resolved)
   if (label !== resolved && resolved.startsWith('.shift/')) throw Error(`Use shift_read(name="${label}") for this record.`)
   if (call.checkRead) await call.checkRead(resolved)
   if (raw.numbered === true && !call.subagent && call.role === 'main' && extra) {
     const source = await mappedSource(project, path, 'main')
     result = numberedText(source.text, raw.section, source.shadow)
-  } else if (raw.numbered === true && resolved === project.settings.files.glossary) {
-    const role = !call.subagent && call.role === 'main' ? 'main' : 'worker'
-    result = numberedText(await readMapped(project, path, undefined, role), raw.section)
   } else if (raw.numbered === true) {
     const shadow = !!project.settings.docs.sources.length && !resolved.startsWith('.shift/')
     const editable =
@@ -244,7 +232,7 @@ async function readLink(project: Project, call: ReadAccess, id: string) {
   if (!link) throw Error('Knowledge link unavailable.')
   await call.checkRead?.(link.file)
   await call.checkRead?.(link.document)
-  const label = (path: string) => recordLabel(path, project.settings.files)
+  const label = (path: string) => recordLabel(path)
   return [
     id + ' · ' + (link.problem || 'Resolved'),
     label(link.file) + ' → ' + link.topic,
@@ -279,12 +267,7 @@ export async function readDocuments(project: Project, call: ReadAccess, raw: Rec
       throw Error('Use annotation alone with #ID, annotations or review, or use "at" with a project path or a knowledge or glossary name.')
     else if (page) {
       if (typeof raw.path === 'string' && knowledgeFile(raw.path)) throw Error('Use name for knowledge annotations.')
-      const result = await annotationPage(
-        project,
-        selection,
-        named ? (raw.name === 'glossary' ? project.settings.files.glossary : raw.name) : raw.path,
-        raw.after,
-      )
+      const result = await annotationPage(project, selection, named ? (raw.name === 'glossary' ? GLOSSARY : raw.name) : raw.path, raw.after)
       const path = named ? ', name=' + JSON.stringify(raw.name) : selection === 'at' ? ', path=' + JSON.stringify(raw.path) : ''
       text = formatAnnotationPage(
         result,
@@ -350,12 +333,8 @@ export async function readDocuments(project: Project, call: ReadAccess, raw: Rec
       })
     const header =
       rows.length > 1
-        ? resultHeader(
-            label ?? [recordLabel(block.path, project.settings.files), block.heading].filter(Boolean).join(' → '),
-            i,
-            rows.length,
-          )
-        : (label ?? recordLabel(block.path, project.settings.files))
+        ? resultHeader(label ?? [recordLabel(block.path), block.heading].filter(Boolean).join(' → '), i, rows.length)
+        : (label ?? recordLabel(block.path))
     results.push(batch ? `${header}\n${block.text}` : block.text)
   }
   return results.join('\n\n')

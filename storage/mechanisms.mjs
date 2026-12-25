@@ -50,12 +50,7 @@ function provenance(root, paths) {
 }
 
 export function prepareMechanism(db, r, paths) {
-  if (
-    !/^knowledge\/mechanism-[^/\\:`\p{Cc}]+\.md$/u.test(r.file) ||
-    !Array.isArray(paths) ||
-    !paths.length ||
-    paths.some(p => typeof p !== 'string')
-  )
+  if (!/^mechanism:[^/\\:`\p{Cc}]+$/u.test(r.file) || !Array.isArray(paths) || !paths.length || paths.some(p => typeof p !== 'string'))
     throw Error('Expected a mechanism and its entry points')
   const root = realpathSync(dirname(dirname(db)))
   const record = contentID(r.text)
@@ -86,14 +81,13 @@ export function prepareMechanism(db, r, paths) {
   // opening the archive writer, and retain only the original fingerprints.
   if (files.some(([path, hash]) => fingerprint(root, path) !== hash)) throw Error('Sources changed. Inspect again and repeat the check.')
   r.proof = { record, revision: r.revision, files, at: new Date().toISOString(), ...git }
-  if (!r.revision) r.checkDisk = () => digest(root, `.shift/${r.file}`) === record
 }
 
 export function mechanismOperation(store, r) {
   const key = `meta:mechanism:${contentID(r.file)}`
   if (r.action === 'mechanism-status') return r.compareProof(store.proof?.(key))
-  const current = r.revision ? store.working.get(r.file) : null
-  if (r.revision ? current?.revision !== r.revision || current.text !== r.text : !r.checkDisk())
+  const current = store.working.get(r.file)
+  if (!current || current.revision !== r.revision || current.text !== r.text)
     throw Error('Mechanism changed. Reread the mechanism, inspect again and repeat the check.')
   store.setProof(key, r.proof)
   return { at: r.proof.at }

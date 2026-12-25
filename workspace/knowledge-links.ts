@@ -26,7 +26,7 @@ export async function changeLink(project: Project, action: string, input: Partia
     address = addresses?.get(section) ?? section
     if (addresses) sectionAlias = [...addresses].find(([short, full]) => short !== full && full === address)?.[0]
   }
-  const kept = await keepRecordsOut(project, 'history')
+  const kept = await keepRecordsOut(project)
   if ('deny' in kept) throw Error(kept.deny)
   return archiveCall(
     project,

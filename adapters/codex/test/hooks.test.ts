@@ -2,11 +2,12 @@ import { Database } from 'bun:sqlite'
 import { afterAll, beforeAll, expect, setDefaultTimeout, test } from 'bun:test'
 import { execFileSync, spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { appendFile, mkdir, readdir, readFile, rm, stat, unlink, writeFile } from 'node:fs/promises'
+import { appendFile, mkdir, readdir, readFile, rm, stat, unlink } from 'node:fs/promises'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { sectionRange } from '../../../core/src/markdown'
 import { BOARD, LETTER } from '../../../core/test/data'
+import { readFixture, writeFixture } from '../../../core/test/project-fixture'
 import { historyRuntime } from '../../npm/test/native-history'
 import { cleanup, isolateClients, outsideTerminalEnv, scratch } from '../../npm/test/scratch'
 import { bindRole, checkpointRole, sessionState } from '../checkpoint'
@@ -25,22 +26,24 @@ beforeAll(async () => {
 }, 60000)
 afterAll(cleanup)
 
-async function fixture(fresh = false) {
+async function fixture(fresh = false, seed = true) {
   const root = await scratch('native-hooks')
   const home = await scratch('native-profile')
   const transcript = join(root, 'transcript')
   await mkdir(join(root, '.shift'))
   await mkdir(join(root, 'docs'))
-  await writeFile(transcript, '')
-  await writeFile(join(root, '.shift/BOARD.md'), BOARD)
-  await writeFile(join(root, '.shift/USER.md'), 'Unrelated decision marker.')
-  await writeFile(
+  await writeFixture(transcript, '')
+  if (seed) {
+    await writeFixture(join(root, '.shift/board'), BOARD)
+    await writeFixture(join(root, '.shift/decisions'), 'Unrelated decision marker.')
+  }
+  await writeFixture(
     join(root, '.shift/settings.toml'),
     'schema_version = 4\n[files]\nalways = ["details.txt"]\n[docs]\nsources = ["docs", "later"]\ntoc = true\n',
   )
-  await writeFile(join(root, 'details.txt'), 'Initial details.')
+  await writeFixture(join(root, 'details.txt'), 'Initial details.')
   const doc = join(root, 'docs/example.md')
-  await writeFile(doc, '---\ndescription: A fixture\n---\n# Work\n\n## Setup\n')
+  await writeFixture(doc, '---\ndescription: A fixture\n---\n# Work\n\n## Setup\n')
   const seeded = new Set<string>()
   async function rawHook(event: string, extra: { session_id?: string; [key: string]: unknown } = {}, preload?: string) {
     const input = { session_id: 'scope', cwd: root, transcript_path: transcript, hook_event_name: event, tool_use_id: 'call', ...extra }
@@ -67,7 +70,7 @@ async function fixture(fresh = false) {
 
 test('the Codex hook records only its prepared Shift context', async () => {
   const { root, hook } = await fixture()
-  await writeFile(join(root, '.shift/workspace-id'), '3ae6434e-2939-48f5-bc7d-f64660177371')
+  await writeFixture(join(root, '.shift/workspace-id'), '3ae6434e-2939-48f5-bc7d-f64660177371')
   const text = await hook('SessionStart', { prompt: 'Owner input' })
   const rows = archive.query<{ id: string }[]>(root, { action: 'context-list' })
   expect(rows).toMatchObject([{ session: 'scope', host: 'codex', role: 'main', source: 'session-start' }])
@@ -82,13 +85,13 @@ test('the Codex hook records only its prepared Shift context', async () => {
 
 test('a waiting shift joins its fresh block to the actual continuation, without archived knowledge or user input', async () => {
   const { root, hook } = await fixture(true)
-  await writeFile(join(root, '.shift/workspace-id'), '3ae6434e-2939-48f5-bc7d-f64660177371')
+  await writeFixture(join(root, '.shift/workspace-id'), '3ae6434e-2939-48f5-bc7d-f64660177371')
   const about = '---\nresult: shifted\nafter: wait\n---'
   const id = archive.query<string>(root, {
     action: 'begin',
     key: 'waiting',
     about,
-    files: { 'board.md': 'Old board', 'letter.md': LETTER, 'knowledge/experience-edits.md': 'Archive only' },
+    files: { board: 'Old board', letter: LETTER, 'knowledge/experience-edits.md': 'Archive only' },
   })
   archive.query(root, { action: 'finish', id, session: 'scope', about, state: 'complete', wait: true, limit: 10 })
   const initial = archive.query<{ initial: string }>(root, { action: 'read', id }).initial
@@ -96,7 +99,7 @@ test('a waiting shift joins its fresh block to the actual continuation, without 
     archive.query<{ doctrine: string; files: string; continuation?: string }>(root, { action: 'context-start', shift: id, initial })
   const prepared = await hook('SessionStart', { source: 'resume' })
   expect(snapshot().continuation).toBeUndefined()
-  await writeFile(join(root, '.shift/BOARD.md'), '## Goal\nUpdated while waiting.\n')
+  await writeFixture(join(root, '.shift/board'), '## Goal\nUpdated while waiting.\n')
   const message = await hook('UserPromptSubmit', { prompt: 'Private owner input', turn_id: 'owner' })
   const start = snapshot()
   expect(prepared).toContain(start.doctrine)
@@ -149,8 +152,8 @@ test('a project that has not started Shift gets no context, no observation and n
   const home = await scratch('native-profile-cold')
   const transcript = join(root, 'transcript')
   await mkdir(join(root, 'docs'))
-  await writeFile(join(root, 'docs/example.md'), '# Work\n\n## Setup\n')
-  await writeFile(transcript, '')
+  await writeFixture(join(root, 'docs/example.md'), '# Work\n\n## Setup\n')
+  await writeFixture(transcript, '')
   const rawHook = async (event: string, extra = {}) => {
     const input = { session_id: 'scope', cwd: root, transcript_path: transcript, hook_event_name: event, tool_use_id: 'call', ...extra }
     const child = Bun.spawn(['bun', join(archive.plugin, 'runtime.js'), 'hook'], {
@@ -194,7 +197,7 @@ test('a project that has not started Shift gets no context, no observation and n
   expect((await stat(join(kept, (await readdir(kept))[0] ?? ''))).mtimeMs).toBe(before.mtimeMs)
   // A settings file that does not parse is the owner's own: the project counts as started, and the problem is told.
   await mkdir(join(root, '.shift'))
-  await writeFile(join(root, '.shift/settings.toml'), 'schema_version = 4\nenabled = nope')
+  await writeFixture(join(root, '.shift/settings.toml'), 'schema_version = 4\nenabled = nope')
   const broken = await rawHook('SessionStart')
   expect(String(broken.systemMessage ?? '')).toContain('enabled = nope')
 })
@@ -220,7 +223,7 @@ test('a session served by the hooks keeps its reading for the shift it settles',
 test('display commands preserve pending notes and only match a complete leading command', async () => {
   const { root, hook, rawHook } = await fixture()
   await hook('SessionStart')
-  await appendFile(join(root, '.shift/USER.md'), '\nNew decision.')
+  await writeFixture(join(root, '.shift/decisions'), (await readFixture(join(root, '.shift/decisions'))) + '\nNew decision.')
   const submit = (prompt: string) => rawHook('UserPromptSubmit', { prompt })
   expect(await submit('//shift-tasks extra')).toEqual({ continue: false, stopReason: 'Usage: //shift-tasks' })
   expect((await submit('/shift-tasks')).continue).toBe(false)
@@ -248,7 +251,7 @@ test('unshift accepts both command forms and ignores similar prompts', async () 
     expect(await submit(prompt)).toEqual({})
   expect((await submit('$shift:unshift Review my work.')).hookSpecificOutput.additionalContext).toContain('No shifts in this project')
   expect((await submit('//unshift Review my work.')).hookSpecificOutput.additionalContext).toContain('No shifts in this project')
-  await writeFile(join(root, '.shift/settings.toml'), 'schema_version = 4\nenabled = false\n')
+  await writeFixture(join(root, '.shift/settings.toml'), 'schema_version = 4\nenabled = false\n')
   expect(await submit('//shift')).toEqual({ continue: false, stopReason: 'Shift is disabled in this project.' })
 })
 
@@ -258,7 +261,7 @@ test('installed hooks report a new folder and separate document and always chang
   expect(initial).toContain('Unrelated decision marker')
   expect(initial).toContain('example.md')
   await mkdir(join(root, 'later'))
-  await writeFile(join(root, 'later/read.md'), '# Read')
+  await writeFixture(join(root, 'later/read.md'), '# Read')
   expect(await hook('UserPromptSubmit')).toContain('later/read.md')
   expect(await hook('UserPromptSubmit')).toBe('')
   await hook('PreToolUse')
@@ -277,8 +280,8 @@ test('installed hooks send targeted changes and actionable diagnostics once', as
   await hook('SessionStart')
   await hook('PreToolUse')
   await appendFile(doc, '\n## Verify\nSee [missing](gone.md).\n')
-  await writeFile(
-    join(root, '.shift/USER.md'),
+  await writeFixture(
+    join(root, '.shift/decisions'),
     '- Unrelated decision marker.\n  Permanent\n- A decision made during the tool.\n  Permanent\n',
   )
   expect(await hook('PostToolUse')).toContain('decisions` changed')
@@ -292,7 +295,7 @@ test('installed hooks send targeted changes and actionable diagnostics once', as
 test('installed hooks report board updates and settings problems once', async () => {
   const { root, hook, rawHook } = await fixture()
   await hook('SessionStart')
-  await appendFile(join(root, '.shift/BOARD.md'), '\nAdditional information.\n')
+  await writeFixture(join(root, '.shift/board'), (await readFixture(join(root, '.shift/board'))) + '\nAdditional information.\n')
   expect(await hook('UserPromptSubmit')).toContain('board')
   expect(await hook('UserPromptSubmit')).toBe('')
   await appendFile(join(root, '.shift/settings.toml'), '\nunknown_key = true\n')
@@ -320,8 +323,8 @@ test('resume retries only the latest knowledge instructions until they reach sur
   const { root, transcript, hook } = await fixture()
   const settings = join(root, '.shift/settings.toml')
   const original = await readFile(settings, 'utf8')
-  await writeFile(settings, `knowledge = "project"\n${original}`)
-  await writeFile(join(root, '.shift/workspace-id'), '3ae6434e-2939-48f5-bc7d-f64660177371')
+  await writeFixture(settings, `knowledge = "project"\n${original}`)
+  await writeFixture(join(root, '.shift/workspace-id'), '3ae6434e-2939-48f5-bc7d-f64660177371')
   const resume = () => hook('SessionStart', { source: 'resume' })
   const persist = (text: string) =>
     appendFile(
@@ -331,7 +334,7 @@ test('resume retries only the latest knowledge instructions until they reach sur
   const initial = await hook('SessionStart', { source: 'startup' })
   expect(initial).toContain('Knowledge placement: project.')
   await persist(initial)
-  await writeFile(settings, original)
+  await writeFixture(settings, original)
   expect(await resume()).toContain('Knowledge placement: local.')
   const retry = await resume()
   expect(retry).toContain('Knowledge placement: local.')
@@ -346,7 +349,7 @@ test('resume retries only the latest knowledge instructions until they reach sur
     doctrine: expect.stringContaining('Knowledge placement: local.'),
     files: null,
   })
-  await writeFile(settings, `knowledge = "project"\n${original}`)
+  await writeFixture(settings, `knowledge = "project"\n${original}`)
   const back = await resume()
   expect(back).toContain('Knowledge placement: project.')
   await persist(back)
@@ -356,7 +359,7 @@ test('resume retries only the latest knowledge instructions until they reach sur
 test('a parked letter without a local handover samples counts on delivery and retry', async () => {
   const { root, hook } = await fixture()
   const about = '---\nafter: wait\nresult: shifted\n---'
-  const id = archive.query<string>(root, { action: 'begin', key: 'scope', about, files: { 'letter.md': LETTER, 'board.md': BOARD } })
+  const id = archive.query<string>(root, { action: 'begin', key: 'scope', about, files: { letter: LETTER, board: BOARD } })
   archive.query(root, { action: 'finish', id, session: 'scope', about, wait: true, state: 'complete', limit: 10 })
   expect(await hook('SessionStart')).toContain('Hold 0')
   execFileSync('bun', [join(archive.plugin, 'workspace/cli.mjs'), 'case', 'create', 'Private', '--status', 'Hold'], { cwd: root })
@@ -397,9 +400,9 @@ test('an obsolete handover receipt cannot block later prompts or open its former
   const { root, home, hook, rawHook } = await fixture()
   await hook('SessionStart')
   const dir = join(root, '.shift/shifts/20260101-000000')
-  const letter = join(dir, 'letter.md')
+  const letter = join(dir, 'letter')
   await mkdir(dir, { recursive: true })
-  await writeFile(letter, 'Obsolete private letter.')
+  await writeFixture(letter, 'Obsolete private letter.')
   const hash = createHash('sha256').update('scope').digest('hex')
   const db = new Database(join(home, 'plugins/data/shift-sessions', `session-${hash}.json.sqlite`))
   try {
@@ -439,12 +442,12 @@ test('a fresh thread never imports loose profile files', async () => {
   const dir = join(home, 'plugins/data/shift-sessions')
   await mkdir(dir, { recursive: true })
   const { file } = stateFile('scope', dir)
-  await writeFile(file, 'invalid')
-  await writeFile(file + '.usage', 'invalid')
+  await writeFixture(file, 'invalid')
+  await writeFixture(file + '.usage', 'invalid')
   expect(await sessionState(file)).toBeUndefined()
   await hook('SessionStart')
   expect(await sessionState(file)).toBeDefined()
-  expect(await readFile(file, 'utf8')).toBe('invalid')
+  expect(await readFixture(file)).toBe('invalid')
 })
 
 test('steering while a tool writes leaves its records and unfinished links for that tool', async () => {
@@ -453,10 +456,10 @@ test('steering while a tool writes leaves its records and unfinished links for t
   await hook('SessionStart')
   await hook('UserPromptSubmit', turn)
   await hook('PreToolUse', turn)
-  await appendFile(join(root, '.shift/BOARD.md'), '\nA valid edit.\n')
+  await writeFixture(join(root, '.shift/board'), (await readFixture(join(root, '.shift/board'))) + '\nA valid edit.\n')
   await appendFile(doc, '\nSee [related](related.md).\n')
   expect(await hook('UserPromptSubmit', turn)).toBe('')
-  await writeFile(join(root, 'docs/related.md'), '---\ndescription: Related material\n---\n# Related\n')
+  await writeFixture(join(root, 'docs/related.md'), '---\ndescription: Related material\n---\n# Related\n')
   expect(await hook('PostToolUse', turn)).toContain('board` changed — Current focus')
   const settled = await hook('UserPromptSubmit', { turn_id: 'next' })
   expect(settled).toContain('docs/related.md` (new)')
@@ -485,30 +488,30 @@ async function recordPatch(transcript: string, path: string, unified_diff: strin
 test('a completed nested patch is recognized while another edit in the same interval is reported', async () => {
   const { root, transcript, hook } = await fixture()
   await hook('SessionStart')
-  const path = join(root, '.shift/USER.md')
-  await writeFile(path, 'Changed by nested patch.\n')
+  const path = join(root, '.shift/decisions')
+  await writeFixture(path, 'Changed by nested patch.\n')
   await recordPatch(transcript, path, '@@ -1 +1 @@\n-Unrelated decision marker.\n\\ No newline at end of file\n+Changed by nested patch.\n')
-  await appendFile(join(root, '.shift/BOARD.md'), '\nExternal decision.\n')
+  await writeFixture(join(root, '.shift/board'), (await readFixture(join(root, '.shift/board'))) + '\nExternal decision.\n')
   const note = await hook('PreToolUse')
   expect(note).toContain('board` changed outside')
   expect(note).not.toContain('decisions` changed outside')
   await hook('PostToolUse')
-  await appendFile(path, 'External update.\n')
+  await writeFixture(path, (await readFixture(path)) + 'External update.\n')
   expect(await hook('UserPromptSubmit')).toContain('decisions` changed outside')
   const guide = { tool_name: 'mcp__shift__shift_guide' }
   await hook('PreToolUse', guide)
-  await appendFile(path, 'Another external update.\n')
+  await writeFixture(path, (await readFixture(path)) + 'Another external update.\n')
   expect(await hook('PostToolUse', guide)).toContain('decisions` changed outside')
   expect(await hook('UserPromptSubmit')).toBe('')
 })
 
 test('a completed patch cannot claim another writer’s change elsewhere in the same file', async () => {
   const { root, transcript, hook } = await fixture()
-  const path = join(root, '.shift/USER.md')
-  await writeFile(path, 'Original decision.\nAnother decision.\n')
+  const path = join(root, '.shift/decisions')
+  await writeFixture(path, 'Original decision.\nAnother decision.\n')
   await hook('SessionStart')
   await hook('PreToolUse')
-  await writeFile(path, 'Patched decision.\nExternal decision.\n')
+  await writeFixture(path, 'Patched decision.\nExternal decision.\n')
   await recordPatch(transcript, path, '@@ -1 +1 @@\n-Original decision.\n+Patched decision.\n')
   expect(await hook('PostToolUse')).toContain('decisions` changed outside')
   expect(await hook('UserPromptSubmit')).toBe('')
@@ -519,7 +522,7 @@ test('edits in a separate task tracker do not add shift context', async () => {
   await hook('SessionStart')
   const path = join(root, '.shift/tasks/example/notes')
   await mkdir(path, { recursive: true })
-  await writeFile(join(path, 'old.md'), 'External task data')
+  await writeFixture(join(path, 'old.md'), 'External task data')
   expect(await hook('PreToolUse')).toBe('')
   expect(await hook('PostToolUse')).toBe('')
   expect(await hook('UserPromptSubmit')).toBe('')
@@ -528,12 +531,12 @@ test('edits in a separate task tracker do not add shift context', async () => {
 test('a live map change reports only affected fields, and compact restores a complete current map', async () => {
   const { root, doc, hook } = await fixture()
   const original = '---\ndescription: Procedures\n---\n# Work\n\n## Untouched\n\n## Build\nOld body.\n\n## Remove\n'
-  await writeFile(doc, original)
+  await writeFixture(doc, original)
   await hook('SessionStart')
   const updated = original.replace('Old body.', 'Revised body.').replace('## Remove', '## Install')
-  await writeFile(doc, updated)
+  await writeFixture(doc, updated)
   const extra = join(root, 'docs/more.md')
-  await writeFile(extra, '---\ndescription: Reference material\n---\n# More\n\n## Check\n')
+  await writeFixture(extra, '---\ndescription: Reference material\n---\n# More\n\n## Check\n')
   const live = await hook('PreToolUse')
   for (const part of ['Build (changed)', 'Remove (deleted)', 'Install (new)', 'docs/more.md` (new)']) expect(live).toContain(part)
   for (const part of ['Untouched', 'Procedures', 'Reference material', '  - Check', 'Revised body.', 'Unrelated decision marker'])
@@ -542,7 +545,7 @@ test('a live map change reports only affected fields, and compact restores a com
   expect(await hook('UserPromptSubmit')).not.toContain('Build (changed)')
   expect(await hook('UserPromptSubmit')).toBe('')
   await unlink(extra)
-  await writeFile(doc, updated.replace('Procedures', 'Build manual').replace('Revised body.', '> [!IMPORTANT]\n> Use the lockfile.'))
+  await writeFixture(doc, updated.replace('Procedures', 'Build manual').replace('Revised body.', '> [!IMPORTANT]\n> Use the lockfile.'))
   const fields = await hook('UserPromptSubmit')
   for (const part of ['Build (changed)', 'docs/more.md` (deleted)']) expect(fields).toContain(part)
   for (const part of ['Untouched', 'Reference material', 'Build manual', 'Use the lockfile.', 'Install (new)'])
@@ -561,13 +564,13 @@ test('only a matching file receipt suppresses a map delta across tool hooks', as
   await hook('SessionStart')
   await hook('PreToolUse')
   const before = await readFile(doc, 'utf8')
-  await writeFile(doc, before.replace('Initial.', 'Mine.'))
+  await writeFixture(doc, before.replace('Initial.', 'Mine.'))
   await recordPatch(transcript, doc, '@@ -1 +1 @@\n-Initial.\n+Mine.\n')
   await hook('PostToolUse')
   expect(await hook('PreToolUse')).not.toContain('Setup (changed)')
   await hook('PostToolUse')
   expect(await hook('UserPromptSubmit')).toBe('')
-  await writeFile(doc, before.replace('Initial.', 'Mixed.').replace('Original second.', 'Someone else.'))
+  await writeFixture(doc, before.replace('Initial.', 'Mixed.').replace('Original second.', 'Someone else.'))
   await recordPatch(transcript, doc, '@@ -1 +1 @@\n-Mine.\n+Mixed.\n')
   expect(await hook('UserPromptSubmit')).toContain('Second (changed)')
   expect(await hook('UserPromptSubmit')).toBe('')
@@ -578,7 +581,7 @@ test('an older project remains untouched on startup and compaction', async () =>
   const dir = join(root, '.shift')
   const settings = join(dir, 'settings.toml')
   const original = 'schema_version = 3\n[docs]\ndirs = ["docs"]\ntoc = true\n'
-  await writeFile(settings, original)
+  await writeFixture(settings, original)
   const text = await readFile(doc, 'utf8')
   const names = await readdir(dir)
   for (const source of ['startup', 'compact']) {
@@ -646,9 +649,9 @@ test('unimported frontmatter and callouts do not suppress heading changes', asyn
   const header = '---\ndescription: Old design\narchived: true\n---\n# Design\n\n## Original proposal\n'
   const first = '\n> [!IMPORTANT]\n> First caveat.\n'
   const second = '\n> [!IMPORTANT]\n> Second caveat.\n'
-  await writeFile(doc, header + first + second)
+  await writeFixture(doc, header + first + second)
   await hook('SessionStart')
-  await writeFile(doc, header + second)
+  await writeFixture(doc, header + second)
   const change = await hook('PreToolUse')
   expect(change).toContain('Original proposal (changed)')
   expect(change).not.toContain('Second caveat.')
@@ -722,14 +725,14 @@ test('two threads sharing a document each observe changes during shell commands'
 for (const prompt of ['Continue working', '$shift:unshift', '$shift:shift', '$shift:tasks']) {
   test(`archive-only wait survives a lost hook result and another chat's rotation: ${prompt}`, async () => {
     const { root, hook, rawHook, transcript } = await fixture(true)
-    await writeFile(join(root, '.shift/settings.toml'), 'schema_version = 4\n[history]\nfull = 1\nbrief = 0\n')
+    await writeFixture(join(root, '.shift/settings.toml'), 'schema_version = 4\n[history]\nfull = 1\nbrief = 0\n')
     const save = (session: string) => {
       const about = '---\ndescription: Saved fixture\nresult: shifted\nafter: wait\n---'
       const id = archive.query<string>(root, {
         action: 'begin',
         key: session,
         about,
-        files: { 'board.md': BOARD, 'letter.md': LETTER + session },
+        files: { board: BOARD, letter: LETTER + session },
       })
       archive.query(root, { action: 'finish', session, id, about, state: 'complete', wait: session === 'scope', limit: 1 })
       return id
@@ -754,17 +757,17 @@ for (const prompt of ['Continue working', '$shift:unshift', '$shift:shift', '$sh
   })
 }
 
-test('one MCP connection follows the hook project for import, edit and knowledge repair', async () => {
+test('one MCP connection follows the hook project for edits and knowledge repair', async () => {
   const { root, home, hook } = await fixture()
-  await writeFile(join(root, '.shift/USER.md'), 'none')
+  await writeFixture(join(root, '.shift/decisions'), 'none')
   const other = await scratch('rebound-project')
-  const name = 'knowledge/experience-invalid.md'
-  const loose = join(other, '.shift', name)
+  const name = 'experience:invalid'
+  const loose = join(other, '.shift/knowledge/experience-invalid.md')
   await mkdir(join(other, '.shift/knowledge'), { recursive: true })
-  await writeFile(join(other, '.shift/settings.toml'), 'schema_version = 4')
-  await writeFile(join(other, '.shift/BOARD.md'), BOARD)
-  await writeFile(join(other, '.shift/USER.md'), '- Existing owner rule.\n  Permanent')
-  await writeFile(loose, '---\nkind: glossary\n---')
+  await writeFixture(join(other, '.shift/settings.toml'), 'schema_version = 4')
+  await writeFixture(join(other, '.shift/board'), BOARD)
+  await writeFixture(join(other, '.shift/decisions'), '- Existing owner rule.\n  Permanent')
+  await writeFixture(loose, '---\nkind: glossary\n---')
   await hook('SessionStart')
   const child = spawn('bun', [join(archive.plugin, 'runtime.js'), 'mcp'], {
     env: { ...outsideTerminalEnv(), CODEX_HOME: home },
@@ -788,32 +791,27 @@ test('one MCP connection follows the hook project for import, edit and knowledge
     const owner = await call({}, 'shift_guide')
     expect(owner).toContain('Permanent worker')
     expect(owner).not.toContain('## What goes where')
-    expect(await call({ action: 'import' })).toContain('Imported')
+    expect(await call({ action: 'list' })).toContain('board')
     await hook('SessionStart', { cwd: other })
-    expect(await call({ action: 'import' })).toContain('one of runbook')
     const list = () => archive.query<Record<string, { revision: string; text: string }>>(other, { action: 'working-list' })
-    expect(list()['board.md']).toBeUndefined()
-    archive.query(other, { action: 'working-write', changes: { [name]: { revision: '', text: 'obsolete' } } })
     const revision = list()[name]?.revision
     if (!revision) throw new Error('Missing imported revision')
-    expect(await call({ action: 'delete', name: 'experience:invalid', revision })).toContain('loose source')
-    await unlink(loose)
     expect(await call({ action: 'delete', name: 'experience:invalid', revision: 'outdated' })).toContain('changed')
     expect(await call({ action: 'delete', name: 'experience:invalid', revision })).toContain('Deleted')
-    expect(await call({ action: 'import' })).toContain('Imported')
+
     expect(list()[name]).toBeUndefined()
-    const board = list()['board.md']
+    const board = list()['board']
     if (!board) throw new Error('Missing imported board')
     expect(
       await call({ action: 'replace', name: 'board', revision: board.revision, find: BOARD, replacement: `${BOARD}\nProject B focus.` }),
     ).toMatch(/^board r-[\da-f]+$/)
-    expect(list()['board.md']?.text).toContain('Project B focus')
-    const changed = list()['board.md']
+    expect(list()['board']?.text).toContain('Project B focus')
+    const changed = list()['board']
     if (!changed) throw new Error('Missing edited board')
     expect(await call({ action: 'replace', name: 'board', revision: changed.revision, lines: '4-5', replacement: 'Final focus.' })).toMatch(
       /^board r-[\da-f]+$/,
     )
-    expect(list()['board.md']?.text).toBe(BOARD.replace('none', 'Final focus.'))
+    expect(list()['board']?.text).toBe(BOARD.replace('none', 'Final focus.'))
     await hook('SessionStart', { cwd: root })
     expect(await call({ name: 'board' }, 'shift_read')).not.toContain('Final focus.')
   } finally {
@@ -825,7 +823,7 @@ test('one MCP connection follows the hook project for import, edit and knowledge
 test('a late wake keeps the accepted letter and flags edits to the working letter until delivery', async () => {
   const { root, home, hook, rawHook, transcript } = await fixture()
   const session = 'scope'
-  const file = 'letter.md'
+  const file = 'letter'
   const save = (text: string, revision = '') =>
     archive.query<Record<string, { revision: string }>>(root, {
       action: 'working-write',
@@ -840,8 +838,13 @@ test('a late wake keeps the accepted letter and flags edits to the working lette
     session,
     file,
     about,
-    files: { [file]: LETTER, 'board.md': BOARD },
-    expected: { [file]: revision },
+    files: { [file]: LETTER, board: BOARD },
+    expected: Object.fromEntries(
+      Object.entries(archive.query<Record<string, { revision: string }>>(root, { action: 'working-list', session })).map(([name, row]) => [
+        name,
+        row.revision,
+      ]),
+    ),
   })
   archive.query(root, { action: 'finish', id, session, about, wait: true, state: 'complete', limit: 10 })
   save('New private letter', revision)
@@ -904,11 +907,11 @@ test.each([
   async (full, brief) => {
     const { root, hook } = await fixture()
     const window = full + brief
-    await writeFile(join(root, '.shift/settings.toml'), `schema_version = 4\n[history]\nfull = ${full}\nbrief = ${brief}\n`)
+    await writeFixture(join(root, '.shift/settings.toml'), `schema_version = 4\n[history]\nfull = ${full}\nbrief = ${brief}\n`)
     const ids: string[] = []
     for (let i = 1; i <= window + 1; i++) {
       const about = `---\ndescription: Result ${i}.\nresult: shifted\nafter: wait\n---`
-      const files = { 'board.md': BOARD, 'letter.md': `${LETTER}\nFull detail ${i}.` }
+      const files = { board: BOARD, letter: `${LETTER}\nFull detail ${i}.` }
       const id = archive.query<string>(root, { action: 'begin', key: String(i), about, files })
       archive.query(root, {
         action: 'finish',
@@ -929,9 +932,9 @@ test.each([
     )
     expect(archive.query<{ id: string }[]>(root, { action: 'list' }).map(e => e.id)).toEqual(ids.slice(1))
     for (const [i, id] of ids.slice(1).entries()) {
-      expect(
-        archive.query<{ files: Record<string, string> }>(root, { action: 'read', id, file: 'letter.md' }).files['letter.md'],
-      ).toContain(`Full detail ${i + 2}.`)
+      expect(archive.query<{ files: Record<string, string> }>(root, { action: 'read', id, file: 'letter' }).files['letter']).toContain(
+        `Full detail ${i + 2}.`,
+      )
     }
   },
   15_000,
@@ -955,9 +958,9 @@ test('subagent hooks cannot restore the main letter or initiate a shift', async 
 
 async function workerFixture() {
   const { rawHook, home, root } = await fixture(true)
-  await writeFile(join(root, '.shift/workspace-id'), '3ae6434e-2939-48f5-bc7d-f64660177371')
-  await writeFile(
-    join(root, '.shift/USER.md'),
+  await writeFixture(join(root, '.shift/workspace-id'), '3ae6434e-2939-48f5-bc7d-f64660177371')
+  await writeFixture(
+    join(root, '.shift/decisions'),
     '- Unrelated decision\n  Permanent\n- Lead rule\n  Permanent main\n- Helper rule\n  Permanent worker',
   )
   const mainBlock = (await rawHook('SessionStart')).hookSpecificOutput?.additionalContext
@@ -970,9 +973,9 @@ async function workerFixture() {
   const worker = join(dir, `session-${createHash('sha256').update('worker').digest('hex')}.json`)
   const writeMap = (text: string) => {
     const current = archive.query<Record<string, { revision: string }>>(root, { action: 'working-list' })
-    archive.query(root, { action: 'working-write', changes: { 'SHIFT.md': { revision: current['SHIFT.md']?.revision ?? '', text } } })
+    archive.query(root, { action: 'working-write', changes: { map: { revision: current['map']?.revision ?? '', text } } })
   }
-  await writeFile(join(root, '.shift/GLOSSARY.md'), 'Shared term.')
+  await writeFixture(join(root, '.shift/glossary'), 'Shared term.')
   await bindRole(dir, worker, root, 'worker')
   return { rawHook, home, root, saved, original, worker, writeMap }
 }
@@ -1065,7 +1068,7 @@ test('direct worker calls leave the main receipt intact and count native status 
   expect((await mcp(call('doc_outline', { path: 'docs/example.md' }, 'worker'))).content[0].text).toContain('Setup')
   const reply = await mcp(call('shift_read', { name: 'map', section: 'Documents' }, 'child', 'scope'))
   expect(reply.content[0].text).toStartWith('## Documents\nReplacement map.\n')
-  expect(await mcp(call('shift_read', { path: '.shift/USER.md' }, 'child', 'scope'))).toMatchObject({ isError: true })
+  expect(await mcp(call('shift_read', { path: '.shift/decisions' }, 'child', 'scope'))).toMatchObject({ isError: true })
   expect(await mcp(call('shift_read', { name: 'map' }, 'child', 'different-session'))).toMatchObject({ isError: true })
   expect(await mcp(call('shift_record', { action: 'import' }, 'child', 'scope'))).toMatchObject({ isError: true })
   const [snapshot] = archive.query<{ id: string }[]>(root, { action: 'context-list', kind: 'prepared', session: 'child' })
@@ -1075,12 +1078,10 @@ test('direct worker calls leave the main receipt intact and count native status 
     files: expect.stringContaining('Shared term.'),
   })
   const reads = archive.query<{ id: string }[]>(root, { action: 'context-list', kind: 'read' })
-  expect(reads).toMatchObject([
-    { kind: 'read', host: 'codex', role: 'worker', session: 'child', path: '.shift/SHIFT.md', heading: 'Documents' },
-  ])
+  expect(reads).toMatchObject([{ kind: 'read', host: 'codex', role: 'worker', session: 'child', path: '.shift/map', heading: 'Documents' }])
   expect(archive.query(root, { action: 'context-read', id: reads[0]?.id })).toEqual({
     ...reads[0],
-    glossaryPath: '.shift/GLOSSARY.md',
+    glossaryPath: '.shift/glossary',
     text: reply.content[0].text,
   })
 
@@ -1158,7 +1159,7 @@ test('direct calls with a daemon preserve worker restrictions and independent no
 })
 
 test('private writes wait for a working Git exclusion', async () => {
-  const { root, hook, rawHook } = await fixture()
+  const { root, hook, rawHook } = await fixture(false, false)
   const git = (...args: string[]) => execFileSync('git', ['-C', root, ...args], { encoding: 'utf8' })
   git('init', '-q', '--template=')
   git('config', 'core.excludesFile', join(root, '.git/empty-excludes'))
@@ -1166,8 +1167,8 @@ test('private writes wait for a working Git exclusion', async () => {
   const settings = join(root, '.shift/settings.toml')
   const db = join(root, '.shift/history.db')
   const launcher = join(root, '.shift/bin', process.platform === 'win32' ? 'shift-task.exe' : 'shift-task')
-  await writeFile(settings, source)
-  await writeFile(join(root, '.gitignore'), '!.shift/\n')
+  await writeFixture(settings, source)
+  await writeFixture(join(root, '.gitignore'), '!.shift/\n')
   expect(await hook('SessionStart')).toContain('overriding rules')
   expect(await Bun.file(db).exists()).toBe(false)
   expect(await Bun.file(launcher).exists()).toBe(false)
@@ -1185,7 +1186,7 @@ test('private writes wait for a working Git exclusion', async () => {
 })
 
 test('an unreadable Git configuration defers private writes until Git can verify its exclusion', async () => {
-  const { root, hook } = await fixture()
+  const { root, hook } = await fixture(false, false)
   const git = (...args: string[]) => execFileSync('git', ['-C', root, ...args], { encoding: 'utf8' })
   git('init', '-q', '--template=')
   git('config', 'core.excludesFile', join(root, '.git/empty-excludes'))
@@ -1193,12 +1194,12 @@ test('an unreadable Git configuration defers private writes until Git can verify
   const original = await readFile(config, 'utf8')
   const settings = join(root, '.shift/settings.toml')
   const source = 'schema_version = 4'
-  await writeFile(settings, source)
-  await writeFile(config, '[core\n')
+  await writeFixture(settings, source)
+  await writeFixture(config, '[core\n')
   expect(await hook('SessionStart')).toContain('could not be excluded')
   expect(await readFile(settings, 'utf8')).toBe(source)
   expect(await Bun.file(join(root, '.shift/history.db')).exists()).toBe(false)
-  await writeFile(config, original)
+  await writeFixture(config, original)
   expect(await hook('SessionStart')).toContain('Setup')
   expect(await Bun.file(join(root, '.shift/history.db')).exists()).toBe(true)
   expect(git('check-ignore', '.shift/history.db').trim()).toBe('.shift/history.db')
@@ -1209,7 +1210,7 @@ test('a broken Shift checkpoint leaves another plugin in control of its tool', a
   const dir = join(home, 'plugins/data/shift-sessions')
   const file = join(dir, `session-${createHash('sha256').update('scope').digest('hex')}.json.sqlite`)
   await mkdir(dir, { recursive: true })
-  await writeFile(file, 'not a database')
+  await writeFixture(file, 'not a database')
   for (const event of ['PreToolUse', 'PostToolUse']) {
     const result = await rawHook(event, { tool_name: 'mcp__other__shift' })
     expect(result).toEqual({ systemMessage: expect.stringContaining('Shift could not check its records') })
@@ -1238,7 +1239,7 @@ for (const rotate of [false, true]) {
     const event = (payload: unknown) => `${JSON.stringify({ type: 'event_msg', payload })}\n`
     const usage = (tokens: number) =>
       event({ type: 'token_count', info: { model_context_window: 258400, last_token_usage: { total_tokens: tokens } } })
-    await writeFile(transcript, usage(60000))
+    await writeFixture(transcript, usage(60000))
     await hook('SessionStart')
     await appendFile(transcript, usage(206137) + event({ type: 'task_started', turn_id: 'a' }))
     expect(await hook('UserPromptSubmit', { turn_id: 'a', prompt: 'Work' })).toContain('History is nearly full')
@@ -1267,7 +1268,7 @@ test('an unexpected compact points only the author to a private working letter w
   const file = join(home, 'plugins/data/shift-sessions', `session-${hash}.json`)
   prepareHandover(file, root, 's-0000000000000001', 0)
   withSessionDb(file, db => db.query("UPDATE handover SET phase = 'delivered' WHERE root = ?").run(root))
-  archive.query(root, { action: 'working-write', session: 'scope', changes: { 'letter.md': { text: LETTER, revision: '' } } })
+  archive.query(root, { action: 'working-write', session: 'scope', changes: { letter: { text: LETTER, revision: '' } } })
   const compact = { source: 'compact' }
   const message = await hook('SessionStart', compact)
   expect(message).toContain('working letter may be out of date')
@@ -1288,8 +1289,8 @@ test('context progress in installed hooks is off until the project enables it', 
   await report(20_000)
   expect(await report(70_000)).not.toContain('Context estimate:')
   const file = join(root, '.shift/settings.toml')
-  const defaults = await readFile(file, 'utf8')
-  await writeFile(file, defaults + '[hints]\nprogress = true\n')
+  const defaults = await readFixture(file)
+  await writeFixture(file, defaults + '[hints]\nprogress = true\n')
   expect(await report(120_000)).toContain('~138K tokens left')
   expect(await report(120_000)).not.toContain('Context estimate:')
   expect(await report(170_000)).toContain('Context estimate:')
@@ -1303,7 +1304,7 @@ test('a new main gets one missed-letter hint, can take it once and leaves the or
     action: 'begin',
     key: 'other',
     about,
-    files: { 'letter.md': 'LETTER FOR RECOVERY', 'board.md': 'stale board' },
+    files: { letter: 'LETTER FOR RECOVERY', board: 'stale board' },
   })
   archive.query(root, { action: 'finish', id, session: 'other', about, wait: true, state: 'complete', limit: 10 })
   expect(await hook('SessionStart')).not.toContain('LETTER FOR RECOVERY')
@@ -1377,7 +1378,7 @@ test('a cold start observes creations but not reads before the first session blo
   const read = () => session.tool('shift_read', { path: 'docs/example.md' }, '', 'main', 1)
   expect(await read()).not.toContain('No navigation hints:')
   expect(await hook('PreToolUse', { tool_name: 'Bash' })).not.toContain('docs/example.md')
-  await writeFile(join(root, 'docs/new.md'), '# New')
+  await writeFixture(join(root, 'docs/new.md'), '# New')
   expect(await hook('PostToolUse', { tool_name: 'Bash' })).toContain('New: docs/new.md')
   const first = await hook('UserPromptSubmit', { prompt: 'Next' })
   expect(first).toContain('## Working with Shift')
@@ -1403,25 +1404,25 @@ test('a cold start retires cleared review receipts on replacement without anothe
   )
   const call = (name: string, args: Record<string, unknown>) => session.tool(name, args, '', 'main', 1)
   const path = 'docs/example.md'
-  await writeFile(doc, '# Guide\n## Start\nOriginal')
+  await writeFixture(doc, '# Guide\n## Start\nOriginal')
   await call('shift_start', { sources: ['docs'] })
   const revision = JSON.parse(await call('shift_record', { action: 'prepare', path, full: true })).revision
   await call('shift_record', { action: 'annotate', path, section: 'Guide → Start', revision, replacement: 'Check the startup procedure.' })
   const compact = () => hook('SessionStart', { source: 'compact' })
   await hook('UserPromptSubmit', { prompt: 'Read the guide.' })
   for (const text of ['Changed', 'Changed again']) {
-    await writeFile(doc, '# Guide\n## Start\n' + text)
+    await writeFixture(doc, '# Guide\n## Start\n' + text)
     expect(await call('shift_read', { path })).not.toContain('Hints to review')
     const changed = await hook('UserPromptSubmit', { prompt: 'Check changes.' })
     expect(changed).toContain('Start — needs review')
     expect(changed).toContain('Compare the flagged hints')
     expect(await hook('UserPromptSubmit', { prompt: 'Again.' })).not.toContain('needs review')
-    await writeFile(doc, '# Guide\n## Start\nOriginal')
+    await writeFixture(doc, '# Guide\n## Start\nOriginal')
     await compact()
   }
   await unlink(doc)
   expect(await hook('UserPromptSubmit', { prompt: 'Check deletion.' })).toContain('`docs/example.md` (deleted)')
-  await writeFile(doc, '# Guide\n## Start\nOriginal')
+  await writeFixture(doc, '# Guide\n## Start\nOriginal')
   const restored = await call('shift_read', { name: 'map' })
   expect(restored).toContain('example.md')
   expect(restored).not.toContain('Check the startup procedure.')
@@ -1433,9 +1434,9 @@ test('a project started mid-turn discovers memory-only support before the first 
   await hook('SessionStart')
   await hook('UserPromptSubmit', { prompt: 'Start' })
   await mkdir(join(root, '.shift'), { recursive: true })
-  await writeFile(join(root, '.shift/settings.toml'), 'schema_version = 4')
-  await writeFile(join(root, '.shift/BOARD.md'), BOARD)
-  await writeFile(join(root, '.shift/USER.md'), 'none')
+  await writeFixture(join(root, '.shift/settings.toml'), 'schema_version = 4')
+  await writeFixture(join(root, '.shift/board'), BOARD)
+  await writeFixture(join(root, '.shift/decisions'), 'none')
   for (const total_tokens of [60000, 206137]) {
     const info = { model_context_window: 258400, last_token_usage: { total_tokens } }
     await appendFile(transcript, JSON.stringify({ payload: { type: 'token_count', info } }) + '\n')
@@ -1453,7 +1454,7 @@ test('child hooks restore shared records once per completed replacement without 
   await appendFile(transcript, '{"kind":"compacted"}\n{"type":"compac')
   expect(await hook('UserPromptSubmit', child)).toBe('')
   await appendFile(transcript, 'ted"}\n')
-  await writeFile(join(root, '.shift/USER.md'), '- New worker rule\n  Permanent worker\n- Private rule\n  Permanent main')
+  await writeFixture(join(root, '.shift/decisions'), '- New worker rule\n  Permanent worker\n- Private rule\n  Permanent main')
   expect(await hook('UserPromptSubmit', { ...child, session_id: 'other' })).toBe('')
   const results = await Promise.all(['UserPromptSubmit', 'PreToolUse'].map(event => hook(event, child)))
   expect(results.filter(Boolean)).toHaveLength(1)
@@ -1464,7 +1465,7 @@ test('child hooks restore shared records once per completed replacement without 
   expect(await hook('PreToolUse', child)).toContain('worker instructions')
   expect(await hook('PreToolUse', child)).toBe('')
   const other = join(root, 'new-rollout')
-  await writeFile(other, '{"type":"compacted"}\n' + ' '.repeat(200))
+  await writeFixture(other, '{"type":"compacted"}\n' + ' '.repeat(200))
   expect(await hook('UserPromptSubmit', { ...child, transcript_path: other })).toContain('worker instructions')
   expect(await hook('UserPromptSubmit', { ...child, transcript_path: other })).toBe('')
   expect(await hook('UserPromptSubmit')).not.toContain('worker instructions')
@@ -1473,7 +1474,7 @@ test('child hooks restore shared records once per completed replacement without 
 test.each(['restricted', 'editable'])('%s worker observes new mapped documents on ordinary hooks', async access => {
   const restricted = access === 'restricted'
   const { root, home, transcript } = await fixture(true)
-  await writeFile(join(root, '.shift/settings.toml'), 'schema_version = 4\n[docs]\nsources=["docs"]')
+  await writeFixture(join(root, '.shift/settings.toml'), 'schema_version = 4\n[docs]\nsources=["docs"]')
   const dir = join(home, 'roles')
   const observe = async (event: string) => {
     const result = await runHook(
@@ -1489,7 +1490,7 @@ test.each(['restricted', 'editable'])('%s worker observes new mapped documents o
     return String(result.hookSpecificOutput?.additionalContext ?? '')
   }
   await observe('SessionStart')
-  await writeFile(join(root, 'docs/new.md'), '# New')
+  await writeFixture(join(root, 'docs/new.md'), '# New')
   const update = await observe('PreToolUse')
   expect(update).toContain('docs/new.md')
   expect(update.includes('New: docs/new.md')).toBe(!restricted)
@@ -1550,7 +1551,7 @@ test('worker resume appends a notice only when the transcript retained the origi
   const row = JSON.parse('{"type":"response_item","payload":{"type":"message","role":"developer","content":[]}}')
   row.payload.content.push({ text: first })
   await appendFile(transcript, JSON.stringify(row) + '\n')
-  await writeFile(join(root, '.shift/USER.md'), 'Updated decision marker.')
+  await writeFixture(join(root, '.shift/decisions'), 'Updated decision marker.')
   const change = await start('resume')
   expect(change).toContain('~ decisions')
   expect(change).not.toContain('Updated decision marker.')
@@ -1564,7 +1565,7 @@ test('client ceilings and fork evidence apply before giving a thread its first b
   const { root, home, transcript } = await fixture(true)
   const dir = join(home, 'roles')
   const fileFor = (id: string) => join(dir, 'session-' + createHash('sha256').update(id).digest('hex') + '.json')
-  await writeFile(join(root, '.shift/USER.md'), '- Private marker\n  Permanent main\n- Shared marker\n  Permanent worker')
+  await writeFixture(join(root, '.shift/decisions'), '- Private marker\n  Permanent main\n- Shared marker\n  Permanent worker')
   const start = (id: string, profile = 'auto', source = 'startup', event = 'SessionStart') =>
     runHook({ hook_event_name: event, session_id: id, cwd: root, transcript_path: transcript, source }, dir, fileFor(id), {
       clients: async () => '[clients]\ncodex = "' + profile + '"',
@@ -1582,7 +1583,7 @@ test('client ceilings and fork evidence apply before giving a thread its first b
   await worker(start('parent', 'auto', 'resume'))
   await worker(start('early', 'auto', 'fork'))
   await start('late')
-  await writeFile(transcript, '{"type":"session_meta","payload":{"header":"' + 'x'.repeat(1048576) + '","forked_from_id":"parent"}}\n')
+  await writeFixture(transcript, '{"type":"session_meta","payload":{"header":"' + 'x'.repeat(1048576) + '","forked_from_id":"parent"}}\n')
   await worker(start('late', 'auto', 'startup', 'UserPromptSubmit'))
   await worker(start('known', 'auto', 'fork'))
   const same = fileFor('parallel')
@@ -1592,9 +1593,12 @@ test('client ceilings and fork evidence apply before giving a thread its first b
 
 test('a source change leaves untouched documents quiet', async () => {
   const { root, doc, hook } = await fixture()
-  await writeFile(join(root, 'docs/unchanged.md'), '# Example\n\n## Intro\nBody')
+  await writeFixture(join(root, 'docs/unchanged.md'), '# Example\n\n## Intro\nBody')
   await hook('SessionStart')
-  await writeFile(join(root, '.shift/settings.toml'), 'schema_version = 4\n[files]\nalways = ["details.txt"]\n[docs]\nsources = ["docs"]\n')
+  await writeFixture(
+    join(root, '.shift/settings.toml'),
+    'schema_version = 4\n[files]\nalways = ["details.txt"]\n[docs]\nsources = ["docs"]\n',
+  )
   await appendFile(doc, 'Changed text.\n')
   const notice = await hook('UserPromptSubmit')
   expect(notice).not.toContain('Documentation switched')

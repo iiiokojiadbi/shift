@@ -43,7 +43,7 @@ const fixture = () =>
 test('Shadow Docs maps a plain worktree without imposing project markup', async () => {
   const p = await fixture()
   expect(p.problem).toBeNull()
-  const map = (await sessionFiles(p)).find(f => f.path === '.shift/SHIFT.md')?.text
+  const map = (await sessionFiles(p)).find(f => f.path === '.shift/map')?.text
   expect(map).toContain(path)
   expect(map).not.toContain('shift:summary')
   expect(map).toContain('Users → Refresh')
@@ -76,7 +76,7 @@ test('empty Shadow maps name only accessible configured sources for main and wor
   p.settings.files.always = ['extra.md']
   p.store.exists = async path => path === '/p/blocked'
   p.store.listing = async path => (path === '/p/blocked' ? 'denied' : 'missing')
-  for (const text of [await main(), (await readWorkerContext(p))!.text, await readMapped(p, '.shift/SHIFT.md')]) {
+  for (const text of [await main(), (await readWorkerContext(p))!.text, await readMapped(p, '.shift/map')]) {
     expect(text).toContain('Shadow Docs maps `manual/`, `start.mdx`, `guide.txt`.')
     expect(text).toContain('sources are unavailable')
     expect(text).not.toMatch(/`docs\/`|hidden\.md|\.shift\/docs|extra\.md|blocked|No documents yet/)
@@ -86,7 +86,7 @@ test('empty Shadow maps name only accessible configured sources for main and wor
   p.settings.docs.sources = Array.from({ length: 100 }, (_, i) => `long-directory-${i}`)
   p.settings.docs.startupTokens = 64
   expect(await main()).toContain('See full map for sources.')
-  expect(await readMapped(p, '.shift/SHIFT.md')).toContain('`long-directory-99/`')
+  expect(await readMapped(p, '.shift/map')).toContain('`long-directory-99/`')
 })
 
 test('Shadow Docs uses the same heading boundaries for edits and reads', async () => {
@@ -103,9 +103,9 @@ test('Shadow Docs uses the same heading boundaries for edits and reads', async (
   expect(() => shadowHeading('##', '')).toThrow('ambiguous')
   expect(() => editBatch('## Users\nFirst\n###\nKeep this', [{ section: 'Users', replacement: 'Updated' }], true)).toThrow('nested')
   const p = await fixture()
-  const map = await readMapped(p, '.shift/SHIFT.md')
+  const map = await readMapped(p, '.shift/map')
   expect(map).toContain('Users → Refresh')
-  expect(p.files.has('/p/.shift/SHIFT.md')).toBe(false)
+  expect(p.files.has('/p/.shift/map')).toBe(false)
 })
 
 test('Shadow startup keeps its complete observation when folders overflow', async () => {
@@ -116,7 +116,7 @@ test('Shadow startup keeps its complete observation when folders overflow', asyn
   for (let i = 0; i < 300; i++) p.files.set('/p/documentation/service-' + i + '.md', auth)
   p.settings.docs.startupTokens = 180
   const session = await sessionSnapshot(p)
-  const startup = session.files.find(row => row.path === '.shift/SHIFT.md')!.text
+  const startup = session.files.find(row => row.path === '.shift/map')!.text
   expect(startup).toContain('Outside the startup budget')
   expect(startup).toContain('documentation/ — ')
   expect(startup).not.toMatch(/service-299.md|excluded.md/)
@@ -135,7 +135,7 @@ test('Shadow startup keeps its complete observation when folders overflow', asyn
   expect(await docOutline(p, 'documentation/', true)).not.toMatch(/excluded|extra/)
   await expect(docOutline(p, '../')).rejects.toThrow('visible')
   await expect(docOutline(p, 'documentation/', false, { page: 8 })).rejects.toThrow('page')
-  expect(await readMapped(p, '.shift/SHIFT.md')).toContain('Users → Refresh')
+  expect(await readMapped(p, '.shift/map')).toContain('Users → Refresh')
   p.settings.docs.startupTokens = 50000
   const next = await workerMemory(p, worker!.memory)
   expect(next!.text).toBe(worker!.text)
@@ -296,7 +296,7 @@ test('only Shadow roots discover MDX and TXT and use the same syntax for reads a
   expect(Object.keys(await docStamps(p)).sort()).toEqual(['docs/notes.txt', 'docs/old.md', 'docs/one.mdx', 'only.mdx', 'only.txt'])
   expect(await docsMentioning(p, ['one.mdx'])).toBe('docs/notes.txt')
   for (const role of ['main', 'worker'] as const) {
-    const map = await readMapped(p, '.shift/SHIFT.md', undefined, role)
+    const map = await readMapped(p, '.shift/map', undefined, role)
     expect(map).toContain('Individual')
     expect(map).toContain('File `docs/other.rst`')
     expect(map).not.toMatch(/Metadata|Inside|Code|Not a title|excluded|Secret/)

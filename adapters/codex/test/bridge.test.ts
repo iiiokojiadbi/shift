@@ -1,7 +1,8 @@
 import { afterAll, beforeAll, expect, test } from 'bun:test'
-import { appendFile, mkdir, unlink, writeFile } from 'node:fs/promises'
+import { appendFile, mkdir, unlink } from 'node:fs/promises'
 import { join } from 'node:path'
 import { LETTER } from '../../../core/test/data'
+import { writeFixture } from '../../../core/test/project-fixture'
 import { nodeStore } from '../../npm/store'
 import { historyRuntime } from '../../npm/test/native-history'
 import { cleanup, isolateClients, scratch } from '../../npm/test/scratch'
@@ -56,11 +57,11 @@ test('the source launcher binds a worker before sending a turn and carries its r
   const root = await scratch('bridge-role')
   const home = await scratch('bridge-profile')
   await mkdir(join(root, '.shift'))
-  await writeFile(join(root, '.shift/settings.toml'), 'schema_version = 4')
-  await writeFile(join(root, '.shift/board.md'), '## Goal\nWork.')
-  await writeFile(join(root, '.shift/SHIFT.md'), '# Worker map')
-  await writeFile(join(root, '.shift/USER.md'), '# Shared decisions')
-  await writeFile(join(root, '.shift/GLOSSARY.md'), '# Shared term')
+  await writeFixture(join(root, '.shift/settings.toml'), 'schema_version = 4')
+  await writeFixture(join(root, '.shift/board'), '## Goal\nWork.')
+  await writeFixture(join(root, '.shift/map'), '# Worker map')
+  await writeFixture(join(root, '.shift/decisions'), '# Shared decisions')
+  await writeFixture(join(root, '.shift/glossary'), '# Shared term')
   const before = { CODEX_HOME: process.env.CODEX_HOME, HC_TERMINAL_ID: process.env.HC_TERMINAL_ID, HC_PARENT: process.env.HC_PARENT }
   Object.assign(process.env, { CODEX_HOME: home, HC_TERMINAL_ID: 't3', HC_PARENT: 't1' })
   const requests: Packet[] = []
@@ -99,7 +100,7 @@ test('the source launcher binds a worker before sending a turn and carries its r
     await bridge.client({ id: 4, method: 'turn/start', params })
     expect(injected()).toHaveLength(1)
 
-    await writeFile(join(root, '.shift/SHIFT.md'), '# Worker map after compaction')
+    await writeFixture(join(root, '.shift/map'), '# Worker map after compaction')
     await bridge.server({ method: 'item/completed', params: { threadId: 'source', item: { type: 'contextCompaction' } } })
     await bridge.client({ id: 5, method: 'turn/start', params })
     expect(injected()).toHaveLength(2)
@@ -127,13 +128,13 @@ for (const worker of [false, true]) {
     const root = await scratch('launcher-resume')
     const home = await scratch('launcher-profile')
     const path = join(root, 'rollout')
-    const owner = join(root, '.shift/USER.md')
+    const owner = join(root, '.shift/decisions')
     await mkdir(join(root, '.shift'))
-    await writeFile(join(root, '.shift/settings.toml'), 'schema_version = 4')
-    await writeFile(join(root, '.shift/BOARD.md'), '## Goal\nWork.')
-    await writeFile(join(root, '.shift/SHIFT.md'), '# Unique map')
-    await writeFile(owner, '- Main marker\n  Permanent main\n- Shared marker\n  Permanent')
-    await writeFile(path, '')
+    await writeFixture(join(root, '.shift/settings.toml'), 'schema_version = 4')
+    await writeFixture(join(root, '.shift/board'), '## Goal\nWork.')
+    await writeFixture(join(root, '.shift/map'), '# Unique map')
+    await writeFixture(owner, '- Main marker\n  Permanent main\n- Shared marker\n  Permanent')
+    await writeFixture(path, '')
     const before = { CODEX_HOME: process.env.CODEX_HOME, SHIFT_PROFILE: process.env.SHIFT_PROFILE }
     const persist = (payload: unknown) => appendFile(path, JSON.stringify({ type: 'response_item', payload }) + '\n')
     const warnings: string[] = []
@@ -198,25 +199,25 @@ for (const worker of [false, true]) {
         await mkdir(join(root, 'docs'))
         const topics = (prefix: string) =>
           Array.from({ length: 72 }, (_, i) => '## ' + prefix + ' topic ' + i + ' — ' + 'Heading '.repeat(10)).join('\n')
-        await writeFile(manual, topics('Original'))
-        await writeFile(join(root, '.shift/settings.toml'), 'schema_version = 4\n[docs]\nsources=["docs"]')
+        await writeFixture(manual, topics('Original'))
+        await writeFixture(join(root, '.shift/settings.toml'), 'schema_version = 4\n[docs]\nsources=["docs"]')
         const initial = await turn('thread/start', 'disconnect')
         expect(initial).toContain('Original topic 71')
         expect(await turn()).toBe('')
-        await writeFile(manual, topics('Revised'))
+        await writeFixture(manual, topics('Revised'))
         expect(await turn('thread/resume', 'disconnect')).toContain('Revised topic 71')
         expect(await turn()).toBe('')
-        await writeFile(path, '')
+        await writeFixture(path, '')
         await unlink(manual)
-        await writeFile(join(root, '.shift/settings.toml'), 'schema_version = 4')
+        await writeFixture(join(root, '.shift/settings.toml'), 'schema_version = 4')
         const archive = async (request: object) => JSON.parse(await nodeStore.archive!(root, JSON.stringify(request)))
         const about = '---\nresult: shifted\nafter: wait\n---'
-        const id = await archive({ action: 'begin', key: 'waiting', about, files: { 'board.md': 'Old board', 'letter.md': LETTER } })
+        const id = await archive({ action: 'begin', key: 'waiting', about, files: { board: 'Old board', letter: LETTER } })
         await archive({ action: 'finish', id, session: 'same', about, state: 'complete', wait: true, limit: 10 })
         expect(await turn('thread/start', 'partial')).toContain(LETTER.trim())
         expect(await turn('thread/resume', 'disconnect')).toContain(LETTER.trim())
         expect(await turn()).toBe('')
-        await writeFile(path, '')
+        await writeFixture(path, '')
       }
       const offered = await turn('thread/start')
       expect(offered).toContain('Shared marker')
@@ -238,7 +239,7 @@ for (const worker of [false, true]) {
         for (const item of parts) await persist(item)
       }
       expect(await turn()).toBe('')
-      await writeFile(owner, '- Main marker\n  Permanent main\n- Changed while away\n  Permanent')
+      await writeFixture(owner, '- Main marker\n  Permanent main\n- Changed while away\n  Permanent')
       const notice = await turn()
       expect(notice).toContain('decisions')
       expect(notice).not.toContain('Unique map')
@@ -247,7 +248,7 @@ for (const worker of [false, true]) {
       await deliver(notice)
       expect(await turn()).toBe('')
       const settings = join(root, '.shift/settings.toml')
-      await writeFile(settings, worker ? 'schema_version = 4\n[docs]\nsources=[]' : 'schema_version = 4\nknowledge="project"')
+      await writeFixture(settings, worker ? 'schema_version = 4\n[docs]\nsources=[]' : 'schema_version = 4\nknowledge="project"')
       const update = await turn('thread/resume', 'reject')
       expect(update).toContain(worker ? 'Use project tools and conventions' : 'Knowledge placement: project.')
       expect(update).not.toContain('Unique map')
@@ -255,10 +256,10 @@ for (const worker of [false, true]) {
       else for (const item of contextItems(update)!) await persist(item)
       expect(await turn()).toBe('')
       if (!worker) {
-        await writeFile(settings, 'enabled false')
+        await writeFixture(settings, 'enabled false')
         await turn()
         expect(warnings.join('\n')).toContain('line 1')
-        await writeFile(settings, 'schema_version = 4')
+        await writeFixture(settings, 'schema_version = 4')
       }
       await appendFile(path, '{"type":"compacted","payload":{"replacement_history":[]}}\n')
       const reset = await turn()
@@ -334,7 +335,7 @@ test('a live connection respects a second binding and off never serves a saved w
     await resume(off)
     expect(await direct(off, 'shift_read')).toContain('Only a thread opened')
     const path = join(root, 'rollout')
-    await writeFile(path, '{"type":"session_meta","payload":{"forked_from_id":"same"}}\n')
+    await writeFixture(path, '{"type":"session_meta","payload":{"forked_from_id":"same"}}\n')
     for (const thread of [{ id: 'copy', path }, { id: 'child', forkedFromId: 'same' }, { id: 'unknown' }]) {
       const bridge = connect('auto', thread)
       await bridge.client({ id: 3, method: thread.id === 'unknown' ? 'thread/fork' : 'thread/resume', params: { threadId: thread.id } })

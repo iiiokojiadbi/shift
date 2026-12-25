@@ -56,14 +56,14 @@ test('the report at a shift, the outline and mentions tools, and [files] always'
 test('the setup report: every key with its value here and its version, and which session files changed', async () => {
   const store = memoryStore({
     [SETTINGS]: 'schema_version = 4\n[docs]\ntoc = true # the toc',
-    [`${R}/USER.md`]: '# Owner decisions\n\nnone',
+    [`${R}/decisions`]: '# Owner decisions\n\nnone',
   })
   const project = await at(store)
   const fresh = await setupReport(project, null)
   expect(fresh).toContain('- `[docs] toc` = true — set here, default false, since 0.5.0:')
   expect(fresh).toContain('- `[docs] max_lines` = unset — default, since 0.5.0:')
   expect(fresh).toContain('- `enabled` = true — default, since 0.2.9:')
-  const user = (await sessionFiles(project, { refresh: false })).find(file => file.path === '.shift/USER.md')!
+  const user = (await sessionFiles(project, { refresh: false })).find(file => file.path === '.shift/decisions')!
   const length = `<shift-record name="decisions">\n${user.text}\n</shift-record>`.length
   expect(fresh).toContain(`- \`decisions\` — ${formatK(length)} characters, ~${formatK(Math.round(length / 4))} tokens`)
   const chars = sessionDoctrine(project.settings).doctrine.length
@@ -76,14 +76,14 @@ test('the setup report: every key with its value here and its version, and which
   expect(fresh).toContain('## Records\n\nNo board yet: create the board')
 
   const loaded = renderSessionFiles(await sessionFiles(await at(store)))
-  store.files.set(`${R}/USER.md`, '# Owner decisions\n\n## Scope\n\n- new\n  Permanent')
+  store.files.set(`${R}/decisions`, '# Owner decisions\n\n## Scope\n\n- new\n  Permanent')
   expect(await setupReport(await at(store), loaded)).toContain("Changed or removed since this session's block was read: `decisions`.")
-  store.files.delete(`${R}/USER.md`)
+  store.files.delete(`${R}/decisions`)
   expect(await setupReport(await at(store), loaded)).toContain("Changed or removed since this session's block was read: `decisions`.")
-  store.files.set(`${R}/USER.md`, '# Owner decisions\n\n## Scope\n\n- new\n  Permanent')
-  store.files.set(`${R}/BOARD.md`, '## Goal\n\nthe mod')
+  store.files.set(`${R}/decisions`, '# Owner decisions\n\n## Scope\n\n- new\n  Permanent')
+  store.files.set(`${R}/board`, '## Goal\n\nthe mod')
   expect(await setupReport(await at(store), null)).toContain('## Records\n\nA shift would refuse them now: The board lacks sections')
-  store.files.set(`${R}/BOARD.md`, '## Goal\n\nthe mod\n\n## Current focus\n\nnone')
+  store.files.set(`${R}/board`, '## Goal\n\nthe mod\n\n## Current focus\n\nnone')
   expect(await setupReport(await at(store), null)).toContain(
     '## Records\n\nThey pass every check a shift makes of the records, but whether anything changed since the last shift; the letter is checked by the shift itself.',
   )
@@ -142,7 +142,7 @@ test('private knowledge hints are projected only after both map entries pass the
   const hint = '↳ experience:edits → Verify'
   const store = memoryStore(
     started({
-      [SETTINGS]: 'schema_version = 4\ncommit = true\n[docs]\nsources = ["docs"]',
+      [SETTINGS]: 'schema_version = 4\n[docs]\nsources = ["docs"]',
       [`${ROOT}/${document}`]: DOC,
       [`${ROOT}/${file}`]: '# Traps\n## Verify\n\nRead locally.',
       [`${R}/history.db`]: '{}',
@@ -155,17 +155,17 @@ test('private knowledge hints are projected only after both map entries pass the
       : (archive?.(root, stdin) ?? '')
   const p = await at(store)
   const main = await sessionFiles(p)
-  expect(main.find(item => item.path === '.shift/SHIFT.md')?.text).toContain(`One\n    ${hint}`)
-  const raw = store.files.get(`${R}/SHIFT.md`) ?? ''
+  expect(main.find(item => item.path === '.shift/map')?.text).toContain(`One\n    ${hint}`)
+  const raw = store.files.get(`${R}/map`) ?? ''
   expect(raw).not.toContain(hint)
   expect(await readMapped(p, document)).toBe(DOC)
-  store.files.set(`${R}/SHIFT.md`, raw.replaceAll('\n', '\r\n'))
+  store.files.set(`${R}/map`, raw.replaceAll('\n', '\r\n'))
   expect((await readWorkerContext(p))?.text).toContain(hint)
   for (const hidden of [file, document]) {
     p.settings.files.always = [hidden]
     expect((await readWorkerContext(p))?.text).not.toContain(hint)
-    expect(await readMapped(p, '.shift/SHIFT.md', undefined, 'worker')).not.toContain(hint)
-    const mainMap = await readMapped(p, '.shift/SHIFT.md')
+    expect(await readMapped(p, '.shift/map', undefined, 'worker')).not.toContain(hint)
+    const mainMap = await readMapped(p, '.shift/map')
     if (hidden === file) expect(mainMap).toContain(hint)
     else {
       expect(mainMap).toContain('## Always')
@@ -188,7 +188,7 @@ test('experience can guide a runbook without mapped docs and both endpoints resp
   const document = '.shift/knowledge/runbook-build.md'
   const store = memoryStore(
     started({
-      [SETTINGS]: 'schema_version = 4\ncommit = true\n[docs]\nsources = []',
+      [SETTINGS]: 'schema_version = 4\n[docs]\nsources = []',
       [`${ROOT}/${document}`]: '# Build\n## Testing\nRun tests.',
       [`${ROOT}/${file}`]: '# Experience\n## Verify\nCheck the cache.',
       [`${R}/history.db`]: '{}',
@@ -201,7 +201,7 @@ test('experience can guide a runbook without mapped docs and both endpoints resp
       : (archive?.(root, stdin) ?? '')
   const project = await at(store)
   await sessionFiles(project)
-  const map = () => readMapped(project, '.shift/SHIFT.md', undefined, 'worker')
+  const map = () => readMapped(project, '.shift/map', undefined, 'worker')
   const hint = '↳ experience:build → Verify'
   expect(await map()).toContain(`Testing\n    ${hint}`)
   expect(await readMapped(project, document)).not.toContain(hint)

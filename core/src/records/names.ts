@@ -1,20 +1,9 @@
-import { BOARD, DIR, KINDS, KNOWLEDGE, knowledgeGroup, LETTER, NAMES, recordName } from '../layout'
+import { DIR, KINDS, KNOWLEDGE, knowledgeGroup, NAMES } from '../layout'
 import { dirname } from '../paths'
-import type { Settings } from '../project/settings'
 
-// Tools and CLI use these names. Keep file identities in archives and workspace links.
-const records = {
-  board: NAMES.board,
-  letter: NAMES.letter,
-  map: NAMES.shift,
-  decisions: NAMES.owner,
-  glossary: NAMES.glossary,
-} as const
-const historical = { ...records, about: NAMES.about, settings: NAMES.settings }
-const names = new Map(Object.entries(historical).map(([name, file]) => [file as string, name]))
+// Knowledge references in the map and in source evidence share a reserved namespace.
+const records = new Set<string>([NAMES.board, NAMES.letter, NAMES.map, NAMES.decisions, NAMES.glossary])
 export function agentName(file: string): string {
-  const known = names.get(recordName(file))
-  if (known) return known
   if (!file.startsWith('knowledge/') || !knowledgeGroup(file.slice(10))) return file
   // Subjects may contain delimiters. Escape '%' too so every name round-trips.
   const stem = file.slice('knowledge/'.length, -3).replace(/[%:`\p{Cc}]/gu, c => '%' + c.charCodeAt(0).toString(16).padStart(2, '0'))
@@ -32,28 +21,22 @@ export function knowledgeFile(name: string) {
   if (agentName(file) === name) return file
 }
 export function recordFile(name: unknown, saved = false): string {
-  const table = saved ? historical : records
   if (typeof name === 'string') {
-    if (Object.hasOwn(table, name)) return table[name as keyof typeof table]
+    if (records.has(name) || (saved && name === NAMES.about)) return name
+    if (saved && name === NAMES.settings) return name
     const file = knowledgeFile(name)
     if (file) return file
   }
   throw Error('Use a Shift name such as board, letter, map, decisions, glossary or experience:build. Use path for project documents.')
 }
 
-export function recordPath(name: unknown, files: Settings['files']) {
+export function recordPath(name: unknown) {
   const file = recordFile(name)
-  if (file === NAMES.owner) return files.owner
-  if (file === NAMES.glossary) return files.glossary
-  if (file === NAMES.shift) return files.shift
   return `${DIR}/${file}`
 }
 
-export function recordLabel(path: string, files: Settings['files']): string {
-  if (path === files.shift) return 'map'
-  if (path === files.owner) return 'decisions'
-  if (path === files.glossary) return 'glossary'
-  if (path === BOARD || path === LETTER || (dirname(path) === KNOWLEDGE && !files.always.includes(path)))
+export function recordLabel(path: string): string {
+  if (path.startsWith(DIR + '/') && (records.has(path.slice(DIR.length + 1)) || dirname(path) === KNOWLEDGE))
     return agentName(path.slice(DIR.length + 1))
   return path
 }

@@ -164,19 +164,15 @@ export async function withAddresses<T>(
   if (!(await canCacheDocuments(p, 'history.db'))) throw Error(unavailableID)
   const paths = [...sources.keys()]
   const retire = new Map<string, number>()
-  // A dormant imported copy must not mask the deletion of the selected file.
-  const { always } = p.settings.files
-  const diskKnowledge = !p.working || (always.length ? always.filter(knowledgePath) : undefined)
   for (let attempt = 0; attempt < 5; attempt++) {
     const view = await archiveCall<Registry>(p, {
       action: 'address-view',
       paths,
       scan: !!visible,
-      diskKnowledge: visible ? diskKnowledge : undefined,
     })
     const old = new Map(view.rows.map(row => [row.path, row]))
     const files = new Map<string, FileAddresses>()
-    const rows: (Row & { stamp?: string; record?: string; diskHash?: number })[] = []
+    const rows: (Row & { stamp?: string; record?: string })[] = []
     if (!attempt) {
       for (const [path, number] of view.absent ?? []) if (await visible?.(path)) retire.set(path, number)
       for (const [path, source] of sources) {
@@ -208,7 +204,7 @@ export async function withAddresses<T>(
         const key = p.working?.key(path)
         const saved = key ? (await p.working?.all())?.[key] : undefined
         if (saved && textFingerprint(saved.text) !== source.shape.hash) throw new StaleAddressSource(unavailableID)
-        rows.push({ ...row, record: saved?.revision, diskHash: saved ? undefined : source.shape.hash })
+        rows.push({ ...row, record: saved?.revision })
       } else rows.push({ ...row, stamp: source.stamp })
     }
     if (rows.length) {
@@ -216,7 +212,6 @@ export async function withAddresses<T>(
         action: 'address-save',
         revision: view.revision,
         rows,
-        diskKnowledge: retire.size ? diskKnowledge : undefined,
       })
       if (status === 'retry') continue
       if (status === 'stale') throw new StaleAddressSource(unavailableID)

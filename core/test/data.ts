@@ -19,7 +19,7 @@ export function boardWith(focus: string[] = ['none']): string {
 }
 
 export const BOARD = boardWith()
-export const OWNER = '# Owner decisions\n\n## How to work\n\n- «тесты зеленые перед коммитом»\n  Permanent'
+export const DECISIONS = '# Owner decisions\n\n## How to work\n\n- «тесты зеленые перед коммитом»\n  Permanent'
 export const EXPERIENCE_EDITS = [
   '---',
   'kind: experience',

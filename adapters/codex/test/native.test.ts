@@ -1,9 +1,10 @@
 import { afterAll, beforeAll, expect, test } from 'bun:test'
 import { execFileSync, spawn } from 'node:child_process'
-import { mkdir, readFile, unlink, writeFile } from 'node:fs/promises'
+import { mkdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { BOARD, LETTER } from '../../../core/test/data'
+import { writeFixture } from '../../../core/test/project-fixture'
 import { historyRuntime } from '../../npm/test/native-history'
 import { cleanup, isolateClients, scratch } from '../../npm/test/scratch'
 import { deferred, fields, type Packet, Requests, textInput } from '../protocol'
@@ -47,11 +48,11 @@ for (const mode of ['continue', 'wait', 'continue twice', 'continue with owner',
           const restored = twice ? 7 : 4
           const shiftCall = step === 1 || (twice && step === 4)
           if (twice && step === 4) {
-            await writeFile(
-              join(records, 'letter.md'),
+            await writeFixture(
+              join(records, 'letter'),
               LETTER.replace('fixing tests', 'Second opening. Both restores ran.').replace('HOLD-THIS', 'Second hold detail'),
             )
-            await writeFile(join(records, 'board.md'), BOARD.replace('the mod', 'the second fixture'))
+            await writeFixture(join(records, 'board'), BOARD.replace('the mod', 'the second fixture'))
           }
           const finished = racing ? step >= 5 : step >= restored && (twice || hintSeen || step >= 16)
           hintSeen ||= hasHint
@@ -84,18 +85,18 @@ for (const mode of ['continue', 'wait', 'continue twice', 'continue with owner',
       })
       const env = { ...process.env, CODEX_HOME: home, NO_PROXY: '127.0.0.1', no_proxy: '127.0.0.1' }
       await Promise.all([
-        writeFile(join(records, 'board.md'), BOARD),
-        writeFile(
-          join(records, 'letter.md'),
+        writeFixture(join(records, 'board'), BOARD),
+        writeFixture(
+          join(records, 'letter'),
           LETTER.replace('fixing tests', 'Unique fixture letter body. The first restore is ready.').replace(
             'claude plugin test',
             'First letter private next step',
           ),
         ),
-        writeFile(join(records, 'OWNER.md'), 'none'),
-        writeFile(join(records, 'settings.toml'), 'schema_version = 4\n[docs]\nsources = ["docs"]\n'),
-        writeFile(join(root, 'docs', 'work.md'), '---\ndescription: Map fixture.\n---\n# Work\n\n## Acceptance marker\n'),
-        writeFile(
+        writeFixture(join(records, 'decisions'), 'none'),
+        writeFixture(join(records, 'settings.toml'), 'schema_version = 4\n[docs]\nsources = ["docs"]\n'),
+        writeFixture(join(root, 'docs', 'work.md'), '---\ndescription: Map fixture.\n---\n# Work\n\n## Acceptance marker\n'),
+        writeFixture(
           join(home, 'config.toml'),
           `model = "fixture"
 model_provider = "fixture"
@@ -111,19 +112,9 @@ trust_level = "trusted"
 `,
         ),
       ])
-      // Run the installed wait path against current records only. The other
-      // cases exercise projects still using their existing loose Markdown.
-      if (mode === 'wait') {
-        const changes: Record<string, { text: string; revision: string }> = {}
-        for (const name of ['board.md', 'letter.md', 'OWNER.md']) {
-          changes[name] = { text: await readFile(join(records, name), 'utf8'), revision: '' }
-        }
-        archive.query(root, { action: 'working-write', changes })
-        for (const name of Object.keys(changes)) await unlink(join(records, name))
-        await writeFile(join(records, 'beads'), 'offline')
-      }
+      if (mode === 'wait') await writeFixture(join(records, 'beads'), 'offline')
       const oldIndex = join(records, 'TASKS.md')
-      if (mode === 'wait') await writeFile(oldIndex, 'Unrelated leftover index.')
+      if (mode === 'wait') await writeFixture(oldIndex, 'Unrelated leftover index.')
       const install = (args: string[]) => execFileSync('codex', args, { env, cwd: root, stdio: 'pipe' })
       install(['plugin', 'marketplace', 'add', archive.marketplace])
       install(['plugin', 'add', 'shift@shift'])
@@ -309,14 +300,14 @@ test.skipIf(!Bun.which('codex'))(
       await mkdir(join(root, '.shift'))
       const body = `Unique restored letter body. ${'Long fixture line. '.repeat(3000)}End of restored letter.`
       archive.seed(root, LETTER.replace('fixing tests', body), BOARD)
-      const owner = join(root, '.shift/USER.md')
-      await writeFile(owner, '## Project\n- Session fixture marker.\n  Permanent main\n')
+      const owner = join(root, '.shift/decisions')
+      await writeFixture(owner, '## Project\n- Session fixture marker.\n  Permanent main\n')
       const doc = join(root, 'docs/behavior.md')
       await mkdir(join(root, 'docs'))
-      await writeFile(join(root, '.shift/settings.toml'), 'schema_version = 4\n[docs]\nsources = ["docs"]\n')
+      await writeFixture(join(root, '.shift/settings.toml'), 'schema_version = 4\n[docs]\nsources = ["docs"]\n')
       const document = '---\ndescription: Project procedures\n---\n# Work\n\n## Stable neighbor\n\n## Verification\nOne check.\n'
-      await writeFile(doc, document)
-      await writeFile(
+      await writeFixture(doc, document)
+      await writeFixture(
         join(home, 'config.toml'),
         `model = "fixture"
 model_provider = "fixture"
@@ -381,8 +372,8 @@ trust_level = "trusted"
       }
       await nextTurn(false)
       await nextTurn()
-      await writeFile(owner, '## Project\n- Updated fixture decision.\n  Permanent main\n')
-      await writeFile(doc, document.replace('One check.', 'Two checks.'))
+      await writeFixture(owner, '## Project\n- Updated fixture decision.\n  Permanent main\n')
+      await writeFixture(doc, document.replace('One check.', 'Two checks.'))
       await nextTurn()
       expect(requests).toHaveLength(3)
       shellWrite = true

@@ -584,7 +584,7 @@ export default function shift(pi: ExtensionAPI): void {
       doctrine = sessionDoctrine(loadedProject.settings).doctrineBody
       const { files, map } = await initialSession(loadedProject, carried ?? looks.map?.suggested)
       records = files
-      const mapIndex = records.findIndex(file => file.path === loadedProject.settings.files.shift)
+      const mapIndex = records.findIndex(file => file.name === 'map')
       mapFile = records[mapIndex] ?? null
       looks = { ...looks, map, mapNotes: [] }
       carried = undefined

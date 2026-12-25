@@ -1,5 +1,5 @@
 import { docsReport } from '../documents/upkeep'
-import { ABOUT_MAX, BOARD, HOLD, LETTER, LETTER_SECTIONS, NAMES } from '../layout'
+import { ABOUT_MAX, HOLD, LETTER, LETTER_SECTIONS, NAMES } from '../layout'
 import { formatK, frontmatter, openingParagraph, sections } from '../markdown'
 import { basename, resolvePath } from '../paths'
 import {
@@ -30,7 +30,7 @@ export type ShiftCall = { input: ShiftInput; at: number; sessionId: string }
 
 // Checks the letter and the records, saves them together as a pending entry in the archive.
 export async function acceptShift(project: Project, call: ShiftCall): Promise<{ deny: string } | { shift: PendingShift; result: string }> {
-  const { store, root, settings } = project
+  const { store, root } = project
   const { input } = call
   const stale = await staleLayout(project)
   if (stale !== null) return { deny: stale }
@@ -61,8 +61,6 @@ export async function acceptShift(project: Project, call: ShiftCall): Promise<{ 
     letter,
     hold: parts.get(HOLD) ?? '',
     dir: '',
-    board: `${root}/${BOARD}`,
-    owner: `${root}/${settings.files.owner}`,
     sessionId: call.sessionId,
     about: description,
     at: call.at,
@@ -141,14 +139,13 @@ export async function handBack(project: Project, dir: string, actor?: string, pr
   return {
     work: await readRecords(project),
     knowledge: project.settings.knowledge,
-    owner: project.settings.files.owner,
     recent: await recentShifts(project, dir, project.deliveryKey ?? actor, preview),
     dir,
     remarks: await docsReport(project),
   }
 }
 
-// The harness did not let the history go: about.md says why, the row tells the owner — even when about.md fails.
+// The harness did not let the history go: about says why, the row tells the owner — even when about fails.
 export async function shiftNotMade(project: Project, shift: PendingShift, why: string, tokensBefore: number | undefined): Promise<string> {
   const row = NOT_MADE(basename(shift.dir), why)
 
@@ -161,7 +158,7 @@ export async function shiftUnconfirmed(project: Project, shift: PendingShift, wh
   return recordFailure(project, shift, about, UNCONFIRMED(basename(shift.dir), why), 'unsettled')
 }
 
-// The harness let the history go, but what follows failed: about.md and the row say so, the letter stays on disk.
+// The harness let the history go, but what follows failed: about and the row say so, the letter stays on disk.
 export async function shiftUnsettled(
   project: Project,
   shift: PendingShift,
@@ -173,7 +170,7 @@ export async function shiftUnsettled(
   return recordFailure(project, shift, renderAbout({ ...shift, tokensBefore, result: OUTCOME.unsettled(why) }), row, 'unsettled')
 }
 
-// A failure's about.md, written before the row is told; a failed write still leaves the row.
+// A failure's about, written before the row is told; a failed write still leaves the row.
 async function recordFailure(
   project: Project,
   shift: PendingShift,

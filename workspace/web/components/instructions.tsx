@@ -58,7 +58,7 @@ export function renderInstructions(content: HTMLElement, data: Preview | Profile
     return (
       <section class={styles.instructions}>
         <div class={styles.heading}>
-          <h2>{t(guides ? 'shiftInstructions' : 'ownerBuiltIn')}</h2>
+          <h2>{t(guides ? 'shiftInstructions' : 'decisionBuiltIn')}</h2>
           <Show when={guides} fallback={source()}>
             <Segments
               label={t('instructionMode')}

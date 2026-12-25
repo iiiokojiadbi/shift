@@ -1,26 +1,26 @@
 import assert from 'node:assert/strict'
-import { readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { readFixture, writeFixture } from '../../../core/test/project-fixture.ts'
 import { archiveCall } from '../../../storage/archive.mjs'
 import { test, textOrigin, workspace } from './fixture.mjs'
 
-test('SHIFT lists current records, keeps the map interactive and leaves OWNER in Decisions', async () => {
+test('SHIFT lists current records, keeps the map interactive and leaves DECISIONS in Decisions', async () => {
   const { page, cwd, url, run } = await workspace()
-  const put = (name, text) => writeFile(join(cwd, '.shift', name), text)
-  await put('USER.md', '## Rules\n\n- Ours\n  Permanent')
-  await writeFile(join(cwd, 'README.md'), '# Intro')
-  await put('settings.toml', 'schema_version = 4\n[files]\nglossary = "terms.md"\n[docs]\nsources=["README.md","terms.md"]\n')
+  const put = (name, text) => writeFixture(join(cwd, '.shift', name), text)
+  await put('decisions', '## Rules\n\n- Ours\n  Permanent')
+  await writeFixture(join(cwd, 'README.md'), '# Intro')
+  await put('settings.toml', 'schema_version = 4\n[docs]\nsources=["README.md"]\n')
   const glossary = '# Terms\n\n## Device\nVariants: devices\nMeans: The **current** term.'
-  await writeFile(join(cwd, 'terms.md'), glossary)
-  await put('GLOSSARY.md', 'Obsolete')
-  await put('SHIFT.md', '# Map\n<!-- shift:docs — generated -->\n- `terms.md` — Terms\n- `README.md` — Intro\n<!-- /shift:docs -->\n')
+  await writeFixture(join(cwd, 'terms.md'), glossary)
+  await put('glossary', glossary)
+  await put('map', '# Map\n<!-- shift:docs — generated -->\n- `terms.md` — Terms\n- `README.md` — Intro\n<!-- /shift:docs -->\n')
   await page.goto(url)
   const items = page.locator('#nav [data-record]')
   await items.first().waitFor()
   assert.deepEqual(await items.allTextContents(), ['map', 'glossary', 'board'])
   assert.equal(await page.locator('#nav button[title="terms.md"]').count(), 0)
   assert.equal(await page.locator('#nav button[title="README.md"]').count(), 1)
-  const terms = page.locator('[data-record="GLOSSARY.md"]')
+  const terms = page.locator('[data-record="glossary"]')
   await terms.click()
   await page.locator('article strong', { hasText: 'current' }).waitFor()
   assert.equal(await page.locator('article [contenteditable=true]').count(), 0)
@@ -30,38 +30,38 @@ test('SHIFT lists current records, keeps the map interactive and leaves OWNER in
   assert.equal(run('glossary'), glossary)
   assert.equal(run('records', 'glossary'), glossary)
   assert.equal(run('records', 'board'), '# Project')
-  assert.throws(() => run('records', 'board.md'), /Unknown Shift record/)
+  assert.throws(() => run('records', 'BOARD.md'), /Unknown Shift record/)
   await page.reload()
   await page.locator('article h2', { hasText: 'Device' }).waitFor()
-  await page.locator('[data-record="BOARD.md"]').click()
+  await page.locator('[data-record="board"]').click()
   await page.locator('article h1', { hasText: 'Project' }).waitFor()
-  await put('letter.md', '## Next\n\nResume here')
+  await put('letter', '## Next\n\nResume here')
   await page.locator('[data-page=map]').click()
   await page.locator('article button', { hasText: 'README.md' }).waitFor()
   assert.deepEqual(await items.allTextContents(), ['map', 'glossary', 'board'])
-  assert.throws(() => run('records', 'letter.md'), /Unknown Shift record/)
+  assert.throws(() => run('records', 'letter'), /Unknown Shift record/)
   assert.deepEqual(
     run('records').map(row => row.name),
     await items.allTextContents(),
   )
   const root = new URL(url)
   const api = `${root.origin}/api/project/${root.searchParams.get('project')}/records`
-  for (const name of ['USER.md', 'letter.md', '../terms.md', 'knowledge/experience-edits.md', 'settings.toml']) {
+  for (const name of ['USER.md', 'letter', '../terms.md', 'knowledge/experience-edits.md', 'settings.toml']) {
     assert.equal((await fetch(`${api}?id=${encodeURIComponent(name)}`)).status, 400)
   }
   assert.equal((await fetch(`${api}?id=BOARD.md`, { method: 'POST' })).status, 405)
-  await page.evaluate(id => sessionStorage.setItem('open-projects', JSON.stringify([[id, 'letter.md']])), root.searchParams.get('project'))
+  await page.evaluate(id => sessionStorage.setItem('open-projects', JSON.stringify([[id, 'letter']])), root.searchParams.get('project'))
   await page.reload()
   await page.locator('.board').waitFor()
-  assert.equal(await page.locator('[data-record="letter.md"]').count(), 0)
-  assert.equal(await readFile(join(cwd, '.shift/letter.md'), 'utf8'), '## Next\n\nResume here')
+  assert.equal(await page.locator('[data-record="letter"]').count(), 0)
+  assert.equal(await readFixture(join(cwd, '.shift/letter')), '## Next\n\nResume here')
 })
 
 test('built-in instructions separate startup profiles from the main guide without opening a project record', async () => {
   const { page, url, cwd } = await workspace()
-  await writeFile(join(cwd, '.shift/USER.md'), 'Private decision')
-  await writeFile(join(cwd, '.shift/letter.md'), 'Private letter')
-  await writeFile(join(cwd, '.shift/settings.toml'), 'schema_version = 4\nknowledge = "split"\n[docs]\nsources = ["docs"]\n')
+  await writeFixture(join(cwd, '.shift/decisions'), 'Private decision')
+  await writeFixture(join(cwd, '.shift/letter'), 'Private letter')
+  await writeFixture(join(cwd, '.shift/settings.toml'), 'schema_version = 4\nknowledge = "split"\n[docs]\nsources = ["docs"]\n')
   await page.goto(url)
   const nav = page.locator('[data-page=instructions]')
   const view = page.locator('#content')
@@ -229,10 +229,10 @@ test('shift details expose the observed start only and keep references in the de
   const { id: card } = run('case', 'create', 'From the delivered letter')
   const call = request => archiveCall(join(cwd, '.shift/history.db'), request)
   const files = {
-    'letter.md': 'Old letter',
-    'board.md': 'Old board',
-    'knowledge/experience-tools.md': 'Only in archive',
-    'settings.toml': 'private settings',
+    letter: 'Old letter',
+    board: 'Old board',
+    'experience:tools': 'Only in archive',
+    settings: 'private settings',
   }
   const id = await call({ action: 'begin', key: 'one', about: 'Before', files })
   await call({ action: 'finish', id, state: 'complete', about: 'After', limit: 10, session: 'reader', wait: true })
@@ -265,7 +265,7 @@ test('shift details expose the observed start only and keep references in the de
     role: 'main',
     source: 'shift-start',
     doctrine: 'Prepared instructions',
-    files: '<file path=".shift/SHIFT.md">\n- knowledge/experience-tools.md\n</file>',
+    files: '<file path=".shift/map">\n- knowledge/experience-tools.md\n</file>',
     continuation,
   })
   await page.goto(url)
@@ -342,52 +342,6 @@ test('long inline commands wrap between arguments and copy with their punctuatio
   }
 })
 
-test('a configured glossary at USER.md keeps its identity in sizes and captured reads', async () => {
-  const { cwd, page, url } = await workspace()
-  const path = '.shift/USER.md'
-  await writeFile(join(cwd, '.shift/settings.toml'), 'schema_version = 4\n[files]\nglossary=".shift/USER.md"')
-  await writeFile(join(cwd, path), '## Example\n\nMeans: selected glossary')
-  await writeFile(join(cwd, '.shift/OWNER.md'), '## Rules\n\n- Selected decision\n  Permanent')
-  const capture = input =>
-    archiveCall(join(cwd, '.shift/history.db'), {
-      action: 'context-put',
-      host: 'pi',
-      role: 'main',
-      kind: 'read',
-      source: 'shift-read',
-      path,
-      ...input,
-    })
-  await capture({ session: 'legacy', text: 'Means: original wording' })
-  await capture({ session: 'old', glossaryPath: path, text: '## Example\nMeans: old' })
-  await page.goto(url)
-  await page.locator('[data-page=sizes]').click()
-  const view = page.locator('#content')
-  for (const role of ['Main', 'Worker']) {
-    await view.getByText(role, { exact: true }).click()
-    const glossary = view.getByRole('button', { name: 'Открыть glossary', exact: true })
-    await glossary.waitFor()
-    assert.equal(await view.getByRole('button', { name: 'Открыть decisions', exact: true }).count(), 1)
-    await glossary.click()
-    await view.getByText(/selected glossary/).waitFor()
-    await view.locator('.back').click()
-  }
-  await page.locator('[data-page=journal]').click()
-  await view.locator('.entry.context', { hasText: 'legacy' }).click()
-  await view.getByText('USER', { exact: true }).waitFor()
-  assert.equal(await view.locator('article strong').count(), 0)
-  await writeFile(join(cwd, '.shift/settings.toml'), 'schema_version = 4\n[files]\nglossary="terms.md"\nalways=[".shift/USER.md"]')
-  await page.reload()
-  await page.locator('[data-page=sizes]').click()
-  await view.getByText('Main', { exact: true }).click()
-  await view.getByText('USER', { exact: true }).waitFor()
-  assert.equal(await view.getByRole('button', { name: 'Открыть decisions', exact: true }).count(), 1)
-  await page.locator('[data-page=journal]').click()
-  await view.locator('.entry.context', { hasText: 'old · USER' }).click()
-  await view.locator('h3', { hasText: 'glossary' }).waitFor()
-  assert.equal(await view.locator('article strong').textContent(), 'Means:')
-})
-
 test('glossary fields look the same in SHIFT, session files, reads and retained shifts', async () => {
   const { page, url, cwd, run } = await workspace()
   const labels = ['Variants:', 'Means:', 'Avoid:', 'Where:', 'Unconfirmed:']
@@ -407,34 +361,34 @@ test('glossary fields look the same in SHIFT, session files, reads and retained 
     .concat(['Means: see **Hello**', '', '~~~', '## Literal', '~~~'])
     .map((line, i) => `${i + 1} | ${line}`)
     .join('\r\n')
-  await writeFile(join(cwd, '.shift/settings.toml'), 'schema_version = 4\n[files]\nglossary = "terms.md"\n')
-  await writeFile(join(cwd, 'terms.md'), glossary)
+  await writeFixture(join(cwd, '.shift/settings.toml'), 'schema_version = 4\n')
+  await writeFixture(join(cwd, '.shift/glossary'), glossary)
   const at = new Date().toISOString()
   const rows = [
     { id: 'c-1', role: 'main', files: `<shift-record name="glossary">\n${glossary}\n</shift-record>` },
-    { id: 'c-8', role: 'main', files: `<file path=".shift/GLOSSARY.md">\n${glossary}\n</file>` },
-    { id: 'c-9', role: 'main', kind: 'read', path: 'terms.md', text: `r-0000000000000001\n${numbered}` },
-    { id: 'c-12', role: 'main', kind: 'read', path: '.shift/GLOSSARY.md', text: `File-backed record: .shift/GLOSSARY.md\n${numbered}` },
+    { id: 'c-8', role: 'main', files: `<file path=".shift/glossary">\n${glossary}\n</file>` },
+    { id: 'c-9', role: 'main', kind: 'read', path: '.shift/glossary', text: `r-0000000000000001\n${numbered}` },
+    { id: 'c-12', role: 'main', kind: 'read', path: '.shift/glossary', text: `File-backed record: .shift/glossary\n${numbered}` },
     {
       id: 'c-10',
       role: 'main',
       kind: 'read',
-      path: '.shift/GLOSSARY.md',
-      text: `File-backed record: .shift/GLOSSARY.md\n--- [1/2] First ---\n${numbered}\n--- [2/2] Last ---\n22 | ## Last\n23 | Means: end`,
+      path: '.shift/glossary',
+      text: `File-backed record: .shift/glossary\n--- [1/2] First ---\n${numbered}\n--- [2/2] Last ---\n22 | ## Last\n23 | Means: end`,
     },
     {
       id: 'c-11',
       role: 'main',
       kind: 'read',
-      path: 'terms.md',
+      path: '.shift/glossary',
       text: `r-0000000000000002\n--- [1/2] First ---\n${numbered}\n--- [2/2] Last ---\n22 | ## Last\n23 | Means: end`,
     },
-    { id: 'c-2', role: 'worker', files: `<file path="terms.md">\n${glossary}\n</file>` },
-    { id: 'c-3', role: 'main', kind: 'read', path: 'terms.md', text: glossary },
+    { id: 'c-2', role: 'worker', files: `<file path=".shift/glossary">\n${glossary}\n</file>` },
+    { id: 'c-3', role: 'main', kind: 'read', path: '.shift/glossary', text: glossary },
     { id: 'c-4', role: 'worker', kind: 'read', path: 'old.md', glossaryPath: 'old.md', text: numbered },
     { id: 'c-5', role: 'main', kind: 'read', path: 'GLOSSARY.md', text: glossary },
-    { id: 'c-7', role: 'main', kind: 'read', path: 'terms.md', text: `d-828e5463-5316-4223-b7e0-07d680d35884\n${numbered}` },
-    { id: 'c-6', role: 'main', glossaryPath: 'other.md', files: `<file path="terms.md">\n${glossary}\n</file>` },
+    { id: 'c-7', role: 'main', kind: 'read', path: '.shift/glossary', text: `d-828e5463-5316-4223-b7e0-07d680d35884\n${numbered}` },
+    { id: 'c-6', role: 'main', glossaryPath: 'other.md', files: `<file path=".shift/glossary">\n${glossary}\n</file>` },
   ].map(row => ({ at, host: 'pi', session: row.id, ...row }))
   await page.route('**/contexts*', route => {
     const id = new URL(route.request().url()).searchParams.get('id')
@@ -443,7 +397,7 @@ test('glossary fields look the same in SHIFT, session files, reads and retained 
   const shift = { id: 's-1', about: 'Saved shift', start: { ...rows[0], doctrine: 'Instructions', continuation: 'Means: plain text' } }
   await page.route('**/history*', route => route.fulfill({ json: route.request().url().includes('?') ? shift : [shift] }))
   await page.goto(url)
-  await page.locator('[data-record="GLOSSARY.md"]').click()
+  await page.locator('[data-record="glossary"]').click()
   const fields = page.locator('#content article p > strong:first-child')
   await fields.first().waitFor()
   assert.deepEqual(await fields.allTextContents(), labels)
@@ -451,7 +405,7 @@ test('glossary fields look the same in SHIFT, session files, reads and retained 
   assert.equal((await page.locator('#content article pre').textContent()).trim(), 'Means: literal')
   await page.locator('[data-page=contexts]').click()
   await page.locator('.entry.context', { hasText: 'c-1' }).waitFor()
-  await rm(join(cwd, 'terms.md'))
+
   await page.goto(url)
   for (const row of rows) {
     await page.locator(`[data-page=${row.kind === 'read' ? 'journal' : 'contexts'}]`).click()
@@ -487,7 +441,7 @@ test('glossary fields look the same in SHIFT, session files, reads and retained 
 
 test('workspace Markdown shows immutable context and saved files without source controls', async () => {
   const { page, url } = await workspace()
-  const context = '<file path=".shift/USER.md">\n## Inside\n\n**Text**\n</file>'
+  const context = '<file path=".shift/decisions">\n## Inside\n\n**Text**\n</file>'
   const snap = {
     id: 'c-1',
     at: new Date().toISOString(),
@@ -519,7 +473,7 @@ test('workspace Markdown shows immutable context and saved files without source 
   await controls.locator('article', { hasText: 'Follow the project rules.' }).waitFor()
   await controls.locator('article strong', { hasText: 'Text' }).waitFor()
   await controls.locator('article h1', { hasText: 'Glossary' }).waitFor()
-  assert.deepEqual(await controls.locator(':scope > h3').allTextContents(), ['Инструкция', 'USER', 'docs/terms.md'])
+  assert.deepEqual(await controls.locator(':scope > h3').allTextContents(), ['Инструкция', 'decisions', 'docs/terms.md'])
   assert.equal(await controls.locator('article').count(), 3)
   assert.equal(await button('Изменить').count(), 0)
   assert.equal(await button('Исходник').count(), 0)
@@ -557,7 +511,7 @@ test('an explicit Markdown case link in a retained letter opens the matching car
 test('history cleanup requires confirmation and only removes an interrupted snapshot', async () => {
   const { page, cwd, url } = await workspace()
   const path = join(cwd, '.shift/history.db')
-  const add = key => archiveCall(path, { action: 'begin', key, about: key, files: { 'board.md': 'BOARD', 'letter.md': key } })
+  const add = key => archiveCall(path, { action: 'begin', key, about: key, files: { board: 'BOARD', letter: key } })
   const id = await add('Interrupted example')
   const other = await add('Another shift')
   await archiveCall(path, { action: 'finish', id: other, state: 'complete', about: 'Completed example', limit: 10 })
@@ -585,11 +539,8 @@ test('history cleanup requires confirmation and only removes an interrupted snap
 
 test('memory versions show local status and open an individual commit as plain text', async () => {
   const { page, run, cwd, url } = await workspace()
-  await writeFile(join(cwd, '.shift/settings.toml'), 'schema_version = 4\n')
-  await archiveCall(join(cwd, '.shift/history.db'), {
-    action: 'working-write',
-    changes: { 'board.md': { text: '## Goal\n\n- Verify\n\n## Current focus\n\nTest' } },
-  })
+  await writeFixture(join(cwd, '.shift/settings.toml'), 'schema_version = 4\n')
+  await writeFixture(join(cwd, '.shift/board'), '## Goal\n\n- Verify\n\n## Current focus\n\nTest')
   assert.equal(run('backup', 'enable').state, 'local')
   run('idea', 'create', '<b>Versioned idea</b>')
   run('backup', 'sync')

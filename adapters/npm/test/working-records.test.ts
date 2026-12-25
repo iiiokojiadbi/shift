@@ -34,6 +34,7 @@ import {
   TOOLS,
 } from '../../../core/src'
 import { mechanismStatus, sourceInventory } from '../../../core/src/records/mechanisms'
+import { agentName } from '../../../core/src/records/names'
 import { saveSources, sourceReports } from '../../../core/src/records/sources'
 import { prepareShift } from '../../../core/src/shift/preparation'
 import { BOARD, EXPERIENCE_EDITS, LETTER } from '../../../core/test/data'
@@ -87,7 +88,7 @@ test('the staged archive and its CLI share records and reject unknown requests',
   const id = native.seed(root, LETTER, BOARD)
   const request = { action: 'read', id }
   const saved = native.query(root, request)
-  expect(saved).toMatchObject({ id, files: { 'board.md': BOARD } })
+  expect(saved).toMatchObject({ id, files: { board: BOARD } })
   expect(await native.run(root, JSON.stringify(request))).toBe(`${JSON.stringify(saved)}\n`)
 
   const input = JSON.stringify({ action: 'unknown' })
@@ -176,13 +177,13 @@ test('a fresh archive initializes the board and shared language rule together an
   const rule = 'Вести решения на языке пользователя до прямой отмены этого решения.'
   expect(first).toContain(rule)
   const records = await (await project(root)).working?.all()
-  expect(records?.['BOARD.md']).toBeDefined()
-  expect(records?.['USER.md']?.text).toContain(rule)
+  expect(records?.['board']).toBeDefined()
+  expect(records?.['decisions']?.text).toContain(rule)
   expect((await readWorkerContext(await project(root)))?.text).toContain(rule)
   await applyText(root, 'decisions', 'none')
   expect(await begin(root)).not.toContain(rule)
-  expect((await (await project(root)).working?.all())?.['USER.md']?.text).toBe('none')
-  expect(await readdir(join(root, '.shift'))).not.toContain('USER.md')
+  expect((await (await project(root)).working?.all())?.['decisions']?.text).toBe('none')
+  expect(await readdir(join(root, '.shift'))).not.toContain('decisions')
 })
 test('fresh records survive a shift with the task workspace offline and no loose Markdown', async () => {
   const root = await scratch('working-records')
@@ -226,28 +227,16 @@ test('omitting the letter uses the active chat even when another chat saved more
   }
 })
 
-test.each([false, true])('manual restore keeps an unimported letter readable with commit = %p', async commit => {
-  const root = await scratch('file-letter')
-  const dir = join(root, '.shift')
-  await mkdir(dir)
-  await writeFile(join(dir, 'settings.toml'), `schema_version = 4\ncommit = ${commit}\n[docs]\nsources = []\n`)
-  await writeFile(join(dir, 'BOARD.md'), BOARD)
-  await writeFile(join(dir, 'USER.md'), 'none')
-  await writeFile(join(dir, 'letter.md'), LETTER)
-  const p = await project(root)
-  const accepted = await acceptShift(p, {
-    input: { after: 'wait', review: 'no_changes_needed' },
-    sessionId: 'first',
-    at: 1,
-  })
-  if ('deny' in accepted) throw new Error(accepted.deny)
-  await settleShift(p, { shift: accepted.shift, before: 100, after: 1 })
-  await writeFile(join(dir, 'letter.md'), 'Later file contents')
-  const { prompt } = await resumeShift(await project(root))
-  expect(prompt).toContain('shift_read(name="letter")')
-  expect(prompt).toContain(LETTER.trim())
-  expect(prompt).not.toContain('Later file contents')
-  expect(prompt).not.toContain('working letter changed after this snapshot')
+test('retired storage switches fail before any startup writes', async () => {
+  const root = await scratch('no-file-store')
+  await mkdir(join(root, '.shift'))
+  for (const setting of ['commit = true', 'commit = false', '[files]\nowner = "rules.md"', '[files]\nglossary = "glossary.md"']) {
+    await writeFile(join(root, '.shift/settings.toml'), 'schema_version = 4\n' + setting)
+    const p = await project(root)
+    expect(p.problem).toContain('unknown key')
+    expect((await startSession(p)).tools).toEqual([])
+    expect(await readdir(join(root, '.shift'))).toEqual(['settings.toml'])
+  }
 })
 test('a missing selection explains how to create a record and leaves all targets untouched', async () => {
   const root = await scratch('new-knowledge')
@@ -267,7 +256,7 @@ test('a missing selection explains how to create a record and leaves all targets
   const saved = await edit(root, { ...create, lines: 'all' })
   const revision = saved.split(/\s+/)[1]
   expect(await edit(root, { name })).toBe(revision + '\n' + replacement)
-  expect((await (await project(root)).working?.all())?.['knowledge/experience-batch-network.md']?.text).toBe(replacement)
+  expect((await (await project(root)).working?.all())?.[name]?.text).toBe(replacement)
   await expect(edit(root, { ...create, revision })).rejects.toThrow('Choose lines')
 })
 
@@ -314,7 +303,7 @@ test('a start decides on the project as it is, not on a view a caller still hold
   await begin(root)
   const stale = await project(root)
   // The caller read the board through this project: its view is warm.
-  expect(await stale.store.read(join(root, '.shift/BOARD.md'))).toContain('none')
+  expect(await stale.store.read(join(root, '.shift/board'))).toContain('none')
   await rm(join(root, '.shift'), { recursive: true, force: true })
   const tool = TOOLS.find(t => t.name === 'shift_start')
   if (!tool) throw new Error('Missing start tool')
@@ -324,14 +313,14 @@ test('a start decides on the project as it is, not on a view a caller still hold
   )
   if ('deny' in result) throw new Error(result.deny)
   expect(result.result).toContain('Shift is started')
-  expect(await (await project(root)).store.read(join(root, '.shift/BOARD.md'))).toContain('none')
+  expect(await (await project(root)).store.read(join(root, '.shift/board'))).toContain('none')
 })
 
 test('a board in a folder that cannot be listed is still a board', async () => {
   const root = await scratch('start-unlistable')
   await mkdir(join(root, '.shift'))
   await writeFile(join(root, '.shift/settings.toml'), 'schema_version = 4')
-  await writeFile(join(root, '.shift/BOARD.md'), BOARD)
+  await writeFile(join(root, '.shift/board'), BOARD)
   // Searchable, not listable: the board can be opened by its name.
   await chmod(join(root, '.shift'), 0o311)
   try {
@@ -343,44 +332,28 @@ test('a board in a folder that cannot be listed is still a board', async () => {
     )
     if ('deny' in result) throw new Error(result.deny)
     expect(result.result).toContain('already running')
-    expect(await readFile(join(root, '.shift/BOARD.md'), 'utf8')).toBe(BOARD)
+    expect(await readFile(join(root, '.shift/board'), 'utf8')).toBe(BOARD)
   } finally {
     await chmod(join(root, '.shift'), 0o755)
   }
 })
 
-test('an imported file is adopted once, with conflict recovery and external sources preserved', async () => {
-  const root = await scratch('import-records')
-  const base = join(root, '.shift')
-  await mkdir(base)
-  await writeFile(join(base, 'board.md'), BOARD)
-  await writeFile(join(base, 'letter.md'), LETTER)
-  await writeFile(join(base, 'settings.toml'), 'schema_version = 4\n[files]\nowner = "policy.md"\n')
-  await writeFile(join(root, 'policy.md'), 'visible policy')
-  expect(await edit(root, { action: 'import' })).toContain('board')
-  const name = 'board'
-  const { path, revision } = JSON.parse(await edit(root, { action: 'checkout', name }))
-  expect(JSON.parse(await edit(root, { action: 'checkout', name }))).toEqual({ path, revision })
-  expect(await edit(root, { action: 'list' })).toContain(`board ${revision}`)
-  expect(await edit(root, { action: 'list' })).not.toContain('board.md')
-  await expect(edit(root, { name: 'board.md' })).rejects.toThrow('Shift name')
-  const changed = BOARD.replace('the mod', 'the project')
-  await writeFile(path, `${changed}\n`)
-  const seen = (await changedRecords(await project(root, 'other'), null, 'other')).seen
-  await edit(root, { action: 'replace', name, section: 'Goal', find: 'the mod', replacement: 'the project', revision }, 'other')
-  expect((await changedRecords(await project(root), seen, 'other')).body).toContain('board')
-  await expect(edit(root, { action: 'apply', name, revision })).rejects.toThrow('changed')
-  expect(await readFile(path, 'utf8')).toBe(`${changed}\n`)
-  expect(await edit(root, { action: 'drafts', name })).toContain(revision)
-  await edit(root, { action: 'discard', name, revision })
-  await writeFile(join(base, 'board.md'), 'stale original')
-  expect(await edit(root, { action: 'import' })).toContain('No new')
-  expect(await edit(root, { name })).toContain('the project')
-  await rm(join(base, 'board.md'))
-  expect(await (await project(root)).store.read(join(root, 'policy.md'))).toBe('visible policy')
-  expect(await edit(root, { name: 'letter' }, 'other')).toContain('HOLD-THIS')
+test('loose Markdown never replaces a missing or deleted SQLite record', async () => {
+  const root = await scratch('memory-only')
+  await begin(root)
+  await mkdir(join(root, '.shift/knowledge'))
+  await writeFile(join(root, '.shift/knowledge/experience-edits.md'), EXPERIENCE_EDITS)
+  await writeFile(join(root, '.shift/glossary'), '## Loose\nMeans: ignored')
+  await writeFile(join(root, 'GLOSSARY.md'), '## External\nMeans: ignored')
+  expect(await edit(root, { name: 'glossary' })).toContain('Record missing')
+  const name = 'experience:edits'
+  expect(await edit(root, { name })).toContain('Record missing')
+  await applyText(root, name, EXPERIENCE_EDITS)
+  const revision = (await edit(root, { name })).split('\n')[0]
+  await edit(root, { action: 'delete', name, revision })
+  expect(await edit(root, { name })).toContain('Record missing')
+  expect(await readFile(join(root, '.shift/knowledge/experience-edits.md'), 'utf8')).toBe(EXPERIENCE_EDITS)
 })
-
 test('apply reports the saved revision and preserves an edit made during cleanup', async () => {
   const root = await scratch('draft-cleanup')
   await begin(root)
@@ -439,7 +412,7 @@ test('numbered document edits share a revision with the workspace, keep CRLF and
     /^Error: Revision conflict: reread the whole document[^\n]*needed\.$/,
   )
   expect(await readFile(join(root, path), 'utf8')).toBe(`${source}Independent change.`)
-  for (const invalid of ['docs/../secret.md', '.shift/BOARD.md', 'unmapped.md', '/outside.md'])
+  for (const invalid of ['docs/../secret.md', '.shift/board', 'unmapped.md', '/outside.md'])
     await expect(edit(root, { ...command, path: invalid })).rejects.toThrow('Choose a visible Shadow Docs path.')
 }, 15000)
 
@@ -479,15 +452,12 @@ test.skipIf(process.platform === 'win32')(
     const root = await scratch('worker-links')
     await mkdir(join(root, 'docs'))
     await mkdir(join(root, '.shift'))
-    await writeFile(
-      join(root, '.shift/settings.toml'),
-      'schema_version = 4\ncommit = true\n[docs]\nsources = ["docs"]\n[files]\nalways = ["extra.md"]\n',
-    )
+    await writeFile(join(root, '.shift/settings.toml'), 'schema_version = 4\n[docs]\nsources = ["docs"]\n[files]\nalways = ["extra.md"]\n')
     await writeFile(join(root, 'docs/confidential.md'), '# Data\n\n## Private details\n')
     await symlink('docs/confidential.md', join(root, 'extra.md'))
-    await writeFile(join(root, '.shift/BOARD.md'), '# Board\n## Private heading\n\n> [!IMPORTANT]\n> Private usage of sensitive.ts')
+    await writeFile(join(root, '.shift/board'), '# Board\n## Private heading\n\n> [!IMPORTANT]\n> Private usage of sensitive.ts')
     await writeFile(join(root, 'guide.md'), '# Guide\n\n## Public heading\n')
-    await symlink('../.shift/BOARD.md', join(root, 'docs/alias.md'))
+    await symlink('../.shift/board', join(root, 'docs/alias.md'))
     await writeFile(join(root, 'docs/ok.md'), '# Public heading')
     const p = await project(root)
     await sessionFiles(p)
@@ -513,7 +483,7 @@ test('explicitly mapped hidden folders support edits without reclassifying file-
   execFileSync('git', ['init', '--quiet', repo])
   const root = join(repo, 'app')
   for (const dir of ['.shift/knowledge', '.github']) await mkdir(join(root, dir), { recursive: true })
-  await writeFile(join(root, '.shift/settings.toml'), 'schema_version = 4\ncommit = true\n[docs]\nsources = [".github"]\n')
+  await writeFile(join(root, '.shift/settings.toml'), 'schema_version = 4\n[docs]\nsources = [".github"]\n')
   const knowledge = '.shift/knowledge/experience-edits.md'
   const path = '.github/CONTRIBUTING.md'
   await writeFile(join(root, knowledge), '# Traps\n')
@@ -535,24 +505,10 @@ test('explicitly mapped hidden folders support edits without reclassifying file-
 test('private knowledge directories cannot become document sources', async () => {
   const root = await scratch('nested-knowledge')
   await mkdir(join(root, '.shift/knowledge/sub'), { recursive: true })
-  await writeFile(join(root, '.shift/settings.toml'), 'schema_version = 4\ncommit=true\n[docs]\nsources=[".shift/knowledge"]\n')
+  await writeFile(join(root, '.shift/settings.toml'), 'schema_version = 4\n[docs]\nsources=[".shift/knowledge"]\n')
   const p = await project(root)
   expect(p.problem).toContain('outside .git and .shift')
   expect(await sessionFiles(p)).toEqual([])
-})
-
-test('a legacy loose board explicitly kept in files.always stays file-backed after import', async () => {
-  const root = await scratch('legacy-file-board')
-  const base = join(root, '.shift')
-  await mkdir(base)
-  await writeFile(join(base, 'board.md'), BOARD)
-  await writeFile(join(base, 'settings.toml'), 'schema_version = 4\n[files]\nalways = [".shift/board.md"]\n')
-  await edit(root, { action: 'import' })
-  const current = await project(root)
-  expect(current.working?.key('.shift/BOARD.md')).toBeNull()
-  expect((await current.working?.all())?.['BOARD.md']).toBeUndefined()
-  await writeFile(join(base, 'board.md'), 'updated')
-  expect(await current.store.read(join(base, 'BOARD.md'))).toBe('updated')
 })
 
 const mechanism =
@@ -627,26 +583,6 @@ test('mechanism verification fences both the record and actual sources across br
   await expect(inspect()).rejects.toThrow('linked')
 }, 20000)
 
-test('file-backed mechanisms use a private baseline without Git, including untracked sources', async () => {
-  const root = await scratch('mechanism-file')
-  await mkdir(join(root, '.shift/knowledge'), { recursive: true })
-  await writeFile(join(root, '.shift/settings.toml'), 'schema_version = 4\ncommit = true\n[docs]\nsources = []')
-  await writeFile(join(root, '.shift/BOARD.md'), BOARD)
-  await writeFile(join(root, 'src.ts'), 'A')
-  await writeFile(join(root, mechanismPath), mechanism.replace(/^about:.*\n/m, ''))
-  await expect(edit(root, { action: 'inspect', name: mechanismName })).rejects.toThrow('about')
-  await writeFile(join(root, mechanismPath), mechanism)
-  const revision = (await edit(root, { action: 'inspect', name: mechanismName })).split('\n')[0] ?? ''
-  expect(await readMechanism(root)).toContain('Unverified')
-  expect(await readdir(join(root, '.shift'))).not.toContain('history.db')
-  await edit(root, { action: 'confirm', name: mechanismName, revision })
-  expect(await readMechanism(root)).toBe(`File-backed record: ${mechanismPath}\n${mechanism}`)
-  await writeFile(join(root, 'src.ts'), 'B')
-  expect(await readMechanism(root)).toContain('Changed: src.ts')
-  await writeFile(join(root, mechanismPath), mechanism.replace('retries', 'repeat attempts'))
-  expect(await readMechanism(root)).toContain('Unverified')
-})
-
 test('preparation distinguishes unmeasured mechanism sources from checked paths', async () => {
   const { prepareShift } = await import('../../../core/src/shift/preparation')
   const root = await scratch('unmeasured-sources')
@@ -677,59 +613,6 @@ test('preparation distinguishes unmeasured mechanism sources from checked paths'
   expect(mixed).toContain('Unmeasured source paths: 1')
   expect(mixed).toContain('Measured sources only: 1 changed, 0 unavailable')
 }, 10000)
-
-test('an always-loaded mechanism keeps its warning on every main read but stays private', async () => {
-  const root = await scratch('mechanism-always')
-  await mkdir(join(root, '.shift/knowledge'), { recursive: true })
-  await writeFile(join(root, '.shift/settings.toml'), `schema_version = 4\n[files]\nalways=["${mechanismPath}"]\n`)
-  await writeFile(join(root, mechanismPath), mechanism)
-  await writeFile(join(root, 'src.ts'), 'First version')
-  const path = { path: mechanismPath, section: 'Flow' }
-  const name = { name: mechanismName, section: 'Flow' }
-  const batch = { reads: [path, name] }
-  const warnings = async (reason: string) => {
-    const result = await edit(root, batch)
-    expect(result.split(reason)).toHaveLength(3)
-    expect(await edit(root, path)).toContain(reason)
-    expect(await edit(root, { ...path, numbered: true })).toBe('8 | ## Flow\n9 | A receipt stops retries.\n')
-  }
-  await warnings('Unverified mechanism')
-  const revision = (await edit(root, { action: 'inspect', name: mechanismName })).split('\n')[0]
-  await edit(root, { action: 'confirm', name: mechanismName, revision })
-  expect(await edit(root, path)).toBe('## Flow\nA receipt stops retries.')
-  expect(await edit(root, name)).not.toContain('Recheck')
-  await writeFile(join(root, 'src.ts'), 'Second version')
-  await warnings('Changed: src.ts')
-  const tool = TOOLS.find(t => t.name === 'shift_read')!
-  for (const editor of [false, true]) {
-    const sub = registerSub(await project(root), editor)
-    for (const selector of [path, name]) expect(await sub.run(tool, selector)).toHaveProperty('deny')
-  }
-})
-
-test('short addresses keep always knowledge readable only by main, including its mechanism warning', async () => {
-  const root = await scratch('mechanism-private-address')
-  await mkdir(join(root, '.shift/knowledge'), { recursive: true })
-  await writeFile(
-    join(root, '.shift/settings.toml'),
-    `schema_version = 4\n[files]\nalways=["${mechanismPath}"]\n[docs]\nsources=["manual.md"]\n`,
-  )
-  await writeFile(join(root, 'manual.md'), '# Manual\n\n## Shared\nRead me.')
-  await writeFile(join(root, mechanismPath), mechanism)
-  await writeFile(join(root, 'src.ts'), 'First version')
-  const map = (await sessionFiles(await project(root))).find(f => f.name === 'map')!.text
-  const id = map.match(/- (\d+) `mechanism:delivery`/)![1]!
-  const read = TOOLS.find(tool => tool.name === 'shift_read')!
-  const outline = TOOLS.find(tool => tool.name === 'doc_outline')!
-  const context = main(() => project(root))
-  expect(await read.run({ ids: [id] }, context)).toMatchObject({ result: expect.stringContaining('Unverified mechanism') })
-  expect(await outline.run({ id }, context)).toMatchObject({ result: expect.stringContaining('Flow') })
-  for (const editor of [false, true]) {
-    const sub = registerSub(await project(root), editor)
-    expect(await sub.run(read, { ids: [id] })).toHaveProperty('deny')
-    expect(await sub.run(outline, { id })).toHaveProperty('deny')
-  }
-})
 
 test('record reads preserve whole sections and absolute lines, section writes are atomic', async () => {
   const root = await scratch('record-sections')
@@ -813,12 +696,12 @@ test('a document batch reads numbered topics and commits only a whole valid edit
   expect(await readFile(join(root, path), 'utf8')).toBe(`${source.replace('old', 'line one\nline two')}done\n`)
 }, 15000)
 
-test('OWNER writes return a single role budget notice and preserve full delivery over 150 lines', async () => {
-  const root = await scratch('owner-budget')
+test('DECISIONS writes return a single role budget notice and preserve full delivery over 150 lines', async () => {
+  const root = await scratch('decision-budget')
   await begin(root)
   const save = async (n: number) => {
     const name = 'decisions'
-    const revision = (await (await project(root)).working?.all())?.['USER.md']?.revision
+    const revision = (await (await project(root)).working?.all())?.['decisions']?.revision
     const replacement = Array.from({ length: n }, (_, i) => `- OwnerOnlyRule ${i}${' word'.repeat(30)}\n  Permanent main`).join('\n')
     return edit(root, { action: 'replace', name, revision, lines: 'all', replacement })
   }
@@ -826,7 +709,7 @@ test('OWNER writes return a single role budget notice and preserve full delivery
   expect(await save(91)).not.toContain('tokens')
   expect(await save(150)).toContain('Decisions · main')
   expect((await readWorkerContext(await project(root)))?.text).not.toContain('OwnerOnlyRule')
-  expect((await sessionFiles(await project(root))).find(f => f.path.endsWith('USER.md'))?.text).toContain('OwnerOnlyRule 149')
+  expect((await sessionFiles(await project(root))).find(f => f.path.endsWith('decisions'))?.text).toContain('OwnerOnlyRule 149')
   expect(await save(80)).not.toContain('tokens')
   expect(await save(150)).toContain('Decisions · main')
 }, 15000)
@@ -839,10 +722,10 @@ test('notices identify only a single observed internal change after filtering ea
   let worker = (await readWorkerContext(await read()))?.watch
   async function save(rule: string, via: 'Web' | 'CLI' | 'Main', secret = 'Private') {
     const current = (await project(root)).working
-    const revision = (await current?.all())?.['USER.md']?.revision
+    const revision = (await current?.all())?.['decisions']?.revision
     if (!current || !revision) throw Error('Missing internal rules')
     await current.put(
-      { 'USER.md': { revision, text: `# Owner\n\n## Shared\n\n- ${rule}\n  Permanent\n\n## Hidden\n\n- ${secret}\n  Permanent main` } },
+      { decisions: { revision, text: `# Owner\n\n## Shared\n\n- ${rule}\n  Permanent\n\n## Hidden\n\n- ${secret}\n  Permanent main` } },
       undefined,
       via,
     )
@@ -940,7 +823,7 @@ test('standalone workers edit only shared records and mapped documents at their 
   for (const target of ['board', 'letter', 'knowledge/../USER.md']) {
     await expect(run({ reads: [{ name }, { name: target }] }, read)).rejects.toThrow()
   }
-  for (const target of ['docs/private.md', '.shift/BOARD.md', 'docs/../.shift/USER.md']) {
+  for (const target of ['docs/private.md', '.shift/board', 'docs/../.shift/decisions']) {
     await expect(run({ ...change, path: target })).rejects.toThrow('Workers can')
     await expect(run({ reads: [{ path }, { path: target }] }, read)).rejects.toThrow()
   }
@@ -970,7 +853,7 @@ test('Shadow Docs keeps Git clean and fences private annotations by source, revi
     await begin(dir)
     await writeFile(join(dir, '.shift/settings.toml'), config)
   }
-  const map = async (dir = root) => (await sessionFiles(await project(dir))).find(row => row.path === '.shift/SHIFT.md')?.text
+  const map = async (dir = root) => (await sessionFiles(await project(dir))).find(row => row.path === '.shift/map')?.text
   const inspect = async (dir = root) => JSON.parse(await edit(dir, { action: 'prepare', path, full: true, details: true }))
   const annotate = (revision: string, replacement: string, section?: string) =>
     edit(root, { action: 'annotate', path, section, revision, replacement })
@@ -1095,10 +978,10 @@ test('Shadow Docs projects private hints without Git and notifies each reader on
   const file = join(root, path)
   const source = '# Auth\n## Tokens\nBody'
   await mkdir(join(root, '.shift'))
-  await writeFile(join(root, '.shift/BOARD.md'), BOARD)
-  await writeFile(join(root, '.shift/settings.toml'), 'schema_version = 4\ncommit = true\n[docs]\nsources = ["manual.md"]\n')
-  const rules = join(root, '.shift/SHIFT.md')
-  await writeFile(rules, 'Rules\n')
+  await writeFile(join(root, '.shift/board'), BOARD)
+  await writeFile(join(root, '.shift/settings.toml'), 'schema_version = 4\n[docs]\nsources = ["manual.md"]\n')
+  const rules = join(root, '.shift/map')
+  await applyText(root, 'map', 'Rules\n')
   await writeFile(file, source)
   const inspect = async () => JSON.parse(await edit(root, { action: 'prepare', path, full: true, details: true }))
   const annotate = (revision: string, replacement: string) =>
@@ -1122,7 +1005,7 @@ test('Shadow Docs projects private hints without Git and notifies each reader on
   expect(changed?.notice).not.toContain('Replacement hint')
   expect(changed?.text).toContain('Replacement hint')
   expect((await readWorkerContext(await project(root), changed?.watch))?.notice).toBe('')
-  expect(await readFile(rules, 'utf8')).toBe('Rules\n')
+  expect(await (await project(root)).store.read(rules)).toBe('Rules\n')
   await writeFile(file, '\0')
   await expect(inspect()).rejects.toThrow('UTF-8')
   const unreadable = await readWorkerContext(await project(root), changed?.watch)
@@ -1164,7 +1047,7 @@ test('Shadow Docs saves one canonical knowledge link even when given a short nam
   const { links } = await linkView(await project(root))
   expect(links).toHaveLength(1)
   expect(links[0]?.problem).toContain('Missing')
-  expect(await readMapped(await project(root), '.shift/SHIFT.md')).not.toContain('↳ experience:demo')
+  expect(await readMapped(await project(root), '.shift/map')).not.toContain('↳ experience:demo')
 })
 
 test('a Managed knowledge link keeps its ID when added again by its Shadow Docs address', async () => {
@@ -1181,7 +1064,7 @@ test('a Managed knowledge link keeps its ID when added again by its Shadow Docs 
   const again = await changeLink(await project(root), 'add', { ...row, section: 'Auth → Users' })
   expect(again).toMatchObject({ ...(first as object), section: 'Auth → Users' })
   expect((await linkView(await project(root))).links).toHaveLength(1)
-  expect((await readMapped(await project(root), '.shift/SHIFT.md'))?.match(/↳ experience:demo/g)).toHaveLength(1)
+  expect((await readMapped(await project(root), '.shift/map'))?.match(/↳ experience:demo/g)).toHaveLength(1)
   const p = await project(root)
   const map = (await sessionFiles(p)).find(file => file.name === 'map')!.text
   expect(map.indexOf('## Knowledge')).toBeLessThan(map.indexOf('## Documents'))
@@ -1235,7 +1118,7 @@ test('legacy archive-only addresses retire on delete, map refresh and failed rea
   await begin(root)
   await writeFile(join(root, '.shift/settings.toml'), 'schema_version = 4\n[docs]\nsources=["manual.md"]\n')
   await writeFile(join(root, 'manual.md'), '# Manual')
-  const file = 'knowledge/experience-api:v2.md'
+  const file = 'experience:api%3av2'
   const name = 'experience:api%3av2'
   const create = (marker: string) =>
     native.query<any>(root, { action: 'working-write', changes: { [file]: { text: EXPERIENCE_EDITS + '\n' + marker, revision: '' } } })[
@@ -1277,7 +1160,7 @@ test('names from a legacy knowledge list round-trip without shadowing an always 
     'knowledge/experience-edits.md',
     'knowledge/experience-a`b.md',
   ]
-  const originals = Object.fromEntries(files.map((file, i) => [file, { text: EXPERIENCE_EDITS + '\nEntry ' + i, revision: '' }]))
+  const originals = Object.fromEntries(files.map((file, i) => [agentName(file), { text: EXPERIENCE_EDITS + '\nEntry ' + i, revision: '' }]))
   native.query(root, { action: 'working-write', changes: originals })
   const list = await edit(root, { action: 'list' })
   const keys = list
@@ -1294,145 +1177,16 @@ test('names from a legacy knowledge list round-trip without shadowing an always 
   await expect(edit(root, { name: 'experience:..%2fletter' })).rejects.toThrow('Shift name')
 })
 
-test('loose aliases name the physical file without creating a second copy', async () => {
-  const root = await scratch('loose-aliases')
-  await mkdir(join(root, '.shift'))
-  await writeFile(join(root, '.shift/settings.toml'), 'schema_version = 4')
-  await writeFile(join(root, '.shift/board.md'), BOARD)
-  await writeFile(join(root, '.shift/OWNER.md'), 'none')
-  for (const [name, path] of [
-    ['board', '.shift/board.md'],
-    ['decisions', '.shift/OWNER.md'],
-  ]) {
-    expect(await edit(root, { name })).toStartWith('File-backed record: ' + path + '\n')
-  }
-})
-
-test('read-only glossary lookup needs no cache and editable revisions stay private', async () => {
-  const root = await scratch('glossary-cache')
-  execFileSync('git', ['init', '-q', root])
-  await mkdir(join(root, '.shift'))
-  await writeFile(join(root, '.shift/settings.toml'), 'schema_version = 4\ncommit=true\n[files]\nglossary="terms.md"\n')
-  const text = '## Entry\nMeans: a term'
-  await writeFile(join(root, 'terms.md'), text)
-  const read = TOOLS.find(t => t.name === 'shift_read')!
-  const sub = registerSub(await project(root))
-  expect(await sub.run(read, { name: 'glossary' })).toEqual({ result: text })
-  expect(await readdir(join(root, '.shift'))).not.toContain('documents.db')
-  expect(await edit(root, { name: 'glossary' })).toMatch(/^d-.*\n## Entry/)
-  execFileSync('git', ['check-ignore', '-q', '.shift/documents.db'], { cwd: root })
-})
-
 test('missing records without a session only suggest actions available to this reader', async () => {
   const root = await scratch('missing-records')
   await mkdir(join(root, '.shift'))
-  await writeFile(join(root, '.shift/settings.toml'), 'schema_version = 4\n[files]\nglossary = "GLOSSARY.md"\n')
+  await writeFile(join(root, '.shift/settings.toml'), 'schema_version = 4\n')
   expect(await edit(root, { action: 'list' }, '')).toBe('No current records.')
   const missing = await edit(root, { name: 'experience:demo' }, '')
   expect(missing).toContain('session identity')
   expect(missing).not.toMatch(/checkout|replace/)
   const name = 'glossary'
-  expect(await edit(root, { name }, '')).toContain('replace with revision="new", lines="all"')
-  const replacement = '## Hook\nMeans: Launch-time check'
-  await edit(root, { action: 'replace', name, revision: 'new', lines: 'all', replacement }, '')
-  expect(await readFile(join(root, 'GLOSSARY.md'), 'utf8')).toBe(replacement)
-})
-
-test('The project glossary follows the working copy, honors revisions and reaches each role only once', async () => {
-  const root = await scratch('project-glossary')
-  await begin(root)
-  const name = 'glossary'
-  const file = 'GLOSSARY.md'
-  expect((await project(root)).settings.files.glossary).toBe(file)
-  const source = '## Client\nMeans: The consumer'
-  const create = { action: 'replace', name, revision: 'new', lines: 'all', replacement: source }
-  const missing = await edit(root, { name })
-  expect(missing).toContain('replace with revision="new", lines="all"')
-  expect(missing).not.toContain('checkout')
-  await edit(root, create)
-  const revision = (await edit(root, { name })).split('\n')[0]
-  const p = await project(root, 'child')
-  const sub = registerSub(p)
-  const tool = TOOLS.find(row => row.name === 'shift_record')!
-  const read = TOOLS.find(row => row.name === 'shift_read')!
-  expect(await sub.run(tool, create)).toHaveProperty('deny')
-  expect(await sub.run(read, { name })).toMatchObject({ result: source })
-  const worker = registerSub(p, true)
-  const change = { ...create, revision, replacement: source + ' app' }
-  expect(await worker.run(tool, change)).toHaveProperty('result')
-  await expect(edit(root, change)).rejects.toThrow('Revision conflict')
-  expect(await readFile(join(root, file), 'utf8')).toBe(change.replacement)
-  await writeFile(
-    join(root, '.shift/settings.toml'),
-    'schema_version = 4\n[files]\nglossary = "GLOSSARY.md"\n[docs]\nsources = ["GLOSSARY.md"]\n',
-  )
-  const main = await project(root)
-  const files = await sessionFiles(main)
-  expect(files.filter(row => row.path === file).map(row => row.text)).toEqual([change.replacement])
-  expect(files.find(row => row.path === '.shift/SHIFT.md')?.text).not.toContain(file)
-  const watch = await readWorkerContext(main)
-  expect(watch?.text.split(change.replacement)).toHaveLength(2)
-  await writeFile(join(root, file), source)
-  const next = await readWorkerContext(await project(root), watch?.watch)
-  expect(next?.notice).toContain(name)
-  expect((await readWorkerContext(await project(root), next?.watch))?.notice).toBe('')
-}, 15000)
-
-test('a project glossary never follows a private link, even if it changes after the access check', async () => {
-  const root = await scratch('linked-glossary')
-  const path = 'GLOSSARY.md'
-  const target = join(root, path)
-  const letter = join(root, '.shift/letter.md')
-  await begin(root)
-  await writeFile(letter, 'Private words')
-  await writeFile(target, '## First\nMeans: A term')
-  const read = TOOLS.find(row => row.name === 'shift_read')!
-  const numbered = { path, numbered: true }
-  expect(
-    await read.run(
-      numbered,
-      main(() => project(root)),
-    ),
-  ).toEqual({ result: '1 | ## First\n2 | Means: A term' })
-  await rm(target)
-  await link(letter, target)
-  const blocked = async () => {
-    const p = await project(root)
-    expect((await readWorkerContext(p))?.text).not.toContain('Private words')
-    expect((await sessionFiles(p)).some(row => row.path === path)).toBe(false)
-    expect(await registerSub(p).run(read, { path })).toHaveProperty('deny')
-    expect(
-      await read.run(
-        numbered,
-        main(() => project(root)),
-      ),
-    ).toHaveProperty('deny')
-  }
-  await blocked()
-  if (process.platform === 'win32') return
-  await rm(target)
-  await writeFile(join(root, '.shift/misc.md'), 'Private words')
-  await symlink('.shift/misc.md', target)
-  await blocked()
-  await rm(target)
-  await writeFile(target, '## Public')
-  const p = await project(root)
-  const { read: original } = p.store
-  p.store.read = async file => {
-    if (file === target) {
-      await rm(target)
-      await symlink(letter, target)
-    }
-    return original(file)
-  }
-  expect(await registerSub(p).run(read, { path })).toHaveProperty('deny')
-}, 15000)
-
-test.skipIf(process.platform === 'win32')('a dangling glossary link occupies the project path on first start', async () => {
-  const root = await scratch('occupied-glossary')
-  await symlink('missing.md', join(root, 'GLOSSARY.md'))
-  await begin(root)
-  expect((await project(root)).settings.files.glossary).toBe('.shift/GLOSSARY.md')
+  expect(await edit(root, { name }, '')).toContain('session identity')
 })
 
 test('a fresh map points both readers to unresolved hints after the change notice leaves history', async () => {
@@ -1464,7 +1218,7 @@ test('a fresh map points both readers to unresolved hints after the change notic
   expect((await readWorkerContext(p, worker?.watch))?.notice).toContain('needs review')
   const fresh = await sessionSnapshot(p)
   const block = fresh.files.find(f => f.name === 'map')!.text
-  for (const text of [block, (await readWorkerContext(p))?.text, await readMapped(p, '.shift/SHIFT.md', undefined, 'worker')]) {
+  for (const text of [block, (await readWorkerContext(p))?.text, await readMapped(p, '.shift/map', undefined, 'worker')]) {
     expect(text).toContain('Hints to review: 1 · doc_outline')
     expect(text).not.toMatch(/Old advice|First policy|Second policy/)
   }
@@ -1641,14 +1395,14 @@ test('a Shadow pin quotes only verified source lines across roles, moves, review
   await expect(edit(root, { ...request, section: 'Steps' })).rejects.toThrow('unique virtual')
   expect(await registerSub(child, true).run(tool, request)).toHaveProperty('result')
   await expect(edit(root, request)).rejects.toThrow('Revision conflict')
-  const map = async () => (await sessionFiles(p)).find(row => row.path === '.shift/SHIFT.md')!.text
+  const map = async () => (await sessionFiles(p)).find(row => row.path === '.shift/map')!.text
   const shown = await map()
   const recipient = await readWorkerContext(child)
   for (const text of [
     shown,
     recipient!.text,
     (await readWorkerContext(child, undefined, { editShared: true }))!.text,
-    await readMapped(p, '.shift/SHIFT.md'),
+    await readMapped(p, '.shift/map'),
   ]) {
     expect(text).toMatch(/  - [a-z]+ Recovery\n/)
     expect(text).toContain('Recovery\n    pinned:\n    · Keep the verified backup.\n    · - Restore once.\n    · <!-- /shift:docs -->')
@@ -1700,7 +1454,7 @@ test('Short addresses span Shadow Docs and knowledge, survive folding and reject
       'schema_version = 4\n[docs]\nsources=["docs"]\n' + (exclude ? 'exclude=["docs/guide.md"]\n' : ''),
     )
   await shadow()
-  const map = async () => (await sessionFiles(await project(root))).find(f => f.path === '.shift/SHIFT.md')!.text
+  const map = async () => (await sessionFiles(await project(root))).find(f => f.path === '.shift/map')!.text
   const tool = async (name: string, raw: Record<string, unknown>) =>
     registerSub(await project(root, 'helper')).run(
       TOOLS.find(t => t.name === name)!,
@@ -1825,7 +1579,7 @@ async function addressing(name: string, path = 'docs/guide.md') {
     write: (text: string) => writeFile(file, text),
     read: (...ids: string[]) => tool('shift_read', { ids }),
     outline: (id?: string, page?: number) => tool('doc_outline', { ...(id ? { id } : { path }), page }),
-    map: async () => (await sessionFiles(await project(root))).find(f => f.path === '.shift/SHIFT.md')!.text,
+    map: async () => (await sessionFiles(await project(root))).find(f => f.path === '.shift/map')!.text,
     annotate: async (section: string, lines?: string) =>
       edit(root, {
         action: 'annotate',
@@ -1970,7 +1724,7 @@ test('link commands accept map names at both ends and match dotted paths even af
   expect(await edit(root, { link: topic.id })).toContain('experience:build → Build')
   const escaped = 'experience:a%09b'
   const key = 'knowledge/experience-a\tb.md'
-  native.query(root, { action: 'working-write', changes: { [key]: { text: EXPERIENCE_EDITS, revision: '' } } })
+  native.query(root, { action: 'working-write', changes: { [escaped]: { text: EXPERIENCE_EDITS, revision: '' } } })
   expect(() => cli('link', '.shift/' + key, 'Edits', path)).toThrow('knowledge name')
   const legacy = cli('link', escaped, 'Edits', path)
   expect(cli('link', escaped, 'Edits', path)).toEqual(legacy)
@@ -2432,7 +2186,7 @@ test('preparation and change notices omit issued addresses when Git no longer pr
   expect(notice?.notice).toContain(path + ' — Guide → Start — needs review')
   expect(notice?.notice).not.toContain('IDs ')
   for (const role of ['main', 'worker'] as const) {
-    const full = await readMapped(p, '.shift/SHIFT.md', undefined, role)
+    const full = await readMapped(p, '.shift/map', undefined, role)
     expect(full).toContain('Hints to review: 1 · doc_outline')
     expect(full).not.toContain('See details')
   }
@@ -2916,8 +2670,8 @@ test.skipIf(process.platform === 'win32')(
     const root = await scratch('source-access')
     const path = mechanismPath
     await mkdir(join(root, '.shift/knowledge'), { recursive: true })
-    await writeFile(join(root, '.shift/settings.toml'), 'schema_version = 4\ncommit = true\n[files]\nalways = ["extra.md"]\n')
-    await writeFile(join(root, path), mechanism)
+    await writeFile(join(root, '.shift/settings.toml'), 'schema_version = 4\n[files]\nalways = ["extra.md"]\n')
+    await applyText(root, mechanismName, mechanism)
     await writeFile(join(root, 'src.ts'), 'source')
     await writeFile(join(root, 'hidden.md'), 'internal')
     const binding = { path, reason: 'Checked the retry.', sources: [{ path: 'src.ts' }, { path: 'hidden.md' }] }
@@ -2999,7 +2753,7 @@ test('source bindings for runbook and experience topics stay outside the map and
     await edit(root, { action: 'replace', name, revision: 'new', lines: 'all', replacement: text })
     claims.push({ path: '.shift/knowledge/' + kind + '-build.md', section, reason, sources: [{ path: check }] })
   }
-  const map = async () => readMapped(await project(root), '.shift/SHIFT.md', undefined, 'worker')
+  const map = async () => readMapped(await project(root), '.shift/map', undefined, 'worker')
   await sessionFiles(await project(root))
   const before = await map()
   for (const draft of claims) {
@@ -3022,8 +2776,8 @@ test('a malformed last selection leaves earlier documents and their cache untouc
   const root = await scratch('selection-preflight')
   await mkdir(join(root, 'docs'))
   await mkdir(join(root, '.shift'))
-  await writeFile(join(root, '.shift/settings.toml'), 'schema_version = 4\ncommit=true\n[docs]\nsources=["docs"]\n')
-  await writeFile(join(root, '.shift/BOARD.md'), BOARD)
+  await writeFile(join(root, '.shift/settings.toml'), 'schema_version = 4\n[docs]\nsources=["docs"]\n')
+  await writeFile(join(root, '.shift/board'), BOARD)
   await writeFile(join(root, 'docs/first.md'), 'Original')
   const targets = [
     { path: 'docs/first.md', revision: 'stale', lines: '1', replacement: 'changed' },
@@ -3111,7 +2865,7 @@ test('record targets prepare changes before saving and isolate stale revisions',
     },
   )
   expect(result).toMatchObject({ result: expect.stringMatching(/2 updated, 0 failed\nboard r-.*\ndocs\/example.md d-/) })
-  expect(received).toEqual(['.shift/BOARD.md', path])
+  expect(received).toEqual(['.shift/board', path])
   expect(await readFile(join(root, path), 'utf8')).toContain('Updated')
   for (const invalid of [
     { name: board.name, revision },
@@ -3199,7 +2953,7 @@ test('A late inspection cannot authorize earlier advice, even with the current n
   const inspect = async () => JSON.parse(await edit(root, { action: 'inspect', path }))
   const annotate = (revision: string, replacement = 'Requires ENV.') =>
     edit(root, { action: 'annotate', path, section: 'Tests', revision, replacement })
-  const map = async () => (await sessionFiles(await project(root))).find(row => row.path === '.shift/SHIFT.md')!.text
+  const map = async () => (await sessionFiles(await project(root))).find(row => row.path === '.shift/map')!.text
   const read = async () =>
     TOOLS.find(t => t.name === 'shift_read')!.run(
       { ids: ['1b'] },
@@ -3451,7 +3205,7 @@ test('Shadow targets inspect selectively and commit all hints of a file in one r
   const tool = TOOLS.find(t => t.name === 'shift_record')!
   const run = (targets: unknown[]) =>
     tool.run({ action: 'annotate', targets }, { role: 'worker', editShared: true, project: () => project(root) })
-  expect(await run([file, { ...manual, path: '.shift/USER.md' }])).toHaveProperty('deny')
+  expect(await run([file, { ...manual, path: '.shift/decisions' }])).toHaveProperty('deny')
   expect((await prepare({ path, full: true }))[0].revision).toBe(first.revision)
   const invalid = await annotate({ ...file, hints: [description, setup, { ...setup, section: 'Guide → Setup' }] }, manual)
   expect(invalid).toContain('1 updated, 1 failed')
@@ -3645,16 +3399,16 @@ test('navigation preserves read splits for write receipts and checks a denied re
   expect(checks).toBe(1)
 })
 
-test('USER.md reuses the stored decisions, drafts and revision without exposing main rules to workers', async () => {
+test('SQLite keeps the stored decisions, drafts and revision without exposing main rules to workers', async () => {
   const root = await scratch('user-alias')
   await mkdir(join(root, '.shift'))
   await writeFile(join(root, '.shift/settings.toml'), 'schema_version = 4')
   const text = '- Personal\n  Permanent main\n- Shared\n  Permanent'
   const old = native.query<Record<string, { revision: string }>>(root, {
     action: 'working-write',
-    changes: { 'OWNER.md': { revision: '', text } },
+    changes: { decisions: { revision: '', text } },
   })
-  const revision = old['OWNER.md']?.revision
+  const revision = old['decisions']?.revision
   expect(await edit(root, { action: 'list' })).toBe('decisions ' + revision)
   expect(await edit(root, { name: 'decisions' })).toBe(revision + '\n' + text)
   const worker = (await readWorkerContext(await project(root)))?.text
@@ -3664,96 +3418,8 @@ test('USER.md reuses the stored decisions, drafts and revision without exposing 
   await writeFile(draft.path, 'none')
   await edit(root, { action: 'apply', name: 'decisions', revision })
   const stored = native.query<Record<string, { text: string }>>(root, { action: 'working-list' })
-  expect(Object.keys(stored)).toEqual(['OWNER.md'])
-  expect(stored['OWNER.md']?.text).toBe('none')
-})
-
-test('loose decisions import from the legacy name and stay at their original path', async () => {
-  const root = await scratch('user-import')
-  const legacy = join(root, '.shift/OWNER.md')
-  await mkdir(join(root, '.shift'))
-  await writeFile(join(root, '.shift/settings.toml'), 'schema_version = 4')
-  await writeFile(legacy, 'none')
-  const user = (await sessionFiles(await project(root))).find(row => row.path === '.shift/USER.md')
-  expect(user?.text).toBe('none')
-  expect(await edit(root, { action: 'import' })).toContain('decisions')
-  await applyText(root, 'decisions', '- Private\n  Permanent main')
-  expect(await readFile(legacy, 'utf8')).toBe('none')
-  expect(await readdir(join(root, '.shift'))).not.toContain('USER.md')
-  expect(await edit(root, { name: 'decisions' })).toContain('Private')
-})
-
-test('worker access checks the actual loose decisions file, including private link targets', async () => {
-  const root = await scratch('user-link')
-  const loose = join(root, '.shift/OWNER.md')
-  await mkdir(join(root, '.shift'))
-  await writeFile(join(root, '.shift/settings.toml'), 'schema_version = 4')
-  await writeFile(loose, '- Shared\n  Permanent')
-  expect((await readWorkerContext(await project(root)))?.text).toContain('Shared')
-  await rm(loose)
-  await writeFile(join(root, '.shift/letter.md'), 'Private letter content')
-  await symlink('letter.md', loose)
-  const p = await project(root)
-  expect((await readWorkerContext(p))?.text ?? '').not.toContain('Private letter content')
-  await expect(readMapped(p, '.shift/USER.md', undefined, 'worker')).rejects.toThrow()
-})
-
-test('a preexisting private USER.md extra stays separate from archived decisions', async () => {
-  const root = await scratch('private-extra')
-  await mkdir(join(root, '.shift'))
-  await writeFile(join(root, '.shift/USER.md'), 'Personal notes')
-  await writeFile(join(root, '.shift/settings.toml'), 'schema_version = 4\n[files]\nalways = [".shift/USER.md"]')
-  const text = '- Shared rule\n  Permanent\n- Main rule\n  Permanent main'
-  native.query(root, { action: 'working-write', changes: { 'OWNER.md': { revision: '', text } } })
-  const p = await project(root)
-  const files = await sessionFiles(p)
-  expect(files).toContainEqual({ path: '.shift/USER.md', text: 'Personal notes' })
-  expect(files.find(file => file.path === '.shift/OWNER.md')?.text).toContain('Main rule')
-  const worker = (await readWorkerContext(p))?.text
-  expect(worker).toContain('Shared rule')
-  expect(worker).not.toContain('Main rule')
-  expect(worker).not.toContain('Personal notes')
-  await expect(readMapped(p, '.shift/USER.md', undefined, 'worker')).rejects.toThrow()
-  expect(await readMapped(p, '.shift/OWNER.md', undefined, 'worker')).toContain('Shared rule')
-  expect(await edit(root, { name: 'decisions' })).toContain(text)
-  expect(await edit(root, { action: 'import' })).toContain('No new')
-  const { seen } = await changedRecords(p, null, 'other')
-  const saved = (await p.working!.all())['USER.md']!
-  await p.working!.put({ 'USER.md': { revision: saved.revision, text: text.replace('Shared rule', 'Amended rule') } }, '', 'CLI')
-  const next = await changedRecords(await project(root), seen, 'other')
-  expect(next.body).toContain('decisions')
-  expect(next.body).not.toContain('.shift/USER.md')
-  const settings = join(root, '.shift/settings.toml')
-  await writeFile(settings, 'schema_version = 4\nenabled = 2\n[files]\nalways = [".shift/USER.md"]')
-  const broken = await project(root)
-  expect(broken.problem).toBeTruthy()
-  expect((await readWorkerContext(broken))?.text ?? '').not.toContain('Personal notes')
-  await expect(readMapped(broken, '.shift/USER.md', undefined, 'worker')).rejects.toThrow()
-  await writeFile(settings, 'schema_version = 4\n[files]\nglossary = ".shift/USER.md"')
-  await writeFile(join(root, '.shift/USER.md'), 'Project terms')
-  const terms = await project(root)
-  expect(await sessionFiles(terms)).toContainEqual({ path: '.shift/USER.md', name: 'glossary', text: 'Project terms' })
-  expect(await edit(root, { name: 'glossary' })).toBe('File-backed record: .shift/USER.md\nProject terms')
-  expect(
-    await registerSub(terms).run(
-      TOOLS.find(t => t.name === 'shift_read')!,
-      { name: 'glossary' },
-    ),
-  ).toEqual({ result: 'Project terms' })
-  const shared = (await readWorkerContext(terms))?.text
-  expect(shared).toContain('Amended rule')
-  expect(shared).toContain('Project terms')
-  expect(shared).not.toContain('Main rule')
-  await writeFile(join(root, 'rules.md'), '- External rule\n  Permanent')
-  await writeFile(settings, 'schema_version = 4\n[files]\nowner = "rules.md"\nglossary = ".shift/USER.md"')
-  const configured = (await readWorkerContext(await project(root)))?.text
-  expect(configured).toContain('External rule')
-  expect(configured).toContain('Project terms')
-  await writeFile(settings, 'schema_version = 4\n[files]\nalways = [".shift/user.md"]')
-  await writeFile(join(root, '.shift/user.md'), 'Private lowercase')
-  const lower = await project(root)
-  expect(await sessionFiles(lower)).toContainEqual({ path: '.shift/user.md', text: 'Private lowercase' })
-  expect((await readWorkerContext(lower))?.text).not.toContain('Private lowercase')
+  expect(Object.keys(stored)).toEqual(['decisions'])
+  expect(stored['decisions']?.text).toBe('none')
 })
 
 test('only the exact pending hint can be cleared after a heading disappears', async () => {
@@ -4366,10 +4032,8 @@ test('mark checks follow the active record store and refuse stale map snapshots'
   )
   expect(result).toHaveProperty('deny', expect.stringContaining('changed'))
   expect(advanced).toBe(false)
-  await mkdir(join(root, '.shift/knowledge'), { recursive: true })
-  await writeFile(join(root, '.shift/BOARD.md'), BOARD)
-  await writeFile(join(root, '.shift/knowledge/experience-switch.md'), replacement.replace('active mode', 'current settings'))
-  await writeFile(join(root, '.shift/settings.toml'), 'schema_version = 4\ncommit=true\n')
+  await writeFile(join(root, '.shift/settings.toml'), 'schema_version = 4\n')
+  await applyText(root, name, replacement.replace('active mode', 'current settings'))
   expect(await edit(root, { annotation: '#1' })).toContain('changed')
   expect(await edit(root, { name })).toContain('current settings')
 }, 30000)
@@ -4589,33 +4253,6 @@ test('new knowledge checks real fields, command order and mechanism guidance bef
   expect(await edit(root, { name: 'mechanism:bare', numbered: true })).toContain('## Verification')
   const alternate = await create('mechanism:other', mechanism.replace('## Flow', '## How delivery works'))
   expect(alternate).not.toContain('## Flow')
-})
-
-test('legacy knowledge imports, accepts another topic edit and survives a shift', async () => {
-  const root = await scratch('old-authoring')
-  const base = join(root, '.shift')
-  await mkdir(join(base, 'knowledge'), { recursive: true })
-  await writeFile(join(base, 'BOARD.md'), BOARD)
-  await writeFile(join(base, 'USER.md'), 'none')
-  await writeFile(join(base, 'letter.md'), LETTER)
-  const settings = 'schema_version = 4\n[docs]\nsources=["manual"]\ntoc=true\n'
-  await writeFile(join(base, 'settings.toml'), settings)
-  const old = '---\nkind: experience\nabout: Cache\n---\n# Cache\n## Old\n### Retry\n**Why.**\n**Do.**\n## Another\nCheck the build.'
-  await writeFile(join(base, 'knowledge/experience-old.md'), old)
-  await edit(root, { action: 'import' })
-  const name = 'experience:old'
-  const revision = (await edit(root, { name })).split('\n')[0]
-  await edit(root, { action: 'replace', name, revision, find: 'Check the build.', replacement: 'Inspect the build.' })
-  const p = await project(root)
-  const accepted = await acceptShift(p, {
-    input: { after: 'wait', review: 'no_changes_needed' },
-    sessionId: 'first',
-    at: 1,
-  })
-  if ('deny' in accepted) throw Error(accepted.deny)
-  await settleShift(p, { shift: accepted.shift, before: 100, after: 1 })
-  expect(await edit(root, { name })).toContain(old.replace('Check the build.', 'Inspect the build.'))
-  expect(await readFile(join(base, 'settings.toml'), 'utf8')).toBe(settings)
 })
 
 test('helpers read selected cases and epics without receiving a case editor or a private board', async () => {
@@ -5245,22 +4882,22 @@ test('knowledge names alone cover loose, archived and legacy records without cha
     '---\nkind: experience\nabout: Build checks\n---\n# Build\n## Test\n### Verify\n**Why.** Cache.\n**Do.** Retry.',
   )
   await mkdir(join(root, '.shift/knowledge'), { recursive: true })
-  await writeFile(join(root, '.shift/knowledge/experience-edits.md'), EXPERIENCE_EDITS)
-  await writeFile(join(root, '.shift/knowledge/experience-100%.md'), EXPERIENCE_EDITS)
+  await applyText(root, 'experience:edits', EXPERIENCE_EDITS)
+  await applyText(root, 'experience:100%25', EXPERIENCE_EDITS)
   await writeFile(join(root, '.shift/knowledge/experience-api:v2.md'), EXPERIENCE_EDITS)
   expect(cli('records', '--knowledge')).toBe([name, 'experience:edits', 'experience:100%25'].sort().join('\n'))
   expect(JSON.parse(queryCli(root, true)('records', '--knowledge', '--json'))).toEqual(
     [name, 'experience:edits', 'experience:100%25'].sort(),
   )
-  native.query(root, { action: 'working-write', changes: { 'knowledge/experience-api:v2.md': { revision: '', text: EXPERIENCE_EDITS } } })
+  native.query(root, { action: 'working-write', changes: { 'experience:api%3av2': { revision: '', text: EXPERIENCE_EDITS } } })
   expect(cli('records', '--knowledge')).toContain('experience:api%3av2')
   expect(cli('document', 'experience:api%3av2')).toContain(EXPERIENCE_EDITS.trim())
   expect(cli('records', '--json')).toBe(before)
   expect(cli('document', name)).toContain('Retry.')
-  expect(() => cli('records', '--knowledge', 'BOARD.md')).toThrow('--knowledge alone')
+  expect(() => cli('records', '--knowledge', 'board')).toThrow('--knowledge alone')
 }, 30000)
 
-test('glossary places follow the active glossary across export and keep term boundaries and visibility', async () => {
+test('glossary places follow the active glossary and keep term boundaries and visibility', async () => {
   const { root, path, write } = await addressing('glossary-place')
   await write('# Guide\n## Start\nUse this term.')
   const cli = queryCli(root)
@@ -5278,7 +4915,7 @@ test('glossary places follow the active glossary across export and keep term bou
   const prepare = async (params: object) => JSON.parse(await edit(root, { action: 'prepare', ...params }))
   const save = async (params: object, revision: string) => edit(root, { action: 'annotate', ...params, revision })
   const preview = await prepare(mark)
-  expect(JSON.stringify(preview)).not.toContain('.shift/GLOSSARY.md')
+  expect(JSON.stringify(preview)).not.toContain('.shift/glossary')
   expect(preview.places[0]).toEqual({ name: 'glossary', section: 'Term' })
   expect(preview.added[0].excerpt).toContain('First meaning')
   await save(mark, preview.revision)
@@ -5305,30 +4942,20 @@ test('glossary places follow the active glossary across export and keep term bou
     expect(cli('map')).toContain('glossary → Term')
   }
   await check()
-  const pending = await prepare(mark)
-  const exportPlan = JSON.parse(cli('glossary-export', '--json'))
-  cli('glossary-export', '--revision', exportPlan.revision)
-  await expect(save(mark, pending.revision)).rejects.toThrow('Edit rejected')
-  await check()
-  expect(cli('annotations', '.shift/GLOSSARY.md')).toContain('No matching')
-  expect(await edit(root, { annotation: 'at', path: '.shift/GLOSSARY.md' })).toContain('No matching')
-  const file = join(root, 'GLOSSARY.md')
+  expect(() => cli('glossary-export')).toThrow()
   const editing = await prepare(whole)
-  await writeFile(file, glossary.replace('First', 'Different'))
+  await applyText(root, 'glossary', glossary.replace('First', 'Different'))
   await expect(save(whole, editing.revision)).rejects.toThrow('Edit rejected')
   expect(await edit(root, { annotation: 'review' })).toContain('2 annotations')
-  expect(await edit(root, { annotation: 'at', path: 'GLOSSARY.md' })).toContain('2 annotations')
+  expect(await edit(root, { annotation: 'at', name: 'glossary' })).toContain('2 annotations')
   expect(await edit(root, { path })).toContain('#1 (review)')
-  await writeFile(file, glossary)
+  await applyText(root, 'glossary', glossary)
   await check()
   for (const name of ['board', 'decisions', 'letter', 'map'])
     await expect(prepare({ ...mark, places: [{ name }] })).rejects.toThrow('knowledge')
-  await expect(prepare({ ...mark, places: [{ path: '.shift/GLOSSARY.md' }] })).rejects.toThrow('name')
+  await expect(prepare({ ...mark, places: [{ path: '.shift/glossary' }] })).rejects.toThrow('name')
   await expect(edit(root, { annotation: 'at', name: 'glossary', path })).rejects.toThrow('annotation')
-  await writeFile(
-    join(root, '.shift/settings.toml'),
-    'schema_version = 4\n[docs]\nsources=["docs"]\n[files]\nglossary="GLOSSARY.md"\nalways=["GLOSSARY.md"]\n',
-  )
+  await writeFile(join(root, '.shift/settings.toml'), 'schema_version = 4\n[docs]\nsources=[]\nexclude=["' + path + '"]\n')
   await expect(edit(root, { annotation: '#1' })).rejects.toThrow('unavailable')
   expect(await edit(root, { name: 'map', full: true })).not.toContain('Check both definitions.')
 }, 30000)
@@ -5379,57 +5006,6 @@ test('startup previews keep marked files unchanged when contents checks are enab
   expect(preview.map).toBe(delivered!.text)
 }, 30000)
 
-test('glossary export keeps an outstanding source check visible', async () => {
-  const { root, path, write } = await addressing('ux-glossary')
-  const cli = queryCli(root)
-  await write('# Setup\n## Delivery\nRead the release definition.')
-  await writeFile(join(root, '.shift/settings.toml'), 'schema_version = 4\n[docs]\nsources=["docs"]\n')
-  await applyText(root, 'glossary', '## Release\nMeans: The live build.\n')
-  const file = join(root, 'release.ts')
-  await writeFile(file, 'export const tag = "live"')
-  const mark = {
-    annotation: 'new',
-    places: [
-      { name: 'glossary', section: 'Release' },
-      { path, section: 'Setup → Delivery' },
-    ],
-  }
-  const preview = JSON.parse(await edit(root, { action: 'prepare', ...mark }))
-  await edit(root, { action: 'annotate', ...mark, revision: preview.revision })
-  const binding = {
-    path: '.shift/GLOSSARY.md',
-    section: 'Release',
-    sources: [{ path: 'release.ts' }],
-    reason: 'Compared the release channel with the term.',
-  }
-  const draft = await saveSources(await project(root), binding)
-  await saveSources(await project(root), binding, draft.revision)
-  const checks = () => JSON.parse(cli('sources', '--review', 'release.ts', '--json')).map((r: { state: string }) => r.state)
-  await writeFile(file, 'export const tag = "staging"')
-  const prior = JSON.parse(cli('sources', 'release.ts', '--json'))[0]
-  expect(checks()).toEqual(['review'])
-  const plan = JSON.parse(cli('glossary-export', '--json'))
-  expect(plan.checks).toBe(1)
-  cli('glossary-export', '--revision', plan.revision)
-  expect(cli('annotations', '--glossary')).toContain('#1')
-  expect(checks()).toEqual(['review'])
-  const after = JSON.parse(cli('sources', 'GLOSSARY.md', '--json'))
-  expect(after).toHaveLength(1)
-  expect(after[0]).toMatchObject({ path: 'GLOSSARY.md', reason: prior.reason, at: prior.at, sources: prior.sources, owner: prior.owner })
-  expect(JSON.parse(cli('sources', '.shift/GLOSSARY.md', '--json'))).toEqual([])
-  const read = () => edit(root, { name: 'glossary', section: 'Release' })
-  expect(await read()).toContain('Recheck sources for glossary → Release')
-  expect(await read()).toContain('[Annotations: #1]')
-  expect(await prepareShift(await project(root))).toContain('Sources: 1 changed')
-  const published = { ...binding, path: 'GLOSSARY.md' }
-  const rev = (await saveSources(await project(root), published)).revision
-  await saveSources(await project(root), published, rev)
-  expect(checks()).toEqual([])
-  expect(JSON.parse(cli('sources', '--json'))).toHaveLength(1)
-  await writeFile(file, 'export const tag = "another"')
-  expect(checks()).toEqual(['review'])
-}, 30000)
-
 test('keep a verified focus when another claim shares its symbol', async () => {
   const { root, path, write } = await addressing('ux-focus')
   await write('# Build\n## Alpha\nRun tool for stable.\n## Beta\nRun tool for preview.')
@@ -5459,169 +5035,16 @@ test('keep a verified focus when another claim shares its symbol', async () => {
   }
 }, 30000)
 
-async function glossaryChecks(label: string) {
-  const { root } = await addressing(label)
-  const cli = queryCli(root)
-  const settings = join(root, '.shift/settings.toml')
-  const original = 'schema_version = 4\n[docs]\nsources=["docs"]\n'
-  const active = original + '[files]\nglossary="GLOSSARY.md"\n'
-  await writeFile(settings, original)
-  const text = '## Release\nMeans: The live build.\n\n## Other\nMeans: Another build.\n'
+test('glossary bindings follow the internal term and ignore unrelated project files', async () => {
+  const { root } = await addressing('internal-term')
+  const text = '## Release\nMeans: The live build.\n'
   await applyText(root, 'glossary', text)
-  const target = join(root, 'GLOSSARY.md')
-  const code = join(root, 'release.ts')
-  await writeFile(code, 'export const channel = "live"')
-  const bind = async (path: string, section = 'Release', source = 'release.ts') => {
-    const data = { path, section, reason: 'Inspected ' + path, sources: [{ path: source }] }
-    const preview = await saveSources(await project(root), data)
-    await saveSources(await project(root), data, preview.revision)
-  }
-  const preview = () => JSON.parse(cli('glossary-export', '--json'))
-  const publish = (revision: string) => JSON.parse(cli('glossary-export', '--json', '--revision', revision))
-  const checks = () => JSON.parse(cli('sources', '--json'))
-  const prior = '.shift/GLOSSARY.md'
-  await bind(prior)
-  return { root, settings, original, active, text, target, code, bind, preview, publish, checks, prior, cli }
-}
-
-test('glossary export fences competing checks and keeps a matched term sensitive to later source edits', async () => {
-  const { root, preview, publish, checks, prior, bind, code, target, cli } = await glossaryChecks('export-current')
-  const outdated = preview()
-  await bind(prior, 'Other')
-  expect(() => publish(outdated.revision)).toThrow('Revision conflict')
-  await expect(readFile(target, 'utf8')).rejects.toThrow()
-  expect(publish(preview().revision).transferred).toBe(2)
-  expect(checks().map((row: { state: string }) => row.state)).toEqual(['match', 'match'])
-  await writeFile(code, 'export const channel = "preview"')
-  expect(JSON.parse(cli('sources', '--review', 'release.ts', '--json'))).toHaveLength(2)
-  const read = await registerSub(await project(root, 'reader')).run(
-    TOOLS.find(t => t.name === 'shift_read')!,
-    { name: 'glossary', section: 'Release' },
-  )
-  expect(read).toMatchObject({ result: expect.stringContaining('Recheck sources for glossary → Release') })
-  expect(preview()).toEqual({ selected: 'GLOSSARY.md', changed: false })
-}, 30000)
-
-test('glossary export recovers older checks only on explicit review of matching copies', async () => {
-  const { settings, active, target, code, text, preview, publish, checks, original, root, cli } = await glossaryChecks('export-legacy')
-  await writeFile(code, 'export const channel = "dev"')
-  await writeFile(target, text)
-  await writeFile(settings, original + '[files]\nglossary="terms.md"\n')
-  await writeFile(join(root, 'terms.md'), text)
-  expect(preview()).toEqual({ selected: 'terms.md', changed: false })
-  expect(checks()).toEqual([])
-  await writeFile(settings, active)
-  const plan = preview()
-  expect(plan).toMatchObject({ selected: 'GLOSSARY.md', changed: false, checks: 1, conflict: false })
-  expect(plan.source).toBeUndefined()
-  expect(checks()).toEqual([])
-  await writeFile(target, text.replace('live', 'different'))
-  expect(() => publish(plan.revision)).toThrow('Revision conflict')
-  expect(preview().conflict).toBe(true)
-  expect(() => publish(preview().revision)).toThrow('different content')
-  expect(checks()).toEqual([])
-  await writeFile(target, text)
-  expect(publish(preview().revision).transferred).toBe(1)
-  expect(await readFile(settings, 'utf8')).toBe(active)
-  expect(checks()).toMatchObject([{ state: 'review', path: 'GLOSSARY.md' }])
-  expect(JSON.parse(cli('sources', '--review', 'release.ts', '--json'))).toHaveLength(1)
-  expect(preview()).toEqual({ selected: 'GLOSSARY.md', changed: false })
-}, 30000)
-
-test('glossary export refuses duplicate owners and leaves both original claims intact', async () => {
-  const { settings, active, original, target, text, preview, publish, checks, bind, prior } = await glossaryChecks('export-collision')
-  await writeFile(target, text)
-  await writeFile(settings, active)
-  await bind('GLOSSARY.md')
-  const current = checks()
-  expect(preview().conflict).toBe(true)
-  expect(() => publish(preview().revision)).toThrow('conflicting glossary checks')
-  expect(checks()).toEqual(current)
-  await writeFile(settings, original)
-  expect(() => publish(preview().revision)).toThrow('conflicting glossary checks')
-  expect(await readFile(settings, 'utf8')).toBe(original)
-  expect(checks()).toMatchObject([{ path: prior, reason: 'Inspected ' + prior }])
-}, 30000)
-
-test('glossary export omits restricted sources and rechecks visibility on each preview', async () => {
-  const { root, prior, settings, original, preview, publish, checks, bind } = await glossaryChecks('export-filtered')
-  await writeFile(join(root, 'restricted.ts'), 'unavailable later')
-  await bind(prior, 'Other', 'restricted.ts')
-  const before = preview()
-  expect(before.checks).toBe(2)
-  await writeFile(settings, original + '[files]\nalways=["restricted.ts"]\n')
-  expect(() => publish(before.revision)).toThrow('Revision conflict')
-  const allowed = preview()
-  expect(allowed.checks).toBe(1)
-  expect(JSON.stringify(allowed)).not.toContain('restricted.ts')
-  expect(publish(allowed.revision).transferred).toBe(1)
-  expect(checks()).toMatchObject([{ section: 'Release', path: 'GLOSSARY.md' }])
-  expect(preview()).toEqual({ selected: 'GLOSSARY.md', changed: false })
-}, 30000)
-
-test('glossary export warns if its destination would hide a dependency', async () => {
-  const { target, text, prior, bind, preview, publish, checks } = await glossaryChecks('export-self')
-  await writeFile(target, text)
-  await bind(prior, 'Other', 'GLOSSARY.md')
-  const planned = preview()
-  expect(planned).toMatchObject({ checks: 2, conflict: true })
-  expect(() => publish(planned.revision)).toThrow('would become private')
-  expect(checks()).toHaveLength(2)
-}, 30000)
-
-test('glossary export refuses missing settings and preserves archived checks', async () => {
-  const { settings, preview, checks } = await glossaryChecks('export-default')
-  const text = await readFile(settings, 'utf8')
-  await rm(settings)
-  expect(preview).toThrow('started Shift project')
-  await expect(readFile(settings, 'utf8')).rejects.toThrow()
-  await writeFile(settings, text)
-  expect(checks()).toMatchObject([{ path: '.shift/GLOSSARY.md', state: 'match' }])
-}, 30000)
-
-test('glossary export rechecks private aliases after creating the destination', async () => {
-  const { root, settings, original, preview, publish, checks, prior } = await glossaryChecks('export-alias')
-  const config = original + '[files]\nalways=["extra.md"]\n'
-  await writeFile(settings, config)
-  const alias = join(root, 'extra.md')
-  await symlink('GLOSSARY.md', alias)
-  expect(() => publish(preview().revision)).toThrow('glossary selection')
-  expect(await readFile(settings, 'utf8')).toBe(config)
-  expect(checks()).toMatchObject([{ path: prior }])
-  await rm(alias)
-  expect(publish(preview().revision).transferred).toBe(1)
-  expect(checks()).toMatchObject([{ path: 'GLOSSARY.md' }])
-}, 30000)
-
-test('glossary export protects source history before copying or repairing', async () => {
-  const { root, settings, original, active, preview, publish, prior, target, text, checks } = await glossaryChecks('export-git')
-  execFileSync('git', ['init', '-q', root])
-  await writeFile(join(root, prior), text)
-  await writeFile(settings, original.replace('[docs]', 'commit=true\n[docs]'))
-  const ignore = join(root, '.gitignore')
-  await writeFile(ignore, '!.shift/history.db\n')
-  expect(() => publish(preview().revision)).toThrow('could not be excluded')
-  await expect(readFile(target, 'utf8')).rejects.toThrow()
-  expect(checks()).toMatchObject([{ path: prior }])
-  await writeFile(target, text)
-  await writeFile(settings, active.replace('[docs]', 'commit=true\n[docs]'))
-  expect(() => publish(preview().revision)).toThrow('could not be excluded')
-  expect(checks()).toEqual([])
-  await rm(ignore)
-  expect(publish(preview().revision).transferred).toBe(1)
-  expect(checks()).toMatchObject([{ path: 'GLOSSARY.md' }])
-}, 30000)
-
-test('glossary export rechecks source aliases resolved by the new file', async () => {
-  const { settings, original, prior, code, preview, publish, checks } = await glossaryChecks('export-source-alias')
-  await rm(code)
-  await symlink('GLOSSARY.md', code)
-  expect(checks()).toMatchObject([{ path: prior, state: 'review' }])
-  expect(() => publish(preview().revision)).toThrow('would become private')
-  expect(await readFile(settings, 'utf8')).toBe(original)
-  expect(checks()).toMatchObject([{ path: prior, state: 'review' }])
-  await rm(code)
-  await writeFile(code, 'export const channel = "dev"')
-  expect(publish(preview().revision).transferred).toBe(1)
-  expect(checks()).toMatchObject([{ path: 'GLOSSARY.md', state: 'review' }])
-}, 30000)
+  await writeFile(join(root, 'release.ts'), 'export const channel = "live"')
+  const binding = { path: '.shift/glossary', section: 'Release', reason: 'Checked release', sources: [{ path: 'release.ts' }] }
+  const preview = await saveSources(await project(root), binding)
+  await saveSources(await project(root), binding, preview.revision)
+  await writeFile(join(root, 'GLOSSARY.md'), 'Different')
+  expect((await sourceReports(await project(root)))[0]?.state).toBe('match')
+  await writeFile(join(root, 'release.ts'), 'changed')
+  expect((await sourceReports(await project(root)))[0]?.state).toBe('review')
+})

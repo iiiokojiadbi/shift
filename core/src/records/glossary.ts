@@ -1,7 +1,7 @@
 import { GLOSSARY_MAX_LINES } from '../layout'
 import { blocks, dated, overLimit } from '../markdown'
 
-// GLOSSARY.md: the project's own words, one article each, loaded whole into every session.
+// glossary: the project's own words, one article each, loaded whole into every session.
 //
 // ## Shift
 // Variants: shifts, shifted

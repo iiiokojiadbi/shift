@@ -17,7 +17,7 @@ import {
 } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { contentID } from '../records.mjs'
-import { documentFile } from './anchors.mjs'
+import { agentName, documentFile } from './anchors.mjs'
 
 export const format = 'shift-documents-v1'
 
@@ -162,23 +162,15 @@ export function shadowFile(root, path) {
 
 // Absence must be established independently of the visibility and read checks.
 // A link, unreadable component or directory is never proof of deletion.
-export function absentAddress(history, store, path, diskKnowledge) {
+export function absentAddress(history, store, path) {
   try {
-    const knowledge = path.startsWith('.shift/knowledge/')
-    // A legacy key with a colon has no permissible disk counterpart.
-    if (knowledge && path.includes(':')) return !store.working.get(path.slice(7))
-    if (knowledge && diskKnowledge !== true && !diskKnowledge?.includes(path) && store.working.get(path.slice(7))) return false
-    const file = physical(realpathSync(dirname(dirname(history))), path, !knowledge)
+    if (path.startsWith('.shift/knowledge/')) return !store.working.has(agentName(path.slice(7)))
+    const file = physical(realpathSync(dirname(dirname(history))), path, true)
     if (file) lstatSync(file)
   } catch (error) {
     return error.code === 'ENOENT'
   }
   return false
-}
-
-export function knowledgeContents(history, path) {
-  const file = physical(realpathSync(dirname(dirname(history))), path, false)
-  return file ? contents(file) : null
 }
 
 export const settingsPath = '.shift/settings.toml'

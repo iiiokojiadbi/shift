@@ -133,7 +133,7 @@ test('dates in names and ranges are found; versions and impossible days are not'
 })
 
 test('two glossary articles of one title clash', () => {
-  expect(checkGlossary('# Glossary\n\n## OAuth\nMeans: a.\n\n## OAuth\nMeans: b.\n', 'GLOSSARY.md')).toContain('in both')
+  expect(checkGlossary('# Glossary\n\n## OAuth\nMeans: a.\n\n## OAuth\nMeans: b.\n', 'glossary')).toContain('in both')
 })
 
 test("the map's opener is the mod's whole comment; a link decodes every escape and may sit in angle brackets", async () => {
@@ -173,7 +173,9 @@ test('settings: a key set twice, an unknown table, an empty item are refused; qu
   expect(parseSettings('schema_version = 4\n[docs]\nsources = ["docs,old", "x",]')).toMatchObject({
     settings: { docs: { sources: ['docs,old', 'x'] } },
   })
-  expect(parseSettings('schema_version = 4\n[files]\nowner = "./USER.md"')).toMatchObject({ settings: { files: { owner: 'USER.md' } } })
+  expect(parseSettings('schema_version = 4\n[files]\nalways = ["./banner.md"]')).toMatchObject({
+    settings: { files: { always: ['banner.md'] } },
+  })
   expect(parseSettings('schema_version = 4\n[docs]\nsources = ["."]')).toContain('inside the project')
 })
 
@@ -186,38 +188,31 @@ test("the map's opener is one comment; a reference may sit in angle brackets; an
   await expect(docOutline(project, '/elsewhere/guide.md')).rejects.toThrow('visible Shadow Docs path')
 })
 
-test('shift_setup writes nothing, names what is missing, and moves its paths where the settings put them', async () => {
+test('shift_setup writes nothing, names what is missing', async () => {
   const doc = '---\ndescription: d\n---\n# D\n\n## One\n'
   const project = await memoryProject(
-    { [`${R}/settings.toml`]: 'schema_version = 4\n[docs]\ntoc = true\n[files]\nowner = "USER.md"', [`${ROOT}/docs/d.md`]: doc },
+    { [`${R}/settings.toml`]: 'schema_version = 4\n[docs]\ntoc = true', [`${ROOT}/docs/d.md`]: doc },
     ROOT,
   )
   const report = await setupReport(project, null)
   expect(await project.store.read(`${ROOT}/docs/d.md`)).toBe(doc)
-  expect(report).toContain('USER.md (missing or unreadable)')
+  expect(report).toContain('board')
   expect(report).not.toContain('- `decisions` — ')
   expect(await project.store.read(`${ROOT}/USER.md`)).toBeNull()
-  expect(report).toContain('Moved by the settings: `.shift/USER.md` is at `USER.md` here.')
 })
 
-test('shift_setup: a file tag inside a record is no file; a moved record is named under the tree', async () => {
+test('shift_setup: a file tag inside a record is no file', async () => {
   const owner = '# Owner decisions\n\n```\n<file path="example.md">\n```\n'
-  const project = await memoryProject(
-    { [`${R}/settings.toml`]: 'schema_version = 4\n[files]\nowner = "rules/USER.md"', [`${ROOT}/rules/USER.md`]: owner },
-    ROOT,
-  )
+  const project = await memoryProject({ [`${R}/settings.toml`]: 'schema_version = 4', [`${R}/decisions`]: owner }, ROOT)
   const loaded = renderSessionFiles(await sessionFiles(project, { refresh: false }))
   expect(loaded).toContain('<shift-record name="decisions">\n' + owner.trim())
-  const legacy = loaded!.replace('<shift-record name="decisions">', '<file path="rules/USER.md">').replace('</shift-record>', '</file>')
-  expect(await setupReport(project, legacy)).toContain("This session's block matches them.")
   const report = await setupReport(project, loaded)
   expect(report).toContain("This session's block matches them.")
-  expect(report).toContain('Moved by the settings: `.shift/USER.md` is at `rules/USER.md` here.')
 })
 
 test('shift_setup names a file the block held that the settings no longer load, and no example inside a record', async () => {
-  const owner = '# Owner decisions\n\n```\n<file path=".shift/GLOSSARY.md">\n```\n'
-  const project = await memoryProject({ [`${R}/USER.md`]: owner, [`${ROOT}/extra.md`]: 'x' }, ROOT)
+  const owner = '# Owner decisions\n\n```\n<file path=".shift/glossary">\n```\n'
+  const project = await memoryProject({ [`${R}/decisions`]: owner, [`${ROOT}/extra.md`]: 'x' }, ROOT)
   const loaded = renderSessionFiles([...(await sessionFiles(project, { refresh: false })), { path: 'extra.md', text: 'x' }])
   const report = await setupReport(project, loaded)
   expect(report).toContain("Changed or removed since this session's block was read: `extra.md`.")

@@ -60,7 +60,7 @@ export async function docsReport(
       const issue = linkProblem(row, targets)
       if (issue)
         unresolved.push(
-          `- ${row.id}: ${issue} — ${recordLabel(row.file, settings.files)} → ${row.topic} / ${recordLabel(row.document, settings.files)} ${row.section}. Check sft links ${row.id}.`,
+          `- ${row.id}: ${issue} — ${recordLabel(row.file)} → ${row.topic} / ${recordLabel(row.document)} ${row.section}. Check sft links ${row.id}.`,
         )
     }
   }

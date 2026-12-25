@@ -241,7 +241,7 @@ const ROWS: readonly Row[] = [
         if ([raw.id, raw.path, raw.name].filter(v => v !== undefined).length > 1) return { deny: 'Use id, name or path.' }
         const target = raw.id === undefined ? undefined : (await addressTargets(project, [raw.id]))[0]
         if (target?.title && section !== undefined) return { deny: 'Use a section address alone.' }
-        const path = target?.path ?? (raw.name === undefined ? parsePath(raw, 'path') : recordPath(raw.name, project.settings.files))
+        const path = target?.path ?? (raw.name === undefined ? parsePath(raw, 'path') : recordPath(raw.name))
         if (path === null) return { deny: "path is the document, from the project's root." }
         if (raw.path !== undefined && knowledgePath(normalize(fromRoot(project.root, path)) ?? ''))
           return { deny: 'Use a knowledge name instead of its storage path.' }

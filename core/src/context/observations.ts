@@ -1,4 +1,4 @@
-import { DIR, isSaved } from '../layout'
+import { DIR, GLOSSARY, isSaved } from '../layout'
 import type { Project } from '../project/load'
 
 export const MOD_HOST = 'claude-code'
@@ -29,10 +29,7 @@ export async function observeContext(
   if (!settings.enabled || !session || !store.archive) return
   try {
     if (!(await store.exists(`${root}/${DIR}/workspace-id`))) return
-    await store.archive(
-      root,
-      JSON.stringify({ action: 'context-put', host, session, source, glossaryPath: settings.files.glossary, ...observation }),
-    )
+    await store.archive(root, JSON.stringify({ action: 'context-put', host, session, source, glossaryPath: GLOSSARY, ...observation }))
   } catch {
     // Observation failures must leave the host's output intact.
   }

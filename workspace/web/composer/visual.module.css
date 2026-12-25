@@ -165,7 +165,7 @@
   text-decoration: underline;
 }
 
-.canvas[data-owner] [role="textbox"] > ul > li + li {
+.canvas[data-decisions] [role="textbox"] > ul > li + li {
   margin-block-start: 6px;
 }
 .canvas .groupLabel {
@@ -220,7 +220,7 @@
   .canvas .groupLabel[data-has-cost] {
     padding-inline-end: 10.75rem;
   }
-  .canvas[data-owner="temporary"] .groupLabel[data-has-cost] {
+  .canvas[data-decisions="temporary"] .groupLabel[data-has-cost] {
     padding-inline-end: 6rem;
   }
 }
@@ -236,7 +236,7 @@
   white-space: nowrap;
   cursor: help;
 }
-.canvas[data-owner="temporary"] .cost {
+.canvas[data-decisions="temporary"] .cost {
   right: 0;
 }
 .cost::before {

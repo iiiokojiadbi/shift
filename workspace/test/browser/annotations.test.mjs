@@ -1,14 +1,15 @@
 import assert from 'node:assert/strict'
-import { readFile, writeFile } from 'node:fs/promises'
+import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { writeFixture } from '../../../core/test/project-fixture.ts'
 import { archiveCall } from '../../../storage/archive.mjs'
 import { test, workspace } from './fixture.mjs'
 
 test('nested notes share a heading and keep keyboard navigation across branches', async () => {
   const { page, cwd, url } = await workspace()
   const file = 'guide.md'
-  await writeFile(join(cwd, file), '# Guide\n## Settings\n### Read\nOpen\n### Save\nWrite\n## Other\n### Read\nInspect')
-  await writeFile(join(cwd, '.shift/settings.toml'), 'schema_version = 4\ncommit = true\n[docs]\nsources = ["guide.md"]')
+  await writeFixture(join(cwd, file), '# Guide\n## Settings\n### Read\nOpen\n### Save\nWrite\n## Other\n### Read\nInspect')
+  await writeFixture(join(cwd, '.shift/settings.toml'), 'schema_version = 4\n[docs]\nsources = ["guide.md"]')
   const call = request => archiveCall(join(cwd, '.shift/history.db'), { file, ...request })
   const { revision } = (await call({ action: 'shadow-inspect', prepare: true })).prepared
   await call({
@@ -51,8 +52,8 @@ test('Shadow Docs margin follows source blocks both ways, pauses for drafts and 
   const { page, cwd, url } = await workspace()
   const file = 'notes.md'
   const original = '# A\n## Repeat\n\nFirst\n\n# B\n## Repeat\n\nSecond\n\n'
-  await writeFile(join(cwd, file), original)
-  await writeFile(join(cwd, '.shift/settings.toml'), 'schema_version = 4\ncommit=true\n[docs]\nsources=["notes.md"]')
+  await writeFixture(join(cwd, file), original)
+  await writeFixture(join(cwd, '.shift/settings.toml'), 'schema_version = 4\n[docs]\nsources=["notes.md"]')
   const call = request => archiveCall(join(cwd, '.shift/history.db'), { file, ...request })
   const { revision } = (await call({ action: 'shadow-inspect', prepare: true })).prepared
   await call({
@@ -168,8 +169,8 @@ test('annotation lists and markers each take one Tab stop and restore keyboard f
   const file = 'notes.md'
   const summary = 'Long guidance including ' + 'an/unbroken/path/'.repeat(12)
   const source = '## Start\n\nFirst paragraph\n\n## Old\n\nWas here\n\n## Last\n\nRemember this line'
-  await writeFile(join(cwd, file), source)
-  await writeFile(join(cwd, '.shift/settings.toml'), 'schema_version = 4\ncommit=true\n[docs]\nsources=["notes.md"]')
+  await writeFixture(join(cwd, file), source)
+  await writeFixture(join(cwd, '.shift/settings.toml'), 'schema_version = 4\n[docs]\nsources=["notes.md"]')
   const call = request => archiveCall(join(cwd, '.shift/history.db'), { file, ...request })
   const { revision } = (await call({ action: 'shadow-inspect', prepare: true })).prepared
   await call({
@@ -180,7 +181,7 @@ test('annotation lists and markers each take one Tab stop and restore keyboard f
       { section: 'Old', text: 'Check this' },
     ],
   })
-  await writeFile(join(cwd, file), source.replace('Was here', 'Updated'))
+  await writeFixture(join(cwd, file), source.replace('Was here', 'Updated'))
   const updated = (await call({ action: 'shadow-inspect', prepare: true })).prepared
   await call({ action: 'shadow-pin', section: 'Remember', lines: '11', text: '', revision: updated.revision })
   await page.goto(url)
@@ -250,8 +251,8 @@ test('Escape and reopening a note keep the focused marker and long paragraphs in
   const { page, cwd, url } = await workspace()
   const file = 'guide.md'
   const paragraph = 'A paragraph of text that wraps as the page width changes. '.repeat(120)
-  await writeFile(join(cwd, file), paragraph + '\n\n## Middle\n\n' + paragraph)
-  await writeFile(join(cwd, '.shift/settings.toml'), 'schema_version = 4\ncommit=true\n[docs]\nsources=["guide.md"]')
+  await writeFixture(join(cwd, file), paragraph + '\n\n## Middle\n\n' + paragraph)
+  await writeFixture(join(cwd, '.shift/settings.toml'), 'schema_version = 4\n[docs]\nsources=["guide.md"]')
   const db = join(cwd, '.shift/history.db')
   const { revision } = (await archiveCall(db, { action: 'shadow-inspect', file, prepare: true })).prepared
   await archiveCall(db, { action: 'shadow-write', file, revision, section: 'Middle', text: 'Check the passage' })
@@ -287,8 +288,8 @@ test('a long margin follows the reading position and both kinds of table scroll 
   const table = '| Action | Source | Consumer | Test |\n|---|---|---|---|\n| Change | Code | Reader | Check |'
   const source =
     hints.map(item => '## ' + item.section + '\n\nText').join('\n\n') + '\n\n' + table + '\n\n' + table.replace('Code', '<kbd>Code</kbd>')
-  await writeFile(join(cwd, file), source)
-  await writeFile(join(cwd, '.shift/settings.toml'), 'schema_version = 4\ncommit=true\n[docs]\nsources=["guide.md"]')
+  await writeFixture(join(cwd, file), source)
+  await writeFixture(join(cwd, '.shift/settings.toml'), 'schema_version = 4\n[docs]\nsources=["guide.md"]')
   const call = request => archiveCall(join(cwd, '.shift/history.db'), { file, ...request })
   const { revision } = (await call({ action: 'shadow-inspect', prepare: true })).prepared
   await call({ action: 'shadow-annotate', revision, hints })

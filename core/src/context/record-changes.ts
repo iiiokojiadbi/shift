@@ -1,14 +1,14 @@
 import { addAddresses, type AddressNotices, addressSource, hasAddresses, knowledgePath } from '../documents/addresses'
 import { withMap } from '../documents/map-format'
-import { BOARD, BOARD_KEY, DIR, KNOWLEDGE, LEGACY_USER, LETTER, OWNER, SETTINGS } from '../layout'
+import { BOARD, DECISIONS, GLOSSARY, KNOWLEDGE, LETTER, MAP, SETTINGS } from '../layout'
 import { textFingerprint } from '../markdown'
 import { dirname, join } from '../paths'
 import { type Project } from '../project/load'
 import { readRecords } from '../project/store'
+import { budgetNotice, decisionSnapshot, type DecisionTotals } from '../records/decision-budget'
 import { recordLabel } from '../records/names'
-import { budgetNotice, ownerSnapshot, type OwnerTotals } from '../records/owner-budget'
 import { observeSources } from '../records/sources'
-import { checkLetter, checkWritten, ownerForSession } from '../records/validation'
+import { checkLetter, checkWritten, decisionsForSession } from '../records/validation'
 import { sourceOf } from '../records/working'
 import { contentCheck, describeChange, type OutlinePrint, outlinePrint } from './changes'
 
@@ -27,17 +27,16 @@ export type ConfirmedEdit = (path: string, current: string | null, previous: str
 
 export function recordFingerprint(project: Project, path: string, text: string): string {
   let observed = text
-  if (path === project.settings.files.shift) observed = withMap(text, '').trim()
+  if (path === MAP) observed = withMap(text, '').trim()
   return String(textFingerprint(observed))
 }
 
-export function recordPrint(project: Project, path: string, text: string, stamp: string, budget?: OwnerTotals) {
-  const files = project.settings.files
-  const body = path === files.owner ? ownerForSession(text, 'main') : path === files.shift ? withMap(text, '').trim() : text
+export function recordPrint(project: Project, path: string, text: string, stamp: string, budget?: DecisionTotals) {
+  const body = path === DECISIONS ? decisionsForSession(text, 'main') : path === MAP ? withMap(text, '').trim() : text
   return `${stamp}#${JSON.stringify({ ...outlinePrint(body, knowledgePath(path) && hasAddresses(project)), decisionBudget: budget })}#${recordFingerprint(project, path, text)}`
 }
 
-function priorOutline(entry: string): (OutlinePrint & { decisionBudget?: OwnerTotals }) | undefined {
+function priorOutline(entry: string): (OutlinePrint & { decisionBudget?: DecisionTotals }) | undefined {
   const start = entry.indexOf('#')
   const end = entry.lastIndexOf('#')
   if (start >= 0 && start < end) return JSON.parse(entry.slice(start + 1, end))
@@ -52,14 +51,6 @@ export async function changedRecords(
 ): Promise<{ seen: Seen; body: string | null }> {
   if (!project.settings.enabled) return { seen: seen ?? {}, body: null }
   // A new stamp alone is not a change: a file rewritten with the same text, or edited and put back, says nothing.
-  if (seen && Object.hasOwn(seen, `${DIR}/${BOARD_KEY}`) && !Object.hasOwn(seen, BOARD)) {
-    seen = { ...seen, [BOARD]: seen[`${DIR}/${BOARD_KEY}`] ?? '' }
-    delete seen[`${DIR}/${BOARD_KEY}`]
-  }
-  if (seen && project.settings.files.owner === OWNER && Object.hasOwn(seen, LEGACY_USER) && !Object.hasOwn(seen, OWNER)) {
-    seen = { ...seen, [OWNER]: seen[LEGACY_USER] ?? '' }
-    delete seen[LEGACY_USER]
-  }
   const check = contentCheck(seen)
   const now: Seen = Object.create(null)
   const changed: string[] = []
@@ -79,17 +70,17 @@ export async function changedRecords(
       if (was) now[path] = was
       continue
     }
-    let budget: OwnerTotals | undefined
-    if (path === project.settings.files.owner) {
+    let budget: DecisionTotals | undefined
+    if (path === DECISIONS) {
       const previous = priorOutline(was)
       const same = was.slice(at + 1) === recordFingerprint(project, path, text)
-      budget = same && previous?.decisionBudget ? previous.decisionBudget : await ownerSnapshot(project, text)
+      budget = same && previous?.decisionBudget ? previous.decisionBudget : await decisionSnapshot(project, text)
       if (seen && !same && budget) warning = budgetNotice(was ? previous?.decisionBudget : { main: 0, worker: 0 }, budget)
     }
     const entry = recordPrint(project, path, text, stamp, budget)
     now[path] = entry
     const hash = entry.slice(entry.lastIndexOf('#') + 1)
-    const generated = !was && path === project.settings.files.shift && withMap(text, '').trim() === withMap(null, '').trim()
+    const generated = !was && path === MAP && withMap(text, '').trim() === withMap(null, '').trim()
     if (seen !== null && was.slice(at + 1) !== hash && !generated) {
       changed.push(path)
       if (by !== 'agent' && !confirmed?.(path, text, was ? was.slice(at + 1) : undefined)) {
@@ -114,7 +105,7 @@ export async function changedRecords(
       ) {
         if (knowledgePath(path)) addresses.push({ index: -1, path, source: null, before: {} })
         if (by === 'agent' || confirmed?.(path, null, seen[path]?.split('#').pop())) continue
-        lines.push(`\`${recordLabel(path, project.settings.files)}\` was removed${by === 'other' ? ' outside your tools' : ''}.`)
+        lines.push(`\`${recordLabel(path)}\` was removed${by === 'other' ? ' outside your tools' : ''}.`)
       }
   }
   const sources = seen?.[':sources']
@@ -141,8 +132,8 @@ export async function changedRecords(
           before: priorOutline(seen?.[path] ?? '') ?? {},
         })
     }
-    if (external.has(path)) lines.push(`\`${recordLabel(path, project.settings.files)}\` ${external.get(path)}. Reread before editing.`)
-    if (problem !== null) lines.push(`\`${recordLabel(path, project.settings.files)}\`: ${problem}`)
+    if (external.has(path)) lines.push(`\`${recordLabel(path)}\` ${external.get(path)}. Reread before editing.`)
+    if (problem !== null) lines.push(`\`${recordLabel(path)}\`: ${problem}`)
   }
   await addAddresses(project, lines, addresses)
   if (warning) lines.push(warning)
@@ -152,7 +143,7 @@ export async function changedRecords(
 }
 
 function watchedFiles({ settings }: Project): Set<string> {
-  return new Set([BOARD, LETTER, SETTINGS, settings.files.owner, settings.files.glossary, settings.files.shift, ...settings.files.always])
+  return new Set([BOARD, LETTER, SETTINGS, DECISIONS, GLOSSARY, MAP, ...settings.files.always])
 }
 
 // Every file the record checks look at, by its path from the project's root, with its stamp: a listing per folder,

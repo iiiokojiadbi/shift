@@ -11,11 +11,11 @@ const tool = (name: string) => TOOLS.find(t => t.name === name)!
 const fixture = async () =>
   memoryProject(
     started({
-      [R + '/USER.md']: '- Hidden\n  Permanent main\n- Shared\n  Permanent worker',
-      [R + '/BOARD.md']: BOARD,
-      [R + '/letter.md']: LETTER,
-      [R + '/GLOSSARY.md']: 'Glossary marker',
-      [R + '/SHIFT.md']: '# Shared map',
+      [R + '/decisions']: '- Hidden\n  Permanent main\n- Shared\n  Permanent worker',
+      [R + '/board']: BOARD,
+      [R + '/letter']: LETTER,
+      [R + '/glossary']: 'Glossary marker',
+      [R + '/map']: '# Shared map',
     }),
   )
 
@@ -100,7 +100,7 @@ test('a restricted caller reads only shared material, with stable context until 
   expect(await sub.run(tool('shift_read'), { name: 'board' })).toHaveProperty('deny')
   expect(await sub.run(tool('shift_read'), { name: 'map' })).toHaveProperty('result', expect.stringContaining('# Shared map'))
   const first = await sub.context()
-  await project.store.write(R + '/GLOSSARY.md', 'Updated term')
+  await project.store.write(R + '/glossary', 'Updated term')
   const second = await sub.context(first?.memory)
   expect(second?.text).toBe(first?.text)
   expect(second?.notice).toContain('glossary')

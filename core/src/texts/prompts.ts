@@ -47,7 +47,7 @@ export const NOTE_KINDS = {
 export type NoteKind = keyof typeof NOTE_KINDS
 
 // What the engine's summarizer is told; the model never sees this framing.
-export function compactInstructions(shift: Pick<PendingShift, 'hold' | 'board' | 'owner' | 'dir'>): string {
+export function compactInstructions(shift: Pick<PendingShift, 'hold' | 'dir'>): string {
   return [
     'The agent is shifting: it continues this same work right after, from its own letter.',
     `Its board and saved letter (${shift.dir}) return after the shift. Preserve the reasoning behind the work without repeating these records.`,
@@ -181,7 +181,7 @@ export function renderHistoryEntry(entry: HistoryEntry) {
     : `<previous_letter shift="${entry.name}">\n${entry.letter.trim()}\n</previous_letter>`
 }
 
-// What the agent did before this stretch: a line per recent shift, oldest first, from its about.md.
+// What the agent did before this stretch: a line per recent shift, oldest first, from its about.
 export function renderRecent(recent: Recent): string {
   if (recent.entries.length === 0) return 'No earlier shifts.'
   const earlier = recent.total - recent.entries.length
@@ -318,11 +318,11 @@ export const NO_BOARD = `Shift is already running in this project, and it has no
 // A tool a harness still offers in a project the owner turned off.
 export const DISABLED = `Shift is off in this project: ${SETTINGS} has enabled = false.`
 
-export const NOT_IGNORED = `${DIR}/ could not be excluded from this project's git. Check the local exclude file and any overriding rules. Add "${DIR}/" to the project's .gitignore, or ask the user to set commit = true in ${SETTINGS}, and call again.`
+export const NOT_IGNORED = `${DIR}/ could not be excluded from this project's git. Check the local exclude file and any overriding rules. Add "${DIR}/" to the project's .gitignore and call again.`
 
 // The records were not ignored and the mod excluded them: told to the agent and to the owner.
 export const EXCLUDED = (file: string) =>
-  `${DIR}/ was not ignored by this project's git: the mod added "${DIR}/" to ${file}, which stays local. To commit the records with the project, the user sets commit = true in ${SETTINGS}.`
+  `${DIR}/ was not ignored by this project's git: the mod added "${DIR}/" to ${file}, which stays local.`
 
 export const OMP_SEPARATE_SHIFT = 'Shift not started: wait for other tools, including todo, to finish. Call shift directly and by itself.'
 

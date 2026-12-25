@@ -106,7 +106,7 @@ export function renderMap(
   ].join('\n')
 }
 
-// SHIFT.md with its map block replaced, or added at the end; a new file starts with a heading and a line on what it is.
+// Map rules with its map block replaced, or added at the end; a new file starts with a heading and a line on what it is.
 export function withMap(shift: string | null, map: string): string {
   if (shift === null) {
     return `# Shift\n\nHow this project keeps its knowledge. The rules are written on the user's word; the map below is the mod's.\n\n${map}\n`

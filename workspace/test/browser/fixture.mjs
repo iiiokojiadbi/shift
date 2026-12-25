@@ -1,12 +1,13 @@
 import { onTestFinished, test as browserTest } from 'bun:test'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { chromium } from 'playwright-core'
 import { outsideTerminalEnv } from '../../../adapters/npm/test/scratch.ts'
+import { writeFixture } from '../../../core/test/project-fixture.ts'
 import { startServer } from '../ready.mjs'
 
 const executablePath = process.env.SHIFT_TEST_BROWSER
@@ -29,8 +30,8 @@ export async function workspace(launch = {}) {
     SHIFT_WEB_PORT: undefined,
   }
   await mkdir(join(cwd, '.shift'))
-  await writeFile(join(cwd, '.shift/settings.toml'), 'schema_version = 4')
-  await writeFile(join(cwd, '.shift/board.md'), '# Project')
+  await writeFixture(join(cwd, '.shift/settings.toml'), 'schema_version = 4')
+  await writeFixture(join(cwd, '.shift/board'), '# Project')
   const run = (...args) => JSON.parse(execFileSync(process.execPath, [cli, ...args, '--json'], { cwd, env, encoding: 'utf8' }))
   await startServer(cwd, env)
   // A stalled animation frame in a shared browser can block every later test, even in a new context.

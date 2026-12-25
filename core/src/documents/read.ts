@@ -1,10 +1,10 @@
-import { KNOWLEDGE, knowledgeGroup } from '../layout'
+import { DECISIONS, GLOSSARY, KNOWLEDGE, knowledgeGroup, MAP } from '../layout'
 import { lineCount, sectionRange, shadowBoundaries, shadowMode } from '../markdown'
 import { basename, dirname, documentFile, fromRoot, isInside, normalize, resolvePath } from '../paths'
 import { type Project } from '../project/load'
 import { docRoots } from '../project/settings'
-import { agentName, knowledgeFile, recordLabel } from '../records/names'
-import { ownerForSession } from '../records/validation'
+import { knowledgeFile, recordLabel } from '../records/names'
+import { decisionsForSession } from '../records/validation'
 import { alwaysFiles, alwaysPath, excludedDoc, isDoc, mainKnowledge, readingPath, SHADOW_PATH_ERROR, workerAccess } from './access'
 import { addressSources } from './address-map'
 import {
@@ -101,7 +101,7 @@ export async function docOutline(
     const target = options.target
     function render(file?: FileAddresses) {
       const range = target?.title ? exactRange(source, target) : section ? sectionRange(text, section, shadowMode(path), hints) : undefined
-      const [title, ...details] = outlineRows(recordLabel(path, project.settings.files), shape, hints, range)
+      const [title, ...details] = outlineRows(recordLabel(path), shape, hints, range)
       const rows = details.map(row => row.text)
       function decorate(line: string, index: number) {
         const name = details[index]!.name
@@ -127,24 +127,20 @@ export async function docOutline(
   }
   if (page !== undefined || section || filter) throw Error('Outline options require Shadow Docs.')
   const canonical = normalize(path) ?? path
-  const map = canonical === project.settings.files.shift
+  const map = canonical === MAP
   if (!map && dirname(canonical) !== KNOWLEDGE && omitted(project.settings.docs.exclude, canonical))
     throw Error('Choose a document from the project map.')
   const text =
     map || worker
       ? await readMapped(project, map ? canonical : path, undefined, worker ? 'worker' : 'main')
       : await store.read(resolvePath(root, path))
-  if (text === null) return knowledgePath(path) ? `Record missing: ${recordLabel(path, project.settings.files)}.` : `No file at ${path}.`
+  if (text === null) return knowledgePath(path) ? `Record missing: ${recordLabel(path)}.` : `No file at ${path}.`
   const rows = outline(text).map(
     heading =>
       `${'  '.repeat(heading.level - 2)}${String(heading.line).padStart(5)}  ${heading.title}${heading.note === '' ? '' : ` - ${heading.note}`}`,
   )
 
-  return [
-    `${recordLabel(path, project.settings.files)} — ${lineCount(text)} lines`,
-    `  ${description(text) ?? 'no description'}`,
-    ...rows,
-  ].join('\n')
+  return [`${recordLabel(path)} — ${lineCount(text)} lines`, `  ${description(text) ?? 'no description'}`, ...rows].join('\n')
 }
 
 // Legacy names can contain characters forbidden in project paths. Accept
@@ -153,7 +149,7 @@ export async function archivedKnowledge(project: Project, path: string) {
   const working = project.working
   if (!working || !knowledgePath(path)) return
   const key = working.key(path)
-  if (!key || working.path(key) !== path || knowledgeFile(agentName(key)) !== key) return
+  if (!key || working.path(key) !== path || !knowledgeFile(key)) return
   return (await working.all())[key]
 }
 
@@ -170,11 +166,9 @@ export async function mappedSource(
     return { text, shadow: documentFile(requested, true) ? shadowMode(requested) : ('txt' as const), hints: undefined }
   }
   const path = readingPath(input)
-  const map = path === project.settings.files.shift
+  const map = path === MAP
   const allowed = role === 'worker' ? workerAccess(project) : undefined
-  const shared =
-    (role === 'worker' && path === project.settings.files.owner) ||
-    (path === project.settings.files.glossary && !!role && (await workerAccess(project)(path, false)))
+  const shared = (role === 'worker' && path === DECISIONS) || (path === GLOSSARY && !!role && (await workerAccess(project)(path, false)))
   const knowledge = dirname(path) === KNOWLEDGE
   if (knowledge && !knowledgeGroup(basename(path))) throw Error('Choose a knowledge name from the map.')
   if (knowledge && role !== 'worker' && path.includes(':')) {
@@ -189,7 +183,7 @@ export async function mappedSource(
     !isInside(path) ||
     /[\\:]/.test(path) ||
     path.includes('\0') ||
-    !documentFile(path, doc && !!docs.sources.length) ||
+    (!map && !shared && !documentFile(path, doc && !!docs.sources.length)) ||
     (allowed && !(await allowed(path, false))) ||
     (!map && !knowledge && !doc && !shared)
   ) {
@@ -200,9 +194,9 @@ export async function mappedSource(
   // A cursor can outlive the last manual path in a project without a stored map.
   const source = shadow ? (shadow[path]?.text ?? null) : ((await project.store.read(`${project.root}/${path}`)) ?? (map ? '' : null))
   if (shadow || knowledge) await observeAddressSource(project, path, source, shadow?.[path]?.hints, shadow?.[path]?.stamp)
-  if (source === null) throw new Error(shadow ? SHADOW_PATH_ERROR : `Not found: ${recordLabel(path, project.settings.files)}.`)
+  if (source === null) throw new Error(shadow ? SHADOW_PATH_ERROR : `Not found: ${recordLabel(path)}.`)
   const view = map ? await presentedMap(project, source, { allowed, agent: true, issued }) : undefined
-  const text = view?.text ?? (role && path === project.settings.files.owner ? ownerForSession(source, role) : source)
+  const text = view?.text ?? (role && path === DECISIONS ? decisionsForSession(source, role) : source)
   return {
     text,
     locations: view?.locations,
@@ -323,9 +317,7 @@ export async function addressedReads(
     const source = sources.get(path)!
     const lines = source.text.split('\n')
     const { first, after } = title ? exactRange(source, target) : { first: 0, after: undefined }
-    const label = [id + ' ' + recordLabel(path, project.settings.files), title, `lines ${first + 1}-${after ?? source.shape.lines}`]
-      .filter(Boolean)
-      .join(' — ')
+    const label = [id + ' ' + recordLabel(path), title, `lines ${first + 1}-${after ?? source.shape.lines}`].filter(Boolean).join(' — ')
     return {
       id,
       label,

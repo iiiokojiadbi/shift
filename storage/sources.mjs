@@ -4,8 +4,8 @@
 import { randomUUID } from 'node:crypto'
 import { lstatSync, realpathSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { anchorIndex, GLOSSARY, NAMES, parseSettings, projectGlossarySettings, SETTINGS, shadowMode } from './documents/anchors.mjs'
-import { checkSettings, glossaryText, replaceFile } from './documents/files.mjs'
+import { agentName, anchorIndex, GLOSSARY, shadowMode } from './documents/anchors.mjs'
+import { checkSettings, glossaryText } from './documents/files.mjs'
 import { contentID } from './records.mjs'
 import { openStore } from './store.mjs'
 
@@ -48,7 +48,7 @@ export function measurements() {
       return { hash: contentID(value), lines: lineLabel(first, after) }
     }
     if (!section && !lines) return { hash: contentID(text) }
-    const index = (file.anchors ??= anchorIndex(text, /\.mdx?$/.test(path) ? shadowMode(path) : 'txt'))
+    const index = (file.anchors ??= anchorIndex(text, path === GLOSSARY || /\.mdx?$/.test(path) ? shadowMode(path) : 'txt'))
     if (section && !index.unique(section)) throw Error('Missing or ambiguous heading path')
     const anchor = prior?.anchor ?? index.capture(section ?? '', lines)
     const hit = index.locate({ title: section ?? '', anchor, virtual: !!lines })
@@ -97,46 +97,13 @@ export function sourceIndex(store) {
   return (store?.proof(key) ?? []).map(({ id, path, section, sources, revision }) => ({ id, path, section, sources, revision }))
 }
 
-// Rebind existing proofs under the source writer lock. The copy is already
-// on disk. Never resample dependencies or certify the copy during export.
-export function selectGlossary(db, store, request) {
-  const { settings, source, bindings, selected, repair } = request
-  const root = realpathSync(dirname(dirname(db)))
-  const config = checkSettings(root, settings, conflict)
-  const parsed = parseSettings(settings ?? '')
-  const file = NAMES.glossary
-  if (typeof parsed === 'string' || (repair ? parsed.settings.files.glossary !== file : parsed.set.has('files.glossary')))
-    throw Error(conflict)
-  const stored = !parsed.settings.commit && store.working.get(file)
-  const text = stored ? stored.text : glossaryText(db, GLOSSARY)
-  if (!text || text !== source || glossaryText(db, file) !== source) throw Error(conflict)
-  const rows = store.proof(key) ?? []
-  const current = rows.filter(row => row.path === GLOSSARY || row.path === file).map(row => [row.id, row.revision])
-  if (JSON.stringify(current) !== JSON.stringify(bindings)) throw Error(conflict)
-  const ids = new Set(rows.map(row => row.id))
-  const move = new Set(selected)
-  const updated = rows.map(row => {
-    if (row.path !== GLOSSARY || !move.delete(row.id)) return row
-    const id = hash([file, row.section])
-    if (ids.has(id)) throw Error('Resolve the conflicting glossary checks before export.')
-    ids.add(id)
-    return { ...row, id, path: file, revision: randomUUID() }
-  })
-  if (move.size) throw Error(conflict)
-  if (selected.length) store.setProof(key, updated)
-  // If interrupted after replacing settings, the private bindings are
-  // still recoverable by previewing the already selected file again.
-  if (!repair && replaceFile(root, SETTINGS, config, settings, projectGlossarySettings(settings ?? ''), settings === null, false))
-    throw Error(conflict)
-  return { selected: file, changed: true, transferred: selected.length }
-}
-
 function record(store, db, path, section, internal, read) {
   if (path.startsWith('case:')) return caseText(db, path, section)
   if (internal) {
-    if (!path.startsWith('.shift/') || internal !== path.slice(7)) throw Error('Invalid record')
+    if (!path.startsWith('.shift/') || internal !== agentName(path.slice(7))) throw Error('Invalid record')
     return store?.working.get(internal)
   }
+  if (path.startsWith('.shift/')) return undefined
   return { text: read(path) }
 }
 

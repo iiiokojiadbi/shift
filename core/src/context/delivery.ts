@@ -8,7 +8,7 @@ import { fromRoot } from '../paths'
 import { archiveCall, deliveryStatus, missedShift, noticeId, readSaved } from '../project/archive'
 import { backupNotice } from '../project/backup'
 import type { Project } from '../project/load'
-import type { OwnerTotals } from '../records/owner-budget'
+import type { DecisionTotals } from '../records/decision-budget'
 import { readAbout } from '../shift/about'
 import { handBack } from '../shift/flows'
 import { type Loop, loopHint, loopOffer, waitingNote } from '../shift/loop'
@@ -118,7 +118,7 @@ export type Receipt = (
   path: string,
   before: string | null,
   after: string | null,
-  budget?: OwnerTotals,
+  budget?: DecisionTotals,
   navigation?: NavigationReceipt,
 ) => Promise<void>
 
@@ -129,7 +129,7 @@ export function acknowledgeWrite(
   before: string | null,
   after: string | null,
   fingerprint?: (text: string) => string,
-  budget?: OwnerTotals,
+  budget?: DecisionTotals,
   navigation?: NavigationReceipt,
 ): Looks {
   const previous = before === null ? undefined : recordFingerprint(project, path, before)
@@ -196,7 +196,7 @@ export async function beforeTool(courier: RecordCourier, immediate = false): Pro
   return outside.body === null ? [] : [{ kind: 'records', body: outside.body, observed: { base: outside.base, seen: outside.seen } }]
 }
 
-// Called only at an unassisted boundary. A shared or file-backed letter cannot prove authorship.
+// Called only at an unassisted boundary. A shared letter cannot prove authorship.
 export async function workingLetterHint(project: Project): Promise<string> {
   const w = project.working
   if (!w?.session || w.key(LETTER) !== NAMES.letter) return ''

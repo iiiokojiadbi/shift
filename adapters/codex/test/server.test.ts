@@ -1,9 +1,10 @@
 import { afterAll, beforeAll, expect, test } from 'bun:test'
 import { execFileSync, spawn } from 'node:child_process'
-import { mkdir, writeFile } from 'node:fs/promises'
+import { mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { BOARD, LETTER } from '../../../core/test/data'
+import { writeFixture } from '../../../core/test/project-fixture'
 import { historyRuntime } from '../../npm/test/native-history'
 import { cleanup, isolateClients, outsideTerminalEnv, scratch } from '../../npm/test/scratch'
 import { deferred, fields, type Packet, Requests, textInput } from '../protocol'
@@ -30,19 +31,19 @@ for (const scenario of ['continue', 'continue with steering', 'wait', 'wait with
       const records = join(project, '.shift')
       await Promise.all([mkdir(records, { recursive: true }), mkdir(home), mkdir(join(project, 'docs'), { recursive: true })])
       await Promise.all([
-        writeFile(join(records, 'letter.md'), LETTER),
-        writeFile(join(records, 'USER.md'), 'none'),
-        writeFile(join(records, 'board.md'), BOARD),
-        writeFile(join(records, 'SHIFT.md'), '# Shift\n\nKeep lessons here.\n'),
-        writeFile(join(records, 'settings.toml'), 'schema_version = 4\n[docs]\nsources = ["docs"]\n'),
-        writeFile(join(project, 'docs', 'guide.md'), '---\ndescription: Fixture document.\n---\n# Guide\n\n## First section\n'),
+        writeFixture(join(records, 'letter'), LETTER),
+        writeFixture(join(records, 'decisions'), 'none'),
+        writeFixture(join(records, 'board'), BOARD),
+        writeFixture(join(records, 'map'), '# Shift\n\nKeep lessons here.\n'),
+        writeFixture(join(records, 'settings.toml'), 'schema_version = 4\n[docs]\nsources = ["docs"]\n'),
+        writeFixture(join(project, 'docs', 'guide.md'), '---\ndescription: Fixture document.\n---\n# Guide\n\n## First section\n'),
       ])
       const checkLongMap = scenario === 'continue'
       if (checkLongMap) {
-        await writeFile(join(records, 'workspace-id'), crypto.randomUUID())
-        await writeFile(join(records, 'settings.toml'), 'schema_version = 4\n[docs]\nsources = ["docs"]\n')
+        await writeFixture(join(records, 'workspace-id'), crypto.randomUUID())
+        await writeFixture(join(records, 'settings.toml'), 'schema_version = 4\n[docs]\nsources = ["docs"]\n')
         const topics = Array.from({ length: 350 }, (_, i) => '## Topic ' + i + ' — Unicode navigation 🗺️ for a long document')
-        await writeFile(join(project, 'docs', 'manual.md'), ['# Reference', ...topics].join('\n'))
+        await writeFixture(join(project, 'docs', 'manual.md'), ['# Reference', ...topics].join('\n'))
       }
       const inputs: string[] = []
       const received = deferred<void>()
@@ -89,7 +90,7 @@ for (const scenario of ['continue', 'continue with steering', 'wait', 'wait with
           })
         },
       })
-      await writeFile(
+      await writeFixture(
         join(home, 'config.toml'),
         `model = "fixture"
 model_provider = "fixture"
@@ -144,7 +145,7 @@ trust_level = "trusted"
             throw new Error(`No shift: ${inputs.length} requests; ${messages.join('\n').slice(-1600)}; ${errors.join('').slice(-600)}`)
           }),
         ])
-        await writeFile(join(project, 'docs', 'guide.md'), '---\ndescription: Fixture document.\n---\n# Guide\n\n## Revised section\n')
+        await writeFixture(join(project, 'docs', 'guide.md'), '---\ndescription: Fixture document.\n---\n# Guide\n\n## Revised section\n')
         const ownerInput = { threadId, input: [textInput('Owner follow-up.')] }
         let owner: ReturnType<typeof rpc.call> | undefined
         if (scenario === 'continue with steering')

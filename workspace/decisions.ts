@@ -1,8 +1,8 @@
-import type { OwnerBudget } from '../core/src/records/owner-budget'
+import type { DecisionBudget } from '../core/src/records/decision-budget'
 import { decisionScope, type Recipient } from '../core/src/records/validation'
 
 export type { Recipient } from '../core/src/records/validation'
-// Both pages edit one revision of USER. Keep the title and the other page out of the editor.
+// Both pages edit one revision of decisions. Keep the title and the other page out of the editor.
 export type Duration = 'permanent' | 'temporary'
 interface Rule {
   text: string
@@ -52,7 +52,7 @@ function format(group: Group, write: (rule: Rule) => string) {
   return [group.heading, group.rules.map(write).join('\n')].filter(Boolean).join('\n\n')
 }
 
-export function groupCosts(source: string, page: Duration, budget?: OwnerBudget) {
+export function groupCosts(source: string, page: Duration, budget?: DecisionBudget) {
   if (!budget) return []
   return (
     parse(source)?.groups.flatMap((group, i) => (i === 0 || group.rules.some(rule => belongs(rule, page)) ? [budget.groups[i]] : [])) ?? []
@@ -101,7 +101,7 @@ export class DecisionError extends Error {
       problem === 'mixed'
         ? 'Choose a group recipient before adding to a mixed group.'
         : problem === 'legacy'
-          ? 'Convert the existing USER record before editing a category.'
+          ? 'Convert the existing decisions record before editing a category.'
           : problem === 'condition'
             ? `Supply an end condition for "${rule}".`
             : `Invalid decision "${rule}".`,

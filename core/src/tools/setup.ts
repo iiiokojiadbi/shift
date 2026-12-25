@@ -1,14 +1,14 @@
 import { sessionDoctrine } from '../context/instructions'
 import { sessionSnapshot } from '../context/session'
 import { docsReport } from '../documents/upkeep'
-import { MOD, SETTINGS } from '../layout'
+import { DECISIONS, MOD, SETTINGS } from '../layout'
 import { formatK } from '../markdown'
 import type { Project } from '../project/load'
 import { migrationChecks, migrationInventory } from '../project/migration'
 import { staleLayout } from '../project/privacy'
 import { DEFAULT_SETTINGS, SETTING_KEYS, settingValue } from '../project/settings'
 import { readRecords } from '../project/store'
-import { OWNER_HIGH, OWNER_REVIEW, ownerBudget } from '../records/owner-budget'
+import { decisionBudget, DECISIONS_HIGH, DECISIONS_REVIEW } from '../records/decision-budget'
 import { checkWork } from '../records/validation'
 import { GRAPH_LAYOUT } from '../texts/doctrine'
 import { fileBlock } from '../texts/prompts'
@@ -60,10 +60,8 @@ export async function setupReport(project: Project, loaded: string | null, level
       ? 'None: the records are in an older layout; see the Records section.'
       : 'No map, decisions or glossary yet.'
   const shown = settings.enabled ? doctrineChars : 0
-  const owner = files.some(f => f.path === settings.files.owner)
-    ? await project.store.read(`${project.root}/${settings.files.owner}`)
-    : null
-  const budget = owner ? await ownerBudget(project, owner) : null
+  const decisions = files.some(f => f.path === DECISIONS) ? await project.store.read(`${project.root}/${DECISIONS}`) : null
+  const budget = decisions ? await decisionBudget(project, decisions) : null
   const block = [
     ...(files.length === 0
       ? [none]
@@ -73,7 +71,7 @@ export async function setupReport(project: Project, loaded: string | null, level
     '',
     ...(budget
       ? [
-          `Decisions by role (${budget.estimated ? 'estimate' : 'o200k_base'}) — main ${budget.main}, worker ${budget.worker} tokens. Review at ${OWNER_REVIEW} and ${OWNER_HIGH}. Delivery stays complete.`,
+          `Decisions by role (${budget.estimated ? 'estimate' : 'o200k_base'}) — main ${budget.main}, worker ${budget.worker} tokens. Review at ${DECISIONS_REVIEW} and ${DECISIONS_HIGH}. Delivery stays complete.`,
           '',
         ]
       : []),
@@ -81,11 +79,6 @@ export async function setupReport(project: Project, loaded: string | null, level
       ? "This session's block matches them."
       : `Changed or removed since this session's block was read: ${stale.map(path => `\`${path}\``).join(', ')}. The block is read at a session's start and after each shift, so the changes reach it after the next shift or in a new session; use shift_read for the latest text.`,
   ].join('\n')
-  // The tree shows the records where they are by default; the settings may keep some elsewhere.
-  const moved = (['owner', 'glossary', 'shift'] as const)
-    .filter(key => settings.files[key] !== DEFAULT_SETTINGS.files[key])
-    .map(key => `\`${DEFAULT_SETTINGS.files[key]}\` is at \`${settings.files[key]}\` here`)
-
   return [
     `# The ${MOD} mod in this project`,
     '',
@@ -116,7 +109,6 @@ export async function setupReport(project: Project, loaded: string | null, level
     `## Files`,
     '',
     GRAPH_LAYOUT,
-    ...(moved.length === 0 ? [] : ['', `Moved by the settings: ${moved.join('; ')}.`]),
   ].join('\n')
 }
 

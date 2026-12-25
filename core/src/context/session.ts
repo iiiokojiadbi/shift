@@ -2,10 +2,11 @@ import { alwaysFiles, workerAccess } from '../documents/access'
 import { withMap } from '../documents/map-format'
 import { presentedMap, type ShadowPresentation } from '../documents/map-render'
 import { type ShadowIndex, shadowInventory, shadowMapIndex } from '../documents/scan'
+import { DECISIONS, GLOSSARY, MAP } from '../layout'
 import type { Project } from '../project/load'
 import { staleLayout } from '../project/privacy'
 import { recordLabel } from '../records/names'
-import { ownerForSession } from '../records/validation'
+import { decisionsForSession } from '../records/validation'
 import type { SessionFile } from '../types'
 import { workerChanges, type WorkerWatch } from './changes'
 import { workerContext, workerProfile } from './instructions'
@@ -131,31 +132,31 @@ async function sharedRecords(
   mode: 'observe' | 'map',
   { reuseFiles, contextOnly }: { reuseFiles?: boolean; contextOnly?: boolean },
 ): Promise<SessionSnapshot> {
-  const { store, root, settings } = project
+  const { store, root } = project
   const { snapshot, assets } = reuseFiles
     ? { snapshot: await shadowMapIndex(project, undefined, mode), assets: undefined }
     : await shadowInventory(project, mode)
-  const { shift, owner, glossary } = settings.files
+
   const extras = role === 'main' ? await alwaysFiles(project, undefined, true) : new Map<string, string>()
-  const paths = [...new Set([owner, glossary, shift, ...extras.keys()])]
+  const paths = [...new Set([DECISIONS, GLOSSARY, MAP, ...extras.keys()])]
   const loaded = await Promise.all(
     paths.map(async path => {
       if (allowed && !(await allowed(path, false))) return { path, text: null }
       const text = extras.get(path) ?? (await store.read(`${root}/${path}`))
       // A restored worker keeps its delivered files. Its watch compares only
       // the rules outside the map and the individual document fingerprints.
-      if (path === shift && snapshot && reuseFiles) return { path, text: withMap(text || null, '') }
-      if (path === shift)
+      if (path === MAP && snapshot && reuseFiles) return { path, text: withMap(text || null, '') }
+      if (path === MAP)
         return { path, ...(await presentedMap(project, text ?? '', { allowed, session: true, snapshot, assets, extras, contextOnly })) }
-      return { path, text: path === owner && text !== null ? ownerForSession(text, role) : text }
+      return { path, text: path === DECISIONS && text !== null ? decisionsForSession(text, role) : text }
     }),
   )
   const result: SessionFile[] = []
   for (const { path, text } of loaded) {
     if (text === null) continue
-    result.push(extras.has(path) ? { path, text } : { path, text, name: recordLabel(path, settings.files) })
+    result.push(extras.has(path) ? { path, text } : { path, text, name: recordLabel(path) })
   }
-  const map = loaded.find(row => row.path === shift)
+  const map = loaded.find(row => row.path === MAP)
   return {
     files: result,
     shadow: snapshot,

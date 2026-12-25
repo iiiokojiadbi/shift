@@ -1,7 +1,7 @@
 // The private bindings are independent of map rendering and short addresses.
 // Only a selected, visible claim can trigger a source check.
 import { sourceAccess, workerAccess } from '../documents/access'
-import { KNOWLEDGE } from '../layout'
+import { GLOSSARY, KNOWLEDGE } from '../layout'
 import { shadowBoundaries, shadowHeading, shadowMode } from '../markdown'
 import { isInside, normalize } from '../paths'
 import { archiveCall, hasArchive } from '../project/archive'
@@ -25,8 +25,7 @@ export type SourceReport = Omit<Binding, 'sources'> & {
 
 function claimAccess(p: Project) {
   const allowed = workerAccess(p)
-  return (path: string) =>
-    typeof path === 'string' && isInside(path) && normalize(path) === path && allowed(path, path !== p.settings.files.glossary)
+  return (path: string) => typeof path === 'string' && isInside(path) && normalize(path) === path && allowed(path, path !== GLOSSARY)
 }
 
 async function recordKey(p: Project, path: string) {
@@ -49,7 +48,7 @@ export async function hasSourceProof(p: Project, path: string) {
 }
 
 function navigationOwner(p: Project, path: string, section?: string) {
-  return !path.startsWith('case:') && path !== p.settings.files.glossary && (!!section || isMechanism(path))
+  return !path.startsWith('case:') && path !== GLOSSARY && (!!section || isMechanism(path))
 }
 
 export async function sourceReports(
@@ -97,7 +96,7 @@ export async function saveSources(p: Project, binding: Binding, revision?: strin
   }
   if (revision !== undefined) {
     if (!/^s-[0-9a-f]{64}$/.test(revision)) throw Error('Use the revision from a source preview.')
-    const kept = await keepRecordsOut(p, 'history')
+    const kept = await keepRecordsOut(p)
     if ('deny' in kept) throw Error(kept.deny)
   }
   return archiveCall<{ revision?: string; removed?: boolean }>(p, {
@@ -115,7 +114,7 @@ export function sourceLabel(row: SourceReport) {
 }
 
 function agentSourceLabel(p: Project, row: SourceReport) {
-  return recordLabel(row.path, p.settings.files) + (row.section ? ' → ' + row.section : '')
+  return recordLabel(row.path) + (row.section ? ' → ' + row.section : '')
 }
 
 export type ReadRange = { first: number; after?: number }
@@ -198,7 +197,7 @@ export async function sourceNotice(p: Project, path: string, text: string, range
             const next = outline.find(h => h.line > heading.line && h.level <= heading.level)
             after = next ? next.line - 1 : Infinity
           } catch {
-            warnings.add(recordLabel(path, p.settings.files) + ' (section not located)')
+            warnings.add(recordLabel(path) + ' (section not located)')
             continue
           }
         }
@@ -206,7 +205,7 @@ export async function sourceNotice(p: Project, path: string, text: string, range
       }
       warnings.add(agentSourceLabel(p, row))
     }
-    if (path !== p.settings.files.glossary && (ranges || path.startsWith(KNOWLEDGE + '/'))) {
+    if (path !== GLOSSARY && (ranges || path.startsWith(KNOWLEDGE + '/'))) {
       for (const { key, file, selection, lines, section, first } of selectedPoints(rows, ranges)) {
         const line = (section ? section + ' → ' : '') + file + (lines ? ' L' + lines : ' (recheck)') + (selection ? ' ' + selection : '')
         points.push({

@@ -18,13 +18,13 @@ export const commands = {
   ],
   'backup log': ['', 'List recent backup commits', 0, 0, 'backup log'],
   'backup diff': ['COMMIT', 'Inspect the changes introduced by a backup commit', 1, 1, 'backup diff abc1234'],
-  'backup read': ['NAME', 'Read a complete internal record and current revision before a revert', 1, 1, 'backup read BOARD.md'],
+  'backup read': ['NAME', 'Read a complete internal record and current revision before a revert', 1, 1, 'backup read board'],
   'backup revert': [
     'COMMIT NAME --revision REV',
     'Replace one current record with its saved text after reading its current revision',
     2,
     2,
-    'backup revert abc1234 BOARD.md --revision r-0000000000000012',
+    'backup revert abc1234 board --revision r-0000000000000012',
   ],
   'backup restore': [
     'BARE-REPO TARGET [COMMIT|shift/PROJECT-ID]',
@@ -100,7 +100,6 @@ export const commands = {
     'decisions temporary "Keep the old path" --group Storage --until "Migration is verified"',
   ],
   records: ['[NAME | --knowledge]', 'List or read current Shift records', 0, 1, 'records board'],
-  'glossary-export': ['[--revision REV]', 'Preview or export the glossary and its source checks to GLOSSARY.md', 0, 0, 'glossary-export'],
   glossary: ['', 'Read the project glossary', 0, 0, 'glossary'],
   'docs mentions': ['ID', 'Find a short address in visible private hints and locate its current target', 1, 1, 'docs mentions 125b'],
   'docs check': ['', 'Audit visible Shadow Docs, local links, heading paths and code fences', 0, 0, 'docs check'],
@@ -158,7 +157,7 @@ export function optionsFor(key) {
   if (key === 'source') return ['from', 'revision']
   if (key === 'docs review') return ['from', 'search']
   if (key === 'docs confirm') return ['from', 'reflow', 'revision']
-  if (key === 'backup revert' || key === 'glossary-export') return ['revision']
+  if (key === 'backup revert') return ['revision']
   if (key === 'case item') return ['revision', 'check', 'uncheck', 'delete']
   if (key === 'idea item') return ['revision', 'delete']
   if (key === 'case comment') return ['reply', 'revision', 'from']
@@ -199,20 +198,7 @@ const sections = [
   ['IDEAS', ['idea list', 'idea show', 'idea create', 'idea edit', 'idea item', 'idea delete', 'idea save']],
   [
     'PROJECT KNOWLEDGE',
-    [
-      'records',
-      'glossary',
-      'glossary-export',
-      'decisions',
-      'map',
-      'document',
-      'annotations',
-      'sources',
-      'source',
-      'links',
-      'link',
-      'unlink',
-    ],
+    ['records', 'glossary', 'decisions', 'map', 'document', 'annotations', 'sources', 'source', 'links', 'link', 'unlink'],
   ],
   ['SHADOW DOCS', ['docs check', 'docs mentions', 'docs review', 'docs confirm']],
   ['PRIVATE BACKUPS', Object.keys(commands).filter(key => key.startsWith('backup '))],
@@ -316,11 +302,6 @@ export function help(key = '') {
   ].join('\n')
 }
 const examples = {
-  'glossary-export': [
-    'Preview first. After review, run sft glossary-export --revision REV.',
-    'For an earlier export, preview again to find private checks. Transfer them only after comparing both copies.',
-    'Moving checks keeps the original evidence. Use sft sources --review GLOSSARY.md after export.',
-  ],
   sources: [
     'sft sources --review experience:build ./src/check.ts',
     'A match only compares selected evidence. Verify the claim before relying on it.',
@@ -396,7 +377,7 @@ const examples = {
   ],
   decisions: [
     'sft decisions permanent --group Storage --recipient main',
-    'Read and revise the working USER.md with shift_record, or edit its configured file.',
+    'Read decisions with shift_read and revise them with shift_record.',
   ],
   document: ['In an agent session use shift_read for mapped files and shift_record for internal records.'],
 }

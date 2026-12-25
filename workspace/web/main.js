@@ -1,6 +1,6 @@
 import '@ui-sdk/core/web.css'
 import { createSignal } from 'solid-js'
-import { KNOWLEDGE_GROUPS, knowledgeGroup, NAMES, recordName, storageName } from '../../core/src/layout'
+import { KNOWLEDGE_GROUPS, knowledgeGroup, NAMES } from '../../core/src/layout'
 import { agentName } from '../../core/src/records/names'
 import { isMechanism } from '../../core/src/records/validation'
 import { configure, t } from './i18n'
@@ -52,7 +52,7 @@ let known = [],
   filters = {}
 const mapPath = 'map?view=index'
 const recordTabs = new Map([
-  [NAMES.shift, ['board', 'projectMap']],
+  [NAMES.map, ['board', 'projectMap']],
   [NAMES.glossary, ['book', 'projectGlossary']],
   [NAMES.board, ['tasks', 'projectBoard']],
 ])
@@ -330,7 +330,7 @@ function sidebar() {
   }
   const entries = records.map(({ name }) => {
     const [symbol, label] = recordTabs.get(name)
-    const item = tab(name === NAMES.shift ? 'map' : name, name, symbol)
+    const item = tab(name === NAMES.map ? 'map' : name, name, symbol)
     item.dataset.record = name
     localize(item, () => {
       item.title = t(label)
@@ -359,9 +359,9 @@ function sidebar() {
     ...groups,
     tab('code', 'codeMap', 'code'),
     group('decisions', () => t('decisions'), 'shield', [
-      tab('builtins', 'ownerBuiltIn', 'lock'),
-      tab('decisions', 'ownerPermanent', 'check'),
-      tab('temporary', 'ownerTemporary', 'history'),
+      tab('builtins', 'decisionBuiltIn', 'lock'),
+      tab('decisions', 'decisionPermanent', 'check'),
+      tab('temporary', 'decisionTemporary', 'history'),
     ]),
   )
 }
@@ -485,7 +485,7 @@ let sizeRole = 'main'
 const sizeReports = new Map()
 function sectionPath(key) {
   if (key === 'map') return mapPath
-  if (recordTabs.has(key)) return `records?id=${encodeURIComponent(storageName(key))}`
+  if (recordTabs.has(key)) return `records?id=${encodeURIComponent(key)}`
   if (key === 'temporary') return 'decisions'
   if (key === 'journal') return 'contexts'
   return key === 'archive' ? `${boardPath}&archive=true` : boards.includes(key) ? boardPath : key
@@ -500,8 +500,28 @@ async function activate(id) {
     dismissMenu()
     return
   }
-  const saved = recordName(opened.get(id))
-  const key = saved && (!saved.endsWith('.md') || recordTabs.has(saved)) ? saved : 'cases'
+  const saved = opened.get(id)
+  const key =
+    saved &&
+    (recordTabs.has(saved) ||
+      boards.includes(saved) ||
+      [
+        'builtins',
+        'contexts',
+        'decisions',
+        'temporary',
+        'journal',
+        'sizes',
+        'instructions',
+        'ideas',
+        'settings',
+        'history',
+        'backup',
+        'code',
+        'usage',
+      ].includes(saved))
+      ? saved
+      : 'cases'
   const path = suffix => `project/${id}/${suffix}`
   // Do not change the active project or its handlers while the next view is loading.
   const section = sectionPath(key)
@@ -532,9 +552,7 @@ async function activate(id) {
 function readIndex(data) {
   // A server still running the previous package returns just the map.
   const map = typeof data === 'string' ? data : data?.map
-  records =
-    data?.records?.map(item => ({ ...item, name: recordName(item.name) })).filter(item => recordTabs.has(item.name)) ??
-    (map ? [{ name: NAMES.shift }] : [])
+  records = data?.records?.filter(item => recordTabs.has(item.name)) ?? (map ? [{ name: NAMES.map }] : [])
   glossaryPath = data?.glossaryPath ?? records.find(item => item.name === NAMES.glossary)?.path
   const paths = new Set(records.map(item => item.path))
   const files = mapLinks(map || '', data?.labels, data?.related).filter(item => item.path && !item.section && !paths.has(item.path))
@@ -671,7 +689,7 @@ function render(key, section, data, etag) {
         if (target === 'document') return sizeDocument(path)
         const file = records.find(record => record.path === path)
         if (!file) throw Error(t('recordUnavailable'))
-        const key = file.name === NAMES.shift ? 'map' : file.name
+        const key = file.name === NAMES.map ? 'map' : file.name
         const map = key === 'map'
         return detail(
           'sizes',
@@ -763,7 +781,7 @@ function workingCopy(data, path, key) {
       topic: data.topic,
       hints: data.hints,
       path: endpoint(path ? `document?id=${encodeURIComponent(path)}` : 'decisions'),
-      owner: path ? undefined : key === 'temporary' ? 'temporary' : 'permanent',
+      decisions: path ? undefined : key === 'temporary' ? 'temporary' : 'permanent',
       guard: views.guard,
     },
   }

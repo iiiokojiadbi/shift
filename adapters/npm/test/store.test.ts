@@ -66,6 +66,6 @@ test('map and edit observation skip ancestor links and independent directory ali
   expect(await docStamps(await projectAt(root))).toEqual({})
   await mkdir(join(root, '.shift'))
   await writeFile(join(root, '.shift/settings.toml'), 'schema_version = 4')
-  await writeFile(join(root, '.shift/board.md'), '## Goal\n\nnone\n\n## Current focus\n\nnone\n')
+  await writeFile(join(root, '.shift/board'), '## Goal\n\nnone\n\n## Current focus\n\nnone\n')
   expect(Object.keys(await docStamps(await projectAt(root))).sort()).toEqual(expected)
 })

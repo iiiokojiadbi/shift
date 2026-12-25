@@ -6,12 +6,12 @@ import { diffArrays } from 'diff'
 import { createSignal, onSettled, Show } from 'solid-js'
 import { exactHeadingRange } from '../../../core/src/documents/read'
 import { sectionRange, type ShadowHints, shadowMode } from '../../../core/src/markdown'
+import { budgetLevel, type DecisionBudget } from '../../../core/src/records/decision-budget'
 import type { MechanismStatus } from '../../../core/src/records/mechanisms'
-import { budgetLevel, type OwnerBudget } from '../../../core/src/records/owner-budget'
 import { decisionPage, type Duration, groupCosts, permanentRecipients, type Recipient, saveDecisionPage } from '../../decisions'
 import { slug } from '../../heading-slug'
 import { knowledgeTopicRange, marginNotes } from '../../navigation'
-import { checkDecisionBlocks, ownerError } from '../composer/owner'
+import { checkDecisionBlocks, decisionError } from '../composer/decisions'
 import { Visual } from '../composer/visual'
 import { date, t } from '../i18n'
 import { fragment } from '../markdown'
@@ -34,8 +34,8 @@ interface Reader {
   follow?: (href: string) => Promise<void>
   edit?: {
     path: string
-    owner?: Duration
-    budget?: OwnerBudget
+    decisions?: Duration
+    budget?: DecisionBudget
     sourceFile?: boolean
     addressHeading?: string
     range?: ReturnType<typeof sectionRange>
@@ -217,10 +217,10 @@ function TextView(props: Reader) {
     ) : (
       article(props)
     )
-  const owner = edit.owner
+  const decisions = edit.decisions
   const mode = !!(edit.shadow || edit.sourceFile) && shadowMode(props.path ?? '')
   const sourceEditor = mode === 'txt' || mode === 'mdx'
-  let ownerEditor: Editor | undefined
+  let decisionEditor: Editor | undefined
   let original = props.text
   let revision: string | undefined = edit.revision
   function currentSection(hints?: ShadowHints) {
@@ -238,12 +238,12 @@ function TextView(props: Reader) {
     }
   }
   let part = edit.range ? excerpt(original, edit.range) : currentSection(edit.hints)
-  const initial = owner ? decisionPage(original, owner) : (part?.text ?? original)
+  const initial = decisions ? decisionPage(original, decisions) : (part?.text ?? original)
   if (initial === null)
     return (
       <>
-        <p role="alert">{t('ownerLegacy')}</p>
-        {owner === 'permanent' && article(props)}
+        <p role="alert">{t('decisionLegacy')}</p>
+        {decisions === 'permanent' && article(props)}
       </>
     )
   const [points, setPoints] = createSignal(props.code)
@@ -290,7 +290,7 @@ function TextView(props: Reader) {
   const [busy, setBusy] = createSignal(false)
   const [problem, setProblem] = createSignal('')
   const [discard, setDiscard] = createSignal(false)
-  const readRecipients = () => (owner === 'permanent' ? permanentRecipients(original) : undefined)
+  const readRecipients = () => (decisions === 'permanent' ? permanentRecipients(original) : undefined)
   const [originalRecipients, setOriginalRecipients] = createSignal(readRecipients())
   const [budget, setBudget] = createSignal(edit.budget)
   const [audience, setAudience] = createSignal<(Recipient | null)[] | undefined>(originalRecipients()?.flat())
@@ -313,8 +313,8 @@ function TextView(props: Reader) {
   })
   async function save() {
     if (!edit || busy() || !dirty()) return
-    if (ownerEditor) {
-      const message = checkDecisionBlocks(ownerEditor)
+    if (decisionEditor) {
+      const message = checkDecisionBlocks(decisionEditor)
       if (message) {
         setProblem(message)
         return
@@ -324,11 +324,11 @@ function TextView(props: Reader) {
     let text = value()
     try {
       if (sourceEditor) text = sourceText(base(), text, original)
-      if (owner) {
-        const order = ownerEditor?.state.doc.content.content
+      if (decisions) {
+        const order = decisionEditor?.state.doc.content.content
           .filter(node => node.type.name === 'heading' && node.attrs.level === 2)
           .map(node => node.attrs.originalGroup)
-        text = saveDecisionPage(original, owner, text, audience(), order)
+        text = saveDecisionPage(original, decisions, text, audience(), order)
       }
       const selectedEdit = part && (edit.addressHeading || edit.topic || edit.range) ? text : undefined
       if (part) text = part.replace(text)
@@ -353,15 +353,15 @@ function TextView(props: Reader) {
           part = { ...part, text: selectedEdit, after: part.after + selectedEdit.split('\n').length - part.text.split('\n').length }
         else part = currentSection(result.hints)
       }
-      const saved = owner ? decisionPage(original, owner) : (part?.text ?? original)
+      const saved = decisions ? decisionPage(original, decisions) : (part?.text ?? original)
       const next = saved ?? value()
       setBase(next)
       restore(next)
       setNotes(savedNotes(result.hints, next))
     } catch (error) {
       if (error instanceof Error && error.message.startsWith('Revision conflict')) throw Error(t('documentConflict'))
-      if (edit.owner && error instanceof Error) {
-        const message = ownerError(error, text)
+      if (edit.decisions && error instanceof Error) {
+        const message = decisionError(error, text)
         if (message !== error.message) {
           setProblem(message)
           return
@@ -394,7 +394,7 @@ function TextView(props: Reader) {
         frame = el
       }}
       class={styles.reader}
-      data-decision-editor={owner}
+      data-decision-editor={decisions}
       data-annotated={!!notes() || undefined}
       data-narrow={panel().narrow || undefined}
       data-show-notes={(!!notes() && panel().visible) || undefined}
@@ -415,11 +415,11 @@ function TextView(props: Reader) {
             </Show>
           </div>
         )}
-        <Show keyed when={owner && budget()}>
+        <Show keyed when={decisions && budget()}>
           {totals => (
-            <div class={styles.budget} data-owner-budget="">
+            <div class={styles.budget} data-decision-budget="">
               <span>
-                {t(dirty() ? 'ownerSavedTokens' : 'ownerTokens')} {totals.estimated ? '≈' : ''}
+                {t(dirty() ? 'decisionSavedTokens' : 'decisionTokens')} {totals.estimated ? '≈' : ''}
               </span>
               <span data-level={budgetLevel(totals.main)}>
                 main <strong>{totals.main}</strong>
@@ -428,7 +428,7 @@ function TextView(props: Reader) {
                 worker <strong>{totals.worker}</strong>
               </span>
               <Show when={budgetLevel(Math.max(totals.main, totals.worker))}>
-                {level => <small>{t(level() === 2 ? 'ownerHigh' : 'ownerReview')}</small>}
+                {level => <small>{t(level() === 2 ? 'decisionHigh' : 'decisionReview')}</small>}
               </Show>
             </div>
           )}
@@ -499,8 +499,8 @@ function TextView(props: Reader) {
                 ) : (
                   <Visual
                     name="record"
-                    owner={owner}
-                    groupCosts={owner ? groupCosts(original, owner, budget()) : undefined}
+                    decisions={decisions}
+                    groupCosts={decisions ? groupCosts(original, decisions, budget()) : undefined}
                     initialRecipients={originalRecipients()}
                     recipientsChanged={setAudience}
                     ready={(editor, blocks) => {
@@ -516,7 +516,7 @@ function TextView(props: Reader) {
                           setCanvas(same ? saved : undefined)
                         })
                       }
-                      if (owner) ownerEditor = editor
+                      if (decisions) decisionEditor = editor
                       navigation(editor.view.dom, props, editor, generation() === 1)
                     }}
                     label={t('document')}

@@ -56,7 +56,7 @@ const labels = {
   framing: 'sizeFraming',
   map: 'sizeMap',
   rules: 'sizeRules',
-  ownerGroup: 'ownerUngrouped',
+  decisionGroup: 'decisionUngrouped',
   saved: 'sizeSaved',
   available: 'sizeAvailable',
   documentation: 'documentation',
@@ -200,7 +200,7 @@ export function renderSizes(root: HTMLElement, view: ReturnType<typeof sizeRepor
       if (row.kind === 'estimate') return t('sizeEstimate')
       if (!row.path) return t(labels[row.kind])
       if (row.target === 'decisions') return 'decisions'
-      return row.kind === 'ownerGroup' ? row.path : (short ?? recordLabel(row.path, navigation.glossaryPath))
+      return row.kind === 'decisionGroup' ? row.path : (short ?? recordLabel(row.path, navigation.glossaryPath))
     }
     const share = total ? Math.min(100, (row.tokens * 100) / total) : 0
     return (

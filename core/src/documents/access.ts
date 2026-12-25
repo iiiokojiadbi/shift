@@ -1,18 +1,4 @@
-import {
-  BOARD,
-  BOARD_KEY,
-  decisionPaths,
-  DIR,
-  DOCS_MAX_DEPTH,
-  GLOSSARY,
-  KNOWLEDGE,
-  knowledgeGroup,
-  LEGACY_USER,
-  LETTER,
-  OWNER,
-  SETTINGS,
-  SHIFT_FILE,
-} from '../layout'
+import { BOARD, DECISIONS, DOCS_MAX_DEPTH, GLOSSARY, KNOWLEDGE, knowledgeGroup, LETTER, MAP, SETTINGS } from '../layout'
 import { dirname, documentFile, isInside, normalize } from '../paths'
 import { archiveCall } from '../project/archive'
 import { type Project } from '../project/load'
@@ -37,26 +23,9 @@ export function isDoc(path: string, dirs: readonly string[], maxDepth = DOCS_MAX
   )
 }
 
-// Working records must not become ordinary documents (or receive a generated
-// toc) when a project maps their directory.
-function recordPaths({ files }: Settings) {
-  return [
-    BOARD,
-    `${DIR}/${BOARD_KEY}`,
-    LETTER,
-    SETTINGS,
-    OWNER,
-    LEGACY_USER,
-    GLOSSARY,
-    SHIFT_FILE,
-    files.owner,
-    files.glossary,
-    files.shift,
-  ].filter((path): path is string => !!path)
-}
-
-function internalFile(settings: Settings, path: string) {
-  return recordPaths(settings).some(file => file.toLowerCase() === path.toLowerCase()) || /^\.shift\/(drafts|sessions)\//i.test(path)
+const privateRecords = [BOARD, LETTER, SETTINGS, DECISIONS, GLOSSARY, MAP]
+function internalFile(path: string) {
+  return privateRecords.some(file => file.toLowerCase() === path.toLowerCase()) || /^\.shift\/(drafts|sessions)\//i.test(path)
 }
 
 // Extras are main-only working files. They have no map addresses or annotations.
@@ -67,11 +36,7 @@ export function alwaysPath({ settings, working }: Project, path: string, session
     normalize(path) === path &&
     !/[\\:\0\r\n\x60]/.test(path) &&
     !path.split('/').some(part => /^\.git$/i.test(part) || (!session && /^\.shift$/i.test(part))) &&
-    (!internalFile(settings, path) ||
-      (session &&
-        path.toLowerCase() === OWNER.toLowerCase() &&
-        settings.files.owner.toLowerCase() !== path.toLowerCase() &&
-        settings.files.glossary.toLowerCase() !== path.toLowerCase())) &&
+    !internalFile(path) &&
     !working?.key(path)
   )
 }
@@ -100,7 +65,7 @@ export function excludedDoc(settings: Settings, path: string, directory = false)
   path = normalize(path) ?? path
   return (
     dirname(path) === KNOWLEDGE ||
-    internalFile(settings, path) ||
+    internalFile(path) ||
     settings.files.always.some(file => file.toLowerCase() === path.toLowerCase()) ||
     omitted(settings.docs.exclude, path, directory)
   )
@@ -115,25 +80,23 @@ export function projectFileAccess({ settings, store, root }: Project) {
   // A private setting can itself point through a link to a mapped file.
   // Resolve both sides once per observation, keeping the configured shared name usable.
   const privatePaths = new Set([
-    ...recordPaths(settings),
+    ...privateRecords,
     ...files.always,
     ...(docs.sources.length ? docs.exclude.filter(rule => !rule.includes('*')) : []),
   ])
-  const physical = (path: string) => (path === OWNER ? (store.userPath ?? path) : path === BOARD ? (store.boardPath ?? path) : path)
-  const targets =
-    resolved && Promise.all([...privatePaths].map(async path => ({ path: physical(path), target: await resolved(`${root}/${path}`) })))
+  const targets = resolved && Promise.all([...privatePaths].map(async path => ({ path: path, target: await resolved(`${root}/${path}`) })))
   return async (path: string, mode: 'shadow' | 'mapped' | 'source') => {
     if (!resolved) return true
     const base = await physicalRoot
     const target = await resolved(`${root}/${path}`)
     if (!target) return true // Logical records can live entirely in the archive.
-    if ((await targets)?.some(entry => entry.target === target && entry.path !== physical(path))) return false
+    if ((await targets)?.some(entry => entry.target === target && entry.path !== path)) return false
     // The archive never follows source links. Keep their original name
     // available for an unavailable result unless a private alias hides it.
     if (mode === 'source') return true
     if (!base || !target.startsWith(`${base}/`)) return false
     const actual = target.slice(base.length + 1)
-    if (actual !== physical(path) && (mode === 'shadow' || excludedDoc(settings, actual))) return false
+    if (actual !== path && (mode === 'shadow' || excludedDoc(settings, actual))) return false
     return true
   }
 }
@@ -142,21 +105,16 @@ export function workerAccess(project: Project) {
   const { settings } = project
   const access = projectFileAccess(project)
   const { files, docs } = settings
-  const shared = [files.shift, files.owner, files.glossary]
+  const shared = [MAP, DECISIONS, GLOSSARY]
   const extra = new Set(files.always.map(path => path.toLowerCase()))
   const checked = new Map<string, Promise<boolean>>()
-  const privateFile = (path: string) => internalFile(settings, path) || extra.has(path.toLowerCase())
+  const privateFile = (path: string) => internalFile(path) || extra.has(path.toLowerCase())
   const visible = async (path: string, document: boolean) => {
     if (!isInside(path) || normalize(path) !== path || /[\\:\0]/.test(path)) return false
     const shadow = !!docs.sources.length && !shared.includes(path) && dirname(path) !== KNOWLEDGE
     if (shadow && (!linkablePath(path, true) || path.split('/').some(part => /^\.(git|shift)$/i.test(part)))) return false
     if (shared.includes(path)) {
       if (project.problem || extra.has(path.toLowerCase())) return false
-      if (
-        path === files.glossary &&
-        [...decisionPaths(files), files.shift, SHIFT_FILE].some(other => other.toLowerCase() === path.toLowerCase())
-      )
-        return false
       if (document || [BOARD, LETTER, SETTINGS].some(name => name.toLowerCase() === path.toLowerCase())) return false
       if (/^\.shift\/(drafts|sessions)\//i.test(path)) return false
     } else {

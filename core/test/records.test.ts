@@ -24,8 +24,8 @@ import {
   shiftHint,
 } from '../src/index'
 import { editBatch, replaceLines, replacePassage } from '../src/records/replacement'
-import { checkOwner } from '../src/records/validation'
-import { BOARD, boardWith, check, EXPERIENCE_EDITS, LETTER, OWNER, WORK } from './fixtures'
+import { checkDecisions } from '../src/records/validation'
+import { BOARD, boardWith, check, DECISIONS, EXPERIENCE_EDITS, LETTER, WORK } from './fixtures'
 
 // The checks of the records, about.md and the history, the hint rule and the texts: pure logic over plain values.
 
@@ -56,12 +56,12 @@ test('the board is a state, not a diary', () => {
 })
 
 test("the user's decisions are a code of rules beside the board", () => {
-  expect(check({ ...WORK, owner: null })).toContain('No decisions')
-  expect(check({ ...WORK, owner: ' ' })).toContain('"none"')
-  expect(check({ ...WORK, owner: `${OWNER} (19.10.2026)` })).toContain('rewrites the older line')
+  expect(check({ ...WORK, decisions: null })).toContain('No decisions')
+  expect(check({ ...WORK, decisions: ' ' })).toContain('"none"')
+  expect(check({ ...WORK, decisions: `${DECISIONS} (19.10.2026)` })).toContain('rewrites the older line')
   const long = Array.from({ length: 160 }, (_, i) => `- rule ${i}\n  Permanent`).join('\n')
-  expect(check({ ...WORK, owner: long })).toBeNull()
-  expect(check({ ...WORK, owner: 'none' })).toBeNull()
+  expect(check({ ...WORK, decisions: long })).toBeNull()
+  expect(check({ ...WORK, decisions: 'none' })).toBeNull()
 })
 
 test('knowledge files have a kind, an about, their entry fields and room', () => {
@@ -101,7 +101,7 @@ test('the knowledge map shows topic summaries and separates sibling files', () =
 })
 
 test('the summarizer gets the hold and is told not to plan', () => {
-  const text = compactInstructions({ hold: 'goal: ship the mod', board: '/b.md', owner: '/USER.md', dir: '/d' })
+  const text = compactInstructions({ hold: 'goal: ship the mod', dir: '/d' })
   expect(text).toContain('goal: ship the mod')
   expect(text).toContain('Do not write next steps')
   expect(text).not.toContain('working on now')
@@ -193,7 +193,7 @@ test('history: count defaults to 10, entries read oldest first, the last one sho
     7,
   )
   expect(text).toContain('2 of 7')
-  expect(text).toContain('--- [1/2] a ---\n\nNo about.md.')
+  expect(text).toContain('--- [1/2] a ---\n\nNo shift description.')
   expect(text).toContain('--- [2/2] b · wait · pending ---\n\nwebhooks ready')
   expect(renderHistory([{ name: 'b', about }], 7)).toContain('### b · wait · pending')
   expect(renderHistory([], 0)).toContain('No shifts')
@@ -261,15 +261,15 @@ test('literal replacement uses one Markdown section and rejects ambiguous matche
 
 test('user decisions carry an explicit duration and optional task references', () => {
   for (const line of ['Permanent', 'Until the user approves access', '[tasks trial-1, trial-2.1] · Until both trials finish']) {
-    expect(checkOwner(`## Access\n- Keep the preview private.\n  ${line}`)).toBeNull()
+    expect(checkDecisions(`## Access\n- Keep the preview private.\n  ${line}`)).toBeNull()
   }
   for (const heading of ['Case — Preview', 'Дело — Закрытый просмотр']) {
-    expect(checkOwner(`## ${heading}\n- Keep the preview private.\n  Until the user approves access`)).toBeNull()
+    expect(checkDecisions(`## ${heading}\n- Keep the preview private.\n  Until the user approves access`)).toBeNull()
   }
   const legacy = '- Keep the preview private.'
-  expect(checkOwner(legacy)).toContain('Permanent')
+  expect(checkDecisions(legacy)).toContain('Permanent')
   for (const scope of ['Until', '[tasks ] · Permanent', '[tasks issue-1]', 'Permanent\n- Another rule']) {
-    expect(checkOwner(`${legacy}\n  ${scope}`)).toContain('Permanent')
+    expect(checkDecisions(`${legacy}\n  ${scope}`)).toContain('Permanent')
   }
 })
 

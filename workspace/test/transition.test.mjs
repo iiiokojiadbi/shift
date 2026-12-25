@@ -60,3 +60,61 @@ test('preview, stale apply, rollback and the workspace preserve the original pro
     rmSync(dir, { recursive: true, force: true })
   }
 })
+
+test('file-only memory moves to readable record keys without adopting future edits to the files', async () => {
+  const { transitionKnowledge } = await import('../../scripts/transition-knowledge.mjs')
+  const { openStore } = await import('../../storage/store.mjs')
+  const base = join(tmpdir(), 'shift')
+  mkdirSync(base, { recursive: true })
+  const dir = mkdtempSync(join(base, 'file-records-'))
+  try {
+    const root = join(dir, 'project'),
+      home = join(root, '.shift')
+    mkdirSync(home, { recursive: true })
+    mkdirSync(join(root, 'docs'))
+    const settings = join(home, 'settings.toml')
+    const original =
+      'schema_version=3\ncommit=true\n[files]\nowner="docs/rules.md"\nglossary="terms.md"\n[docs]\ndirs=[]\nshadow=["docs"]\n'
+    writeFileSync(settings, original)
+    writeFileSync(join(home, 'BOARD.md'), '## Goal\nnone\n## Current focus\nnone')
+    const terms = join(root, 'terms.md')
+    writeFileSync(terms, '## Queue\nMeans: Ordered tasks.')
+    writeFileSync(join(root, 'docs/rules.md'), '- Private\n  Permanent main')
+    const output = join(dir, 'candidate')
+    const plan = transitionKnowledge(root)
+    expect(plan.records).toBe(3)
+    expect(plan.imported).toContain('docs/rules.md')
+    const { revision } = await transition(['preview', root])
+    const backup = join(dir, 'before')
+    const apply = () => transition(['apply', root, revision, backup])
+    await expect(apply()).rejects.toThrow('Export')
+    writeFileSync(terms, '## Queue\nMeans: Different.')
+    expect(() => transitionKnowledge(root, {}, output, plan.revision)).toThrow('Preview')
+    const reviewed = transitionKnowledge(root)
+    transitionKnowledge(root, {}, output, reviewed.revision)
+    const path = join(home, 'history.db')
+    writeFileSync(path, readFileSync(output))
+    const db = openStore(path, true)
+    try {
+      expect(db.get('record:board').text).toContain('Goal')
+      expect(db.get('record:decisions').text).toContain('Permanent main')
+      expect(db.get('record:glossary').text).toContain('Different')
+    } finally {
+      db.close()
+    }
+    writeFileSync(terms, 'changed')
+    await expect(apply()).rejects.toThrow('verified')
+    expect(readFileSync(settings, 'utf8')).toBe(original)
+    writeFileSync(terms, '## Queue\nMeans: Different.')
+    await apply()
+    writeFileSync(terms, 'changed')
+    const project = await workspaceProject(root)
+    expect(project.settings.docs.exclude).toContain('docs/rules.md')
+    expect((await project.working.all()).glossary.text).toContain('Different')
+    expect(readFileSync(terms, 'utf8')).toBe('changed')
+    await transition(['rollback', root, revision, backup])
+    expect(readFileSync(settings, 'utf8')).toBe(original)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})

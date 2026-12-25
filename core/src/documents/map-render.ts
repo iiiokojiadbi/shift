@@ -1,4 +1,4 @@
-import { KNOWLEDGE } from '../layout'
+import { KNOWLEDGE, MAP } from '../layout'
 import { basename, dirname } from '../paths'
 import { archiveCall } from '../project/archive'
 import { type Project } from '../project/load'
@@ -180,7 +180,7 @@ async function projectDocuments(
 }
 
 export async function mapForObservation(project: Project, snapshot?: ShadowIndex) {
-  const raw = await project.store.read(`${project.root}/${project.settings.files.shift}`)
+  const raw = await project.store.read(`${project.root}/${MAP}`)
   return (await presentedMap(project, raw ?? '', { snapshot, extras: new Map() })).text
 }
 
@@ -323,7 +323,7 @@ async function addMapLinks(project: Project, text: string, targets: LinkTarget[]
   // map. Recheck just the linked paths, once each, before suggesting a section.
   for (const path of new Set(links.flatMap(row => [row.file, row.document]))) {
     if (allowed && !(await allowed(path))) continue
-    if (path === project.settings.files.shift || !linkablePath(path)) continue
+    if (path === MAP || !linkablePath(path)) continue
     if (dirname(path) !== KNOWLEDGE) continue
     const source = await project.store.read(`${project.root}/${path}`)
     if (source !== null) targets.push(linkTarget(path, source))

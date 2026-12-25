@@ -70,7 +70,7 @@ function targets(project: Project, raw: Args) {
     const label = name ?? path
     if ((name === undefined) === (path === undefined) || typeof label !== 'string' || !label.trim())
       throw Error('Each target needs one name or path.')
-    const key = name === undefined ? label : recordPath(label, project.settings.files)
+    const key = name === undefined ? label : recordPath(label)
     if (seen.has(key)) throw Error('Use one target per record or file.')
     seen.add(key)
     if (reading) return { label, inspect: inspectOptions(item, action === 'prepare') }

@@ -1,7 +1,8 @@
 import { afterAll, beforeAll, expect, test } from 'bun:test'
-import { mkdir, readFile, symlink, unlink, writeFile } from 'node:fs/promises'
+import { mkdir, symlink, unlink } from 'node:fs/promises'
 import { join } from 'node:path'
-import { BOARD, LETTER, OWNER } from '../../../core/test/data'
+import { BOARD, DECISIONS, LETTER } from '../../../core/test/data'
+import { readFixture, writeFixture } from '../../../core/test/project-fixture'
 import { nodeStore } from '../../npm/store'
 import { cleanup, isolateWorkspace, scratch } from '../../npm/test/scratch'
 import { bindRole } from '../checkpoint'
@@ -16,10 +17,10 @@ test('a scripted edit leaves the authored map intact and names only the affected
   const docs = join(root, 'docs')
   const records = join(root, '.shift')
   await Promise.all([mkdir(docs), mkdir(records)])
-  await writeFile(join(records, 'settings.toml'), 'schema_version = 4\ncommit = true\n[files]\n[docs]\nsources = ["docs"]\ntoc = true\n')
-  await writeFile(join(records, 'SHIFT.md'), '# Rules\nKeep knowledge in project docs.\n')
+  await writeFixture(join(records, 'settings.toml'), 'schema_version = 4\n[files]\n[docs]\nsources = ["docs"]\ntoc = true\n')
+  await writeFixture(join(records, 'map'), '# Rules\nKeep knowledge in project docs.\n')
   const file = join(docs, 'build.md')
-  await writeFile(file, '---\ndescription: Build procedure\n---\n# Build\n\n## Start\n')
+  await writeFixture(file, '---\ndescription: Build procedure\n---\n# Build\n\n## Start\n')
   const calls: Fields[] = []
   const session = new Session(
     'thread',
@@ -32,7 +33,10 @@ test('a scripted edit leaves the authored map intact and names only the affected
     () => {},
   )
   await session.ownerRequest('turn/start', { input: [] })
-  await writeFile(file, '---\ndescription: Build procedure\n---\n# Build\n\n## Verify\n\n> [!IMPORTANT]\n> Inspect the produced binary.\n')
+  await writeFixture(
+    file,
+    '---\ndescription: Build procedure\n---\n# Build\n\n## Verify\n\n> [!IMPORTANT]\n> Inspect the produced binary.\n',
+  )
   await session.ownerRequest('turn/start', { input: [] })
   const context = fields(fields(calls[1]?.additionalContext).shift).value
   expect(context).not.toContain('Keep knowledge in project docs.')
@@ -40,18 +44,18 @@ test('a scripted edit leaves the authored map intact and names only the affected
   expect(context).toContain('docs/build.md')
   expect(context).toContain('Verify (new)')
   expect(context).toContain('Start (deleted)')
-  expect(await readFile(join(records, 'SHIFT.md'), 'utf8')).toBe('# Rules\nKeep knowledge in project docs.\n')
-  const local = await readFile(join(records, 'SHIFT.md'), 'utf8')
+  expect(await readFixture(join(records, 'map'))).toBe('# Rules\nKeep knowledge in project docs.\n')
+  const local = await readFixture(join(records, 'map'))
   expect(local).not.toContain('Inspect the produced binary.')
   expect(local).toContain('Keep knowledge in project docs.')
   expect(await session.tool('doc_outline', { path: 'docs/build.md' }, 'turn')).toContain('Verify')
-  await writeFile(join(records, 'workspace-id'), '3ae6434e-2939-48f5-bc7d-f64660177371')
+  await writeFixture(join(records, 'workspace-id'), '3ae6434e-2939-48f5-bc7d-f64660177371')
   const reply = await session.tool('shift_read', { path: 'docs/build.md', section: 'Verify' }, 'turn')
   expect(reply).toBe('## Verify\n\n> [!IMPORTANT]\n> Inspect the produced binary.')
   const query = async (request: object) => JSON.parse((await nodeStore.archive?.(root, JSON.stringify(request))) ?? 'null')
   const reads = await query({ action: 'context-list', kind: 'read' })
   expect(reads).toMatchObject([{ kind: 'read', host: 'codex', role: 'main', session: 'thread', path: 'docs/build.md', heading: 'Verify' }])
-  expect(await query({ action: 'context-read', id: reads[0].id })).toEqual({ ...reads[0], glossaryPath: '.shift/GLOSSARY.md', text: reply })
+  expect(await query({ action: 'context-read', id: reads[0].id })).toEqual({ ...reads[0], glossaryPath: '.shift/glossary', text: reply })
   const selection = [{ name: 'map' }, { name: 'missing-name' }, { path: '../outside.md' }, { path: 'docs/build.md', section: 'Verify' }]
   await expect(session.tool('shift_read', { reads: selection }, 'turn')).rejects.toThrow('Shift name')
   const mixed = await session.tool('shift_read', { reads: selection, partial: true }, 'turn')
@@ -63,12 +67,12 @@ test('a scripted edit leaves the authored map intact and names only the affected
   expect(mixed).toContain(reply)
   await expect(session.tool('shift', { letter: '../outside', review: 'no_changes_needed' }, 'turn')).rejects.toThrow('Remove letter')
   await expect(session.tool('shift', { after: 'wait' }, 'turn')).rejects.toThrow('Pass review')
-  const outside = join(await scratch('outside'), 'letter.md')
-  await writeFile(outside, LETTER)
-  await symlink(outside, join(records, 'letter.md'))
+  const outside = join(await scratch('outside'), 'letter')
+  await writeFixture(outside, LETTER)
+  await symlink(outside, join(records, 'letter'))
   await expect(session.tool('shift', { after: 'wait', review: 'updated' }, 'turn')).rejects.toThrow('inside this project')
-  await unlink(join(records, 'letter.md'))
-  await writeFile(join(records, 'settings.toml'), 'schema_version = 4\nenabled = false')
+  await unlink(join(records, 'letter'))
+  await writeFixture(join(records, 'settings.toml'), 'schema_version = 4\nenabled = false')
   await session.ownerRequest('turn/start', { input: [] })
   expect(calls[2]?.additionalContext).toBeUndefined()
   await expect(session.tool('shift_guide', {}, 'turn')).rejects.toThrow('disabled')
@@ -78,8 +82,8 @@ test('a launcher read does not depend on acceptance of a concurrent creation not
   const root = await scratch('launcher-read')
   await mkdir(join(root, '.shift'))
   await mkdir(join(root, 'docs'))
-  await writeFile(join(root, '.shift/settings.toml'), 'schema_version = 4\n[docs]\nsources=["docs"]')
-  await writeFile(join(root, 'docs/a.md'), '# Existing')
+  await writeFixture(join(root, '.shift/settings.toml'), 'schema_version = 4\n[docs]\nsources=["docs"]')
+  await writeFixture(join(root, 'docs/a.md'), '# Existing')
   const sent = deferred<string>()
   const accepted = deferred<void>()
   const session = new Session(
@@ -97,7 +101,7 @@ test('a launcher read does not depend on acceptance of a concurrent creation not
   )
   try {
     await session.ownerRequest('turn/start', { input: [] })
-    await writeFile(join(root, 'docs/b.md'), '# Added')
+    await writeFixture(join(root, 'docs/b.md'), '# Added')
     session.event('item/started', { item: { id: 'batch', type: 'dynamicToolCall' } })
     expect(await sent.promise).toContain('New: docs/b.md')
     const reads = [{ path: 'docs/a.md' }, { path: 'docs/b.md' }]
@@ -118,10 +122,10 @@ test('interruption releases the owner request without compacting and a retry del
   const root = await scratch('codex-interrupted')
   const records = join(root, '.shift')
   await mkdir(records)
-  await writeFile(join(records, 'settings.toml'), 'schema_version = 4')
-  await writeFile(join(records, 'BOARD.md'), BOARD)
-  await writeFile(join(records, 'letter.md'), LETTER)
-  await writeFile(join(records, 'USER.md'), OWNER)
+  await writeFixture(join(records, 'settings.toml'), 'schema_version = 4')
+  await writeFixture(join(records, 'board'), BOARD)
+  await writeFixture(join(records, 'letter'), LETTER)
+  await writeFixture(join(records, 'decisions'), DECISIONS)
   const prompts: Fields[] = []
   const compactions: string[] = []
   const session = new Session(
@@ -154,7 +158,7 @@ test('interruption releases the owner request without compacting and a retry del
     expect(compactions).toEqual([])
     expect(prompts.filter(row => row.input)).toEqual([{ input }])
     prompts.length = 0
-    await writeFile(join(records, 'letter.md'), LETTER.replace('fixing tests', 'Retry with owner edits'))
+    await writeFixture(join(records, 'letter'), LETTER.replace('fixing tests', 'Retry with owner edits'))
     session.event('turn/started', { turn: { id: 'retry' } })
     await session.tool('shift', args, 'retry')
     session.event('turn/completed', { turn: { id: 'retry', status: 'completed' } })
@@ -173,10 +177,10 @@ test('a late RPC error cannot turn a completed replacement into a refusal', asyn
   const root = await scratch('codex-conflict')
   const records = join(root, '.shift')
   await mkdir(records)
-  await writeFile(join(records, 'settings.toml'), 'schema_version = 4')
-  await writeFile(join(records, 'BOARD.md'), BOARD)
-  await writeFile(join(records, 'letter.md'), LETTER)
-  await writeFile(join(records, 'USER.md'), OWNER)
+  await writeFixture(join(records, 'settings.toml'), 'schema_version = 4')
+  await writeFixture(join(records, 'board'), BOARD)
+  await writeFixture(join(records, 'letter'), LETTER)
+  await writeFixture(join(records, 'decisions'), DECISIONS)
   const calls: string[] = []
   await bindRole(root, join(root, 'session'), root, 'main')
   const session = new Session(
@@ -235,11 +239,11 @@ for (const source of ['launcher', 'hook'])
     await bindRole(home, file, root, 'main')
     const records = join(root, '.shift')
     await mkdir(records)
-    await writeFile(join(records, 'BOARD.md'), BOARD)
-    await writeFile(join(records, 'settings.toml'), 'schema_version = 4\n[files]\nalways = ["docs/private.md"]')
+    await writeFixture(join(records, 'board'), BOARD)
+    await writeFixture(join(records, 'settings.toml'), 'schema_version = 4\n[files]\nalways = ["docs/private.md"]')
     await mkdir(join(root, 'docs'))
     const path = join(root, 'docs/private.md')
-    await writeFile(path, 'Main only')
+    await writeFixture(path, 'Main only')
     let restricted = false
     const session = new Session(
       'read',
@@ -275,8 +279,8 @@ for (const source of ['launcher', 'hook'])
 test('a rejected turn retries the original user input without appending accepted launcher context twice', async () => {
   const root = await scratch('launcher-admission')
   await mkdir(join(root, '.shift'))
-  await writeFile(join(root, '.shift/settings.toml'), 'schema_version = 4')
-  await writeFile(join(root, '.shift/BOARD.md'), BOARD)
+  await writeFixture(join(root, '.shift/settings.toml'), 'schema_version = 4')
+  await writeFixture(join(root, '.shift/board'), BOARD)
   const starts: Fields[] = []
   const injected: Fields[] = []
   const session = new Session(

@@ -13,7 +13,6 @@ import {
   decisionPage,
   docsReview,
   editRecord,
-  exportGlossary,
   formatAnnotationPage,
   hintMentions,
   isLinkId,
@@ -59,6 +58,7 @@ function markdownArgs(args) {
 }
 
 function sourceFilter(input) {
+  if (input === 'glossary') return '.shift/glossary'
   const key = knowledgePath(input)
   return key === input ? sourcePath(input) : key
 }
@@ -209,7 +209,6 @@ export async function execute() {
     if (['backup sync', 'backup enable'].includes(key) && data.state.endsWith('-error')) process.exitCode = 1
     return output(data, values.json)
   }
-  if (key === 'glossary-export') return output(await exportGlossary(project, values.revision), values.json)
   if (key === 'docs mentions') {
     const report = await hintMentions(project, rest[0])
     if (report.target) report.target = publicClaim(report.target)
@@ -243,7 +242,7 @@ export async function execute() {
     if (Number(!!values.review) + Number(!!values.glossary) + rest.length !== 1)
       throw Error('Use sft annotations PATH, --glossary or --review.')
     if (values.after !== undefined && !/^[1-9]\d*$/.test(values.after)) throw Error('Use --after with a positive ID number.')
-    const path = values.glossary ? project.settings.files.glossary : rest[0]
+    const path = values.glossary ? '.shift/glossary' : rest[0]
     const page = await annotationPage(
       project,
       values.review ? 'review' : 'at',

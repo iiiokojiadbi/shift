@@ -1,5 +1,5 @@
 import type { Receipt } from '../context/delivery'
-import { KNOWLEDGE } from '../layout'
+import { DECISIONS, GLOSSARY, KNOWLEDGE, MAP } from '../layout'
 import { shadowHeading, shadowHeadings, type ShadowHints, shadowMode, textFingerprint } from '../markdown'
 import { dirname } from '../paths'
 import { archiveCall } from '../project/archive'
@@ -17,14 +17,14 @@ export const DOCUMENT_CONFLICT = 'Revision conflict: reread the whole document, 
 // a role-filtered file or a generated map as an ordinary Markdown document.
 export function documentPath(project: Project, path: string) {
   const { settings, problem } = project
-  const { docs, files } = settings
+  const { docs } = settings
   if (
     problem ||
     !project.started ||
     !settings.enabled ||
     !isDoc(path, docRoots(docs), docs.maxDepth, !!docs.sources.length) ||
     excludedDoc(settings, path) ||
-    [files.shift, files.owner, files.glossary].includes(path) ||
+    [MAP, DECISIONS, GLOSSARY].includes(path) ||
     /[\\:\0]/.test(path) ||
     path.split('/').some(part => !part || part === '.' || part === '..' || part.toLowerCase() === '.git') ||
     dirname(path).toLowerCase() === KNOWLEDGE ||
@@ -42,7 +42,7 @@ export async function documentVersion(
 ): Promise<DocumentVersion> {
   const file = documentPath(project, path)
   if (project.settings.docs.sources.length && !(await workerAccess(project)(path))) throw Error(SHADOW_PATH_ERROR)
-  const kept = await keepRecordsOut(project, true)
+  const kept = await keepRecordsOut(project)
   if ('deny' in kept) throw Error(kept.deny)
   const observe = !change && hasAddresses(project)
   const row = await archiveCall<(DocumentVersion & { stamp?: string }) | null>(
@@ -218,7 +218,7 @@ export async function shadowRecords(project: Project, targets: ShadowTarget[], r
     }
   }
   if (targets[0]?.change) {
-    const kept = await keepRecordsOut(project, 'history')
+    const kept = await keepRecordsOut(project)
     if ('deny' in kept) throw Error(kept.deny)
   }
   // Bound the number of complete sources retained for receipts and address reconciliation.

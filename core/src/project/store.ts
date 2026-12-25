@@ -1,4 +1,4 @@
-import { BOARD, BOARD_KEY, DIR, KNOWLEDGE, LEGACY_USER, NAMES, OWNER, USER_KEY } from '../layout'
+import { DECISIONS, DIR, GLOSSARY, KNOWLEDGE, MAP, NAMES } from '../layout'
 import type { KnowledgeFile, Recent, Work } from '../types'
 import { savedBefore } from './archive'
 import type { Project } from './load'
@@ -7,8 +7,6 @@ import { historyWindow } from './settings'
 // The files the mod works on, as a harness gives them; paths are absolute.
 export type Store = {
   nativeRecords?: boolean
-  boardPath?: string
-  userPath?: string
   // The installed adapter owns the executable and the child process environment.
   openWorkspace?: (root: string) => Promise<void>
   archive?: (root: string, request: string) => Promise<string>
@@ -35,33 +33,6 @@ export type Store = {
   git: (root: string, args: readonly string[]) => Promise<{ code: number; stdout: string; stderr?: string } | null>
 }
 
-// Legacy loose records stay at their actual paths. Resolve the alias below the
-// working store so an imported revision still takes precedence over its source.
-export function legacyRecordStore(disk: Store, root: string, board: boolean, user: boolean): Store {
-  const dir = `${root}/${DIR}`
-  const boardPath = `${DIR}/${BOARD_KEY}`
-  const physical = (path: string) =>
-    board && path === `${root}/${BOARD}` ? `${root}/${boardPath}` : user && path === `${root}/${OWNER}` ? `${root}/${LEGACY_USER}` : path
-  const logical = (name: string) => (board && name === BOARD_KEY ? NAMES.board : user && name === USER_KEY ? NAMES.owner : name)
-  return {
-    ...disk,
-    ...(board ? { boardPath } : {}),
-    ...(user ? { userPath: LEGACY_USER } : {}),
-    ...(disk.realPath ? { realPath: (path: string) => disk.realPath!(physical(path)) } : {}),
-    read: path => disk.read(physical(path)),
-    exists: (path, mode) => disk.exists(physical(path), mode),
-    write: (path, text, expected) => disk.write(physical(path), text, expected),
-    stamps: async path =>
-      path === dir
-        ? Object.fromEntries(Object.entries(await disk.stamps(path)).map(([name, stamp]) => [logical(name), stamp]))
-        : disk.stamps(path),
-    list: async (path, kind) => {
-      const files = await disk.list(path, kind)
-      return path === dir && kind === 'file' ? files.map(logical).sort() : files
-    },
-  }
-}
-
 export async function readKnowledge({ store, root }: Project): Promise<KnowledgeFile[]> {
   return Promise.all(
     (await store.list(`${root}/${KNOWLEDGE}`, 'file'))
@@ -70,26 +41,22 @@ export async function readKnowledge({ store, root }: Project): Promise<Knowledge
   )
 }
 
-// Read only the current records selected by this project's settings.
+// Read current records from one consistent view.
 export async function readRecords(project: Project): Promise<Work | null> {
-  const {
-    root,
-    store,
-    settings: { files },
-  } = project
+  const { root, store } = project
   const base = `${root}/${DIR}`
   const board = await store.read(`${base}/${NAMES.board}`)
   if (board === null) return null
   return {
     board,
     knowledge: await readKnowledge(project),
-    owner: await store.read(`${root}/${files.owner}`),
-    glossary: await store.read(`${root}/${files.glossary}`),
-    shift: await store.read(`${root}/${files.shift}`),
+    decisions: await store.read(`${root}/${DECISIONS}`),
+    glossary: await store.read(`${root}/${GLOSSARY}`),
+    map: await store.read(`${root}/${MAP}`),
   }
 }
 
-// The last `count` shifts' about.md, oldest first, and how many shifts the project has in all.
+// The last `count` shifts' about, oldest first, and how many shifts the project has in all.
 export async function lastShifts(
   project: Project,
   count: number,

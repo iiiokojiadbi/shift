@@ -12,33 +12,30 @@ import {
   unlinkSync,
   writeFileSync,
 } from 'node:fs'
-import { dirname, join, posix } from 'node:path'
+import { dirname, join } from 'node:path'
+import { knowledgeFile } from './documents/anchors.mjs'
 
 export const contentID = body => createHash('sha256').update(body).digest('hex')
 const validRevision = /^r-[0-9a-f]{16}$/
-const fixedRecords = new Set(['board.md', 'letter.md', 'OWNER.md', 'GLOSSARY.md', 'SHIFT.md'])
+const fixedRecords = new Set(['board', 'decisions', 'glossary', 'map', 'letter'])
 
 function validRecord(name) {
-  if (fixedRecords.has(name)) return true
-  if (!name.startsWith('knowledge/')) return false
-  const short = name.slice('knowledge/'.length)
-  return short !== '.md' && posix.basename(short) === short && short.endsWith('.md') && !short.includes('\\') && !short.includes('\x00')
+  return fixedRecords.has(name) || !!knowledgeFile(name)
 }
 
 export function recordKey(name, session) {
-  return name === 'letter.md' && session ? `session/${contentID(session)}/letter.md` : name
+  return name === 'letter' && session ? `letter:${contentID(session)}` : name
 }
 
 function revisionConflict(name) {
-  const label = name === 'board.md' ? 'BOARD.md' : name === 'OWNER.md' ? 'USER.md' : name
-  return new Error(`${label} changed. Reread the whole record, review the changes and reapply only the edits still needed.`)
+  return new Error(`${name} changed. Reread the whole record, review the changes and reapply only the edits still needed.`)
 }
 
 export function currentRecords(store, session) {
-  const records = Object.fromEntries([...store.working.entries()].filter(([name]) => !name.startsWith('session/')))
+  const records = Object.fromEntries([...store.working.entries()].filter(([name]) => !name.startsWith('letter:')))
   if (session) {
-    const letter = store.working.get(recordKey('letter.md', session))
-    if (letter) records['letter.md'] = letter
+    const letter = store.working.get(recordKey('letter', session))
+    if (letter) records['letter'] = letter
   }
   return records
 }
@@ -48,7 +45,7 @@ export function workingOperation(store, r) {
   if (r.action === 'working-list') return records
 
   if (r.action === 'working-delete') {
-    if (!validRecord(r.file) || !r.file.startsWith('knowledge/')) throw new Error('only knowledge records can be deleted')
+    if (!knowledgeFile(r.file)) throw new Error('only knowledge records can be deleted')
     if (!r.revision || records[r.file]?.revision !== r.revision) {
       throw revisionConflict(r.file)
     }
@@ -64,7 +61,7 @@ export function workingOperation(store, r) {
     if ((current?.revision ?? '') !== change.revision) throw revisionConflict(name)
     if (current?.text === change.text) continue
     const revision = `r-${store.next('working').toString(16).padStart(16, '0')}`
-    const origin = name !== 'letter.md' && ['Web', 'CLI', 'Main', 'Worker'].includes(r.origin) ? r.origin : null
+    const origin = name !== 'letter' && ['Web', 'CLI', 'Main', 'Worker'].includes(r.origin) ? r.origin : null
     const next = { revision, text: change.text, ...(origin ? { origin, previous: current?.revision ?? '' } : {}) }
     store.working.set(recordKey(name, r.session), next)
     records[name] = next

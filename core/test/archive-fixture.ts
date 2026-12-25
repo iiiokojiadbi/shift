@@ -69,7 +69,7 @@ export function archiveFixture(state: ArchiveFixture, stdin: string): string {
           id,
           about,
           state,
-          ...(index >= preceding.length - (query.letters ?? 0) ? { files: { 'letter.md': files['letter.md'] } } : {}),
+          ...(index >= preceding.length - (query.letters ?? 0) ? { files: { letter: files['letter'] } } : {}),
         })),
       )
     }

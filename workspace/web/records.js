@@ -1,4 +1,4 @@
-import { GLOSSARY, NAMES, OWNER } from '../../core/src/layout'
+import { DECISIONS, GLOSSARY, NAMES } from '../../core/src/layout'
 import { fenced, frontmatter } from '../../core/src/markdown'
 import { basename } from '../../core/src/paths'
 import { GLOSSARY_LABELS } from '../../core/src/records/glossary'
@@ -147,8 +147,6 @@ export function renderRecords(content, key, data, open, reader) {
     if (!data.length) content.append(el('p', () => t(key === 'journal' ? 'noEvents' : 'noContext'), 'empty'))
     for (const item of data) {
       const b = button('', () => open.context(item.id, key), null, 'entry context')
-      // The list omits historical settings. USER could have been the
-      // glossary, so wait for the snapshot before claiming a role.
       const label = displayPath(item.path, item.glossaryPath)
       const main = el('div')
       main.append(
@@ -218,7 +216,7 @@ export function contextFiles(text) {
 
 export function renderContext(content, snapshot, reader, glossaryPath) {
   if (!snapshot) throw Error(t('expired'))
-  const paths = snapshot.glossaryPath ? [snapshot.glossaryPath] : [GLOSSARY, glossaryPath].filter(path => path !== OWNER)
+  const paths = snapshot.glossaryPath ? [snapshot.glossaryPath] : [GLOSSARY, glossaryPath].filter(path => path !== DECISIONS)
   const views = snapshotReaders(content, reader, paths)
   content.append(
     el('p', [snapshot.host, snapshot.role, snapshot.session].join(' · ')),

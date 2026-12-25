@@ -5,13 +5,13 @@ import { createInterface } from 'node:readline'
 import {
   acknowledgeWorkerWrite,
   acknowledgeWrite,
+  type DecisionTotals,
   FRESH_LOOKS,
   type Looks,
   MAIN_SHIFT_TOOLS,
   type MapPrints,
   type MapUpdate,
   type NavigationReceipt,
-  type OwnerTotals,
   type Project,
   savedShiftRole,
   type ShiftRole,
@@ -68,7 +68,7 @@ export function hookWrite(
   path: string,
   before: string | null,
   after: string | null,
-  budget?: OwnerTotals,
+  budget?: DecisionTotals,
   navigation?: NavigationReceipt,
 ) {
   updateCheckpoint(file, project, state => {

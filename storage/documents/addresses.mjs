@@ -1,8 +1,8 @@
 // The private registry survives a document-cache rebuild. A reader proposes
 // only the rows it will deliver. Compare and publish the whole batch once.
 import { contentID } from '../records.mjs'
-import { textFingerprint } from './anchors.mjs'
-import { absentAddress, knowledgeContents } from './files.mjs'
+import { agentName } from './anchors.mjs'
+import { absentAddress } from './files.mjs'
 import { currentDocumentStamp } from './operations.mjs'
 
 const key = path => 'address:' + contentID(path)
@@ -24,8 +24,7 @@ export function addressOperation(history, store, request) {
     const absent = []
     if (request.scan && store)
       for (const { key, value: path } of store.addressFiles()) {
-        if (!paths.has(path) && absentAddress(history, store, path, request.diskKnowledge))
-          absent.push([path, Number(key.slice('address-file:'.length))])
+        if (!paths.has(path) && absentAddress(history, store, path)) absent.push([path, Number(key.slice('address-file:'.length))])
       }
     return { ...version, rows, absent }
   }
@@ -36,12 +35,7 @@ export function addressOperation(history, store, request) {
     if (!Number.isSafeInteger(row.number) || row.number <= 0 || !Array.isArray(row.slots)) throw Error('Invalid address record')
     if (row.deleted) continue
     if (row.path.startsWith('.shift/knowledge/')) {
-      if (row.record) {
-        if (store.working.get(row.path.slice(7))?.revision !== row.record) return 'stale'
-      } else {
-        const body = knowledgeContents(history, row.path)
-        if (body === null || textFingerprint(body) !== row.diskHash) return 'stale'
-      }
+      if (!row.record || store.working.get(agentName(row.path.slice(7)))?.revision !== row.record) return 'stale'
     } else if (!row.stamp || row.stamp !== currentDocumentStamp(history, store, row.path)) return 'stale'
     if (prior?.number !== row.number) {
       if (row.number <= high || (prior && !prior.deleted)) throw Error('Address already assigned')
@@ -49,11 +43,10 @@ export function addressOperation(history, store, request) {
     }
   }
   let changed = false
-  for (const { stamp: _stamp, record: _record, diskHash: _hash, ...row } of request.rows) {
+  for (const { stamp: _stamp, record: _record, ...row } of request.rows) {
     if (row.deleted) {
       const prior = store.proof(key(row.path))
-      if (!prior || prior.deleted || prior.number !== row.number || !absentAddress(history, store, row.path, request.diskKnowledge))
-        continue
+      if (!prior || prior.deleted || prior.number !== row.number || !absentAddress(history, store, row.path)) continue
       store.dropAddress(row.number)
     }
     changed = true

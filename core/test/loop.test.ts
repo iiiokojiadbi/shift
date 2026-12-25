@@ -28,9 +28,9 @@ import { memoryProject } from './memory'
 async function setUp(after: 'continue' | 'wait' = 'continue') {
   const project = await memoryProject(
     {
-      [`${R}/letter.md`]: LETTER,
-      [`${R}/BOARD.md`]: BOARD,
-      [`${R}/USER.md`]: 'none',
+      [`${R}/letter`]: LETTER,
+      [`${R}/board`]: BOARD,
+      [`${R}/decisions`]: 'none',
     },
     ROOT,
   )
@@ -134,7 +134,7 @@ test('a failure whose about.md cannot be written is still told, and says so', as
   }
   await afterTurn(project, loop, harness(completed), true)
   expect(rows).toEqual([
-    ['warning', expect.stringMatching(/not made — the turn was aborted \(and about\.md was not written: Error: disk full\)$/)],
+    ['warning', expect.stringMatching(/not made — the turn was aborted \(and about was not written: Error: disk full\)$/)],
   ])
 })
 
@@ -162,7 +162,7 @@ test('continue starts the next turn; on wait the note waits for the user', async
   expect(waiting.kept.state.note).not.toBeNull()
   await note?.delivered()
   expect(waiting.kept.state.note).toBeNull()
-  expect(waiting.rows.at(-1)).toEqual(['info', expect.stringContaining('went with your message: letter.md, BOARD.md')])
+  expect(waiting.rows.at(-1)).toEqual(['info', expect.stringContaining('went with your message: letter, board')])
   expect(await waitingNote(waiting.loop)).toBeNull()
 })
 

@@ -40,8 +40,8 @@ test('a tilde-fenced runbook command', () => {
 })
 
 test('a glossary article may spell its own term in another case', () => {
-  expect(checkGlossary('# Glossary\n\n## OAuth\nVariants: oauth\nMeans: the login.\n', 'GLOSSARY.md')).toBeNull()
-  expect(checkGlossary('# Glossary\n\n## OAuth\nMeans: a.\n\n## Login\nVariants: oauth\nMeans: b.\n', 'GLOSSARY.md')).toContain('in both')
+  expect(checkGlossary('# Glossary\n\n## OAuth\nVariants: oauth\nMeans: the login.\n', 'glossary')).toBeNull()
+  expect(checkGlossary('# Glossary\n\n## OAuth\nMeans: a.\n\n## Login\nVariants: oauth\nMeans: b.\n', 'glossary')).toContain('in both')
 })
 
 test('about.md keeps a known fill without the one before, and a reason over lines', () => {

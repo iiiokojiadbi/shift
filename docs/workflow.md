@@ -95,7 +95,7 @@ For example, run `hc run --bg --name reviewer codex --no-daemon` from your main 
 
 To check the relationship, run `hc get <terminal-id> --json` and inspect `parent`. A terminal ID in that field identifies the parent. A top-level terminal has `parent: null`. If the launcher already identified a worker, a failed lookup leaves it with read access only. If the lookup was needed to identify the caller, Shift withholds its tools for that launch. Check that the host can run `hc get` for the terminal, then reopen the chat.
 
-In a project with Shift enabled, a Herdr worker receives short instructions, the current map for its role (`map`), applicable [user decisions](records.md#usermd-glossarymd-shiftmd) and project terms (`glossary`) with its first task and again after compaction. It can open a mapped document with `shift_read`, inspect its headings with `doc_outline`, or find references with `docs_mentioning` where configured. The main chat owns the board, letters and shifts. Workers keep their role through compaction and resume.
+In a project with Shift enabled, a Herdr worker receives short instructions, the current map for its role (`map`), applicable [user decisions](records.md#decisions-glossary-and-map) and project terms (`glossary`) with its first task and again after compaction. It can open a mapped document with `shift_read`, inspect its headings with `doc_outline`, or find references with `docs_mentioning` where configured. The main chat owns the board, letters and shifts. Workers keep their role through compaction and resume.
 
 In `auto`, a live worker terminal with a parent ID verified by `hc get` receives [shared edit access](#client-profiles) unless a [named role](#named-terminal-workers) limits it to reading. Use `SHIFT_PROFILE=sub` for a read-only launch. The host controls shell and filesystem access.
 
@@ -123,7 +123,7 @@ Current internal records are Markdown in `.shift/history.db`, alongside the save
 
 ## Cases and ideas
 
-If the project uses the optional case board, the agent keeps decisions and results on the card. It records lasting project rules in [decisions](records.md#usermd-glossarymd-shiftmd) and its next step in the letter. A shift works without a case.
+If the project uses the optional case board, the agent keeps decisions and results on the card. It records lasting project rules in [decisions](records.md#decisions-glossary-and-map) and its next step in the letter. A shift works without a case.
 
 ### Using the Shift board
 

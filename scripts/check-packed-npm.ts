@@ -76,8 +76,8 @@ try {
   await mkdir(join(project, '.shift'), { recursive: true })
   const archive = (req: object) =>
     JSON.parse(run('bun', [join(root, 'archive/cli.mjs'), join(project, '.shift/history.db')], project, JSON.stringify(req)))
-  archive({ action: 'working-write', changes: { 'board.md': { text: 'Shared goals' }, 'OWNER.md': { text: 'Verbatim rule' } } })
-  assert.equal(archive({ action: 'working-list' })['OWNER.md'].text, 'Verbatim rule')
+  archive({ action: 'working-write', changes: { board: { text: 'Shared goals' }, decisions: { text: 'Verbatim rule' } } })
+  assert.equal(archive({ action: 'working-list' })['decisions'].text, 'Verbatim rule')
   const bin = join(dir, 'node_modules/.bin/sft')
   const cli = (...args: string[]) =>
     JSON.parse(
@@ -125,7 +125,7 @@ try {
     ],
     project,
   )
-  assert.equal(JSON.parse(fromWeb)['board.md'].text, 'Shared goals')
+  assert.equal(JSON.parse(fromWeb)['board'].text, 'Shared goals')
   assert.doesNotMatch(run('bun', [join(root, man.bin.sft), '--help'], project), /\bmigrate\b/)
   if (process.platform !== 'win32') {
     await writeFile(join(project, 'bunfig.toml'), 'preload = ["./unavailable.mjs"]')
@@ -137,7 +137,7 @@ try {
       'bun',
       [
         '-e',
-        `import {nodeStore} from ${JSON.stringify(join(root, 'store.ts'))};console.log(JSON.parse(await nodeStore.archive(process.cwd(),'{"action":"working-list"}'))["board.md"].text)`,
+        `import {nodeStore} from ${JSON.stringify(join(root, 'store.ts'))};console.log(JSON.parse(await nodeStore.archive(process.cwd(),'{"action":"working-list"}'))["board"].text)`,
       ],
       project,
     ).trim(),

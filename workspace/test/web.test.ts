@@ -39,8 +39,8 @@ test('instruction previews match startup and every requested guide section witho
   for (const docs of ['sources = ["docs"]', 'sources = []']) {
     const project = await memoryProject(
       started({
-        '/p/.shift/settings.toml': `schema_version = 4\nknowledge = "split"\n[files]\nowner = "rules.md"\n[docs]\n${docs}`,
-        '/p/rules.md': 'Private decision',
+        '/p/.shift/settings.toml': `schema_version = 4\nknowledge = "split"\n[docs]\n${docs}`,
+        '/p/.shift/decisions': 'Private decision',
       }),
     )
     expect(project.problem).toBeNull()

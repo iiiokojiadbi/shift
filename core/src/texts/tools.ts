@@ -34,7 +34,6 @@ export function guideHint(section: (typeof GUIDE_SECTIONS)[number]) {
 // Only main can open guides. Keep ordinary corrections inline.
 export function recordHelp(raw: Record<string, unknown>) {
   const action = raw.action
-  if (action === 'import') return ` ${guideHint('migration')}`
   if (
     action === 'pin' ||
     action === 'selective' ||
@@ -50,7 +49,7 @@ export function recordHelp(raw: Record<string, unknown>) {
 }
 
 export const GUIDE_DESCRIPTION =
-  'Get the Shift startup instructions for your current project and level. Use docs for pins, selective maps and virtual sections, editing for batches, drafts, imports and deletion, flow for recovery and saved history, migration for project upgrades.'
+  'Get the Shift startup instructions for your current project and level. Use docs for pins, selective maps and virtual sections, editing for batches, drafts and deletion, flow for recovery and saved history, migration for project upgrades.'
 
 export const LINE_ADVICE = 'After a save that moves lines, reread with numbered=true before using line numbers again.'
 
@@ -266,7 +265,6 @@ export const TOOL_TEXTS: Record<string, ToolText> = {
             'drafts',
             'discard',
             'delete',
-            'import',
             'inspect',
             'prepare',
             'confirm',

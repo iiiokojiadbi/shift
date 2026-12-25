@@ -2,7 +2,7 @@ import { type Editor, Extension } from '@tiptap/core'
 import type { Node as Block } from '@tiptap/pm/model'
 import { Plugin } from '@tiptap/pm/state'
 import { Decoration, DecorationSet } from '@tiptap/pm/view'
-import type { OwnerTotals } from '../../../core/src/records/owner-budget'
+import type { DecisionTotals } from '../../../core/src/records/decision-budget'
 import { type Recipient, sharedRecipient } from '../../decisions'
 import { t } from '../i18n'
 import { localize } from '../ui'
@@ -25,7 +25,7 @@ export const recipients = Extension.create({
   },
 })
 
-export function recipientEditor(editor: Editor, initial?: readonly Recipient[][], costs?: readonly (OwnerTotals | undefined)[]) {
+export function recipientEditor(editor: Editor, initial?: readonly Recipient[][], costs?: readonly (DecisionTotals | undefined)[]) {
   let group = 0
   function load(node: Block): Block {
     if (node.type.name !== 'heading' || node.attrs.level !== 2) return node
@@ -84,7 +84,7 @@ export function recipientEditor(editor: Editor, initial?: readonly Recipient[][]
                         ? `${cost.main} / ${cost.worker}`
                         : String(cost.main || cost.worker)
                     localize(label, () => {
-                      label.title = t('ownerGroupCost', cost)
+                      label.title = t('decisionGroupCost', cost)
                       label.setAttribute('aria-label', label.title)
                     })
                     return label

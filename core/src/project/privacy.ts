@@ -11,26 +11,13 @@ export async function staleLayout({ store, root }: Project): Promise<string | nu
   return null
 }
 
-// Unless the owner lets the project commit them, the records stay out of its git: when they are not ignored, the mod
-// adds them to the repository's own exclude file. The exclude file's path when it did; null when nothing was needed.
-export async function keepRecordsOut(
-  project: Project,
-  documents: boolean | 'history' = false,
-): Promise<{ excluded: string | null } | { deny: string }> {
+// Keep private memory out of project Git. Only the local exclusion is changed.
+export async function keepRecordsOut(project: Project): Promise<{ excluded: string | null } | { deny: string }> {
   const { store, root } = project
   if (project.problem) return { deny: project.problem }
   if (project.started && !project.settings.enabled) return { deny: 'Shift is off.' }
-  if (project.settings.commit && !documents) return { excluded: null }
-  const db = documents === 'history' ? 'history.db' : 'documents.db'
-  const pattern = project.settings.commit ? `**/${DIR}/${db}*` : `${DIR}/`
-  const check = async () => {
-    if (!project.settings.commit) return store.git(root, ['check-ignore', '-q', pattern])
-    for (const name of [db, `${db}-lock`, ...['-journal', '-wal', '-shm', '.stage-test', '.lmdb', '.bbolt'].map(suffix => db + suffix)]) {
-      const result = await store.git(root, ['check-ignore', '-q', `${DIR}/${name}`])
-      if (result?.code !== 0) return result
-    }
-    return { code: 0, stdout: '', stderr: '' }
-  }
+  const pattern = DIR + '/'
+  const check = () => store.git(root, ['check-ignore', '-q', pattern])
   const ignored = await check()
   if (ignored === null || ignored.code === 0) return { excluded: null }
   if (ignored.code !== 1) {

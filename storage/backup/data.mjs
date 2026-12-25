@@ -35,13 +35,16 @@ export function status(dir) {
   }
 }
 
-const recordPath = name => `records/${name === 'board.md' ? 'BOARD.md' : name}`
+export function recordPath(name) {
+  if (['board', 'decisions', 'glossary', 'map'].includes(name)) return `records/${name}.md`
+  if (!/^(?:experience|runbook|mechanism):[^/\\:`\p{Cc}]+$/u.test(name)) throw Error('Invalid record name')
+  return 'records/knowledge/' + name.replace(':', '-') + '.md'
+}
 export function recordFiles(name, value, config) {
-  if (name.endsWith('/letter.md') || name === 'letter.md') {
+  if (/^letter(?::[0-9a-f]{64})?$/.test(name)) {
     if (!config.letters) return {}
     return { [`letters/${digest(name)}.json`]: json({ name, ...value }) }
   }
-  if (!/^(?:board|OWNER|GLOSSARY|SHIFT|knowledge\/[^/\\\p{Cc}]+)\.md$/u.test(name)) throw Error('Invalid record path')
   return { [recordPath(name)]: value.text, [`revisions/${digest(name)}.json`]: json({ name, revision: value.revision }) }
 }
 function taskFile(name, key, value) {
@@ -84,7 +87,7 @@ export function view(db, name, config, transaction) {
       if (entry.state !== 'complete') continue
       const records = Object.create(null)
       for (const [path, hash] of Object.entries(entry.files)) {
-        if (path === 'summary.md' || (!config.letters && path === 'letter.md')) continue
+        if (path === 'summary.md' || (!config.letters && path === 'letter')) continue
         const body = store.contents.get(hash)
         if (typeof body !== 'string' || digest(body) !== hash) throw Error('Incomplete shift')
         records[path] = body

@@ -1,12 +1,12 @@
 import type { KnowledgeLink } from '../documents/links'
-import { BOARD, DIR, GLOSSARY, KNOWLEDGE, LEGACY_USER, LETTER, logicalRecords, NAMES, OWNER, SHIFT_FILE, storageName } from '../layout'
+import { DIR, KNOWLEDGE, NAMES } from '../layout'
 import { basename, dirname, fromRoot } from '../paths'
 import { ARCHIVE_DB, archiveCall } from '../project/archive'
 import type { Project } from '../project/load'
 import type { Store } from '../project/store'
 import type { AnnotationEntry } from './annotations'
+import { agentName, knowledgeFile, recordFile } from './names'
 import type { SourceEntry } from './sources'
-import { recordProblem } from './validation'
 
 export type CurrentRecord = { revision: string; text: string; previous?: string; origin?: string }
 
@@ -67,12 +67,6 @@ function linkedView(view: Record<string, never> | WorkingView): view is WorkingV
   return 'records' in view && Array.isArray(view.links)
 }
 
-const names: string[] = [BOARD, LETTER, OWNER, GLOSSARY, SHIFT_FILE]
-const fileKeys: Record<string, 'owner' | 'glossary'> = {
-  [OWNER]: 'owner',
-  [GLOSSARY]: 'glossary',
-} as const
-
 // A project object lives for one operation. Its first record read takes a
 // consistent view; revisions fence both later edits and snapshot acceptance.
 export class WorkingRecords {
@@ -101,7 +95,7 @@ export class WorkingRecords {
         this.annotations = view.annotations ?? []
         this.hasEntries = view.hasEntries === true
         this.sources = Array.isArray(view.sources) ? view.sources : []
-        return logicalRecords(view.records)
+        return view.records
       }
       if (Object.keys(view).length) throw Error('Reload the matching archive runtime before editing.')
       return {}
@@ -110,37 +104,26 @@ export class WorkingRecords {
   }
 
   async revisions() {
-    return Object.fromEntries(Object.entries(await this.all()).map(([name, r]) => [storageName(name), r.revision]))
+    return Object.fromEntries(Object.entries(await this.all()).map(([name, r]) => [name, r.revision]))
   }
 
   path(name: string) {
-    return name === NAMES.owner && !this.project.set.has('files.owner') ? this.project.settings.files.owner : `${DIR}/${name}`
+    return DIR + '/' + recordFile(name)
   }
 
   key(path: string) {
     const p = fromRoot(this.project.root, path)
-    const matches = (configured: string) =>
-      configured === p || (p === BOARD && configured === this.disk.boardPath) || (p === OWNER && configured === this.disk.userPath)
-    if (this.project.settings.commit || this.project.settings.files.always.some(matches)) return null
-    for (const key of ['owner', 'glossary'] as const) {
-      if (this.project.set.has(`files.${key}`) && matches(this.project.settings.files[key])) return null
-    }
-    if (p === LEGACY_USER && this.path(NAMES.owner) === p) return NAMES.owner
-    const key = fileKeys[p]
-    if (key && (this.project.set.has(`files.${key}`) || this.project.settings.files[key] !== p)) return null
-    if (
-      !names.includes(p) &&
-      !(dirname(p) === KNOWLEDGE && !basename(p).includes('\\') && basename(p).endsWith('.md') && basename(p).length > 3)
-    )
-      return null
-    return p.slice(DIR.length + 1)
+    if (!p.startsWith(DIR + '/')) return null
+    const file = p.slice(DIR.length + 1)
+    if ([NAMES.board, NAMES.letter, NAMES.map, NAMES.decisions, NAMES.glossary].some(name => file === name)) return file
+    const name = agentName(file)
+    return knowledgeFile(name) === file ? name : null
   }
 
   saved = new Map<string, string>()
   async put(changes: Current, session = this.session, origin?: Origin) {
     const before = await this.all()
-    const stored = Object.fromEntries(Object.entries(changes).map(([name, value]) => [storageName(name), value]))
-    const updated = logicalRecords(await workingCall(this.project, { action: 'working-write', session, changes: stored, origin }))
+    const updated = await workingCall(this.project, { action: 'working-write', session, changes, origin })
     for (const name of Object.keys(changes)) if (updated[name]) this.saved.set(name, updated[name].revision)
     this.loaded =
       session === this.session
@@ -154,60 +137,43 @@ export class WorkingRecords {
     this.loaded = undefined
   }
 
-  async importFiles() {
-    const { root } = this.project
-    const paths = [
-      ...names.map(path => (path === OWNER ? this.path(NAMES.owner) : path)),
-      ...(await this.disk.list(`${root}/${KNOWLEDGE}`, 'file')).map(n => `${KNOWLEDGE}/${n}`),
-    ]
-    const current = logicalRecords(await workingCall(this.project, { action: 'working-list', session: '' }))
-    const changes: Current = {}
-    for (const path of paths) {
-      const name = this.key(path)
-      if (!name || current[name] || !(await this.disk.exists(`${root}/${path}`))) continue
-      const text = await this.disk.read(`${root}/${path}`)
-      if (text === null) throw new Error(`Cannot import ${path}; existing file is unreadable.`)
-      const problem = recordProblem(name, text)
-      if (problem) throw new Error(`Cannot import ${path}: ${problem}`)
-      changes[name] = { text, revision: '' }
-    }
-    if (Object.keys(changes).length) await this.put(changes, '')
-    return Object.keys(changes)
-  }
-
   store(): Store {
     const disk = this.disk
     const entries = async (path: string): Promise<[string, CurrentRecord][]> => {
       const dir = fromRoot(this.project.root, path)
       if (dir !== DIR && dir !== KNOWLEDGE) return []
-      return Object.entries(await this.all()).filter(([n]) => dirname(`${DIR}/${n}`) === dir && this.key(this.path(n)))
+      return Object.entries(await this.all()).filter(([name]) => dirname(this.path(name)) === dir)
     }
     return {
       ...disk,
       read: async path => {
         const key = this.key(path)
-        return (key && (await this.all())[key]?.text) ?? disk.read(path)
+        if (key) return (await this.all())[key]?.text ?? null
+        if (dirname(fromRoot(this.project.root, path)) === KNOWLEDGE) return null
+        return disk.read(path)
       },
       exists: async (path, mode) => {
         const key = this.key(path)
-        return !!(key && (await this.all())[key]) || (await disk.exists(path, mode))
+        if (key) return !!(await this.all())[key]
+        if (dirname(fromRoot(this.project.root, path)) === KNOWLEDGE) return false
+        return disk.exists(path, mode)
       },
       write: async (path, text, expected) => {
         const key = this.key(path)
         if (!key) return disk.write(path, text, expected)
         const old = (await this.all())[key]
-        // Existing loose files remain editable until an explicit import.
-        if (!old && (await disk.exists(path))) return disk.write(path, text, expected)
         if (expected !== undefined && (old?.text ?? null) !== expected) throw new Error('Record changed during initialization.')
         await this.put({ [key]: { text, revision: old?.revision ?? '' } })
       },
       list: async (path, kind) => {
-        const physical = await disk.list(path, kind)
+        const physical = fromRoot(this.project.root, path) === KNOWLEDGE ? [] : await disk.list(path, kind)
         if (kind !== 'file') return physical
         return [...new Set([...physical, ...(await entries(path)).map(([name]) => basename(this.path(name)))])].sort()
       },
       stamps: async path => {
-        const result = await disk.stamps(path)
+        const dir = fromRoot(this.project.root, path)
+        const result: Record<string, string> = dir === KNOWLEDGE ? {} : await disk.stamps(path)
+        if (dir === DIR) for (const name of Object.keys(result)) if (this.key(DIR + '/' + name)) delete result[name]
         for (const [name, entry] of await entries(path)) result[basename(this.path(name))] = entry.revision
         return result
       },

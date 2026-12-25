@@ -33,11 +33,11 @@ export type SessionFile = { path: string; text: string; name?: string }
 
 export type Work = {
   board: string
-  owner: string | null
+  decisions: string | null
   knowledge: KnowledgeFile[]
   glossary: string | null
-  // SHIFT.md: the project's rules and the map of its documents.
-  shift: string | null
+  // map: the project's rules and the map of its documents.
+  map: string | null
 }
 
 // What a shift hands back beside the letter: the records as they are now, where new knowledge goes, the last shifts,
@@ -45,8 +45,6 @@ export type Work = {
 export type HandedBack = {
   work: Work | null
   knowledge: Placement | null
-  // USER.md from the project's root, where its settings put it.
-  owner: string
   recent: Recent
   dir: string
   remarks: string | null
@@ -78,7 +76,7 @@ export type Reading = {
 }
 
 export type HistoryEntry = { name: string; about: string | null; letter?: string }
-// The last shifts' about.md, oldest first, and how many shifts the project has in all.
+// The last shifts' about, oldest first, and how many shifts the project has in all.
 export type Recent = { entries: HistoryEntry[]; total: number; letterChanged?: boolean }
 
 // A shift accepted and waiting for the turn to end: what the let-go and the message after it need.
@@ -89,9 +87,6 @@ export type PendingShift = {
   letter: string
   hold: string
   dir: string
-  board: string
-  // USER.md, absolute, where the project's settings put it.
-  owner: string
   sessionId: string
   about: string
   at: number

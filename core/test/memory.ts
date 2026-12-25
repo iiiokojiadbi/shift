@@ -7,7 +7,7 @@ const ROOT = '/p'
 
 // A project that started Shift keeps records; a seed without any is a project that never did.
 export const started = (seed: Record<string, string> = {}): Record<string, string> => ({
-  [`${ROOT}/.shift/BOARD.md`]: EMPTY_BOARD,
+  [`${ROOT}/.shift/board`]: EMPTY_BOARD,
   [`${ROOT}/.shift/settings.toml`]: 'schema_version = 4\n',
   ...seed,
 })
@@ -71,7 +71,7 @@ export async function memoryProject(
   ignored = true,
 ): Promise<Project & { files: Map<string, string> }> {
   const store = memoryStore(
-    Object.keys(seed).some(path => path.startsWith(root + '/.shift/') && path.endsWith('.md'))
+    Object.keys(seed).some(path => path.startsWith(root + '/.shift/') && /\/(board|letter|decisions|glossary|map|[^/]+\.md)$/.test(path))
       ? { [root + '/.shift/settings.toml']: 'schema_version = 4', ...seed }
       : seed,
     ignored,

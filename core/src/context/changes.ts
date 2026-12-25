@@ -3,7 +3,7 @@ import { addAddresses, type AddressNotices, addressSource, type AddressWatch, ha
 import { withMap } from '../documents/map-format'
 import { docStamps, type ShadowIndex, shadowMapIndex } from '../documents/scan'
 import { reviewChanges, type ReviewWatch, reviewWatch, shadowPrint, shadowShape } from '../documents/shadow'
-import { KNOWLEDGE } from '../layout'
+import { DECISIONS, GLOSSARY, KNOWLEDGE, MAP } from '../layout'
 import { type HeadingMode, mappedSections, type ShadowHints, shadowMode, textFingerprint } from '../markdown'
 import type { Project } from '../project/load'
 import { recordLabel } from '../records/names'
@@ -123,7 +123,7 @@ export function acknowledgeWorkerWrite(
   const shadow =
     (old ? old.navigation !== undefined : !!project.settings.docs.sources.length) &&
     !path.startsWith(`${KNOWLEDGE}/`) &&
-    path !== project.settings.files.glossary &&
+    path !== GLOSSARY &&
     shadowMode(path)
   if (before === null ? !!old : old?.print.hash !== outlinePrint(before, shadow).hash) return watch
   if (navigation?.previous !== undefined && old?.navigation !== navigation.previous) return watch
@@ -171,12 +171,11 @@ export async function workerChanges(
   const check = contentCheck(old)
   const snapshot = project.settings.docs.sources.length ? (current ?? (await shadowMapIndex(project, undefined, 'observe'))) : undefined
   const stamps = await docStamps(project, snapshot)
-  const settings = project.settings.files
-  for (const path of [settings.owner, settings.glossary, settings.shift]) delete stamps[path]
+  for (const path of [DECISIONS, GLOSSARY, MAP]) delete stamps[path]
   for (const { path, text } of shared) {
     const key = project.working?.key(path)
     const stamp = key ? ((await project.working?.all())?.[key]?.revision ?? '') : ''
-    files[path] = { stamp, print: outlinePrint(path === settings.shift ? withMap(text || null, '').trim() : text) }
+    files[path] = { stamp, print: outlinePrint(path === MAP ? withMap(text || null, '').trim() : text) }
   }
   // A worker may see the generated map before a main session has published it.
   // Only changes to the owner's rules should surface as a shared record edit.
@@ -221,15 +220,13 @@ export async function workerChanges(
     for (const [path, entry] of Object.entries(files)) {
       const prior = old[path]
       const index = rows.length
-      if (!prior && path === settings.shift && entry.print.hash === generated) continue
-      if (!prior) rows.push(`+ ${recordLabel(path, settings)}${await sourceOf(project, path, '', entry.stamp)}`)
+      if (!prior && path === MAP && entry.print.hash === generated) continue
+      if (!prior) rows.push(`+ ${recordLabel(path)}${await sourceOf(project, path, '', entry.stamp)}`)
       else if (prior.print.hash !== entry.print.hash) {
         const detail = describeChange(prior.print, entry.print)
-        rows.push(
-          `~ ${recordLabel(path, settings)}${await sourceOf(project, path, prior.stamp, entry.stamp)}${detail ? ` — ${detail}` : ''}`,
-        )
+        rows.push(`~ ${recordLabel(path)}${await sourceOf(project, path, prior.stamp, entry.stamp)}${detail ? ` — ${detail}` : ''}`)
       } else if (prior.navigation !== undefined && prior.navigation !== entry.navigation)
-        rows.push(`~ ${recordLabel(path, settings)} — navigation changed`)
+        rows.push(`~ ${recordLabel(path)} — navigation changed`)
       if (profile === 'edit' && !switched && snapshot?.[path]?.shape) {
         const titles = prior && shownReviews(prior.pending, entry.pending)
         if (titles?.length) {
@@ -240,7 +237,7 @@ export async function workerChanges(
         else if (prior.edited || prior.print.hash !== entry.print.hash) events.set(path, 'edited')
       }
       if (prior && snapshot?.[path]?.shape) {
-        for (const change of reviewChanges(prior, snapshot[path]?.hints)) rows.push(`~ ${recordLabel(path, settings)} — ${change}`)
+        for (const change of reviewChanges(prior, snapshot[path]?.hints)) rows.push(`~ ${recordLabel(path)} — ${change}`)
       }
       if (index < rows.length && snapshot && hasAddresses(project)) {
         const row = snapshot[path]
@@ -258,17 +255,17 @@ export async function workerChanges(
     }
     for (const path of Object.keys(old)) {
       if (Object.hasOwn(files, path) || !(await allowed(path, false))) continue
-      if (path === settings.shift && old[path]?.print.hash === generated) continue
+      if (path === MAP && old[path]?.print.hash === generated) continue
       if (
         (await project.store.exists(`${project.root}/${path}`, 'checked').catch(() => true)) &&
-        ![settings.owner, settings.glossary, settings.shift].includes(path)
+        ![DECISIONS, GLOSSARY, MAP].includes(path)
       ) {
         const prior = old[path]
         if (prior) files[path] = prior
       } else {
         if (snapshot && (old[path]?.navigation !== undefined || knowledgePath(path)))
           addresses.push({ index: rows.length, path, source: null, before: {} })
-        rows.push(`- ${recordLabel(path, settings)}`)
+        rows.push(`- ${recordLabel(path)}`)
       }
     }
   }

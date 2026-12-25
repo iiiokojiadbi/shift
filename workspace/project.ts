@@ -1,29 +1,25 @@
 // Bundle the same read paths used by the harnesses for the standalone Bun CLI.
-import { createHash, randomUUID } from 'node:crypto'
-import { constants, existsSync, statSync } from 'node:fs'
-import { link, lstat, open, realpath, stat, unlink, writeFile } from 'node:fs/promises'
-import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { existsSync, statSync } from 'node:fs'
+import { dirname, join, resolve } from 'node:path'
 import { nodeStore, runArchive, startupPort } from '../adapters/npm/store'
 import { guideText, sessionDoctrine, workerContext, type WorkerProfile } from '../core/src/context/instructions'
 import { sessionSnapshot } from '../core/src/context/session'
 import { contextSizes } from '../core/src/context/sizes'
-import { sourceAccess, workerAccess } from '../core/src/documents/access'
+import { workerAccess } from '../core/src/documents/access'
 import { addressTargets } from '../core/src/documents/addresses'
 import { presentedMap } from '../core/src/documents/map-render'
 import { archivedKnowledge } from '../core/src/documents/read'
 import { shadowIndex, shadowInventory } from '../core/src/documents/scan'
 import { join as recordPath, loadProject, type Project, readMapped } from '../core/src/index'
-import { BOARD, decisionPaths, GLOSSARY, KNOWLEDGE, LETTER, NAMES, recordName, SETTINGS } from '../core/src/layout'
+import { BOARD, DECISIONS, GLOSSARY, KNOWLEDGE, MAP, NAMES } from '../core/src/layout'
 import { isInside, normalize, stripDotPrefix } from '../core/src/paths'
-import { archiveCall, hasArchive, isSaved, readSaved, savedEntries } from '../core/src/project/archive'
+import { archiveCall, isSaved, readSaved, savedEntries } from '../core/src/project/archive'
 import { keepRecordsOut } from '../core/src/project/privacy'
 import { startupRole } from '../core/src/project/role'
-import { parseSettings, projectGlossarySettings } from '../core/src/project/settings'
-import { checkGlossary } from '../core/src/records/glossary'
+import { textCounts } from '../core/src/records/decision-budget'
 import { agentName, knowledgeFile } from '../core/src/records/names'
-import { textCounts } from '../core/src/records/owner-budget'
-import { codeMap, type SourceEntry } from '../core/src/records/sources'
-import { ownerForSession } from '../core/src/records/validation'
+import { codeMap } from '../core/src/records/sources'
+import { decisionsForSession } from '../core/src/records/validation'
 import { fileBlock } from '../core/src/texts/prompts'
 import { GUIDE_SECTIONS } from '../core/src/texts/tools'
 import { builtInRules } from '../core/src/texts/user'
@@ -33,7 +29,6 @@ import { workspaceSettings } from './settings'
 
 export { isLinkId } from '../core/src/documents/links'
 export { agentName, recordFile } from '../core/src/records/names'
-export { recordName, storageName } from '../core/src/layout'
 export { annotationPage, formatAnnotationPage } from '../core/src/records/annotations'
 export function knowledgePath(key: string) {
   const name = knowledgeFile(key)
@@ -57,6 +52,7 @@ export function linkPath(input: string) {
   return path
 }
 export function knowledgeLabel(path: string) {
+  if (path === GLOSSARY) return 'glossary'
   if (!path.startsWith('.shift/knowledge/') || !path.endsWith('.md')) return path
   const name = agentName(path.slice(7))
   return knowledgeFile(name) === path.slice(7) ? name : path
@@ -101,7 +97,7 @@ export async function docsReview(
   if (document && !Object.hasOwn(visible, document.path)) throw Error('Choose a visible Shadow Docs path.')
   const paths = document ? [document.path] : Object.keys(visible).sort()
   if (selection !== undefined) {
-    const kept = await keepRecordsOut(project, 'history')
+    const kept = await keepRecordsOut(project)
     if ('deny' in kept) throw Error(kept.deny)
   }
   return archiveCall(project, {
@@ -121,7 +117,7 @@ export { checkDocs } from './docs-check'
 
 export async function protectBackup(root: string) {
   const project = await loadProject(disk, root)
-  if (project.settings.commit) throw Error('Backup requires internal records')
+
   const protection = await keepRecordsOut(project)
   if ('deny' in protection) throw Error(protection.deny)
 }
@@ -137,49 +133,18 @@ export async function workspaceProject(start: string, { exact = false, archive =
 }
 // Only these single working records have a read-only entry in SHIFT.
 // Decisions have their own pages. Never treat a requested record name as a path.
-function currentRecords(project: Project) {
-  const { files } = project.settings
+function currentRecords(_project: Project) {
   return [
-    { name: NAMES.shift, path: files.shift },
-    { name: NAMES.glossary, path: files.glossary },
+    { name: NAMES.map, path: MAP },
+    { name: NAMES.glossary, path: GLOSSARY },
     { name: NAMES.board, path: BOARD },
   ]
 }
 
-// A configured glossary may coincide with a private record, even through a
-// link. Check the file we actually opened before reading any of its contents.
 async function currentText(project: Project, path: string) {
-  const { root, working } = project
-  const visible = (text: string) => text
-  const privatePaths = [LETTER, ...decisionPaths(project.settings.files)]
-  if (privatePaths.some(name => resolve(root, name) === resolve(root, path))) return null
-  const glossary = path === project.settings.files.glossary && path !== GLOSSARY
-  const key = working?.key(path)
-  if (working && key) {
-    const saved = (await working.all())[key]
-    if (saved) return visible(saved.text)
-  }
-  try {
-    const target = await realpath(join(root, path === BOARD ? (project.store.boardPath ?? BOARD) : path))
-    const local = relative(await realpath(root), target)
-    if (glossary && local.split(sep).join('/') !== path) return null
-    if (isAbsolute(local) || local.startsWith(`..${sep}`) || !/\.(md|markdown)$/i.test(target) || !(await stat(target)).isFile())
-      return null
-    const file = await open(target, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
-    try {
-      const info = await file.stat({ bigint: true })
-      if (!info.isFile() || (glossary && info.nlink !== 1n)) return null
-      for (const name of privatePaths) {
-        const other = statSync(join(root, name), { bigint: true, throwIfNoEntry: false })
-        if (other && info.dev === other.dev && info.ino === other.ino) return null
-      }
-      return visible(await file.readFile('utf8'))
-    } finally {
-      await file.close()
-    }
-  } catch {
-    return path === project.settings.files.shift ? '' : null
-  }
+  const key = project.working?.key(path)
+  if (!key || key === NAMES.decisions || key === NAMES.letter) return null
+  return (await project.working!.all())[key]?.text ?? (key === NAMES.map ? '' : null)
 }
 
 async function navigationMap(project: Project, text: string | null, role?: 'main' | 'worker') {
@@ -236,7 +201,7 @@ export async function knowledgeNames(project: Project) {
 }
 
 export async function readableMap(project: Project, fullHeadings = false) {
-  const { map, labels, related } = await navigationMap(project, await currentText(project, project.settings.files.shift))
+  const { map, labels, related } = await navigationMap(project, await currentText(project, MAP))
   return mapLinks(map, fullHeadings ? {} : (labels ?? {}), related)
     .map((row, i) => {
       const target = related?.[i]
@@ -249,12 +214,12 @@ export async function readableMap(project: Project, fullHeadings = false) {
 
 async function currentView(project: Project, section: string, key?: string) {
   const records = currentRecords(project)
-  const name = section === 'map' ? NAMES.shift : section === 'glossary' ? NAMES.glossary : key
+  const name = section === 'map' ? NAMES.map : section === 'glossary' ? NAMES.glossary : key
   if (name != null) {
-    const item = records.find(record => record.name === recordName(name))
+    const item = records.find(record => record.name === name)
     const text = item ? await currentText(project, item.path) : null
     if (text === null && section === 'records') throw Error('Unknown Shift record. Run sft records to list available names.')
-    return name === NAMES.shift && text !== null ? (await presentedMap(project, text, { inventory: true })).text : (text ?? '')
+    return name === NAMES.map && text !== null ? (await presentedMap(project, text, { inventory: true })).text : (text ?? '')
   }
   const texts = await Promise.all(records.map(item => currentText(project, item.path)))
   const available = records.filter((_, index) => texts[index] !== null)
@@ -262,7 +227,7 @@ async function currentView(project: Project, section: string, key?: string) {
     ? {
         ...(await navigationMap(project, texts[0] ?? null)),
         records: available,
-        glossaryPath: project.settings.files.glossary,
+        glossaryPath: GLOSSARY,
       }
     : available
 }
@@ -271,7 +236,7 @@ async function currentView(project: Project, section: string, key?: string) {
 // editor and navigation keep using the complete project records.
 export async function sessionPreview(project: Project, section: 'map' | 'decisions', role: 'main' | 'worker') {
   const map = section === 'map'
-  const path = map ? project.settings.files.shift : project.settings.files.owner
+  const path = map ? MAP : DECISIONS
   const allowed = role === 'worker' ? workerAccess(project) : undefined
   if (allowed && !(await allowed(path, false))) throw Error('Record unavailable')
   const text = map ? await currentText(project, path) : await project.store.read(recordPath(project.root, path))
@@ -279,7 +244,7 @@ export async function sessionPreview(project: Project, section: 'map' | 'decisio
     if (text === null) throw Error('Record unavailable')
     return navigationMap(project, text, role)
   }
-  return text === null ? '' : ownerForSession(text, role)
+  return text === null ? '' : decisionsForSession(text, role)
 }
 
 // A preview uses only the current settings. It never starts a session or reads its records.
@@ -333,121 +298,10 @@ export async function projectView(project: Project, section: string, key?: strin
   if (section === 'contexts')
     return archiveCall(project, key ? { action: 'context-read', id: key } : { action: 'context-list', limit: 100 })
   const read = (path: string) => project.store.read(recordPath(root, path))
-  const { files } = project.settings
-  if (section === 'decisions') return (await read(files.owner)) ?? ''
+  if (section === 'decisions') return (await read(DECISIONS)) ?? ''
   if (['map', 'navigation', 'glossary', 'records'].includes(section)) return currentView(project, section, key)
   throw Error('Unknown project view')
 }
 
 export { recordProblem } from '../core/src/records/validation'
 export { addDecision, decisionPage } from './decisions'
-
-// Never overwrite a checkout's glossary. Publishing a copy and selecting it
-// are separate guarded operations, so an interruption can be retried safely.
-export async function exportGlossary(project: Project, expected?: string) {
-  const { root, settings, settingsText, set, store } = project
-  const file = NAMES.glossary
-  const repair = set.has('files.glossary')
-  const unchanged = { selected: settings.files.glossary, changed: false }
-  if (repair && settings.files.glossary !== file) return unchanged
-  const next = repair ? settingsText! : projectGlossarySettings(settingsText ?? '')
-  const parsed = parseSettings(next)
-  if (typeof parsed === 'string' || parsed.settings.files.glossary !== file) throw Error('Check the glossary selection.')
-  const destination = { ...project, settings: parsed.settings }
-  const privateView = { ...project, settings: { ...settings, files: { ...settings.files, glossary: GLOSSARY } } }
-  const canSelect = await workerAccess(destination)(file, false)
-  const canRead = await workerAccess(privateView)(GLOSSARY, false)
-  if (repair && (!canSelect || !canRead)) return unchanged
-  if (!canRead) throw Error('Check the private glossary selection.')
-
-  const archived = await hasArchive(project)
-  const entries = archived ? await archiveCall<SourceEntry[]>(project, { action: 'source-index' }) : []
-  const bindings = entries.filter(row => row.path === GLOSSARY || row.path === file).map(row => [row.id, row.revision])
-  const allowed = sourceAccess(project)
-  const after = sourceAccess(destination)
-  const selected = []
-  let losesAccess = false
-  for (const row of entries) {
-    if (row.path !== GLOSSARY || !(await allowed(row.sources))) continue
-    if (!(await after(row.sources))) losesAccess = true
-    selected.push(row)
-  }
-  if (repair && !selected.length) return unchanged
-  // A previously selected project file could be a manual choice. Only an
-  // explicit revision may attach old checks, and only to an identical copy.
-  const retained = repair && !settings.commit ? (await project.working?.all())?.[file]?.text : undefined
-  const source = retained ?? (await currentText(project, GLOSSARY))
-  if (!source?.trim()) throw Error('No private glossary to export.')
-  const problem = checkGlossary(source, file)
-  if (problem) throw Error(problem)
-  async function regular(path: string) {
-    const info = await lstat(join(root, path)).catch((error: NodeJS.ErrnoException) => {
-      if (error.code !== 'ENOENT') throw error
-      return null
-    })
-    if (info && (!info.isFile() || info.nlink !== 1)) throw Error('Expected independent project files.')
-    return info
-  }
-  await regular(SETTINGS)
-  const target = (await regular(file)) ? await archiveCall<string | null>(project, { action: 'glossary-read', file }) : null
-  const hiddenSource = 'A source would become private after export. Review the glossary bindings with sft sources before continuing.'
-  const collision = selected.some(row => entries.some(other => other.path === file && other.section === row.section))
-  const different = (repair || target !== null) && target !== source
-  const warning = collision
-    ? 'Resolve the conflicting glossary checks before export. Both copies have a binding for the same term.'
-    : losesAccess
-      ? hiddenSource
-      : different
-        ? 'GLOSSARY.md already has different content. Resolve the conflict before exporting.'
-        : undefined
-  const checks = selected.map(row => row.id)
-  const revision = createHash('sha256')
-    .update(JSON.stringify([root, settingsText, source, target, bindings, checks, warning]))
-    .digest('hex')
-  if (expected === undefined)
-    return {
-      ...(repair ? unchanged : { path: file, source }),
-      revision,
-      conflict: !!warning,
-      checks: checks.length,
-      ...(warning && { warning }),
-      ...(repair && !warning && { action: 'Transfer private checks to the selected glossary with --revision.' }),
-    }
-  if (expected !== revision) throw Error('Revision conflict. Preview the glossary again.')
-  if (warning) throw Error(warning)
-  if (!canSelect) throw Error('Check the glossary selection and other shared paths.')
-  const fresh = await loadProject(disk, root)
-  if (fresh.problem || fresh.settingsText !== settingsText || (!repair && (await currentText(fresh, GLOSSARY)) !== source))
-    throw Error('Revision conflict. Preview the glossary again.')
-  if (archived) {
-    const kept = await keepRecordsOut(fresh, 'history')
-    if ('deny' in kept) throw Error(kept.deny)
-  }
-  if (target === null) {
-    const temporary = join(root, `.shift-${randomUUID()}.tmp`)
-    await writeFile(temporary, source, { flag: 'wx', mode: 0o600 })
-    try {
-      await link(temporary, join(root, file))
-    } finally {
-      await unlink(temporary)
-    }
-  }
-  if (!(await regular(file)) || (await archiveCall(project, { action: 'glossary-read', file })) !== source)
-    throw Error('Glossary changed during export.')
-  // Creating the file can resolve a previously dangling private alias.
-  if (!(await workerAccess(destination)(file, false))) throw Error('Check the glossary selection and other shared paths.')
-  const visible = sourceAccess(destination)
-  for (const row of selected) if (!(await visible(row.sources))) throw Error(hiddenSource)
-  if (archived)
-    return archiveCall(project, {
-      action: 'glossary-select',
-      settings: settingsText,
-      source,
-      bindings,
-      selected: checks,
-      repair,
-    })
-  if (await hasArchive(fresh)) throw Error('Revision conflict. Preview the glossary again.')
-  await store.write(join(root, SETTINGS), next, settingsText)
-  return { selected: file, changed: true }
-}

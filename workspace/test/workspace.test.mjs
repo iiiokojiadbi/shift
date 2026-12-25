@@ -8,6 +8,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { outsideTerminalEnv } from '../../adapters/npm/test/scratch.ts'
+import { writeFixture } from '../../core/test/project-fixture.ts'
 import { idleServer } from '../server/lifecycle.mjs'
 import { startServer } from './ready.mjs'
 
@@ -37,48 +38,19 @@ test('command help exposes accepted options outside a project', async () => {
   await assert.rejects(run('case', 'comment', 'CASE-1', 'comment', '--title', 'ignored'), /Option --title is unavailable/)
 })
 
-test('working records omit directories, private aliases and links outside the project', async () => {
-  const { projectView, workspaceProject } = await import('../project.mjs')
-  const base = join(tmpdir(), 'shift')
-  await mkdir(base, { recursive: true })
-  const dir = await mkdtemp(join(base, 'record-alias-'))
-  onTestFinished(() => rm(dir, { recursive: true, force: true }))
-  const root = join(dir, 'project')
-  const letter = join(root, '.shift/letter.md')
-  await mkdir(join(root, '.shift'), { recursive: true })
-  await writeFile(letter, 'Private')
-  await writeFile(join(root, 'rules.md'), 'Rules')
-  await mkdir(join(root, 'dir.md'))
-  await link(letter, join(root, 'hard.md'))
-  await link(join(root, 'rules.md'), join(root, '.shift/board.md'))
-  const aliases = ['.shift/letter.md', 'rules.md', 'hard.md', 'dir.md']
-  if (process.platform !== 'win32') {
-    await writeFile(join(dir, 'external.md'), 'Outside')
-    await symlink(letter, join(root, 'alias.md'))
-    await symlink('../external.md', join(root, 'outside.md'))
-    await symlink(letter, join(root, '.shift/SHIFT.md'))
-    aliases.push('alias.md', 'outside.md')
-  }
-  for (const name of aliases) {
-    await writeFile(
-      join(root, '.shift/settings.toml'),
-      `schema_version = 4\ncommit = true\n[files]\nowner = "rules.md"\nglossary = "${name}"\n`,
-    )
-    const project = await workspaceProject(root)
-    assert.deepEqual(await projectView(project, 'navigation'), { map: '', records: [], glossaryPath: name })
-    assert.equal(await projectView(project, 'glossary'), '')
-    assert.equal(await projectView(project, 'map'), '')
-    await assert.rejects(projectView(project, 'records', 'GLOSSARY.md'), /Unknown Shift record/)
-    await assert.rejects(projectView(project, 'records', 'board.md'), /Unknown Shift record/)
-  }
-  await writeFile(join(root, '.shift/USER.md'), 'Selected glossary')
-  await writeFile(join(root, '.shift/settings.toml'), 'schema_version = 4\n[files]\nowner = "rules.md"\nglossary = ".shift/USER.md"')
-  assert.equal(await projectView(await workspaceProject(root), 'glossary'), 'Selected glossary')
-  await writeFile(join(root, 'terms.markdown'), 'Common terms')
-  await writeFile(join(root, '.shift/settings.toml'), 'schema_version = 4\n[files]\nglossary = "terms.markdown"\n')
+test('loose files cannot override SQLite records or become visible through private aliases', async () => {
+  const { workspaceProject, projectView } = await import('../project.mjs')
+  const root = await mkdtemp(join(tmpdir(), 'shift', 'private-records-'))
+  onTestFinished(() => rm(root, { recursive: true, force: true }))
+  await mkdir(join(root, '.shift'))
+  await writeFile(join(root, '.shift/settings.toml'), 'schema_version = 4')
+  await writeFile(join(root, '.shift/letter'), 'Private text')
+  await link(join(root, '.shift/letter'), join(root, '.shift/glossary'))
+  await writeFixture(join(root, '.shift/board'), 'Board')
   const project = await workspaceProject(root)
-  assert.equal(await projectView(project, 'glossary'), 'Common terms')
-  assert.equal(await projectView(project, 'records', 'GLOSSARY.md'), 'Common terms')
+  assert.equal(await projectView(project, 'glossary'), '')
+  assert.equal(await projectView(project, 'records', 'board'), 'Board')
+  await assert.rejects(projectView(project, 'records', 'letter'))
 })
 
 test('an obsolete map setting prevents workspace access without rewriting records', async () => {
@@ -89,11 +61,11 @@ test('an obsolete map setting prevents workspace access without rewriting record
   onTestFinished(() => rm(root, { recursive: true, force: true }))
   const settings = join(root, '.shift/settings.toml')
   await mkdir(join(root, '.shift'))
-  await writeFile(join(root, '.shift/SHIFT.md'), '<!-- shift:map-import 1985668915 "old.md" -->\nStaged only\n')
+  await writeFile(join(root, '.shift/map'), '<!-- shift:map-import 1985668915 "old.md" -->\nStaged only\n')
   await writeFile(settings, 'schema_version = 4\ncommit = true\n[files]\nshift = "old.md"\n')
   assert.equal(await workspaceProject(root), null)
   assert.equal(await readFile(settings, 'utf8'), 'schema_version = 4\ncommit = true\n[files]\nshift = "old.md"\n')
-  assert.match(await readFile(join(root, '.shift/SHIFT.md'), 'utf8'), /Staged only/)
+  assert.match(await readFile(join(root, '.shift/map'), 'utf8'), /Staged only/)
 })
 
 test('cases retire the old shift field without changing a revision on read', async () => {
@@ -182,8 +154,8 @@ test('CLI and browser share cases, revisions and a single project catalog', asyn
   for (const root of [p, other]) {
     await mkdir(join(root, '.shift'), { recursive: true })
     await writeFile(join(root, '.shift/settings.toml'), 'schema_version = 4')
-    await writeFile(join(root, '.shift/board.md'), '# Stage goals')
-    await writeFile(join(root, '.shift/USER.md'), '# Owner rule')
+    await writeFixture(join(root, '.shift/board'), '# Stage goals')
+    await writeFixture(join(root, '.shift/decisions'), '# Owner rule')
   }
   async function run(cwd, ...args) {
     return JSON.parse((await exec(process.execPath, [cli, ...args, '--json'], { cwd, env })).stdout)
@@ -293,7 +265,7 @@ test('CLI and browser share cases, revisions and a single project catalog', asyn
   assert.equal((await run(p, 'case', 'list')).length, 2)
   await mkdir(join(dir, '.shift'))
   await writeFile(join(dir, '.shift/settings.toml'), 'schema_version = 4')
-  await writeFile(join(dir, '.shift/board.md'), '# Parent')
+  await writeFile(join(dir, '.shift/board'), '# Parent')
   await rename(join(other, '.shift'), join(other, '.saved'))
   assert.equal((await poll(otherBoard, empty.headers.get('etag'))).status, 409)
   assert.match(await (await fetch(origin)).text(), /<div id="projects"><\/div>/)
@@ -330,7 +302,7 @@ test('versioned workspace settings merge by field without starting a project or 
   await writeFile(globalPath, global)
   await assert.rejects(run(home, 'case', 'list'), /started Shift project/)
   await writeFile(join(root, '.shift/settings.toml'), 'schema_version = 4')
-  await writeFile(join(root, '.shift/board.md'), '# Goals')
+  await writeFile(join(root, '.shift/board'), '# Goals')
   const local = 'schema_version=1\n[ui]\ntheme="light"\n[board]\nstatuses=["done","todo","hold","in_progress"]'
   await writeFile(localPath, local)
   assert.deepEqual(await run(root, 'settings'), {
@@ -455,7 +427,7 @@ test('the CLI manages card sources, epic links, comment revisions and per-projec
   onTestFinished(() => rm(root, { recursive: true, force: true }))
   await mkdir(join(root, '.shift'))
   await writeFile(join(root, '.shift/settings.toml'), 'schema_version = 4')
-  await writeFile(join(root, '.shift/board.md'), '# Project')
+  await writeFile(join(root, '.shift/board'), '# Project')
   const run = async (...args) =>
     JSON.parse(
       (
@@ -498,55 +470,18 @@ test('the CLI manages card sources, epic links, comment revisions and per-projec
   assert.equal((await run('show', first.id)).comments.length, 0)
 })
 
-test('a CLI writer cannot replace a loose record while another process is publishing it', async () => {
+test('a stale workspace editor cannot overwrite a concurrent decision', async () => {
   const { workspaceProject, editRecord } = await import('../project.mjs')
-  await mkdir(join(tmpdir(), 'shift'), { recursive: true })
-  const dir = await mkdtemp(join(tmpdir(), 'shift', 'owner-write-'))
+  const dir = await mkdtemp(join(tmpdir(), 'shift', 'decision-race-'))
   onTestFinished(() => rm(dir, { recursive: true, force: true }))
   await mkdir(join(dir, '.shift'))
   await writeFile(join(dir, '.shift/settings.toml'), 'schema_version = 4')
-  await writeFile(join(dir, '.shift/USER.md'), 'none')
+  await writeFixture(join(dir, '.shift/decisions'), 'none')
   const project = await workspaceProject(dir)
   const { revision } = await editRecord(project, 'decisions')
-  const publish = project.store.write
-  project.store.write = async (...args) => {
-    await assert.rejects(
-      exec(process.execPath, [cli, 'decisions', 'permanent', 'Second', '--group', 'Rules'], { cwd: dir }),
-      /Revision conflict/,
-    )
-    return publish(...args)
-  }
-  await editRecord(project, 'decisions', undefined, { text: '- First\n  Permanent', revision })
-  const { stdout } = await exec(process.execPath, [cli, 'decisions', 'permanent', 'Last', '--group', 'Rules'], { cwd: dir })
-  const receipt = JSON.parse(stdout)
-  assert.equal(receipt.group, 'Rules')
-  assert.equal(receipt.page, 'permanent')
-  const current = await editRecord(project, 'decisions')
-  assert.equal(receipt.revision, current.revision)
-  assert.match(current.text, /First[\s\S]*Last/)
-  assert.doesNotMatch(current.text, /Second/)
-})
-
-test('loose record editing recovers after a process exits while holding the file lock', async () => {
-  await mkdir(join(tmpdir(), 'shift'), { recursive: true })
-  const dir = await mkdtemp(join(tmpdir(), 'shift', 'owner-retry-'))
-  onTestFinished(() => rm(dir, { recursive: true, force: true }))
-  await mkdir(join(dir, '.shift'))
-  await writeFile(join(dir, '.shift/settings.toml'), 'schema_version = 4')
-  await writeFile(join(dir, '.shift/USER.md'), 'none')
-  const probe = `
-   import {editRecord,workspaceProject} from '${new URL('../project.mjs', import.meta.url).href}'
-   const project=await workspaceProject(process.cwd())
-   const {revision}=await editRecord(project,'decisions')
-   project.store.write=async ()=>process.exit(77)
-   await editRecord(project,'decisions',undefined,{text:'- Broken\\n  Permanent',revision})
- `
-  await assert.rejects(exec(process.execPath, ['--input-type=module', '-e', probe], { cwd: dir }), { code: 77 })
-  const { stdout } = await exec(process.execPath, [cli, 'decisions', 'permanent', 'Recovered', '--group', 'Rules'], { cwd: dir })
-  assert.equal(JSON.parse(stdout).group, 'Rules')
-  const saved = await readFile(join(dir, '.shift/USER.md'), 'utf8')
-  assert.match(saved, /Recovered/)
-  assert.doesNotMatch(saved, /Broken/)
+  await exec(process.execPath, [cli, 'decisions', 'permanent', 'Second', '--group', 'Rules'], { cwd: dir })
+  await assert.rejects(editRecord(project, 'decisions', undefined, { text: '- First\n  Permanent', revision }), /Revision conflict/)
+  assert.match((await editRecord(await workspaceProject(dir), 'decisions')).text, /Second/)
 })
 
 test('a bare command explains the next action without touching a project', async () => {
@@ -570,7 +505,7 @@ test('CLI searches the same idea groups and applies revision-checked changes as 
   onTestFinished(() => rm(cwd, { recursive: true, force: true }))
   await mkdir(join(cwd, '.shift'))
   await writeFile(join(cwd, '.shift/settings.toml'), 'schema_version = 4')
-  await writeFile(join(cwd, '.shift/board.md'), '# Stage')
+  await writeFile(join(cwd, '.shift/board'), '# Stage')
   const run = async (...args) =>
     JSON.parse(
       (await exec(process.execPath, [cli, ...args, '--json'], { cwd, env: { ...outsideTerminalEnv(), HOME: cwd, USERPROFILE: cwd } }))
@@ -628,7 +563,7 @@ test('CLI writes return small receipts and numbered edits check the revision bef
   onTestFinished(() => rm(cwd, { recursive: true, force: true }))
   await mkdir(join(cwd, '.shift'))
   await writeFile(join(cwd, '.shift/settings.toml'), 'schema_version = 4')
-  await writeFile(join(cwd, '.shift/board.md'), '# Stage')
+  await writeFile(join(cwd, '.shift/board'), '# Stage')
   const run = async (...args) =>
     JSON.parse(
       (await exec(process.execPath, [cli, ...args], { cwd, env: { ...outsideTerminalEnv(), HOME: cwd, USERPROFILE: cwd } })).stdout,
@@ -696,7 +631,7 @@ test('the browser and tool use the same document revision across sessions', asyn
   await mkdir(join(dir, '.shift'))
   await mkdir(join(dir, 'docs'))
   await writeFile(join(dir, '.shift/settings.toml'), 'schema_version = 4')
-  await writeFile(join(dir, '.shift/USER.md'), 'none')
+  await writeFile(join(dir, '.shift/decisions'), 'none')
   await writeFile(join(dir, '.shift/settings.toml'), 'schema_version = 4\n[docs]\nsources = ["docs"]\n')
   const file = 'docs/guide.md'
   await writeFile(join(dir, file), 'Before')
@@ -718,7 +653,7 @@ test('the browser and tool use the same document revision across sessions', asyn
   await writeFile(join(dir, local), 'Local')
   await assert.rejects(editRecord(project, 'docs', local))
   assert.equal(await readFile(join(dir, local), 'utf8'), 'Local')
-  await assert.rejects(editRecord(project, 'docs', '.shift/board.md'))
+  await assert.rejects(editRecord(project, 'docs', '.shift/board'))
 })
 
 test('case text files support retries, stdin and exact Markdown without silent field conflicts', async () => {
@@ -728,7 +663,7 @@ test('case text files support retries, stdin and exact Markdown without silent f
   onTestFinished(() => rm(cwd, { recursive: true, force: true }))
   await mkdir(join(cwd, '.shift'))
   await writeFile(join(cwd, '.shift/settings.toml'), 'schema_version = 4')
-  await writeFile(join(cwd, '.shift/board.md'), '# Stage goals')
+  await writeFile(join(cwd, '.shift/board'), '# Stage goals')
   const env = { ...outsideTerminalEnv(), HOME: cwd, USERPROFILE: cwd, SHIFT_WORKSPACE_HOME: join(cwd, 'state') }
   const run = async (...args) => JSON.parse((await exec(process.execPath, [cli, 'case', ...args, '--json'], { cwd, env })).stdout)
   const text = '## Итог\r\n\r\n- Проверили **текст**.\r\n'
@@ -770,7 +705,7 @@ test('usage separates roots, counts CLI and tool batches and never stores input 
   for (const cwd of [first, second]) {
     await mkdir(join(cwd, '.shift'), { recursive: true })
     await writeFile(join(cwd, '.shift/settings.toml'), 'schema_version = 4')
-    await writeFile(join(cwd, '.shift/BOARD.md'), 'none')
+    await writeFile(join(cwd, '.shift/board'), 'none')
     await run(cwd, 'settings')
   }
   const archive = fileURLToPath(new URL('../../storage/cli.mjs', import.meta.url))
@@ -812,7 +747,7 @@ test('a helper CLI can inspect cases and epics but cannot change cards or commen
   onTestFinished(() => rm(root, { recursive: true, force: true }))
   await mkdir(join(root, '.shift'))
   await writeFile(join(root, '.shift/settings.toml'), 'schema_version = 4')
-  await writeFile(join(root, '.shift/board.md'), '# Project')
+  await writeFile(join(root, '.shift/board'), '# Project')
   const epic = await cases(root, 'create', { title: 'Plan', kind: 'epic' })
   const card = await cases(root, 'create', { title: 'Work', parent: epic.id, criteria: '- [ ] Check' })
   const before = await cases(root, 'comment', { id: card.id, text: 'Existing comment' })

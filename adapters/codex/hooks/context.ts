@@ -142,7 +142,7 @@ export async function contextFor(input: Fields, project: Project, state: HookSta
   state.warnings = warnings
   // An empty folder has no document stamp; creating or removing it still changes the map.
   const present = await Promise.all(docRoots(project.settings.docs).map(path => project.store.exists(`${project.root}/${path}`)))
-  const docsSettings = JSON.stringify([project.settings.docs, project.settings.files.shift, present])
+  const docsSettings = JSON.stringify([project.settings.docs, present])
   if (fresh) {
     state.looks = {
       ...FRESH_LOOKS,

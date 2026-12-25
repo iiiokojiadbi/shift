@@ -63,7 +63,7 @@ test(`translation exclusions apply to every document consumer`, async () => {
     return list(path, kind)
   }
   for (const role of ['main', 'worker'] as const) {
-    const map = await readMapped(p, '.shift/SHIFT.md', undefined, role)
+    const map = await readMapped(p, '.shift/map', undefined, role)
     expect(map).not.toMatch(/Translation|docs\/fr\/|docs\/pt\/|\.de\.md|draft\.md/)
     for (const path of visible) expect(map).toContain(path)
     for (const path of hidden) {
@@ -113,12 +113,12 @@ test('a stale map cannot reintroduce an excluded tree or report its files as del
     return stamps(path)
   }
   const next = await currentMap(p, main)
-  expect(p.files.has('/p/.shift/SHIFT.md')).toBe(false)
+  expect(p.files.has('/p/.shift/map')).toBe(false)
   expect(next.note).toBe('')
   expect(next.prints.map[name]).toBeUndefined()
   expect(next.prints.map['docs/guide.md']).toBeDefined()
-  expect(await readMapped(p, '.shift/SHIFT.md')).not.toContain('docs/fr/')
-  await expect(docOutline(p, '.shift/SHIFT.md')).rejects.toThrow('visible Shadow Docs path')
+  expect(await readMapped(p, '.shift/map')).not.toContain('docs/fr/')
+  await expect(docOutline(p, '.shift/map')).rejects.toThrow('visible Shadow Docs path')
   expect((await settleDocs(p, ['docs//fr/guide.md'])).lines).toEqual([])
 })
 
@@ -166,6 +166,6 @@ test('a file wildcard does not exclude nested directories', async () => {
   const p = await memoryProject(started({ '/p/docs/sub/a.md': '## Heading' }))
   p.settings.docs.sources = ['docs', 'docs/missing']
   p.settings.docs.exclude = ['docs/*']
-  const map = (await sessionFiles(p)).find(f => f.path === '.shift/SHIFT.md')?.text
+  const map = (await sessionFiles(p)).find(f => f.path === '.shift/map')?.text
   expect(map).toContain('docs/sub/a.md')
 })

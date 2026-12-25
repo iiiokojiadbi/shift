@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict'
-import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { writeFixture } from '../../../core/test/project-fixture.ts'
 import { dragWithGuide, saveRecord, test, workspace } from './fixture.mjs'
 
 test('owner navigation hides groups and keeps both directions of a legacy footnote', async () => {
   const { page, cwd, url } = await workspace()
-  const owner = join(cwd, '.shift/USER.md')
-  await writeFile(owner, '## [Other](docs/guide.md)\n\nText[^1]\n\n[^1]: Source')
+  const owner = join(cwd, '.shift/decisions')
+  await writeFixture(owner, '## [Other](docs/guide.md)\n\nText[^1]\n\n[^1]: Source')
   await page.goto(url)
   await page.locator('[data-page=decisions]').click()
   await page.locator('article h2', { hasText: 'Other' }).waitFor()
@@ -15,17 +15,17 @@ test('owner navigation hides groups and keeps both directions of a legacy footno
   await page.locator('article li[data-focus]').waitFor()
   await page.locator('article li a').click()
   await page.locator('article sup a[data-focus]').waitFor()
-  await writeFile(owner, '')
+  await writeFixture(owner, '')
   await page.locator('[data-page=decisions]').click()
   await page.locator('article [name=record] p:has(br)').waitFor()
   assert.equal(await page.getByRole('button', { name: 'Исходник', exact: true }).count(), 0)
   assert.equal(await page.locator('#content pre').count(), 0)
 })
 
-test('a new OWNER bullet with a hard break keeps the duration of both decisions', async () => {
+test('a new DECISIONS bullet with a hard break keeps the duration of both decisions', async () => {
   const { page, run, cwd, url } = await workspace()
   const initial = '# Owner\n\n## Policy\n\n- Existing rule\n  Until merged'
-  await writeFile(join(cwd, '.shift/USER.md'), initial)
+  await writeFixture(join(cwd, '.shift/decisions'), initial)
   await page.goto(url)
   await page.locator('[data-page=temporary]').click()
   await page.locator('article li').click()
@@ -43,7 +43,7 @@ test('a new OWNER bullet with a hard break keeps the duration of both decisions'
 test('erasing decision text never demotes a group or merges its rules', async () => {
   const { page, run, cwd, url } = await workspace()
   const source = '# Owner\n\n## Language\n\n- One\n  Permanent main\n- Two\n  Permanent main\n\n## Deploy\n\n- Verify\n  Until done'
-  await writeFile(join(cwd, '.shift/USER.md'), source)
+  await writeFixture(join(cwd, '.shift/decisions'), source)
   await page.goto(url)
   const doc = page.locator('[name=record]')
   const press = key => page.keyboard.press(key)
@@ -64,7 +64,7 @@ test('erasing decision text never demotes a group or merges its rules', async ()
     ['temporary', 'Deploy'],
   ]) {
     await page.locator(`[data-page=${section}]`).click()
-    const title = page.locator(`[data-owner=${section === 'temporary' ? 'temporary' : 'permanent'}] h2`)
+    const title = page.locator(`[data-decisions=${section === 'temporary' ? 'temporary' : 'permanent'}] h2`)
     await erase(title, name)
     assert.equal(await title.count(), 1)
     assert.equal(await title.textContent(), '')
@@ -106,7 +106,7 @@ test('erasing decision text never demotes a group or merges its rules', async ()
 test('built-in rules are first, read-only, role-specific and independent of the editable draft', async () => {
   const { page, cwd, url, run } = await workspace()
   const initial = '- Project choice\n  Permanent main'
-  await writeFile(join(cwd, '.shift/USER.md'), initial)
+  await writeFixture(join(cwd, '.shift/decisions'), initial)
   await page.goto(url)
   const builtins = page.locator('[data-page=builtins]')
   const content = page.locator('#content')
@@ -168,7 +168,7 @@ test('built-in rules are first, read-only, role-specific and independent of the 
 test('both decision editors offer only group and rule beside the read-only page', async () => {
   const { page, run, cwd, url } = await workspace()
   const initial = '# Решения\n\n## Работа с делами\n\n- Сохранить итог.\n  Permanent'
-  await writeFile(join(cwd, '.shift/USER.md'), initial)
+  await writeFixture(join(cwd, '.shift/decisions'), initial)
   await page.goto(url)
   const permanent = page.locator('[data-page=decisions]')
   await permanent.click()
@@ -201,7 +201,7 @@ test('both decision editors offer only group and rule beside the read-only page'
 
 test('user decisions infer the duration, edit a condition and preserve a concurrent CLI change', async () => {
   const { page, run, cwd, url } = await workspace()
-  await writeFile(join(cwd, '.shift/USER.md'), 'none')
+  await writeFixture(join(cwd, '.shift/decisions'), 'none')
   await page.goto(url)
   const editor = page.locator('[name=record]')
   const button = name => page.getByRole('button', { name, exact: true })
@@ -248,7 +248,7 @@ test('a grouped owner edit keeps linked tasks, formatted conditions and the othe
   const { page, cwd, url, run } = await workspace()
   const initial =
     '# Owner\r\n\r\n## [Deploy](docs/deploy.md)\r\n\r\n- First\r\n  [tasks CASE-5] · Permanent\r\n- **Second**\r\n  [tasks CASE-2, CASE-3] · Until `done`\r\n'
-  await writeFile(join(cwd, '.shift/USER.md'), initial)
+  await writeFixture(join(cwd, '.shift/decisions'), initial)
   await page.goto(url)
   await page.locator('[data-page=temporary]').click()
   await page.locator('article li').click()
@@ -270,7 +270,7 @@ test('a grouped owner edit keeps linked tasks, formatted conditions and the othe
 
 test('owner headings and rules keep their positions when editing starts', async () => {
   const { page, cwd, url } = await workspace()
-  await writeFile(join(cwd, '.shift/USER.md'), '## First\n\n- First rule\n  Permanent\n\n## Second\n\n- Second rule\n  Permanent')
+  await writeFixture(join(cwd, '.shift/decisions'), '## First\n\n- First rule\n  Permanent\n\n## Second\n\n- Second rule\n  Permanent')
   await page.goto(url)
   await page.locator('[data-page=decisions]').click()
   const positions = () =>
@@ -305,7 +305,7 @@ test('a CLI issue number in an expiry condition keeps its whole group editable',
 test('narrow decision headings use the full line and keep the saved costs and recipient below the text', async () => {
   const { page, cwd, url, run } = await workspace()
   const title = 'Документация'
-  await writeFile(join(cwd, '.shift/USER.md'), `## ${title}\n\n- Version\n  Permanent main\n- Review\n  Until approved`)
+  await writeFixture(join(cwd, '.shift/decisions'), `## ${title}\n\n- Version\n  Permanent main\n- Review\n  Until approved`)
   await page.goto(url)
   await page.locator('[data-page=decisions]').click()
   const heading = page.locator('[name=record] h2')
@@ -433,7 +433,7 @@ test('owner headings move whole groups with their recipient, conditions and ungr
   const c = '## Gamma\n\n- Five\n  Until ready\n- Six\n  Until deployed'
   const d = '## Delta\n\n- Seven\n  Until reviewed'
   const source = [prefix, a, b, c, d].join('\n\n')
-  await writeFile(join(cwd, '.shift/USER.md'), source)
+  await writeFixture(join(cwd, '.shift/decisions'), source)
   await page.goto(url)
   await page.locator('[data-page=decisions]').click()
   const editor = page.locator('[name=record]')
@@ -465,7 +465,7 @@ test('literal tags and repeated owner headings keep the original recipients and 
   const a = '## Alpha\n\n- First <path>\n  Permanent worker\n- Wait A\n  Until ready'
   const b = '## Beta <kbd>Tab</kbd>\n\n- Private <src>\n  Permanent main\n- Next\n  Permanent main\n- Wait B\n  Until ready'
   const c = '## Alpha\n\n- Last\n  Permanent\n- Wait C\n  Until checked'
-  await writeFile(join(cwd, '.shift/USER.md'), [a, b, c].join('\n\n'))
+  await writeFixture(join(cwd, '.shift/decisions'), [a, b, c].join('\n\n'))
   await page.goto(url)
   await page.locator('[data-page=decisions]').click()
   const editor = page.locator('[name=record]')
@@ -502,7 +502,7 @@ test('owner list controls follow a single rule for insert, drag, duplicate and d
   const { page, cwd, url, run } = await workspace()
   const long = 'A long decision '.repeat(13).trim()
   const source = `## Group\n\n- ${long}\n  Permanent main\n- Second\n  Permanent main\n- Third\n  Permanent main`
-  await writeFile(join(cwd, '.shift/USER.md'), source)
+  await writeFixture(join(cwd, '.shift/decisions'), source)
   await page.goto(url)
   await page.locator('[data-page=decisions]').click()
   const items = page.locator('[name=record] li')
@@ -550,7 +550,7 @@ test('temporary owner list controls move the condition with its rule', async () 
   const first = '- First\n  Until reviewed'
   const second = '- Second\n  Until #123 closes'
   const third = '- Third\n  Until ready'
-  await writeFile(join(cwd, '.shift/USER.md'), `## Group\n\n${first}\n${second}\n${third}`)
+  await writeFixture(join(cwd, '.shift/decisions'), `## Group\n\n${first}\n${second}\n${third}`)
   await page.goto(url)
   await page.locator('[data-page=temporary]').click()
   const items = page.locator('[name=record] li')
@@ -564,8 +564,8 @@ test('temporary owner list controls move the condition with its rule', async () 
 
 test('unnamed and migrated permanent groups start shared and a moved rule adopts its destination', async () => {
   const { page, cwd, run, url } = await workspace()
-  await writeFile(
-    join(cwd, '.shift/USER.md'),
+  await writeFixture(
+    join(cwd, '.shift/decisions'),
     '# Rules\n\n- No heading\n  Permanent\n- Same group\n  Permanent\n\n## Expiry\n\n- Temporary\n  Until done\n\n## Legacy\n\n- Old\n  Permanent\n\n## Agents\n\n- Other\n  Permanent worker',
   )
   await page.goto(url)
@@ -606,16 +606,16 @@ test('decision tabs guard drafts before fetching and restore editing on a failed
     '- Three',
     '  Permanent worker',
   ].join('\n')
-  await writeFile(join(cwd, '.shift/USER.md'), source)
+  await writeFixture(join(cwd, '.shift/decisions'), source)
   await page.goto(url)
   const loaded = page.waitForResponse('**/decisions?view=edit')
   await page.locator('[data-page=decisions]').click()
-  const editor = page.locator('[data-owner=permanent]')
+  const editor = page.locator('[data-decisions=permanent]')
   const cost = await editor.locator('[data-group-cost]').first().getAttribute('title')
   const sizes = (await loaded).url().replace('decisions?view=edit', 'sizes?id=main')
   const tree = await page.evaluate(async path => (await fetch(path)).json(), sizes)
   const owner = tree.included[0].children.find(item => item.target === 'decisions')
-  assert.equal(Number(cost.match(/main (\d+)/)[1]), owner.children.find(row => row.kind === 'ownerGroup').tokens)
+  assert.equal(Number(cost.match(/main (\d+)/)[1]), owner.children.find(row => row.kind === 'decisionGroup').tokens)
   const rule = editor.locator('li p').first()
   const panel = page.locator('[data-decision-editor=permanent]')
   const { promise: pending, resolve } = Promise.withResolvers()
@@ -641,12 +641,12 @@ test('decision tabs guard drafts before fetching and restore editing on a failed
   assert.equal(run('decisions'), source)
   await saveRecord(page)
   await page.locator('[data-page=temporary]').click()
-  await page.locator('[data-owner=temporary]').waitFor()
+  await page.locator('[data-decisions=temporary]').waitFor()
   assert.equal(requests, 1)
   assert.match(run('decisions'), /One draft/)
 })
 
-test('OWNER budgets measure both roles and editing a mixed group preserves each recipient', async () => {
+test('DECISIONS budgets measure both roles and editing a mixed group preserves each recipient', async () => {
   const { cwd, page, url, run } = await workspace()
   const source = [
     '# Rules',
@@ -660,11 +660,11 @@ test('OWNER budgets measure both roles and editing a mixed group preserves each 
     '## Others',
     ...Array.from({ length: 80 }, (_, i) => `- Rule ${i} ${' keep'.repeat(36)}\n  Permanent main`),
   ].join('\n')
-  await writeFile(join(cwd, '.shift/USER.md'), source)
+  await writeFixture(join(cwd, '.shift/decisions'), source)
   await page.goto(url)
   await page.locator('[data-page=decisions]').click()
   const editor = page.locator('[name=record]')
-  const totals = page.locator('[data-owner-budget] strong')
+  const totals = page.locator('[data-decision-budget] strong')
   await totals.first().waitFor()
   const values = (await totals.allTextContents()).map(Number)
   assert.ok(values[0] >= 3000 && values[1] < 3000)
@@ -706,9 +706,9 @@ test('OWNER budgets measure both roles and editing a mixed group preserves each 
   const workerTree = await (await fetch((await result).url().replace('id=main', 'id=worker'))).json()
   assert.equal(workerTree.included[0].children.find(item => item.target === 'decisions').tokens, saved[1])
   assert.deepEqual(
-    owner.children.filter(item => item.kind === 'ownerGroup').map(item => item.path),
+    owner.children.filter(item => item.kind === 'decisionGroup').map(item => item.path),
     ['Mixed', 'Others'],
   )
   await page.getByRole('button', { name: 'decisions', exact: true }).click()
-  await page.locator('[data-size=ownerGroup]').first().waitFor()
+  await page.locator('[data-size=decisionGroup]').first().waitFor()
 })

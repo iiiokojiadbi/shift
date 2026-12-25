@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
-import { mkdir, writeFile } from 'node:fs/promises'
+import { mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
+import { writeFixture } from '../../../core/test/project-fixture.ts'
 import { archiveCall } from '../../../storage/archive.mjs'
 import { test, workspace } from './fixture.mjs'
 
@@ -50,8 +51,8 @@ test('the sidebar opens projects and leaves browser shortcuts alone', async () =
 
 test('the sidebar toggle stays reachable while scrolling documents and ideas', async () => {
   const { page, cwd, url, run } = await workspace()
-  await writeFile(join(cwd, 'guide.md'), '# Guide\n\n' + 'Paragraph\n\n'.repeat(60))
-  await writeFile(join(cwd, '.shift/settings.toml'), 'schema_version = 4\ncommit=true\n[docs]\nsources=["guide.md"]')
+  await writeFixture(join(cwd, 'guide.md'), '# Guide\n\n' + 'Paragraph\n\n'.repeat(60))
+  await writeFixture(join(cwd, '.shift/settings.toml'), 'schema_version = 4\n[docs]\nsources=["guide.md"]')
   const db = join(cwd, '.shift/history.db')
   const { revision } = (await archiveCall(db, { action: 'shadow-inspect', file: 'guide.md', prepare: true })).prepared
   await archiveCall(db, { action: 'shadow-write', file: 'guide.md', revision, section: 'Guide', text: 'Note' })
@@ -94,8 +95,8 @@ test('the sidebar toggle stays reachable while scrolling documents and ideas', a
   // With a second project open the tabs wrap onto another line on phones.
   const other = join(cwd, 'other')
   await mkdir(join(other, '.shift'), { recursive: true })
-  await writeFile(join(other, '.shift/settings.toml'), 'schema_version = 4')
-  await writeFile(join(other, '.shift/board.md'), '# Other')
+  await writeFixture(join(other, '.shift/settings.toml'), 'schema_version = 4')
+  await writeFixture(join(other, '.shift/board'), '# Other')
   run('idea', 'create', 'Group', '--project', other, ...Array.from({ length: 40 }, (_, i) => ['--point', 'Point ' + i]).flat())
   await page.goto(run('web', '--project', other, '--no-open').url)
   await page.locator('#open-projects button').waitFor()
@@ -111,8 +112,8 @@ test('the sidebar toggle stays reachable while scrolling documents and ideas', a
 test('collapsed navigation previews the nearest group over the board without moving it', async () => {
   const { page, url, cwd } = await workspace()
   await mkdir(join(cwd, 'docs'))
-  await writeFile(join(cwd, 'docs/guide.md'), '# Guide')
-  await writeFile(join(cwd, '.shift/SHIFT.md'), '# Map\n<!-- shift:docs — generated -->\n- `docs/guide.md` — Guide\n<!-- /shift:docs -->\n')
+  await writeFixture(join(cwd, 'docs/guide.md'), '# Guide')
+  await writeFixture(join(cwd, '.shift/map'), '# Map\n<!-- shift:docs — generated -->\n- `docs/guide.md` — Guide\n<!-- /shift:docs -->\n')
   await page.goto(url)
   const toggle = page.locator('#collapse button')
   const rail = page.locator('#sidebar')
@@ -194,11 +195,11 @@ test('collapsed navigation previews the nearest group over the board without mov
 test('a folded section can preview a folder and open a file without changing the layout', async () => {
   const { page, url, cwd } = await workspace()
   await mkdir(join(cwd, 'docs'))
-  await writeFile(join(cwd, 'README.md'), '# Intro')
-  await writeFile(join(cwd, '.shift/settings.toml'), 'schema_version=4\n[docs]\nsources=["README.md","docs"]')
-  await writeFile(join(cwd, 'docs/guide.md'), '## Example\n\nOpened from the folder')
-  await writeFile(
-    join(cwd, '.shift/SHIFT.md'),
+  await writeFixture(join(cwd, 'README.md'), '# Intro')
+  await writeFixture(join(cwd, '.shift/settings.toml'), 'schema_version=4\n[docs]\nsources=["README.md","docs"]')
+  await writeFixture(join(cwd, 'docs/guide.md'), '## Example\n\nOpened from the folder')
+  await writeFixture(
+    join(cwd, '.shift/map'),
     '# Map\n<!-- shift:docs — generated -->\n- `README.md` — Intro\n- `docs/guide.md` — Guide\n<!-- /shift:docs -->\n',
   )
   await page.goto(url)
@@ -214,7 +215,7 @@ test('a folded section can preview a folder and open a file without changing the
     page.locator('.tree-head').first(),
     page.locator('[data-page=instructions]'),
     page.locator('[data-page=map]'),
-    page.locator('[data-record="BOARD.md"]'),
+    page.locator('[data-record="board"]'),
     docs,
     intro,
     folder,
@@ -307,13 +308,13 @@ test('the chosen theme paints before settings load and follows the user between 
 test('configured themes stay defaults and a previous project choice carries over to the catalog', async () => {
   const { page, url, cwd } = await workspace()
   const file = join(cwd, '.shift/workspace.toml')
-  await writeFile(file, 'schema_version=1\n[ui]\ntheme="dark"')
+  await writeFixture(file, 'schema_version=1\n[ui]\ntheme="dark"')
   await page.goto(url)
   const theme = () => page.locator('html').getAttribute('data-theme')
   const toggle = page.locator('#theme button').last()
   await toggle.waitFor()
   assert.equal(await theme(), 'dark')
-  await writeFile(file, 'schema_version=1\n[ui]\ntheme="light"')
+  await writeFixture(file, 'schema_version=1\n[ui]\ntheme="light"')
   await page.reload()
   await toggle.waitFor()
   assert.equal(await theme(), 'light')
@@ -328,7 +329,7 @@ test('configured themes stay defaults and a previous project choice carries over
 
 test('reload shows the saved project language on the first visible frame and keeps the catalog independent', async () => {
   const { page, cwd, url } = await workspace()
-  await writeFile(join(cwd, '.shift/workspace.toml'), 'schema_version=1\n[ui]\nlanguage="en"')
+  await writeFixture(join(cwd, '.shift/workspace.toml'), 'schema_version=1\n[ui]\nlanguage="en"')
   await page.addInitScript(() => {
     const seen = new Set()
     window.initialFrames = seen
@@ -467,7 +468,7 @@ test('a superseded section cannot replace the current view or report a stale err
 
 test('language keeps the current document mounted without fetching it again', async () => {
   const { page, url, cwd } = await workspace()
-  await writeFile(join(cwd, '.shift/USER.md'), '## Rules\n\nA decision')
+  await writeFixture(join(cwd, '.shift/decisions'), '## Rules\n\nA decision')
   await page.goto(url)
   await page.locator('[data-page=decisions]').click()
   assert.equal(await page.getByRole('button', { name: 'Исходник', exact: true }).count(), 0)
@@ -485,9 +486,9 @@ test('the current project stays visible until the next project is ready', async 
   run('case', 'create', 'First project case')
   const other = join(cwd, 'other')
   await mkdir(join(other, '.shift'), { recursive: true })
-  await writeFile(join(other, '.shift/settings.toml'), 'schema_version = 4')
-  await writeFile(join(other, '.shift/board.md'), '# Other')
-  await writeFile(
+  await writeFixture(join(other, '.shift/settings.toml'), 'schema_version = 4')
+  await writeFixture(join(other, '.shift/board'), '# Other')
+  await writeFixture(
     join(other, '.shift/workspace.toml'),
     'schema_version=1\n[ui]\nlanguage="en"\n[board]\nstatuses=["todo","in_progress","hold","done"]',
   )

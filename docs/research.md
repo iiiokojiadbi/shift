@@ -41,9 +41,9 @@ Keep one main session per working directory. Two worktrees can use identical tex
 
 | Data | Source and scope |
 |---|---|
-| Documentation and project glossary | Files in the current checkout. Share reviewed edits through project Git. |
+| Project documentation | Files in the current checkout. Share reviewed edits through project Git. |
 | Documentation map | Local rules plus current eligible paths and headings. Shadow annotations belong to this tree. |
-| USER.md and knowledge | Private records by default. Explicit file choices follow their configured paths. |
+| Decisions, glossary and knowledge | Private SQLite records in this project. |
 | Cases and ideas | Each private directory has its own databases and counters. |
 | Board, letters and retained shifts | A local board and history, with a working letter per chat. |
 

@@ -12,7 +12,7 @@ const initialize = { ...create, initialize: true }
 const emptyList = { ...read, empty: () => [] }
 
 function completeShift(r) {
-  return r.key && r.about && r.files['letter.md'] && r.files['board.md']
+  return r.key && r.about && r.files['letter'] && r.files['board']
 }
 
 const access = {
@@ -23,7 +23,7 @@ const access = {
   'annotation-report': read,
   'annotation-preview': read,
   'annotation-save': create,
-  'glossary-select': write,
+
   'source-index': read,
   'source-report': read,
   'source-preview': read,
@@ -199,7 +199,7 @@ function rotate(store, limit, expireWait = false) {
 // working letter, independent of retained history. Never sample live text at acknowledgement.
 function privateLetter(store, session) {
   if (!session) return
-  const key = recordKey('letter.md', session)
+  const key = recordKey('letter', session)
   const record = store.working.get(key)
   if (record) return { channel: contentID(key), revision: record.revision, digest: contentID(record.text) }
 }
@@ -250,7 +250,7 @@ function missed(store, r) {
   if (latest.taken?.includes(reader)) return ''
   if (r.action !== 'take') return latest.id
   if (r.id !== latest.id) return ''
-  const letter = readContent(store, 'letter.md', latest.files['letter.md'])
+  const letter = readContent(store, 'letter', latest.files['letter'])
   store.shifts.set(latest.id, { ...latest, taken: [...(latest.taken ?? []), reader] })
   return letter
 }
@@ -268,7 +268,7 @@ function deliveryEntry(store, id) {
     state: entry.state,
     newer,
     initial: entry.initial,
-    files: { 'letter.md': readContent(store, 'letter.md', entry.files['letter.md']) },
+    files: { letter: readContent(store, 'letter', entry.files['letter']) },
   }
 }
 
@@ -289,7 +289,7 @@ function receipt(store, r) {
           : undefined
     const resume = r.compare === 'resume'
     const selected =
-      r.file === 'letter.md' &&
+      r.file === 'letter' &&
       (current || (cached && r.compare === 'cache' && r.id) || (resume && store.shifts.entries(true).next().value?.[0]))
     return {
       id: current ?? '',
@@ -323,7 +323,7 @@ function checkSnapshot(request) {
 function begin(store, r) {
   if (!completeShift(r)) throw new Error('missing shift records')
   const initial = initialID(r)
-  const channel = r.session && contentID(recordKey('letter.md', r.session))
+  const channel = r.session && contentID(recordKey('letter', r.session))
   const about = r.about
   checkSnapshot(r)
   for (const [, entry] of store.shifts.entries(true)) {
@@ -346,8 +346,8 @@ function begin(store, r) {
     if (sameRecords(prior.files, current)) return ''
   }
   const id = `s-${store.next('shifts').toString(16).padStart(16, '0')}`
-  const source = r.file === 'letter.md' && r.expected ? privateLetter(store, r.session) : undefined
-  const letterSource = source && source.digest === contentID(r.files['letter.md']) ? source : undefined
+  const source = r.file === 'letter' && r.expected ? privateLetter(store, r.session) : undefined
+  const letterSource = source && source.digest === contentID(r.files['letter']) ? source : undefined
   save(store, { id, key: r.key, initial, state: 'pending', about, files: {}, ...(letterSource ? { letterSource } : {}) }, r.files)
   return id
 }
@@ -412,7 +412,7 @@ function list(store, r) {
   }
   const entries = []
   let latest
-  const letter = entry => ({ 'letter.md': readContent(store, 'letter.md', own(entry.files, 'letter.md')) })
+  const letter = entry => ({ letter: readContent(store, 'letter', own(entry.files, 'letter')) })
   for (const [id, entry] of store.shifts.entries(true)) {
     if (skip.has(id) || (r.before && byteOrder(id, r.before) >= 0) || (r.completedOnly && entry.state !== 'complete')) continue
     if (r.key === 'sizes' && entry.state === 'complete' && (!latest || entry.completion > latest.entry.completion)) {
@@ -449,8 +449,8 @@ function search(store, r) {
   if (!query || r.limit < 1 || r.limit > 50) throw new Error('pass search text and a limit between 1 and 50')
   const matches = []
   for (const [, entry] of store.shifts.entries(true)) {
-    for (const name of ['about.md', ...Object.keys(entry.files)].sort(byteOrder)) {
-      const body = name === 'about.md' ? entry.about : store.contents.get(entry.files[name])
+    for (const name of ['about', ...Object.keys(entry.files)].sort(byteOrder)) {
+      const body = name === 'about' ? entry.about : store.contents.get(entry.files[name])
       if (body === undefined) throw new Error(`missing content for ${name}`)
       if (lower(body).includes(query)) matches.push(`${entry.id} · ${name}`)
       if (matches.length === r.limit) return matches
@@ -570,7 +570,7 @@ export function transact(store, r) {
     case 'search':
       return search(store, r)
     case 'read': {
-      if (r.key === 'delivery' && r.file === 'letter.md') return deliveryEntry(store, r.id)
+      if (r.key === 'delivery' && r.file === 'letter') return deliveryEntry(store, r.id)
       const entry = getShift(store, r.id)
       const files = Object.fromEntries(
         Object.entries(entry.files)

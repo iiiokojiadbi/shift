@@ -1,7 +1,8 @@
 import { afterAll, beforeAll, expect, test } from 'bun:test'
-import { mkdir, writeFile } from 'node:fs/promises'
+import { mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { BOARD, LETTER } from '../../../core/test/data'
+import { writeFixture } from '../../../core/test/project-fixture'
 import shift from '../omp'
 import type { CompactOptions, Entry, OmpPort } from '../omp/port'
 import { nodeStore, toolPath } from '../store'
@@ -24,10 +25,10 @@ async function project(title: string) {
   const root = await scratch('omp')
   await mkdir(join(root, '.shift'))
   await mkdir(join(root, 'docs'))
-  await writeFile(join(root, '.shift/BOARD.md'), BOARD)
-  await writeFile(join(root, '.shift/USER.md'), '## Group\n- Main secret\n  Permanent main\n- Worker rule\n  Permanent worker\n')
-  await writeFile(join(root, '.shift/settings.toml'), 'schema_version = 4\n[docs]\nsources=["docs"]\n')
-  await writeFile(join(root, 'docs/example.md'), '---\ndescription: Learn more\n---\n## ' + title + '\n')
+  await writeFixture(join(root, '.shift/board'), BOARD)
+  await writeFixture(join(root, '.shift/decisions'), '## Group\n- Main secret\n  Permanent main\n- Worker rule\n  Permanent worker\n')
+  await writeFixture(join(root, '.shift/settings.toml'), 'schema_version = 4\n[docs]\nsources=["docs"]\n')
+  await writeFixture(join(root, 'docs/example.md'), '---\ndescription: Learn more\n---\n## ' + title + '\n')
   return root
 }
 
@@ -97,7 +98,7 @@ test('OMP exposes memory only, follows the active project and restores the block
   expect(first).not.toContain('Worker rule')
   expect(first).toContain('FirstMarker')
   expect(JSON.stringify(await h.execute('shift_status'))).toContain('Shift level 1')
-  await writeFile(join(h.ctx.cwd, 'docs/example.md'), '---\ndescription: Learn more\n---\n## ChangedMarker\n')
+  await writeFixture(join(h.ctx.cwd, 'docs/example.md'), '---\ndescription: Learn more\n---\n## ChangedMarker\n')
   expect(await h.prompt()).toBe(first)
   expect(await h.note()).toContain('ChangedMarker')
   await h.emit('session_compact')
@@ -143,7 +144,7 @@ test('OMP can start mid-session and closes observations for denied tools', async
   await h.emit('session_start')
   expect(h.active()).toEqual(['another_plugin', 'shift_start'])
   expect(await h.prompt()).toBe('')
-  await writeFile(join(root, 'quickstart.txt'), 'First steps')
+  await writeFixture(join(root, 'quickstart.txt'), 'First steps')
   const started = JSON.stringify(await h.execute('shift_start', { language: 'en', sources: ['quickstart.txt', 'docs'] }))
   expect(started).toContain('Shift level 1')
   expect(started).toContain('before the host replaces history')
@@ -152,7 +153,7 @@ test('OMP can start mid-session and closes observations for denied tools', async
   const write = { toolName: 'write', toolCallId: 'start-write', input: { path: 'docs/new.md', content: '# New' } }
   await h.emit('tool_call', write)
   await mkdir(join(root, 'docs'), { recursive: true })
-  await writeFile(join(root, 'docs/new.md'), write.input.content)
+  await writeFixture(join(root, 'docs/new.md'), write.input.content)
   expect(JSON.stringify(await h.emit('tool_result', { ...write, isError: false }))).toContain('New: docs/new.md')
   const resumed = host(root)
   resumed.entries.push(...h.entries)
@@ -193,7 +194,7 @@ test('both roles keep the session block across retries and resume, then refresh 
     await h.emit('session_start')
     const initial = await h.prompt()
     await accept()
-    await writeFile(join(root, '.shift/USER.md'), '## Group\n- Changed rule\n  Permanent')
+    await writeFixture(join(root, '.shift/decisions'), '## Group\n- Changed rule\n  Permanent')
     await h.emit('session_start')
     expect(await h.prompt()).toBe(initial)
     expect(await h.note()).toContain('decisions')
@@ -212,7 +213,7 @@ test('revived tasks keep earlier inputs and append worker changes at the origina
   await h.emit('session_start')
   await h.prompt()
   await h.emit('context', { messages: [] })
-  await writeFile(join(h.ctx.cwd, '.shift/USER.md'), 'New body')
+  await writeFixture(join(h.ctx.cwd, '.shift/decisions'), 'New body')
   await h.emit('session_start')
   await h.emit('before_agent_start', { systemPrompt: [], reason: 'revive' })
   const messages = [{ role: 'user', content: 'go' }]
@@ -237,8 +238,8 @@ const stop = () => ({
 
 async function terminal(level = 3) {
   const root = await project('Topic')
-  await writeFile(join(root, '.shift/settings.toml'), 'schema_version = 4\ncommit = true\n[docs]\nsources=[]\n')
-  await writeFile(join(root, '.shift/letter.md'), LETTER)
+  await writeFixture(join(root, '.shift/settings.toml'), 'schema_version = 4\n[docs]\nsources=[]\n')
+  await writeFixture(join(root, '.shift/letter'), LETTER)
   const sent: string[] = []
   const h = host(
     root,
@@ -298,7 +299,7 @@ test('range reads use slash-separated project keys on drives and shares without 
 
 test('OMP range reads, nested results and Shift batches are quiet until a document changes', async () => {
   const root = await project('Range')
-  await writeFile(join(root, '.shift/settings.toml'), 'schema_version = 4\n[docs]\nsources=["docs"]\n')
+  await writeFixture(join(root, '.shift/settings.toml'), 'schema_version = 4\n[docs]\nsources=["docs"]\n')
   const h = host(root)
   await h.emit('session_start')
   const prefix = await h.prompt()
@@ -333,7 +334,7 @@ test('OMP range reads, nested results and Shift batches are quiet until a docume
   await h.emit('tool_call', parent)
   for (const file of ['docs/ours.md', 'docs/replaced.md']) {
     const content = '# Ours'
-    await writeFile(join(root, file), content)
+    await writeFixture(join(root, file), content)
     await h.emit('tool_result', {
       toolName: 'write',
       input: { path: file, content },
@@ -342,7 +343,7 @@ test('OMP range reads, nested results and Shift batches are quiet until a docume
       isError: false,
     })
   }
-  await writeFile(join(root, 'docs/replaced.md'), '# Another author')
+  await writeFixture(join(root, 'docs/replaced.md'), '# Another author')
   const combined = JSON.stringify(await h.emit('tool_result', { ...parent, isError: false }))
   expect(combined).toContain('New: docs/ours.md')
   expect(combined).not.toContain('`docs/ours.md` (new)')
@@ -387,7 +388,7 @@ test('level 2 waits after clear, retries an uncommitted offer and confirms only 
 
 test('continue wakes only after the terminal flush, with one accepted shift and a fresh block', async () => {
   const h = await terminal()
-  await writeFile(join(h.ctx.cwd, '.shift/workspace-id'), '3ae6434e-2939-48f5-bc7d-f64660177371')
+  await writeFixture(join(h.ctx.cwd, '.shift/workspace-id'), '3ae6434e-2939-48f5-bc7d-f64660177371')
   await h.prompt()
   const run = h.ctx.compact!
   let release!: () => void
@@ -406,7 +407,7 @@ test('continue wakes only after the terminal flush, with one accepted shift and 
   await h.end()
   await h.parked()
   expect(h.sent).toHaveLength(0)
-  await writeFile(join(h.ctx.cwd, '.shift/USER.md'), '- New owner rule\n  Permanent\n')
+  await writeFixture(join(h.ctx.cwd, '.shift/decisions'), '- New owner rule\n  Permanent\n')
   release()
   await until(() => h.sent.length > 0)
   expect(h.sent[0]).not.toContain('HOLD-THIS')
@@ -498,7 +499,7 @@ test('a steer supersedes a pending shift on the incoming prompt and a fresh retr
   expect(h.notices.join(' ')).not.toMatch(/aborted|interrupted|did not start/)
   expect(h.calls).toHaveLength(0)
   expect(h.sent).toEqual([])
-  await writeFile(join(h.ctx.cwd, '.shift/letter.md'), LETTER.replace('HOLD-THIS', 'Revised after input'))
+  await writeFixture(join(h.ctx.cwd, '.shift/letter'), LETTER.replace('HOLD-THIS', 'Revised after input'))
   await h.request('continue')
   await h.end()
   await until(() => h.sent.length === 1)
@@ -569,7 +570,7 @@ test('a truncated digest keeps the history and gives recovery steps before a sin
   await h.parked()
   const saved = await h.record()
   expect(saved.state).toBe('failed')
-  expect(saved.files['letter.md']).toBe(LETTER)
+  expect(saved.files['letter']).toBe(LETTER)
   expect(h.sent).toEqual([])
   expect(h.notices.filter(text => text.includes('stopReason: length'))).toHaveLength(1)
   expect(h.notices.join(' ')).not.toContain('the next turn did not start')
@@ -716,18 +717,18 @@ test('a local profile limits native children too and a branch inherits Sub befor
   try {
     process.env[key] = home
     await mkdir(join(home, '.shift'))
-    await writeFile(config, '[clients]\nomp = "sub"')
+    await writeFixture(config, '[clients]\nomp = "sub"')
     const h = host(root)
     await h.emit('session_start')
     expect(await h.prompt()).toContain('Worker rule')
     expect(await h.prompt()).not.toContain('Main secret')
-    await writeFile(config, '[clients]\nomp = "auto"')
+    await writeFixture(config, '[clients]\nomp = "auto"')
     h.entries.length = 0
     await h.emit('session_branch')
     expect(h.active()).toContain('shift_read')
     await expect(h.execute('shift_record')).rejects.toThrow()
     expect(h.entries).toContainEqual({ customType: 'shift:worker', data: true })
-    await writeFile(config, '[clients]\nomp = "off"')
+    await writeFixture(config, '[clients]\nomp = "off"')
     for (const blocked of [h, host(root, 'print', 'sub')]) {
       await blocked.emit('session_start')
       expect(blocked.active()).toEqual(['another_plugin'])
@@ -737,7 +738,7 @@ test('a local profile limits native children too and a branch inherits Sub befor
     h.entries.length = 0
     await h.emit('session_branch')
     expect(h.active()).toEqual(['another_plugin'])
-    await writeFile(config, '[clients]\nomp = "auto"')
+    await writeFixture(config, '[clients]\nomp = "auto"')
     const resumed = host(root)
     resumed.entries.push(...h.entries)
     await resumed.emit('session_start')
@@ -757,7 +758,7 @@ test('named OMP terminals can edit shared records without a launcher and retain 
   try {
     process.env[key] = home
     await mkdir(join(home, '.shift'))
-    await writeFile(join(home, '.shift/clients.toml'), '[omp.roles]\nwriter = "worker"\nreviewer = "sub"')
+    await writeFixture(join(home, '.shift/clients.toml'), '[omp.roles]\nwriter = "worker"\nreviewer = "sub"')
     const main = host(root)
     await main.emit('session_start')
     expect(await main.prompt()).toContain('Main secret')
@@ -795,7 +796,7 @@ test('named OMP terminals can edit shared records without a launcher and retain 
 
 test('OMP removes intent from record targets but preserves conflicting fields', async () => {
   const root = await project('Example')
-  await writeFile(join(root, '.shift/settings.toml'), 'schema_version = 4\n[docs]\nsources=["docs"]\n')
+  await writeFixture(join(root, '.shift/settings.toml'), 'schema_version = 4\n[docs]\nsources=["docs"]\n')
   const h = host(root)
   await h.emit('session_start')
   const path = 'docs/example.md'
@@ -825,7 +826,7 @@ test('OMP accepts empty placeholders or a repeated first read but rejects confli
 test.skipIf(process.platform === 'win32')('OMP grants record edits only to the verified standalone worker in auto', async () => {
   const root = await project('Shared')
   const bin = await scratch('worker-bin')
-  await writeFile(
+  await writeFixture(
     join(bin, 'hc'),
     `#!/bin/sh
 echo '{"address":"t2","parent":"t1","state":"live"}'
@@ -837,9 +838,9 @@ echo '{"address":"t2","parent":"t1","state":"live"}'
     process.env.PATH = bin + ':' + path
     process.env.HC_TERMINAL_ID = 't2'
     process.env.HC_PARENT = 't1'
-    await writeFile(join(root, '.shift/settings.toml'), 'schema_version = 4\n[docs]\nsources=["docs"]')
-    await writeFile(join(root, 'docs/other.md'), 'Another topic')
-    await writeFile(join(root, 'docs/retry.md'), '# Retry')
+    await writeFixture(join(root, '.shift/settings.toml'), 'schema_version = 4\n[docs]\nsources=["docs"]')
+    await writeFixture(join(root, 'docs/other.md'), 'Another topic')
+    await writeFixture(join(root, 'docs/retry.md'), '# Retry')
     const h = host(root)
     await h.emit('session_start')
     expect(h.active()).toContain('shift_record')
@@ -869,7 +870,7 @@ echo '{"address":"t2","parent":"t1","state":"live"}'
     const successful = { toolCallId: 'a', toolName: 'read', input: { path: 'docs/retry.md' } }
     await h.emit('tool_call', successful)
     await h.emit('tool_call', { toolCallId: 'b', toolName: 'bash', input: {} })
-    await writeFile(join(root, 'docs/retry.md'), '# Revised')
+    await writeFixture(join(root, 'docs/retry.md'), '# Revised')
     await h.emit('tool_result', { ...successful, isError: false })
     await h.emit('tool_execution_end', { toolCallId: 'b' })
     const expected = 'Edited: docs/retry.md'
@@ -991,7 +992,7 @@ test('OMP ignores a delayed breakdown after a model change, even at the same win
 
 test('OMP reports an unknown threshold without a valid breakdown and respects disabled soft reminders', async () => {
   const root = await project('Limits')
-  await writeFile(join(root, '.shift/settings.toml'), 'schema_version = 4\n[hints]\nsoft = false\n')
+  await writeFixture(join(root, '.shift/settings.toml'), 'schema_version = 4\n[hints]\nsoft = false\n')
   const h = host(root)
   let tokens = 10_000
   h.ctx.getContextUsage = () => ({ tokens, contextWindow: 1_000_000 })

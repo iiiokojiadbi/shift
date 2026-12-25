@@ -21,8 +21,6 @@ export type PendingShift = {
   letter: string
   hold: string
   dir: string
-  board: string
-  owner: string
   sessionId: string
   about: string
   at: number
@@ -186,7 +184,7 @@ declare module 'claude-code' {
       started: boolean
       // The doctrine for the system prompt with the tools this project shows, set at the session's start.
       doctrine: string | null
-      // SHIFT.md, USER.md, GLOSSARY.md as one block, read at the session's start and after each shift.
+      // map, decisions, glossary as one block, read at the session's start and after each shift.
       files: string | null
       // The session the block was read for: a resume or a /clear in the same process starts no session, so a new id
       // is what tells the block to be read again.

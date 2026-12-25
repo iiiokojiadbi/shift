@@ -1,4 +1,4 @@
-import { BOARD, BOARD_KEY, DIR, isSaved, LETTER, logicalRecords, NAMES, storageName } from '../layout'
+import { BOARD, DIR, isSaved, LETTER, NAMES } from '../layout'
 import { agentName, recordFile } from '../records/names'
 import type { Work } from '../types'
 import type { Project } from './load'
@@ -74,23 +74,20 @@ export function retention(project: Project) {
 
 export function readSaved(p: Project, id: string, file?: string, key?: 'delivery' | 'cleanup'): Promise<SavedEntry> {
   if (!isSaved(id)) throw new Error('Pass a saved shift ID from shift_history.')
-  return archiveCall<SavedEntry>(p, { action: 'read', id, key, file: file && storageName(file) }).then(entry => ({
-    ...entry,
-    files: logicalRecords(entry.files),
-  }))
+  return archiveCall<SavedEntry>(p, { action: 'read', id, key, file })
 }
 
 export function savedFiles(work: Work, letter: string, settings: string | null) {
-  const files: Record<string, string> = { [BOARD_KEY]: work.board, [NAMES.letter]: letter }
+  const files: Record<string, string> = { [NAMES.board]: work.board, [NAMES.letter]: letter }
   for (const [name, text] of [
-    [storageName(NAMES.owner), work.owner],
+    [NAMES.decisions, work.decisions],
     [NAMES.glossary, work.glossary],
-    [NAMES.shift, work.shift],
+    [NAMES.map, work.map],
     [NAMES.settings, settings],
   ] as const) {
     if (text !== null) files[name] = text
   }
-  for (const file of work.knowledge) files[`${NAMES.knowledge}/${file.name}`] = file.text
+  for (const file of work.knowledge) files[agentName(`${NAMES.knowledge}/${file.name}`)] = file.text
   return files
 }
 
@@ -127,7 +124,7 @@ export async function historyAction(p: Project, raw: Record<string, unknown>): P
   }
   if (raw.action === 'read') {
     if (raw.file !== undefined) throw Error('Use name to select a saved record.')
-    const file = raw.name === undefined ? NAMES.letter : recordFile(raw.name, true)
+    const file = raw.name === undefined ? NAMES.letter : agentName(recordFile(raw.name, true))
     const entry = await readSaved(p, id, file)
     const content = file === NAMES.about ? entry.about : entry.files[file]
     if (typeof content !== 'string') throw new Error(`No record ${agentName(file)} in ${id}.`)

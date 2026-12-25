@@ -22,7 +22,7 @@ export type MechanismStatus = {
 async function request(project: Project, path: string, text: string) {
   const problem = checkKnowledge({ name: path.slice(KNOWLEDGE.length + 1), text })
   if (problem) throw Error(problem)
-  const file = path.slice(DIR.length + 1)
+  const file = agentName(path.slice(DIR.length + 1))
   const current = project.working?.key(path) ? (await project.working.all())[file] : undefined
   if (current && current.text !== text) throw Error('Mechanism changed. Reopen it before checking.')
   return { file, text, revision: current?.revision ?? '', sources: mechanismSources(text) }
@@ -103,7 +103,7 @@ export async function verifyMechanism(project: Project, raw: Record<string, unkn
   }
   if (typeof raw.revision !== 'string' || !/^m-[a-f0-9]{64}$/.test(raw.revision))
     throw Error('Pass the m- revision from inspect after verifying the mechanism.')
-  const kept = await keepRecordsOut(project, 'history')
+  const kept = await keepRecordsOut(project)
   if ('deny' in kept) throw Error(kept.deny)
   await archiveCall(project, { action: 'mechanism-confirm', key: raw.revision, ...entry })
   return `${agentName(file)} confirmed.`

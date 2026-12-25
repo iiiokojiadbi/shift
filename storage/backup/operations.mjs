@@ -5,7 +5,7 @@ import { isAbsolute, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { exclusive } from '../sqlite.mjs'
 import { openStore, readStore } from '../store.mjs'
-import { baseFor, configuration, digest, journal, json, queueKey, regular, status, stores, view } from './data.mjs'
+import { baseFor, configuration, digest, journal, json, queueKey, recordPath, regular, status, stores, view } from './data.mjs'
 import { repository } from './git.mjs'
 
 export { status }
@@ -61,7 +61,7 @@ function remotePath(value) {
   return value
 }
 function projectFiles(config) {
-  const files = { 'format.json': json({ format: 1, history: config.history, letters: config.letters }) }
+  const files = { 'format.json': json({ format: 2, history: config.history, letters: config.letters }) }
   for (const name of ['settings.toml', 'workspace.toml']) {
     const text = regular(join(config.dir, name))
     if (text !== null) files[name] = text
@@ -85,7 +85,7 @@ async function readSection(config, name, repo) {
       files: view(db, name, config, transaction),
       queue: db.get(queueKey, { transaction }),
     }))
-    if (name === 'history.db' && !files['records/BOARD.md']) throw Error('Missing working board')
+    if (name === 'history.db' && !files['records/board.md']) throw Error('Missing working board')
     if (queue?.id !== config.id) return { files }
     for (const row of queue.rows) {
       repo.commit(row.patch, row.subject, row.id)
@@ -309,8 +309,9 @@ export const history = dir => local(dir).history()
 export const diff = (dir, id) => local(dir).diff(id)
 export function previous(dir, id, name) {
   const repo = local(dir)
-  if (!/^(?:BOARD|OWNER|GLOSSARY|SHIFT|knowledge\/[^/\\\p{Cc}]+)\.md$/u.test(name)) throw Error('Expected an internal Markdown record name')
-  return repo.content(repo.resolveCommit(id), `records/${name}`)
+  const commit = repo.resolveCommit(id)
+  if (JSON.parse(repo.content(commit, 'format.json')).format !== 2) throw Error('Use the matching Shift version for this backup.')
+  return repo.content(commit, recordPath(name))
 }
 export async function report(dir) {
   const current = info(dir)

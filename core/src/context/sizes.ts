@@ -6,11 +6,11 @@ import { readMapped } from '../documents/read'
 import { type ShadowIndex } from '../documents/scan'
 import { characterCount, type DocumentSizes, type TextSize } from '../documents/shadow'
 import { PATH_RESERVE } from '../documents/startup-map'
-import { BOARD, KNOWLEDGE, KNOWLEDGE_GROUPS, knowledgeGroup, LETTER, NAMES } from '../layout'
+import { BOARD, DECISIONS, GLOSSARY, KNOWLEDGE, KNOWLEDGE_GROUPS, knowledgeGroup, LETTER, MAP, NAMES } from '../layout'
 import { archiveCall, hasArchive, NEXT_SAVED, type SavedEntry } from '../project/archive'
 import type { Project } from '../project/load'
+import { decisionGroups, textCounts } from '../records/decision-budget'
 import { recordLabel } from '../records/names'
-import { ownerGroups, textCounts } from '../records/owner-budget'
 import { handBack } from '../shift/flows'
 import { continuePrompt, fileBlock, renderHistoryEntry, renderRecent, renderSessionFiles, waitContext } from '../texts/prompts'
 import type { SupportLevel } from '../types'
@@ -30,7 +30,7 @@ const labels = {
   framing: 'Message framing',
   map: 'Documentation and knowledge map',
   rules: 'Project rules and framing',
-  ownerGroup: 'Ungrouped rules',
+  decisionGroup: 'Ungrouped rules',
   documentation: 'Documentation',
   runbook: 'Runbooks',
   experience: 'Experience',
@@ -186,21 +186,20 @@ export async function contextSizes(
   ]
   const included: Source[] = [{ kind: 'session', text: session, children: rows, remainder: 'framing' }]
   const outside: Source[] = []
-  const paths = project.settings.files
   for (const { path, text } of files) {
-    const target = path === paths.owner ? 'decisions' : path === paths.shift || path === paths.glossary ? 'record' : undefined
+    const target = path === DECISIONS ? 'decisions' : path === MAP || path === GLOSSARY ? 'record' : undefined
     const file = rows.find(row => row.path === path)
     if (!file) continue
     if (target) file.target = target
     else if (role === 'main' && alwaysPath(project, path)) file.target = 'document'
-    if (path === paths.owner && details) {
+    if (path === DECISIONS && details) {
       file.children = []
-      for (const group of ownerGroups(text)) {
-        if (group.text) file.children.push({ kind: 'ownerGroup', path: group.heading, text: group.text })
+      for (const group of decisionGroups(text)) {
+        if (group.text) file.children.push({ kind: 'decisionGroup', path: group.heading, text: group.text })
       }
       file.remainder = 'framing'
     }
-    if (path !== paths.shift) continue
+    if (path !== MAP) continue
     const lines = text.split('\n')
     const { start, end } = mapBounds(lines)
     if (end < 0) continue
@@ -221,8 +220,8 @@ export async function contextSizes(
       const hint: Source = { kind: 'file', path: name, text: entry }
       hints.push(hint)
       if (name === LETTER) continue
-      if (name === BOARD || name === paths.glossary || name === paths.owner) {
-        hint.target = name === paths.owner ? 'decisions' : 'record'
+      if (name === BOARD || name === GLOSSARY || name === DECISIONS) {
+        hint.target = name === DECISIONS ? 'decisions' : 'record'
         continue
       }
       if (shadow && !name.startsWith(`${KNOWLEDGE}/`)) {
@@ -311,7 +310,7 @@ export async function sizeReport(project: Project, options: Options = {}): Promi
               : item.kind === 'continuation' && options.level === 2
                 ? 'Wait message'
                 : item.path
-                  ? recordLabel(item.path, project.settings.files)
+                  ? recordLabel(item.path)
                   : labels[item.kind]) +
             (item.kind === 'unavailable' ? ' (unavailable)' : ''),
           item.tokens,
