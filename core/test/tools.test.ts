@@ -432,6 +432,7 @@ test('a fresh project supplies Shift terms once to every role without writing a 
     expect(terms.toLowerCase()).toContain(cue.toLowerCase())
   for (const text of [first.result, main.doctrine, main.doctrineBody]) {
     expect(text.split(terms)).toHaveLength(2)
+    expect(text.split('Keeping Shift records current is your responsibility.')).toHaveLength(2)
     expect(text).toContain('shift_guide()')
     expect(text.split('## Working with Shift')).toHaveLength(2)
   }
@@ -443,6 +444,8 @@ test('a fresh project supplies Shift terms once to every role without writing a 
     const helper = (await readWorkerContext(project, undefined, options))!
     expect(helper.text.split(terms)).toHaveLength(2)
     expect(helper.observation.doctrine).toContain('Save yourself a second investigation')
+    expect(helper.observation.doctrine.includes('Make routine updates without asking the user')).toBe(!!options.editShared)
+    expect(helper.observation.doctrine.includes('Do not save Shift records yourself.')).toBe(!options.editShared)
     expect(helper.observation.files).not.toContain('## Working with Shift')
     expect(helper.text).not.toMatch(/shift_guide|call shift with|after="|final hint|letter\.md/)
   }
@@ -1056,6 +1059,8 @@ test('every main level maintains project knowledge even when shifts are restrict
     const start = await startSession(project, false, false, level)
     const rules = start.doctrineBody
     expect(rules).toContain('Save yourself a second investigation')
+    expect(rules).toContain('Within your role, decide what to update and when.')
+    expect(rules).toContain('Make routine updates without asking the user unless explicit approval is required.')
     expect(rules).toContain('when it applies and how to check it')
     expect(rules.includes('before the host replaces history')).toBe(level === 1)
     expect(rules.includes('when the user returns')).toBe(level === 2)

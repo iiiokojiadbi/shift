@@ -155,13 +155,13 @@ test('built-in rules are first, read-only, role-specific and independent of the 
   await builtins.click()
   await content
     .locator('article')
-    .getByText(/Use Shift as part of the task/)
+    .getByText(/Keeping Shift records current is your responsibility/)
     .waitFor()
   assert.equal(run('decisions'), initial.replace('choice', 'choice revised'))
   await page.reload()
   await content
     .locator('article')
-    .getByText(/Use Shift as part of the task/)
+    .getByText(/Keeping Shift records current is your responsibility/)
     .waitFor()
 })
 

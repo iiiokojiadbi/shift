@@ -8,7 +8,7 @@
 
 Shift helps coding agents build on what they learn about a project. A difficult investigation should make the next task easier, even if a different agent takes it on. A long task should also survive a change of context.
 
-The user [starts Shift](records.md#starting-a-project), sets the task and supplies any project rules. The agent decides which findings are worth keeping, writes them down and checks them again as the project changes. Routine work needs no browser or manual filing. The optional [workspace](workspace.md) shows the notes alongside the documents, the checks agents use and the work in progress.
+The user [starts Shift](records.md#starting-a-project), sets the task and supplies any project rules. The agent decides which findings are worth keeping, writes them down and checks them again as the project changes. Within its role, the agent handles routine updates without asking the user unless a rule requires approval. The optional [workspace](workspace.md) shows the notes alongside the documents, the checks agents use and the work in progress.
 
 ## What the next agent can use
 

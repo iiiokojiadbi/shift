@@ -2,6 +2,12 @@
 
 The adapters share the project's version number. Newest first.
 
+## 0.87.1
+
+### Changed
+
+- The [built-in instructions](docs/concept.md#how-the-model-sees-it) now tell agents to decide when to update Shift records without asking for routine permission. Role limits and explicit approval requirements still apply. Read-only helpers report findings to the main agent.
+
 ## 0.87.0
 
 ### Upgrade note
