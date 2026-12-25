@@ -2,6 +2,17 @@
 
 The adapters share the project's version number. Newest first.
 
+## 0.84.0
+
+### Added
+
+- [Review knowledge links](docs/workspace.md#read-the-context) with `sft links --review`. See unresolved links grouped by target, then supply a path or knowledge name for individual IDs, topics and reasons.
+- Shift preparation counts unresolved links and highlights how many are new since the start of the current stretch. Refreshing the map leaves that comparison intact.
+
+### Changed
+
+- Agents receive a notice when a knowledge link breaks or resolves again. Reading an [affected topic](docs/records.md#knowledge-and-where-it-goes) or one of its subsections flags unresolved links. Numbered reads preserve the original lines.
+
 ## 0.83.1
 
 ### Fixed
