@@ -1,14 +1,14 @@
 import { DEFAULT_SETTINGS } from '../src/project/settings'
 import { checkWork } from '../src/records/validation'
 import type { Work } from '../src/types'
-import { BOARD, OWNER, TRAPS } from './data'
+import { BOARD, EXPERIENCE_EDITS, OWNER } from './data'
 
 export * from './data'
 
 export const WORK: Work = {
   board: BOARD,
   owner: OWNER,
-  knowledge: [{ name: 'traps.md', text: TRAPS }],
+  knowledge: [{ name: 'experience-edits.md', text: EXPERIENCE_EDITS }],
   glossary: null,
   shift: null,
 }

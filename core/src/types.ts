@@ -21,7 +21,7 @@ export type Gauge = {
   whole: boolean
 }
 
-export type ShiftInput = { letter: string; after: ShiftAfter; review: ShiftReview; about?: string }
+export type ShiftInput = { after: ShiftAfter; review: ShiftReview }
 
 export type Kind = keyof typeof KINDS
 

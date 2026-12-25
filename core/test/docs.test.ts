@@ -49,7 +49,7 @@ test('the report at a shift, the outline and mentions tools, and [files] always'
   expect(files.map(file => file.path)).toContain('docs/dates.md')
   expect(await store.read(ROOT + '/docs/a.md')).toBe(DOC)
   expect(await docOutline(await at(store), 'docs/a.md')).toContain('One')
-  expect(await docsMentioning(await at(store), 'src/n8n/fetch.js')).not.toContain('docs/dates.md')
+  expect(await docsMentioning(await at(store), ['src/n8n/fetch.js'])).not.toContain('docs/dates.md')
   expect(await docsReport(await at(store))).toBeNull()
 })
 
@@ -76,14 +76,14 @@ test('the setup report: every key with its value here and its version, and which
   expect(fresh).toContain('## Records\n\nNo board yet: create the board')
 
   const loaded = renderSessionFiles(await sessionFiles(await at(store)))
-  store.files.set(`${R}/USER.md`, '# Owner decisions\n\n## Scope\n\n- new')
+  store.files.set(`${R}/USER.md`, '# Owner decisions\n\n## Scope\n\n- new\n  Permanent')
   expect(await setupReport(await at(store), loaded)).toContain("Changed or removed since this session's block was read: `decisions`.")
   store.files.delete(`${R}/USER.md`)
   expect(await setupReport(await at(store), loaded)).toContain("Changed or removed since this session's block was read: `decisions`.")
-  store.files.set(`${R}/USER.md`, '# Owner decisions\n\n## Scope\n\n- new')
+  store.files.set(`${R}/USER.md`, '# Owner decisions\n\n## Scope\n\n- new\n  Permanent')
   store.files.set(`${R}/BOARD.md`, '## Goal\n\nthe mod')
   expect(await setupReport(await at(store), null)).toContain('## Records\n\nA shift would refuse them now: The board lacks sections')
-  store.files.set(`${R}/BOARD.md`, '## Goal\n\nthe mod\n\n## Decisions\n\nnone\n\n## Dead ends\n\nnone')
+  store.files.set(`${R}/BOARD.md`, '## Goal\n\nthe mod\n\n## Current focus\n\nnone')
   expect(await setupReport(await at(store), null)).toContain(
     '## Records\n\nThey pass every check a shift makes of the records, but whether anything changed since the last shift; the letter is checked by the shift itself.',
   )
@@ -96,20 +96,21 @@ test('setup lists every missing section summary and still checks knowledge with 
     [SETTINGS]: 'schema_version = 4\n[docs]\nexclude = ["docs/skip.md"]',
     [`${ROOT}/docs/skip.md`]: '# Skip\n## Excluded',
     [`${ROOT}/docs/archive.md`]: '---\narchived: true\n---\n# Past\n## Archived',
-    [`${R}/knowledge/traps.md`]: '# Traps\n## Recovery\n### Details\n## Builds\n<!-- shift:summary Rebuild the native package. -->',
+    [`${R}/knowledge/experience-edits.md`]:
+      '# Traps\n## Recovery\n### Details\n## Builds\n<!-- shift:summary Rebuild the native package. -->',
   }
   for (let i = 0; i < 12; i++) seed[`${ROOT}/docs/file${i}.md`] = '# Guide\n## Legacy\n## Current\n<!-- shift:summary Run the check. -->'
   const store = memoryStore(started(seed))
   const project = await at(store)
   const report = await setupReport(project, null)
   const gaps = report.split('Sections missing a map summary:')[1]?.split('## Files')[0] ?? ''
-  expect(gaps).toContain('`traps` — Recovery')
+  expect(gaps).toContain('`experience:edits` — Recovery')
   expect(gaps).not.toMatch(/Excluded|Archived|Current|Details|Builds/)
   expect(gaps).not.toContain('docs/file')
   store.files.set(SETTINGS, 'schema_version = 4\n[docs]\nsources = []')
   const off = await setupReport(await at(store), null)
   expect(off).toContain('[docs] sources = []')
-  expect(off).toContain('`traps` — Recovery')
+  expect(off).toContain('`experience:edits` — Recovery')
   expect(off).not.toContain('docs/file11.md')
 })
 
@@ -136,9 +137,9 @@ test('documentation depth applies to walks, edits and mapped reads, including ex
 })
 
 test('private knowledge hints are projected only after both map entries pass the worker filter', async () => {
-  const file = '.shift/knowledge/traps.md'
+  const file = '.shift/knowledge/experience-edits.md'
   const document = 'docs/guide.md'
-  const hint = '↳ traps → Verify'
+  const hint = '↳ experience:edits → Verify'
   const store = memoryStore(
     started({
       [SETTINGS]: 'schema_version = 4\ncommit = true\n[docs]\nsources = ["docs"]',

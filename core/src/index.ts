@@ -4,7 +4,7 @@ export * from './context/changes'
 export * from './context/delivery'
 export * from './context/hint'
 export * from './shift/history'
-export { SHIFT_REVIEW_REQUIRED, isShiftReview, shiftLetterPath, parseShiftInput, parseHistoryCount, parsePath, fields } from './tools/input'
+export { SHIFT_REVIEW_REQUIRED, isShiftReview, parseShiftInput, parseHistoryCount, parsePath, fields } from './tools/input'
 export * from './layout'
 export * from './shift/lifecycle'
 export * from './shift/loop'
@@ -59,7 +59,6 @@ export { type ShadowPresentation, mapForObservation, presentedMap } from './docu
 export {
   type ShiftCall,
   acceptShift,
-  currentWorkProblem,
   shiftHistory,
   resumeShift,
   handBack,

@@ -51,7 +51,7 @@ function provenance(root, paths) {
 
 export function prepareMechanism(db, r, paths) {
   if (
-    !/^knowledge\/mechanism(?:-[^/\\:`\p{Cc}]+)?\.md$/u.test(r.file) ||
+    !/^knowledge\/mechanism-[^/\\:`\p{Cc}]+\.md$/u.test(r.file) ||
     !Array.isArray(paths) ||
     !paths.length ||
     paths.some(p => typeof p !== 'string')

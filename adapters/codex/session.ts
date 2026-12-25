@@ -27,6 +27,7 @@ import {
   isSaved,
   isShiftReview,
   letGoGauge,
+  LETTER,
   type Looks,
   type Loop,
   type LoopState,
@@ -52,7 +53,6 @@ import {
   sessionSnapshot,
   SHIFT_REVIEW_REQUIRED,
   shiftBase,
-  shiftLetterPath,
   type ShiftRole,
   type ShiftStart,
   shownTools,
@@ -367,7 +367,7 @@ export class Session {
         if (isAbsolute(local) || local === '..' || local.startsWith(`..${sep}`)) throw new Error('The file must be inside this project.')
         checkRole()
       }
-      if (shifting) await checkRead(shiftLetterPath(raw))
+      if (shifting) await checkRead(LETTER)
       checkRole()
       if (shifting && !this.barrier) this.barrier = deferred<void>()
       const done = await registerShift({

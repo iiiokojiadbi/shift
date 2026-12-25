@@ -119,17 +119,14 @@ export const NEXT = LETTER_SECTIONS[1]
 export const HOLD = LETTER_SECTIONS[3]
 export const AFTER = ['continue', 'wait'] as const
 export const SHIFT_REVIEWS = ['updated', 'no_changes_needed'] as const
-// Existing records keep their names, revisions and entry formats.
 export const KNOWLEDGE_GROUPS = ['runbook', 'experience', 'mechanism'] as const
 export function knowledgeGroup(name: string) {
-  if (/^mechanism(?:-|\.)/.test(name)) return 'mechanism'
-  return /^runbook(?:-|\.)/.test(name) ? 'runbook' : 'experience'
+  return KNOWLEDGE_GROUPS.find(
+    kind => name.startsWith(kind + '-') && name.endsWith('.md') && name.length > kind.length + 4 && !/[/\\\0]/.test(name),
+  )
 }
 export const KINDS = {
-  traps: ['**Cause.**', '**Do.**'],
-  lessons: ['**Why.**', '**Not when.**'],
   runbook: ['**Shows.**'],
-  facts: ['**Source.**'],
   experience: ['**Why.**', '**Do.**'],
   mechanism: [],
 } as const satisfies Record<string, readonly string[]>

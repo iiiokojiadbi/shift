@@ -113,7 +113,10 @@ export function openStore(path, readOnly = false, { create = true, recover = tru
   requireReady(dirname(path))
   const file = dataPath(path)
   for (const suffix of ['-journal', '-wal', '-shm']) {
-    const info = lstatSync(file + suffix, { throwIfNoEntry: false })
+    const sidecar = file + suffix
+    let info = lstatSync(sidecar, { throwIfNoEntry: false })
+    // A concurrent commit can unlink the journal during lstat. Check the current directory entry once.
+    if (info?.isFile() && info.nlink === 0) info = lstatSync(sidecar, { throwIfNoEntry: false })
     if (info && (!info.isFile() || info.nlink !== 1)) throw Error('Unexpected linked SQLite sidecar')
   }
   const format = formatOf(file)

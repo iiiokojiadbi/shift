@@ -58,7 +58,8 @@ async function knowledge(p: Project) {
   const visible = workerAccess(p)
   if ((await p.store.listing?.(`${p.root}/${KNOWLEDGE}`)) === 'denied') return 'Knowledge count unavailable.'
   for (const name of await p.store.list(`${p.root}/${KNOWLEDGE}`, 'file')) {
-    if (name.endsWith('.md') && (await visible(`${KNOWLEDGE}/${name}`))) counts[knowledgeGroup(name)]++
+    const group = knowledgeGroup(name)
+    if (group && (await visible(`${KNOWLEDGE}/${name}`))) counts[group]++
   }
   return `Knowledge: ${counts.runbook} runbooks, ${counts.experience} experience records, ${counts.mechanism} mechanisms.`
 }

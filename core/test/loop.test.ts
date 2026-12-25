@@ -44,7 +44,7 @@ async function setUp(after: 'continue' | 'wait' = 'continue') {
     tell: (row, level) => rows.push([level, row]),
   }
   const accepted = await acceptShift(project, {
-    input: { letter: '.shift/letter.md', after, review: 'no_changes_needed', about: 'a' },
+    input: { after, review: 'no_changes_needed' },
     at: 0,
     sessionId: 's',
   })
@@ -71,7 +71,7 @@ test('a delayed end from an aborted shift cannot claim the retry', async () => {
   const host = harness(completed, prompts)
   await afterTurn(project, loop, host, true, dir)
   const retry = await acceptShift(project, {
-    input: { letter: '.shift/letter.md', after: 'continue', review: 'updated' },
+    input: { after: 'continue', review: 'updated' },
     at: 1,
     sessionId: 's',
   })

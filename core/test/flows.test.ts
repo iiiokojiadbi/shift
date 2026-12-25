@@ -12,28 +12,28 @@ import { memoryProject } from './memory'
 const AT = Date.UTC(2026, 0, 2, 3, 4, 5)
 const DIR = 's-0000000000000001'
 
-const TRAPS = [
+const EXPERIENCE_EDITS = [
   '---',
-  'kind: traps',
-  'about: traps of edits',
+  'kind: experience',
+  'about: Editing mistakes',
   '---',
   '',
   '## Edits',
   '',
   '### A pattern matched twice',
   '',
-  '**Cause.** c.',
+  '**Why.** c.',
   '',
   '**Do.** d.',
 ].join('\n')
-const INPUT: ShiftInput = { letter: '.shift/letter.md', after: 'continue', review: 'updated', about: 'the parser fixed' }
+const INPUT: ShiftInput = { after: 'continue', review: 'updated' }
 
 function project(extra: Record<string, string> = {}, ignored = true) {
   return memoryProject(
     {
       [`${R}/letter.md`]: LETTER,
       [`${R}/BOARD.md`]: BOARD,
-      [`${R}/USER.md`]: '# Owner decisions\n\n## Work\n\n- «green first»',
+      [`${R}/USER.md`]: '# Owner decisions\n\n## Work\n\n- «green first»\n  Permanent',
       ...extra,
     },
     ROOT,
@@ -101,7 +101,7 @@ test("records the project's git does not ignore are excluded locally, unless the
 test('the history description comes from the opening paragraph while the letter keeps its detail', async () => {
   const save = async (opening: string) => {
     const store = await project({ [`${R}/letter.md`]: LETTER.replace('fixing tests', opening) })
-    return acceptShift(store, { input: { letter: INPUT.letter, after: 'wait', review: 'no_changes_needed' }, at: AT, sessionId: 's1' })
+    return acceptShift(store, { input: { after: 'wait', review: 'no_changes_needed' }, at: AT, sessionId: 's1' })
   }
   const saved = await save('Verified the fix.\r\nThe input survives restart.\r\n \r\nLonger evidence stays here.')
   if ('deny' in saved) throw new Error(saved.deny)
@@ -116,7 +116,7 @@ test('the history description comes from the opening paragraph while the letter 
   const crlf = LETTER.replace('HOLD-THIS', '~~~md\n## Where I am\nFenced example.\n~~~').replaceAll('\n', '\r\n')
   const store = await project({ [`${R}/letter.md`]: crlf })
   const result = await acceptShift(store, {
-    input: { letter: INPUT.letter, after: 'wait', review: 'no_changes_needed' },
+    input: { after: 'wait', review: 'no_changes_needed' },
     at: AT,
     sessionId: 's1',
   })
@@ -126,7 +126,7 @@ test('the history description comes from the opening paragraph while the letter 
 })
 
 test('an accepted shift snapshots the records and leaves a pending about.md', async () => {
-  const store = await project({ [`${R}/knowledge/traps.md`]: TRAPS })
+  const store = await project({ [`${R}/knowledge/experience-edits.md`]: EXPERIENCE_EDITS })
   const shift = await accepted(store)
 
   expect(shift.dir).toBe(DIR)
@@ -135,10 +135,10 @@ test('an accepted shift snapshots the records and leaves a pending about.md', as
   expect(saved.files['letter.md']).toBe(LETTER)
   expect(saved.files['BOARD.md']).toBe(BOARD)
   expect(saved.files['USER.md']).toBe(store.files.get(`${R}/USER.md`))
-  expect(saved.files['knowledge/traps.md']).toBe(TRAPS)
+  expect(saved.files['knowledge/experience-edits.md']).toBe(EXPERIENCE_EDITS)
   const about = frontmatter(saved.about)
   expect(about.get('result')).toBe('pending')
-  expect(about.get('description')).toBe('the parser fixed')
+  expect(about.get('description')).toBe('fixing tests')
   expect(about.get('review')).toBe('updated')
 })
 
@@ -163,7 +163,8 @@ test('the history reads the last shifts, oldest first', async () => {
   const store = await project()
   for (const [index, name] of ['one', 'two', 'three'].entries()) {
     store.files.set(`${R}/BOARD.md`, BOARD.replace('the mod', name))
-    const result = await acceptShift(store, { input: { ...INPUT, about: name }, sessionId: 's1', at: AT + index })
+    store.files.set(`${R}/letter.md`, LETTER.replace('fixing tests', name))
+    const result = await acceptShift(store, { input: INPUT, sessionId: 's1', at: AT + index })
     if ('deny' in result) throw Error(result.deny)
     await settleShift(store, { shift: result.shift, before: 100, after: 10 })
   }
@@ -277,7 +278,7 @@ test('a USER.md the settings put in the root is looked at as one in .shift/', as
   })
   const first = await changedRecords(p, null, 'agent')
   expect(Object.keys(first.seen)).toContain('USER.md')
-  await p.store.write(`${ROOT}/USER.md`, '# Owner decisions\n\n## Work\n\n- «green first»')
+  await p.store.write(`${ROOT}/USER.md`, '# Owner decisions\n\n## Work\n\n- «green first»\n  Permanent')
   expect((await changedRecords(p, first.seen, 'other')).body).toContain('`decisions` changed outside your tools')
 })
 
@@ -312,14 +313,17 @@ test('a folder with a letter cannot restore or appear in history without a nativ
 })
 
 test('a retained record checkpoint reports only deleted files still watched by this version', async () => {
-  const knowledge = '.shift/knowledge/traps.md'
-  const store = await project({ [`${ROOT}/${knowledge}`]: TRAPS })
+  const knowledge = '.shift/knowledge/experience-edits.md'
+  const store = await project({ [`${ROOT}/${knowledge}`]: EXPERIENCE_EDITS })
   const first = await changedRecords(store, null, 'other')
   const seen = { ...first.seen, '.shift/TASKS.md': '1#1' }
   store.files.delete(`${ROOT}/${knowledge}`)
   store.files.delete(`${R}/letter.md`)
   const changed = await changedRecords(store, seen, 'other')
-  expect(changed.body?.split('\n').sort()).toEqual(['`letter` was removed outside your tools.', '`traps` was removed outside your tools.'])
+  expect(changed.body?.split('\n').sort()).toEqual([
+    '`experience:edits` was removed outside your tools.',
+    '`letter` was removed outside your tools.',
+  ])
   expect(changed.seen).not.toHaveProperty('.shift/TASKS.md')
   expect((await changedRecords(store, changed.seen, 'other')).body).toBeNull()
 })
@@ -334,7 +338,7 @@ test('the board keeps its snapshot contents under the same name in reads and exp
   expect(records['board.md']).toBeUndefined()
 })
 
-test('old summaries keep one readable name across history and export', async () => {
+test('unknown snapshots remain intact without an alias', async () => {
   const p = await project()
   const id = await archiveCall<string>(p, {
     action: 'begin',
@@ -342,8 +346,8 @@ test('old summaries keep one readable name across history and export', async () 
     about: '',
     key: 'other',
   })
-  expect(await historyAction(p, { action: 'read', id, name: 'summary' })).toBe('Earlier digest')
-  expect(JSON.parse(await historyAction(p, { action: 'export', id })).records.summary).toBe('Earlier digest')
+  await expect(historyAction(p, { action: 'read', id, name: 'summary' })).rejects.toThrow('Shift name')
+  expect(JSON.parse(await historyAction(p, { action: 'export', id })).records['summary.md']).toBe('Earlier digest')
 })
 
 test('history rejects non-string identifiers and file names before they can select a record', async () => {

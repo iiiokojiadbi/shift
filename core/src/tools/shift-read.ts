@@ -10,11 +10,10 @@ import { addressedReads, mappedSource, readMapped } from '../documents/read'
 import { type HeadingMode, sectionRange, type ShadowHints, shadowMode } from '../markdown'
 import { type Project } from '../project/load'
 import type { ShiftRole } from '../project/role'
-import { docRoots } from '../project/settings'
 import { annotationPage, formatAnnotationPage, readAnnotations } from '../records/annotations'
 import { diskPath, glossaryVersion, projectGlossary } from '../records/location'
 import { readNotice } from '../records/mechanisms'
-import { recordLabel, recordPath } from '../records/names'
+import { knowledgeFile, recordLabel, recordPath } from '../records/names'
 import { recordLines } from '../records/replacement'
 import { renderSources } from '../records/sources'
 import { ownerForSession } from '../records/validation'
@@ -196,7 +195,7 @@ async function readOne(project: Project, call: ReadAccess, raw: Record<string, u
   let notice: ReadBlock['notice']
   const requested = path.replace(/^\.\//, '')
   const extra = project.settings.files.always.includes(requested)
-  const resolved = extra ? requested : readingPath(path, docRoots(project.settings.docs), project.settings.docs.maxDepth)
+  const resolved = extra ? requested : readingPath(path)
   const label = recordLabel(resolved, project.settings.files)
   if (label !== resolved && resolved.startsWith('.shift/')) throw Error(`Use shift_read(name="${label}") for this record.`)
   if (call.checkRead) await call.checkRead(resolved)
@@ -256,7 +255,8 @@ async function readLink(project: Project, call: ReadAccess, id: string) {
 export async function readDocuments(project: Project, call: ReadAccess, raw: Record<string, unknown>) {
   const selection = raw.annotation
   const page = selection === 'at' || selection === 'review'
-  const glossary = selection === 'at' && raw.name === 'glossary' && raw.path === undefined
+  const named =
+    selection === 'at' && raw.path === undefined && typeof raw.name === 'string' && (raw.name === 'glossary' || !!knowledgeFile(raw.name))
   if (raw.after !== undefined && !page) throw Error('Use after only with annotation="at" or "review".')
   if (raw.link !== undefined || raw.case !== undefined || raw.annotation !== undefined) {
     const key = raw.link !== undefined ? 'link' : raw.case !== undefined ? 'case' : 'annotation'
@@ -274,12 +274,18 @@ export async function readDocuments(project: Project, call: ReadAccess, raw: Rec
     } else if (
       typeof value !== 'string' ||
       !/^(?:#\d+|annotations|at|review)$/.test(value) ||
-      extra.some(k => !page || (k !== 'after' && !(selection === 'at' && k === (glossary ? 'name' : 'path'))))
+      extra.some(k => !page || (k !== 'after' && !(selection === 'at' && k === (named ? 'name' : 'path'))))
     )
-      throw Error('Use annotation alone with #ID, annotations or review, or use "at" with path or name="glossary".')
+      throw Error('Use annotation alone with #ID, annotations or review, or use "at" with a project path or a knowledge or glossary name.')
     else if (page) {
-      const result = await annotationPage(project, selection, glossary ? project.settings.files.glossary : raw.path, raw.after)
-      const path = glossary ? ', name="glossary"' : selection === 'at' ? ', path=' + JSON.stringify(raw.path) : ''
+      if (typeof raw.path === 'string' && knowledgeFile(raw.path)) throw Error('Use name for knowledge annotations.')
+      const result = await annotationPage(
+        project,
+        selection,
+        named ? (raw.name === 'glossary' ? project.settings.files.glossary : raw.name) : raw.path,
+        raw.after,
+      )
+      const path = named ? ', name=' + JSON.stringify(raw.name) : selection === 'at' ? ', path=' + JSON.stringify(raw.path) : ''
       text = formatAnnotationPage(
         result,
         result.next && 'Next: shift_read(annotation="' + selection + '"' + path + ', after="' + result.next + '")',

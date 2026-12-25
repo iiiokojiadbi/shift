@@ -6,9 +6,9 @@ import {
   DOCS_MAX_DEPTH,
   GLOSSARY,
   KNOWLEDGE,
+  knowledgeGroup,
   LEGACY_USER,
   LETTER,
-  NAMES,
   OWNER,
   SETTINGS,
   SHIFT_FILE,
@@ -160,7 +160,7 @@ export function workerAccess(project: Project) {
       if (document || [BOARD, LETTER, SETTINGS].some(name => name.toLowerCase() === path.toLowerCase())) return false
       if (/^\.shift\/(drafts|sessions)\//i.test(path)) return false
     } else {
-      if (privateFile(path)) return false
+      if (privateFile(path) || (dirname(path) === KNOWLEDGE && !knowledgeGroup(path.slice(KNOWLEDGE.length + 1)))) return false
       if (dirname(path) !== KNOWLEDGE && (!isDoc(path, docRoots(docs), docs.maxDepth, shadow) || omitted(docs.exclude, path))) return false
     }
     if (!documentFile(path, shadow) && !shared.includes(path)) return false
@@ -174,18 +174,14 @@ export function workerAccess(project: Project) {
   }
 }
 
-// A logical knowledge name is shorthand for the path printed in the session map.
-export function readingPath(input: string, dirs: readonly string[], maxDepth = DOCS_MAX_DEPTH): string {
-  if (input.startsWith(`${NAMES.knowledge}/`) && !isDoc(input, dirs, maxDepth, true)) return `${DIR}/${input}`
-  return input.replace(/^\.\//, '')
+export function readingPath(input: string) {
+  return input.replace(/^(\.\/)+/, '')
 }
 
-// An entry of `[docs] sources` as paths from the root are written: `./docs/` is `docs`.
 export function trimDir(dir: string): string {
   return dir.replace(/^(\.\/)+/, '').replace(/\/+$/, '')
 }
 
-// An entry of `[docs] sources` that names one document rather than a folder.
 export function isFile(entry: string): boolean {
   return entry.endsWith('.md')
 }

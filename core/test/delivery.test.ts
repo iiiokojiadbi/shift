@@ -21,7 +21,7 @@ import { historyAction } from '../src/project/archive'
 import { acceptShift, settleShift } from '../src/shift/flows'
 import { FRESH_LOOP, type Loop, type LoopState } from '../src/shift/loop'
 import type { Gauge, Reading } from '../src/types'
-import { BOARD, LETTER, OWNER, R, ROOT, TRAPS } from './fixtures'
+import { BOARD, EXPERIENCE_EDITS, LETTER, OWNER, R, ROOT } from './fixtures'
 import { memoryProject } from './memory'
 
 const TOOL = { own: false, readOnly: false }
@@ -453,7 +453,7 @@ test('a broken task store cannot interrupt a shift, prompt or archive report', a
   }
   expect((await sessionFiles(project)).map(f => f.path)).not.toContain('beads:claimed')
   const accepted = await acceptShift(project, {
-    input: { letter: '.shift/letter.md', after: 'continue', review: 'no_changes_needed' },
+    input: { after: 'continue', review: 'no_changes_needed' },
     sessionId: 'writer',
     at: 1,
   })
@@ -469,12 +469,12 @@ test('a broken task store cannot interrupt a shift, prompt or archive report', a
 
 test('a cancelled tool and a dropped prompt leave the same quiet knowledge change for the next delivery', async () => {
   const { courier, project, kept, rows, put } = await setUp()
-  const path = 'knowledge/traps.md'
-  await put(path, TRAPS)
+  const path = 'knowledge/experience-edits.md'
+  await put(path, EXPERIENCE_EDITS)
   kept.looks = { ...kept.looks, map: await initialMap(project, await sessionSnapshot(project)) }
   const prompt = () => atPrompt(courier, { runStarts: true, owner: true })
   await (await prompt()).delivered()
-  await put(path, `${TRAPS}\n\n## New topic\nConfidential content.\n`)
+  await put(path, `${EXPERIENCE_EDITS}\n\n## New topic\nConfidential content.\n`)
   const before = await beforeTool(courier)
   expect(before.map(n => n.body).join('')).toContain('New topic')
   await afterTool(courier, before, null)
@@ -482,7 +482,7 @@ test('a cancelled tool and a dropped prompt leave the same quiet knowledge chang
   const received = await prompt()
   expect(received.notes).toEqual(skipped.notes)
   const notes = received.notes.join('\n')
-  expect(notes.split('`traps`')).toHaveLength(2)
+  expect(notes.split('`experience:edits`')).toHaveLength(2)
   expect(notes).not.toContain('Confidential content')
   expect(notes).toContain('New topic')
   await received.delivered()

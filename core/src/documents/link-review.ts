@@ -1,4 +1,4 @@
-import { KNOWLEDGE } from '../layout'
+import { KNOWLEDGE, knowledgeGroup } from '../layout'
 import { headings } from '../markdown'
 import { dirname } from '../paths'
 import type { Project } from '../project/load'
@@ -15,7 +15,7 @@ export async function linkTargets(project: Project, wanted?: Set<string>, snapsh
   const rows: LinkTarget[] = []
   for (const name of await store.list(`${root}/${KNOWLEDGE}`, 'file')) {
     const path = KNOWLEDGE + '/' + name
-    if ((wanted && !wanted.has(path)) || isMechanism(path) || !linkablePath(path)) continue
+    if (!knowledgeGroup(name) || (wanted && !wanted.has(path)) || isMechanism(path) || !linkablePath(path)) continue
     const text = await store.read(root + '/' + path)
     if (text !== null) rows.push(linkTarget(path, text))
   }

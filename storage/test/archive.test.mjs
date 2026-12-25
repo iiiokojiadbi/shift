@@ -108,49 +108,23 @@ test('working batches and snapshot acceptance use the same revision rules', asyn
   assert.equal((await call({ action: 'working-list' }))['board.md'].text, 'edited')
 })
 
-test('a pending shift from before the archive format change still matches a retry', async () => {
+test('removed digest fields cannot create or settle a different snapshot', async () => {
   const path = temporary()
+  const call = r => archiveCall(path, r)
   const pending = { ...begin('original'), about: '---\ntokens: unknown\nsession: writer\n---' }
   const old = pending.about.replace('session:', 'summary_chars: unknown\nsession:')
-  const id = await archiveCall(path, { ...pending, about: old })
-  assert.equal((await archiveCall(path, { action: 'read', id })).about, pending.about)
-  assert.equal(await archiveCall(path, pending), id)
-  assert.equal(await archiveCall(path, { ...pending, key: 'retry' }), id)
-  await assert.rejects(archiveCall(path, { ...pending, about: pending.about.replace('writer', 'other') }), /already used/)
-  await archiveCall(path, outcome(id))
-  const saved = await archiveCall(path, { action: 'read', id })
-  assert.deepEqual(saved.files, pending.files)
-  assert.equal(saved.about, 'complete')
-})
-
-test('an older live client can finish without adding a digest or losing a waiting letter', async () => {
-  const path = temporary()
-  const call = request => archiveCall(path, request)
-  const about = '---\ntokens: 13K → 3K\nsession: writer\n---\n'
-  const files = { 'summary.md': 'host text\n' }
-  for (const state of ['failed', 'unsettled', 'complete']) {
-    const request = { ...begin(state), about: '---\ntokens: unknown\nsession: writer\n---' }
-    const id = await call(request)
-    const retry = request.about.replace('session:', 'summary_chars: unknown\nsession:')
-    assert.equal(await call({ ...request, about: retry, key: 'retry' }), id)
-    const complete = state === 'complete'
-    const count = complete ? files['summary.md'].length : 'unknown'
-    const old = outcome(id, {
-      state,
-      session: 'writer',
-      wait: complete,
-      about: about.replace('session:', `summary_chars: ${count}\nsession:`),
-      files: complete ? files : {},
-    })
-    await assert.rejects(call({ ...old, files: { ...files, 'letter.md': 'rewrite' } }), /fixed at acceptance/)
-    assert.equal(await call(old), id)
-    assert.equal(await call(old), id)
-    const saved = await call({ action: 'read', id })
-    assert.equal(saved.about, about)
-    assert.equal(saved.state, state)
-    assert.deepEqual(saved.files, request.files)
-    assert.equal(await call({ action: 'waiting', session: 'writer' }), complete ? id : '')
-  }
+  await assert.rejects(call({ ...pending, about: old }), /Outdated shift format/)
+  const id = await call(pending)
+  assert.equal(await call({ ...pending, key: 'retry' }), id)
+  await assert.rejects(call({ ...pending, about: pending.about.replace('writer', 'other') }), /already used/)
+  await assert.rejects(call(outcome(id, { about: old })), /Outdated shift format/)
+  await assert.rejects(call(outcome(id, { files: { 'summary.md': 'digest' } })), /Outdated shift format/)
+  assert.equal((await call({ action: 'read', id })).state, 'pending')
+  const done = outcome(id, { session: 'writer', wait: true })
+  assert.equal(await call(done), id)
+  assert.equal(await call(done), id)
+  assert.equal(await call({ action: 'waiting', session: 'writer' }), id)
+  assert.deepEqual((await call({ action: 'read', id })).files, pending.files)
 })
 
 test('completion order, retention preview, history search and receipt protection survive reopening', async () => {
@@ -173,7 +147,7 @@ test('completion order, retention preview, history search and receipt protection
 
   await assert.rejects(call({ action: 'delete', id: pending }), /pending letter/)
   await assert.rejects(call({ action: 'delete', id: held }), /waiting letter/)
-  for (const name of ['board.md', 'summary.md']) {
+  for (const name of ['board.md', 'letter.md']) {
     await assert.rejects(call(outcome(pending, { files: { [name]: 'bad rewrite' } })), /fixed at acceptance/)
   }
   assert.equal((await call({ action: 'read', id: pending, file: 'letter.md' })).state, 'pending')
@@ -491,7 +465,7 @@ test('document revisions serialize processes and reconcile changed, removed and 
 test('links are private metadata independent of record revisions, concurrent writers and snapshot rotation', async () => {
   const path = temporary()
   const call = r => archiveCall(path, r)
-  const add = { action: 'link-add', file: '.shift/knowledge/traps.md', topic: 'Release', document: 'docs/guide.md' }
+  const add = { action: 'link-add', file: '.shift/knowledge/experience-edits.md', topic: 'Release', document: 'docs/guide.md' }
   assert.deepEqual(await call({ action: 'links-list' }), [])
   const first = await call(add)
   assert.deepEqual(await call({ action: 'search', query: 'Release' }), [])

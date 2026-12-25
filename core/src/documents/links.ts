@@ -42,7 +42,7 @@ export function linkSource(a: string, b: string) {
   const group = (path: string) => (path.startsWith(`${KNOWLEDGE}/`) ? knowledgeGroup(path.slice(KNOWLEDGE.length + 1)) : 'document')
   const left = group(a)
   const right = group(b)
-  if (left === 'mechanism' || right === 'mechanism' || left === right) return null
+  if (!left || !right || left === 'mechanism' || right === 'mechanism' || left === right) return null
   return left === 'experience' || right === 'document' ? a : b
 }
 

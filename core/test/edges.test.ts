@@ -16,7 +16,7 @@ test('a date is a real day of a real month, never part of a version', () => {
 })
 
 test('a frontmatter with CRLF line ends is read', () => {
-  expect(frontmatter('---\r\nkind: traps\r\nabout: x\r\n---\r\n').get('kind')).toBe('traps')
+  expect(frontmatter('---\r\nkind: experience\r\nabout: x\r\n---\r\n').get('kind')).toBe('experience')
 })
 
 test('a tilde-fenced runbook command', () => {
@@ -36,7 +36,7 @@ test('a tilde-fenced runbook command', () => {
     '',
     '**Shows.** green',
   ].join('\n')
-  expect(checkKnowledge({ name: 'runbook.md', text: runbook })).toBeNull()
+  expect(checkKnowledge({ name: 'runbook-tools.md', text: runbook })).toBeNull()
 })
 
 test('a glossary article may spell its own term in another case', () => {

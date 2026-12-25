@@ -1,22 +1,11 @@
-import { KNOWLEDGE } from '../layout'
+import { KNOWLEDGE, knowledgeGroup } from '../layout'
 import { lineCount, sectionRange, shadowBoundaries, shadowMode } from '../markdown'
 import { basename, dirname, documentFile, fromRoot, isInside, normalize, resolvePath } from '../paths'
 import { type Project } from '../project/load'
 import { docRoots } from '../project/settings'
 import { agentName, knowledgeFile, recordLabel } from '../records/names'
 import { ownerForSession } from '../records/validation'
-import {
-  alwaysFiles,
-  alwaysPath,
-  entryName,
-  excludedDoc,
-  isDoc,
-  mainKnowledge,
-  readingPath,
-  SHADOW_PATH_ERROR,
-  trimDir,
-  workerAccess,
-} from './access'
+import { alwaysFiles, alwaysPath, excludedDoc, isDoc, mainKnowledge, readingPath, SHADOW_PATH_ERROR, workerAccess } from './access'
 import { addressSources } from './address-map'
 import {
   addressSource,
@@ -180,13 +169,14 @@ export async function mappedSource(
     if (text === undefined) throw Error('Unavailable project file.')
     return { text, shadow: documentFile(requested, true) ? shadowMode(requested) : ('txt' as const), hints: undefined }
   }
-  const path = readingPath(input, docRoots(project.settings.docs), project.settings.docs.maxDepth)
+  const path = readingPath(input)
   const map = path === project.settings.files.shift
   const allowed = role === 'worker' ? workerAccess(project) : undefined
   const shared =
     (role === 'worker' && path === project.settings.files.owner) ||
     (path === project.settings.files.glossary && !!role && (await workerAccess(project)(path, false)))
   const knowledge = dirname(path) === KNOWLEDGE
+  if (knowledge && !knowledgeGroup(basename(path))) throw Error('Choose a knowledge name from the map.')
   if (knowledge && role !== 'worker' && path.includes(':')) {
     const record = await archivedKnowledge(project, path)
     await observeAddressSource(project, path, record?.text ?? null)
@@ -230,14 +220,13 @@ export async function readMapped(project: Project, input: string, section?: stri
 }
 
 // Return each matching document once, without echoing the list of changed files.
-export async function docsMentioning(project: Project, file: string | readonly string[], worker = false): Promise<string> {
+export async function docsMentioning(project: Project, files: readonly string[], worker = false): Promise<string> {
   const { root, settings } = project
   const allowed = worker ? workerAccess(project) : undefined
   const dirs = docRoots(settings.docs)
   if (dirs.length === 0) return 'The user turned the docs off: `[docs] sources = []`.'
-  const batch = typeof file !== 'string'
   const queries = new Map<string, { pattern: RegExp; skip: string | null }>()
-  for (const input of batch ? file : [file]) {
+  for (const input of files) {
     const relative = fromRoot(root, input)
     const path = relative.startsWith('/') ? relative : (normalize(relative) ?? relative)
     const name = basename(input)
@@ -259,19 +248,7 @@ export async function docsMentioning(project: Project, file: string | readonly s
       break
     }
   }
-  if (batch) return found.join('\n') || 'No matches.'
-  const name = basename(file)
-  if (worker && !found.length) return `No shared document mentions \`${name}\`.`
-  const where =
-    dirs
-      .map(trimDir)
-      .filter(dir => !omitted(settings.docs.exclude, dir, !documentFile(dir, !!shadow)))
-      .map(entryName)
-      .join(', ') || 'the map'
-
-  return found.length === 0
-    ? `No document in ${where} mentions \`${name}\`.`
-    : [`\`${name}\` is mentioned in:`, ...found.map(path => `- ${path}`)].join('\n')
+  return found.join('\n') || 'No matches.'
 }
 
 async function liveAddressSource(project: Project, path: string, role: 'main' | 'worker') {

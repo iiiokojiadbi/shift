@@ -4,7 +4,7 @@ import { initialMap, type MapPrints } from '../context/map-observer'
 import { observeContext, observeUsage } from '../context/observations'
 import { sessionSnapshot } from '../context/session'
 import { sizeReport } from '../context/sizes'
-import { taskCounts, tasksView } from '../context/tasks'
+import { taskCounts } from '../context/tasks'
 import { addressTargets, knowledgePath, unavailableID } from '../documents/addresses'
 import { editMapEntry } from '../documents/entries'
 import { docOutline, docsMentioning } from '../documents/read'
@@ -23,6 +23,7 @@ import {
   STATUS_TOOL,
   TOOL,
 } from '../layout'
+import { fromRoot, normalize } from '../paths'
 import { historyAction, isSaved } from '../project/archive'
 import { backupReport } from '../project/backup'
 import { type Project, startProject } from '../project/load'
@@ -35,12 +36,10 @@ import { recordPath } from '../records/names'
 import { acceptShift, shiftHistory } from '../shift/flows'
 import { holdShift, type Loop } from '../shift/loop'
 import { prepareShift } from '../shift/preparation'
-import { LETTER_FORMAT, OWNER_FORMAT } from '../texts/doctrine'
 import {
   ALREADY_STARTED,
   DISABLED,
   EXCLUDED,
-  knowledgePlacement,
   MEMORY_ONLY,
   NO_BOARD,
   NOT_STARTED,
@@ -50,7 +49,6 @@ import {
   STARTED,
   WAIT_ONLY,
 } from '../texts/prompts'
-import { BOARD_FORMAT, GLOSSARY_FORMAT, KNOWLEDGE_FORMAT, MECHANISM_FORMAT } from '../texts/terms'
 import { GUIDE_SECTIONS, guideHint, recordHelp, SHIFT_INSTRUCTIONS, TOOL_SCHEMA, TOOL_TEXTS, type ToolText } from '../texts/tools'
 import { type Reading, type SupportLevel } from '../types'
 import { parseHistoryCount, parsePath, parseShiftInput } from './input'
@@ -132,19 +130,9 @@ const ROWS: readonly Row[] = [
   {
     name: GUIDE_TOOL,
     run: async (raw, call) => {
-      // Older sessions keep their original tool definitions until history replacement.
-      if (raw.section === 'board') return { result: BOARD_FORMAT }
-      if (raw.section === 'letter') return { result: LETTER_FORMAT }
-      if (raw.section === 'owner' || raw.section === 'user') return { result: OWNER_FORMAT }
-      if (raw.section === 'glossary') return { result: GLOSSARY_FORMAT }
-      if (raw.section === 'mechanism' || raw.section === 'knowledge') {
-        const { settings } = await call.project()
-        return { result: `${knowledgePlacement(settings.knowledge)}\n\n${KNOWLEDGE_FORMAT}\n\n${MECHANISM_FORMAT}` }
-      }
       const requested = raw.section
       const section = GUIDE_SECTIONS.find(candidate => candidate === requested)
-      if (requested !== undefined && requested !== 'terms' && requested !== 'records' && !section)
-        return { deny: `section must be one of ${GUIDE_SECTIONS.join(', ')}.` }
+      if (requested !== undefined && !section) return { deny: `section must be one of ${GUIDE_SECTIONS.join(', ')}.` }
       const project = await call.project()
       return { result: guideText(project.settings, section, call.level) }
     },
@@ -160,8 +148,7 @@ const ROWS: readonly Row[] = [
           return { deny: 'Use shift(action="prepare") alone. No shift requested.' }
         return { result: await prepareShift(await call.project(), call.reading, call.level, call.updateMap) }
       }
-      if (raw.action !== undefined && raw.action !== 'execute')
-        return { deny: 'Use prepare alone or omit action and pass after and review.' }
+      if (raw.action !== undefined) return { deny: 'Use prepare alone or omit action and pass after and review.' }
       if (!call.loop) return { deny: MEMORY_ONLY }
       if (call.level === 2 && raw.after !== 'wait') return { deny: WAIT_ONLY }
       const input = parseShiftInput(raw)
@@ -240,8 +227,6 @@ const ROWS: readonly Row[] = [
       if (raw.section === undefined) return { result: await setupReport(project, await call.loaded(), call.level) }
       if (raw.section === 'backup') return { result: await backupReport(project) }
       if (raw.section === 'migration') return { result: await migrationReport(project) }
-      if (raw.section === 'tasks' || raw.section === 'sbd') return { result: await tasksView(project) }
-      if (raw.section === 'runtime') return { result: 'SQLite archive' }
       return { deny: 'Expected section backup or migration.' }
     },
   },
@@ -258,6 +243,8 @@ const ROWS: readonly Row[] = [
         if (target?.title && section !== undefined) return { deny: 'Use a section address alone.' }
         const path = target?.path ?? (raw.name === undefined ? parsePath(raw, 'path') : recordPath(raw.name, project.settings.files))
         if (path === null) return { deny: "path is the document, from the project's root." }
+        if (raw.path !== undefined && knowledgePath(normalize(fromRoot(project.root, path)) ?? ''))
+          return { deny: 'Use a knowledge name instead of its storage path.' }
         if (raw.name !== undefined && !knowledgePath(path)) return { deny: 'Use a knowledge name or a document path.' }
         if (
           (section !== undefined && typeof section !== 'string') ||
@@ -301,9 +288,7 @@ const ROWS: readonly Row[] = [
           ),
         }
       }
-      const file = parsePath(raw, 'file')
-      if (!file) return { deny: 'Pass the changed paths in files, even for one path.' }
-      return { result: await docsMentioning(await call.project(), file, call.role !== 'main') }
+      return { deny: 'Pass the changed paths in files, even for one path.' }
     },
   },
 ]

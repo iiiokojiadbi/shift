@@ -88,7 +88,7 @@ test('a waiting shift joins its fresh block to the actual continuation, without 
     action: 'begin',
     key: 'waiting',
     about,
-    files: { 'board.md': 'Old board', 'letter.md': LETTER, 'knowledge/traps.md': 'Archive only' },
+    files: { 'board.md': 'Old board', 'letter.md': LETTER, 'knowledge/experience-edits.md': 'Archive only' },
   })
   archive.query(root, { action: 'finish', id, session: 'scope', about, state: 'complete', wait: true, limit: 10 })
   const initial = archive.query<{ initial: string }>(root, { action: 'read', id }).initial
@@ -110,7 +110,7 @@ test('a waiting shift joins its fresh block to the actual continuation, without 
 test('installed shift rejects a missing or invalid review before opening a shift', async () => {
   const { root, home, rawHook } = await fixture()
   await rawHook('SessionStart')
-  const args = { letter: 'letter', after: 'wait' }
+  const args = { after: 'wait' }
   const denied = await rawHook('PreToolUse', { tool_name: 'mcp__shift__shift', tool_input: args })
   expect(denied.hookSpecificOutput).toMatchObject({
     permissionDecision: 'deny',
@@ -781,13 +781,14 @@ for (const prompt of ['Continue working', '$shift:unshift', '$shift:shift', '$sh
 
 test('one MCP connection follows the hook project for import, edit and knowledge repair', async () => {
   const { root, home, hook } = await fixture()
+  await writeFile(join(root, '.shift/USER.md'), 'none')
   const other = await scratch('rebound-project')
-  const name = 'knowledge/glossary.md'
+  const name = 'knowledge/experience-invalid.md'
   const loose = join(other, '.shift', name)
   await mkdir(join(other, '.shift/knowledge'), { recursive: true })
   await writeFile(join(other, '.shift/settings.toml'), 'schema_version = 4')
   await writeFile(join(other, '.shift/BOARD.md'), BOARD)
-  await writeFile(join(other, '.shift/USER.md'), '- Existing owner rule.')
+  await writeFile(join(other, '.shift/USER.md'), '- Existing owner rule.\n  Permanent')
   await writeFile(loose, '---\nkind: glossary\n---')
   await hook('SessionStart')
   const child = spawn('bun', [join(archive.plugin, 'runtime.js'), 'mcp'], {
@@ -809,21 +810,21 @@ test('one MCP connection follows the hook project for import, edit and knowledge
     const migration = sectionRange(records, 'Upgrading an existing project')
     const chapter = records.split('\n').slice(migration.first, migration.after).join('\n').trimEnd()
     expect(await call({ section: 'migration' }, 'shift_guide')).toBe(chapter)
-    const owner = await call({ section: 'owner' }, 'shift_guide')
+    const owner = await call({}, 'shift_guide')
     expect(owner).toContain('Permanent worker')
     expect(owner).not.toContain('## What goes where')
     expect(await call({ action: 'import' })).toContain('Imported')
     await hook('SessionStart', { cwd: other })
-    expect(await call({ action: 'import' })).toContain('is a glossary')
+    expect(await call({ action: 'import' })).toContain('one of runbook')
     const list = () => archive.query<Record<string, { revision: string; text: string }>>(other, { action: 'working-list' })
     expect(list()['board.md']).toBeUndefined()
     archive.query(other, { action: 'working-write', changes: { [name]: { revision: '', text: 'obsolete' } } })
     const revision = list()[name]?.revision
     if (!revision) throw new Error('Missing imported revision')
-    expect(await call({ action: 'delete', name: 'knowledge:glossary', revision })).toContain('loose source')
+    expect(await call({ action: 'delete', name: 'experience:invalid', revision })).toContain('loose source')
     await unlink(loose)
-    expect(await call({ action: 'delete', name: 'knowledge:glossary', revision: 'outdated' })).toContain('changed')
-    expect(await call({ action: 'delete', name: 'knowledge:glossary', revision })).toContain('Deleted')
+    expect(await call({ action: 'delete', name: 'experience:invalid', revision: 'outdated' })).toContain('changed')
+    expect(await call({ action: 'delete', name: 'experience:invalid', revision })).toContain('Deleted')
     expect(await call({ action: 'import' })).toContain('Imported')
     expect(list()[name]).toBeUndefined()
     const board = list()['board.md']
@@ -1077,7 +1078,7 @@ async function directWorkerCalls() {
 test('direct worker calls leave the main receipt intact and count native status once', async () => {
   const { call, mcp, root, saved, original } = await directWorkerCalls()
   for (const after of ['wait', 'continue']) {
-    const refused = await mcp(call('shift', { letter: 'letter', after, review: 'updated' }))
+    const refused = await mcp(call('shift', { after, review: 'updated' }))
     expect(refused.isError).toBe(true)
     expect(refused.content[0].text).toContain('level 1')
   }

@@ -50,7 +50,7 @@ test('no file and no record is a project that has not started: off at the defaul
 
 test('a shift snapshots the settings and is refused while they do not parse', async () => {
   const call = {
-    input: { letter: '.shift/letter.md', after: 'wait' as const, review: 'no_changes_needed' as const, about: 'a' },
+    input: { after: 'wait' as const, review: 'no_changes_needed' as const },
     at: 0,
     sessionId: 's',
   }
@@ -93,7 +93,7 @@ test('decisions retain their name after relocation: in refusals, the doctrine, t
     [`${R}/BOARD.md`]: BOARD,
   }
   const call = {
-    input: { letter: '.shift/letter.md', after: 'wait' as const, review: 'no_changes_needed' as const, about: 'a' },
+    input: { after: 'wait' as const, review: 'no_changes_needed' as const },
     at: 0,
     sessionId: 's',
   }

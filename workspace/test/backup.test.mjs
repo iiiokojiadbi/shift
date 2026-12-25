@@ -55,11 +55,11 @@ test('a private backup restores IDs, text, revision fences, links and counters w
   const runHere = (...args) => run(root, ...args)
   const source = await request({
     action: 'working-write',
-    changes: { 'letter.md': { text: 'NEVER EXPORT' }, 'knowledge/traps.md': { text: 'A' }, 'knowledge/drop.md': { text: 'B' } },
+    changes: { 'letter.md': { text: 'NEVER EXPORT' }, 'knowledge/experience-edits.md': { text: 'A' }, 'knowledge/drop.md': { text: 'B' } },
   })
   const revision = source['knowledge/drop.md'].revision
   await request({ action: 'working-delete', file: 'knowledge/drop.md', revision })
-  const link = { action: 'link-add', topic: 'Test', file: 'knowledge/traps.md', document: 'guide.md' }
+  const link = { action: 'link-add', topic: 'Test', file: 'knowledge/experience-edits.md', document: 'guide.md' }
   await request(link)
   await request({ ...link, topic: 'Other' })
   await request({ action: 'link-remove', id: 'k-2' })
@@ -81,7 +81,7 @@ test('a private backup restores IDs, text, revision fences, links and counters w
   await assert.rejects(restore(repository, target), /without .shift/)
   const recovered = call(target)
   const working = await recovered({ action: 'working-list' })
-  assert.equal(working['knowledge/traps.md'].text, 'A')
+  assert.equal(working['knowledge/experience-edits.md'].text, 'A')
   assert.equal(working['letter.md'], undefined)
   assert.equal(run(target, 'backup', 'read', 'BOARD.md').text, board)
   assert.throws(() => runHere('backup', 'read', 'letter.md'), /internal project record/)
@@ -366,7 +366,7 @@ test('Glossary export requires a reviewed version, keeps the original and never 
   writeFileSync(join(root, 'terms.md'), changed)
   writeFileSync(join(dir, 'settings.toml'), 'schema_version = 4\n[files]\nglossary="terms.md"\nalways=["terms.md"]\n')
   assert.equal(run(root, 'glossary'), changed)
-  assert.equal(run(root, 'records', file), changed)
+  assert.equal(run(root, 'records', 'glossary'), changed)
 })
 
 test('Shadow Docs audits links, fragments and ambiguous paths only in visible sources', async () => {

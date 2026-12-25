@@ -20,17 +20,17 @@ export function boardWith(focus: string[] = ['none']): string {
 
 export const BOARD = boardWith()
 export const OWNER = '# Owner decisions\n\n## How to work\n\n- «тесты зеленые перед коммитом»\n  Permanent'
-export const TRAPS = [
+export const EXPERIENCE_EDITS = [
   '---',
-  'kind: traps',
-  'about: traps of edits and tests; lessons — lessons.md',
+  'kind: experience',
+  'about: Edits and test failures',
   '---',
   '',
   '## Edits',
   '',
   '### The script stopped on the third replacement',
   '',
-  '**Cause.** the pattern matched twice.',
+  '**Why.** the pattern matched twice.',
   '',
   '**Do.** check the count before writing.',
 ].join('\n')

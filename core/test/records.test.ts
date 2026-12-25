@@ -8,7 +8,6 @@ import {
   FRESH_GAUGE,
   frontmatter,
   knowledgeMap,
-  LETTER as WORKING_LETTER,
   LETTER_SECTIONS,
   OUTCOME,
   parseHistoryCount,
@@ -26,31 +25,16 @@ import {
 } from '../src/index'
 import { editBatch, replaceLines, replacePassage } from '../src/records/replacement'
 import { checkOwner } from '../src/records/validation'
-import { BOARD, boardWith, check, LETTER, OWNER, TRAPS, WORK } from './fixtures'
+import { BOARD, boardWith, check, EXPERIENCE_EDITS, LETTER, OWNER, WORK } from './fixtures'
 
 // The checks of the records, about.md and the history, the hint rule and the texts: pure logic over plain values.
 
-test('a shift uses the working letter unless an older caller supplied a path', () => {
+test('shift accepts only the current selectors', () => {
   const input = { after: 'wait', review: 'updated' } as const
-  const normal = { ...input, letter: WORKING_LETTER }
-  expect(parseShiftInput(input)).toEqual(normal)
-  expect(parseShiftInput({ ...input, letter: 'letter' })).toEqual(normal)
-  expect(parseShiftInput({ ...input, letter: null })).toContain('letter')
-  expect(parseShiftInput({ ...input, letter: 3 })).toContain('letter')
-})
-
-test('parseShiftInput refuses an empty letter, an unknown after and a bad about', () => {
-  expect(parseShiftInput({ letter: ' ', after: 'wait', review: 'updated', about: 'a' })).toContain('letter')
-  expect(parseShiftInput({ letter: 'l.md', after: 'later', review: 'updated', about: 'a' })).toContain('after')
-  expect(parseShiftInput({ letter: 'l.md', after: 'wait', review: 'updated', about: 42 })).toContain('about')
-  expect(parseShiftInput({ letter: 'l.md', after: 'wait', review: 'updated', about: 'a\nb' })).toContain('one line')
-  expect(parseShiftInput({ letter: 'l.md', after: 'wait', review: 'updated', about: 'x'.repeat(401) })).toContain('401')
-  expect(parseShiftInput({ letter: ' l.md ', after: 'continue', review: 'updated', about: ' a ' })).toEqual({
-    letter: 'l.md',
-    after: 'continue',
-    review: 'updated',
-    about: 'a',
-  })
+  expect(parseShiftInput(input)).toEqual(input)
+  for (const extra of [{ letter: 'letter' }, { letter: null }, { letter: 'other.md' }, { about: '' }, { about: 'override' }])
+    expect(parseShiftInput({ ...input, ...extra })).toContain('Remove letter and about')
+  expect(parseShiftInput({ ...input, after: 'later' })).toContain('after')
 })
 
 test('the letter needs every section, none empty', () => {
@@ -82,34 +66,38 @@ test("the user's decisions are a code of rules beside the board", () => {
 
 test('knowledge files have a kind, an about, their entry fields and room', () => {
   const file = (name: string, text: string) => check({ ...WORK, knowledge: [{ name, text }] })
-  expect(file('traps.md', TRAPS)).toBeNull()
-  expect(file('traps-tooling.md', TRAPS)).toBeNull()
-  expect(file('notes.md', TRAPS.replace('kind: traps', 'kind: notes'))).toContain('one of traps, lessons, runbook, facts')
-  expect(file('lessons.md', TRAPS)).toContain('traps or traps:<topic>')
-  expect(file('traps.md', TRAPS.replace(/about: .*/, 'about:'))).toContain('"about"')
-  expect(file('traps.md', TRAPS.replace('**Do.**', 'Do:'))).toContain('"### The script stopped on the third replacement"')
-  expect(file('traps.md', `${TRAPS}\n\nConfirmed 2026-10-19.`)).toContain('date')
-  expect(file('traps.md', `${TRAPS}\n${'x\n'.repeat(400)}`)).toContain('split the rest by topic')
-  const runbook = '---\nkind: runbook\nabout: commands\n---\n\n### Check\n\n**Shows.** green.'
-  expect(file('runbook.md', runbook)).toContain('a command block')
-  expect(file('runbook.md', runbook.replace('**Shows.**', '    bun run check\n\n**Shows.**'))).toBeNull()
-  expect(file('facts.md', '---\nkind: facts\nabout: how the harness behaves\n---\n\n### Plugins load from the cache\n\nA copy.')).toContain(
-    '"**Source.**"',
+  expect(file('experience-edits.md', EXPERIENCE_EDITS)).toBeNull()
+  expect(file('experience-tooling.md', EXPERIENCE_EDITS)).toBeNull()
+  expect(file('notes.md', EXPERIENCE_EDITS.replace('kind: experience', 'kind: notes'))).toContain('one of runbook, experience, mechanism')
+  expect(file('lessons.md', EXPERIENCE_EDITS)).toContain('use experience:<topic>')
+  expect(file('experience-edits.md', EXPERIENCE_EDITS.replace(/about: .*/, 'about:'))).toContain('"about"')
+  expect(file('experience-edits.md', EXPERIENCE_EDITS.replace('**Do.**', 'Do:'))).toContain(
+    '"### The script stopped on the third replacement"',
   )
-  expect(file('glossary.md', '---\nkind: glossary\nabout: terms\n---\n\n- **shift** — the boundary')).toContain('glossary now')
+  expect(file('experience-edits.md', `${EXPERIENCE_EDITS}\n\nConfirmed 2026-10-19.`)).toContain('date')
+  expect(file('experience-edits.md', `${EXPERIENCE_EDITS}\n${'x\n'.repeat(400)}`)).toContain('split the rest by topic')
+  const runbook = '---\nkind: runbook\nabout: commands\n---\n\n### Check\n\n**Shows.** green.'
+  expect(file('runbook-tools.md', runbook)).toContain('a command block')
+  expect(file('runbook-tools.md', runbook.replace('**Shows.**', '    bun run check\n\n**Shows.**'))).toBeNull()
+  for (const kind of ['facts', 'lessons', 'traps', 'glossary']) {
+    expect(file(kind + '-test.md', EXPERIENCE_EDITS.replace('kind: experience', 'kind: ' + kind))).toContain(
+      'one of runbook, experience, mechanism',
+    )
+  }
+  expect(file('experience.md', EXPERIENCE_EDITS)).toContain('use experience:<topic>')
   expect(knowledgeMap(WORK.knowledge)).toBe(
-    '### Experience\n\n- `.shift/knowledge/traps.md` — traps of edits and tests; lessons — lessons.md\n\n  - Edits',
+    '### Experience\n\n- `.shift/knowledge/experience-edits.md` — Edits and test failures\n\n  - Edits',
   )
 })
 
 test('the knowledge map shows topic summaries and separates sibling files', () => {
-  const annotated = TRAPS.replace('## Edits', '## Edits\n<!-- shift:summary Read before retrying a replacement. -->')
+  const annotated = EXPERIENCE_EDITS.replace('## Edits', '## Edits\n<!-- shift:summary Read before retrying a replacement. -->')
   expect(
     knowledgeMap([
-      { name: 'traps.md', text: annotated },
-      { name: 'traps-other.md', text: TRAPS },
+      { name: 'experience-edits.md', text: annotated },
+      { name: 'experience-other.md', text: EXPERIENCE_EDITS },
     ]),
-  ).toContain('\n\n  - Edits\\\n    Read before retrying a replacement.\n\n- `.shift/knowledge/traps-other.md`')
+  ).toContain('\n\n  - Edits\\\n    Read before retrying a replacement.\n\n- `.shift/knowledge/experience-other.md`')
 })
 
 test('the summarizer gets the hold and is told not to plan', () => {
@@ -279,14 +267,13 @@ test('user decisions carry an explicit duration and optional task references', (
     expect(checkOwner(`## ${heading}\n- Keep the preview private.\n  Until the user approves access`)).toBeNull()
   }
   const legacy = '- Keep the preview private.'
-  expect(checkOwner(legacy, { allowLegacy: true })).toBeNull()
   expect(checkOwner(legacy)).toContain('Permanent')
   for (const scope of ['Until', '[tasks ] · Permanent', '[tasks issue-1]', 'Permanent\n- Another rule']) {
-    expect(checkOwner(`${legacy}\n  ${scope}`, { allowLegacy: true })).toContain('Permanent')
+    expect(checkOwner(`${legacy}\n  ${scope}`)).toContain('Permanent')
   }
 })
 
-test('procedure and experience groups preserve legacy paths and support manual steps', () => {
+test('procedure and experience groups support manual steps', () => {
   const runbook = {
     name: 'runbook-build.md',
     text: '---\nkind: runbook\nabout: builds\n---\n# Builds\n## Check\n### Inspect\n**Steps.** Open the report.\n**Shows.** All tests passed.',
@@ -300,7 +287,7 @@ test('procedure and experience groups preserve legacy paths and support manual s
   expect(check({ ...WORK, knowledge: [{ ...experience, text: experience.text.replace('**Why.**', '') }] })).toContain('**Why.**')
   const map = knowledgeMap(knowledge)
   expect(map).toStartWith('### Runbooks\n\n- `.shift/knowledge/runbook-build.md`')
-  expect(map.split('### Experience')[1]).toContain('knowledge/traps.md')
+  expect(map.split('### Experience')[1]).toContain('knowledge/experience-edits.md')
   expect(map.split('### Experience')[1]).toContain('knowledge/experience-build.md')
   expect(knowledgeMap([])).toBe('')
 })

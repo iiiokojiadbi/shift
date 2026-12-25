@@ -9,7 +9,7 @@ import { staleLayout } from '../project/privacy'
 import { DEFAULT_SETTINGS, SETTING_KEYS, settingValue } from '../project/settings'
 import { readRecords } from '../project/store'
 import { OWNER_HIGH, OWNER_REVIEW, ownerBudget } from '../records/owner-budget'
-import { currentWorkProblem } from '../shift/flows'
+import { checkWork } from '../records/validation'
 import { GRAPH_LAYOUT } from '../texts/doctrine'
 import { fileBlock } from '../texts/prompts'
 import { BOARD_FORMAT } from '../texts/terms'
@@ -128,7 +128,7 @@ async function recordsState(project: Project): Promise<string> {
   if (stale !== null) return stale
   const work = await readRecords(project)
   if (work === null) return `No board yet: create the board before the first shift. ${BOARD_FORMAT}`
-  const problem = await currentWorkProblem(project, work)
+  const problem = checkWork(work, project)
   return problem === null
     ? 'They pass every check a shift makes of the records, but whether anything changed since the last shift; the letter is checked by the shift itself.'
     : `A shift would refuse them now: ${problem}`

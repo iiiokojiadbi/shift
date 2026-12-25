@@ -11,7 +11,7 @@ import { loadProject } from '../src/project/load'
 import { DEFAULT_SETTINGS } from '../src/project/settings'
 import { FRESH_LOOP, type Loop, type LoopState } from '../src/shift/loop'
 import { mayUseShiftTool, shownTools, startSession, type ToolCall, TOOLS } from '../src/tools/registry'
-import { BOARD, LETTER, OWNER, R, ROOT, TRAPS } from './fixtures'
+import { BOARD, EXPERIENCE_EDITS, LETTER, OWNER, R, ROOT } from './fixtures'
 import { memoryProject, memoryStore, started } from './memory'
 
 const loopAt = (state: LoopState): Loop => ({
@@ -68,10 +68,7 @@ test('simplified schemas keep old inputs out of new menus', async () => {
   expect(properties('docs_mentioning')).not.toHaveProperty('file')
   const call = callOn(await memoryProject(started()))
   const setup = tool('shift_setup')
-  const tasks = await setup.run({ section: 'tasks' }, call)
-  expect(tasks).toHaveProperty('result')
-  expect(await setup.run({ section: 'runtime' }, call)).toEqual({ result: 'SQLite archive' })
-  expect(await setup.run({ section: 'sbd' }, call)).toEqual(tasks)
+  for (const section of ['tasks', 'runtime', 'sbd']) expect(await setup.run({ section }, call)).toHaveProperty('deny')
 })
 
 test('docs_mentioning scans once per batch and lists matching documents only once', async () => {
@@ -99,7 +96,7 @@ test('docs_mentioning scans once per batch and lists matching documents only onc
   expect(reads).toHaveLength(new Set(reads).size)
   expect(reads).not.toContain(`${ROOT}/docs/old.md`)
   expect(await mentions.run({ files: ['file.ts', 'fetchxjs'] }, call)).toEqual({ result: 'No matches.' })
-  expect(await mentions.run({ file: './docs/a.md' }, call)).toEqual({ result: '`a.md` is mentioned in:\n- docs/b.md\n- README.md' })
+  expect(await mentions.run({ file: './docs/a.md' }, call)).toHaveProperty('deny')
   expect(await mentions.run({ files: ['docs/a.md', 'docs/./a.md', 'docs//a.md', `${ROOT}/docs/sub/../a.md`] }, call)).toEqual({
     result: 'docs/b.md\nREADME.md',
   })
@@ -136,24 +133,19 @@ test('only the main role can use privileged tools and native children cannot ele
 
 test('a run parses its arguments and refuses; only the main agent shifts, once a turn', async () => {
   const project = await memoryProject(started())
-  expect(
-    await tool('shift').run(
-      { letter: 'l.md', after: 'wait', review: 'no_changes_needed', about: 'a' },
-      callOn(project, { subagent: true }),
-    ),
-  ).toEqual({
+  expect(await tool('shift').run({ after: 'wait', review: 'no_changes_needed' }, callOn(project, { subagent: true }))).toEqual({
     deny: 'Only the main agent shifts, not a subagent.',
   })
   expect(
     await tool('shift').run(
-      { letter: 'l.md', after: 'wait', review: 'no_changes_needed' },
+      { after: 'wait', review: 'no_changes_needed' },
       callOn(project, { loop: loopAt({ ...FRESH_LOOP, pending: {} as never }) }),
     ),
   ).toEqual({
     deny: expect.stringContaining('already accepted'),
   })
   const early = await tool('shift').run(
-    { letter: 'l.md', after: 'wait', review: 'no_changes_needed', about: 'a' },
+    { after: 'wait', review: 'no_changes_needed' },
     callOn(project, { cannotLetGo: async () => 'the history is 12K tokens.' }),
   )
   expect(early).toEqual({ deny: expect.stringContaining('Nothing to shift yet: the history is 12K tokens. Nothing was written.') })
@@ -162,23 +154,16 @@ test('a run parses its arguments and refuses; only the main agent shifts, once a
   expect(await tool('shift_status').run({}, callOn(project))).toEqual({ result: 'STATUS' })
 })
 
-test('blank legacy descriptions use the checked opening paragraph while explicit descriptions take precedence', async () => {
+test('removed shift arguments never accept a different letter or description', async () => {
   const input = { after: 'wait', review: 'updated' }
-  const project = (letter = LETTER) => memoryProject(started({ [`${R}/letter.md`]: letter, [`${R}/USER.md`]: OWNER }))
-  for (const [extra, expected] of [
-    [{}, 'fixing tests'],
-    [{ about: '' }, 'fixing tests'],
-    [{ about: '   ' }, 'fixing tests'],
-    [{ about: 'Other description' }, 'Other description'],
-  ] as const) {
-    const call = callOn(await project())
-    const result = await tool('shift').run({ ...input, ...extra }, call)
-    if ('deny' in result) throw Error(result.deny)
-    expect((await call.loop.read()).pending?.about).toBe(expected)
+  const project = await memoryProject(started({ [`${R}/letter.md`]: LETTER, [`${R}/USER.md`]: OWNER }))
+  const call = callOn(project)
+  for (const extra of [{ about: '' }, { about: 'Override' }, { letter: 'other.md' }, { action: 'execute' }]) {
+    expect(await tool('shift').run({ ...input, ...extra }, call)).toHaveProperty('deny')
+    expect((await call.loop.read()).pending).toBeNull()
   }
-  const call = callOn(await project(LETTER.replace('fixing tests', 'x'.repeat(ABOUT_MAX + 1))))
-  expect(await tool('shift').run({ ...input, about: '' }, call)).toEqual({ deny: expect.stringContaining('opening paragraph') })
-  expect((await call.loop.read()).pending).toBeNull()
+  expect(await tool('shift').run(input, call)).toHaveProperty('result')
+  expect((await call.loop.read()).pending?.about).toBe('fixing tests')
 })
 
 test('preparation is a repeatable main-only review, not consent to a shift', async () => {
@@ -258,16 +243,15 @@ test('the shift schema, refusal and preparation share the same scope for review'
   expect(review.description).toContain('user decisions and knowledge')
   expect(review.description).toContain('procedures and pitfalls')
   expect(review.description).toContain('this stretch')
-  expect(await shift.run({ letter: 'letter', after: 'wait' }, call)).toEqual({
+  expect(await shift.run({ after: 'wait' }, call)).toEqual({
     deny: expect.stringContaining(review.description),
   })
   for (const level of [2, 3] as const) {
     const context = { ...call, level }
-    const guide = await tool('shift_guide').run({ section: 'letter' }, context)
     const flow = await tool('shift_guide').run({ section: 'flow' }, context)
     const prepared = await shift.run({ action: 'prepare' }, context)
-    if ('deny' in guide || 'deny' in prepared || 'deny' in flow) throw Error('Missing shift guidance')
-    expect(prepared.result).toContain(guide.result)
+    if ('deny' in prepared || 'deny' in flow) throw Error('Missing shift guidance')
+    expect(prepared.result).toContain('Where I am')
     expect(prepared.result).not.toContain('letter="letter"')
     expect(prepared.result).toContain(review.description)
     expect(prepared.result).not.toContain('shift_guide')
@@ -285,10 +269,10 @@ test('a shift review is required before writing and leaves the usual record chec
     [`${R}/letter.md`]: LETTER,
     [`${R}/USER.md`]: OWNER,
     [`${ROOT}/docs/legacy.md`]: '---\ndescription: Legacy guide\n---\n# Guide\n\n## Old section\n',
-    [`${R}/knowledge/traps.md`]: TRAPS,
+    [`${R}/knowledge/experience-edits.md`]: EXPERIENCE_EDITS,
   })
   const call = callOn(project)
-  const args = { letter: 'letter', after: 'wait' }
+  const args = { after: 'wait' }
   const before = [...project.files]
   for (const review of [undefined, false, 'unchanged', ' updated ']) {
     expect(await tool('shift').run({ ...args, review }, call)).toEqual({ deny: expect.stringContaining('Pass review') })
@@ -417,12 +401,11 @@ test('the main session and guides name the effective knowledge placement before 
     const immediate = await tool('shift_start').run({}, call)
     if ('deny' in immediate) throw Error(immediate.deny)
     for (const text of [start.doctrine, start.doctrineBody, immediate.result]) expect(text).toContain(expected)
-    for (const section of ['knowledge', 'records', undefined]) {
-      const guide = await tool('shift_guide').run({ section }, call)
+    {
+      const guide = await tool('shift_guide').run({}, call)
       if ('deny' in guide) throw Error(guide.deny)
       expect(guide.result).toContain(expected)
       if (mode === 'split') expect(guide.result).toContain('decisions')
-      if (section === 'knowledge') expect(countTokens(guide.result)).toBeLessThanOrEqual(300)
     }
   }
 })
@@ -476,11 +459,10 @@ test('the introduction matches the current documentation mode and shift level', 
       expect(doctrine).toContain('Save yourself a second investigation')
       expect(doctrine.includes('shift_read(path=')).toBe(!!project.settings.docs.sources.length || shadow)
       const call = callOn(project, { level })
-      const terms = await tool('shift_guide').run({ section: 'terms' }, call)
       const full = await tool('shift_guide').run({}, call)
-      if ('deny' in terms || 'deny' in full) throw Error('Guide unavailable')
-      expect(terms).toEqual(full)
-      expect(await tool('shift_guide').run({ section: 'records' }, call)).toEqual(full)
+      if ('deny' in full) throw Error(full.deny)
+      for (const section of ['terms', 'records', 'user', 'owner', 'board', 'letter', 'glossary', 'mechanism', 'knowledge'])
+        expect(await tool('shift_guide').run({ section }, call)).toHaveProperty('deny')
       for (const heading of BOARD_SECTIONS) expect(full.result).toContain(`## ${heading}`)
       expect(full.result).toContain(`${BOARD_MAX_LINES} lines`)
       expect(full.result).toContain(`${ABOUT_MAX} characters`)
@@ -535,7 +517,7 @@ test('role instructions explain Shift access without any project decisions', asy
     expect(doctrine).not.toMatch(/Permanent worker|shift_guide|action="confirm"/)
     expect(doctrine.includes('shift_read')).toBe(options.tools)
   }
-  const guide = await tool('shift_guide').run({ section: 'user' }, callOn(project))
+  const guide = await tool('shift_guide').run({}, callOn(project))
   if ('deny' in guide) throw Error(guide.deny)
   expect(guide.result).toContain('Keep built-in rules and Shift defaults out.')
   expect(guide.result).toContain('only if its condition names that closure')
@@ -672,10 +654,6 @@ test('the standing instructions route to small topics without repeating the cata
   ])
     expect(doctrine).toContain(format)
   const topics = {
-    user: 'Permanent worker',
-    glossary: 'Variants:',
-    knowledge: '**Shows.**',
-    mechanism: '## Verification',
     docs: 'Advanced Shadow Docs',
     editing: 'lines="7-12"',
   }
@@ -738,7 +716,7 @@ test('opening task help leaves legacy task data alone', async () => {
 test('a knowledge-only project delivers topics at startup and reads an entry without the tracker', async () => {
   const project = await memoryProject({
     [`${R}/settings.toml`]: 'schema_version = 4\n[docs]\nsources = []',
-    [`${R}/knowledge/traps.md`]: TRAPS,
+    [`${R}/knowledge/experience-edits.md`]: EXPERIENCE_EDITS,
   })
   project.store.archive = async () => {
     throw new Error('tracker offline')
@@ -747,15 +725,15 @@ test('a knowledge-only project delivers topics at startup and reads an entry wit
   expect(map).toContain('## Knowledge')
   expect(map).toContain('  - Edits')
   expect(map).not.toContain('third replacement')
-  expect(map).toContain('`traps`')
+  expect(map).toContain('`experience:edits`')
   expect(map).not.toContain('.shift/knowledge/')
   const read = (name: string, section?: string) => tool('shift_read').run({ name, section }, callOn(project))
-  const entry = await read('traps', 'The script stopped on the third replacement')
+  const entry = await read('experience:edits', 'The script stopped on the third replacement')
   expect(entry).toEqual({ result: expect.stringContaining('### The script stopped') })
-  expect(await read('traps', 'Edits')).toEqual({ result: expect.stringContaining('## Edits') })
-  expect(await read('traps')).toEqual({ result: expect.stringContaining(TRAPS) })
+  expect(await read('experience:edits', 'Edits')).toEqual({ result: expect.stringContaining('## Edits') })
+  expect(await read('experience:edits')).toEqual({ result: expect.stringContaining(EXPERIENCE_EDITS) })
   const reads = [
-    { name: 'traps', section: 'Edits' },
+    { name: 'experience:edits', section: 'Edits' },
     { name: 'map', section: 'Knowledge' },
   ]
   for (const role of ['main', 'worker'] as const) {
@@ -763,20 +741,20 @@ test('a knowledge-only project delivers topics at startup and reads an entry wit
     const found = await batch({ reads })
     if (!('result' in found)) throw Error(found.deny)
     expect(found.result).toContain('### The script stopped')
-    expect(found.result).toStartWith('--- [1/2] traps → Edits ---\n')
+    expect(found.result).toStartWith('--- [1/2] experience:edits → Edits ---\n')
     expect(found.result).toContain('## Edits')
     expect(found.result).toContain('\n\n--- [2/2] map → Knowledge ---\n## Knowledge')
     const repeated = await batch({ reads: [reads[0], reads[1], reads[0]] })
     if (!('result' in repeated)) throw Error(repeated.deny)
     expect(repeated.result.match(/^--- \[.*$/gm)).toEqual([
-      '--- [1/3] traps → Edits ---',
+      '--- [1/3] experience:edits → Edits ---',
       '--- [2/3] map → Knowledge ---',
-      '--- [3/3] traps → Edits ---',
+      '--- [3/3] experience:edits → Edits ---',
     ])
     expect(await batch({ reads: [reads[0]] })).toEqual({
-      result: expect.stringMatching(/^traps\n(?:File-backed record: [^\n]+\n)?## Edits/),
+      result: expect.stringMatching(/^experience:edits\n(?:File-backed record: [^\n]+\n)?## Edits/),
     })
-    expect(await batch({ reads, path: 'knowledge/traps.md' })).toHaveProperty('deny')
+    expect(await batch({ reads, path: 'knowledge/experience-edits.md' })).toHaveProperty('deny')
     expect(await batch({ reads: [...reads, { path: '.shift/letter.md', numbered: true }] })).toHaveProperty('deny')
     expect(await batch({ reads: [] })).toHaveProperty('deny')
   }
@@ -973,18 +951,17 @@ test('Empty sources remove project documents, retaining standalone mechanisms fo
   expect(doctrine).toContain('experience:topic')
   expect(doctrine).toContain('mechanism:topic')
   expect(worker?.text).toContain('Tell the main agent what you found')
-  for (const section of ['docs', 'records', undefined]) {
+  for (const section of ['docs', undefined]) {
     const reply = await tool('shift_guide').run({ section }, callOn(p))
     if ('deny' in reply) throw Error(reply.deny)
     expect(reply.result).toContain('No automatic document sources')
     expect(reply.result).not.toContain('Give each mapped document')
   }
-  const guide = await tool('shift_guide').run({ section: 'mechanism' }, callOn(p))
+  const guide = await tool('shift_guide').run({}, callOn(p))
   if ('deny' in guide) throw Error(guide.deny)
   expect(guide.result).toContain('kind and about in frontmatter')
   expect(guide.result).toContain('## Entry points')
   expect(guide.result).toContain('## Verification')
-  expect(countTokens(guide.result)).toBeLessThanOrEqual(300)
   const setup = await tool('shift_setup').run({}, callOn(p))
   if ('deny' in setup) throw Error(setup.deny)
   expect(setup.result).not.toContain('Sections missing a map summary')
@@ -1029,7 +1006,7 @@ test('migration setup compares the shared import sources and hidden glossary wit
     'Loose board alias',
     'Identical loose and stored copies: BOARD.md',
     'Loose import candidates: USER.md',
-    'Merge terms',
+    'Review knowledge format',
     'tasks',
     'drafts',
   ])
@@ -1146,13 +1123,13 @@ test('every main level maintains project knowledge even when shifts are restrict
     const shift = start.tools.find(t => t.name === 'shift')
     expect(start.tools.some(t => t.name === 'shift_record')).toBe(true)
     expect(!!shift).toBe(level !== 1)
-    const guide = await tool('shift_guide').run({ section: 'letter' }, call)
+    const guide = await tool('shift_guide').run({}, call)
     if (!('result' in guide)) throw Error(guide.deny)
     expect(guide.result).toContain('Where I am')
     expect(start.doctrine).toContain(guide.result)
     if (level === 3) continue
     expect(start.doctrine).toContain('Shift level ' + level)
-    const input = { letter: 'letter', review: 'updated', after: 'continue' }
+    const input = { review: 'updated', after: 'continue' }
     expect(await tool('shift').run(input, call)).toHaveProperty('deny', expect.stringContaining('Shift level ' + level))
     if (level === 1) {
       expect(start.doctrine).not.toContain('final hint shift now')

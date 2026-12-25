@@ -28,9 +28,9 @@ test('SHIFT lists current records, keeps the map interactive and leaves OWNER in
   await page.getByRole('button', { name: 'English' }).click()
   assert.equal(await terms.getAttribute('title'), 'Project glossary')
   assert.equal(run('glossary'), glossary)
-  assert.equal(run('records', 'GLOSSARY.md'), glossary)
-  assert.equal(run('records', 'BOARD.md'), '# Project')
-  assert.equal(run('records', 'board.md'), '# Project')
+  assert.equal(run('records', 'glossary'), glossary)
+  assert.equal(run('records', 'board'), '# Project')
+  assert.throws(() => run('records', 'board.md'), /Unknown Shift record/)
   await page.reload()
   await page.locator('article h2', { hasText: 'Device' }).waitFor()
   await page.locator('[data-record="BOARD.md"]').click()
@@ -42,11 +42,11 @@ test('SHIFT lists current records, keeps the map interactive and leaves OWNER in
   assert.throws(() => run('records', 'letter.md'), /Unknown Shift record/)
   assert.deepEqual(
     run('records').map(row => row.name),
-    await items.evaluateAll(nodes => nodes.map(node => node.dataset.record)),
+    await items.allTextContents(),
   )
   const root = new URL(url)
   const api = `${root.origin}/api/project/${root.searchParams.get('project')}/records`
-  for (const name of ['USER.md', 'letter.md', '../terms.md', 'knowledge/traps.md', 'settings.toml']) {
+  for (const name of ['USER.md', 'letter.md', '../terms.md', 'knowledge/experience-edits.md', 'settings.toml']) {
     assert.equal((await fetch(`${api}?id=${encodeURIComponent(name)}`)).status, 400)
   }
   assert.equal((await fetch(`${api}?id=BOARD.md`, { method: 'POST' })).status, 405)
@@ -231,7 +231,7 @@ test('shift details expose the observed start only and keep references in the de
   const files = {
     'letter.md': 'Old letter',
     'board.md': 'Old board',
-    'knowledge/traps-tools.md': 'Only in archive',
+    'knowledge/experience-tools.md': 'Only in archive',
     'settings.toml': 'private settings',
   }
   const id = await call({ action: 'begin', key: 'one', about: 'Before', files })
@@ -265,7 +265,7 @@ test('shift details expose the observed start only and keep references in the de
     role: 'main',
     source: 'shift-start',
     doctrine: 'Prepared instructions',
-    files: '<file path=".shift/SHIFT.md">\n- knowledge/traps-tools.md\n</file>',
+    files: '<file path=".shift/SHIFT.md">\n- knowledge/experience-tools.md\n</file>',
     continuation,
   })
   await page.goto(url)
@@ -277,7 +277,7 @@ test('shift details expose the observed start only and keep references in the de
   assert.doesNotMatch(JSON.stringify(data), /Only in archive|Old board|Old letter|private settings/)
   const content = page.locator('#content')
   await content.getByText('Fresh board', { exact: true }).waitFor()
-  assert.match(await content.innerText(), /Prepared instructions[\s\S]*knowledge\/traps-tools.md[\s\S]*Earlier description/)
+  assert.match(await content.innerText(), /Prepared instructions[\s\S]*knowledge\/experience-tools.md[\s\S]*Earlier description/)
   await content.getByText('Что подготовил Shift').waitFor()
   await content.getByText('Нет подтверждения доставки письма.').waitFor()
   await content.getByRole('button', { name: 'К продолжению' }).click()

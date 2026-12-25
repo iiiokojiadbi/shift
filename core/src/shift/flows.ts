@@ -1,5 +1,5 @@
 import { docsReport } from '../documents/upkeep'
-import { ABOUT_MAX, BOARD, HOLD, LETTER_SECTIONS, NAMES } from '../layout'
+import { ABOUT_MAX, BOARD, HOLD, LETTER, LETTER_SECTIONS, NAMES } from '../layout'
 import { formatK, frontmatter, openingParagraph, sections } from '../markdown'
 import { basename, resolvePath } from '../paths'
 import {
@@ -16,11 +16,11 @@ import {
 import { type Project } from '../project/load'
 import { keepRecordsOut, staleLayout } from '../project/privacy'
 import { readRecords, recentShifts } from '../project/store'
-import { checkLetter, checkWork, ownerRevisionProblem } from '../records/validation'
+import { checkLetter, checkWork } from '../records/validation'
 import { ACCEPTED, continuePrompt, deliveredFiles, EXCLUDED, resumePrompt, retiredLetter, sinceLetter, waitContext } from '../texts/prompts'
 import { CONTINUING, NOT_MADE, UNCONFIRMED, UNSETTLED, WAITING } from '../texts/rows'
 import { BOARD_FORMAT } from '../texts/terms'
-import { type HandedBack, type PendingShift, type Settled, type ShiftInput, type WaitNote, type Work } from '../types'
+import { type HandedBack, type PendingShift, type Settled, type ShiftInput, type WaitNote } from '../types'
 import { OUTCOME, readAbout, renderAbout, shiftFill } from './about'
 import { renderHistory } from './history'
 
@@ -34,7 +34,7 @@ export async function acceptShift(project: Project, call: ShiftCall): Promise<{ 
   const { input } = call
   const stale = await staleLayout(project)
   if (stale !== null) return { deny: stale }
-  const letter = await store.read(resolvePath(root, input.letter))
+  const letter = await store.read(resolvePath(root, LETTER))
   if (letter === null)
     return { deny: `No letter found. Save your working letter using the format from shift(action="prepare") and try again.` }
   const letterProblem = checkLetter(letter)
@@ -42,7 +42,7 @@ export async function acceptShift(project: Project, call: ShiftCall): Promise<{ 
 
   const parts = sections(letter)
   const opening = parts.get(LETTER_SECTIONS[0]) ?? ''
-  const description = input.about ?? openingParagraph(opening)
+  const description = openingParagraph(opening)
   if (!description) return { deny: 'Start "Where I am" with a paragraph describing the work and its outcome.' }
   if (description.length > ABOUT_MAX)
     return { deny: `Shorten the opening paragraph of "Where I am" to ${ABOUT_MAX} characters. Keep further details in the next paragraph.` }
@@ -52,7 +52,7 @@ export async function acceptShift(project: Project, call: ShiftCall): Promise<{ 
   const work = await readRecords(project)
   if (work === null) return { deny: `No board. Create it before retrying. ${BOARD_FORMAT}` }
   const entries = await savedEntries(project)
-  const workProblem = await currentWorkProblem(project, work, entries)
+  const workProblem = checkWork(work, project)
   if (workProblem !== null) return { deny: workProblem }
 
   const shift: PendingShift = {
@@ -74,7 +74,7 @@ export async function acceptShift(project: Project, call: ShiftCall): Promise<{ 
     action: 'begin',
     withIdentity: true,
     ...(project.working ? { expected: await project.working.revisions(), session: project.working.session } : {}),
-    ...(project.working?.key(input.letter) === NAMES.letter ? { file: NAMES.letter } : {}),
+    ...(project.working?.key(LETTER) === NAMES.letter ? { file: NAMES.letter } : {}),
     key: JSON.stringify([call.sessionId, call.at]),
     files,
     about,
@@ -88,10 +88,6 @@ export async function acceptShift(project: Project, call: ShiftCall): Promise<{ 
   const accepted = ACCEPTED(shift.dir, input.after)
 
   return { shift, result: kept.excluded === null ? accepted : `${EXCLUDED(kept.excluded)}\n\n${accepted}` }
-}
-
-export async function currentWorkProblem(project: Project, work: Work, entries?: SavedEntry[]) {
-  return checkWork(work, project) ?? ownerRevisionProblem(project, work.owner, entries)
 }
 
 export async function shiftHistory(project: Project, count: number, before?: string): Promise<string> {

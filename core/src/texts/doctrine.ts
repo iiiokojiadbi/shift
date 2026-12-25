@@ -18,7 +18,7 @@ import { type GUIDE_SECTIONS, LINE_ADVICE, REVIEW_DESCRIPTION } from './tools'
 import { UPGRADE_GUIDE } from './upgrade-guide'
 import { builtInRules } from './user'
 
-export const OWNER_FORMAT = `Quote wording that determines a rule. Keep built-in rules and Shift defaults out. Group "- <rule>" bullets under ## headings. On the next line write Permanent, Permanent main, Permanent worker or Until <observable outcome>. Optionally prefix that line with [tasks ID, ID] · to link cases. Case closure expires a rule only if its condition names that closure. Preserve recipients and convert legacy rules in full on edit. No dates. Write "none" when empty.`
+export const OWNER_FORMAT = `Quote wording that determines a rule. Keep built-in rules and Shift defaults out. Group "- <rule>" bullets under ## headings. On the next line write Permanent, Permanent main, Permanent worker or Until <observable outcome>. Optionally prefix that line with [tasks ID, ID] · to link cases. Case closure expires a rule only if its condition names that closure. Preserve recipients on edit. No dates. Write "none" when empty.`
 const NEXT_CONTENT = 'the current result, the next concrete action and how to tell when it is complete'
 
 const SHADOW_START = `${SHADOW_READING}### Leave a better route when the heading is not enough

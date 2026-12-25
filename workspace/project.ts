@@ -32,11 +32,16 @@ import { mapLabels, mapLinks, type RelatedRows, sessionTargets } from './navigat
 import { workspaceSettings } from './settings'
 
 export { isLinkId } from '../core/src/documents/links'
+export { agentName, recordFile } from '../core/src/records/names'
 export { recordName, storageName } from '../core/src/layout'
 export { annotationPage, formatAnnotationPage } from '../core/src/records/annotations'
 export function knowledgePath(key: string) {
   const name = knowledgeFile(key)
-  return name ? '.shift/' + name : key
+  if (name) return '.shift/' + name
+  const path = stripDotPrefix(key)
+  if (/^\.shift\/knowledge\//i.test(path) || (!path.includes('/') && path.includes(':') && !path.startsWith('case:')))
+    throw Error('Use a knowledge name from sft records --knowledge or a project-relative path.')
+  return key
 }
 export function sourcePath(input: string) {
   const path = stripDotPrefix(input)
@@ -54,7 +59,7 @@ export function linkPath(input: string) {
 export function knowledgeLabel(path: string) {
   if (!path.startsWith('.shift/knowledge/') || !path.endsWith('.md')) return path
   const name = agentName(path.slice(7))
-  return knowledgePath(name) === path ? name : path
+  return knowledgeFile(name) === path.slice(7) ? name : path
 }
 export { hintMentions } from './hint-mentions'
 export { parseIdeaChanges } from './idea-input'
@@ -230,9 +235,9 @@ export async function knowledgeNames(project: Project) {
   return names.sort()
 }
 
-export async function readableMap(project: Project) {
+export async function readableMap(project: Project, fullHeadings = false) {
   const { map, labels, related } = await navigationMap(project, await currentText(project, project.settings.files.shift))
-  return mapLinks(map, labels ?? {}, related)
+  return mapLinks(map, fullHeadings ? {} : (labels ?? {}), related)
     .map((row, i) => {
       const target = related?.[i]
       if (target) return row.line.replace(/↳ .*$/, () => '↳ ' + knowledgeLabel(target.path) + ' → ' + target.section)

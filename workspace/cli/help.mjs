@@ -99,7 +99,7 @@ export const commands = {
     2,
     'decisions temporary "Keep the old path" --group Storage --until "Migration is verified"',
   ],
-  records: ['[NAME | --knowledge]', 'List or read current Shift records', 0, 1, 'records BOARD.md'],
+  records: ['[NAME | --knowledge]', 'List or read current Shift records', 0, 1, 'records board'],
   'glossary-export': ['[--revision REV]', 'Preview or export the glossary and its source checks to GLOSSARY.md', 0, 0, 'glossary-export'],
   glossary: ['', 'Read the project glossary', 0, 0, 'glossary'],
   'docs mentions': ['ID', 'Find a short address in visible private hints and locate its current target', 1, 1, 'docs mentions 125b'],
@@ -139,7 +139,7 @@ export const commands = {
   unlink: ['LINK-ID', 'Remove a connection without deleting either text', 1, 1, 'unlink k-1'],
   document: [
     'PATH_OR_NAME [HEADING]',
-    'Read a mapped document or knowledge by name or storage key',
+    'Read a mapped document by path or knowledge by name',
     1,
     2,
     'document docs/guide.md "Getting started"',

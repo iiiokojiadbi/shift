@@ -28,7 +28,6 @@ import {
   unfenced,
 } from '../markdown'
 import { isInside, normalize } from '../paths'
-import { readSaved, savedEntries, type SavedEntry } from '../project/archive'
 import type { Project } from '../project/load'
 import type { Kind, KnowledgeFile, Work } from '../types'
 import { checkGlossary } from './glossary'
@@ -57,7 +56,7 @@ function checkRecords(work: Work, project: Pick<Project, 'settings' | 'problem'>
   const boardProblem = checkBoard(work.board)
   if (boardProblem !== null) return boardProblem
 
-  const ownerProblem = checkOwner(work.owner, { allowLegacy: true })
+  const ownerProblem = checkOwner(work.owner)
   if (ownerProblem !== null) return ownerProblem
 
   for (const file of work.knowledge) {
@@ -100,9 +99,7 @@ export function checkBoard(board: string): string | null {
   if (headings.has(misplaced)) {
     return `The board has an "## ${misplaced}" section. Move project-wide rules to the decisions record. Move case-specific decisions to their Shift cards. Then remove the section from the board and call again.`
   }
-  // Existing boards stay usable until their next editorial revision.
-  const legacy = headings.has('Decisions') && headings.has('Dead ends')
-  const boardMissing = missingSections(board, legacy ? ['Goal'] : BOARD_SECTIONS, 'The board')
+  const boardMissing = missingSections(board, BOARD_SECTIONS, 'The board')
   if (boardMissing !== null) return boardMissing
 
   return (
@@ -153,15 +150,13 @@ export function ownerForSession(text: string, role: 'main' | 'worker', compact =
   return selected.some(line => line.trim().startsWith('- ')) ? selected.join('\n') : 'none'
 }
 
-export function checkOwner(owner: string | null, { allowLegacy = false } = {}): string | null {
+export function checkOwner(owner: string | null): string | null {
   if (owner === null) return `No decisions: create it with the user's decisions every new main chat needs to know, or "none".`
   if (owner.trim() === '') return `decisions is empty. No decisions yet — write "none".`
   const general = dated('decisions', owner, "The user's decisions have no dates: a newer word rewrites the older line.")
   if (general) return general
 
   const lines = owner.split('\n').map(line => line.trim())
-  // Existing free-form records can still shift. Validate the entire record when it is edited.
-  if (allowLegacy && !lines.some(line => /^(?:permanent\b|until\b|\[tasks\b)/i.test(line))) return null
   if (lines.filter(line => line && !/^#{1,2} /.test(line)).join('\n') === 'none') return null
   let rules = 0
   for (let index = 0; index < lines.length; index++) {
@@ -179,7 +174,7 @@ export function checkOwner(owner: string | null, { allowLegacy = false } = {}): 
 export const isKind = (kind: string): kind is Kind => Object.hasOwn(KINDS, kind)
 
 export function isMechanism(path: string) {
-  return path.startsWith(`${KNOWLEDGE}/`) && /^mechanism(?:-[^/\\:`\p{Cc}]+)?\.md$/u.test(path.slice(KNOWLEDGE.length + 1))
+  return path.startsWith(`${KNOWLEDGE}/`) && /^mechanism-[^/\\:`\p{Cc}]+\.md$/u.test(path.slice(KNOWLEDGE.length + 1))
 }
 
 // Entry points are part of the explanation. Never infer dependencies from
@@ -219,11 +214,9 @@ export function checkKnowledge({ name, text }: KnowledgeFile): string | null {
   const where = agentName(`knowledge/${name}`)
   const meta = frontmatter(text)
   const kind = meta.get('kind') ?? ''
-  if (kind === 'glossary')
-    return `${where} is a glossary: terms live in glossary now, one ## heading and a Means: line per term. Move them there and remove the file.`
   if (!isKind(kind)) return `${where} needs a frontmatter "kind": one of ${Object.keys(KINDS).join(', ')}.`
-  if (name !== `${kind}.md` && !name.startsWith(`${kind}-`)) {
-    return `${where} is of kind "${kind}": use ${kind} or ${kind}:<topic>.`
+  if (knowledgeGroup(name) !== kind) {
+    return `${where} is of kind "${kind}": use ${kind}:<topic>.`
   }
   if ((meta.get('about') ?? '') === '') return `${where} needs a frontmatter "about": what is in it and where the neighbouring files are.`
   const size =
@@ -259,7 +252,7 @@ export function knowledgeMap(files: readonly KnowledgeFile[]): string {
       .filter(file => knowledgeGroup(file.name) === group)
       .map(({ name, text }) => {
         const about = frontmatter(text).get('about')
-        // Escape legacy keys before a Markdown delimiter can split the filename.
+        // Escape delimiters before a Markdown delimiter can split the filename.
         const label = /[`\p{Cc}]/u.test(name) ? agentName(`knowledge/${name}`) : `${KNOWLEDGE}/${name}`
         return [
           `- \`${label}\` — ${[title(text), about].filter(Boolean).join(' — ')}`,
@@ -271,12 +264,12 @@ export function knowledgeMap(files: readonly KnowledgeFile[]): string {
   }).join('\n\n')
 }
 
-export function recordProblem(name: string, text: string, allowLegacy = false) {
+export function recordProblem(name: string, text: string) {
   switch (name) {
     case NAMES.board:
       return checkBoard(text)
     case NAMES.owner:
-      return checkOwner(text, { allowLegacy })
+      return checkOwner(text)
     case NAMES.glossary:
       return checkGlossary(text, 'glossary')
     case NAMES.letter:
@@ -286,13 +279,4 @@ export function recordProblem(name: string, text: string, allowLegacy = false) {
     default:
       return checkKnowledge({ name: name.slice('knowledge/'.length), text })
   }
-}
-
-export async function ownerRevisionProblem(project: Project, owner: string | null, entries?: SavedEntry[]) {
-  const format = checkOwner(owner)
-  if (!format) return null
-  const latest = (entries ?? (await savedEntries(project))).at(-1)
-  return latest && (await readSaved(project, latest.id, NAMES.owner)).files[NAMES.owner] !== owner
-    ? atPlaces(format, project.settings.files)
-    : null
 }

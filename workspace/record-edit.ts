@@ -12,7 +12,6 @@ import { basename, dirname, documentFile, isInside } from '../core/src/paths'
 import { archiveCall } from '../core/src/project/archive'
 import type { Project } from '../core/src/project/load'
 import { keepRecordsOut } from '../core/src/project/privacy'
-import { docRoots } from '../core/src/project/settings'
 import { mechanismStatus } from '../core/src/records/mechanisms'
 import { ownerBudget } from '../core/src/records/owner-budget'
 import { checkKnowledge, checkOwner, isMechanism } from '../core/src/records/validation'
@@ -67,8 +66,7 @@ async function destination(project: Project, section: string, id?: string) {
   const { docs, files } = project.settings
   if (section === 'document' && id?.includes(':') && (await archivedKnowledge(project, id)))
     return { path: id, owner: false, knowledge: true, file: undefined }
-  const path =
-    section === 'decisions' ? files.owner : id && alwaysPath(project, id) ? id : readingPath(id || '', docRoots(docs), docs.maxDepth)
+  const path = section === 'decisions' ? files.owner : id && alwaysPath(project, id) ? id : readingPath(id || '')
   if (
     !isInside(path) ||
     /[\\:\0]/.test(path) ||

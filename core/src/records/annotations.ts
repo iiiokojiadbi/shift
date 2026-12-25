@@ -148,7 +148,9 @@ function summaryLine(p: Project, row: Annotation) {
 
 // This boundary describes a position in the live selection, not a snapshot or a map receipt.
 export async function annotationPage(p: Project, selection: Selection, path?: unknown, after?: unknown) {
-  const file = typeof path === 'string' ? stripDotPrefix(path) : undefined
+  const key = typeof path === 'string' ? knowledgeFile(path) : undefined
+  const file = key ? '.shift/' + key : typeof path === 'string' ? stripDotPrefix(path) : undefined
+  if (!key && file && internal(file)) throw Error('Use the knowledge name from the map.')
   if (selection === 'at' && (!file?.trim() || !isInside(file) || normalize(file) !== file || /[\\\p{Cc}]|^[a-z]:/iu.test(file)))
     throw Error('For "at" supply one project-relative file path, e.g. src/check.ts.')
   if (selection === 'review' && path !== undefined) throw Error('Use review without a path.')
@@ -252,9 +254,11 @@ export async function editAnnotation(p: Project, raw: Record<string, unknown>) {
     const lookup =
       targets[0]?.path === GLOSSARY
         ? 'shift_read(annotation="at", name="glossary")'
-        : targets.length
-          ? 'shift_read(annotation="at", path=' + JSON.stringify(targets[0]!.path) + ')'
-          : 'shift_read(annotation="annotations")'
+        : targets[0] && internal(targets[0].path)
+          ? 'shift_read(annotation="at", name=' + JSON.stringify(placeLabel(p, targets[0].path)) + ')'
+          : targets.length
+            ? 'shift_read(annotation="at", path=' + JSON.stringify(targets[0]!.path) + ')'
+            : 'shift_read(annotation="annotations")'
     const check =
       id === 'new'
         ? 'Check existing annotations with ' + lookup + '. Compare the text and all places before creating another mark.'
@@ -277,12 +281,12 @@ export async function editAnnotation(p: Project, raw: Record<string, unknown>) {
         : ''
     throw Error('Save outcome unknown. ' + retry + check + ' Stop if unsure.\n' + String(error), { cause: error })
   }
-  return JSON.stringify(result, (key, value) => {
-    if (value?.path === GLOSSARY) {
+  return JSON.stringify(result, (_key, value) => {
+    if (typeof value?.path === 'string' && (value.path === GLOSSARY || internal(value.path))) {
       const { path: _path, ...selection } = value
-      return { name: 'glossary', ...selection }
+      return { name: placeLabel(p, value.path), ...selection }
     }
-    return key === 'path' && typeof value === 'string' && internal(value) ? recordLabel(value, p.settings.files) : value
+    return value
   })
 }
 

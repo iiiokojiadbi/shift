@@ -35,7 +35,7 @@ export function archiveFixture(state: ArchiveFixture, stdin: string): string {
       const prior = state.entries.find(item => item.id === query.compare)
       if (
         prior &&
-        Object.keys(prior.files).filter(name => name !== 'summary.md').length === Object.keys(query.files).length &&
+        Object.keys(prior.files).length === Object.keys(query.files).length &&
         Object.entries(query.files).every(([name, value]) => prior.files[name] === value)
       )
         return '""'

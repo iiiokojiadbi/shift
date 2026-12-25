@@ -452,7 +452,7 @@ test('a parallel todo can still be waiting on an earlier call when shift reads a
   h.active().push('todo')
   const toolCalls = [{ name: 'bash' }, { name: 'todo' }, { name: 'shift' }]
   const ctx = { ...h.ctx, toolContext: { toolCall: { toolCalls } } }
-  const args = { letter: 'letter', review: 'updated', after: 'continue' }
+  const args = { review: 'updated', after: 'continue' }
   const nested = await h.emit('tool_call', { toolName: 'shift', toolCallId: 'inner', parentToolCallId: 'eval', input: args })
   expect(nested).toMatchObject({ block: true, reason: expect.stringContaining('directly') })
   await expect(h.tools.get('shift')!.execute('shift', args, undefined, undefined, ctx)).rejects.toThrow('todo')
@@ -648,7 +648,7 @@ test('cancelled writes leave the branch and archive alone while queued', async (
   const first = h.execute('shift_history', { action: 'list' })
   const cancelled = h.tools
     .get('shift')!
-    .execute('second', { review: 'no_changes_needed', after: 'wait', letter: 'letter' }, controller.signal, undefined, h.ctx)
+    .execute('second', { review: 'no_changes_needed', after: 'wait' }, controller.signal, undefined, h.ctx)
   controller.abort()
   await first
   await expect(cancelled).rejects.toThrow()

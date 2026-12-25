@@ -166,3 +166,14 @@ test('recover the exact staging link after a crash during initial publication', 
   assert.equal(existsSync(stage), false)
   assert.equal((await archiveCall(path, { action: 'working-list' }))['board.md'].text, 'First')
 })
+
+test('a linked rollback journal is still rejected before opening an existing store', async () => {
+  const { path } = fixture()
+  await archiveCall(path, write)
+  const file = dataPath(path)
+  const original = file + '.copy'
+  writeFileSync(original, 'independent content')
+  linkSync(original, file + '-journal')
+  assert.throws(() => openStore(path, true), /linked SQLite sidecar/)
+  assert.equal(readFileSync(original, 'utf8'), 'independent content')
+})

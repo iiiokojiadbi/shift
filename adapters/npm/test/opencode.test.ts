@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, expect, onTestFinished, setSystemTime, test } from 'bun:test'
 import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { BOARD, LETTER, OWNER, TRAPS } from '../../../core/test/data'
+import { BOARD, EXPERIENCE_EDITS, LETTER, OWNER } from '../../../core/test/data'
 import { sessionLimits } from '../opencode/limits'
 import plugin from '../server'
 import { nodeStore } from '../store'
@@ -801,7 +801,7 @@ test('the shift tool refuses an invalid review before creating a pending archive
   try {
     const tool = host.tools.get('shift')
     if (!tool) throw new Error('Missing shift tool')
-    const args = { letter: 'letter', after: 'wait' }
+    const args = { after: 'wait' }
     const call = { sessionID: 'main' }
     await expect(tool.execute(args, call)).rejects.toThrow('Pass review')
     await expect(tool.execute({ ...args, review: true }, call)).rejects.toThrow('Pass review')
@@ -865,7 +865,7 @@ test.each(['before', 'during'])(
     const read = nodeStore.read
     try {
       await host.notify('session.execution.started', 'main')
-      await host.tools.get('shift')!.execute({ letter: 'letter', after: 'continue', review: 'updated' }, { sessionID: 'main' })
+      await host.tools.get('shift')!.execute({ after: 'continue', review: 'updated' }, { sessionID: 'main' })
       const settings = join(records, 'settings.toml')
       if (timing === 'before') {
         await writeFile(settings, 'schema_version = 4\nenabled = false')
@@ -915,7 +915,7 @@ test('an owner prompt cannot turn an interrupted run into an idle compaction whi
   const resume = Promise.withResolvers<void>()
   try {
     await host.notify('session.execution.started', 'main')
-    const args = { letter: 'letter', after: 'continue', review: 'updated', about: ' ' }
+    const args = { after: 'continue', review: 'updated' }
     await host.tools.get('shift')!.execute(args, { sessionID: 'main' })
     expect(native.latest(root)?.about).toContain('description: fixing tests')
     nodeStore.read = async path => {
@@ -973,7 +973,7 @@ test.each(['early', 'late'])('a prompt during the end handler takes the letter w
     const start = Promise.withResolvers<void>()
     if (timing === 'early') await host.notify('session.execution.started', 'main')
     const loading = stallRead(start.promise)
-    const accepting = host.tools.get('shift')!.execute({ letter: 'letter', after: 'continue', review: 'updated' }, { sessionID: 'main' })
+    const accepting = host.tools.get('shift')!.execute({ after: 'continue', review: 'updated' }, { sessionID: 'main' })
     await loading
     if (timing === 'late') await host.notify('session.execution.started', 'main')
     start.resolve()
@@ -1015,7 +1015,7 @@ test('an OpenCode prompt arriving during replacement carries the letter once wit
   try {
     await host.notify('session.execution.started', sessionID)
     native.seed(root, 'OLDER LETTER', BOARD)
-    const args = { letter: 'letter', after: 'continue', review: 'updated', about: 'Accepted note' }
+    const args = { after: 'continue', review: 'updated' }
     await host.tools.get('shift')!.execute(args, { sessionID })
     await host.commands.get('shift')!.execute({ sessionID, prompt: { text: '' } })
     await host.notify('session.execution.succeeded', sessionID)
@@ -1029,7 +1029,7 @@ test('an OpenCode prompt arriving during replacement carries the letter once wit
     expect(prompt.files).toEqual([{ uri: 'file:///original.png' }])
     expect(host.compacted).toEqual([sessionID])
     expect(host.synthetic.every(row => row.resume === false)).toBe(true)
-    expect(native.latest(root)?.about).toContain('description: Accepted note')
+    expect(native.latest(root)?.about).toContain('description: fixing tests')
     await host.enqueue(sessionID, 'first', prompt.text)
     expect(await host.prompt(sessionID)).not.toContain('HOLD-THIS')
   } finally {
@@ -1706,11 +1706,11 @@ test('a worker retries cancelled link notices and remembers accepted losses and 
   const host = await setup(root, new Map(), 0, { parentOf: id => (id === 'child' ? 'main' : null), history })
   try {
     await host.tools.get('shift_start')!.execute({}, { sessionID: 'main' })
-    const file = '.shift/knowledge/traps-demo.md'
+    const file = '.shift/knowledge/experience-demo.md'
     const document = 'docs/guide.md'
     await mkdir(join(root, '.shift/knowledge'), { recursive: true })
     await mkdir(join(root, 'docs'), { recursive: true })
-    await writeFile(join(root, file), TRAPS)
+    await writeFile(join(root, file), EXPERIENCE_EDITS)
     await writeFile(join(root, document), '# Guide')
     const { id } = native.query<{ id: string }>(root, { action: 'link-add', file, document, topic: 'Edits', section: '' })
     await host.context('child')

@@ -1,4 +1,4 @@
-import { ABOUT_MAX, AFTER, HISTORY_DEFAULT, HISTORY_MAX, LETTER, SHIFT_REVIEWS } from '../layout'
+import { AFTER, HISTORY_DEFAULT, HISTORY_MAX, SHIFT_REVIEWS } from '../layout'
 import { isOneOf, quote } from '../markdown'
 import { REVIEW_DESCRIPTION } from '../texts/tools'
 import type { ShiftInput, ShiftReview } from '../types'
@@ -21,26 +21,13 @@ function optional(raw: Record<string, unknown>, key: string): string | null {
   return text(raw, key) === '' ? null : text(raw, key)
 }
 
-// Older histories can still supply a name or a project path. Only omission selects the default.
-export function shiftLetterPath(raw: Record<string, unknown>): string {
-  if (raw.letter === undefined) return LETTER
-  const requested = text(raw, 'letter')
-  return requested === 'letter' ? LETTER : requested
-}
-
 export function parseShiftInput(raw: Record<string, unknown>): ShiftInput | string {
-  const letter = shiftLetterPath(raw)
-  const after = raw.after
-  const review = raw.review
+  const { after, review } = raw
+  if (raw.letter !== undefined || raw.about !== undefined)
+    return 'Remove letter and about. Shift uses the working letter and its opening paragraph. Restart a client with outdated tools.'
   if (!isShiftReview(review)) return SHIFT_REVIEW_REQUIRED
-  if (letter === '') return `Invalid letter. Save your working letter and retry with after and review.`
   if (!isOneOf(AFTER, after)) return `after must be ${quote(AFTER, ' or ')}.`
-  if (raw.about !== undefined && typeof raw.about !== 'string') return 'about must be a string.'
-  const about = raw.about?.trim()
-  if (!about) return { letter, after, review }
-  if (about.includes('\n')) return 'about is one line, without line breaks.'
-  if (about.length > ABOUT_MAX) return `about is ${about.length} characters, the limit is ${ABOUT_MAX}. Shorten it.`
-  return { letter, after, review, about }
+  return { after, review }
 }
 
 export function parseHistoryCount(raw: Record<string, unknown>): number | string {
@@ -53,7 +40,7 @@ export function parseHistoryCount(raw: Record<string, unknown>): number | string
 }
 
 // The one path argument of a docs tool; null when it is missing or empty.
-export function parsePath(raw: Record<string, unknown>, key: 'path' | 'file'): string | null {
+export function parsePath(raw: Record<string, unknown>, key: 'path'): string | null {
   return optional(raw, key)
 }
 

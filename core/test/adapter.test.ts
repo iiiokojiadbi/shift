@@ -149,7 +149,7 @@ test('module prefixes gate the same tool independently of shared discovery', asy
   expect(() => registerShift({ knowledge, memory, continue: async () => {} } as never)).toThrow()
   expect((await one.tools()).some(t => t.name === 'shift')).toBe(false)
   expect(await one.run(tool('shift_status'), {})).toEqual({ result: 'measured' })
-  const input = { after: 'continue', letter: 'letter', review: 'no_changes_needed', about: 'a' }
+  const input = { after: 'continue', review: 'no_changes_needed' }
   expect(await one.run(tool('shift'), input)).toHaveProperty('deny', expect.stringContaining('level 1'))
   expect(await two.run(tool('shift'), input)).toHaveProperty('deny', expect.stringContaining('level 2'))
   const extended = registerShift({ knowledge, memory, shift: () => ({ ...shift(), level: 3 as const }) })

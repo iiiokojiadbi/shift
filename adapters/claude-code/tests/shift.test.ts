@@ -2,7 +2,7 @@ import type { TestBody } from 'claude-code/testing'
 import { expect, mock, test } from 'claude-code/testing'
 import { growthOf, MOD_HOST, SHIFT_NOW, shiftFill } from '../../../core/src/index'
 import { archiveFixture, emptyArchive } from '../../../core/test/archive-fixture'
-import { BOARD, LETTER, OWNER, TRAPS } from '../../../core/test/data'
+import { BOARD, EXPERIENCE_EDITS, LETTER, OWNER } from '../../../core/test/data'
 import { claudeStore, projectOf } from '../hooks/disk'
 import { directRefusal } from '../hooks/handover'
 
@@ -164,7 +164,7 @@ function project(): Map<string, string> {
     ['/proj/.shift/letter.md', LETTER],
     ['/proj/.shift/BOARD.md', BOARD],
     ['/proj/.shift/USER.md', OWNER],
-    ['/proj/.shift/knowledge/traps.md', TRAPS],
+    ['/proj/.shift/knowledge/experience-edits.md', EXPERIENCE_EDITS],
   ])
 }
 
@@ -267,7 +267,7 @@ test('the shift tool snapshots the letter and the project records, and accepts o
   expect(archive.entries[0]?.files['board.md']).toBe(BOARD)
   expect(Object.keys(archive.entries[0]?.files ?? {})).not.toContain('tasks/tests/track.md')
   expect(archive.entries[0]?.files['OWNER.md']).toBe(OWNER)
-  expect(archive.entries[0]?.files['knowledge/traps.md']).toBe(TRAPS)
+  expect(archive.entries[0]?.files['knowledge/experience-edits.md']).toBe(EXPERIENCE_EDITS)
   expect(archive.entries[0]?.about).toContain('result: pending')
   expect(archive.entries[0]?.about).toContain('review: no_changes_needed')
 
@@ -300,7 +300,7 @@ test('the shift tool refuses without a board or a letter', async ($, on) => {
     after: 'wait',
     review: 'no_changes_needed',
   } as never)
-  expect(noLetter.deny).toContain('No letter')
+  expect(noLetter.deny).toContain('Use prepare')
 })
 
 test('records the project would commit go to its local exclude file, and the shift goes on', async ($, on) => {
@@ -351,9 +351,9 @@ test('continue: after the turn the history is let go with the hold, and the lett
   expect(submitted[0]).toContain('fixing tests')
   expect(submitted[0]).not.toContain('.shift/tasks/')
   expect(submitted[0]).not.toContain('«тесты зеленые перед коммитом»')
-  expect(submitted[0]).not.toContain('knowledge/traps.md')
+  expect(submitted[0]).not.toContain('knowledge/experience-edits.md')
   expect(archive.entries[0]?.files['SHIFT.md']).toBeUndefined()
-  expect(archive.entries[0]?.files['knowledge/traps.md']).toBe(TRAPS)
+  expect(archive.entries[0]?.files['knowledge/experience-edits.md']).toBe(EXPERIENCE_EDITS)
   expect(submitted[0]).not.toContain('third replacement')
   expect(archive.entries[0]?.files['summary.md']).toBeUndefined()
   expect(archive.entries[0]?.about).not.toContain('summary_chars:')
@@ -776,8 +776,7 @@ test('the guide directs agents to the project CLI without exposing task tools', 
   expect(String(guide.result)).not.toContain('task_open')
   expect(String(guide.result)).not.toContain('shift_migrate')
   const letter = await $.tool.call({ tool: 'mcp__shift__shift_guide', section: 'letter' } as never)
-  expect(String(letter.result)).toContain('Where I am')
-  expect(String(letter.result)).not.toContain('sft case show')
+  expect(letter.deny).toContain('section must be')
 })
 
 test('precompute guides only the main summary and leaves the stretch and session block alone', async ($, on) => {
@@ -950,12 +949,12 @@ test('the history and guide tools answer', async ($, on) => {
   expect(String(guide.result)).toContain('Save yourself a second investigation')
   expect(String(guide.result)).not.toContain('four nonempty sections')
 
-  await $.tool.call({ tool: 'mcp__shift__shift', after: 'wait', review: 'no_changes_needed', about: 'ABOUT' } as never)
+  await $.tool.call({ tool: 'mcp__shift__shift', after: 'wait', review: 'no_changes_needed' })
   await $.turn.complete({ turnId: 't1', answer: 'ok', durationMs: 1, isAborted: false, reason: 'answer' })
   await clock.advance(500)
   const history = await $.tool.call({ tool: 'mcp__shift__shift_history' })
   expect(String(history.result)).toContain('s-0000000000000001')
-  expect(String(history.result)).toContain('ABOUT')
+  expect(String(history.result)).toContain('fixing tests')
 })
 
 test('after Edit and Write the live map follows and warnings come with the next prompt; the docs tools answer', async ($, on) => {
@@ -1000,7 +999,7 @@ test('after Edit and Write the live map follows and warnings come with the next 
   const head = await $.tool.call({ tool: 'mcp__shift__doc_outline', path: 'docs/a.md' })
   expect(String(head.result)).toMatch(/\d+ {2}A → One/)
   const mentions = await $.tool.call({ tool: 'mcp__shift__docs_mentioning', file: 'src/a.md' } as never)
-  expect(String(mentions.result)).toContain('No document in `docs/` mentions `a.md`.')
+  expect(mentions.deny).toContain('files')
   const batch = await $.tool.call({ tool: 'mcp__shift__docs_mentioning', files: ['src/a.md', 'src/b.md'] })
   expect(String(batch.result)).toContain('No matches.')
 })

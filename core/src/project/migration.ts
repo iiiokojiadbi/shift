@@ -1,10 +1,9 @@
 import { mapBounds } from '../documents/map-format'
 import { BOARD, BOARD_KEY, DIR, GLOSSARY, KNOWLEDGE, logicalRecords, NAMES, OWNER, SHIFT_FILE, USER_KEY } from '../layout'
-import { frontmatter, sections } from '../markdown'
+import { sections } from '../markdown'
 import { checkGlossary } from '../records/glossary'
 import { checkBoard, checkKnowledge, checkOwner } from '../records/validation'
 import { workingCall } from '../records/working'
-import { currentWorkProblem } from '../shift/flows'
 import { hasArchive } from './archive'
 import type { Project } from './load'
 import { readRecords } from './store'
@@ -52,8 +51,7 @@ export async function migrationInventory(project: Project) {
   ])
   const imports: string[] = [],
     equal: string[] = [],
-    differences: string[] = [],
-    legacy: string[] = []
+    differences: string[] = []
   for (const name of names) {
     const path = working?.path(name) ?? `${DIR}/${name}`
     const saved = shared[name]?.text
@@ -75,26 +73,11 @@ export async function migrationInventory(project: Project) {
       else if (external === path && !settings.commit) rows.push(`${path} stays file-backed by configuration.`)
     } else if (loose != null && saved === undefined) imports.push(name)
     if (saved !== undefined && loose != null) (loose === saved ? equal : differences).push(name)
-    if (name.startsWith('knowledge/')) {
-      for (const body of new Set([saved, loose])) {
-        if (body == null) continue
-        const kind = frontmatter(body).get('kind')
-        if (kind === 'glossary' || name === 'knowledge/glossary.md') {
-          rows.push(`Merge terms from ${name} only after verifying the active glossary source. Preserve the original.`)
-          break
-        }
-        if (kind && ['facts', 'lessons', 'traps'].includes(kind)) {
-          legacy.push(name)
-          break
-        }
-      }
-    }
   }
   for (const [label, items] of [
     ['Loose import candidates', imports],
     ['Identical loose and stored copies', equal],
     ['Different loose and stored copies, reconcile first', differences],
-    ['Older knowledge formats still supported', legacy],
   ] as const)
     if (items.length) rows.push(`${label}: ${items.join(', ')}.`)
 
@@ -132,7 +115,7 @@ export async function migrationChecks(project: Project, rows: string[]) {
   if (checkGlossary(work.glossary, files.glossary)) return `Review glossary format at ${files.glossary} with shift_guide().`
   const invalid = work.knowledge.filter(file => checkKnowledge(file)).map(file => file.name)
   if (invalid.length) return `Review knowledge format before import: ${invalid.join(', ')}.`
-  if (checkOwner(work.owner) || (await currentWorkProblem(project, work))) return `Review ${files.owner} against shift_guide().`
+  if (checkOwner(work.owner)) return `Review ${files.owner} against shift_guide().`
   if (rows.some(row => /incomplete|unreadable/i.test(row))) return 'Resolve inaccessible sources before shifting.'
   return 'Active record formats pass. Verify the letter and compare sources before shifting.'
 }

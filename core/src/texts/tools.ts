@@ -115,8 +115,7 @@ export const HISTORY_SCHEMA = {
     other: { type: 'string', description: 'Second ID to compare against.' },
     name: {
       type: 'string',
-      description:
-        'Saved record name, default letter. Use about for metadata, settings for saved configuration or summary for a legacy digest.',
+      description: 'Saved record name, default letter. Use about for metadata, settings for saved configuration.',
     },
     count: {
       type: 'integer',
@@ -224,7 +223,7 @@ export const TOOL_TEXTS: Record<string, ToolText> = {
         annotation: {
           ...textField,
           description:
-            'Use "#42" for one shared mark, "annotations" for all, "review" for pending marks or "at" with path or name="glossary" for that record.',
+            'Use "#42" for one shared mark, "annotations" for all, "review" for pending marks or "at" with a project path or the name of a knowledge record or glossary.',
         },
         after: { ...textField, description: 'Only for annotation="at" or "review". Continue after the last ID shown, e.g. "#19".' },
         missing: {

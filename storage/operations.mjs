@@ -315,19 +315,17 @@ function receipt(store, r) {
   return current ?? ''
 }
 
-// A running adapter can still send the previous format after its archive CLI was updated on disk.
-// Only strip the field between the two metadata lines that surrounded it in that format.
-function withoutDigestCount(about) {
-  return about.replace(/(\ntokens: [^\n]*\n)summary_chars: (?:unknown|\d+)\n(?=session: )/, '$1')
+function checkSnapshot(request) {
+  if (Object.hasOwn(request.files, 'summary.md') || /^summary_chars:/m.test(request.about))
+    throw Error('Outdated shift format. Restart the client before retrying.')
 }
 
 function begin(store, r) {
   if (!completeShift(r)) throw new Error('missing shift records')
   const initial = initialID(r)
   const channel = r.session && contentID(recordKey('letter.md', r.session))
-  const about = withoutDigestCount(r.about)
-  // The same pending request may be retried by either version, even with another request key.
-  let alternate
+  const about = r.about
+  checkSnapshot(r)
   for (const [, entry] of store.shifts.entries(true)) {
     if (entry.key !== r.key && entry.state !== 'pending') continue
     if (entry.letterSource && entry.letterSource.channel !== channel) {
@@ -335,13 +333,6 @@ function begin(store, r) {
       continue
     }
     if (entry.initial === initial) return entry.id
-    if (about.includes('\ntokens: unknown\nsession: ')) {
-      alternate ??= initialID({
-        ...r,
-        about: about === r.about ? about.replace('\ntokens: unknown\n', '\ntokens: unknown\nsummary_chars: unknown\n') : about,
-      })
-      if (entry.initial === alternate) return entry.id
-    }
     if (entry.key === r.key) throw new Error('shift request key already used for different records')
   }
   if (r.expected !== undefined) {
@@ -351,10 +342,8 @@ function begin(store, r) {
   }
   const prior = store.shifts.get(r.compare)
   if (prior && (!prior.letterSource || prior.letterSource.channel === channel)) {
-    const original = { ...prior.files }
-    delete original['summary.md']
     const current = Object.fromEntries(Object.entries(r.files).map(([name, body]) => [name, contentID(body)]))
-    if (sameRecords(original, current)) return ''
+    if (sameRecords(prior.files, current)) return ''
   }
   const id = `s-${store.next('shifts').toString(16).padStart(16, '0')}`
   const source = r.file === 'letter.md' && r.expected ? privateLetter(store, r.session) : undefined
@@ -368,15 +357,7 @@ function finish(store, r) {
     throw new Error('invalid shift outcome')
   }
   const entry = getShift(store, r.id)
-  // Keep the original equality check for outcomes actually written by older runtimes.
-  if (entry.state === 'pending' || entry.state === 'unsettled' || withoutDigestCount(entry.about) === entry.about) {
-    const about = withoutDigestCount(r.about)
-    if (about !== r.about) {
-      const files = { ...r.files }
-      if (r.state === 'complete') delete files['summary.md']
-      r = { ...r, about, files }
-    }
-  }
+  checkSnapshot(r)
   if (entry.state === 'complete' || entry.state === 'failed') {
     if (
       r.state !== entry.state ||

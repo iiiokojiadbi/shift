@@ -192,7 +192,7 @@ test('session links distinguish a literal backslash and a nested heading from an
   expect(branch[2]?.label).toBe('a C:\\')
   expect(branch[3]?.address).toBe('8b')
   expect((await folded('      - d Passage'))[3]?.address).toBe('8b')
-  const link = '    ↳ traps:testing → Checks'
+  const link = '    ↳ experience:testing → Checks'
   expect((await folded(link, 'C:\\'))[3]).toBeUndefined()
   expect((await folded(link, 'C:\\ → Child'))[3]?.address).toBe('8b')
 })

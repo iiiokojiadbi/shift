@@ -301,10 +301,10 @@ test('context size separates worker, previews and on-demand files and opens file
 
 test(`session map opens named knowledge and related topics in the current map`, async () => {
   const { cwd, page, run, url } = await workspace()
-  const path = '.shift/knowledge/traps-a.md → b.md'
-  const other = '.shift/knowledge/traps-a → b.md.md'
+  const path = '.shift/knowledge/experience-a.md → b.md'
+  const other = '.shift/knowledge/experience-a → b.md.md'
   const topic = 'Verify → receipt'
-  const name = 'traps:a.md → b'
+  const name = 'experience:a.md → b'
   const doc = 'docs/release.md'
   await mkdir(join(cwd, '.shift/knowledge'))
   await mkdir(join(cwd, 'docs'))
@@ -320,7 +320,7 @@ test(`session map opens named knowledge and related topics in the current map`, 
     join(cwd, '.shift/SHIFT.md'),
     `# Map\n<!-- shift:docs — generated -->\n## Documents\n- \`${doc}\`\n\n  - Publish\n\n## Knowledge\n- \`${path}\` — Deploy\n\n  - Deploy\n  - ${topic}\n  - Rollback\n- \`${other}\` — Other\n\n  - ${topic}\n<!-- /shift:docs -->\n`,
   )
-  run('link', path, topic, doc, 'Publish')
+  run('link', name, topic, doc, 'Publish')
   await page.goto(url)
   const view = page.locator('#content')
   const button = name => view.getByRole('button', { name, exact: true })
@@ -479,7 +479,7 @@ test('saving an addressed excerpt keeps a passage ending on the blank line befor
 
 test('literal arrows keep knowledge topics flat and a colliding label cannot open the other record', async () => {
   const { cwd, page, run, url } = await workspace()
-  const file = '.shift/knowledge/traps-a → b.md'
+  const file = '.shift/knowledge/experience-a → b.md'
   await mkdir(join(cwd, '.shift/knowledge'))
   await mkdir(join(cwd, 'docs'))
   await writeFile(join(cwd, '.shift/settings.toml'), 'schema_version = 4\n[docs]\nsources=["docs"]\n')
@@ -488,13 +488,13 @@ test('literal arrows keep knowledge topics flat and a colliding label cannot ope
     join(cwd, file),
     '# Top\n## Start\n<!-- shift:summary - a Verify -->\n## Branch\\\n# Top → Branch\\\n## Check ##\n\nRight record.\n\n## Verify\n\nOne destination.',
   )
-  await writeFile(join(cwd, '.shift/knowledge/traps-a.md'), '# Other\n## b → Check ##\n\nWrong record.')
-  for (const topic of ['Check ##', 'Verify']) run('link', file, topic, 'docs/release.md', 'Publish')
+  await writeFile(join(cwd, '.shift/knowledge/experience-a.md'), '# Other\n## b → Check ##\n\nWrong record.')
+  for (const topic of ['Check ##', 'Verify']) run('link', 'experience:a → b', topic, 'docs/release.md', 'Publish')
   await page.goto(url)
   await page.locator('[data-page=sizes]').click()
   const view = page.locator('#content')
   const button = name => view.getByRole('button', { name, exact: true })
-  const collision = '↳ traps:a → b → Check ##'
+  const collision = '↳ experience:a → b → Check ##'
   for (const role of ['Main', 'Worker']) {
     if (role === 'Worker') {
       await view.getByText(role, { exact: true }).click()
@@ -502,7 +502,7 @@ test('literal arrows keep knowledge topics flat and a colliding label cannot ope
     }
     for (const [label, expected] of [
       [/^[a-z]+\d* Check ##$/, 'Right record.'],
-      ['↳ traps:a → b → Verify', 'One destination.'],
+      ['↳ experience:a → b → Verify', 'One destination.'],
     ]) {
       await button('Открыть map').click()
       await button(label).waitFor()
@@ -521,21 +521,21 @@ test('only saved links open knowledge, even after a literal backslash or an iden
   const { cwd, page, run, url } = await workspace()
   await mkdir(join(cwd, '.shift/knowledge'))
   const book = '.shift/knowledge/runbook-deploy.md'
-  const file = '.shift/knowledge/traps-deploy.md'
+  const file = '.shift/knowledge/experience-deploy.md'
   await writeFile(join(cwd, book), '# Release\n\n## Directory C:\\\n\nChoose a folder.')
   await writeFile(join(cwd, file), '# Checklists\n\n## Check\n\nVerify receipt.')
   await writeFile(join(cwd, 'manual.md'), '## Start\n\nSee details.\n\n## Keep\n\nRetain this heading.')
   await writeFile(join(cwd, '.shift/settings.toml'), 'schema_version = 4\ncommit=true\n[docs]\nsources=["manual.md"]\n')
   const call = input => archiveCall(join(cwd, '.shift/history.db'), { file: 'manual.md', ...input })
   const { revision } = (await call({ action: 'shadow-inspect', prepare: true })).prepared
-  const arrow = '↳ traps:deploy → Check'
+  const arrow = '↳ experience:deploy → Check'
   const saved = await call({ action: 'shadow-write', revision, section: 'Start', text: arrow })
-  run('link', file, 'Check', book, 'Directory C:\\')
+  run('link', 'experience:deploy', 'Check', 'runbook:deploy', 'Directory C:\\')
   await page.goto(url)
   const view = page.locator('#content')
   const button = name => view.getByRole('button', { name, exact: true })
   await page.locator('[data-page=map]').click()
-  await button('↳ traps:deploy → Check').click()
+  await button('↳ experience:deploy → Check').click()
   await view.getByText('Verify receipt.', { exact: true }).waitFor()
   await page.locator('[data-page=sizes]').click()
   for (const role of ['Main', 'Worker']) {
@@ -544,7 +544,7 @@ test('only saved links open knowledge, even after a literal backslash or an iden
       await view.getByText('Воркер получает общие записи без продолжения сдвига.').waitFor()
     }
     await button('Открыть map').click()
-    await button('traps:deploy').waitFor()
+    await button('experience:deploy').waitFor()
     assert.equal((await view.innerText()).split(arrow).length, 3)
     assert.equal(await button(arrow).count(), 1)
     await view
@@ -575,8 +575,8 @@ test('only saved links open knowledge, even after a literal backslash or an iden
 for (const mode of ['LF', 'CRLF']) {
   test(`session map distinguishes a legacy header delimiter from a shorter key in ${mode}`, async () => {
     const { cwd, page, url } = await workspace()
-    const files = ['knowledge/traps-a.md', 'knowledge/traps-a.md` — b.md', 'knowledge/traps-a.md%60 — b.md']
-    const names = ['traps:a', 'traps:a.md%60 — b', 'traps:a.md%2560 — b']
+    const files = ['knowledge/experience-a.md', 'knowledge/experience-a.md` — b.md', 'knowledge/experience-a.md%60 — b.md']
+    const names = ['experience:a', 'experience:a.md%60 — b', 'experience:a.md%2560 — b']
     await writeFile(join(cwd, '.shift/settings.toml'), 'schema_version = 4\n[docs]\nsources=["manual.md"]')
     await writeFile(join(cwd, 'manual.md'), '# Start')
     const legacy = files.map(file => `- \`.shift/${file}\` — Example\n\n  - Check\n  - Other`).join('\n\n')
@@ -610,8 +610,8 @@ for (const mode of ['LF', 'CRLF']) {
 
 test(`session map opens escaped archive keys and keeps Markdown labels literal in the current map`, async () => {
   const { cwd, page, run, url } = await workspace()
-  const file = 'knowledge/traps-api:v2.md'
-  const shared = '.shift/knowledge/traps-build.md'
+  const file = 'knowledge/experience-api:v2.md'
+  const shared = '.shift/knowledge/experience-build.md'
   const topics = ['Check', '**Check**']
   await mkdir(join(cwd, '.shift/knowledge'))
   await writeFile(join(cwd, '.shift/settings.toml'), 'schema_version = 4\n[docs]\nsources=["manual.md"]')
@@ -623,19 +623,19 @@ test(`session map opens escaped archive keys and keeps Markdown labels literal i
   )
   await archiveCall(join(cwd, '.shift/history.db'), {
     action: 'working-write',
-    changes: { [file]: { text: '---\nkind: traps\nabout: Legacy\n---\n## API\n\nArchive record.\n\n## Other\n\nSibling.' } },
+    changes: { [file]: { text: '---\nkind: experience\nabout: Legacy\n---\n## API\n\nArchive record.\n\n## Other\n\nSibling.' } },
   })
-  for (const topic of topics) run('link', shared, topic, 'manual.md', 'Start')
+  for (const topic of topics) run('link', 'experience:build', topic, 'manual.md', 'Start')
   await page.goto(url)
   await page.locator('[data-page=sizes]').click()
   const view = page.locator('#content')
   const button = name => view.getByRole('button', { name, exact: true })
   const preview = () => button('Открыть map').click()
-  for (const label of ['traps:api%3av2', /^[a-z]+\d* API$/]) {
+  for (const label of ['experience:api%3av2', /^[a-z]+\d* API$/]) {
     await preview()
     await button(label).click()
     await view.getByText('Archive record.', { exact: true }).waitFor()
-    assert.equal((await view.innerText()).includes('Sibling.'), label === 'traps:api%3av2')
+    assert.equal((await view.innerText()).includes('Sibling.'), label === 'experience:api%3av2')
     await view.locator('.back').click()
   }
   for (const role of ['Main', 'Worker']) {
@@ -645,9 +645,9 @@ test(`session map opens escaped archive keys and keeps Markdown labels literal i
     }
     for (const [i, topic] of topics.entries()) {
       await preview()
-      await button(`↳ traps:build → ${topic}`).waitFor()
-      if (role === 'Worker') assert.doesNotMatch(await view.innerText(), /traps:api/)
-      await button(`↳ traps:build → ${topic}`).click()
+      await button(`↳ experience:build → ${topic}`).waitFor()
+      if (role === 'Worker') assert.doesNotMatch(await view.innerText(), /experience:api/)
+      await button(`↳ experience:build → ${topic}`).click()
       await view.getByText(i ? 'Second topic.' : 'First topic.', { exact: true }).waitFor()
       await view.locator('.back').click()
     }
@@ -657,7 +657,7 @@ test(`session map opens escaped archive keys and keeps Markdown labels literal i
 test('only distinct addresses can select repeated topics in the original session map', async () => {
   const { cwd, page, url } = await workspace()
   await mkdir(join(cwd, '.shift/knowledge'))
-  const file = join(cwd, '.shift/knowledge/traps-repeat.md')
+  const file = join(cwd, '.shift/knowledge/experience-repeat.md')
   await writeFile(file, '# One\n## Check\nFirst.\n## Check\nSecond.\n# Two\n## Read\nThird.\n# Three\n## Read\nFourth.')
   await writeFile(join(cwd, 'manual.md'), '# Instructions')
   await writeFile(join(cwd, '.shift/settings.toml'), 'schema_version = 4\n[docs]\nsources=["manual.md"]\n')
@@ -671,7 +671,7 @@ test('only distinct addresses can select repeated topics in the original session
       await view.getByText('Воркер получает общие записи без продолжения сдвига.').waitFor()
     }
     await button('Открыть map').click()
-    await button('traps:repeat').waitFor()
+    await button('experience:repeat').waitFor()
     assert.equal((await view.innerText()).split('· Check').length, 3)
     assert.equal(await button('· Check').count(), 0)
     const distinct = button(/^[a-z]+\d* Read$/)
@@ -721,7 +721,7 @@ test('saving a new H1 inside an addressed topic never expands the next edit into
 test('an old topic address cannot open a new file title that inherited its heading path', async () => {
   const { cwd, page, url } = await workspace()
   await mkdir(join(cwd, '.shift/knowledge'))
-  const file = join(cwd, '.shift/knowledge/traps-deploy.md')
+  const file = join(cwd, '.shift/knowledge/experience-deploy.md')
   const body = '## Deploy\n\nShip.\n\n## Rollback\n\nUndo.'
   await writeFile(file, body)
   await writeFile(join(cwd, 'manual.md'), '# Instructions')
@@ -747,8 +747,8 @@ test('an old topic address cannot open a new file title that inherited its headi
 
 test('session map keeps main-only knowledge private and rejects retired file numbers for both roles', async () => {
   const { cwd, page, run, url } = await workspace()
-  const shared = '.shift/knowledge/traps-shared.md'
-  const hidden = '.shift/knowledge/traps-hidden.md'
+  const shared = '.shift/knowledge/experience-shared.md'
+  const hidden = '.shift/knowledge/experience-hidden.md'
   await mkdir(join(cwd, '.shift/knowledge'))
   await mkdir(join(cwd, 'docs'))
   await writeFile(join(cwd, 'docs/release.md'), '## Publish\nProcedure')
@@ -756,13 +756,13 @@ test('session map keeps main-only knowledge private and rejects retired file num
   // The file selected by always shadows an older import in the archive.
   await archiveCall(join(cwd, '.shift/history.db'), {
     action: 'working-write',
-    changes: { 'knowledge/traps-hidden.md': { text: '# Old import\n\n## Check\n\nArchived copy.' } },
+    changes: { 'knowledge/experience-hidden.md': { text: '# Old import\n\n## Check\n\nArchived copy.' } },
   })
   await writeFile(join(cwd, hidden), '# Internal\n\n## Check\n\nPrivate detail.\n\n## Other\n\nNot selected.')
   const body = '# Shared\n\n## Start\n\nOriginal.\n\n### Restart\n\nNested entry.\n\n## Start → Restart\n\nUnique topic.'
   await writeFile(join(cwd, shared), body)
-  run('link', hidden, 'Check', 'docs/release.md', 'Publish')
-  run('link', shared, 'Start → Restart', 'docs/release.md', 'Publish')
+  run('link', 'experience:hidden', 'Check', 'docs/release.md', 'Publish')
+  run('link', 'experience:shared', 'Start → Restart', 'docs/release.md', 'Publish')
   await page.goto(url)
   await page.locator('[data-page=sizes]').click()
   const view = page.locator('#content')
@@ -773,7 +773,7 @@ test('session map keeps main-only knowledge private and rejects retired file num
     await click(label)
     return new URL((await response).url())
   }
-  for (const label of [/^[a-z]+\d* Check$/, '↳ traps:hidden → Check']) {
+  for (const label of [/^[a-z]+\d* Check$/, '↳ experience:hidden → Check']) {
     const target = await open(label)
     await view.getByText('Private detail.', { exact: true }).waitFor()
     assert.doesNotMatch(await view.innerText(), /Not selected/)
@@ -784,15 +784,15 @@ test('session map keeps main-only knowledge private and rejects retired file num
   // Keep the original map open. Only another main map sees the deletion,
   // not an attempted read of the missing record or a background observer.
   await click('Открыть map')
-  const old = view.getByRole('button', { name: 'traps:hidden', exact: true })
+  const old = view.getByRole('button', { name: 'experience:hidden', exact: true })
   await old.waitFor()
   await rm(join(cwd, hidden))
   const second = await page.context().browser().newPage()
   await second.goto(url)
   await second.locator('[data-page=sizes]').click()
   await second.getByRole('button', { name: 'Открыть map', exact: true }).click()
-  await second.locator('#content').getByRole('button', { name: 'traps:shared', exact: true }).waitFor()
-  assert.doesNotMatch(await second.locator('#content').innerText(), /traps:hidden/)
+  await second.locator('#content').getByRole('button', { name: 'experience:shared', exact: true }).waitFor()
+  assert.doesNotMatch(await second.locator('#content').innerText(), /experience:hidden/)
   await second.close()
   await writeFile(join(cwd, hidden), '# Internal\n\n## Check\n\nReplacement.')
   const retired = page.waitForResponse(r => r.url().includes('document?id=') && r.url().includes('&view=edit'))
@@ -801,21 +801,21 @@ test('session map keeps main-only knowledge private and rejects retired file num
   assert.doesNotMatch(await view.innerText(), /Replacement/)
   await view.locator('.back').click()
   const fallback = []
-  for (const label of ['· Start → Restart', '↳ traps:shared → Start → Restart']) {
+  for (const label of ['· Start → Restart', '↳ experience:shared → Start → Restart']) {
     const target = await open(label)
     await view.getByText('Unique topic.', { exact: true }).waitFor()
     assert.doesNotMatch(await view.innerText(), /Nested entry/)
     fallback.push(target)
     await view.locator('.back').click()
   }
-  const main = await open('traps:shared')
+  const main = await open('experience:shared')
   await view.getByText('Original.', { exact: true }).waitFor()
   await view.locator('.back').click()
   await view.getByText('Worker', { exact: true }).click()
   await view.getByText('Воркер получает общие записи без продолжения сдвига.').waitFor()
   await click('Открыть map')
-  await view.getByRole('button', { name: 'traps:shared', exact: true }).waitFor()
-  assert.doesNotMatch(await view.innerText(), /traps:hidden|Private detail/)
+  await view.getByRole('button', { name: 'experience:shared', exact: true }).waitFor()
+  assert.doesNotMatch(await view.innerText(), /experience:hidden|Private detail/)
   const worker = new URL(main)
   worker.searchParams.set('view', 'worker')
   assert.equal((await fetch(worker)).status, 200)
@@ -828,7 +828,7 @@ test('session map keeps main-only knowledge private and rejects retired file num
     assert.equal((await fetch(target)).status, 400)
   }
   const stale = page.waitForResponse(r => r.url() === worker.href)
-  await click('traps:shared')
+  await click('experience:shared')
   assert.equal((await stale).status(), 400)
   assert.equal((await fetch(main)).status, 400)
   assert.doesNotMatch(await view.innerText(), /Replacement/)

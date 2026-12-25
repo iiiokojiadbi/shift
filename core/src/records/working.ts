@@ -6,7 +6,7 @@ import type { Project } from '../project/load'
 import type { Store } from '../project/store'
 import type { AnnotationEntry } from './annotations'
 import type { SourceEntry } from './sources'
-import { ownerRevisionProblem, recordProblem } from './validation'
+import { recordProblem } from './validation'
 
 export type CurrentRecord = { revision: string; text: string; previous?: string; origin?: string }
 
@@ -47,12 +47,11 @@ export type MigrationView = {
   pending: number
 }
 
-// Each request determines its response. Older archives return just the records
-// for a linked view, and an absent archive can return an empty object.
+// An archive removed before the first read can return an empty object.
 export function workingCall(
   p: Project,
   request: { action: 'working-list'; key: 'with-links'; session: string },
-): Promise<Current | WorkingView>
+): Promise<Record<string, never> | WorkingView>
 export function workingCall(p: Project, request: { action: 'working-list'; key: 'migration' }): Promise<MigrationView>
 export function workingCall(p: Project, request: { action: 'working-list'; session: string; key?: never }): Promise<Current>
 export function workingCall(
@@ -64,7 +63,7 @@ export function workingCall(p: Project, request: Record<string, unknown>): Promi
   return archiveCall(p, request)
 }
 
-function linkedView(view: Current | WorkingView): view is WorkingView {
+function linkedView(view: Record<string, never> | WorkingView): view is WorkingView {
   return 'records' in view && Array.isArray(view.links)
 }
 
@@ -104,7 +103,8 @@ export class WorkingRecords {
         this.sources = Array.isArray(view.sources) ? view.sources : []
         return logicalRecords(view.records)
       }
-      return logicalRecords(view)
+      if (Object.keys(view).length) throw Error('Reload the matching archive runtime before editing.')
+      return {}
     })
     return this.loaded
   }
@@ -167,7 +167,7 @@ export class WorkingRecords {
       if (!name || current[name] || !(await this.disk.exists(`${root}/${path}`))) continue
       const text = await this.disk.read(`${root}/${path}`)
       if (text === null) throw new Error(`Cannot import ${path}; existing file is unreadable.`)
-      const problem = recordProblem(name, text, true) ?? (name === NAMES.owner ? await ownerRevisionProblem(this.project, text) : null)
+      const problem = recordProblem(name, text)
       if (problem) throw new Error(`Cannot import ${path}: ${problem}`)
       changes[name] = { text, revision: '' }
     }

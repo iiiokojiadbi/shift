@@ -11,7 +11,7 @@ import { BOARD, LETTER, R, ROOT } from './fixtures'
 import { memoryStore } from './memory'
 
 const at = (store: Store) => loadProject(store, ROOT)
-test('an older working-list reply supplies records without links or source metadata', async () => {
+test('a mismatched archive runtime cannot silently drop link and source metadata', async () => {
   const store = memoryStore({ [`${R}/settings.toml`]: 'schema_version = 4', [`${R}/history.db`]: 'existing' })
   store.nativeRecords = true
   const record = { text: BOARD, revision: 'r-0000000000000001' }
@@ -20,7 +20,7 @@ test('an older working-list reply supplies records without links or source metad
     return JSON.stringify({ 'board.md': record })
   }
   const project = await loadProject(store, ROOT, 'reader')
-  expect((await project.working?.all())?.['BOARD.md']).toEqual(record)
+  await expect(project.working!.all()).rejects.toThrow('matching archive runtime')
   expect(project.working?.links).toEqual([])
   expect(project.working?.sources).toEqual([])
 })
@@ -56,9 +56,9 @@ test('every session gets SHIFT.md, USER.md, GLOSSARY.md and configured files, at
   expect(parseSettings('schema_version = 4\n[docs]\nsources = ["../out"]')).toContain('folders or documents inside the project')
 })
 
-test('older boards still shift and knowledge refusals stay actionable', async () => {
+test('older boards and invalid knowledge block shifts', async () => {
   const call = {
-    input: { letter: '.shift/letter.md', after: 'wait' as const, review: 'no_changes_needed' as const, about: 'a' },
+    input: { after: 'wait' as const, review: 'no_changes_needed' as const },
     at: 0,
     sessionId: 's',
   }
@@ -73,11 +73,11 @@ test('older boards still shift and knowledge refusals stay actionable', async ()
     return 'deny' in result ? result.deny : null
   }
   expect(await deny({})).toBeNull()
-  expect(await deny({ [`${R}/BOARD.md`]: '## Goal\nold goal\n## Decisions\nold choice\n## Dead ends\nnone' })).toBeNull()
-  expect(await deny({ [`${R}/knowledge/glossary.md`]: '---\nkind: glossary\nabout: a\n---' })).toContain('glossary now')
+  expect(await deny({ [`${R}/BOARD.md`]: '## Goal\nold goal\n## Decisions\nold choice\n## Dead ends\nnone' })).toContain('Current focus')
+  expect(await deny({ [`${R}/knowledge/glossary.md`]: '---\nkind: glossary\nabout: a\n---' })).toContain('one of runbook')
 })
 test('saving a native shift uses only its own board and the configured owner file', async () => {
-  const current = '# Owner decisions\n\n- Ship when tested.'
+  const current = '# Owner decisions\n\n- Ship when tested.\n  Permanent'
   const project = await at(
     memoryStore({
       [`${R}/settings.toml`]: 'schema_version = 4',
@@ -89,7 +89,7 @@ test('saving a native shift uses only its own board and the configured owner fil
     }),
   )
   const result = await acceptShift(project, {
-    input: { letter: '.shift/letter.md', after: 'continue', review: 'no_changes_needed' },
+    input: { after: 'continue', review: 'no_changes_needed' },
     sessionId: 's',
     at: 0,
   })
@@ -104,7 +104,7 @@ test('saving a native shift uses only its own board and the configured owner fil
 
 test('a conflicting workspace is refused before writing its records or documentation', async () => {
   const call = {
-    input: { letter: '.shift/letter.md', after: 'wait' as const, review: 'no_changes_needed' as const },
+    input: { after: 'wait' as const, review: 'no_changes_needed' as const },
     at: 0,
     sessionId: 's',
   }

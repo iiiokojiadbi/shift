@@ -1,9 +1,8 @@
-import { BOARD, DIR, KINDS, KNOWLEDGE, LETTER, NAMES, recordName } from '../layout'
+import { BOARD, DIR, KINDS, KNOWLEDGE, knowledgeGroup, LETTER, NAMES, recordName } from '../layout'
 import { dirname } from '../paths'
 import type { Settings } from '../project/settings'
 
-// Only the agent uses these names. Keep file identities for archives, addresses,
-// receipts and workspace links, including legacy knowledge groups.
+// Tools and CLI use these names. Keep file identities in archives and workspace links.
 const records = {
   board: NAMES.board,
   letter: NAMES.letter,
@@ -11,25 +10,22 @@ const records = {
   decisions: NAMES.owner,
   glossary: NAMES.glossary,
 } as const
-const historical = { ...records, about: NAMES.about, settings: NAMES.settings, summary: 'summary.md' }
+const historical = { ...records, about: NAMES.about, settings: NAMES.settings }
 const names = new Map(Object.entries(historical).map(([name, file]) => [file as string, name]))
 export function agentName(file: string): string {
   const known = names.get(recordName(file))
   if (known) return known
-  if (!file.startsWith('knowledge/') || !file.endsWith('.md')) return file
-  // Legacy records may contain delimiters. Escape '%' too so every name round-trips.
+  if (!file.startsWith('knowledge/') || !knowledgeGroup(file.slice(10))) return file
+  // Subjects may contain delimiters. Escape '%' too so every name round-trips.
   const stem = file.slice('knowledge/'.length, -3).replace(/[%:`\p{Cc}]/gu, c => '%' + c.charCodeAt(0).toString(16).padStart(2, '0'))
   const split = stem.indexOf('-')
-  const kind = split < 0 ? stem : stem.slice(0, split)
-  if (!Object.hasOwn(KINDS, kind) || split === stem.length - 1) return `knowledge:${stem}`
-  return split < 0 ? kind : `${kind}:${stem.slice(split + 1)}`
+  return stem.slice(0, split) + ':' + stem.slice(split + 1)
 }
 
 export function knowledgeFile(name: string) {
-  const parts = /^([a-z]+)(?::([^/\\:`\p{Cc}]+))?$/u.exec(name)
-  if (!parts || !(Object.hasOwn(KINDS, parts[1]!) || parts[1] === 'knowledge')) return
-  const stem = parts[1] === 'knowledge' ? parts[2] : name.replace(':', '-')
-  if (!stem) return
+  const parts = /^([a-z]+):([^/\\:`\p{Cc}]+)$/u.exec(name)
+  if (!parts || !Object.hasOwn(KINDS, parts[1]!)) return
+  const stem = name.replace(':', '-')
   const decoded = stem.replace(/%([a-f0-9]{2})/g, (_, hex) => String.fromCharCode(Number.parseInt(hex, 16)))
   if (/[/\\\0]/.test(decoded)) return
   const file = 'knowledge/' + decoded + '.md'
