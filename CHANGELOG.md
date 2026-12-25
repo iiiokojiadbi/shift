@@ -2,6 +2,25 @@
 
 The adapters share the project's version number. Newest first.
 
+## 0.86.0
+
+### Upgrade note
+
+- If you use `shift_record(action="prepare", path=...)` to read an entire document, add `full=true`. A path alone now prepares just the [file description](docs/records.md#private-hints-and-virtual-sections) without sending the document again. Use `sections` for selected passages.
+- If you previously exported a glossary with source checks, run [`sft glossary-export`](docs/records.md#choose-the-glossary-location) again. Compare the private and project copies before applying the preview revision. Shift can transfer outstanding checks when the copies match.
+
+### Added
+
+- Preview the [startup map](docs/workspace.md#edit-documentation-and-user-decisions) and its estimated cost with `sft map --startup main` or `sft map --startup worker`. List [knowledge names](docs/workspace.md#read-the-context) with `sft records --knowledge`.
+- Use names from the map in `sft source` and `sft sources`. Find changed or unverified claims with [`sft sources --review`](docs/records.md#check-knowledge-against-project-sources). Reading a document section can now show where to start in the code.
+- Attach a [shared annotation](docs/records.md#shared-annotations) to the glossary or a term with `name:"glossary"`. The mark follows the active glossary through export.
+
+### Fixed
+
+- Independent preparations for new annotations can both be saved. If a reply is lost, retry the same save with the same revision to recover the original result without creating a duplicate.
+- Glossary export keeps visible source checks, including outstanding warnings, with their original evidence and verification time.
+- Source warnings stay with the affected passages. When two equally direct readings point to the same code, a verified link takes precedence in either order.
+
 ## 0.85.0
 
 ### Added
