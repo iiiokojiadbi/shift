@@ -2,6 +2,21 @@
 
 The adapters share the project's version number. Newest first.
 
+## 0.85.0
+
+### Added
+
+- Open a [knowledge link](docs/workspace.md#read-the-context) directly from a warning with `sft links k-12` or `shift_read(link="k-12")`. Both show the two endpoints and the current status. Helpers can inspect a link only when both endpoints are visible to them.
+
+### Changed
+
+- `sft link` accepts knowledge names from the map at either end. Adding the same connection by name or storage key returns the same ID.
+
+### Fixed
+
+- `sft links --review k-12` distinguishes a resolved link from an unknown ID in text output.
+- A leading `./` works in link commands and [annotation queries](docs/records.md#shared-annotations), including when the target has disappeared.
+
 ## 0.84.0
 
 ### Added
