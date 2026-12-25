@@ -3,6 +3,7 @@ import { lstatSync, readFileSync, realpathSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { isInside, normalize } from '../core/src/paths.ts'
 import { agentName, knowledgeFile } from '../core/src/records/names.ts'
+import { configuration } from '../storage/backup/data.mjs'
 import { contentID } from '../storage/records.mjs'
 
 const fixed = new Map([
@@ -20,6 +21,18 @@ function canonical(file) {
   if (letter) return 'letter:' + letter[1]
   if (knowledgeFile(agentName(file)) === file) return agentName(file)
   throw Error('Unrecognized working record: ' + file)
+}
+
+// A copied backup-id belongs to the original physical directory. Never adopt or remove it here.
+export function checkRegistration(dir) {
+  if (!lstatSync(join(dir, 'backup-id'), { throwIfNoEntry: false })) return
+  try {
+    if (!configuration(dir)) throw Error('Inactive registration')
+  } catch {
+    throw Error(
+      'Check the original private Git registration. For a rehearsal at a new path, set aside only the copied .shift/backup-id outside the copy. Never remove the original registration.',
+    )
+  }
 }
 
 export function transitionProof(dir, settings, inputs, archive) {

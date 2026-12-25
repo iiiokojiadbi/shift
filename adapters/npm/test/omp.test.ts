@@ -239,7 +239,7 @@ const stop = () => ({
 async function terminal(level = 3) {
   const root = await project('Topic')
   await writeFixture(join(root, '.shift/settings.toml'), 'schema_version = 4\n[docs]\nsources=[]\n')
-  await writeFixture(join(root, '.shift/letter'), LETTER)
+  await writeFixture(join(root, '.shift/letter'), LETTER, { session: 'omp:one' })
   const sent: string[] = []
   const h = host(
     root,
@@ -365,6 +365,8 @@ test('level 2 waits after clear, retries an uncommitted offer and confirms only 
   h.entries.push(JSON.parse('{"type":"reset_boundary"}'))
   await h.emit('session_clear')
   expect(h.active()).toContain('shift')
+  await expect(h.request()).rejects.toThrow('No letter found')
+  await h.execute('shift_record', { action: 'replace', name: 'letter', revision: 'new', lines: 'all', replacement: LETTER })
   await expect(h.request('continue')).rejects.toThrow('level 2')
   await h.request()
   await h.end()
@@ -499,7 +501,7 @@ test('a steer supersedes a pending shift on the incoming prompt and a fresh retr
   expect(h.notices.join(' ')).not.toMatch(/aborted|interrupted|did not start/)
   expect(h.calls).toHaveLength(0)
   expect(h.sent).toEqual([])
-  await writeFixture(join(h.ctx.cwd, '.shift/letter'), LETTER.replace('HOLD-THIS', 'Revised after input'))
+  await writeFixture(join(h.ctx.cwd, '.shift/letter'), LETTER.replace('HOLD-THIS', 'Revised after input'), { session: 'omp:one' })
   await h.request('continue')
   await h.end()
   await until(() => h.sent.length === 1)

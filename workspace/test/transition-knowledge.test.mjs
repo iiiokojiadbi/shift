@@ -1,5 +1,5 @@
 import { expect, onTestFinished, test } from 'bun:test'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { transitionKnowledge } from '../../scripts/transition-knowledge.mjs'
@@ -281,14 +281,19 @@ test('archive export carries revisions, each letter channel and the exact snapsh
     })
   })
   const raw = readFileSync(input)
-  const preview = transitionKnowledge(root)
-  transitionKnowledge(root, {}, output, preview.revision)
+  const pending = transitionKnowledge(root)
+  expect(pending.sharedLetter).toBe(true)
+  expect(pending.review[0].file).toBe('letter.md')
+  expect(() => transitionKnowledge(root, {}, output, pending.revision)).toThrow('review')
+  const choices = { 'letter.md': { keep: 'backup' } }
+  const preview = transitionKnowledge(root, choices)
+  transitionKnowledge(root, choices, output, preview.revision)
   expect(readFileSync(input)).toEqual(raw)
   const db = openStore(output, true)
   try {
     const store = archiveStore(db)
     expect(db.get('record:letter:' + channel)).toEqual({ text: 'personal', revision: proof.revision })
-    expect(db.get('record:letter').text).toBe('shared')
+    expect(db.get('record:letter')).toBeUndefined()
     expect(db.get('record:board').revision).toBe('r-0000000000000002')
     expect(db.get('record:decisions').text).toBe('decision')
     expect([...db.getRange({ start: 'working:', end: 'working;' })]).toHaveLength(0)
@@ -298,6 +303,12 @@ test('archive export carries revisions, each letter channel and the exact snapsh
   } finally {
     db.close()
   }
+})
+
+test('an unreadable registration cannot be treated as an unregistered copy', async () => {
+  const { root, dir } = await fixture()
+  symlinkSync('absent', join(dir, 'backup-id'))
+  expect(() => transitionKnowledge(root)).toThrow('registration')
 })
 
 test('a private file cannot become shared through an external record setting', async () => {
@@ -317,15 +328,17 @@ test('applying settings needs the export of this project and the archive seen in
   for (const project of [a, b]) writeFileSync(join(project.dir, 'settings.toml'), settings)
   const path = dataPath(join(a.dir, 'history.db'))
   const backup = a.output + '.settings'
-  const { revision } = await transition(['preview', a.root])
-  const apply = () => transition(['apply', a.root, revision, backup])
+  const exportOf = project => transitionKnowledge(project.root, {}, project.output, transitionKnowledge(project.root).revision)
+  const planA = exportOf(a)
+  const planB = exportOf(b)
+  await expect(transition(['preview', a.root, b.output, planB.revision, planB.digest])).rejects.toThrow('verified')
+  const { revision } = await transition(['preview', a.root, a.output, planA.revision, planA.digest])
   a.update(store => store.working.set('board.md', { text: 'Later', revision: 'later' }))
-  for (const project of [a, b]) transitionKnowledge(project.root, {}, project.output, transitionKnowledge(project.root).revision)
-  for (const project of [a, b]) {
-    writeFileSync(path, readFileSync(project.output))
-    await expect(apply()).rejects.toThrow('verified')
-    expect(readFileSync(join(a.dir, 'settings.toml'), 'utf8')).toBe(settings)
-  }
+  await expect(transition(['preview', a.root, a.output, planA.revision, planA.digest])).rejects.toThrow('verified')
+  writeFileSync(path, readFileSync(b.output))
+  await expect(transition(['apply', a.root, revision, backup])).rejects.toThrow('verified')
+  expect(existsSync(backup)).toBe(false)
+  expect(readFileSync(join(a.dir, 'settings.toml'), 'utf8')).toBe(settings)
 })
 
 test('a private alias keeps its glossary out of the export even after preview', async () => {
@@ -383,4 +396,86 @@ for (const duplicate of [false, true])
     } finally {
       db.close()
     }
+  })
+
+for (const sqlite of [true, false])
+  test(`the approved plan and exact export must agree across processes (SQLite source: ${sqlite})`, async () => {
+    const { execFileSync } = await import('node:child_process')
+    const { root, dir, input, output } = await fixture()
+    const settings = join(dir, 'settings.toml')
+    const original = 'schema_version=3\n[docs]\ndirs=[]\nshadow=[]'
+    writeFileSync(settings, original)
+    if (!sqlite) {
+      rmSync(input)
+      mkdirSync(join(dir, 'knowledge'))
+      writeFileSync(join(dir, old), text)
+    }
+    const settingsCommand = (...args) =>
+      JSON.parse(
+        execFileSync(process.execPath, ['scripts/transition-settings.ts', args[0], root, ...args.slice(1)], {
+          stdio: 'pipe',
+          encoding: 'utf8',
+        }),
+      )
+    const exportOne = label => {
+      const file = output + label
+      const choices = {
+        [old]: {
+          name: 'experience:release',
+          text: text.replace('kind: traps', 'kind: experience').replace('**Cause.**', '**Why.**').replace('Clear.', label),
+        },
+      }
+      const { revision } = transitionKnowledge(root, choices)
+      const { digest } = transitionKnowledge(root, choices, file, revision)
+      return { file, revision, digest, selected: settingsCommand('preview', file, revision, digest).revision }
+    }
+    const changed = exportOne('edited')
+    const stale = openStore(changed.file)
+    try {
+      stale.transactionSync(() => stale.putSync('record:experience:release', { text: 'Changed before preview' }))
+    } finally {
+      stale.close()
+    }
+    expect(() => settingsCommand('preview', changed.file, changed.revision, changed.digest)).toThrow('digest')
+    const a = exportOne('staging')
+    const b = exportOne('live')
+    const backup = output + '.settings'
+    for (const [approved, other] of [
+      [a, b],
+      [b, a],
+    ]) {
+      expect(() => settingsCommand('preview', other.file, approved.revision, other.digest)).toThrow('verified')
+    }
+    for (const [approved, other] of [
+      [a, b],
+      [b, a],
+    ]) {
+      writeFileSync(input, readFileSync(other.file))
+      expect(() => settingsCommand('apply', approved.selected, backup)).toThrow('exact verified')
+      expect(readFileSync(settings, 'utf8')).toBe(original)
+      expect(existsSync(backup)).toBe(false)
+    }
+    writeFileSync(input, readFileSync(b.file))
+    const db = openStore(input)
+    try {
+      db.transactionSync(() => db.putSync('record:board', { text: 'edit' }))
+    } finally {
+      db.close()
+    }
+    expect(() => settingsCommand('apply', b.selected, backup)).toThrow('exact verified')
+    expect(existsSync(backup)).toBe(false)
+    writeFileSync(input, readFileSync(b.file))
+    settingsCommand('apply', b.selected, backup)
+    expect(readFileSync(settings, 'utf8')).toContain('schema_version=4')
+    const active = openStore(input)
+    try {
+      expect(active.get('record:experience:release').text).toContain('**Do.** live')
+      active.transactionSync(() => active.putSync('record:board', { text: 'Later' }))
+    } finally {
+      active.close()
+    }
+    const after = readFileSync(input)
+    expect(settingsCommand('rollback', b.selected, backup)).toMatchObject({ settingsRestored: true, archiveRestored: false })
+    expect(readFileSync(input)).toEqual(after)
+    expect(readFileSync(settings, 'utf8')).toBe(original)
   })

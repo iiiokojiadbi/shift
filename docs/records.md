@@ -150,43 +150,50 @@ If conversion was interrupted, keep the originals, backups and journals in place
 
 If you plan to switch from Managed or finish a partial import, use the [0.86.0 conversion procedure](https://github.com/iiiokojiadbi/shift/blob/shift--v0.86.0/docs/records.md#move-from-managed-to-shadow-docs) before updating. Skip this step if the project already uses Shadow Docs and the conversion is complete.
 
-Keep a verified, independent copy of the whole project and its private data. Restore any earlier private Git backup with the matching 0.86.0 tools first. Finish pending writes, drafts and private backup publication. Stop every host and workspace service. Run both transitions from a new source checkout against a disposable copy first. Use absolute paths.
+**Use 0.86.0 first.** While the original project is still readable, run `shift_setup(section="migration")`, check both startup maps and finish outstanding drafts, deliveries and backup queues. Check `sft backup status`. Stop all writers, including the backup publisher. Keep an independent, verified snapshot of the complete project, private files, archive and backup configuration. Keep the matching clients available. Use 0.86.0 to restore earlier Git backups. Git alone omits pending deliveries and may omit letters.
 
-**Export records before switching settings.** Run the [offline exporter](../scripts/transition-knowledge.mjs) on a stopped, independent copy with the original paths present. The exporter and its [previous-format reader](../scripts/transition-records.mjs) ship only in the source checkout. Use an empty JSON object or `-` if no manual choices are needed. Every previous archive needs an export, including projects without knowledge.
+**Rehearse on a separate copy.** Use a fresh directory and local backup storage. For a registered project, set aside only the **copy's** `.shift/backup-id` outside the copy before preview. Leave the original marker, its Git repository and configuration intact. A marker without a matching registration at this physical path stops the transition. Never connect the rehearsal to the original remote. When upgrading at the original path, keep the registration and verify it with the original account and state directory. Repeat both previews and the export at that path. Revisions from the rehearsal belong to the copy.
+
+**Use the target source checkout for the following commands.** Run them with Bun and absolute paths. Store the plan, revisions and output files in a private directory outside the project. Keep the original database installed through both previews. The [offline exporter](../scripts/transition-knowledge.mjs) and [previous-format reader](../scripts/transition-records.mjs) are separate from the plugin. Every previous archive needs an export, including projects without knowledge.
 
 ```sh
 bun scripts/transition-knowledge.mjs preview PROJECT
 bun scripts/transition-knowledge.mjs preview PROJECT PLAN.json
-bun scripts/transition-knowledge.mjs export PROJECT PLAN.json REVISION NEW_FILE
+bun scripts/transition-knowledge.mjs export PROJECT PLAN.json K NEW_FILE
 ```
 
-The preview lists proposed moves and items needing review. Use `-` in place of the plan for automatic selections. A plan is a private JSON object keyed by old record file, for example `{"knowledge/runbook.md":{"name":"runbook:build"}}`. Choose a distinct subject for each bare name or collision. Straightforward `traps` entries become experience with `**Why.**` in place of `**Cause.**`. For `lessons`, `facts` or ambiguous entries, verify the advice and supply the complete reviewed Markdown in `text` alongside `name`. Preserve headings and their order. For references to a missing record, supply only a new, unused name. The preview marks this move with `missing: true`. It moves the references and leaves the record missing. Resolve conflicts with `files.always` or another configured private path before exporting.
+The first preview lists proposed moves and items needing review. A plan is a private JSON object keyed by old record file, for example `{"knowledge/runbook.md":{"name":"runbook:build"}}`. Use `-` instead of `PLAN.json` for automatic selections. Choose a distinct subject for each bare name or collision. Straightforward `traps` entries become experience with `**Why.**` in place of `**Cause.**`. For `lessons`, `facts` or ambiguous entries, verify the advice and supply the complete reviewed Markdown in `text` alongside `name`. Preserve headings and their order. For a missing record, supply only a new unused name. The move marked `missing: true` keeps the record missing and updates its references.
 
-The preview lists file sources in `imported` and unfinished shifts in `unsettled`. Check `absent` for a default `GLOSSARY.md` that was selected but never created. Confirm that it should be empty. An inactive copy in the database requires reconciliation first. Resolve drafts, incomplete deliveries and backup queues with the previous release. Compare the external decisions and glossary with stored copies. Resolve conflicting contents and private aliases before exporting. For file-only projects the exporter creates an archive. It leaves original files in place. Check access to those files in project Git separately.
+- Check `imported` for file sources, `absent` for a default glossary that was never created and `unsettled` for incomplete deliveries. Resolve conflicts with inactive records, private paths and aliases before exporting. Compare external decisions and glossary with stored copies. The original files stay in place. Review their access in project Git separately.
+- If `sharedLetter` is true, review the old common letter privately. Preserve it in the original snapshot. To leave it out of the working records, add `"letter.md":{"keep":"backup"}` to the plan. Otherwise stop here. Move any useful instructions to the appropriate record separately. Existing private letters and historical snapshots retain their contents.
+- Save `revision` from the approved plan preview as `K`. Use it for the export and settings preview. Save the export command’s `digest` as `D` alongside `K`. Keep these values separate from the database. Do not calculate a replacement digest from a later copy. Review the resulting `NEW_FILE` and compare the actual replacement texts with the approved plan. Check the board, rules, terms, private letters, links, annotations, addresses and source checks. Edited claims and a different checkout may need review.
 
-Use the final preview revision and a new private output outside the project. The export preserves saved texts, shift IDs, waiting letters, revisions of unchanged records, addresses and evidence. Compare the board, decisions, glossary, each private letter, links, marks and source checks. Edited claims and a different checkout may need review. Read obsolete snapshot formats with 0.86.0 on a retained copy.
-
-Before replacing the original archive, run the settings preview on the same stopped copy. Its revision identifies the project, settings and original archive.
+**With the original archive still in place**, select the exact verified file. The [settings preview](../scripts/transition-settings.ts) checks its origin, approved plan revision and digest from export. Save the returned `revision` as `S`. It includes a fingerprint of the selected closed database.
 
 ```sh
-bun scripts/transition-settings.ts preview PROJECT
+bun scripts/transition-settings.ts preview PROJECT NEW_FILE K D
 ```
 
-Install the verified export in that copy at the original database location (`.shift/history.db` or `.shift/history.db/data.mdb`). Keep the original separately. Apply the settings preview revision with a new private settings backup outside the project.
+Install a copy of that file at the original database location (`.shift/history.db` or `.shift/history.db/data.mdb`). Keep the original separately. A file-only project can use `.shift/history.db`. Choose a new private file `BACKUP` outside the project for the previous TOML. Apply with the saved `S`.
 
 ```sh
-bun scripts/transition-settings.ts apply PROJECT REVISION BACKUP
+bun scripts/transition-settings.ts apply PROJECT S BACKUP
 ```
 
-The settings transition expects schema 3 and an explicit empty `dirs` list. It removes `commit`, `files.owner` and `files.glossary`. It excludes former external record paths from document discovery. Apply checks the archive and source selection, saves the original settings outside the project and replaces only the settings file. Keep a complete backup for rollback.
+Apply checks the installed bytes and sources before saving the previous TOML and switching settings. The transition expects schema 3 and empty `dirs`. It removes `commit`, `files.owner` and `files.glossary`, replaces obsolete stock comments, and excludes former external record paths from document discovery.
 
-Before resuming writers, compare `sft map --startup main` and `sft map --startup worker` with the earlier maps. Check a file, a section and a restricted path. For an immediate settings rollback use `bun scripts/transition-settings.ts rollback PROJECT REVISION BACKUP`. A subsequent edit prevents rollback. Restore the full snapshot when rolling back other changes.
+**If interrupted, keep all clients stopped.**
 
-Update all hosts and the CLI together. Start fresh sessions to load the new tool schemas. The plugin does not run the transition or rewrite settings at startup. The earlier client rejects schema 4.
+| State | Next step |
+|---|---|
+| Original database and original settings | Resume verification or restart the previews. |
+| New database and schema 3 | Use the saved `S` with the verified file and a fresh TOML backup path. If `S` is missing, restore the stopped snapshot and repeat. A new preview on the installed database cannot recover `S`. |
+| New database and schema 4 | Verify with the target CLI. Preserve any subsequent edits before a rollback. |
+| After `bun scripts/transition-settings.ts rollback PROJECT S BACKUP` | Only the TOML is restored. The command checks for later settings edits. It leaves later database writes intact. Keep both versions and reconcile changes. Before starting 0.86.0 restore the matching original project, archive, backup configuration and clients together. |
 
-Read the board with `shift_read(name="board")` or `sft records board`. Confirm that a new private letter stays in its own session. Check the role-filtered decisions and glossary against the originals.
+**Use the target CLI to verify.** Compare `sft map --startup main` and `sft map --startup worker` with the previous maps. Check a file, a section and a restricted path. Read `sft records board`, `sft records --knowledge` and each manually changed record. Check `sft links --review`, `sft annotations --review` and `sft sources --review`. Compare role-filtered decisions and glossary with the originals. Verify each private letter and check that a fresh unrelated chat has no working letter. Update all clients together and start fresh histories.
 
-Before resuming work, verify the converted copy with all current clients. Start a new history in each host so tools and instructions agree. Check `sft records --knowledge`, `sft links --review`, `sft annotations --review` and `sft sources --review`. Create and check a fresh private backup baseline. To undo a combined transition, restore the matching original project, archive, backup configuration and clients together. Settings rollback alone cannot undo record changes.
+On the rehearsal copy, verify `sft backup status` is off. Enable a separate local backup with the desired [history and letter policy](#private-memory-versions). Restore it with `sft backup restore BARE-REPO TARGET` in a third directory and verify the recovered records. Check that the original project's backup commit is unchanged. At the original path verify the existing registration and destination before any sync. Keep the full snapshot until recovery is verified.
 
 ### Verify and continue
 

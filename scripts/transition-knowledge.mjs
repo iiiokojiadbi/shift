@@ -10,7 +10,7 @@ import { checkKnowledge } from '../core/src/records/validation.ts'
 import { contentID } from '../storage/records.mjs'
 import { dataPath, requireCleanTarget } from '../storage/sqlite.mjs'
 import { openStore } from '../storage/store.mjs'
-import { fileRecords, importRecords, previousArchive, publishRecords, transitionProof } from './transition-records.mjs'
+import { checkRegistration, fileRecords, importRecords, previousArchive, publishRecords, transitionProof } from './transition-records.mjs'
 
 const kinds = new Set(['traps', 'facts', 'lessons'])
 const legacy = /^knowledge\/(traps|facts|lessons)(?=-|\.md$)/
@@ -93,6 +93,18 @@ function planRecords(store, choices, dir, settings) {
   const review = []
   for (const file of missing) working.set(file, null)
   const unused = new Set(Object.keys(choices))
+  // The unscoped letter used to seed every new chat. Keep its original only in the stopped snapshot.
+  if (store.working.has('letter.md')) {
+    const choice = choices['letter.md']
+    if (choice?.keep !== 'backup' || Object.keys(choice).length !== 1)
+      review.push({
+        file: 'letter.md',
+        reason:
+          'Shared letter. Review it privately and preserve the original snapshot. To exclude it from new chats, add "letter.md":{"keep":"backup"} to the plan.',
+      })
+    unused.delete('letter.md')
+    store.working.delete('letter.md')
+  }
   for (const [file, record] of working) {
     if (!file.startsWith('knowledge/')) continue
     if (record && !oldKind(file, record.text) && !inactive(file)) {
@@ -226,6 +238,7 @@ function rewrite(store, db, moves) {
 export function transitionKnowledge(directory, choices = {}, output, revision) {
   const dir = join(realpathSync(directory), '.shift')
   if (!lstatSync(dir).isDirectory()) throw Error('Check the project directory.')
+  checkRegistration(dir)
   if (list(join(dir, 'drafts')).length) throw Error('Finish or preserve drafts with 0.86.0 first.')
   const source = dataPath(join(dir, 'history.db'))
   const info = exists(source)
@@ -254,20 +267,23 @@ export function transitionKnowledge(directory, choices = {}, output, revision) {
     requireCleanTarget(resolve(output))
     if (original) writeFileSync(file, original, { mode: 0o600, flag: 'wx' })
   }
-  if (!original && !output) {
-    const store = previousArchive()
-    const imported = importRecords(store, inputs, false, settings)
+  const prepare = (store, unsettled) => {
+    const imported = importRecords(store, inputs, !!output, settings).filter(path => path !== '.shift/letter.md')
+    const sharedLetter = store.working.has('letter.md')
     const { moves, review } = planRecords(store, choices, dir, settings)
-    return {
+    const plan = {
       revision: token,
+      unsettled,
       imported,
       absent,
+      sharedLetter,
       records: store.working.size,
-      unsettled: [],
-      moves: moves.map(({ file, target }) => ({ file, target })),
+      moves: moves.map(({ file, target, missing }) => ({ file, target, ...(missing ? { missing } : {}) })),
       review,
     }
+    return { moves, plan }
   }
+  if (!original && !output) return prepare(previousArchive(), []).plan
   try {
     const db = openStore(file, !output, { create: !original, recover: false })
     let plan
@@ -279,25 +295,16 @@ export function transitionKnowledge(directory, choices = {}, output, revision) {
           db.putSync('meta:initialized', true)
         }
         const store = previousArchive(db)
-        const imported = importRecords(store, inputs, !!output, settings)
-        const { moves, review } = planRecords(store, choices, dir, settings)
         const unsettled = [...db.getRange({ start: 'shifts:', end: 'shifts;' })]
           .filter(({ value }) => ['pending', 'unsettled'].includes(value.state))
           .map(({ value }) => value.id)
-        plan = {
-          revision: token,
-          unsettled,
-          imported,
-          absent,
-          records: store.working.size,
-          moves: moves.map(({ file, target, missing }) => ({ file, target, ...(missing ? { missing } : {}) })),
-          review,
-        }
+        const prepared = prepare(store, unsettled)
+        plan = prepared.plan
         if (!output) return
-        if (review.length) throw Error('Resolve all review items before export.')
-        rewrite(store, db, moves)
+        if (plan.review.length) throw Error('Resolve all review items before export.')
+        rewrite(store, db, prepared.moves)
         publishRecords(db, store, settings)
-        db.putSync('meta:transition', proof)
+        db.putSync('meta:transition', { proof, plan: token })
       }
       if (output) db.transactionSync(operation)
       else db.read(operation)
@@ -314,6 +321,7 @@ export function transitionKnowledge(directory, choices = {}, output, revision) {
       )
         throw Error('Archive changed during export.')
       requireCleanTarget(resolve(output))
+      plan.digest = contentID(readFileSync(file))
       linkSync(file, resolve(output))
     }
     return plan

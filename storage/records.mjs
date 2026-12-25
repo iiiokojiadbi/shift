@@ -34,6 +34,7 @@ function revisionConflict(name) {
 export function currentRecords(store, session) {
   const records = Object.fromEntries([...store.working.entries()].filter(([name]) => !name.startsWith('letter:')))
   if (session) {
+    delete records.letter
     const letter = store.working.get(recordKey('letter', session))
     if (letter) records['letter'] = letter
   }

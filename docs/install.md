@@ -78,13 +78,10 @@ Install or update separately with `npm install -g @iiiokojiadbi/shift@latest`. R
 
 ## Upgrade an existing project
 
-1. Stop all Shift clients, including background services, the old workspace server and any running Git backup publisher. Back up the project, its private `.shift/` directory and the workspace catalog. Keep independent copies without hard links.
-2. Verify an independent backup. Check both [archive format](records.md#upgrade-the-archive) and [settings](records.md#settings-upgrades-and-defaults).
-3. With writers stopped, finish earlier conversions with the corresponding release. Review and export [project memory before switching settings](records.md#update-the-installed-plugin). Test both steps on an independent copy.
-4. To check or resume manually, ask the main agent to run `shift_setup(section="migration")` and follow `shift_guide(section="migration")`. The full `shift_setup` lists missing summaries. Keep shared documents in place and verify the internal glossary and decisions after export.
+If Shift reports an incompatible settings schema, open [Upgrading an existing project](records.md#upgrading-an-existing-project) for the version you are installing. An incompatible project cannot serve the in-session migration guide.
 
-Restart all clients before saving [Shadow Docs hints and pins](records.md#private-hints-and-virtual-sections). Use the revision from `prepare` for new or updated hints and pins. `inspect` still supports review, selection and removal. If preparation is unavailable, update both the client and its archive runtime. An older client using its own older runtime can still save hints without preparation. Updating does not recheck how existing hints were written.
+1. With **0.86.0**, run `shift_setup(section="migration")` on the original project, check both startup maps and finish pending shifts, drafts and backup publication. Complete any [earlier conversions](records.md#upgrade-the-archive). Stop all writers. Preserve an independent full snapshot, the workspace catalog, backup configuration and matching clients.
+2. With **the target source checkout**, follow the [offline procedure](records.md#update-the-installed-plugin) on a disposable copy. Check its private Git registration first. Save the approved plan revision and select the exact export in the settings preview before replacing the database. Keep both revisions outside the project. Settings rollback alone cannot restore an earlier archive.
+3. With **the target CLI**, compare the maps and working records. Restore a separate local backup of the rehearsal in a third directory. Repeat the transition at the original path with fresh revisions. Update all clients together and start fresh histories. Verify the glossary, decisions, private letters and registration before resuming work.
 
-Complete pending shifts before the upgrade. Saved shifts keep their original contents. Start a fresh history after updating all clients. New `shift` calls require `after` and `review`.
-
-For loose legacy records or an old task directory, use the separate offline transition in `shift_guide(section="migration")`. See the [upgrade guide](records.md#upgrading-an-existing-project).
+After the transition, `shift_guide(section="migration")` shows the bundled procedure. New `shift` calls require `after` and `review`.

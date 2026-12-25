@@ -5,12 +5,38 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'nod
 import { normalize } from '../core/src/paths'
 import { parseSettings } from '../core/src/project/settings'
 import { dataPath, openStore, requireCleanTarget } from '../storage/sqlite.mjs'
-import { fileRecords, transitionProof } from './transition-records.mjs'
+import { checkRegistration, fileRecords, transitionProof } from './transition-records.mjs'
 
 function read(file: string) {
   const info = lstatSync(file)
   if (!info.isFile() || info.nlink !== 1 || realpathSync(file) !== file) throw Error('Use independent regular files without aliases.')
   return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(readFileSync(file))
+}
+
+// Only replace exact stock guidance from the last file-backed release.
+const comments = new Map([
+  ['# Shift: true allows the project to commit Shift records. false keeps them private using the local Git exclude file.', ''],
+  [
+    '# Shift: List of project-relative directories or individual Markdown files to map and maintain. [] selects Native unless shadow is set. A nonempty list selects Managed.',
+    '',
+  ],
+  [
+    '# Shift: Shadow Docs roots. Set dirs = [] before selecting .md, .mdx or .txt files or directories here. No markup or automatic edits.',
+    '# Shift: Folders or individual files for Shadow Docs. Use [] to skip automatic document discovery.',
+  ],
+  [
+    '# Shift: true checks existing contents lists in Shadow Docs and maintains them in Managed. false disables both.',
+    '# Shift: Check existing contents lists against headings without editing the document.',
+  ],
+  ['# Shift: Project-relative path to the user Markdown file. Unset uses the project record store.', ''],
+  ['# Shift: Project-relative path to the glossary Markdown file. Unset uses the project record store.', ''],
+  ['# owner = ".shift/USER.md"', ''],
+  ['# glossary = ".shift/GLOSSARY.md"', ''],
+])
+
+function trailingComment(line: string) {
+  // A project path may contain a literal #.
+  return line.match(/^(?:(?:"(?:[^"\\]|\\.)*"|'[^']*'|[^"'#])*)(#.*)$/)?.[1] ?? ''
 }
 
 // Keep comments and line endings. Only an explicit empty dirs list proves that
@@ -42,13 +68,17 @@ export function convertedSettings(text: string) {
   const excludeLine = 'exclude = ' + JSON.stringify(exclusions)
   let table = ''
   const next = text.replace(/^[^\r\n]+/gm, line => {
+    const replacement = comments.get(line)
+    if (replacement !== undefined) return replacement
     const header = /^\s*\[([^\]]+)\]/.exec(line)
     if (header) {
       table = header[1]!
       if (table === 'docs' && retired.length && !docs.exclude) return line + (text.includes('\r\n') ? '\r\n' : '\n') + excludeLine
     }
-    if (table === 'docs' && retired.length && /^\s*exclude\s*=/.test(line)) return excludeLine
-    if ((!table && /^\s*commit\s*=/.test(line)) || (table === 'files' && /^\s*(owner|glossary)\s*=/.test(line))) return ''
+    if (table === 'docs' && retired.length && /^\s*exclude\s*=/.test(line))
+      return [excludeLine, trailingComment(line)].filter(Boolean).join(' ')
+    if ((!table && /^\s*commit\s*=/.test(line)) || (table === 'files' && /^\s*(owner|glossary)\s*=/.test(line)))
+      return trailingComment(line)
     if (!table) return line.replace(/^(\s*schema_version\s*=\s*)3(?=\s*(?:#|$))/, (_, prefix) => prefix + '4')
     if (table !== 'docs') return line
     if (/^\s*dirs\s*=/.test(line)) {
@@ -64,14 +94,42 @@ export function convertedSettings(text: string) {
   return { next, enabled: parsed.settings.enabled, sources }
 }
 
+const digest = (bytes: string | Uint8Array) => createHash('sha256').update(bytes).digest('hex')
+
+function archiveDigest(path: string) {
+  requireCleanTarget(path)
+  const info = lstatSync(path, { throwIfNoEntry: false })
+  if (!info) return 'empty'
+  if (!info.isFile() || info.nlink !== 1 || realpathSync(path) !== path) throw Error('Expected an independent archive.')
+  return digest(readFileSync(path))
+}
+
+function inspectArchive(path: string) {
+  const db = openStore(path, true, { create: false, recover: false })
+  try {
+    db.verify()
+    return { format: db.get('meta:format'), receipt: db.get('meta:transition') }
+  } finally {
+    db.close()
+  }
+}
+
+function sourcesAt(dir: string, settings: string) {
+  const folder = join(dir, 'knowledge')
+  const info = lstatSync(folder, { throwIfNoEntry: false })
+  if (info && !info.isDirectory()) throw Error('Expected an independent knowledge directory.')
+  return fileRecords(dir, settings, info ? readdirSync(folder) : [])
+}
+
 export async function transition(args: string[]) {
   const [action, directory, revision, backup] = args
-  if (!directory || !(action === 'preview' ? args.length === 2 : (action === 'apply' || action === 'rollback') && args.length === 4))
-    throw Error('Use preview PROJECT, apply PROJECT REVISION BACKUP or rollback PROJECT REVISION BACKUP.')
+  const preview = action === 'preview'
+  if (!directory || !(preview ? [2, 5].includes(args.length) : (action === 'apply' || action === 'rollback') && args.length === 4))
+    throw Error('Use preview PROJECT [EXPORT PLAN_REVISION DIGEST], apply PROJECT REVISION BACKUP or rollback PROJECT REVISION BACKUP.')
   const root = realpathSync(directory)
   const settings = join(root, '.shift', 'settings.toml')
   const current = read(settings)
-  const copy = backup && join(realpathSync(dirname(resolve(backup))), basename(backup))
+  const copy = !preview && backup ? join(realpathSync(dirname(resolve(backup))), basename(backup)) : undefined
   if (copy) {
     const rel = relative(root, realpathSync(dirname(copy)))
     if (rel !== '..' && !rel.startsWith('..' + sep) && !isAbsolute(rel)) throw Error('Choose a private backup outside the project.')
@@ -80,39 +138,45 @@ export async function transition(args: string[]) {
   const { next, enabled, sources } = convertedSettings(before)
   const dir = dirname(settings)
   const path = dataPath(join(dir, 'history.db'))
-  const info = lstatSync(path, { throwIfNoEntry: false })
-  let sourceID = revision?.split('.')[0]
-  if (action === 'preview') {
-    requireCleanTarget(path)
-    if (info && (!info.isFile() || info.nlink !== 1 || realpathSync(path) !== path)) throw Error('Expected an independent archive.')
-    sourceID = info ? createHash('sha256').update(readFileSync(path)).digest('hex') : 'empty'
+  const token = (source: string, selected: string) =>
+    [source, selected, digest(JSON.stringify([root, before, next, source, selected]))].join('.')
+  if (preview) {
+    checkRegistration(dir)
+    const source = archiveDigest(path)
+    if (source !== 'empty' && inspectArchive(path).format !== 'shift-sqlite-v1')
+      throw Error('The original archive has already been replaced. Use the saved settings revision or restore the stopped snapshot first.')
+    const inputs = sourcesAt(dir, before)
+    const [, , output, plan, expected] = args
+    let selected = 'empty'
+    if (args.length === 5) {
+      if (!output || !plan || !expected) throw Error('Pass the approved export, plan revision and digest together.')
+      const candidate = resolve(output)
+      selected = archiveDigest(candidate)
+      if (selected === 'empty') throw Error('Choose the approved export file.')
+      if (selected !== expected) throw Error('The verified export changed. Check the digest from the original export command.')
+      const { format, receipt } = inspectArchive(candidate)
+      if (format !== 'shift-sqlite-v2' || receipt?.proof !== transitionProof(dir, before, inputs, source) || receipt.plan !== plan)
+        throw Error('Choose the verified export and matching plan revision for this project and original archive.')
+    } else if (source !== 'empty' || inputs.length)
+      throw Error('Export working records first. Pass the approved export file and plan revision to preview.')
+    return { revision: token(source, selected), enabled, sources, changes: ['.shift/settings.toml'] }
   }
-  // Carry the original archive identity through installation. Rollback only needs the settings backup.
-  const token =
-    sourceID +
-    '.' +
-    createHash('sha256')
-      .update(JSON.stringify([root, before, next, sourceID]))
-      .digest('hex')
-  if (action === 'preview') return { revision: token, enabled, sources, changes: ['.shift/settings.toml'] }
-  if (revision !== token || current !== (action === 'rollback' ? next : before)) throw Error('Settings changed. Review a fresh preview.')
+
+  // The selected digest comes from the saved preview, never from the file being installed.
+  const [source, selected] = revision!.split('.')
+  if (!source || !selected || revision !== token(source, selected) || current !== (action === 'rollback' ? next : before))
+    throw Error('Settings changed or revision is invalid. Check the original snapshot and the saved settings preview.')
   if (action === 'apply') {
-    const folder = join(dir, 'knowledge')
-    const inputs = fileRecords(dir, before, lstatSync(folder, { throwIfNoEntry: false }) ? readdirSync(folder) : [])
-    requireCleanTarget(path)
-    if (info) {
-      if (!info.isFile() || info.nlink !== 1 || realpathSync(path) !== path) throw Error('Expected an independent archive.')
-      const db = openStore(path, true, { create: false, recover: false })
-      try {
-        db.verify()
-        if (db.get('meta:format') !== 'shift-sqlite-v2' || db.get('meta:transition') !== transitionProof(dir, before, inputs, sourceID))
-          throw Error('Install the verified record export for these settings and sources first.')
-      } finally {
-        db.close()
-      }
-    } else if (inputs.length || sourceID !== 'empty') throw Error('Export working records first.')
+    checkRegistration(dir)
+    const inputs = sourcesAt(dir, before)
+    if (archiveDigest(path) !== selected) throw Error('Install the exact verified export selected in the settings preview.')
+    if (selected !== 'empty') {
+      const { format, receipt } = inspectArchive(path)
+      if (format !== 'shift-sqlite-v2' || receipt?.proof !== transitionProof(dir, before, inputs, source))
+        throw Error('Check the verified export against current settings and sources.')
+    } else if (inputs.length || source !== 'empty') throw Error('Export working records first.')
+    writeFileSync(copy!, before, { flag: 'wx', mode: 0o600, flush: true })
   }
-  if (action === 'apply') writeFileSync(copy!, before, { flag: 'wx', mode: 0o600, flush: true })
   const temporary = settings + '.' + randomUUID()
   writeFileSync(temporary, action === 'rollback' ? before : next, { mode: 0o600, flag: 'wx', flush: true })
   try {
@@ -123,6 +187,15 @@ export async function transition(args: string[]) {
     unlinkSync(temporary)
     throw error
   }
+  if (action === 'rollback')
+    return {
+      action,
+      backup: copy,
+      settingsRestored: true,
+      archiveRestored: false,
+      warning:
+        'Only settings were restored. Keep clients stopped. Preserve any new work and restore the matching original archive, backup configuration and clients before reopening the project.',
+    }
   return { action, backup: copy }
 }
 

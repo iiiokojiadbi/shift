@@ -3,7 +3,7 @@ import { readFile, writeFile } from 'node:fs/promises'
 import { join, sep } from 'node:path'
 import { agentName, knowledgeFile } from '../src/records/names'
 
-async function record(path: string) {
+async function record(path: string, session?: string) {
   const index = path.lastIndexOf(sep + '.shift' + sep)
   if (index === -1) return
   const file = path
@@ -15,15 +15,16 @@ async function record(path: string) {
   const db = join(path.slice(0, index), '.shift/history.db')
   const runtime = '../../storage/archive.mjs'
   const { archiveCall } = await import(runtime)
-  const all = await archiveCall(db, { action: 'working-list' })
+  const all = await archiveCall(db, { action: 'working-list', session })
   return { db, archiveCall, name, entry: all[name] }
 }
 
-export async function writeFixture(path: string, text: string, options?: { mode: number }) {
-  const current = await record(path)
-  if (!current) return writeFile(path, text, options)
+export async function writeFixture(path: string, text: string, options?: { mode?: number; session?: string }) {
+  const session = options?.session
+  const current = await record(path, session)
+  if (!current) return writeFile(path, text, { mode: options?.mode })
   const { archiveCall, db, name, entry } = current
-  await archiveCall(db, { action: 'working-write', changes: { [name]: { text, revision: entry?.revision ?? '' } } })
+  await archiveCall(db, { action: 'working-write', session, changes: { [name]: { text, revision: entry?.revision ?? '' } } })
 }
 export async function readFixture(path: string) {
   const current = await record(path)

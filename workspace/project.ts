@@ -121,11 +121,12 @@ export async function protectBackup(root: string) {
   const protection = await keepRecordsOut(project)
   if ('deny' in protection) throw Error(protection.deny)
 }
-export async function workspaceProject(start: string, { exact = false, archive = disk.archive } = {}) {
+export async function workspaceProject(start: string, { exact = false, archive = disk.archive, reportProblem = false } = {}) {
   if (!statSync(start, { throwIfNoEntry: false })?.isDirectory()) throw Error('Project directory not found')
   for (let path = resolve(start); ; path = dirname(path)) {
     if (existsSync(join(path, '.shift'))) {
       const project = await loadProject({ ...disk, archive }, path)
+      if (project.problem && reportProblem) throw Error(project.problem)
       if (project.started) return project.settings.enabled && !project.problem ? project : null
     }
     if (exact || dirname(path) === path || existsSync(join(path, '.git'))) return null

@@ -32,7 +32,7 @@ async function project(files: Record<string, string>): Promise<string> {
   if (Object.keys(files).some(name => name.startsWith('.shift/'))) files = { '.shift/settings.toml': 'schema_version = 4', ...files }
   for (const [path, text] of Object.entries(files)) {
     await mkdir(dirname(join(root, path)), { recursive: true })
-    await writeFixture(join(root, path), text)
+    await writeFixture(join(root, path), text, { session: 's1' })
   }
 
   return root

@@ -92,6 +92,13 @@ try {
         },
       ),
     )
+  const settings = join(project, '.shift/settings.toml')
+  await writeFile(settings, 'schema_version = 3\n')
+  assert.throws(
+    () => cli('records', 'board'),
+    (e: Error) => e.message.includes('/blob/' + man.gitHead + '/docs/records.md#upgrading-an-existing-project'),
+  )
+  assert.equal(await readFile(settings, 'utf8'), 'schema_version = 3\n')
   await writeFile(join(project, '.shift/settings.toml'), 'schema_version = 4\n')
   await writeFile(join(project, '.shift/workspace.toml'), 'schema_version = 1\n[cases]\ndefault_status = "hold"')
   assert.equal(cli('settings').cases.default_status, 'hold')

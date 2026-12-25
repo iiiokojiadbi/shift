@@ -124,7 +124,7 @@ test('interruption releases the owner request without compacting and a retry del
   await mkdir(records)
   await writeFixture(join(records, 'settings.toml'), 'schema_version = 4')
   await writeFixture(join(records, 'board'), BOARD)
-  await writeFixture(join(records, 'letter'), LETTER)
+  await writeFixture(join(records, 'letter'), LETTER, { session: 'cid' })
   await writeFixture(join(records, 'decisions'), DECISIONS)
   const prompts: Fields[] = []
   const compactions: string[] = []
@@ -158,7 +158,7 @@ test('interruption releases the owner request without compacting and a retry del
     expect(compactions).toEqual([])
     expect(prompts.filter(row => row.input)).toEqual([{ input }])
     prompts.length = 0
-    await writeFixture(join(records, 'letter'), LETTER.replace('fixing tests', 'Retry with owner edits'))
+    await writeFixture(join(records, 'letter'), LETTER.replace('fixing tests', 'Retry with owner edits'), { session: 'cid' })
     session.event('turn/started', { turn: { id: 'retry' } })
     await session.tool('shift', args, 'retry')
     session.event('turn/completed', { turn: { id: 'retry', status: 'completed' } })
@@ -179,7 +179,7 @@ test('a late RPC error cannot turn a completed replacement into a refusal', asyn
   await mkdir(records)
   await writeFixture(join(records, 'settings.toml'), 'schema_version = 4')
   await writeFixture(join(records, 'board'), BOARD)
-  await writeFixture(join(records, 'letter'), LETTER)
+  await writeFixture(join(records, 'letter'), LETTER, { session: 'cid' })
   await writeFixture(join(records, 'decisions'), DECISIONS)
   const calls: string[] = []
   await bindRole(root, join(root, 'session'), root, 'main')

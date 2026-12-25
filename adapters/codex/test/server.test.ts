@@ -31,7 +31,6 @@ for (const scenario of ['continue', 'continue with steering', 'wait', 'wait with
       const records = join(project, '.shift')
       await Promise.all([mkdir(records, { recursive: true }), mkdir(home), mkdir(join(project, 'docs'), { recursive: true })])
       await Promise.all([
-        writeFixture(join(records, 'letter'), LETTER),
         writeFixture(join(records, 'decisions'), 'none'),
         writeFixture(join(records, 'board'), BOARD),
         writeFixture(join(records, 'map'), '# Shift\n\nKeep lessons here.\n'),
@@ -138,6 +137,7 @@ trust_level = "trusted"
         }
         const started = await rpc.call('thread/start', { cwd: project, approvalPolicy: 'never' })
         const threadId = fields(started.thread).id
+        await writeFixture(join(records, 'letter'), LETTER, { session: String(threadId) })
         const initial = await rpc.call('turn/start', { threadId, input: [textInput('Run the fixture.')] })
         await Promise.race([
           compacting.promise,

@@ -33,6 +33,7 @@ for (const mode of ['continue', 'wait', 'continue twice', 'continue with owner',
       await Promise.all([mkdir(records), mkdir(join(root, 'docs')), mkdir(join(home, 'app-server-control'))])
       const requests: string[] = []
       const end = deferred<void>()
+      let threadId: unknown
       let hintSeen = false
       const mock = Bun.serve({
         hostname: '127.0.0.1',
@@ -51,6 +52,7 @@ for (const mode of ['continue', 'wait', 'continue twice', 'continue with owner',
             await writeFixture(
               join(records, 'letter'),
               LETTER.replace('fixing tests', 'Second opening. Both restores ran.').replace('HOLD-THIS', 'Second hold detail'),
+              { session: String(threadId) },
             )
             await writeFixture(join(records, 'board'), BOARD.replace('the mod', 'the second fixture'))
           }
@@ -86,13 +88,6 @@ for (const mode of ['continue', 'wait', 'continue twice', 'continue with owner',
       const env = { ...process.env, CODEX_HOME: home, NO_PROXY: '127.0.0.1', no_proxy: '127.0.0.1' }
       await Promise.all([
         writeFixture(join(records, 'board'), BOARD),
-        writeFixture(
-          join(records, 'letter'),
-          LETTER.replace('fixing tests', 'Unique fixture letter body. The first restore is ready.').replace(
-            'claude plugin test',
-            'First letter private next step',
-          ),
-        ),
         writeFixture(join(records, 'decisions'), 'none'),
         writeFixture(join(records, 'settings.toml'), 'schema_version = 4\n[docs]\nsources = ["docs"]\n'),
         writeFixture(join(root, 'docs', 'work.md'), '---\ndescription: Map fixture.\n---\n# Work\n\n## Acceptance marker\n'),
@@ -135,7 +130,6 @@ trust_level = "trusted"
         const notices: string[] = []
         const reportDone = deferred<void>()
         let compactTurn: unknown
-        let threadId: unknown
         ws.onmessage = e => {
           const packet: Packet = JSON.parse(String(e.data))
           if (rpc.take(packet)) return
@@ -162,6 +156,14 @@ trust_level = "trusted"
         await trustHooks(rpc, root)
         const started = await rpc.call('thread/start', { cwd: root, approvalPolicy: 'on-request' })
         threadId = fields(started.thread).id
+        await writeFixture(
+          join(records, 'letter'),
+          LETTER.replace('fixing tests', 'Unique fixture letter body. The first restore is ready.').replace(
+            'claude plugin test',
+            'First letter private next step',
+          ),
+          { session: String(threadId) },
+        )
         const catalog = await rpc.call('skills/list', { cwds: [root] })
         const skills = (fields((catalog.data as unknown[])[0]).skills as { name: string; path: string; enabled: boolean }[]).filter(
           skill => skill.enabled && skill.name.startsWith('shift:'),

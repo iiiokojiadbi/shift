@@ -129,6 +129,14 @@ export async function assemble(main: string, gitHead: string) {
     include(`archive/${name}`)
   }
   for (const name of workspaceFiles) await copy(join(ROOT, 'workspace', name), `workspace/${name}`)
+  // The migration guide must remain reachable even when the project cannot load.
+  const link = 'https://github.com/iiiokojiadbi/shift/blob/main/docs/records.md#upgrading-an-existing-project'
+  for (const path of ['core/project/settings.ts', 'workspace/project.mjs', 'runtime.js']) {
+    const file = join(main, path)
+    const text = await readFile(file, 'utf8')
+    assert.ok(text.includes(link), 'Missing upgrade link in ' + path)
+    await writeFile(file, text.replaceAll(link, link.replace('/main/', '/' + gitHead + '/')))
+  }
   await writeJSON(join(main, 'package.json'), { ...manifest, files, gitHead })
   assert.ok(expected.includes('core/texts/upgrade-guide.ts'))
   assert.ok(!expected.some(path => path.startsWith('hooks/core/')))

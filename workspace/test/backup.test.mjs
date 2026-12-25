@@ -1,7 +1,18 @@
 import { afterAll, beforeAll, onTestFinished, test } from 'bun:test'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -980,4 +991,68 @@ test('manual map entries survive restore and reappear only with their project fi
   assert.equal((await call(target)({ action: 'map-entries', settings: request.settings }))[0].description, 'Widget code')
   assert.match(run(target, 'map'), /Widget code/)
   assert.match(execFileSync(process.execPath, [cli, 'map'], { cwd: target, encoding: 'utf8' }), /Widget code/)
+})
+
+for (const letters of [false, true])
+  test(`a restored letter stays private to its chat (include letters: ${letters})`, async () => {
+    const { root, dir, parent } = await setup()
+    for (const session of ['', 'alpha', 'beta'])
+      await call(root)({ action: 'working-write', session, changes: { letter: { text: session || 'shared', revision: '' } } })
+    await enable(dir, { history: true, letters })
+    const target = join(parent, 'restored')
+    await restore(info(dir).repository, target)
+    const recovered = call(target)
+    const read = async session => (await recovered({ action: 'working-list', session })).letter?.text
+    for (const session of ['alpha', 'beta']) assert.equal(await read(session), letters ? session : undefined)
+    assert.equal(await read('fresh'), undefined)
+    await recovered({ action: 'working-write', session: 'fresh', changes: { letter: { text: 'new', revision: '' } } })
+    assert.equal(await read('fresh'), 'new')
+    assert.equal(await read('another'), undefined)
+  })
+
+test('a copied registration blocks rehearsal until the copy gets its own private backup', async () => {
+  const { transitionKnowledge } = await import('../../scripts/transition-knowledge.mjs')
+  const { transition } = await import('../../scripts/transition-settings.ts')
+  const { root, dir, parent } = await setup()
+  const original = await enable(dir, { history: true })
+  const marker = readFileSync(join(dir, 'backup-id'), 'utf8')
+  const copy = join(parent, 'rehearsal')
+  cpSync(root, copy, { recursive: true })
+  const home = join(copy, '.shift')
+  const settings = join(home, 'settings.toml')
+  const archive = join(home, 'history.db')
+  const db = openStore(archive)
+  try {
+    db.transactionSync(() => {
+      const key = 'record:board'
+      db.putSync('working:' + contentID('board.md'), ['board.md', db.get(key)])
+      db.removeSync(key)
+      db.putSync('meta:format', 'shift-sqlite-v1')
+    })
+  } finally {
+    db.close()
+  }
+  const before = 'schema_version=3\n[docs]\ndirs=[]\nshadow=[]\n'
+  writeFileSync(settings, before)
+  const copied = join(home, 'backup-id'),
+    aside = join(parent, 'copied-id')
+  assert.throws(() => transitionKnowledge(copy), /copied .shift\/backup-id/)
+  renameSync(copied, aside)
+  const plan = transitionKnowledge(copy)
+  const file = join(parent, 'export')
+  const { digest } = transitionKnowledge(copy, {}, file, plan.revision)
+  const { revision } = await transition(['preview', copy, file, plan.revision, digest])
+  writeFileSync(dataPath(archive), readFileSync(file))
+  renameSync(aside, copied)
+  const apply = () => transition(['apply', copy, revision, join(parent, 'before')])
+  await assert.rejects(apply(), /copied .shift\/backup-id/)
+  assert.equal(readFileSync(settings, 'utf8'), before)
+  renameSync(copied, aside)
+  await apply()
+  assert.equal((await enable(home, { history: true })).state, 'local')
+  const target = join(parent, 'verify')
+  assert.equal((await restore(info(home).repository, target)).verified, true)
+  assert.equal((await call(target)({ action: 'working-list' })).board.text, board)
+  assert.equal(readFileSync(join(dir, 'backup-id'), 'utf8'), marker)
+  assert.equal(info(dir).commit, original.commit)
 })

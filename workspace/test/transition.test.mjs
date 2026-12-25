@@ -36,6 +36,12 @@ test('preview, stale apply, rollback and the workspace preserve the original pro
     writeFileSync(path, old)
     const read = () => readFileSync(path, 'utf8')
     expect(await workspaceProject(root)).toBeNull()
+    for (const incomplete of [
+      ['file', '', 'digest'],
+      ['', 'plan', 'digest'],
+      ['file', 'plan', ''],
+    ])
+      await expect(transition(['preview', root, ...incomplete])).rejects.toThrow('together')
     const { revision } = await transition(['preview', root])
     expect(read()).toBe(old)
     const apply = () => transition(['apply', root, revision, backup])
@@ -84,16 +90,18 @@ test('file-only memory moves to readable record keys without adopting future edi
     const plan = transitionKnowledge(root)
     expect(plan.records).toBe(3)
     expect(plan.imported).toContain('docs/rules.md')
-    const { revision } = await transition(['preview', root])
     const backup = join(dir, 'before')
-    const apply = () => transition(['apply', root, revision, backup])
-    await expect(apply()).rejects.toThrow('Export')
+    await expect(transition(['preview', root])).rejects.toThrow('Export')
     writeFileSync(terms, '## Queue\nMeans: Different.')
     expect(() => transitionKnowledge(root, {}, output, plan.revision)).toThrow('Preview')
     const reviewed = transitionKnowledge(root)
-    transitionKnowledge(root, {}, output, reviewed.revision)
+    const { digest } = transitionKnowledge(root, {}, output, reviewed.revision)
+    const { revision } = await transition(['preview', root, output, reviewed.revision, digest])
+    const apply = () => transition(['apply', root, revision, backup])
+    await expect(apply()).rejects.toThrow('verified')
     const path = join(home, 'history.db')
     writeFileSync(path, readFileSync(output))
+    await expect(transition(['preview', root, output, reviewed.revision, digest])).rejects.toThrow('already been replaced')
     const db = openStore(path, true)
     try {
       expect(db.get('record:board').text).toContain('Goal')
@@ -112,9 +120,37 @@ test('file-only memory moves to readable record keys without adopting future edi
     expect(project.settings.docs.exclude).toContain('docs/rules.md')
     expect((await project.working.all()).glossary.text).toContain('Different')
     expect(readFileSync(terms, 'utf8')).toBe('changed')
-    await transition(['rollback', root, revision, backup])
+    const installed = readFileSync(path)
+    expect(await transition(['rollback', root, revision, backup])).toMatchObject({ settingsRestored: true, archiveRestored: false })
+    expect(readFileSync(path)).toEqual(installed)
     expect(readFileSync(settings, 'utf8')).toBe(original)
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
+})
+
+test('only stock 0.86.0 guidance is replaced, with comments and line endings preserved', () => {
+  const base = [
+    'schema_version = 3',
+    '# Shift: true allows the project to commit Shift records. false keeps them private using the local Git exclude file.',
+    'commit = false # project policy',
+    '[docs]',
+    '# Shift: List of project-relative directories or individual Markdown files to map and maintain. [] selects Native unless shadow is set. A nonempty list selects Managed.',
+    'dirs = []',
+    '# Shift: Shadow Docs roots. Set dirs = [] before selecting .md, .mdx or .txt files or directories here. No markup or automatic edits.',
+    'shadow = ["docs"]',
+    '# Shift: true checks existing contents lists in Shadow Docs and maintains them in Managed. false disables both.',
+    'toc = false',
+    '[files]',
+    '# owner = ".shift/USER.md"',
+    '# Shift: Project-relative path to the glossary Markdown file. Unset uses the project record store.',
+    '# Shift: Our glossary has a separate reviewer.',
+    'glossary = "GLOSSARY.md" # keep the original',
+  ].join('\r\n')
+  const { next, sources } = convertedSettings(base)
+  expect(sources).toEqual(['docs'])
+  expect(next).not.toMatch(/commit|Managed|Native|dirs|shadow|USER|project record store/)
+  for (const message of ['# project policy', '# Shift: Our glossary has a separate reviewer.', '# keep the original'])
+    expect(next).toContain(message)
+  expect(next.replaceAll('\r\n', '')).not.toContain('\n')
 })

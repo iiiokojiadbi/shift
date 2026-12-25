@@ -190,7 +190,7 @@ export async function execute() {
     selection = JSON.parse(await readInput(values.from))
   }
   if (key === 'usage') {
-    const scope = values.project ? await workspaceProject(values.project) : null
+    const scope = values.project ? await workspaceProject(values.project, { reportProblem: true }) : null
     if (values.project && !scope) throw Error('Select a started Shift project with --project PATH.')
     const rows = usageReport(scope?.root)
     if (values.json) return output(rows, true)
@@ -199,7 +199,7 @@ export async function execute() {
       ...rows.map(row => String(row.calls).padStart(5) + '  ' + String(row.items).padStart(5) + '  ' + row.name),
     ].join('\n')
   }
-  const project = await workspaceProject(values.project ?? process.cwd())
+  const project = await workspaceProject(values.project ?? process.cwd(), { reportProblem: true })
   const root = project?.root
   if (!root && (values.project || !['web', 'projects', 'settings'].includes(key)))
     throw Error('Select a started Shift project with --project PATH.')

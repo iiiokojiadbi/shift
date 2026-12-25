@@ -78,8 +78,8 @@ test('working batches and snapshot acceptance use the same revision rules', asyn
   assert.deepEqual(await call({ action: 'working-list' }), {})
   const initial = await call(write('letter', 'shared'))
   assert.equal(initial['letter'].revision, 'r-0000000000000001')
-  const local = await call(write('letter', 'local', initial['letter'].revision, 'writer'))
-  assert.equal((await call({ action: 'working-list', session: 'reader' }))['letter'].text, 'shared')
+  const local = await call(write('letter', 'local', '', 'writer'))
+  assert.equal((await call({ action: 'working-list', session: 'reader' })).letter, undefined)
 
   const board = (await call(write('board', 'current')))['board']
   await assert.rejects(
@@ -499,9 +499,9 @@ test('letter comparison uses the accepted private version only after delivery, a
   const state = () => call({ action: 'letter-state', session, key })
   const save = async (text, revision = '') => (await call(write(file, text, revision, session)))[file].revision
   assert.equal(await state(), 'missing')
-  const shared = await call(write(file, 'shared'))
+  await call(write(file, 'shared'))
   assert.equal(await state(), 'missing')
-  const first = await save('letter a', shared[file].revision)
+  const first = await save('letter a')
   const request = { ...begin('a'), file, session, expected: { [file]: first } }
   const id = await call(request)
   const compare = (before, letterSession = session) => call({ action: 'list', before, session: key, letterSession })
