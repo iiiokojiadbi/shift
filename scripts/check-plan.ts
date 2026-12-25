@@ -1,0 +1,93 @@
+import { parse } from '@babel/parser'
+
+export const manifests = [
+  'adapters/npm/package.json',
+  'adapters/claude-code/.claude-plugin/plugin.json',
+  'adapters/codex/plugin/.codex-plugin/plugin.json',
+]
+
+export const suites = ['suite:codex', 'suite:workspace', 'suite:core', 'test:archive', 'suite:claude-code', 'suite:npm'] as const
+export const full = ['check', 'typecheck', ...suites, 'validate:plugin'] as const
+const focused = {
+  documentation: ['workspace/test/documentation.test.mjs'],
+  wording: ['core/test/tools.test.ts'],
+  decisions: ['workspace/test/browser/decisions.test.mjs'],
+}
+export type Job = (typeof full)[number] | keyof typeof focused
+type Change = { path: string; before?: string; after?: string }
+
+// Ignore just the synchronized top-level version line. Keep other fields and formatting as inputs.
+export function withoutVersion(text: string, version: string) {
+  const line = '  "version": "' + version + '",'
+  if (!/^\d+\.\d+\.\d+$/.test(version) || text.split(line).length !== 2) return text
+  return text.replace('\n' + line + '\n', '\n')
+}
+
+// A change to interpolation, role routing, or the order of blocks is not a copy edit.
+function wordingShape(text: string) {
+  const body = parse(text, { sourceType: 'module', plugins: ['typescript'] }).program.body
+  for (const statement of body.reverse()) {
+    if (statement.type !== 'VariableDeclaration' || statement.kind !== 'const') continue
+    for (const { id, init } of statement.declarations.reverse()) {
+      if (id.type !== 'Identifier' || !['lookup', 'author', 'report'].includes(id.name)) continue
+      if (init?.type !== 'StringLiteral' && !(init?.type === 'TemplateLiteral' && !init.expressions.length)) continue
+      text = text.slice(0, id.end!) + " = ''" + text.slice(init.end!)
+    }
+  }
+  return text
+}
+
+export function plan(changes: Change[]) {
+  const jobs = new Set<Job>()
+  function add(...names: Job[]) {
+    for (const name of names) jobs.add(name)
+  }
+  for (const { path, before, after } of changes) {
+    if (path === 'CHANGELOG.md' || manifests.includes(path)) {
+      add('check', 'validate:plugin')
+      if (path === 'CHANGELOG.md') continue
+      if (!before || !after || withoutVersion(before, JSON.parse(before).version) !== withoutVersion(after, JSON.parse(after).version))
+        return { jobs: full, reason: path + ' changed beyond the version' }
+    } else if (path === 'AGENTS.md' || (path.startsWith('docs/') && path.endsWith('.md') && path !== 'docs/records.md')) {
+      add('documentation')
+    } else if (
+      path === 'core/test/tools.test.ts' ||
+      (path === 'core/src/texts/user.ts' && before && after && wordingShape(before) === wordingShape(after))
+    ) {
+      add('check', 'typecheck', 'wording')
+    } else if (path === 'workspace/test/browser/decisions.test.mjs') {
+      add('check', 'decisions')
+    } else if (path.startsWith('adapters/codex/')) {
+      add('check', 'typecheck', 'suite:codex')
+    } else if (path.startsWith('adapters/claude-code/')) {
+      add('check', 'typecheck', 'suite:claude-code', 'validate:plugin')
+    } else if (
+      path.startsWith('adapters/npm/') &&
+      path !== 'adapters/npm/store.ts' &&
+      path !== 'adapters/npm/test/scratch.ts' &&
+      path !== 'adapters/npm/test/native-history.ts'
+    ) {
+      add('check', 'typecheck', 'suite:npm')
+    } else if (path.startsWith('workspace/web/') || path.startsWith('workspace/test/browser/')) {
+      add('check', 'typecheck', 'suite:workspace')
+    } else {
+      return { jobs: full, reason: 'shared or unclassified input ' + path }
+    }
+  }
+  if (jobs.has('suite:workspace')) {
+    jobs.delete('documentation')
+    jobs.delete('decisions')
+  }
+  return { jobs: [...jobs], reason: changes.length ? 'changed paths ' + changes.map(c => c.path).join(', ') : 'no changes' }
+}
+
+export function command(job: Job) {
+  if (job === 'documentation' || job === 'wording' || job === 'decisions') return ['test', '--isolate', ...focused[job]]
+  return ['run', job]
+}
+
+export function covers(job: Job, passed: Set<Job>) {
+  if (passed.has(job)) return true
+  if (job === 'wording') return passed.has('suite:core')
+  return (job === 'documentation' || job === 'decisions') && passed.has('suite:workspace')
+}

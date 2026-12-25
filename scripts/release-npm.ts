@@ -7,6 +7,7 @@ import { join } from 'node:path'
 import { createInterface } from 'node:readline/promises'
 import { packRelease } from './pack-npm'
 import { temporaryDisablements } from './temporary-disablements'
+import { verify } from './verify'
 
 const root = join(import.meta.dirname, '..')
 const args = process.argv.slice(2)
@@ -31,7 +32,7 @@ const reference = `${manifest.name}@${manifest.version}`
 const tag = `shift-npm--v${manifest.version}`
 let commit = git('rev-parse', 'HEAD')
 
-// Keep verification in one process. No file or command-line flag can stand in for a passed suite.
+// Published bytes always require their own package checks and approval.
 async function confirm(message: string, expected: string) {
   const input = createInterface({ input: process.stdin, output: process.stdout })
   try {
@@ -75,7 +76,8 @@ function requirePushedCommit() {
 const tree = staged ? stagedTree() : undefined
 if (tree && tree === git('rev-parse', 'HEAD^{tree}')) throw Error('No staged release changes.')
 if (publish && !staged) requirePushedCommit()
-for (const script of ['check', 'typecheck', 'test', 'validate']) show('bun', ['run', script])
+process.chdir(root)
+await verify('release')
 if (tree && (tree !== stagedTree() || commit !== git('rev-parse', 'HEAD'))) throw Error('Release changed during verification.')
 const reminder = temporaryDisablements(root, tree ?? (publish ? commit : undefined))
 if (reminder) console.warn(reminder)

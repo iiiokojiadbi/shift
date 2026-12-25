@@ -65,7 +65,10 @@ Verify findings against the screen. A draggable card can be taller than a toolba
 | `bun run fix` | applies lint, import and formatting fixes |
 | `bun run types:quick` | checks each TypeScript project incrementally with Bun, including workspace tests |
 | `bun run typecheck` | `tsc` over every package: `types:core`, `types:claude-code`, `types:npm`, `types:codex`, `types:workspace` |
-| `bun run test` | SQLite archive and workspace tests (`test:archive`, `test:workspace`), core tests (`test:core`), and the npm, Claude Code and Codex adapter suites (`test:npm`, `test:claude-code`, `test:codex`) |
+| `bun run verify` | checks changes since HEAD. Use `--plan` to see the selection and previous results without running checks |
+| `bun run verify --staged` | checks the index, as the commit hook does |
+| `bun run verify --full` | completes all source checks, including plugin validation. Set `SHIFT_TEST_BROWSER` and install the test clients first |
+| `bun run test` | explicitly reruns every test suite and records successful results for subsequent verification |
 | `bun run pack:npm /tmp/shift/<new-directory>` | assembles the main npm tarball outside the checkout without registry access |
 | `bun run preview` | builds from source and saves a private, versioned [local preview](#installing-for-development) without changing the selected build |
 | `bun run preview:select <id>` | verifies a saved build and moves the local marketplace entry to it, leaving installed copies alone |
@@ -78,11 +81,17 @@ For changes to the client or CLI, `bun run build:workspace` produces `workspace/
 
 The [upgrade chapter](records.md#upgrading-an-existing-project) supplies `shift_guide(section="migration")`. Edit the chapter and run `bun run build:guide` before using the changed guide directly from source. Installation, full builds and packaging generate it automatically.
 
-Use `bun run types:quick` while editing. Both type checks [generate declarations](../scripts/css-types.ts) under `workspace/.css-types/` from the CSS Modules exports that Vite resolves. Run either check after changing a class to refresh editor diagnostics. The [script](../scripts/check-types.ts) runs each project with `-p` and stores ignored `*.bun-check.tsbuildinfo` files alongside its configuration. For one project, run `bun check --no-script -i -p core`. Positional configuration paths can produce a successful check with zero source files. Keep the full `bun run typecheck` with TypeScript 7.1 before commits and releases.
+Use `bun run types:quick` while editing. Both type checks [generate declarations](../scripts/css-types.ts) under `workspace/.css-types/` from the CSS Modules exports that Vite resolves. Run either check after changing a class to refresh editor diagnostics. The [script](../scripts/check-types.ts) runs each project with `-p` and stores ignored `*.bun-check.tsbuildinfo` files alongside its configuration. For one project, run `bun check --no-script -i -p core`. Positional configuration paths can produce a successful check with zero source files. The verification plan includes the full type check for code changes.
 
-`bun run test` builds once and starts three groups in parallel. The workspace group runs up to two test files in parallel. The app server adapter runs in another with two Bun processes for separate test files. The third runs the core, archive, plugin and npm suites in sequence to limit contention. A suite failure makes the command fail after the other groups finish.
+Run `bun run verify --plan` to see which checks apply. Stage new documents before checking them. The hook formats the staged files first. On a partial commit it checks the index in a temporary linked worktree, with the installed dependencies and host declarations available there.
 
-The pre-commit hook formats staged files, builds once and runs the incremental type check alongside the applicable test suites. Standalone `test:*` commands prepare their own inputs. The internal `suite:*` commands reuse the current build. Wait for those suites to finish before replacing `dist/plugin/` with another build.
+- For literal edits to the lookup, author or reporting advice in `core/src/texts/user.ts`, check the rendered text and permissions in the tool tests. Changes to the preview test also select that browser file. Check [request prefixes](architecture.md#prompt-cache-checks) when the structure, routing or delivery changes.
+- Changes confined to an adapter select its suite. The npm adapters share one suite. Shared storage, common fixtures, protocol changes, build tooling and unknown paths select the full plan. Use `--full` when a change has wider effects than the file list suggests.
+- For ordinary documentation, run the documentation checks. The upgrade guide in `docs/records.md` ships as code.
+
+Development, commit and release share local results under the Git common directory in `shift-checks/`. Linked worktrees can reuse them. An independent clone starts fresh. Each result covers a command, source and test inputs, dependency installation and runtime. The browser executable matters for browser tests. A changed input during verification invalidates the run. Skipped tests never earn a pass. An explicit `bun run test` always runs fresh, and external tarball probes never supply source results.
+
+When all suites are needed, the workspace and app server suites run alongside a third group that runs the core, archive, plugin and npm suites in sequence. Standalone `test:*` commands prepare their own inputs. Wait for the current checks to finish before replacing `dist/plugin/` with another build.
 
 ## Tests
 
@@ -134,7 +143,7 @@ When temporarily disabling code, put `// TEMP-DISABLED(short-key): reason` on it
 
 Find markers with `rg '^\s*/[/*]\s*TEMP-DISABLED\('`. After the checks, `bun run release:npm` reports matching JavaScript, TypeScript and CSS comments in the staged tree or release commit. A dry run searches the working tree, including new files Git does not ignore. Review each key against its case. This reminder does not access the board, block a release or require another confirmation.
 
-For an approved release, stage the complete change and run `bun run release:npm --publish --staged` in a terminal. This runs the full checks once. At the first pause, commit and push from another terminal with the usual hooks. Enter `ready` after the push. The script compares the committed tree with the checked index and requires the commit at the tip of `origin/main`.
+For an approved release, stage the complete change and run `bun run release:npm --publish --staged` in a terminal. This completes the full plan. Only a synchronized version bump in the three manifests and changelog edits can reuse test results across different release metadata. The exact manifests still go through the build and validation. A previous source check never replaces the installed archive check or the final digest comparison. At the first pause, commit and push from another terminal with the usual hooks. Enter `ready` after the push. The script compares the committed tree with the checked index and requires the commit at the tip of `origin/main`.
 
 At the second pause, verify the printed tarball on the target hosts. Keep a copy for comparison with the registry download. Enter its SHA-256 only after the probes pass. The script checks the commit and the package bytes again before publishing. A failed check stops publication. After upload, verify delivery and start the updated clients. Repeat functional tests only for a new candidate or to investigate a failure.
 

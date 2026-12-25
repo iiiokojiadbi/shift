@@ -206,7 +206,7 @@ Run [`sft sources`](records.md#check-knowledge-against-project-sources) with the
 
 ## Prompt cache checks
 
-Run these checks whenever code changes how Shift builds or modifies a model request. This includes substitutions in templates, injected records, tool lists and schemas, changes to earlier messages, and hooks that restore or replace history. For shared code, check every host that uses it. Exercise each affected role in its own conversation.
+Run these checks when the structure, order, role selection or delivery of model input changes. This includes template substitutions, injected records, tool lists and schemas, changes to earlier messages, and hooks that restore or replace history. For a literal wording change inside an existing block, check the rendered instructions and role boundaries with the [verification plan](development.md#commands). For shared code, check every host that uses it. Exercise each affected role in its own conversation.
 
 **Preserve the request prefix within the same history.** Once a host has delivered a session block, leave it in place. Append changing values such as counts, reminders and record updates to new input. For example, when another editor renames a visible heading, append one notice and keep the original map intact.
 
@@ -240,7 +240,7 @@ Omitting the version makes the catalogs follow `latest`. Regular releases requir
 
 ## Tests
 
-- `core/test/` — all core logic under `bun test`, over an in-memory store (`memory.ts`: `memoryStore`, `memoryProject`) and one set of fixtures (`fixtures.ts`). The [dependency check](../core/test/dependencies.test.ts) rejects runtime import cycles across the core, adapter entries, hook modules and storage. The suite runs in the pre-commit hook.
+- `core/test/` — all core logic under `bun test`, over an in-memory store (`memory.ts`: `memoryStore`, `memoryProject`) and one set of fixtures (`fixtures.ts`). The [dependency check](../core/test/dependencies.test.ts) rejects runtime import cycles across the core, adapter entries, hook modules and storage. The [check planner](../scripts/check-plan.ts) selects the applicable suites. The [runner](../scripts/verify.ts) shares results across development, the commit hook and the release script.
 - `adapters/claude-code/tests/` — the plugin's wiring under `claude plugin test`: hooks, atoms, delivery. It imports nothing to test logic.
 - `adapters/npm/test/` — pi and opencode wiring, shared storage and native records in temporary projects.
 - `adapters/codex/test/` — native hooks and MCP, the source launcher, and end-to-end runs of the installed marketplace entry against a fixture model.
