@@ -2978,13 +2978,14 @@ test('A late inspection cannot authorize earlier advice, even with the current n
   expect((await prepare(['Tests'])).revision).toBe(revision)
   await expect(annotate(revision.split(':')[0])).rejects.toThrow('Revision conflict')
   await expect(edit(root, { ...pin, revision })).rejects.toThrow('Prepare the section')
-  await expect(edit(root, { action: 'annotate', path, revision, replacement: 'File' })).rejects.toThrow('whole file')
+  await expect(edit(root, { action: 'annotate', path, revision, replacement: 'File' })).rejects.toThrow('prepared section hint')
   const save = (hints: unknown[]) => edit(root, { action: 'annotate', targets: [{ path, revision, hints }] })
   const local = { section: 'Local', replacement: 'Find local test rules.' }
-  const failed = await save([local, { section: 'Other', replacement: 'See other rules.' }])
+  const failed = await save([{ replacement: 'File' }, local, { section: 'Other', replacement: 'See other rules.' }])
   expect(failed).toContain('0 updated, 1 failed')
   expect(failed).toContain('shift_guide(section="docs")')
   expect(await map()).not.toContain(local.replacement)
+  expect((await inspect()).description).toBe('')
   const route = 'Check when browser tests run.'
   expect(await save([local, { section: 'Tests', replacement: route }])).toContain('1 updated')
   await expect(annotate(revision)).rejects.toThrow('Revision conflict')
@@ -3271,7 +3272,8 @@ test('Shadow targets inspect selectively and commit all hints of a file in one r
   const details = JSON.parse(await edit(root, { action: 'inspect', path, details: true }))
   expect(details.unverified[0].description).toBe(description.replacement)
   expect(details.sections.length).toBe(3)
-  const revised = { path, revision: (await prepare({ path, full: true }))[0].revision, hints: [{ replacement: 'Revised' }, setup] }
+  expect(prepared).toMatchObject({ descriptionState: 'review', previousDescription: description.replacement })
+  const revised = { path, revision: prepared.revision, hints: [{ replacement: 'Revised' }, setup] }
   expect(await annotate(revised)).toContain('1 updated')
   for (const notice of await observe()) {
     expect(notice).toContain('File description — verified')
@@ -4255,6 +4257,64 @@ test('new knowledge checks real fields, command order and mechanism guidance bef
   expect(alternate).not.toContain('## Flow')
 })
 
+test('main sees a bounded case snapshot beside the board and checks only focus references before a shift', async () => {
+  const root = await scratch('board-focus')
+  await begin(root)
+  const body = '## Goal\nKeep CASE-2 available.\n## Current focus\nKeep CASE-1 until verification. CASE-1, CASE-3 and CASE-99.'
+  await applyText(root, 'board', body)
+  await applyText(root, 'letter', LETTER)
+  const board = (extra = {}) => edit(root, { name: 'board', ...extra })
+  const numbered = await board({ numbered: true })
+  const before = await board()
+  expect(await readdir(join(root, '.shift'))).not.toContain('cases')
+  const cli = (...args: string[]) =>
+    JSON.parse(
+      execFileSync('bun', [join(import.meta.dir, '../../../workspace/cli.mjs'), 'case', ...args, '--json'], {
+        cwd: root,
+        encoding: 'utf8',
+        env: { ...outsideTerminalEnv(), HOME: root, USERPROFILE: root },
+      }),
+    )
+  for (const title of ['Prior work', 'Goal only']) cli('create', title, '--status', 'Done')
+  cli('create', 'On hold', '--status', 'Hold')
+  for (let i = 0; i < 6; i++) cli('create', 'In flight ' + i, '--status', 'In Progress', '--description', 'Private details')
+  const hidden = cli('create', 'Archived', '--status', 'In Progress')
+  cli('archive', hidden.id, '--revision', String(hidden.revision))
+  const live = await board()
+  expect(live.startsWith(before)).toBe(true)
+  expect(live).toContain('CASE-4 · In flight 0')
+  expect(live.match(/In flight/g)).toHaveLength(5)
+  expect(live).toContain('+1 more')
+  expect(live).not.toMatch(/Prior work|On hold|Private details|Archived/)
+  expect(await board({ numbered: true })).toBe(numbered)
+  expect(await board({ section: 'Current focus' })).not.toContain('In flight')
+  const p = await project(root)
+  const review = await prepareShift(p)
+  expect(review).toContain('Current focus mentions closed cards CASE-1.')
+  expect(review).not.toMatch(/CASE-2|CASE-3|CASE-99|In flight/)
+  const accepted = await acceptShift(p, { input: { after: 'continue', review: 'updated' }, sessionId: 'first', at: 1 })
+  if ('deny' in accepted) throw Error(accepted.deny)
+  const delivered = await settleShift(p, { shift: accepted.shift, before: 100, after: 10, carried: true })
+  const text = delivered.note.context
+  expect(text.indexOf('CASE-4 · In flight 0')).toBeGreaterThan(text.indexOf('</shift-record>'))
+  expect(text.match(/case snapshot/g)).toHaveLength(1)
+  expect(native.latest(root)?.files.board?.trim()).toBe(body)
+  cli('edit', 'CASE-4', '--revision', '1', '--status', 'Done')
+  const restored = await resumeShift(await project(root))
+  expect(restored.prompt).not.toContain('In flight 0')
+  expect(restored.prompt).toContain('In flight 5')
+  expect(await board({ numbered: true })).toBe(numbered)
+  const repeated =
+    '## Goal\nKeep tests.\n## Current focus\n---\n_CASE-1_ and prefix_CASE-4\n---\n## Current focus\n__CASE-2__ and **CASE-3**.\n~~~\nCASE-4\n~~~'
+  await applyText(root, 'board', repeated)
+  expect(await prepareShift(await project(root))).toContain('closed cards CASE-1, CASE-2.')
+  await rm(join(root, '.shift/cases'), { recursive: true })
+  await writeFile(join(root, '.shift/cases'), 'unavailable')
+  expect((await board()).trim()).toEndWith(repeated)
+  expect(await prepareShift(await project(root))).not.toContain('mentions closed cards')
+  expect((await resumeShift(await project(root))).prompt).toContain(LETTER)
+}, 30000)
+
 test('helpers read selected cases and epics without receiving a case editor or a private board', async () => {
   const root = await scratch('helper-cases')
   await begin(root)
@@ -4588,6 +4648,13 @@ test('source queries use map names and literal paths and separate review from un
   const rev = JSON.parse(cli(draft, binding)).revision
   expect(() => cli(draft, { ...binding, path: key })).toThrow('knowledge name')
   cli([...draft, '--revision', rev], binding)
+  const recheck = ['source', '--recheck', name, binding.section, '--json']
+  const saved = JSON.parse(cli(recheck))
+  expect(saved).toMatchObject({ path: name, reason: binding.reason, sources: [{ path: 'runbook', lines: '1', focus: true }] })
+  expect(() => cli([...recheck, '--from', '-'], binding)).toThrow('Usage')
+  expect(() => cli(['source', '--recheck', name])).toThrow('selections')
+  cli([...recheck, '--revision', saved.revision])
+  expect(() => cli([...recheck, '--revision', saved.revision])).toThrow('changed')
   const results = query(name)
   expect(results).toHaveLength(1)
   expect(results[0]).toMatchObject({ path: name, state: 'match', sources: [{ path: 'runbook' }] })
@@ -4605,7 +4672,11 @@ test('source queries use map names and literal paths and separate review from un
   const pv = JSON.parse(cli(draft, { ...source, path: './' + path })).revision
   cli([...draft, '--revision', pv], source)
   expect(query('./' + path)).toHaveLength(1)
+  const repeat = ['source', '--recheck', './' + path, source.section, '--json']
+  const prior = JSON.parse(cli(repeat)).revision
   await writeFile(join(root, 'runbook'), 'The command changed completely.')
+  expect(() => cli([...repeat, '--revision', prior])).toThrow('changed')
+  expect(() => cli(recheck)).toThrow('selections')
   expect(query('--review', name)).toHaveLength(1)
   expect(query('--review', './runbook')).toHaveLength(2)
   expect(cli(['sources', '--review'])).toContain('Review (2)')
@@ -4614,6 +4685,11 @@ test('source queries use map names and literal paths and separate review from un
   expect(query('--review').map((item: { state: string }) => item.state)).toEqual(['review', 'review', 'unverified'])
   expect(cli(['sources', '--review'])).toContain('Unverified (1)')
   expect(query('--review', mechanismName)[0]).toMatchObject({ path: mechanismName, id: mechanismName, state: 'unverified' })
+  const verified = JSON.parse(cli(repeat))
+  expect(query('--review', path)).toHaveLength(1)
+  cli([...repeat, '--revision', verified.revision])
+  expect(query('--review', path)).toEqual([])
+  expect(query('--review', name)).toHaveLength(1)
   expect(cli(['map', '--help'])).toContain('shift_sizes')
   expect(cli(['records', '--help'])).toContain('sft map')
 }, 30000)

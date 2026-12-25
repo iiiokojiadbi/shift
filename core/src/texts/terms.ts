@@ -2,7 +2,7 @@ import { BOARD_MAX_LINES, BOARD_SECTIONS, GLOSSARY_MAX_LINES, KINDS, KNOWLEDGE_M
 import type { SupportLevel } from '../types'
 import { REVIEW_SCOPE } from './tools'
 
-export const BOARD_FORMAT = `List outcomes under ## ${BOARD_SECTIONS[0]}. Under ## ${BOARD_SECTIONS[1]} keep only active work and conditions that affect other chats. Record results on the case before removing finished work. No dates, at most ${BOARD_MAX_LINES} lines. Write "none" for empty sections.`
+export const BOARD_FORMAT = `List outcomes under ## ${BOARD_SECTIONS[0]}. Under ## ${BOARD_SECTIONS[1]} explain what matters now and why. Keep conditions that affect other chats. Leave status lists and completed work on the case tracker. No dates, at most ${BOARD_MAX_LINES} lines. Write "none" for empty sections.`
 
 export const GLOSSARY_FORMAT = `In glossary, give each project term a ## heading. Use English labels, one line each. Write Means: with a short definition in the term’s language. Optional fields are Variants:, Avoid: and Where:. For an inferred meaning add Unconfirmed: with a question and remove it after confirmation. Keep terms and variants unique. No dates, at most ${GLOSSARY_MAX_LINES} lines.`
 

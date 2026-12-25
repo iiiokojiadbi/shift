@@ -49,6 +49,7 @@ const labels = {
   doctrine: 'sizeDoctrine',
   continuation: 'sizeContinuation',
   recent: 'sizeRecent',
+  activeCases: 'sizeActiveCases',
   remarks: 'sizeRemarks',
   draft: 'sizeDraft',
   estimate: 'sizeEstimate',

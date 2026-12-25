@@ -352,8 +352,8 @@ function inspectionReport(
     source,
     definition,
     revision: prepared && 'revision' in prepared ? prepared.revision : revision,
-    ...(!focused ? { description: hints.description } : {}),
-    ...(!focused && reviews.has('') ? { descriptionState: 'review', previousDescription } : {}),
+    ...(!focused || prepared ? { description: hints.description } : {}),
+    ...((!focused || prepared) && reviews.has('') ? { descriptionState: 'review', previousDescription } : {}),
     counts: {
       headings: headings.length,
       virtual: positions.filter(p => p.virtual).length,

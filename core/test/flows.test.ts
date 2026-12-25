@@ -177,6 +177,30 @@ test('the history reads the last shifts, oldest first', async () => {
   expect(await shiftHistory(store, 2, DIR)).toBe('No earlier saved shifts.')
 })
 
+test('restore separates earlier descriptions and instructions from the matching letter', async () => {
+  const store = await project({ [`${R}/settings.toml`]: 'schema_version = 4\n[history]\nfull = 2\nbrief = 3' })
+  const letters = [
+    ['Checked export. Kept the existing format.', 'Start export.'],
+    ['Tested recovery. The copy restored correctly.', 'Retry the old step.'],
+    ['Verified delivery. No retry needed.', 'Check the receipt.'],
+  ] as const
+  for (const [i, [opening, next]] of letters.entries()) {
+    store.files.set(`${R}/letter`, LETTER.replace('fixing tests', opening + '\n\nProcess log ' + i).replace('claude plugin test', next))
+    const shift = await accepted(store, AT + i)
+    await settleShift(store, { shift, before: 100, after: 10, carried: true })
+  }
+  const { prompt = '', restored } = await resumeShift(store)
+  expect(prompt).toContain('historical context only')
+  expect(prompt).toContain(DIR + ' · ' + letters[0][0])
+  expect(prompt).not.toContain('Process log 0')
+  expect(prompt).toContain('<previous_letter shift="s-0000000000000002">')
+  expect(prompt.indexOf('Retry the old step.')).toBeGreaterThan(prompt.indexOf('historical context only'))
+  expect(prompt.indexOf('</shifts>')).toBeLessThan(prompt.indexOf(`<letter shift="${restored}">`))
+  expect(prompt.split(letters[2][0])).toHaveLength(2)
+  expect(prompt).toContain('Check the receipt.')
+  expect((await readSaved(store, DIR)).files.letter).toContain('Start export.')
+})
+
 test('resume restores the saved letter last', async () => {
   const store = await project()
   expect((await resumeShift(store)).text).toContain('No shifts')

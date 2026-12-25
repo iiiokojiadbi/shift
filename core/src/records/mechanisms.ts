@@ -6,7 +6,7 @@ import type { Project } from '../project/load'
 import { keepRecordsOut } from '../project/privacy'
 import { annotationNotice } from './annotations'
 import { agentName, recordFile } from './names'
-import { hasSourceProof, type ReadRange, saveSources, sourceNotice, sourceReports } from './sources'
+import { existingBinding, hasSourceProof, type ReadRange, saveSources, sourceNotice, sourceReports } from './sources'
 import { checkKnowledge, isMechanism, mechanismSources } from './validation'
 
 export type MechanismStatus = {
@@ -71,24 +71,13 @@ export async function verifyMechanism(project: Project, raw: Record<string, unkn
   if (!text) throw Error('Save the mechanism before inspecting it.')
   const entry = await request(project, path, text)
   if (await hasSourceProof(project, path)) {
-    const row = (await sourceReports(project, path, false, text)).find(item => !item.section)
-    if (!row || row.sources.some(target => target.lines && !['match', 'moved'].includes(target.state)))
-      throw Error('Check the current source selections with sft sources and preview them again with sft source.')
-    const sources = row.sources.map(({ path, lines, currentLines, symbol, pointer, section, focus }) => ({
-      path,
-      ...(lines && { lines: currentLines }),
-      ...(symbol && { symbol }),
-      ...(pointer && { pointer }),
-      ...(section && { section }),
-      ...(focus && { focus }),
-    }))
-    const draft = { path, reason: row.reason, sources }
+    const draft = await existingBinding(project, path, '', text)
     if (raw.action === 'inspect') {
       const preview = await saveSources(project, draft)
       return (
         preview.revision +
         '\n' +
-        JSON.stringify({ name: raw.name, reason: row.reason, sources }) +
+        JSON.stringify({ name: raw.name, reason: draft.reason, sources: draft.sources }) +
         '\nReview the explanation and repeat its verification before confirming.'
       )
     }

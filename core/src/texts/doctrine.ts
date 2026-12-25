@@ -29,7 +29,7 @@ A file description says what the file covers and when to open it. For a section,
 
 - Skip hints when the headings already give a clear route. Keep helpful words from an existing hint. Never edit the generated map or add Shift markup to project files.
 - Example: check the passage and its prior hint with ${RECORD_TOOL}(action="prepare", path="docs/example.md", sections=["Checks"]). Include related headings together, including nested ones. Use path alone for a description without the source. Add full=true for the entire file.
-- Save with action="annotate", the same path, section="Checks" in this example, the returned h- revision and your hint as replacement. For several hints on a file, prepare and save them together. Ordinary reads and save receipts do not authorize a new hint.
+- Save with action="annotate", the same path, section="Checks" in this example, the returned h- revision and your hint as replacement. To update the description alongside section hints, include a hint without a section in the same targets entry. Ordinary reads and save receipts do not authorize a new hint.
 - After editing a mapped file, inspect pending hints or prepare known targets directly. Keep useful terms from prior hints. Prepare again after a conflict. Shift checks for changes regardless of how you read a file. If a hint is flagged, compare it with the current source before relying on it. A notice calls for judgment, not a mandatory rewrite.
 
 A hint points to a passage. If every task needs the exact wording of a rule, action="pin" can put the passage itself on the map. For a long log, action="selective" can limit the headings shown at startup. Before either action, creating virtual sections or reviewing ambiguous matches, open ${GUIDE_TOOL}(section="docs"). Use line edits for MDX and plain text.`
@@ -52,7 +52,7 @@ With the workspace CLI, run sft docs check for local links, heading paths and fe
 
 ### Prepare nested hints, virtual sections and pins
 
-For related hints, name every target in one ${RECORD_TOOL}(action="prepare", path="docs/auth.md", sections=["Users", "Users → Refresh"]). A parent covers its children but need not show their hints. Listing both returns the shared text once and reports both hints. For the file description alone omit sections. Check previousDescription if present.
+For related hints, name every target in one ${RECORD_TOOL}(action="prepare", path="docs/auth.md", sections=["Users", "Users → Refresh"]). A parent covers its children but need not show their hints. Listing both returns the shared text once and reports both hints. Section preparation also shows the file description. If you know the file, save its description alongside a named section hint in the same targets entry. For the file description alone omit sections. Check previousDescription if present.
 
 Before replacing a hint, check its current wording or unverified text against the source. Keep search terms that still help. If a later target is fully covered by the current preparation and only its hint details are missing, use ${RECORD_TOOL}(action="inspect", path="docs/auth.md", sections=["Users → Refresh"]). Save related hints together with the original h-, not the inspection revision. Prepare again after a save, change or conflict, or if the source or necessary context is missing. Ordinary reads and save receipts do not authorize new hints.
 
@@ -124,7 +124,7 @@ After saving, inspect the record. Example: ${RECORD_TOOL}(action="inspect", name
 
 Check unresolved ↳ links affected by your edits or advice you plan to use. Inspect with sft links --review, then sft links --review PATH, or shift_setup() without the CLI. Read the topic and check why each link belongs there. Correct stale advice separately. Repair the route or remove only an obsolete link by ID. A branch switch or lost access can hide a valid target. If blocked, record the reason and what would let you check again.
 
-With the optional CLI, use sft link --help for topic links. sft sources PATH shows claims tied to a changed source. Use sft source --help to bind an explanation to the code that supports it. Reserve "focus":true for up to three precise starting points. A changed binding asks for a review; it does not mean the explanation is false. An unchanged binding does not prove it is still true.`
+With the optional CLI, use sft link --help for topic links. sft sources PATH shows claims tied to a changed source. Use sft source --help to bind an explanation to code. Preview saved selections with sft source --recheck PATH [SECTION]. Verify the claim before repeating with --revision REV. Reserve "focus":true for up to three precise starting points. A changed binding asks for a review; it does not mean the explanation is false. An unchanged binding does not prove it is still true.`
 
 const TRACK_WORK = `## Before you move on
 
@@ -136,7 +136,7 @@ An idea is a possibility to explore later. Use sft idea. ${CASE_READING} When de
 
 export const LETTER_FORMAT = `Use four ## headings. Write "none" for empty sections.
 
-- **${LETTER_SECTIONS[0]}:** open with 2–3 short sentences on results and evidence in one paragraph (up to ${ABOUT_MAX} characters). This becomes the history description.
+- **${LETTER_SECTIONS[0]}:** the opening paragraph becomes the history description. In 2–3 short sentences (up to ${ABOUT_MAX} characters), give the task, result and key decision. Put evidence and running processes in later paragraphs. Save next steps for Next.
 - **${LETTER_SECTIONS[1]}:** ${NEXT_CONTENT}, with the case ID if applicable.
 - **${LETTER_SECTIONS[2]}:** what is still a hypothesis or has not been checked.
 - **${LETTER_SECTIONS[3]}:** constraints or details you cannot afford to lose.

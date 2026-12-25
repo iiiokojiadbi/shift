@@ -126,7 +126,13 @@ export const commands = {
     Infinity,
     'sources src/auth.ts package.json',
   ],
-  source: ['--from FILE [--revision REV]', 'Preview a source binding and confirm after verification', 0, 0, 'source --from -'],
+  source: [
+    '(--from FILE | --recheck PATH [SECTION]) [--revision REV]',
+    'Preview a source binding and confirm after verification',
+    0,
+    2,
+    'source --from -',
+  ],
   links: ['[LINK-ID|NAME|PATH] [--review]', 'Inspect one link or list knowledge links', 0, 1, 'links k-12'],
   link: [
     'KNOWLEDGE TOPIC TARGET [SECTION]',
@@ -154,7 +160,7 @@ export function optionsFor(key) {
   if (key === 'links') return ['review']
   if (key === 'annotations') return ['glossary', 'review', 'after']
   if (key === 'sources') return ['focus', 'review']
-  if (key === 'source') return ['from', 'revision']
+  if (key === 'source') return ['from', 'recheck', 'revision']
   if (key === 'docs review') return ['from', 'search']
   if (key === 'docs confirm') return ['from', 'reflow', 'revision']
   if (key === 'backup revert') return ['revision']
@@ -217,6 +223,7 @@ const hints = {
   uncheck: '     Reopen a criterion.',
   delete: '      Delete the numbered item.',
   previous: 'PREFIX   Refuse if the current prefix has changed.',
+  recheck: '       Reuse the saved reason and selections for this claim. Give the exact section if bound.',
   reflow: 'TITLE   Recheck one plain Markdown paragraph using the earlier document supplied with --from.',
   reply: 'NUMBER   Quote this comment by its one-based number. Also pass --revision.',
   revision: 'REV   Use the revision you read. On conflict, read again and merge your changes.',
@@ -319,6 +326,7 @@ const examples = {
     'Select one of pointer, symbol, section or lines per source. Omit for the entire file. Use sources: [] to remove a binding.',
     'Mark up to three precise selections with "focus":true for navigation from a mechanism or a knowledge or document section.',
     'Use a knowledge name or path for the claim. Nested source paths always name files.',
+    'For an existing binding use sft source --recheck docs/setup.md "Setup → Install". Use --from for changed selections or a new reason.',
     'Verify the whole claim and repeat with --revision REV. A match only compares evidence. Saving replaces the entire source list.',
   ],
   'docs mentions': [

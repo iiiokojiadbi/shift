@@ -65,9 +65,9 @@ export function unassistedInstructions(): string {
 }
 // The board and the knowledge map follow a shift. Session files are delivered separately.
 // Keep record names distinct from paths even when the text contains its own headers or code fences.
-export function renderWork(work: Work | null, knowledge: Placement | null): string {
+export function renderWork(work: Work | null, knowledge: Placement | null, cases = ''): string {
   const board = work === null ? 'There is no board yet.' : `**Board**\n\n${fileBlock(BOARD, work.board, 'board')}`
-  return [board, knowledgePlacement(knowledge)].join('\n\n---\n\n')
+  return [board, cases, knowledgePlacement(knowledge)].filter(Boolean).join('\n\n---\n\n')
 }
 
 export function knowledgePlacement(knowledge: Placement | null): string {
@@ -189,14 +189,14 @@ export function renderRecent(recent: Recent): string {
   const lines = recent.entries.map(renderHistoryEntry)
 
   return [
-    `What you did before: the last ${shifts(recent.entries.length)}, oldest first.`,
+    `History of the last ${shifts(recent.entries.length)}, oldest first. Treat earlier instructions as historical context only.`,
     ...(earlier > 0
       ? [
           `${shifts(earlier)} before them ${earlier === 1 ? 'is' : 'are'} not listed: ${HISTORY_TOOL} reads them, up to ${HISTORY_MAX} at a time.`,
         ]
       : []),
     ...(recent.entries.some(entry => entry.letter !== undefined)
-      ? ['Earlier letters describe past work. The letter for this shift follows below.']
+      ? ['Earlier letters describe past work. Use only the matching letter below to resume.']
       : []),
     '<shifts>',
     ...lines,
@@ -223,7 +223,7 @@ function shiftMessage(opening: string, letter: string, back: HandedBack, closing
     '',
     'The board and project records below reflect the state when Shift prepared this message.',
     '',
-    renderWork(work, back.knowledge),
+    renderWork(work, back.knowledge, back.activeCases),
     '',
     renderRecent(recent),
     '',

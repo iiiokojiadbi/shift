@@ -23,6 +23,7 @@ const labels = {
   doctrine: 'Instructions',
   continuation: 'Continue message',
   recent: 'Recent shifts',
+  activeCases: 'Cases in progress',
   remarks: 'Document remarks',
   draft: 'Working letter',
   estimate: 'Letter estimate (latest completion)',
@@ -259,6 +260,7 @@ export async function contextSizes(
     const letter = draft ?? latest?.files?.[NAMES.letter] ?? ''
     const children: Source[] = []
     if (back.work) children.push({ kind: 'file', path: BOARD, text: back.work.board, target: 'record' })
+    if (back.activeCases) children.push({ kind: 'activeCases', text: back.activeCases })
     const recent: Source = { kind: 'recent', text: renderRecent(back.recent) }
     if (details && back.recent.entries.length) {
       recent.children = back.recent.entries.map(entry => ({

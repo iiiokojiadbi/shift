@@ -1,6 +1,6 @@
 import { addressRows, type MapUpdate, readMap } from '../context/map-reads'
 import { type ContextHost, observeContext } from '../context/observations'
-import { readCases } from '../context/tasks'
+import { activeCases, readCases } from '../context/tasks'
 import { readingPath, workerAccess } from '../documents/access'
 import { addressTargets, knowledgePath, observeAddressSource, unavailableID } from '../documents/addresses'
 import { documentVersion } from '../documents/edits'
@@ -164,6 +164,10 @@ async function readNamed(p: Project, raw: Record<string, unknown>, call: ReadAcc
   }
   const prefix = revision ? revision + '\n' : ''
   const selection = readSelection(text, raw)
+  if (name === 'board' && !raw.numbered && raw.section === undefined && raw.sections === undefined) {
+    const cases = await activeCases(p, call.checkRead)
+    return { path, prefix, text: cases ? selection.body + '\n\n---\n\n' + cases : selection.body }
+  }
   const notice = !raw.numbered && (knowledge || name === 'glossary') ? await readNotice(p, path, text, selection.ranges, worker) : undefined
   return { path, prefix, notice, text: selection.body }
 }

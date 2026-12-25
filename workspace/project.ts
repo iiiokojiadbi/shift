@@ -112,7 +112,7 @@ export async function docsReview(
 }
 export { sourceInventory } from '../core/src/records/mechanisms'
 export { codeMap }
-export { saveSources } from '../core/src/records/sources'
+export { existingBinding, saveSources } from '../core/src/records/sources'
 export { checkDocs } from './docs-check'
 
 export async function protectBackup(root: string) {

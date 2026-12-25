@@ -43,6 +43,7 @@ export type Work = {
 // What a shift hands back beside the letter: the records as they are now, where new knowledge goes, the last shifts,
 // the saved shift ID and the documents with remarks.
 export type HandedBack = {
+  activeCases?: string
   work: Work | null
   knowledge: Placement | null
   recent: Recent

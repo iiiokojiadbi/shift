@@ -13,6 +13,7 @@ import {
   decisionPage,
   docsReview,
   editRecord,
+  existingBinding,
   formatAnnotationPage,
   hintMentions,
   isLinkId,
@@ -97,6 +98,7 @@ export async function execute() {
           'glossary',
           'review',
           'focus',
+          'recheck',
           'history',
           'letters',
           'archive',
@@ -184,8 +186,9 @@ export async function execute() {
   const reflow = key === 'docs confirm' && (rest.length || values.reflow !== undefined || values.revision !== undefined)
   if (reflow && (!rest.length || !values.reflow || !values.revision || !values.from)) throw Error(help(key))
   if (key === 'docs review' && values.from !== undefined && !rest.length) throw Error(help(key))
+  if (key === 'source' && (values.recheck ? !rest.length || values.from !== undefined : rest.length)) throw Error(help(key))
   let selection
-  if ((key === 'docs confirm' && !reflow) || key === 'source' || key === 'idea save') {
+  if ((key === 'docs confirm' && !reflow) || (key === 'source' && !values.recheck) || key === 'idea save') {
     if (!values.from) throw Error('Supply --from FILE or --from -.')
     selection = JSON.parse(await readInput(values.from))
   }
@@ -231,10 +234,13 @@ export async function execute() {
     ].join('\n')
   }
   if (key === 'source') {
-    const result = await saveSources(project, bindingInput(selection), values.revision)
-    if (!values.json && !values.revision && selection.sources.length)
+    const binding = values.recheck ? await existingBinding(project, sourceFilter(rest[0]), rest[1]) : bindingInput(selection)
+    const result = await saveSources(project, binding, values.revision)
+    if (!values.json && !values.revision && binding.sources.length)
       console.error(
-        'Before confirming, verify the whole claim, including examples. A match only means the selected evidence is unchanged. Saving replaces all sources for this claim.',
+        values.recheck
+          ? 'Verify the entire claim against these selections. Repeat with --revision REV only if the reason still applies.'
+          : 'Before confirming, verify the whole claim, including examples. A match only means the selected evidence is unchanged. Saving replaces all sources for this claim.',
       )
     return output(publicClaim(result), values.json)
   }

@@ -155,52 +155,76 @@ async function taskCounts(dir) {
 function readCases(dir, key) {
   const listing = key === 'list' || key === 'archived'
   if (!listing && (typeof key !== 'string' || !/^[A-Z][A-Z0-9]{0,11}-[1-9]\d*$/.test(key))) throw Error('Invalid case ID.')
+  return withCases(dir, listing ? [] : null, (rows, get) => {
+    if (listing) {
+      const result = []
+      for (const { value: row } of rows()) {
+        if (!!row.archived !== (key === 'archived')) continue
+        const { id, kind = 'case', status, title, parent = '' } = row
+        result.push({ id, kind, status, title, parent })
+      }
+      return result
+    }
+    const row = get(key)
+    if (!row) return null
+    const {
+      id,
+      kind = 'case',
+      parent = '',
+      status,
+      title,
+      archived,
+      description,
+      source,
+      sources,
+      criteria,
+      decision,
+      summary,
+      comments,
+    } = row
+    const children =
+      kind === 'epic'
+        ? Array.from(rows())
+            .filter(({ value }) => value.parent === id)
+            .map(({ value }) => value.id)
+        : undefined
+    return { id, kind, parent, status, title, archived, description, source, sources, criteria, decision, summary, comments, children }
+  })
+}
+
+function withCases(dir, missing, read) {
   privateDirectory(dir, false)
   const path = join(dir, 'cases')
   const info = lstatSync(path, { throwIfNoEntry: false })
-  if (!info) return listing ? [] : null
+  if (!info) return missing
   if (!info.isDirectory()) throw Error('Invalid case store.')
   const db = openStore(path, true, { create: false })
   try {
-    return readStore(db, transaction => {
-      const rows = () => db.getRange({ start: 'case/', end: 'case0', transaction })
-      if (listing) {
-        const result = []
-        for (const { value: row } of rows()) {
-          if (!!row.archived !== (key === 'archived')) continue
-          const { id, kind = 'case', status, title, parent = '' } = row
-          result.push({ id, kind, status, title, parent })
-        }
-        return result
-      }
-      const row = db.get('case/' + key, { transaction })
-      if (!row) return null
-      const {
-        id,
-        kind = 'case',
-        parent = '',
-        status,
-        title,
-        archived,
-        description,
-        source,
-        sources,
-        criteria,
-        decision,
-        summary,
-        comments,
-      } = row
-      const children =
-        kind === 'epic'
-          ? Array.from(rows())
-              .filter(({ value }) => value.parent === id)
-              .map(({ value }) => value.id)
-          : undefined
-      return { id, kind, parent, status, title, archived, description, source, sources, criteria, decision, summary, comments, children }
-    })
+    return readStore(db, transaction =>
+      read(
+        () => db.getRange({ start: 'case/', end: 'case0', transaction }),
+        id => db.get('case/' + id, { transaction }),
+      ),
+    )
   } finally {
     db.close()
   }
+}
+
+// Preparation only checks the references in the authored focus. A board
+// preview needs a small sample of titles, never the cards or their comments.
+function boardCases(dir, references) {
+  return withCases(dir, null, (rows, get) => {
+    if (references) return references.filter(id => get(id)?.status === 'Done')
+    const active = []
+    let total = 0
+    for (const { value: row } of rows()) {
+      if (row.archived || row.status !== 'In Progress') continue
+      total++
+      if (active.length < 5) active.push({ id: row.id, title: row.title })
+    }
+    return { active, total }
+  })
 }
 
 export async function archiveCall(path, raw) {
@@ -217,6 +241,7 @@ export async function archiveCall(path, raw) {
   requireReady(dirname(path))
   if (raw?.action === 'backup-status') return raw.retry ? retryIfNeeded(dirname(path)) : report(dirname(path))
   if (raw?.action === 'case-read') return readCases(dirname(path), raw.key)
+  if (raw?.action === 'board-cases') return boardCases(dirname(path), raw.references)
   if (raw?.action === 'task-counts') return taskCounts(dirname(path))
   if (raw?.action === 'asset-list') {
     const root = realpathSync(dirname(dirname(path)))

@@ -114,10 +114,10 @@ Another agent in the same working tree can follow the hint from its own map, wit
 
 ## What carries forward
 
-- The **board** gives the stage goals and current shared focus. The current **letter** gives the agent's next step, what remains to verify and what to hold.
+- The **board** gives the stage goals and the reasons for the current focus. A separate [snapshot of work in progress](records.md#board-and-project-tasks) shows card status without assigning priority. The current **letter** gives the agent's next step, what remains to verify and what to hold.
 - At startup and after each shift, the main agent sees one line of **task counts** in its context. For example, `Cases · To Do 3 · Hold 2 · In Progress 1 | Idea groups 4`. Each active case or epic counts once. Done and archived cards are excluded. An idea group counts once regardless of its points. The totals are a snapshot. Use `sft case list` or `sft idea list` for current details.
 - The [documentation map](#use-shadow-docs) points to project docs and local lessons. Every new main chat receives the user decisions it needs from `decisions`, along with the **glossary**. In [Decisions](workspace.md#edit-documentation-and-user-decisions), choose `main`, `all` or `worker` for each group of permanent decisions. New groups and groups without a recipient default to `all`.
-- By default, the agent receives the current letter and nine earlier descriptions. It can read the full records of any retained shift by ID. Change `[history] full` and `brief` for a different window.
+- By default, the agent receives the current letter and nine earlier descriptions. Older descriptions and letters provide historical context. Resume from the matching letter after checking the latest request and actual results. The agent can read the full records of any retained shift by ID. Change `[history] full` and `brief` for a different window.
 
 Current internal records are Markdown in `.shift/history.db`, alongside the saved shifts. Shift keeps this directory private by default. The agent can replace a line range, an exact passage or a complete record at its current revision. A temporary Markdown draft supports longer edits. Project documentation stays in its own files. [Records and settings](records.md)
 

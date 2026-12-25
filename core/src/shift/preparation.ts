@@ -2,6 +2,7 @@ import { measuredThreshold } from '../context/hint'
 import { pendingLinks } from '../context/link-notices'
 import type { MapUpdate } from '../context/map-reads'
 import { reviewTargets } from '../context/suggestions'
+import { reviewFocus } from '../context/tasks'
 import { workerAccess } from '../documents/access'
 import { mapInventory } from '../documents/entries'
 import { shadowInventory } from '../documents/scan'
@@ -114,6 +115,7 @@ export async function prepareShift(p: Project, reading?: () => Promise<Reading>,
   else {
     const board = await p.store.read(`${p.root}/${BOARD}`).catch(() => null)
     lines.push(`Board: ${board === null ? 'missing or unavailable' : board.trim() === EMPTY_BOARD.trim() ? 'empty' : 'present'}.`)
+    if (board) lines.push(await reviewFocus(p, board))
     const inventory = p.settings.docs.sources.length ? await shadowInventory(p, 'review').catch(() => undefined) : undefined
     lines.push(await documents(p, inventory).catch(() => 'Document check unavailable.'))
     const links = await pendingLinks(p, inventory?.snapshot, update).catch(() => 'Knowledge link check unavailable.')

@@ -56,8 +56,9 @@ export async function sourceReports(
   path?: string | ReadonlySet<string>,
   cli = false,
   expectedText?: string,
-  navigation?: { point?: string },
+  selection?: { point?: string } | { claimSection: string },
 ): Promise<SourceReport[]> {
+  const navigation = selection && !('claimSection' in selection) ? selection : undefined
   const entries = await index(p)
   if (!entries.length) return []
   const visible = claimAccess(p)
@@ -65,6 +66,7 @@ export async function sourceReports(
   const paths = typeof path === 'string' ? new Set([path]) : path
   const selected = []
   for (const entry of entries) {
+    if (selection && 'claimSection' in selection && (entry.path !== path || entry.section !== selection.claimSection)) continue
     if (navigation && (!navigationOwner(p, entry.path, entry.section) || !entry.sources.some(s => s.focus))) continue
     if (paths?.size && !paths.has(entry.path) && !(cli && entry.sources.some(s => paths.has(s.path)))) continue
     if (entry.path.startsWith('case:') ? !cli || !!navigation : !(await visible(entry.path))) continue
@@ -74,6 +76,23 @@ export async function sourceReports(
   return selected.length
     ? archiveCall(p, { action: 'source-report', selected, expectedText, point: navigation?.point, settings: p.settingsText })
     : []
+}
+
+// Reuse only visible declarations. A lost line anchor cannot safely be
+// reconstructed from its former number, even if that number still exists.
+export async function existingBinding(p: Project, path: string, section = '', expectedText?: string): Promise<Binding> {
+  const [row] = await sourceReports(p, path, path.startsWith('case:'), expectedText, { claimSection: section })
+  if (!row || row.sources.some(target => target.lines && (!target.currentLines || !['match', 'moved'].includes(target.state))))
+    throw Error('Check the current source selections with sft sources and preview them again with sft source --from FILE.')
+  const sources = row.sources.map(({ path, lines, currentLines, symbol, pointer, section, focus }) => ({
+    path,
+    ...(lines && { lines: currentLines }),
+    ...(symbol && { symbol }),
+    ...(pointer && { pointer }),
+    ...(section && { section }),
+    ...(focus && { focus }),
+  }))
+  return { path, section, reason: row.reason, sources }
 }
 
 export async function saveSources(p: Project, binding: Binding, revision?: string) {

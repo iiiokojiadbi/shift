@@ -1,3 +1,4 @@
+import { activeCases } from '../context/tasks'
 import { docsReport } from '../documents/upkeep'
 import { ABOUT_MAX, HOLD, LETTER, LETTER_SECTIONS, NAMES } from '../layout'
 import { formatK, frontmatter, openingParagraph, sections } from '../markdown'
@@ -138,6 +139,7 @@ export async function resumeShift(
 export async function handBack(project: Project, dir: string, actor?: string, preview = true): Promise<HandedBack> {
   return {
     work: await readRecords(project),
+    activeCases: await activeCases(project),
     knowledge: project.settings.knowledge,
     recent: await recentShifts(project, dir, project.deliveryKey ?? actor, preview),
     dir,

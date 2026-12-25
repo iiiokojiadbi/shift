@@ -55,6 +55,7 @@ export default {
   sizeSession: 'Session instructions and records',
   sizeDoctrine: 'Instructions',
   sizeContinuation: 'After a shift',
+  sizeActiveCases: 'Cases in progress',
   sizeRecent: 'Previous shifts',
   sizeRemarks: 'Document remarks',
   sizeDraft: 'Working letter',

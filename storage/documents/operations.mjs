@@ -198,7 +198,10 @@ export function shadowOperation(history, store, r) {
       throw Error('Update and restart Shift, then use prepare before saving a hint or pin.')
     if (!title) {
       if (lines) throw Error('Supply a virtual section title with lines.')
-      if (scope && value) throw Error('Prepare with path alone for a description or full=true to include the whole file.')
+      // A range preparation also covers the file description in a combined
+      // batch. A missing section on a single edit must not change the file label.
+      if (scope && value && !r.hints?.some(edit => edit.section && edit.text?.trim() && !edit.lines))
+        throw Error('Include a prepared section hint or prepare with path alone for a description.')
       next.description = value
     } else {
       if (!title.trim() || title.trim() !== title || (lines && /<!--|\\$/.test(title))) throw Error('Invalid section title.')

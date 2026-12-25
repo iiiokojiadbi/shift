@@ -55,6 +55,7 @@ export default {
   sizeSession: 'Инструкции и записи',
   sizeDoctrine: 'Инструкция Shift',
   sizeContinuation: 'После сдвига',
+  sizeActiveCases: 'Дела в работе',
   sizeRecent: 'Предыдущие сдвиги',
   sizeRemarks: 'Замечания к документации',
   sizeDraft: 'Рабочее письмо',
