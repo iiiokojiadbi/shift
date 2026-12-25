@@ -1071,7 +1071,7 @@ test('Shadow Docs keeps Git clean and fences private annotations by source, revi
     expect(await map()).not.toMatch(/alias.md|hard.md/)
     for (const name of ['alias', 'hard', 'private', 'hidden']) {
       const target = 'documentation/' + name + '.md'
-      const denied = { deny: 'Error: ' + SHADOW_PATH_ERROR }
+      const denied = { deny: SHADOW_PATH_ERROR }
       expect(await worker('shift_read', { path: target })).toEqual(denied)
       const numbered = { path: target, numbered: true }
       expect(await worker('shift_read', numbered)).toEqual(denied)
@@ -1895,13 +1895,25 @@ test('knowledge link review distinguishes a new break from an old one after a ma
     expect(notice).toContain('Knowledge links unresolved: ' + second)
     expect(notice).toContain('Knowledge links resolve again: ' + first)
   }
+  expect(now.note).toContain('sft links ' + second)
   expect(worker!.notice).not.toContain('sft links')
   expect((await currentMap(await project(root), prints)).note).toBe('')
   expect((await readWorkerContext(await project(root), worker!.watch))!.notice).toBe('')
   await refresh(false)
   for (let i = 0; i < 2; i++) expect(await prepare()).toContain('1 unresolved, 1 new since startup')
   const warning = 'Unresolved knowledge links: ' + second
-  expect(await edit(root, { name, section: topic })).toContain(warning)
+  const warned = await edit(root, { name, section: topic })
+  expect(warned).toContain(warning)
+  expect(warned).toContain('shift_read(link="' + second + '")')
+  expect(await edit(root, { link: second })).toContain('Missing or ambiguous document section')
+  expect(await edit(root, { link: first })).toContain('Resolved')
+  for (const extra of [{ name }, { case: 'list' }, { annotation: 'review' }, { reads: [{ name }] }, { link: 'k-xyz' }])
+    expect(
+      await map.run(
+        { link: second, ...extra },
+        main(() => project(root)),
+      ),
+    ).toHaveProperty('deny')
   expect(await edit(root, { name, section: nested })).toContain(warning)
   expect(await edit(root, { name, section: 'Other' })).not.toContain(warning)
   expect(await edit(root, { name, sections: [topic, 'Other'] })).toContain(warning)
@@ -1923,12 +1935,68 @@ test('knowledge link review distinguishes a new break from an old one after a ma
     })
   expect(cli('--review')).toContain(path + ' · links: 1 · topics: 1')
   expect(cli('--review', path)).toContain(second)
+  expect(cli('--review', second)).toEqual(cli(second))
+  expect(cli(second)).toContain(name)
+  expect(cli('--review', first)).toContain(first + ' resolves')
+  expect(cli('--review', 'k-dead')).toContain('Unknown knowledge link')
+  expect(cli('--review', 'docs/another.md')).toContain('No knowledge links match')
+  expect(JSON.parse(cli('--review', first, '--json'))).toEqual([])
+  expect(JSON.parse(cli('--review', second, '--json'))).toEqual([expect.objectContaining({ id: second, file, document: path })])
   expect(cli('--review', name)).not.toContain(first + ' ')
   expect(JSON.parse(cli('--review', '--json'))).toEqual(JSON.parse(cli('--json')).filter((row: { problem: string }) => row.problem))
   await changeLink(await project(root), 'remove', { id: second })
   expect(await prepare()).not.toContain('Knowledge links:')
   expect(cli('--review')).toContain('No unresolved knowledge links.')
   expect((await currentMap(await project(root), prints)).note).not.toContain('resolve again')
+}, 20000)
+
+test('link commands accept map names at both ends and match dotted paths even after removal', async () => {
+  const { root, file, path, write } = await addressing('link-names', 'docs/k-12.md')
+  await write('# Guide\n## Check')
+  await applyText(
+    root,
+    'experience:build',
+    '---\nkind: experience\nabout: Build fails.\n---\n# Build tools\n## Build\n<!-- shift:summary Build fails. -->\n\n### Failed\n**Why.** Cache.\n**Do.** Retry.',
+  )
+  await applyText(
+    root,
+    'runbook:checks',
+    '---\nkind: runbook\nabout: Run checks.\n---\n# Guide\n## Use\n<!-- shift:summary Check a task. -->\nRun it.',
+  )
+  const cli = (...args: string[]) =>
+    execFileSync('bun', [join(import.meta.dir, '../../../workspace/cli.mjs'), ...args], {
+      cwd: root,
+      encoding: 'utf8',
+      env: { ...outsideTerminalEnv(), HOME: root, USERPROFILE: root },
+    })
+  const from = '.shift/knowledge/experience-build.md'
+  const to = '.shift/knowledge/runbook-checks.md'
+  const add = (a: string, b: string, section: string) => JSON.parse(cli('link', a, 'Build', b, section, '--json'))
+  const topic = add('experience:build', 'runbook:checks', 'Use')
+  expect(topic).toMatchObject({ file: from, document: to })
+  expect(add(from, to, 'Use')).toEqual(topic)
+  const doc = add('experience:build', './' + path, 'Check')
+  expect(add(from, path, 'Check')).toEqual(doc)
+  expect(JSON.parse(cli('links', '--json'))).toHaveLength(2)
+  expect(cli('links', './' + path)).toEqual(cli('links', path))
+  expect(cli('links', topic.id)).toContain('runbook:checks')
+  expect(await edit(root, { link: topic.id })).toContain('experience:build → Build')
+  const escaped = 'traps:a%09b'
+  const key = 'knowledge/traps-a\tb.md'
+  native.query(root, { action: 'working-write', changes: { [key]: { text: TRAPS, revision: '' } } })
+  const legacy = cli('link', '.shift/' + key, 'Edits', path)
+  expect(cli('link', escaped, 'Edits', path)).toEqual(legacy)
+  expect(cli('links', escaped)).toContain(escaped)
+  expect(() => add('experience:absent', path, 'Check')).toThrow('sft map')
+  expect(() => add('mechanism:build', path, 'Check')).toThrow('Mechanisms are standalone')
+  expect(() => add('experience:build', 'docs/../' + path, 'Check')).toThrow('project-relative')
+  await rm(file)
+  for (const args of [[], ['--review'], ['--json'], ['--review', '--json']])
+    expect(cli('links', './' + path, ...args)).toEqual(cli('links', path, ...args))
+  expect(cli('links', '--review', doc.id)).toContain('Missing or inactive document')
+  expect(cli('links', '--review', escaped)).toContain(JSON.parse(legacy).id)
+  expect(() => cli('links', './')).toThrow('project-relative')
+  expect(() => cli('links', './/etc/file.md')).toThrow('project-relative')
 }, 20000)
 
 test('a knowledge read checks only linked Shadow documents and skips the scan for a runbook target', async () => {
@@ -1989,7 +2057,13 @@ test('knowledge link notices respect helper visibility and recover after a missi
   await rm(file)
   const missing = await readWorkerContext(await project(root), context!.watch, profile)
   expect(missing?.notice).toContain('Knowledge links unresolved: ' + id)
-  expect(missing?.notice).not.toMatch(/shift_setup|sft links/)
+  expect(missing?.notice).not.toMatch(/shift_setup|sft links|shift_read/)
+  const detail = async (link: string) =>
+    registerSub(await project(root)).run(
+      TOOLS.find(row => row.name === 'shift_read')!,
+      { link },
+    )
+  expect(await detail(id)).toMatchObject({ result: expect.stringContaining(path) })
   const read = async () =>
     await registerSub(await project(root)).run(
       TOOLS.find(row => row.name === 'shift_read')!,
@@ -2001,6 +2075,8 @@ test('knowledge link notices respect helper visibility and recover after a missi
   await writeFile(settings, '[docs]\ndirs=[]\nshadow=["docs"]\nexclude=["' + path + '"]\n')
   const hidden = await readWorkerContext(await project(root), missing!.watch, profile)
   expect(hidden?.notice).not.toContain(id)
+  expect(await detail(id)).toEqual({ deny: 'Knowledge link unavailable.' })
+  expect(await detail(id)).toEqual(await detail('k-ff'))
   expect(await read()).toMatchObject({ result: expect.not.stringContaining(id) })
   await writeFile(settings, initial)
   await write('# Guide')
@@ -4636,6 +4712,12 @@ test('annotation pages continue after a retired ID without consuming the map or 
       cwd: root,
       encoding: 'utf8',
       env: { ...outsideTerminalEnv(), HOME: root, USERPROFILE: root },
+    })
+  expect(cli('annotations', './' + guide, '--json')).toEqual(cli('annotations', guide, '--json'))
+  expect(await edit(root, { ...path, path: '././' + guide, after: '#21' })).toEqual(await edit(root, { ...path, after: '#21' }))
+  for (const bad of ['./', './/file', './docs/../guide.md', 'docs/./guide.md', './C:/x', './docs/\nfile'])
+    expect(await worker.run(read, { ...path, path: bad })).toEqual({
+      deny: 'For "at" supply one project-relative file path, e.g. src/check.ts.',
     })
   const page = JSON.parse(cli('annotations', '--review', '--after', '11', '--json'))
   expect(page.items[0].id).toBe('#12')

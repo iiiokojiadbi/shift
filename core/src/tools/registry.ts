@@ -220,7 +220,7 @@ const ROWS: readonly Row[] = [
         const project = await call.project()
         return { result: await readDocuments(project, call, raw) }
       } catch (error) {
-        return { deny: String(error) }
+        return { deny: error instanceof Error ? error.message : String(error) }
       }
     },
   },

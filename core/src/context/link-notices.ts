@@ -15,6 +15,10 @@ function ids(rows: CheckedLink[]) {
   )
 }
 
+function inspect(id: string) {
+  return `Inspect with sft links ${id} or shift_read(link="${id}").`
+}
+
 // Compare immutable link IDs, not counts. Removal or loss of visibility
 // produces no "restored" event. Only a successfully resolved row can do that.
 export async function observeLinks(project: Project, snapshot: ShadowIndex | undefined, previous?: string[], worker = false) {
@@ -27,7 +31,7 @@ export async function observeLinks(project: Project, snapshot: ShadowIndex | und
       const prior = new Set(previous)
       const lost = broken.filter(row => !prior.has(row.id))
       const returned = links.filter(row => !row.problem && prior.has(row.id))
-      if (lost.length) lines.push(`Knowledge links unresolved: ${ids(lost)}. ${worker ? 'Report to main.' : 'Check sft links --review.'}`)
+      if (lost.length) lines.push(`Knowledge links unresolved: ${ids(lost)}. ${worker ? 'Report to main.' : inspect(lost[0]!.id)}`)
       if (returned.length) lines.push(`Knowledge links resolve again: ${ids(returned)}. Recheck relevance before use.`)
     }
     return { issues, lines }
@@ -67,7 +71,7 @@ export async function linkNotice(
     const { links } = await reviewLinks(project, { select, worker })
     const broken = links.filter(row => row.problem)
     if (!broken.length) return ''
-    return `[Unresolved knowledge links: ${ids(broken)}. Check this advice before use. ${worker ? 'Report to main.' : 'Inspect with sft links --review or shift_setup().'}]\n\n`
+    return `[Unresolved knowledge links: ${ids(broken)}. Check this advice before use. ${worker ? 'Report to main.' : inspect(broken[0]!.id)}]\n\n`
   } catch {
     return '[Knowledge link check unavailable.]\n\n'
   }

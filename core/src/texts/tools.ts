@@ -214,6 +214,7 @@ export const TOOL_TEXTS: Record<string, ToolText> = {
     schema: {
       type: 'object',
       properties: {
+        link: { ...textField, description: 'Use alone to inspect a knowledge link by ID, e.g. "k-12".' },
         case: {
           ...textField,
           description:

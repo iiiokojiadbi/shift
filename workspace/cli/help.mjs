@@ -149,13 +149,13 @@ export const commands = {
     'sources src/auth.ts package.json',
   ],
   source: ['--from FILE [--revision REV]', 'Preview a source binding and confirm after verification', 0, 0, 'source --from -'],
-  links: ['[PATH] [--review]', 'List knowledge links and unresolved headings', 0, 1, 'links .shift/knowledge/runbook-releases.md'],
+  links: ['[LINK-ID|NAME|PATH] [--review]', 'Inspect one link or list knowledge links', 0, 1, 'links k-12'],
   link: [
     'KNOWLEDGE TOPIC TARGET [SECTION]',
     'Suggest a knowledge topic from a document or runbook',
     3,
     4,
-    'link .shift/knowledge/experience-releases.md Releasing .shift/knowledge/runbook-releases.md "Publish the npm release"',
+    'link experience:releases Releasing runbook:releases "Publish the npm release"',
   ],
   unlink: ['LINK-ID', 'Remove a connection without deleting either text', 1, 1, 'unlink k-1'],
   document: [
@@ -315,7 +315,7 @@ export function help(key = '') {
         : 'FILE   Read the description from Markdown. Use - for stdin.'
     if (name === 'revision' && key === 'case comment') return 'N   Only with --reply. Verify the comment number at this revision.'
     if (name === 'review' && key === 'links')
-      return '   Group unresolved links by target. Supply a path or knowledge name for details. JSON keeps individual rows.'
+      return '   Group unresolved links by target. Supply a link ID, path or knowledge name for details. JSON keeps individual rows.'
     if (name === 'review') return '   List marks needing review instead of selecting a path.'
     if (name === 'after') return 'N   Continue after annotation number N in the current results.'
     if (name === 'status') return `STATUS   ${statuses.join(' | ')}`
@@ -375,11 +375,11 @@ const examples = {
     'sft shadow-cleanup --revision REV',
     'Review other markup separately. After interruption, preview again.',
   ],
-  links: ['sft links --review', 'sft links --review docs/guide.md', 'sft links --review --json'],
+  links: ['sft links --review k-12', 'sft links --review', 'sft links --review docs/guide.md', 'sft links --review --json'],
   link: [
-    'Choose exact, unique ## headings. Use sft map --json for full paths. Omit SECTION for the entire target.',
+    'Choose exact, unique ## headings. Use knowledge names and document paths from sft map. Omit SECTION for the entire target.',
     'Connect experience to a runbook, or either kind to a mapped document.',
-    'sft link .shift/knowledge/runbook-releases.md "Prepare the release" docs/development.md Release',
+    'sft link runbook:releases "Prepare the release" docs/development.md Release',
     'Run sft links to check both directions. Adding the same link again returns its existing ID.',
   ],
   'case create': ['sft case create "Verify" --from description.md'],

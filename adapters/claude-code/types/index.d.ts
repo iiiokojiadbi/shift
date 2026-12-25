@@ -139,6 +139,7 @@ declare module 'claude-code' {
     mcp__shift__shift_setup: { section?: 'backup' | 'migration' }
     mcp__shift__shift_read:
       | { case: string }
+      | { link: string }
       | { annotation: string }
       | { annotation: 'at'; path: string; after?: string }
       | { annotation: 'review'; after?: string }

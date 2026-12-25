@@ -32,7 +32,7 @@ export function normalizeReadInput(name: string, args: Record<string, unknown>) 
   }
   if (name !== 'shift_read') return args
   const { i: _intent, reads, ...single } = args
-  for (const key of ['case', 'name', 'path', 'section', 'annotation', 'after', 'missing']) {
+  for (const key of ['case', 'link', 'name', 'path', 'section', 'annotation', 'after', 'missing']) {
     if (single[key] === '') delete single[key]
   }
   for (const key of ['sections', 'ids']) {
@@ -40,7 +40,10 @@ export function normalizeReadInput(name: string, args: Record<string, unknown>) 
   }
   if (single.partial === false) delete single.partial
   if (single.full === false) delete single.full
-  if (single.numbered === false && (single.ids !== undefined || single.annotation !== undefined || single.case !== undefined))
+  if (
+    single.numbered === false &&
+    (single.ids !== undefined || single.annotation !== undefined || single.case !== undefined || single.link !== undefined)
+  )
     delete single.numbered
   // Preserve every competing selector for the core, including malformed batches.
   if (reads === undefined || (Array.isArray(reads) && !reads.length)) return single

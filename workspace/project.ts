@@ -13,6 +13,7 @@ import { presentedMap } from '../core/src/documents/map-render'
 import { shadowIndex, shadowInventory } from '../core/src/documents/scan'
 import { join as recordPath, loadProject, type Project, readMapped } from '../core/src/index'
 import { BOARD, decisionPaths, GLOSSARY, LETTER, NAMES, recordName, SETTINGS } from '../core/src/layout'
+import { isInside, normalize, stripDotPrefix } from '../core/src/paths'
 import { archiveCall, isSaved, readSaved, savedEntries } from '../core/src/project/archive'
 import { visibleMap } from '../core/src/project/load'
 import { keepRecordsOut } from '../core/src/project/privacy'
@@ -28,11 +29,19 @@ import type { SupportLevel } from '../core/src/types'
 import { mapLabels, mapLinks, type RelatedRows, sessionTargets } from './navigation'
 import { workspaceSettings } from './settings'
 
+export { isLinkId } from '../core/src/documents/links'
 export { recordName, storageName } from '../core/src/layout'
 export { annotationPage, formatAnnotationPage } from '../core/src/records/annotations'
 export function knowledgePath(key: string) {
   const name = knowledgeFile(key)
   return name ? '.shift/' + name : key
+}
+export function linkPath(input: string) {
+  const path = stripDotPrefix(knowledgePath(input))
+  // The link resolver decides whether the document is active and linkable.
+  if (!isInside(path) || normalize(path) !== path || /[\\\0\r\n]|^[a-z]:/i.test(path))
+    throw Error('Use a knowledge name or a project-relative path, e.g. docs/guide.md.')
+  return path
 }
 export function knowledgeLabel(path: string) {
   if (!path.startsWith('.shift/knowledge/') || !path.endsWith('.md')) return path

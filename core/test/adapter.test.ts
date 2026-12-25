@@ -26,6 +26,14 @@ test('address batches preserve partial results when clients populate unused fiel
   expect(normalizeReadInput('shift_read', conflict)).toEqual(conflict)
 })
 
+test('link reads ignore host defaults but retain competing selectors', () => {
+  const input = { link: 'k-af' }
+  expect(normalizeReadInput('shift_read', { ...input, case: '', annotation: '', path: '', reads: [], numbered: false })).toEqual(input)
+  expect(normalizeReadInput('shift_read', { link: '', name: 'map' })).toEqual({ name: 'map' })
+  for (const extra of [{ case: 'list' }, { ids: ['1a'] }, { reads: [{ name: 'map' }] }])
+    expect(normalizeReadInput('shift_read', { ...input, ...extra })).toEqual({ ...input, ...extra })
+})
+
 test('case reads drop empty host defaults and preserve conflicting selectors for rejection', () => {
   const input = { case: 'WORK-42' }
   expect(normalizeReadInput('shift_read', { ...input, full: false, missing: '', annotation: '' })).toEqual(input)

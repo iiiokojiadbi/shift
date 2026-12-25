@@ -4,6 +4,8 @@ import { readCases } from '../context/tasks'
 import { readingPath, workerAccess } from '../documents/access'
 import { addressTargets, knowledgePath, observeAddressSource, unavailableID } from '../documents/addresses'
 import { documentVersion } from '../documents/edits'
+import { reviewLinks } from '../documents/link-review'
+import { isLinkId } from '../documents/links'
 import { addressedReads, mappedSource, readMapped } from '../documents/read'
 import { type HeadingMode, sectionRange, type ShadowHints, shadowMode } from '../markdown'
 import { type Project } from '../project/load'
@@ -227,37 +229,51 @@ async function readAddresses(project: Project, ids: string[], partial: boolean, 
   return blocks
 }
 
+async function readLink(project: Project, call: ReadAccess, id: string) {
+  const { links } = await reviewLinks(project, { worker: call.role === 'worker' || call.subagent, select: row => row.id === id })
+  const link = links[0]
+  if (!link) throw Error('Knowledge link unavailable.')
+  await call.checkRead?.(link.file)
+  await call.checkRead?.(link.document)
+  const label = (path: string) => recordLabel(path, project.settings.files)
+  return [
+    id + ' · ' + (link.problem || 'Resolved'),
+    label(link.file) + ' → ' + link.topic,
+    label(link.document) + (link.section ? ' → ' + link.section : ''),
+  ].join('\n')
+}
+
 export async function readDocuments(project: Project, call: ReadAccess, raw: Record<string, unknown>) {
   const selection = raw.annotation
   const page = selection === 'at' || selection === 'review'
   if (raw.after !== undefined && !page) throw Error('Use after only with annotation="at" or "review".')
-  if (raw.case !== undefined || raw.annotation !== undefined) {
-    const key = raw.case !== undefined ? 'case' : 'annotation'
+  if (raw.link !== undefined || raw.case !== undefined || raw.annotation !== undefined) {
+    const key = raw.link !== undefined ? 'link' : raw.case !== undefined ? 'case' : 'annotation'
     const value = raw[key]
-    const pattern = key === 'case' ? /^(?:list|archived|[A-Z][A-Z0-9]{0,11}-[1-9]\d*)$/ : /^(?:#\d+|annotations|at|review)$/
-    if (
-      typeof value !== 'string' ||
-      !pattern.test(value) ||
-      Object.keys(raw).some(
-        k =>
-          k !== key && raw[k] !== undefined && !(page && key === 'annotation' && (k === 'after' || (k === 'path' && selection === 'at'))),
-      )
-    )
-      throw Error(
-        key === 'case'
-          ? 'Use case alone with list, archived or a case or epic ID.'
-          : 'Use annotation alone with #ID, annotations or review, or use "at" with path.',
-      )
-    if (key === 'case') await call.checkRead?.('.shift/cases/data.mdb')
+    const extra = Object.keys(raw).filter(k => k !== key && raw[k] !== undefined)
     let text: string
-    if (page) {
+    if (key === 'link') {
+      if (typeof value !== 'string' || !isLinkId(value) || extra.length) throw Error('Use link alone with a knowledge link ID, e.g. k-12.')
+      text = await readLink(project, call, value)
+    } else if (key === 'case') {
+      if (typeof value !== 'string' || !/^(?:list|archived|[A-Z][A-Z0-9]{0,11}-[1-9]\d*)$/.test(value) || extra.length)
+        throw Error('Use case alone with list, archived or a case or epic ID.')
+      await call.checkRead?.('.shift/cases/data.mdb')
+      text = await readCases(project, value)
+    } else if (
+      typeof value !== 'string' ||
+      !/^(?:#\d+|annotations|at|review)$/.test(value) ||
+      extra.some(k => !page || (k !== 'after' && !(k === 'path' && selection === 'at')))
+    )
+      throw Error('Use annotation alone with #ID, annotations or review, or use "at" with path.')
+    else if (page) {
       const result = await annotationPage(project, selection, raw.path, raw.after)
       const path = selection === 'at' ? ', path=' + JSON.stringify(raw.path) : ''
       text = formatAnnotationPage(
         result,
         result.next && 'Next: shift_read(annotation="' + selection + '"' + path + ', after="' + result.next + '")',
       )
-    } else text = key === 'case' ? await readCases(project, value) : await readAnnotations(project, value)
+    } else text = await readAnnotations(project, value)
     if (call.host)
       await observeContext(project, call.host, call.subagent ? call.childSession : project.actor, 'shift-read', {
         kind: 'read',

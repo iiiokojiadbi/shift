@@ -1,6 +1,6 @@
 import { sourceAccess, workerAccess } from '../documents/access'
 import { KNOWLEDGE } from '../layout'
-import { isInside, normalize } from '../paths'
+import { isInside, normalize, stripDotPrefix } from '../paths'
 import { archiveCall, hasArchive } from '../project/archive'
 import type { Project } from '../project/load'
 import { keepRecordsOut } from '../project/privacy'
@@ -125,16 +125,14 @@ function summaryLine(p: Project, row: Annotation) {
 
 // This boundary describes a position in the live selection, not a snapshot or a map receipt.
 export async function annotationPage(p: Project, selection: Selection, path?: unknown, after?: unknown) {
-  if (
-    selection === 'at' &&
-    (typeof path !== 'string' || !path.trim() || !isInside(path) || normalize(path) !== path || /[\\\p{Cc}]/u.test(path))
-  )
+  const file = typeof path === 'string' ? stripDotPrefix(path) : undefined
+  if (selection === 'at' && (!file?.trim() || !isInside(file) || normalize(file) !== file || /[\\\p{Cc}]|^[a-z]:/iu.test(file)))
     throw Error('For "at" supply one project-relative file path, e.g. src/check.ts.')
   if (selection === 'review' && path !== undefined) throw Error('Use review without a path.')
   if (after !== undefined && (typeof after !== 'string' || !/^#[1-9]\d*$/.test(after) || !Number.isSafeInteger(Number(after.slice(1)))))
     throw Error('Continue after a positive annotation ID, e.g. "#19".')
   const start = typeof after === 'string' ? Number(after.slice(1)) : 0
-  const rows = await selectedAnnotations(p, selection, typeof path === 'string' ? path : undefined)
+  const rows = await selectedAnnotations(p, selection, file)
   const items: { id: string; review: boolean; line: string }[] = []
   let length = 0
   let next: string | undefined

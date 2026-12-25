@@ -6,6 +6,10 @@ import type { Project } from '../project/load'
 import { agentName } from '../records/names'
 import { shadowShape, shadowTarget } from './shadow'
 
+export function isLinkId(value: string) {
+  return /^k-[0-9a-f]+$/.test(value)
+}
+
 export type KnowledgeLink = { id: string; file: string; topic: string; document: string; section: string }
 export type LinkTarget = { path: string; sections: string[]; addresses?: Map<string, string> }
 

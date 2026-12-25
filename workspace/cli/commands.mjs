@@ -15,8 +15,10 @@ import {
   exportGlossary,
   formatAnnotationPage,
   hintMentions,
+  isLinkId,
   knowledgeLabel,
   knowledgePath,
+  linkPath,
   linkView,
   projectView,
   readableMap,
@@ -334,12 +336,17 @@ export async function execute() {
     result = await openWorkspace(root ? await projects(root) : null, !values['no-open'])
     if (!values.json) return result.url
   } else if (key === 'links') {
-    const { links } = await linkView(project)
-    const path = rest.length ? knowledgePath(rest[0]) : undefined
-    result = links.filter(row => (!values.review || row.problem) && (!path || row.file === path || row.document === path))
+    const [filter] = rest
+    const id = filter !== undefined && isLinkId(filter) ? filter : undefined
+    const path = filter === undefined || id ? undefined : linkPath(filter)
+    const { links } = await linkView(project, false, row => (id ? row.id === id : !path || row.file === path || row.document === path))
+    result = values.review ? links.filter(row => row.problem) : links
+    if (!values.json && filter !== undefined && !links.length)
+      return id ? 'Unknown knowledge link: ' + id + '.' : 'No knowledge links match this path or name.'
     if (values.review && !values.json) {
+      if (id && !result.length) return 'Knowledge link ' + id + ' resolves. Inspect with sft links ' + id + '.'
       if (!result.length) return 'No unresolved knowledge links.'
-      if (!path) {
+      if (!path && !id) {
         const targets = new Map()
         for (const row of result) {
           const group = targets.get(row.document) ?? { count: 0, topics: new Set() }
@@ -376,7 +383,7 @@ export async function execute() {
     const [file, topic, document, section] = rest
     result =
       key === 'link'
-        ? await changeLink(project, 'add', { file, topic, document, section })
+        ? await changeLink(project, 'add', { file: linkPath(file), topic, document: linkPath(document), section })
         : await changeLink(project, 'remove', { id: file })
     if (!values.json && key === 'link') return JSON.stringify({ id: result.id })
   } else if (key === 'decisions') {

@@ -238,24 +238,28 @@ The **Shift** group also lists readable project records. File-backed entries mus
 
 The preview checks the binding again when you open it. A verified move shows the current lines. If the explanation or any dependency needs review, Shift withholds the excerpt and line numbers. Source text stays in the working tree.
 
-For runbook and experience links, the first path supplies a topic. The second path is where its hint appears in the map. Use exact, unique `##` headings. Shadow Docs saves the full heading path, such as `Auth → Users`. Adding that path again for an existing, unambiguous short link preserves the link ID. Omit the last argument to suggest the topic for the whole target. From a runbook you can connect an experience topic to a step or connect a procedure to documentation. Each link is visible from both ends in the workspace.
+For runbook and experience links, the first name supplies a topic. The target is where its hint appears in the map. Use exact, unique `##` headings. Shadow Docs saves the full heading path, such as `Auth → Users`. Adding that path again for an existing, unambiguous short link preserves the link ID. Omit the last argument to suggest the topic for the whole target. From a runbook you can connect an experience topic to a step or connect a procedure to documentation. Each link is visible from both ends in the workspace.
 
 ```sh
-sft link .shift/knowledge/runbook-releases.md "Prepare the release" docs/development.md Release
-sft link .shift/knowledge/experience-releases.md Releasing .shift/knowledge/runbook-releases.md "Publish the npm release"
-sft link .shift/knowledge/experience-build.md Cache .shift/docs/build.md
-sft links .shift/knowledge/runbook-releases.md
+sft link runbook:releases "Prepare the release" docs/development.md Release
+sft link experience:releases Releasing runbook:releases "Publish the npm release"
+sft link experience:build Cache docs/build.md
+sft links runbook:releases
+sft links k-12
+sft links --review k-12
 sft links --review
 sft links --review docs/development.md
 sft links --json
 sft unlink k-1
 ```
 
+Use `sft links k-12` with the ID from a warning to inspect one connection, even after the target returns. With `--review`, text output distinguishes a resolved ID, an unknown ID and an unmatched path. JSON contains only matching rows, so omit `--review` to distinguish a resolved row from an unknown ID. Project paths in `sft link` and `sft links` can start with `./`.
+
 Use `sft links --review` for counts by target, then supply a path or knowledge name to see individual IDs, topics and reasons. With `--json` the result stays an array of individual rows. Each group can include several unrelated reasons to follow a link. Check them separately. A missing or inactive document can be temporarily unavailable.
 
 Use the ID from your own list for removal. Adding the same link twice returns its existing ID. If a file or section disappears, inspect the unresolved connection with `sft links`, add the corrected link and remove the stale one. The metadata stays in the project's private history database.
 
-Run `sft records` to list available names and `sft records BOARD.md` to read one as Markdown. Use `sft glossary` or `sft map` for direct access. Use `sft document runbook:releases "Prepare the release"` to open a knowledge topic. The human-readable map and links show Shift names. `sft document` and `sft links` accept those names and the original storage keys. JSON and saved links retain the keys. Use [annotation queries](records.md#shared-annotations) to find related marks by path or review state. The browser shows logical names for internal records, which can live in the archive without a separate Markdown file. Project documents keep their paths. For the version prepared at a particular time, open a shift or session context.
+Run `sft records` to list available names and `sft records BOARD.md` to read one as Markdown. Use `sft glossary` or `sft map` for direct access. Use `sft document runbook:releases "Prepare the release"` to open a knowledge topic. The human-readable map and links show Shift names. `sft document`, `sft link` and `sft links` accept those names and the original storage keys. JSON and saved links retain the keys. Use [annotation queries](records.md#shared-annotations) to find related marks by path or review state. The browser shows logical names for internal records, which can live in the archive without a separate Markdown file. Project documents keep their paths. For the version prepared at a particular time, open a shift or session context.
 
 Ideas, shifts, session context, the activity log, project records, documents and decisions share a reading column. It stays centered in the window when there is room for the sidebar and adapts to the available space on narrower screens.
 

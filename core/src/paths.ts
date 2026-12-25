@@ -34,6 +34,11 @@ export function normalize(path: string): string | null {
   return parts.join('/')
 }
 
+// Accept a shell-style prefix without resolving interior dots or traversal.
+export function stripDotPrefix(input: string) {
+  return input.replace(/^(?:\.\/)+/, '')
+}
+
 // An absolute path for one the agent gave: absolute as is, else from the root.
 export function resolvePath(root: string, path: string): string {
   return path.startsWith('/') ? path : `${root}/${path.replace(/^\.\//, '')}`
