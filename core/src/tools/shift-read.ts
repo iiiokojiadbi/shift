@@ -16,6 +16,7 @@ import { diskPath, glossaryVersion, projectGlossary } from '../records/location'
 import { readNotice } from '../records/mechanisms'
 import { recordLabel, recordPath } from '../records/names'
 import { recordLines } from '../records/replacement'
+import { renderSources } from '../records/sources'
 import { ownerForSession } from '../records/validation'
 import { resultHeader } from '../texts/tools'
 import { field, parsePath } from './input'
@@ -107,6 +108,15 @@ function readSelection(text: string, raw: Record<string, unknown>) {
 
 // Never return the unfiltered stored map or a worker's unfiltered decisions.
 // Rendered maps are for navigation, not revision-fenced editing.
+type ReadBlock = {
+  path: string
+  text: string
+  prefix?: string
+  notice?: Awaited<ReturnType<typeof readNotice>>
+  heading?: string
+  label?: string
+}
+
 async function readNamed(p: Project, raw: Record<string, unknown>, call: ReadAccess) {
   const worker = call.role === 'worker' || !!call.subagent
   const name = field(raw, 'name')
@@ -164,8 +174,8 @@ async function readNamed(p: Project, raw: Record<string, unknown>, call: ReadAcc
   }
   const prefix = revision ? `${revision}\n` : editable ? `File-backed record: ${diskPath(p, path)}\n` : ''
   const selection = readSelection(text, raw)
-  const notice = !raw.numbered && (knowledge || name === 'glossary') ? await readNotice(p, path, text, selection.ranges, worker) : ''
-  return { path, text: prefix + notice + selection.body }
+  const notice = !raw.numbered && (knowledge || name === 'glossary') ? await readNotice(p, path, text, selection.ranges, worker) : undefined
+  return { path, prefix, notice, text: selection.body }
 }
 
 async function readOne(project: Project, call: ReadAccess, raw: Record<string, unknown>) {
@@ -183,6 +193,7 @@ async function readOne(project: Project, call: ReadAccess, raw: Record<string, u
   if (raw.section !== undefined && (typeof raw.section !== 'string' || !raw.section.trim())) throw Error('Name a section heading.')
 
   let result: string
+  let notice: ReadBlock['notice']
   const requested = path.replace(/^\.\//, '')
   const extra = project.settings.files.always.includes(requested)
   const resolved = extra ? requested : readingPath(path, docRoots(project.settings.docs), project.settings.docs.maxDepth)
@@ -210,12 +221,11 @@ async function readOne(project: Project, call: ReadAccess, raw: Record<string, u
     const source = await mappedSource(project, path, !call.subagent && call.role === 'main' ? 'main' : 'worker')
     const range = raw.section === undefined ? undefined : sectionRange(source.text, raw.section, source.shadow, source.hints)
     const body = range ? source.text.split('\n').slice(range.first, range.after).join('\n').trimEnd() : source.text
-    result = (await readNotice(project, resolved, source.text, range, call.role !== 'main' || !!call.subagent)) + body
+    notice = await readNotice(project, resolved, source.text, range, call.role !== 'main' || !!call.subagent)
+    result = body
   }
-  return { path: resolved, text: result, ...(raw.section === undefined ? {} : { heading: raw.section }) }
+  return { path: resolved, notice, text: result, ...(raw.section === undefined ? {} : { heading: raw.section }) }
 }
-
-type ReadBlock = Awaited<ReturnType<typeof readOne>> & { label?: string }
 
 async function readAddresses(project: Project, ids: string[], partial: boolean, call: ReadAccess) {
   const targets = await addressTargets(project, [...new Set(ids)], partial)
@@ -223,8 +233,8 @@ async function readAddresses(project: Project, ids: string[], partial: boolean, 
   const rows = await addressedReads(project, targets, { role, partial, checkRead: call.checkRead })
   const blocks = new Map<string, ReadBlock>()
   for (const { id, label, fullText, range, ...block } of rows) {
-    block.text = (await readNotice(project, block.path, fullText, range, role === 'worker')) + block.text
-    blocks.set(id, { label, ...block })
+    const notice = await readNotice(project, block.path, fullText, range, role === 'worker')
+    blocks.set(id, { label, ...block, notice })
   }
   return blocks
 }
@@ -316,13 +326,15 @@ export async function readDocuments(project: Project, call: ReadAccess, raw: Rec
       rows.push(String(error))
     }
   }
+  const notices = renderSources(rows.map(row => (typeof row === 'string' ? undefined : row.notice?.sources)))
   const results = []
   for (const [i, row] of rows.entries()) {
     if (typeof row === 'string') {
       results.push(rows.length > 1 ? `${resultHeader('ERROR', i, rows.length)}\n${row}` : `ERROR [1] ${row}`)
       continue
     }
-    const { label, ...block } = row
+    const { label, prefix = '', notice, ...block } = row
+    block.text = prefix + (notice ? notice.marks + notices[i] + notice.advice : '') + block.text
     if (call.host)
       await observeContext(project, call.host, call.subagent ? call.childSession : project.actor, 'shift-read', {
         kind: 'read',

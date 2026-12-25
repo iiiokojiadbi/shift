@@ -140,6 +140,11 @@ export function shadowOperation(history, store, r) {
     }
   }
   const preparation = checkedScope(snapshot, r.revision)
+  if (preparation?.descriptionOnly) {
+    const edits = r.hints ?? [r]
+    if (r.action !== 'shadow-annotate' || edits.length !== 1 || edits[0]?.section !== '' || edits[0].lines)
+      throw Error('This revision can only change the file description. Prepare sections separately.')
+  }
   const scope = preparation?.ranges
   function publish(updated) {
     const next = navigation(root, updated, sourceText(root, text, updated)).hints

@@ -25,6 +25,7 @@ import {
   saveSources,
   shadowImport,
   sourceInventory,
+  sourcePath,
   workspaceProject,
   workspaceSettings,
 } from '../project.mjs'
@@ -52,6 +53,28 @@ function markdownArgs(args) {
     else result.push(arg)
   }
   return result
+}
+
+// A bare legacy group like "runbook" can also be a literal source filename.
+// Search both. A leading ./ always selects the file, even after its removal.
+function sourceFilters(args) {
+  return args.flatMap(input => {
+    const key = knowledgePath(input)
+    if (key === input) return [sourcePath(input)]
+    return input.includes(':') ? [key] : [key, input]
+  })
+}
+
+function bindingInput(root, input) {
+  if (typeof input?.path !== 'string' || !Array.isArray(input.sources)) throw Error('Supply a claim path and sources.')
+  const key = knowledgePath(input.path)
+  if (key !== input.path && !input.path.includes(':') && existsSync(join(root, input.path)))
+    throw Error('Ambiguous claim. Use ' + key + ' for the record or ./' + input.path + ' for the file.')
+  return {
+    ...input,
+    path: key === input.path ? sourcePath(input.path) : key,
+    sources: input.sources.map(item => (typeof item?.path === 'string' ? { ...item, path: sourcePath(item.path) } : item)),
+  }
 }
 
 export async function execute() {
@@ -192,7 +215,14 @@ export async function execute() {
       ...result.issues.map(row => row.path + ':' + row.line + ' — ' + row.reason),
     ].join('\n')
   }
-  if (key === 'source') return output(await saveSources(project, selection, values.revision), values.json)
+  if (key === 'source') {
+    const result = await saveSources(project, bindingInput(root, selection), values.revision)
+    if (!values.json && !values.revision && selection.sources.length)
+      console.error(
+        'Before confirming, verify the whole claim, including examples. A match only means the selected evidence is unchanged. Saving replaces all sources for this claim.',
+      )
+    return output(result, values.json)
+  }
   if (key === 'annotations') {
     if (values.review ? rest.length : !rest.length) throw Error('Use sft annotations PATH or sft annotations --review.')
     if (values.after !== undefined && !/^[1-9]\d*$/.test(values.after)) throw Error('Use --after with a positive ID number.')
@@ -210,24 +240,25 @@ export async function execute() {
     return formatAnnotationPage(page, page.next && 'Next: sft annotations --after ' + page.next.slice(1) + target + ' ' + selector)
   }
   if (key === 'sources') {
+    if (values.focus && values.review) throw Error('Use --review for pending checks or --focus for starting points, separately.')
+    const paths = sourceFilters(rest)
     if (values.focus) {
-      const links = await codeMap(project, rest)
+      const links = await codeMap(project, paths)
       if (values.json) return output(links, true)
       return (
         links
           .map(({ file, selection, lines, path, section }) =>
-            [path, section, file, selection, lines ? 'L' + lines : 'review'].filter(Boolean).join(' → '),
+            [knowledgeLabel(path), section, file, selection, lines ? 'L' + lines : 'review'].filter(Boolean).join(' → '),
           )
           .join('\n') || 'No selected starting points.'
       )
     }
-    const rows = await sourceInventory(project, rest)
-    if (values.json) return output(rows, true)
-    return (
-      rows
+    const rows = await sourceInventory(project, paths)
+    const describe = group =>
+      group
         .map(row =>
           [
-            [row.path, row.section].filter(Boolean).join(' → ') + ' — ' + row.state + ' (record: ' + row.owner.state + ')',
+            [knowledgeLabel(row.path), row.section].filter(Boolean).join(' → ') + ' — ' + row.state + ' (record: ' + row.owner.state + ')',
             '  ' + (row.at ? row.at + ' — ' : '') + row.reason,
             ...row.sources.map(
               s =>
@@ -242,8 +273,19 @@ export async function execute() {
             ),
           ].join('\n'),
         )
-        .join('\n') || 'No matching source bindings. For shared annotations, use sft annotations PATH.'
-    )
+        .join('\n')
+    if (values.review) {
+      const review = rows.filter(row => row.state === 'review')
+      const unverified = rows.filter(row => row.state === 'unverified')
+      if (values.json) return output([...review, ...unverified], true)
+      if (!review.length && !unverified.length) return 'No matching sources need review.'
+      return ['Review (' + review.length + ')', describe(review), 'Unverified (' + unverified.length + ')', describe(unverified)]
+        .filter(Boolean)
+        .join('\n')
+    }
+    return values.json
+      ? output(rows, true)
+      : describe(rows) || 'No matching source bindings. For shared annotations, use sft annotations PATH.'
   }
   if (key === 'docs review' || reflow) {
     const path = rest[0]
@@ -412,7 +454,7 @@ export async function execute() {
     const source = project.settings.files.always.includes(rest[0]) ? rest[0] : knowledgePath(rest[0])
     result = await projectView(project, key, source, rest[1])
   } else if (key === 'records' && rest[0] && (knowledgePath(rest[0]) !== rest[0] || knowledgeLabel(rest[0]) !== rest[0])) {
-    throw Error('For knowledge, use sft document NAME [HEADING]. Run sft records to list top-level records.')
+    throw Error('Find knowledge names in sft map and use sft document NAME [HEADING]. Run sft records to list top-level records.')
   } else if (key === 'map' && !values.json) {
     result = await readableMap(project)
   } else if (key === 'contexts' && values.kind !== undefined) {

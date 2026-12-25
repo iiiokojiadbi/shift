@@ -1,6 +1,8 @@
 // The private bindings are independent of map rendering and short addresses.
 // Only a selected, visible claim can trigger a source check.
 import { sourceAccess, workerAccess } from '../documents/access'
+import { KNOWLEDGE } from '../layout'
+import { shadowBoundaries, shadowHeading, shadowMode } from '../markdown'
 import { isInside, normalize } from '../paths'
 import { archiveCall, hasArchive } from '../project/archive'
 import type { Project } from '../project/load'
@@ -118,7 +120,7 @@ function agentSourceLabel(p: Project, row: SourceReport) {
 
 export type ReadRange = { first: number; after?: number }
 
-export function codePoints(rows: SourceReport[], ranges?: ReadRange[], paths?: ReadonlySet<string>) {
+function selectedPoints(rows: SourceReport[], ranges?: ReadRange[], paths?: ReadonlySet<string>) {
   return rows.flatMap(row => {
     const bounds = row.owner.currentLines?.split('-')
     const first = Number(bounds?.[0]) - 1
@@ -128,12 +130,14 @@ export function codePoints(rows: SourceReport[], ranges?: ReadRange[], paths?: R
     return row.sources.flatMap(source => {
       if (!source.focus || !source.point || (paths?.size && !paths.has(row.path) && !paths.has(source.path))) return []
       const selection = source.symbol ?? source.pointer ?? source.section
-      const key = JSON.stringify([source.path, source.symbol, source.pointer, source.section, source.lines])
+      const range = source.lines && (source.currentLines ?? 'unresolved:' + source.lines)
+      const key = JSON.stringify([source.path, source.symbol, source.pointer, source.section, range])
       if (seen.has(key)) return []
       seen.add(key)
       const lines = row.state === 'match' ? source.currentLines : undefined
       return [
         {
+          key,
           path: row.path,
           section: row.section,
           first: row.section && Number.isFinite(first) ? first : undefined,
@@ -151,28 +155,106 @@ export function codePoints(rows: SourceReport[], ranges?: ReadRange[], paths?: R
   })
 }
 
+export function codePoints(rows: SourceReport[], ranges?: ReadRange[], paths?: ReadonlySet<string>) {
+  return selectedPoints(rows, ranges, paths).map(({ key: _key, ...point }) => point)
+}
+
 export async function codeMap(p: Project, paths: string[] = [], point?: string, expectedText?: string) {
   const filter = new Set(paths)
   const rows = await sourceReports(p, filter, expectedText === undefined, expectedText, { point })
   return codePoints(rows, undefined, filter)
 }
 
-export async function sourceNotice(p: Project, path: string, expectedText?: string, range?: ReadRange | ReadRange[]) {
+type StartingPoint = { key: string; line: string; direct: boolean; section?: string }
+export type SourceNotice = { warnings: string[]; points: StartingPoint[]; unavailable?: boolean }
+
+// Warnings apply to overlapping passages, including a parent of the selected
+// section. A starting point belongs only to a claim included in the answer.
+export async function sourceNotice(p: Project, path: string, text: string, range?: ReadRange | ReadRange[]): Promise<SourceNotice> {
+  const warnings = new Set<string>()
+  const points: StartingPoint[] = []
   try {
-    if (isMechanism(path) && !(await index(p)).some(entry => entry.path === path && (entry.section || entry.sources.some(s => s.focus))))
-      return ''
-    const rows = await sourceReports(p, path, false, expectedText)
-    const review = rows.filter(row => row.state !== 'match' && (row.section || !isMechanism(row.path)))
-    const notice = review.length ? '[Recheck sources for ' + review.map(row => agentSourceLabel(p, row)).join(', ') + '.]\n\n' : ''
-    if (path === p.settings.files.glossary) return notice
-    const links = codePoints(rows, range && !Array.isArray(range) ? [range] : range).map(
-      ({ file, selection, lines, section }) =>
-        (section ? section + ' → ' : '') + file + (lines ? ' L' + lines : ' (recheck)') + (selection ? ' ' + selection : ''),
-    )
-    return notice + (links.length ? '[Shadow Code]\n' + links.join('\n') + '\n\n' : '')
+    const mechanism = isMechanism(path)
+    if (mechanism && !(await index(p)).some(entry => entry.path === path && (entry.section || entry.sources.some(s => s.focus))))
+      return { warnings: [], points }
+    const ranges = range && (Array.isArray(range) ? range : [range])
+    const rows = await sourceReports(p, path, false, text)
+    let outline: ReturnType<typeof shadowBoundaries> | undefined
+    for (const row of rows) {
+      if (row.state === 'match' || (!row.section && mechanism)) continue
+      if (row.section && ranges) {
+        const bounds = row.owner.currentLines?.split('-')
+        let first = Number(bounds?.[0]) - 1
+        let after = Number(bounds?.at(-1))
+        if (!bounds) {
+          // An edited passage can still have an exact address. Use it only
+          // to scope the warning, never to restore a verified starting point.
+          const mode = shadowMode(path)
+          outline ??= shadowBoundaries(text, mode)
+          try {
+            const heading = shadowHeading(text, row.section, mode, outline)
+            if (heading.address !== row.section) throw Error('Heading path changed.')
+            first = heading.line - 1
+            const next = outline.find(h => h.line > heading.line && h.level <= heading.level)
+            after = next ? next.line - 1 : Infinity
+          } catch {
+            warnings.add(recordLabel(path, p.settings.files) + ' (section not located)')
+            continue
+          }
+        }
+        if (!ranges.some(r => first < (r.after ?? Infinity) && r.first < after)) continue
+      }
+      warnings.add(agentSourceLabel(p, row))
+    }
+    if (path !== p.settings.files.glossary && (ranges || path.startsWith(KNOWLEDGE + '/'))) {
+      for (const { key, file, selection, lines, section, first } of selectedPoints(rows, ranges)) {
+        const line = (section ? section + ' → ' : '') + file + (lines ? ' L' + lines : ' (recheck)') + (selection ? ' ' + selection : '')
+        points.push({
+          key,
+          line,
+          section,
+          direct: ranges ? ranges.some(r => r.first === first) : !section,
+        })
+      }
+    }
   } catch {
-    return '[Source check unavailable.]\n\n'
+    return { warnings: [], points: [], unavailable: true }
   }
+  return { warnings: [...warnings], points }
+}
+
+// Allocate one budget after all successful reads are known. Repeated IDs
+// and overlapping selections must not crowd out a later direct selection.
+export function renderSources(rows: (SourceNotice | undefined)[]) {
+  const seen = new Set<string>()
+  const warnings = new Set<string>()
+  const lines = rows.map(() => [] as string[])
+  const omitted = rows.map(() => [] as string[])
+  for (const direct of [true, false]) {
+    for (const [i, row] of rows.entries()) {
+      if (!row) continue
+      for (const item of row.points) {
+        if (item.direct !== direct || seen.has(item.key)) continue
+        seen.add(item.key)
+        if (seen.size <= 3) lines[i]!.push(item.line)
+        else omitted[i]!.push(item.section ?? 'the record')
+      }
+    }
+  }
+  return rows.map((row, i) => {
+    if (!row) return ''
+    const pending = row.warnings.filter(label => {
+      if (warnings.has(label)) return false
+      warnings.add(label)
+      return true
+    })
+    if (row.unavailable) return '[Source check unavailable.]\n\n'
+    const notice = pending.length ? '[Recheck sources for ' + pending.join(', ') + '.]\n\n' : ''
+    const links = lines[i]!
+    const rest = omitted[i]!
+    if (rest.length) links.push(rest.length + ' more. Read ' + rest[0] + ' separately.')
+    return notice + (links.length ? '[Shadow Code]\n' + links.join('\n') + '\n\n' : '')
+  })
 }
 
 // A recipient stores only identities and review bits. Never acknowledge a

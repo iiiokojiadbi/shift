@@ -36,6 +36,12 @@ export function knowledgePath(key: string) {
   const name = knowledgeFile(key)
   return name ? '.shift/' + name : key
 }
+export function sourcePath(input: string) {
+  const path = stripDotPrefix(input)
+  if (!isInside(path) || normalize(path) !== path || /[\\\0\r\n]|^[a-z]:/i.test(path) || (path.startsWith('case:') && path !== input))
+    throw Error('Use a knowledge name, case:ID or a project-relative path.')
+  return path
+}
 export function linkPath(input: string) {
   const path = stripDotPrefix(knowledgePath(input))
   // The link resolver decides whether the document is active and linkable.

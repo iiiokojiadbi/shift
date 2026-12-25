@@ -226,16 +226,23 @@ export async function editAnnotation(p: Project, raw: Record<string, unknown>) {
     if (action === 'prepare') throw error
     const code = (error as { code?: string })?.code
     if (code === 'ARCHIVE_NOT_STARTED') throw error
-    const advice =
+    const lookup = targets.length
+      ? 'shift_read(annotation="at", path=' + JSON.stringify(targets[0]!.path) + ')'
+      : 'shift_read(annotation="annotations")'
+    const check =
       id === 'new'
-        ? 'Check existing annotations with shift_read(annotation="annotations") before preparing again. Do not recreate an uncertain match.'
+        ? 'Check existing annotations with ' + lookup + '. Compare the text and all places before creating another mark.'
         : 'Read ' +
           id +
           ' again and check the intended change.' +
           (detach.length ? ' Locate the intended place again before detaching.' : '')
-    if (code === 'ANNOTATION_CONFLICT' || code === 'ANNOTATION_REJECTED')
-      throw Error('Edit rejected. ' + (error as Error).message + ' ' + advice)
-    throw Error('Save outcome unknown. ' + advice + '\n' + String(error), { cause: error })
+    if (code === 'ANNOTATION_CONFLICT' || code === 'ANNOTATION_REJECTED') {
+      const reason = code === 'ANNOTATION_CONFLICT' ? 'The request or stored state changed.' : (error as Error).message
+      const advice = id === 'new' ? 'If a previous reply was lost or a similar mark may exist, check first. ' + check : check
+      const retry = remove ? '' : ' Prepare again with the final text and places. Repeat those exact edits with the new revision.'
+      throw Error('Edit rejected. ' + reason + ' ' + advice + retry)
+    }
+    throw Error('Save outcome unknown. ' + check + ' Stop if unsure.\n' + String(error), { cause: error })
   }
   return JSON.stringify(result, (key, value) =>
     key === 'path' && typeof value === 'string' && internal(value) ? recordLabel(value, p.settings.files) : value,

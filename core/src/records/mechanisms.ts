@@ -1,6 +1,6 @@
 import { linkNotice } from '../context/link-notices'
 import { sourceAccess, workerAccess } from '../documents/access'
-import { DIR, GLOSSARY, KNOWLEDGE } from '../layout'
+import { DIR, KNOWLEDGE } from '../layout'
 import { archiveCall } from '../project/archive'
 import type { Project } from '../project/load'
 import { keepRecordsOut } from '../project/privacy'
@@ -48,11 +48,11 @@ export async function mechanismStatus(project: Project, path: string, text: stri
 // The resolved source, not the selector used to open it, determines the warnings.
 export async function readNotice(project: Project, path: string, text: string, range?: ReadRange | ReadRange[], worker = false) {
   const marks = await annotationNotice(project, path, range)
-  if (!path.startsWith(KNOWLEDGE + '/') && path !== GLOSSARY) return marks
-  const notice = marks + (await sourceNotice(project, path, text, range))
-  if (!isMechanism(path)) return path.startsWith(KNOWLEDGE + '/') ? notice + (await linkNotice(project, path, text, range, worker)) : notice
+  const sources = await sourceNotice(project, path, text, range)
+  if (!isMechanism(path))
+    return { marks, sources, advice: path.startsWith(KNOWLEDGE + '/') ? await linkNotice(project, path, text, range, worker) : '' }
   const status = await mechanismStatus(project, path, text)
-  if (status.state === 'match') return notice
+  if (status.state === 'match') return { marks, sources, advice: '' }
   const issues = [
     status.changed?.length && `Changed: ${status.changed.join(', ')}`,
     status.unavailable?.length && `Unavailable: ${status.unavailable.join(', ')}`,
@@ -60,7 +60,7 @@ export async function readNotice(project: Project, path: string, text: string, r
     .filter(Boolean)
     .join('. ')
   const reason = issues || (status.state === 'unknown' ? 'Check unavailable' : 'Unverified mechanism')
-  return `${notice}[${reason}. Recheck the explanation before relying on it.]\n\n`
+  return { marks, sources, advice: `[${reason}. Recheck the explanation before relying on it.]\n\n` }
 }
 
 export async function verifyMechanism(project: Project, raw: Record<string, unknown>) {

@@ -304,8 +304,16 @@ export async function archiveCall(path, raw) {
     return onArchive(path, r, store => shadowOperation(path, store, { ...r, missing: raw.missing }))
   }
   if (r.action.startsWith('shadow-') && !historyAccess(r).readOnly) r.checkout = checkoutGuard(path)
-  function inspection({ file, sections, prepare, explain, allowLarge }) {
-    return { ...r, file, sections, prepare: prepare === true, explain: explain !== false, allowLarge: allowLarge === true }
+  function inspection({ file, sections, prepare, explain, allowLarge, descriptionOnly }) {
+    return {
+      ...r,
+      file,
+      sections,
+      prepare: prepare === true,
+      descriptionOnly: descriptionOnly === true,
+      explain: explain !== false,
+      allowLarge: allowLarge === true,
+    }
   }
   if (r.action.startsWith('draft-')) {
     privateDirectory(dirname(path), r.action === 'draft-open')

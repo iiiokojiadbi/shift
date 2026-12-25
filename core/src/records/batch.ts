@@ -32,7 +32,12 @@ function singleSectionError(section: unknown, prepare: boolean) {
 }
 
 export function inspectOptions(raw: Args, prepare = raw.action === 'prepare') {
-  const { sections, details, allowLarge } = raw
+  const { sections, details, allowLarge, descriptionOnly } = raw
+  if (
+    descriptionOnly !== undefined &&
+    (typeof descriptionOnly !== 'boolean' || !prepare || (descriptionOnly && (sections !== undefined || details || allowLarge)))
+  )
+    throw Error('Use descriptionOnly with prepare and a path, without sections or details.')
   if (raw.section !== undefined) throw singleSectionError(raw.section, prepare)
   if (allowLarge !== undefined && (typeof allowLarge !== 'boolean' || !prepare || sections === undefined))
     throw Error('Use allowLarge only with prepare and named sections.')
@@ -40,7 +45,7 @@ export function inspectOptions(raw: Args, prepare = raw.action === 'prepare') {
   if (sections !== undefined && (!Array.isArray(sections) || sections.some(name => typeof name !== 'string' || !name.trim())))
     throw Error('Use section titles in sections.')
   if (prepare && sections?.length === 0) throw Error('Choose sections or omit sections to prepare the whole file.')
-  return { sections, details, prepare, allowLarge }
+  return { sections, details, prepare, allowLarge, descriptionOnly }
 }
 
 function targets(project: Project, raw: Args) {
@@ -57,7 +62,7 @@ function targets(project: Project, raw: Args) {
       action === 'inspect'
         ? ['path', 'sections']
         : action === 'prepare'
-          ? ['path', 'sections', 'allowLarge']
+          ? ['path', 'sections', 'allowLarge', 'descriptionOnly']
           : action === 'annotate'
             ? ['path', 'revision', 'hints']
             : ['name', 'path', 'revision', 'lines', 'find', 'section', 'replacement', 'edits'],

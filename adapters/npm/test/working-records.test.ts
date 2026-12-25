@@ -2760,7 +2760,7 @@ test('a blocked sibling cannot hide a subsequent edit and a read cannot consume 
   expect(await afterToolRecords(courier, await beforeTool(courier), read)).toEqual([])
 })
 
-test('preparation points to pending hints without confirming them and partial reads add no advice', async () => {
+test('partial reads warn once about affected sources without consuming pending hints', async () => {
   const { root, write, path, map, annotate } = await addressing('prepare-review')
   await write('# Guide\n## Start\nRun this\n## Next\nKeep this')
   await map()
@@ -2792,7 +2792,9 @@ test('preparation points to pending hints without confirming them and partial re
   if ('deny' in reply) throw Error(reply.deny)
   expect(reply.result).toContain('Stop here')
   expect(reply.result).toContain('ERROR')
-  expect(reply.result).not.toMatch(/Hints to review|Compare the flagged hints|Recheck sources/)
+  expect(reply.result).not.toMatch(/Hints to review|Compare the flagged hints|section not located/)
+  expect(reply.result.match(/Recheck sources/g)).toHaveLength(1)
+  expect(reply.result).toContain('Recheck sources for docs/guide.md → Guide → Start')
   expect(await reader.run({ path }, call)).toEqual({ result: expect.not.stringContaining('Hints to review') })
   expect(await prepareShift(p)).toEqual(report)
   const editor = registerSub(p, true)
@@ -2809,7 +2811,7 @@ test('preparation points to pending hints without confirming them and partial re
   expect((await currentMap(await project(root), later.prints)).note).toBe('')
 }, 20000)
 
-test('project-file source checks follow changes rather than direct reads or short addresses', async () => {
+test('explicit project sections show starting points without consuming change notices', async () => {
   const { root, write, read, map, path, annotate } = await addressing('source-reader')
   await write('# Guide\n## Start\nStart here\n## Details\nSearch here')
   await writeFile(join(root, 'src.ts'), 'export function run() { return true }')
@@ -2818,7 +2820,7 @@ test('project-file source checks follow changes rather than direct reads or shor
   const preview = await saveSources(await project(root), draft)
   await saveSources(await project(root), draft, preview.revision)
   expect(await map()).not.toContain('src.ts')
-  expect(await read('1b', '1c')).not.toContain('src.ts')
+  expect((await read('1b', '1c')).match(/src\.ts L1 run/g)).toHaveLength(1)
   expect(await read('1c')).not.toContain('src.ts')
   await annotate('Header only', '1-2')
   const result = await registerSub(await project(root, 'reader')).run(
@@ -2834,12 +2836,16 @@ test('project-file source checks follow changes rather than direct reads or shor
   )
   if ('deny' in result) throw Error(result.deny)
   expect(result.result).toContain('Start here')
-  expect(result.result).not.toContain('src.ts')
+  expect(result.result.match(/src\.ts L1 run/g)).toHaveLength(1)
+  expect(await edit(root, { path, section: 'Start', numbered: true })).not.toContain('src.ts')
   await writeFile(join(root, 'src.ts'), '\nexport function run() { return true }')
   const seen = (await changedRecords(await project(root), null, 'other')).seen
-  expect(await read('1b')).not.toContain('src.ts')
+  expect(await read('1b')).toContain('src.ts L2 run')
   await writeFile(join(root, 'src.ts'), 'export function run() { return false }')
-  expect(await read('1b')).not.toMatch(/src\.ts|Recheck sources/)
+  const stale = await read('1b')
+  expect(stale).toContain('Recheck sources')
+  expect(stale).toContain('src.ts (recheck) run')
+  expect(await read('1c')).not.toMatch(/src\.ts|Recheck sources/)
   const change = await changedRecords(await project(root), structuredClone(seen), 'other')
   expect(change.body).toContain('sources need review')
   expect((await changedRecords(await project(root), structuredClone(change.seen), 'other')).body).toBeNull()
@@ -2971,6 +2977,12 @@ test('named section reads keep code links only from the selected subtrees', asyn
   expect(chosen).toContain('Last.ts L1 run')
   expect(chosen).not.toContain('Middle.ts')
   expect(await edit(root, { name })).toContain('Middle.ts L1 run')
+  await writeFile(join(root, 'Middle.ts'), 'export function run() { return false }')
+  expect(await edit(root, { name, section: 'First' })).not.toContain('Recheck sources')
+  expect(await edit(root, { name, sections: ['Last', 'First'] })).not.toContain('Recheck sources')
+  expect(await edit(root, { name, section: 'Middle' })).toContain('Recheck sources')
+  expect(await edit(root, { name, section: 'Middle', numbered: true })).not.toContain('Recheck sources')
+  expect(await edit(root, { name })).toContain('Recheck sources')
 })
 
 test('source bindings for runbook and experience topics stay outside the map and warn on ordinary reads', async () => {
@@ -3137,7 +3149,7 @@ test('Misrouted document requests point to a safe next step without changing the
     await expect(edit(root, { action, path, section })).rejects.toThrow('sections: ["Tests"]')
     await expect(edit(root, { action, targets: [{ path, section }] })).rejects.toThrow('sections: ["Tests"]')
     await expect(edit(root, { action, targets: [{ path, revision }] })).rejects.toThrow(
-      action === 'inspect' ? 'only path, sections.' : 'only path, sections, allowLarge.',
+      action === 'inspect' ? 'only path, sections.' : 'only path, sections, allowLarge, descriptionOnly.',
     )
   }
   expect(await readFile(join(root, path), 'utf8')).toBe(source)
@@ -4820,8 +4832,251 @@ test('the archive process distinguishes rejection, failure to start and a lost s
   else throw Error('Expected an uncertain outcome')
   const rejected = await attempt(runtime)
   if ('deny' in rejected) {
-    expect(rejected.deny).toContain('Edit rejected. Annotation or evidence changed.')
+    expect(rejected.deny).toContain('Edit rejected. The request or stored state changed.')
     expect(rejected.deny).not.toContain('Command failed')
   } else throw Error('Expected rejection')
   expect(await edit(root, { annotation: 'annotations' })).toBe('- #1 Check once')
 }, 30000)
+
+test('a short description preparation binds the file and navigation without authorizing sections', async () => {
+  const { root, path, write, annotate } = await addressing('description-only')
+  const source = '# Guide\n## Start\nUnique passage for the description test.\n' + 'Long example paragraph.\n'.repeat(2000)
+  await write(source)
+  const args = { action: 'prepare', path, descriptionOnly: true }
+  const prepare = async () => JSON.parse(await edit(root, args))
+  const save = (revision: string, extra = {}) =>
+    edit(root, { action: 'annotate', path, revision, replacement: 'Find setup instructions.', ...extra })
+  const preview = await prepare()
+  expect(preview.descriptionOnly).toBe(true)
+  expect(preview.source).toBeUndefined()
+  expect(JSON.stringify(preview).length).toBeLessThan(500)
+  expect(JSON.parse(await edit(root, { action: 'prepare', path })).source).toContain('Long example')
+  await expect(edit(root, { ...args, sections: ['Start'] })).rejects.toThrow('descriptionOnly')
+  await expect(save(preview.revision, { section: 'Start' })).rejects.toThrow('description')
+  await expect(edit(root, { path, revision: preview.revision, action: 'selective', sections: ['Start'] })).rejects.toThrow('description')
+  await expect(save(preview.revision, { action: 'pin', section: 'Quote', lines: '3' })).rejects.toThrow('description')
+  const mixed = await edit(root, {
+    action: 'annotate',
+    targets: [{ path, revision: preview.revision, hints: [{ replacement: 'Rejected' }, { section: 'Start', replacement: 'Mixed' }] }],
+  }).catch(e => String(e))
+  expect(mixed).toContain('description')
+  expect((await prepare()).revision).toBe(preview.revision)
+  await save(preview.revision)
+  const existing = await prepare()
+  expect(existing.description).toBe('Find setup instructions.')
+  await write(source + 'Another paragraph.')
+  await expect(save(existing.revision)).rejects.toThrow(/conflict|changed/i)
+  const pending = await prepare()
+  expect(pending.previousDescription).toBe(existing.description)
+  expect(pending.descriptionState).toBe('review')
+  await annotate('Start')
+  await expect(save(pending.revision)).rejects.toThrow(/conflict|changed/i)
+  const batch = await edit(root, { action: 'prepare', targets: [{ path, descriptionOnly: true }] })
+  expect(batch).not.toContain('Long example')
+  expect(batch).toContain('descriptionOnly')
+  await save((await prepare()).revision)
+  const details = await edit(root, { action: 'inspect', path, details: true })
+  expect(details).toContain('See details')
+  await write(source + 'Different end.')
+  const rev = (await prepare()).revision
+  await write(source.replace('Unique', 'Replaced'))
+  await expect(save(rev)).rejects.toThrow(/conflict|changed/i)
+}, 20000)
+
+test('source queries use map names and literal paths and separate review from unverified', async () => {
+  const { root, path, write } = await addressing('sources-cli')
+  await write('# Guide\n## Start\nCheck the configuration.')
+  const key = '.shift/knowledge/experience-build.md'
+  const name = 'experience:build'
+  await applyText(
+    root,
+    name,
+    '---\nkind: experience\nabout: Build checks\n---\n# Build\n## Test\n### Verify\n**Why.** Cache.\n**Do.** Retry.',
+  )
+  await writeFile(join(root, 'runbook'), 'export function run() { return true }')
+  const cli = (args: string[], input?: object) => {
+    const out = spawnSync('bun', [join(import.meta.dir, '../../../workspace/cli.mjs'), ...args], {
+      cwd: root,
+      input: input && JSON.stringify(input),
+      env: { ...outsideTerminalEnv(), HOME: root, USERPROFILE: root },
+      encoding: 'utf8',
+    })
+    if (out.status) throw Error(out.stderr)
+    return out.stdout
+  }
+  const query = (...args: string[]) => JSON.parse(cli(['sources', ...args, '--json']))
+  const binding = {
+    path: name,
+    section: 'Build → Test',
+    reason: 'Compared the interface.',
+    sources: [{ path: './runbook', lines: '1', focus: true }],
+  }
+  const draft = ['source', '--from', '-', '--json']
+  const rev = JSON.parse(cli(draft, binding)).revision
+  expect(JSON.parse(cli(draft, { ...binding, path: key })).revision).toBe(rev)
+  cli([...draft, '--revision', rev], binding)
+  const results = query(name)
+  expect(results).toHaveLength(1)
+  expect(results[0]).toMatchObject({ path: key, state: 'match', sources: [{ path: 'runbook' }] })
+  for (const arg of [key, './runbook', 'runbook']) expect(query(arg)).toEqual(results)
+  expect(query(key, name, './runbook')).toEqual(results)
+  expect(query('--focus', name)).toEqual(query('--focus', key))
+  expect(query('--focus', name)).toHaveLength(1)
+  expect(cli(['sources', name])).toContain(name)
+  expect(query('--review')).toEqual([])
+  expect(() => query('--review', '--focus')).toThrow('separately')
+  expect(() => query('docs/../runbook')).toThrow('project-relative')
+  expect(() => cli(draft, { ...binding, path: 'runbook' })).toThrow('Ambiguous claim')
+  const source = { path, section: 'Guide → Start', reason: 'Check.', sources: [{ path: 'runbook' }] }
+  const pv = JSON.parse(cli(draft, { ...source, path: './' + path })).revision
+  cli([...draft, '--revision', pv], source)
+  expect(query('./' + path)).toHaveLength(1)
+  await writeFile(join(root, 'runbook'), 'The command changed completely.')
+  expect(query('--review', name)).toHaveLength(1)
+  expect(query('--review', './runbook')).toHaveLength(2)
+  expect(cli(['sources', '--review'])).toContain('Review (2)')
+  await writeFile(join(root, 'src.ts'), 'export function deliver() {}')
+  await applyText(root, mechanismName, mechanism)
+  expect(query('--review').map((item: { state: string }) => item.state)).toEqual(['review', 'review', 'unverified'])
+  expect(cli(['sources', '--review'])).toContain('Unverified (1)')
+  expect(query('--review', mechanismName)[0]).toMatchObject({ path: mechanismPath, state: 'unverified' })
+  expect(cli(['map', '--help'])).toContain('shift_sizes')
+  expect(cli(['records', '--help'])).toContain('sft map')
+}, 30000)
+
+test('document starting points prioritize direct selections across a batch and keep warnings scoped', async () => {
+  const { root, path, write, read, map } = await addressing('focus-section')
+  const doc =
+    '# Guide\n' +
+    ['Parent', 'One', 'Two', 'Three', 'Four', 'Neighbor']
+      .map((s, i) => (i === 0 || i === 5 ? '## ' : '### ') + s + '\nUnique instructions for ' + s + '.\n')
+      .join('')
+  await write(doc)
+  for (const section of ['One', 'Two', 'Three', 'Four', 'Parent']) {
+    const file = section + '.ts'
+    await writeFile(join(root, file), 'export function run() { return true }')
+    const draft = {
+      path,
+      section: 'Guide → ' + (section === 'Parent' ? '' : 'Parent → ') + section,
+      reason: 'Checked ' + section,
+      sources: [{ path: file, symbol: 'run', focus: true }],
+    }
+    const rev = await saveSources(await project(root), draft)
+    await saveSources(await project(root), draft, rev.revision)
+  }
+  const section = 'Parent'
+  const result = await edit(root, { path, section })
+  expect(result).toContain('Parent.ts L1 run')
+  expect(result).toContain('2 more.')
+  expect(result.match(/\.ts L1/g)).toHaveLength(3)
+  expect(await edit(root, { path })).not.toContain('[Shadow Code]')
+  expect(await edit(root, { path, section, numbered: true })).not.toContain('[Shadow Code]')
+  const batch = await edit(root, {
+    reads: [
+      { path, section },
+      { path, section: 'Four' },
+      { path, section: 'Four' },
+    ],
+  })
+  expect(batch.match(/\.ts L1/g)).toHaveLength(3)
+  expect(batch.match(/Four.ts L1/g)).toHaveLength(1)
+  const current = await map()
+  const code = current.match(/- ([a-z]+) One\b/)![1]!
+  expect(await read('1' + code)).toContain('One.ts L1 run')
+  await writeFile(join(root, 'Parent.ts'), 'export function run() { return false }')
+  const nested = await edit(root, { path, section: 'One' })
+  expect(nested).toContain('Recheck sources for ' + path + ' → Guide → Parent')
+  expect(nested).not.toContain('Parent.ts')
+  expect(await edit(root, { path, section: 'Neighbor' })).not.toContain('Recheck')
+  const changed = await edit(root, { path, section })
+  expect(changed).toContain('Parent.ts (recheck)')
+  expect(changed).not.toContain('Parent.ts L1')
+  await write(doc.replace('Unique instructions for One', 'Revised content'))
+  expect(await edit(root, { path, section: 'Neighbor' })).not.toContain('Recheck')
+  expect(await edit(root, { path, section: 'One' })).toContain('Guide → Parent → One')
+  await write(doc.replace('## Parent', '## Renamed'))
+  expect(await edit(root, { path, section: 'Neighbor' })).toContain('section not located')
+}, 30000)
+
+test('a rejected new mark keeps the preview strict and a previous success discoverable by place', async () => {
+  const { root, path, write } = await addressing('mark-retry')
+  await write(
+    '# Guide\nRead the first paragraph before proceeding with this change.\nA different instruction describes how to finish the task.',
+  )
+  const fields = { annotation: 'new', places: [{ path, lines: '2' }] }
+  const prepare = async (input: object) => JSON.parse(await edit(root, { action: 'prepare', ...input })).revision
+  const save = (input: object, revision: string) => edit(root, { action: 'annotate', revision, ...input })
+  const first = { ...fields, replacement: 'Check the conditions.' }
+  await expect(save(first, await prepare(fields))).rejects.toThrow('final text and places')
+  const second = { ...fields, places: [{ path, lines: '3' }], replacement: 'Check the result.' }
+  const a = await prepare(first)
+  const b = await prepare(second)
+  await save(first, a)
+  await expect(save(first, a)).rejects.toThrow('annotation="at"')
+  await expect(save(second, b)).rejects.toThrow('request or stored state')
+  expect(await edit(root, { annotation: 'at', path })).toContain('1 annotation ·')
+  const retry = await prepare(second)
+  await edit(root, { action: 'inspect', path })
+  expect(JSON.parse(await save(second, retry)).id).toBe('#2')
+}, 10000)
+
+test('a directly selected mechanism section precedes record-wide starting points', async () => {
+  const root = await scratch('source-priority')
+  await begin(root)
+  await applyText(root, mechanismName, mechanism)
+  const symbols = ['one', 'two', 'three', 'flow']
+  await writeFile(join(root, 'src.ts'), symbols.map(name => 'export function ' + name + '() {}').join('\n'))
+  for (const section of [undefined, 'Delivery → Flow']) {
+    const sources = (section ? symbols.slice(3) : symbols.slice(0, 3)).map(symbol => ({ path: 'src.ts', symbol, focus: true }))
+    const draft = { path: mechanismPath, section, sources, reason: 'Checked the flow.' }
+    const preview = await saveSources(await project(root), draft)
+    await saveSources(await project(root), draft, preview.revision)
+  }
+  const result = await readMechanism(root, { section: 'Flow' })
+  expect(result).toContain('Delivery → Flow → src.ts L4 flow')
+  expect(result.match(/src\.ts L/g)).toHaveLength(3)
+  expect(result).not.toContain('Read Delivery → Flow separately')
+}, 15000)
+
+test('one stale selector shared by several child sections costs one starting point', async () => {
+  const { root, path, write } = await addressing('focus-dedup')
+  const sections = ['First', 'Second', 'Third', 'Fourth']
+  await write('# Guide\n' + sections.map(name => '## ' + name + '\nCheck ' + name).join('\n'))
+  await writeFile(join(root, 'src.ts'), 'export function run() {}\nexport function other() {}')
+  for (const name of sections) {
+    const symbol = name === 'Fourth' ? 'other' : 'run'
+    const draft = { path, section: 'Guide → ' + name, sources: [{ path: 'src.ts', symbol, focus: true }], reason: 'Checked ' + name }
+    const preview = await saveSources(await project(root), draft)
+    await saveSources(await project(root), draft, preview.revision)
+  }
+  await writeFile(join(root, 'src.ts'), 'export function run() { return false }\nexport function other() {}')
+  const result = await edit(root, { path, section: 'Guide' })
+  expect(result.match(/src\.ts \(recheck\) run/g)).toHaveLength(1)
+  expect(result).toContain('src.ts L2 other')
+  expect(result).not.toContain('more.')
+}, 15000)
+
+test('moved starting points use current lines to distinguish and merge selections', async () => {
+  const { root, path, write } = await addressing('focus-moved')
+  await write('# Guide\n## First\nOld address\n## Second\nNew address\n## Third\nDifferent point')
+  const file = join(root, 'text.txt')
+  const original = 'Header\nA long unique paragraph that can move without changing.\nFooter'
+  const bind = async (title: string, lines: string) => {
+    const sources = [{ path: 'text.txt', lines, focus: true }]
+    const draft = { path, section: 'Guide → ' + title, sources, reason: 'Verified ' + title }
+    const preview = await saveSources(await project(root), draft)
+    await saveSources(await project(root), draft, preview.revision)
+  }
+  await writeFile(file, original + '\nAn obsolete fourth line that will disappear completely.')
+  await bind('Third', '4')
+  await bind('First', '2')
+  await writeFile(file, 'Introduction\nA different paragraph now occupies the old address.\n' + original)
+  const moved = await edit(root, { path, section: 'Guide' })
+  expect(moved).toContain('Third → text.txt (recheck)')
+  expect(moved).toContain('First → text.txt L4')
+  await bind('Second', '4')
+  await bind('Third', '2')
+  const result = await edit(root, { path, section: 'Guide' })
+  expect(result.match(/text\.txt L4/g)).toHaveLength(1)
+  expect(result.match(/text\.txt L2/g)).toHaveLength(1)
+}, 15000)

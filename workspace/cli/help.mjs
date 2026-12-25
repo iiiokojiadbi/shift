@@ -142,7 +142,7 @@ export const commands = {
     'annotations src/check.ts',
   ],
   sources: [
-    '[PATH...] [--focus]',
+    '[NAME|PATH...] [--focus|--review]',
     'Check claims once across records, case:ID and project source paths',
     0,
     Infinity,
@@ -173,7 +173,7 @@ export function optionsFor(key) {
   if (key === 'backup enable') return ['history', 'letters']
   if (key === 'links') return ['review']
   if (key === 'annotations') return ['review', 'after']
-  if (key === 'sources') return ['focus']
+  if (key === 'sources') return ['focus', 'review']
   if (key === 'source') return ['from', 'revision']
   if (key === 'docs review') return ['from', 'search']
   if (key === 'docs confirm') return ['from', 'reflow', 'revision']
@@ -314,6 +314,7 @@ export function help(key = '') {
         ? 'FILE   Read the comment instead of TEXT. Use - for stdin.'
         : 'FILE   Read the description from Markdown. Use - for stdin.'
     if (name === 'revision' && key === 'case comment') return 'N   Only with --reply. Verify the comment number at this revision.'
+    if (name === 'review' && key === 'sources') return '   List claims to review, then unverified claims. Use separately from --focus.'
     if (name === 'review' && key === 'links')
       return '   Group unresolved links by target. Supply a link ID, path or knowledge name for details. JSON keeps individual rows.'
     if (name === 'review') return '   List marks needing review instead of selecting a path.'
@@ -338,15 +339,23 @@ export function help(key = '') {
   ].join('\n')
 }
 const examples = {
-  sources: ['For shared annotations use sft annotations PATH.'],
+  sources: [
+    'sft sources --review experience:build ./src/check.ts',
+    'A match only compares selected evidence. Verify the claim before relying on it.',
+    'For shared annotations use sft annotations PATH.',
+  ],
   annotations: ['sft annotations --review --after 19'],
-  records: ['Open knowledge with sft document NAME [HEADING].'],
-  map: ['Shadow Docs shows a tree. Use sft map --json for map text with full heading paths.'],
+  records: ['Find names under Knowledge on the startup map or in sft map. Open a topic with sft document NAME [HEADING].'],
+  map: [
+    'Full map, including individual assets. Use sft map --json for full heading paths.',
+    'For startup cost compare the map row in shift_sizes(role="main", details=true) or use role="worker". Documents covers only part of the map.',
+  ],
   source: [
     '{"path":"docs/setup.md","section":"Setup → Install","reason":"Checked the entry point.","sources":[{"path":"package.json","pointer":"/omp/extensions"}]}',
     'Select one of pointer, symbol, section or lines per source. Omit for the entire file. Use sources: [] to remove a binding.',
     'Mark up to three precise selections with "focus":true for navigation from a mechanism or a knowledge or document section.',
-    'Read the record and its sources, verify the claim and repeat with --revision REV.',
+    'Use a knowledge name or path for the claim. Nested source paths always name files.',
+    'Verify the whole claim and repeat with --revision REV. A match only compares evidence. Saving replaces the entire source list.',
   ],
   'shadow-import': [
     'sft shadow-import --clean',

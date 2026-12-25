@@ -176,6 +176,7 @@ const targets = {
     name: textField,
     revision: textField,
     sections: sectionList,
+    descriptionOnly: flag,
     allowLarge: flag,
     hints: entries(hintFields, ['replacement']),
     edits,
@@ -284,7 +285,7 @@ export const TOOL_TEXTS: Record<string, ToolText> = {
         annotation: {
           ...textField,
           description:
-            'Shared mark ID (#42 or new). Prepare then annotate with identical edits and the preview revision. Delete by current revision.',
+            'Shared mark ID (#42 or new). Prepare with final text and places. Annotate with identical edits and the preview revision. Delete by current revision.',
         },
         places: {
           ...entries({ path: textField, name: textField, section: textField, lines: textField, symbol: textField, pointer: textField }),
@@ -319,6 +320,11 @@ export const TOOL_TEXTS: Record<string, ToolText> = {
           description: 'Limit inspection or preparation. For selective, choose startup sections.',
         },
         details: { ...flag, description: 'Include all sections and earlier hints for one whole document.' },
+        descriptionOnly: {
+          ...flag,
+          description:
+            'With prepare and path, return only description metadata and a revision for that field. Read the file separately before saving.',
+        },
         allowLarge: { ...flag, description: 'Prepare oversized parents for nested hints only.' },
         edits: {
           ...edits,

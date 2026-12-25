@@ -40,7 +40,7 @@ Ask yourself what words you searched for that were missing from the map. A priva
 A file description says what the file covers and when to open it. For a section, give a missing search term and what to check there. Keep each hint useful on its own. Leave the answer in the source. If two passages are easy to find but their connection is easy to miss, consider a shared annotation even if you changed no files.
 
 - Skip hints when the headings already give a clear route. Keep helpful words from an existing hint. Never edit the generated map or add Shift markup to project files.
-- Example: check the passage and its prior hint with ${RECORD_TOOL}(action="prepare", path="docs/example.md", sections=["Checks"]). Include related headings together, including nested ones. Omit sections to prepare the file description.
+- Example: check the passage and its prior hint with ${RECORD_TOOL}(action="prepare", path="docs/example.md", sections=["Checks"]). Include related headings together, including nested ones. For a file description omit sections. Use descriptionOnly=true if you already know the file.
 - Save with action="annotate", the same path, section="Checks" in this example, the returned h- revision and your hint as replacement. For several hints on a file, prepare and save them together. Ordinary reads and save receipts do not authorize a new hint.
 - After editing a mapped file, inspect pending hints or prepare known targets directly. Keep useful terms from prior hints. Prepare again after a conflict. Shift checks for changes regardless of how you read a file. If a hint is flagged, compare it with the current source before relying on it. A notice calls for judgment, not a mandatory rewrite.
 
@@ -48,9 +48,9 @@ A hint points to a passage. If every task needs the exact wording of a rule, act
 
 const SHARED_MARKS = `### Shared marks
 
-Example: ${RECORD_TOOL}(action="prepare", annotation="new", places=[{path:"docs/setup.md",lines:"8-9"}]). Check the preview. Repeat the same fields with action="annotate" and its n- revision. Omit places for a text-only note in replacement. Give an existing ID such as "#42" instead of "new" to add places or revise the shared question. A place takes name for knowledge or path for a project file. Optionally select lines, a full section path, a code symbol or JSON pointer. A whole file may be binary.
+Example: ${RECORD_TOOL}(action="prepare", annotation="new", places=[{path:"docs/setup.md",lines:"8-9"}], replacement="Check the retry limit."). Check the preview. Repeat the exact fields, including text, with action="annotate" and its n- revision. Save each new mark before preparing another. After a lost reply check existing marks before retrying, even after a rejection. Omit places for text alone. Use annotation="#42" to edit. Give each place a knowledge name or file path, optionally with lines, full section path, symbol or JSON pointer. Binary files take no selector.
 
-When one place changes, review its relationship to the other places. To replace or recheck a place, prepare with its one-based number in detach, the new selection in places and the revision from ${READ_TOOL}(annotation="#42"). For removal omit the new selection. Keep the ID on save and use the preview revision. To delete the entire mark use action="delete", annotation and its read revision.`
+Caption edits retain evidence. Recheck changed relationships. To replace a place, prepare with its one-based number in detach, new places and the revision from ${READ_TOOL}(annotation="#42"). Omit places for removal. Save with the same ID and preview revision. Delete a mark with action="delete", annotation and its read revision.`
 
 const SHADOW_DOCS = `## Advanced Shadow Docs operations
 
@@ -70,7 +70,7 @@ Before replacing a hint, check its current wording or unverified text against th
 
 Do not read a large file just because it folded. Skip low-value hints. For oversized sections choose smaller headings with ${OUTLINE_TOOL}. Use allowLarge=true only if you need the full parent to check nested hints or pins. It does not raise write limits.
 
-- If the path alone tells too little, prepare the whole file, then use ${RECORD_TOOL}(action="annotate", path="docs/auth.md", revision=…, replacement="Check token expiry and session renewal before changing sign-in.").
+- If you know the file, use ${RECORD_TOOL}(action="prepare", path="docs/auth.md", descriptionOnly=true). This authorizes only its description. For planned work prepare before reading the file. If the purpose may have changed, check the current text before saving with ${RECORD_TOOL}(action="annotate", path="docs/auth.md", revision=…, replacement="Check token expiry and session renewal before changing sign-in.").
 - For a heading, add section="Users → Refresh" and a specific replacement such as "Session ends on retry? Check token renewal and reuse."
 - For an unheaded passage, prepare the file. Use annotate with a unique section="Retry rules", lines="7-12" and a short replacement. This creates a virtual section without changing the file. Plain text has no automatic headings. Use line edits for plain text and MDX.
 - For a changelog with many identical headings, choose a few unique paths or virtual titles with ${RECORD_TOOL}(action="selective", path="docs/changes.md", revision=…, sections=["Upgrade steps"]). Inspect that file first. The startup map reports how many sections are hidden. Use action="automatic" with path and revision to reset.

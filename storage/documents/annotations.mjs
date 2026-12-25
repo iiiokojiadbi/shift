@@ -117,7 +117,11 @@ function hintRevision(snapshot, scope) {
   return 'h-' + contentID(JSON.stringify([snapshot.revision, snapshot.digest, scope])) + scope
 }
 
-export function prepareHints(snapshot, { hints, anchors, positions }, { sections, allowLarge }) {
+export function prepareHints(snapshot, { hints, anchors, positions }, { sections, allowLarge, descriptionOnly }) {
+  if (descriptionOnly) {
+    if (sections || allowLarge) throw Error('Prepare a description separately from sections.')
+    return { revision: hintRevision(snapshot, ':description'), descriptionOnly: true }
+  }
   if (!sections) return { revision: hintRevision(snapshot, '') }
   if (!sections.length) throw Error('Cannot prepare an empty selection.')
   const selected = []
@@ -159,8 +163,8 @@ export function checkedScope(snapshot, revision) {
   const [token, ...ranges] = revision.split(':')
   if (revision !== hintRevision(snapshot, revision.slice(token.length)))
     throw Object.assign(Error('Revision conflict: prepare the current source again before saving hints.'), { code: 'HINT_CONFLICT' })
-  // Only a prepared revision can authorize a write. No ranges on that
-  // revision means the entire file was returned.
+  if (ranges.length === 1 && ranges[0] === 'description') return { descriptionOnly: true }
+  // No scope suffix means the entire file was returned.
   return { ranges: ranges.length ? ranges.map(range => range.split('-').map(Number)) : undefined }
 }
 

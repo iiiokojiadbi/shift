@@ -72,7 +72,7 @@ type Inspection = {
   revision: string
   hints: ShadowHints
   positions: Position[]
-  prepared?: { revision: string; ranges?: Bounds[]; definition?: Bounds & { text?: string } } | { error: string }
+  prepared?: { revision: string; descriptionOnly?: boolean; ranges?: Bounds[]; definition?: Bounds & { text?: string } } | { error: string }
   previous?: ShadowHints[]
   previousDescription?: string
 }
@@ -90,7 +90,7 @@ type NavigationChange = {
   hints: HintEdit[]
 }
 
-type InspectOptions = { sections?: string[]; details?: boolean; prepare?: boolean; allowLarge?: boolean }
+type InspectOptions = { sections?: string[]; details?: boolean; prepare?: boolean; allowLarge?: boolean; descriptionOnly?: boolean }
 type ShadowTarget = { label: string; inspect?: InspectOptions; change?: NavigationChange }
 type Saved = { revision: string; previous: string; stamp: string; hints: ShadowHints }
 
@@ -150,6 +150,7 @@ async function* inspections(project: Project, group: IndexedTarget[]): AsyncGene
     file,
     explain: !change,
     prepare: inspect?.prepare,
+    descriptionOnly: inspect?.descriptionOnly,
     allowLarge: inspect?.allowLarge,
     sections: inspect?.sections,
     details: inspect?.details === true,
@@ -328,6 +329,17 @@ function inspectionReport(
   if (options.prepare) {
     if (!prepared) throw Error('Update the archive runtime before preparing a hint.')
     if ('error' in prepared) throw Error(prepared.error)
+    if (options.descriptionOnly) {
+      if (!prepared.descriptionOnly) throw Error('Update the archive runtime before preparing just a description.')
+      return JSON.stringify({
+        path,
+        revision: prepared.revision,
+        descriptionOnly: true,
+        description: hints.description,
+        ...(reviews.has('') ? { descriptionState: 'review', previousDescription } : {}),
+        counts: { headings: headings.length, review: reviews.size },
+      })
+    }
     if (prepared.definition) definition = { lines: lines(prepared.definition), text: prepared.definition.text }
     const rows = text.split('\n')
     if (!rows.at(-1)) rows.pop()

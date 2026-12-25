@@ -82,6 +82,8 @@ async function prepareRecord(
     throw Error(
       'confirm checks a named mechanism, not a document hint. For a Shadow Docs hint, prepare the section, check the source, then annotate at that revision.',
     )
+  if (raw.descriptionOnly !== undefined && (raw.action !== 'prepare' || raw.path === undefined))
+    throw Error('Use descriptionOnly only when preparing a document description.')
   if (raw.allowLarge !== undefined && (raw.action !== 'prepare' || raw.path === undefined))
     throw Error('Use allowLarge only with prepare and named sections.')
   if (raw.details !== undefined && !(inspecting && raw.path !== undefined)) throw Error('Use details with a document inspection.')
