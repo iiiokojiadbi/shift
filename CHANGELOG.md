@@ -2,6 +2,24 @@
 
 The adapters share the project's version number. Newest first.
 
+## 0.90.0
+
+### Added
+
+- Use `shift_read(sources="review")` to find [pending source checks](docs/source-checks.md#check-knowledge-against-project-sources). Add `path` to filter those checks by source file. Each result shows how to open the claim's code map.
+
+### Changed
+
+- When one source file triggers the same warning for three or more claims, Shift groups them and shows how to inspect the details. Claims with independent causes keep their own warnings. Several recoveries now share one line.
+- Shift distinguishes claims that need another check from those without verified evidence. A broken [code route](docs/source-checks.md#navigation-and-evidence) has its own warning.
+- Moving a passage without changing it no longer triggers a [shared annotation notice](docs/annotations.md#find-and-review-marks). Editing the note and restoring its sources produce distinct messages.
+
+### Fixed
+
+- [Worker notices in OpenCode](docs/adapter-opencode.md#prompt-admission-and-reminders) survive cancellation when a tool delivers a different change while a prompt is queued.
+- A worker sees a changed file description even when someone also confirms a named passage.
+- Batch reads report a broken route once per affected claim, even if you request the same section twice.
+
 ## 0.89.0
 
 ### Upgrade note
