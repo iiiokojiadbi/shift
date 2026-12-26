@@ -97,7 +97,15 @@ export type WorkerWatch = SuggestionCursor & {
   sources?: SourceWatch
   files: Record<
     string,
-    ReviewWatch & AddressWatch & { stamp: string; print: OutlinePrint; navigation?: number; edited?: boolean; retryReview?: boolean }
+    ReviewWatch &
+      AddressWatch & {
+        stamp: string
+        print: OutlinePrint
+        navigation?: number
+        descriptionHash?: number
+        edited?: boolean
+        retryReview?: boolean
+      }
   >
 }
 
@@ -145,6 +153,7 @@ export function acknowledgeWorkerWrite(
         ...(navigation?.previous !== undefined
           ? {
               navigation: navigation.next,
+              descriptionHash: textFingerprint(navigation.hints.description ?? ''),
               annotations: undefined,
               ...reviewWatch(navigation.hints),
               pending: navigation.hints.reviews?.map(row => row.title),
@@ -191,6 +200,7 @@ export async function workerChanges(
       prior?.stamp === stamp &&
       !prior.retryReview &&
       prior.navigation === navigation &&
+      (navigation === undefined || prior.descriptionHash !== undefined) &&
       (!shape || prior.print.hash === shape.hash)
     ) {
       files[path] = prior
@@ -204,7 +214,7 @@ export async function workerChanges(
         stamp,
         print,
         ...reviewWatch(snapshot?.[path]?.hints),
-        ...(navigation === undefined ? {} : { navigation }),
+        ...(navigation === undefined ? {} : { navigation, descriptionHash: textFingerprint(snapshot?.[path]?.hints?.description ?? '') }),
         ...(version ? { addressVersion: version } : {}),
       }
     } else if (prior) files[path] = prior
@@ -221,11 +231,24 @@ export async function workerChanges(
       const prior = old[path]
       const index = rows.length
       if (!prior && path === MAP && entry.print.hash === generated) continue
+      const reviews = prior && snapshot?.[path]?.shape ? reviewChanges(prior, snapshot[path]?.hints) : []
+      if (
+        prior?.descriptionHash !== undefined &&
+        entry.descriptionHash !== undefined &&
+        prior.descriptionHash !== entry.descriptionHash &&
+        !prior.pending?.includes('') &&
+        !entry.pending?.includes('')
+      )
+        reviews.push('description (changed)')
       if (!prior) rows.push(`+ ${recordLabel(path)}${await sourceOf(project, path, '', entry.stamp)}`)
       else if (prior.print.hash !== entry.print.hash) {
         const detail = describeChange(prior.print, entry.print)
         rows.push(`~ ${recordLabel(path)}${await sourceOf(project, path, prior.stamp, entry.stamp)}${detail ? ` — ${detail}` : ''}`)
-      } else if (prior.navigation !== undefined && prior.navigation !== entry.navigation)
+      } else if (
+        (!reviews.length || prior.descriptionHash === undefined) &&
+        prior.navigation !== undefined &&
+        prior.navigation !== entry.navigation
+      )
         rows.push(`~ ${recordLabel(path)} — navigation changed`)
       if (profile === 'edit' && !switched && snapshot?.[path]?.shape) {
         const titles = prior && shownReviews(prior.pending, entry.pending)
@@ -236,8 +259,10 @@ export async function workerChanges(
         else if (prior.retryReview && entry.pending?.length) events.set(path, 'review')
         else if (prior.edited || prior.print.hash !== entry.print.hash) events.set(path, 'edited')
       }
-      if (prior && snapshot?.[path]?.shape) {
-        for (const change of reviewChanges(prior, snapshot[path]?.hints)) rows.push(`~ ${recordLabel(path)} — ${change}`)
+      if (reviews.length) {
+        const detail = reviews.join(' · ')
+        if (rows.length > index) rows[index] += ' · ' + detail
+        else rows.push(`~ ${recordLabel(path)} — ${detail}`)
       }
       if (index < rows.length && snapshot && hasAddresses(project)) {
         const row = snapshot[path]
@@ -270,6 +295,7 @@ export async function workerChanges(
     }
   }
   await addAddresses(project, rows, addresses, profile === 'context' ? 'Ask the main agent for current addresses.' : undefined)
+  const reread = rows.length > 0
   const links = await observeLinks(project, snapshot, old ? previous?.linkIssues : undefined, true)
   rows.push(...links.lines)
   const watch: WorkerWatch = { root: project.root, files, mode, linkIssues: links.issues }
@@ -278,7 +304,9 @@ export async function workerChanges(
   if (sameProject && previous.introPending) watch.introPending = true
   const advice = snapshot && events.size ? await changeSuggestions(project, watch, snapshot, events, shown) : ''
   const priorSources = old ? previous?.sources : undefined
-  const observation = check.due ? await observeSources(project, old ? (priorSources ?? {}) : undefined, rows) : undefined
+  const observation = check.due
+    ? await observeSources(project, old ? (priorSources ?? {}) : undefined, rows, profile === 'context' ? 'context' : 'worker')
+    : undefined
   const sources = observation?.watch ?? priorSources
   check.finish(files)
   // An unchanged rewrite only updates the fast path in memory. A previously
@@ -290,14 +318,19 @@ export async function workerChanges(
     !old ||
     rows.length > 0 ||
     JSON.stringify(priorSources ?? {}) !== JSON.stringify(sources ?? {}) ||
-    Object.keys(files).some(path => files[path]?.stamp.startsWith('r-') && files[path]?.stamp !== old[path]?.stamp) ||
+    Object.entries(files).some(
+      ([path, file]) =>
+        (file.stamp.startsWith('r-') && file.stamp !== old[path]?.stamp) ||
+        (file.descriptionHash !== undefined && old[path]?.descriptionHash === undefined),
+    ) ||
     Object.keys(old).length !== Object.keys(files).length
   if (old && !persistWatch && Object.keys(files).every(path => old[path]?.stamp === files[path]?.stamp)) {
     check.finish(old)
     return { watch: previous, notice: '', persistWatch }
   }
-  const changes = rows.length ? `Project knowledge updated. Reread affected sections before acting.\n${rows.join('\n')}` : ''
-  const notice = [changes, advice, observation?.recovery].filter(Boolean).join('\n')
+  const notice = [reread && 'Project knowledge updated. Reread affected sections before acting.', ...rows, advice, observation?.recovery]
+    .filter(Boolean)
+    .join('\n')
   if (sources && Object.keys(sources).length) watch.sources = sources
   return { watch, notice, persistWatch }
 }

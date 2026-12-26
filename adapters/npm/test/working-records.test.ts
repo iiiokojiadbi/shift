@@ -1030,7 +1030,7 @@ test('Shadow Docs projects private hints without Git and notifies each reader on
   }
   await annotate((await inspect()).revision, 'New navigation')
   expect((await currentMap(await project(root), updated.map!)).note).toContain('description (changed)')
-  expect((await readWorkerContext(await project(root), written))?.notice).toContain('navigation changed')
+  expect((await readWorkerContext(await project(root), written))?.notice).toContain('description (changed)')
 }, 30000)
 
 test('Shadow Docs saves one canonical knowledge link even when given a short name', async () => {
@@ -1363,9 +1363,33 @@ test('Shadow Docs keeps review candidates separate from reads and notifies each 
   await annotate({ section, lines: '3', replacement: 'Read the third page' })
   expect((await inspect()).descriptionState).toBe('review')
   expect(await readMapped(p, path, section)).toContain('third page')
-  for (const notice of await observe()) expect(notice).toContain('Procedure — verified')
+  for (const notice of await observe()) {
+    expect(notice).toContain('Procedure — verified')
+    expect(notice).not.toContain('navigation changed')
+    expect(notice?.split(path)).toHaveLength(2)
+  }
   await annotate({ replacement: 'New description' })
   for (const notice of await observe()) expect(notice).toContain('File description — verified')
+  expect(await observe()).toEqual(['', ''])
+  await writeFile(file, changed.replace('third page', 'fourth page'))
+  await annotate({ replacement: 'Report details' })
+  for (const notice of await observe()) expect(notice).toContain('Procedure — needs review')
+  const previous = structuredClone(worker!.watch!)
+  delete previous.files[path]!.descriptionHash
+  const retained = await readWorkerContext(await project(root), structuredClone(previous))
+  expect(retained?.notice).toBe('')
+  expect(retained?.watch?.files[path]?.descriptionHash).toBeDefined()
+  expect(retained?.persistWatch).toBe(true)
+  await annotate({ replacement: 'Compare report pages' })
+  await annotate({ section, lines: '3', replacement: 'Read the fourth page' })
+  const resumed = await readWorkerContext(await project(root), previous)
+  expect(resumed?.notice).toContain('navigation changed')
+  expect(resumed?.notice).toContain('Procedure — verified')
+  for (const notice of await observe()) {
+    expect(notice).toContain('Procedure — verified')
+    expect(notice).toContain('description (changed)')
+    expect(notice?.split(path)).toHaveLength(2)
+  }
   expect(await observe()).toEqual(['', ''])
 }, 30000)
 
@@ -2288,7 +2312,9 @@ test('preparation and change notices omit issued addresses when Git no longer pr
   await write('# Guide\n## Start\nStop here')
   await expect(read('1b')).rejects.toThrow('unavailable')
   const notice = await editor.context(worker?.memory)
-  expect(notice?.notice).toContain(path + ' — Opening — needs review')
+  expect(notice?.notice).toContain(path + ' — Guide → Start · Opening — needs review')
+  expect(notice?.notice.split(path)).toHaveLength(2)
+  expect(notice?.notice).toContain('Refresh doc_outline for current addresses.')
   expect(notice?.notice).not.toContain('IDs ')
   for (const role of ['main', 'worker'] as const) {
     const full = await readMapped(p, '.shift/map', undefined, role)
@@ -2790,6 +2816,161 @@ test('source bindings narrow mechanism checks, verify explicitly and notify each
   )
 }, 30000)
 
+function noticeReaders(root: string) {
+  let seen: Looks['seen'] = null
+  let helper: Awaited<ReturnType<typeof readWorkerContext>>
+  return async () => {
+    const current = await changedRecords(await project(root), structuredClone(seen), 'other')
+    seen = current.seen
+    helper = await readWorkerContext(await project(root), structuredClone(helper?.watch))
+    return [current.body ?? '', helper!.notice]
+  }
+}
+
+test('shared mark notices separate edits, silent moves, pending places and actual recovery', async () => {
+  const root = await scratch('mark-notices')
+  await begin(root)
+  const first = join(root, 'one.txt')
+  const other = join(root, 'two.txt')
+  const original = 'Before\nA unique passage long enough to relocate reliably.\nAfter'
+  await writeFile(first, original)
+  await writeFile(other, 'other')
+  const save = async (input: Record<string, unknown>) => {
+    const { revision } = JSON.parse(await edit(root, { action: 'prepare', ...input }))
+    return JSON.parse(await edit(root, { action: 'annotate', ...input, revision }))
+  }
+  const observe = noticeReaders(root)
+  await observe()
+  const { id } = await save({
+    annotation: 'new',
+    places: [{ path: 'one.txt', lines: '2' }, { path: 'two.txt' }],
+    replacement: 'Check both.',
+  })
+  expect(await observe()).toEqual(['#1 — new annotation.', '#1 — new annotation.'])
+  await writeFile(first, 'Moved\n' + original)
+  expect(await observe()).toEqual(['', ''])
+  await save({ annotation: id, replacement: 'Check both after a restart.' })
+  expect(await observe()).toEqual(['#1 — annotation updated.', '#1 — annotation updated.'])
+  await writeFile(other, 'changed')
+  await save({ annotation: id, replacement: 'Check which value survived.' })
+  for (const notice of await observe()) expect(notice).toBe('#1 — annotation updated. Check two.txt (changed).')
+  await writeFile(first, original)
+  expect(await observe()).toEqual(['', ''])
+  await writeFile(other, 'other')
+  for (const notice of await observe()) expect(notice).toBe('#1 — annotation sources match again.')
+  expect(await observe()).toEqual(['', ''])
+})
+
+test('source notices distinguish review from unverified even while a check stays open', async () => {
+  const { root, path, write } = await addressing('review-state')
+  await write('# Guide\n## Check\nAdvice')
+  const file = join(root, 'code.txt')
+  await writeFile(file, 'first')
+  const section = 'Guide → Check'
+  const bind = (routeOnly: boolean) =>
+    publishBinding(root, { action: 'bind', path, section, reason: 'Check the value.', sources: [{ path: 'code.txt', routeOnly }] })
+  await bind(false)
+  const observe = noticeReaders(root)
+  expect(await observe()).toEqual(['', ''])
+  await writeFile(file, 'next')
+  for (const text of await observe()) expect(text).toContain('sources need review')
+  await bind(true)
+  const old = (await changedRecords(await project(root), null, 'other')).seen
+  const [claim] = await sourceReports(await project(root))
+  old[':sources'] = JSON.stringify({ [claim!.id]: true })
+  const resumed = await changedRecords(await project(root), structuredClone(old), 'other')
+  expect(resumed.body).toBeNull()
+  expect(JSON.parse(resumed.seen[':sources']!)[claim!.id]).toBe('unverified')
+  for (const text of await observe()) expect(text).toContain('unverified')
+  expect(await observe()).toEqual(['', ''])
+  expect(await edit(root, { path, section })).toContain('Unverified claims:')
+  expect(await edit(root, { path, section, numbered: true })).not.toContain('Unverified')
+  expect(await edit(root, { sources: 'review' })).toContain('[unverified]')
+  expect(await prepareShift(await project(root))).toContain('1 unverified bindings')
+  await bind(false)
+  await writeFile(file, 'third')
+  for (const text of await observe()) expect(text).toContain('sources need review')
+  expect(await edit(root, { sources: 'review' })).toContain('[review]')
+  await bind(true)
+  await observe()
+  await bind(false)
+  for (const text of await observe()) expect(text).toBe(path + ' → ' + section + ' — sources now match.')
+  expect(await observe()).toEqual(['', ''])
+})
+
+test('a shared issue counts visible claims once and leaves independent causes identifiable', async () => {
+  const { root, path, write } = await addressing('shared-source-issue')
+  const titles = ['One', 'Two', 'Three', 'Mixed', 'Hidden']
+  await write('# Guide\n' + titles.map(t => '## ' + t + '\nAdvice').join('\n'))
+  const file = 'shared data.json'
+  await writeFile(join(root, file), '{"a":1,"b":1}')
+  for (const other of ['second', 'private']) await writeFile(join(root, other), 'original')
+  for (const title of titles) {
+    const sources = [
+      { path: file, pointer: '/a' },
+      { path: file, pointer: '/b' },
+    ]
+    const extra = title === 'Hidden' ? 'private' : title === 'Mixed' ? 'second' : ''
+    await publishBinding(root, {
+      action: 'bind',
+      path,
+      section: 'Guide → ' + title,
+      reason: 'Check both settings.',
+      sources: extra ? [...sources, { path: extra }] : sources,
+    })
+  }
+  await writeFile(join(root, '.shift/settings.toml'), 'schema_version = 4\n[files]\nalways=["private"]\n[docs]\nsources=["docs"]\n')
+  const observe = noticeReaders(root)
+  await observe()
+  await writeFile(join(root, file), '{"a":2,"b":3}')
+  await writeFile(join(root, 'second'), 'changed')
+  for (const message of await observe()) {
+    expect(message).toContain('Sources need review for 3 claims.')
+    expect(message).toContain('Guide → Mixed — sources need review.')
+    expect(message).not.toContain('Hidden')
+  }
+  const current = await edit(root, { sources: 'review', path: './' + file })
+  expect(current).toContain('4 pending source checks')
+  expect(current).toContain('Guide → Mixed')
+  expect(current).not.toMatch(/Hidden|private/)
+  expect(await edit(root, { sources: 'review', path: 'second' })).toContain('1 pending source check\n')
+  await expect(edit(root, { sources: 'review', path: '../outside' })).rejects.toThrow()
+  await expect(edit(root, { sources: 'review', name: mechanismName })).rejects.toThrow()
+  const blocked = await TOOLS.find(t => t.name === 'shift_read')!.run(
+    { sources: 'review', path: file },
+    {
+      ...main(() => project(root)),
+      checkRead: async target => {
+        if (target === 'second') throw Error('Denied')
+      },
+    },
+  )
+  expect(blocked).toHaveProperty('deny', expect.stringContaining('Denied'))
+  expect(await observe()).toEqual(['', ''])
+})
+
+test('grouped route failures retain each claim in a batch and mark historical lines', async () => {
+  const { root, path, write } = await addressing('route-groups')
+  const titles = ['One', 'Two', 'Three']
+  await write('# Guide\n' + titles.map(title => '## ' + title + '\nAdvice').join('\n'))
+  await writeFile(join(root, 'code.txt'), 'evidence')
+  await writeFile(join(root, 'route.txt'), 'Before\nDestination\nAfter')
+  const sources = [{ path: 'code.txt' }, { path: 'route.txt', lines: '2', routeOnly: true }]
+  const reads = titles.map(title => ({ path, section: 'Guide → ' + title }))
+  for (const target of reads) await publishBinding(root, { ...target, action: 'bind', reason: 'Check the example.', sources })
+  const observe = noticeReaders(root)
+  await observe()
+  await rm(join(root, 'route.txt'))
+  for (const message of await observe()) {
+    expect(message).toContain('Code routes unavailable for 3 claims.')
+    expect(message).not.toContain('sources need review')
+  }
+  const batch = await edit(root, { reads: [...reads, reads[0]] })
+  expect(batch.match(/Code route unavailable: route.txt \(was L2\)/g)).toHaveLength(3)
+  const details = await edit(root, { sources: 'review', path: 'route.txt' })
+  expect(details.match(/\[code route unavailable\]/g)).toHaveLength(3)
+})
+
 test('source recoveries share one line per reader and leave new problems visible', async () => {
   const { root, path, write } = await addressing('source-recoveries')
   const titles = Array.from({ length: 27 }, (_, i) => 'Check ' + i)
@@ -2811,15 +2992,41 @@ test('source recoveries share one line per reader and leave new problems visible
   const pending = await changedRecords(await project(root), structuredClone(main.seen), 'other')
   const helper = await readWorkerContext(await project(root), structuredClone(worker?.watch))
   for (const text of [pending.body, helper?.notice]) {
-    expect(text?.match(/sources need review/g)).toHaveLength(27)
+    expect(text).toContain('Sources need review for 27 claims. See shift_read(sources="review", path="shared").')
+    expect(text).not.toContain('Check 26')
     expect(text).toContain('Guide → Check 0 — code route unavailable.')
   }
+  const restricted = await readWorkerContext(await project(root), structuredClone(worker?.watch), { tools: false, notifyChanges: true })
+  expect(restricted?.notice).toContain('27 claims')
+  expect(restricted?.notice).not.toContain('shift_read')
+  expect(restricted?.notice).toContain('Report these checks to main.')
+  const details = { path: 'shared', sources: 'review' }
+  const page = await edit(root, details)
+  expect(page).toContain('27 pending source checks')
+  expect(page).toContain('[review, code route unavailable]')
+  expect(page).not.toContain('Guide → Other')
+  const sub = registerSub(await project(root, 'helper'))
+  expect(
+    await sub.run(
+      TOOLS.find(t => t.name === 'shift_read')!,
+      details,
+    ),
+  ).toHaveProperty('result', page)
+  const more = { path: 'shared', sources: page.match(/Next: shift_read\(sources="([^"]+)"/)![1] }
+  const last = await edit(root, more)
+  expect(last).not.toContain('Next:')
+  expect((page + last).match(/sources="map"/g)).toHaveLength(27)
+  await expect(edit(root, { ...more, path: 'other' })).rejects.toThrow('changed')
+  await expect(edit(root, { ...details, section: 'Check' })).rejects.toThrow()
+  expect(await edit(root, { path })).toContain('Sources need review for 27 claims')
 
   await writeFile(join(root, 'route'), 'back')
   const partial = await changedRecords(await project(root), structuredClone(pending.seen), 'other')
   expect(partial.body).toBeNull()
   await writeFile(join(root, 'example'), 'back')
   await writeFile(join(root, 'shared'), 'original')
+  await expect(edit(root, more)).rejects.toThrow('changed')
+  expect(await edit(root, details)).toContain('No matching')
   const recovery = 'Sources match again for 27 claims. Code routes are available again for 1 claim.'
   const restored = await changedRecords(await project(root), structuredClone(partial.seen), 'other')
   const resumed = await readWorkerContext(await project(root), structuredClone(helper?.watch))
@@ -2836,11 +3043,7 @@ test('source recoveries share one line per reader and leave new problems visible
   const mixedWorker = await readWorkerContext(await project(root), structuredClone(helper?.watch))
   const warnings = ['code route unavailable.', 'sources need review.'].map(problem => path + ' → Guide → Other — ' + problem)
   expect(mixed.body?.split('\n')).toEqual([...warnings, recovery])
-  expect(mixedWorker?.notice.split('\n')).toEqual([
-    'Project knowledge updated. Reread affected sections before acting.',
-    ...warnings,
-    recovery,
-  ])
+  expect(mixedWorker?.notice.split('\n')).toEqual([...warnings, 'Report these checks to main.', recovery])
   expect(await edit(root, { path, section: 'Other' })).toContain('Code route unavailable: test')
   await writeFile(join(root, 'other'), 'original')
   await writeFile(join(root, 'test'), 'back')
@@ -2870,7 +3073,18 @@ test('source recoveries distinguish matching evidence, working routes and remove
   await writeFile(evidence, 'original')
   await rm(route)
   expect(await next()).toBe(label + ' — code route unavailable.\n' + label + ' — sources match again.')
+  const seen = structuredClone(state.seen)
+  const saved = JSON.parse(seen[':sources']!)
+  const key = 'route:' + (await sourceReports(await project(root)))[0]!.id
+  const [fingerprint] = JSON.parse(saved[key + ':targets'])
+  delete saved[key + ':targets']
   await writeFile(route, 'example')
+  for (const exact of [false, true]) {
+    if (exact) saved[key + ':' + fingerprint] = true
+    seen[':sources'] = JSON.stringify(saved)
+    const resumed = await changedRecords(await project(root), structuredClone(seen), 'other')
+    expect(resumed.body).toBe(exact ? label + ' — code routes available again.' : null)
+  }
   expect(await next()).toBe(label + ' — code routes available again.')
   await rm(route)
   expect(await next()).toBe(label + ' — code route unavailable.')
@@ -5112,6 +5326,7 @@ test('a directly selected mechanism section precedes record-wide starting points
   const result = await readMechanism(root, { section: 'Flow' })
   expect(result).toContain('Delivery → Flow → src.ts L4 flow')
   expect(result.match(/src\.ts L/g)).toHaveLength(3)
+  expect(result).toContain('1 more. Read ' + mechanismName + ' separately.')
   expect(result).not.toContain('Read Delivery → Flow separately')
 }, 15000)
 

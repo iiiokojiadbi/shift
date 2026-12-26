@@ -100,7 +100,8 @@ async function sources(p: Project) {
   const summary = unmeasured.size
     ? `Unmeasured source paths: ${unmeasured.size}.${measured ? ` Measured sources only: ${counts}` : ''}`
     : `Sources: ${counts}`
-  return `Source checks: ${rows.length} bindings, ${checks.size} records to check, ${unverified} unverified bindings. ${summary}${broken ? ' Unavailable code routes: ' + broken + '.' : ''}${focus ? ` Start with ${focus}.` : ''}`
+  const review = rows.filter(row => row.state === 'review').length
+  return `Source checks: ${rows.length} bindings, ${checks.size} records to check, ${review} to recheck, ${unverified} unverified bindings. ${summary}${broken ? ' Unavailable code routes: ' + broken + '.' : ''}${focus ? ` Start with ${focus}.` : ''}`
 }
 
 // Only an explicit preparation inspects the project. It cannot accept a shift,

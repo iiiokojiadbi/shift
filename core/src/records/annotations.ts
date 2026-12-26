@@ -331,23 +331,29 @@ export async function annotationChanges(
   next: Record<string, boolean | string>,
   lines: string[],
 ) {
+  const recovered: string[] = []
+  const state = (value: string) => (value === 'moved' ? 'match' : value)
   for (const item of await annotations(p)) {
     const { id, revision, places } = item
-    const signature = JSON.stringify([revision, ...places.map(r => r.state)])
+    const states = places.map(r => state(r.state))
+    const signature = JSON.stringify([revision, ...states])
     next[id] = signature
     if (!previous || previous[id] === signature) continue
+    // Stored observations can still distinguish a move from a match. Neither
+    // changes the advice, even while a different place is awaiting review.
+    const prior = previous[id]
+    const [oldRevision, ...before]: string[] = typeof prior === 'string' ? JSON.parse(prior) : []
+    const edited = oldRevision !== revision
+    if (!edited && before.length === states.length && before.every((value, i) => state(value) === states[i])) continue
     const issues = places.filter(pending)
-    lines.push(
-      issues.length
-        ? id +
-            ' — check ' +
-            issues.map(r => label(p, r) + ' (' + r.state + ')').join(', ') +
-            '. ' +
-            (places.length - issues.length) +
-            ' other places match.'
-        : id + (previous[id] ? ' — annotation updated or sources match again.' : ' — new annotation.'),
-    )
+    const change = !oldRevision ? 'new annotation' : edited ? 'annotation updated' : ''
+    if (issues.length) {
+      const targets = issues.map(r => label(p, r) + ' (' + r.state + ')').join(', ')
+      lines.push(id + ' — ' + (change ? change + '. Check ' : 'check ') + targets + '.')
+    } else if (change) lines.push(id + ' — ' + change + '.')
+    else recovered.push(id)
   }
   if (previous)
     for (const id of Object.keys(previous)) if (id.startsWith('#') && !next[id]) lines.push(id + ' — annotation no longer available.')
+  return recovered
 }

@@ -1,16 +1,91 @@
 import { afterAll, beforeAll, expect, onTestFinished, setSystemTime, test } from 'bun:test'
 import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { observeSources, saveSources } from '../../../core/src/records/sources'
 import { BOARD, DECISIONS, EXPERIENCE_EDITS, LETTER } from '../../../core/test/data'
 import { writeFixture } from '../../../core/test/project-fixture'
 import { sessionLimits } from '../opencode/limits'
+import { commitWorkerPatch, workerPatch, type WorkerState, workerUpdate, workerView } from '../opencode/workers'
 import plugin from '../server'
-import { nodeStore } from '../store'
+import { nodeStore, projectAt } from '../store'
 import tui from '../tui'
 import { historyRuntime } from './native-history'
 import { cleanup, isolateClients, scratch } from './scratch'
 
 beforeAll(isolateClients)
+
+test.each(['cancel', 'admit'])('worker source receipts stay independent when a reserved prompt ends with %s', outcome => {
+  const watch = { root: 'project', files: {}, sources: { A: 'match', B: 'review', '#1': 'mark', 'route:B': true } }
+  const state = { root: watch.root, watch, observation: { role: 'worker', doctrine: '', files: '' } } as WorkerState
+  const offered = { ...watch, sources: { ...watch.sources, A: 'review' } }
+  const offer = {
+    messageID: 'first',
+    notice: 'A needs review',
+    reservedUntil: Date.now() + 1000,
+    patch: workerPatch(state, watch, offered),
+  }
+  state.offers = [offer]
+  const before = workerView(state)!
+  const next: WorkerState = workerUpdate(state, before, {
+    ...state,
+    watch: { ...before, sources: { A: 'review', B: 'unverified', '#1': 'mark' } },
+  })
+  expect(next.watch?.sources).toEqual({ A: 'match', B: 'unverified', '#1': 'mark' })
+  expect(workerView(next)?.sources?.A).toBe('review')
+  if (outcome === 'admit') commitWorkerPatch(next, offer.patch, offer)
+  next.offers = []
+  expect(workerView(next)?.sources).toEqual({ A: outcome === 'admit' ? 'review' : 'match', B: 'unverified', '#1': 'mark' })
+})
+
+test.each(['cancel', 'admit'])('worker keeps the remaining lost route when a reserved prompt ends with %s', async outcome => {
+  const root = await scratch('worker-route-receipt')
+  await mkdir(join(root, '.shift'))
+  await writeFixture(join(root, '.shift/board'), BOARD)
+  await writeFixture(join(root, '.shift/settings.toml'), 'schema_version = 4\n[docs]\nsources=["manual.md"]')
+  await writeFile(join(root, 'manual.md'), '# Check\nAdvice')
+  const x = join(root, 'x')
+  const y = join(root, 'y')
+  for (const path of [x, y, join(root, 'evidence')]) await writeFile(path, 'ok')
+  const binding = {
+    path: 'manual.md',
+    section: 'Check',
+    reason: 'Check both routes.',
+    sources: [{ path: 'evidence' }, { path: 'x', routeOnly: true }, { path: 'y', routeOnly: true }],
+  }
+  const preview = await saveSources(await projectAt(root), binding)
+  await saveSources(await projectAt(root), binding, preview.revision)
+  const observe = async (before?: WorkerState['watch']) => {
+    const lines: string[] = []
+    const result = await observeSources(await projectAt(root), before?.sources, lines, 'worker')
+    return { watch: { root, files: {}, sources: result.watch }, notice: [...lines, result.recovery].filter(Boolean).join('\n') }
+  }
+  await rm(x)
+  const { watch } = await observe()
+  const state = { root, watch, observation: { role: 'worker', doctrine: '', files: '' } } as WorkerState
+  await rm(y)
+  await writeFile(join(root, 'evidence'), 'changed')
+  const queued = await observe(watch)
+  expect(queued.notice).toContain('sources need review')
+  const offer = {
+    messageID: 'first',
+    notice: queued.notice,
+    reservedUntil: Date.now() + 1000,
+    patch: workerPatch(state, watch, queued.watch),
+  }
+  state.offers = [offer]
+  await writeFile(x, 'ok')
+  const before = workerView(state)!
+  const partial = await observe(before)
+  expect(partial.notice).toBe('')
+  const next: WorkerState = workerUpdate(state, before, { ...state, watch: partial.watch })
+  if (outcome === 'admit') commitWorkerPatch(next, offer.patch, offer)
+  next.offers = []
+  await writeFile(y, 'ok')
+  const restored = await observe(workerView(next))
+  expect(restored.notice).toContain('code routes available again')
+  expect(restored.notice.includes('sources need review')).toBe(outcome === 'cancel')
+  expect((await observe(restored.watch)).notice).toBe('')
+})
 
 function replaceInitialOwner(root: string, text: string) {
   const records = native.query<Record<string, { revision: string }>>(root, { action: 'working-list', session: '' })

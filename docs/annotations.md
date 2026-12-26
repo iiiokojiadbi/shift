@@ -39,6 +39,8 @@ A missing place remains attached even if it was the last one. Readable, unchange
 
 ## Find and review marks
 
+Each reader gets a notice when a mark is added, edited or becomes unavailable. Moving an unchanged passage is silent, even if another place still needs review. Editing the mark while a place is broken keeps the warning and its location. When the last problem clears without editing the mark, Shift reports the recovery separately. A mark with a restricted place stays hidden.
+
 To **find a mark again**, choose by place or by state. These queries leave the map history alone, even when the map was already read in full.
 
 - `shift_read(annotation="at", path="src/check.ts")` finds marks attached to that exact file, including lost selections. This query and `sft annotations` also accept a leading `./`. A mention in the caption does not count. A matching line here can still have a problem at another place.

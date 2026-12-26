@@ -15,7 +15,7 @@ type WorkerPatch = {
   files: Record<string, WorkerWatch['files'][string] | null>
   suggested: Suggestions
   mode?: WorkerWatch['mode']
-  sources?: WorkerWatch['sources'] | null
+  sources?: Record<string, string | boolean | null>
   linkIssues?: Record<string, boolean>
 }
 
@@ -103,8 +103,12 @@ export function workerPatch(state: WorkerState, before: WorkerWatch, after: Work
     for (const id of prior) if (!current.has(id)) (patch.linkIssues ??= {})[id] = false
   }
   if (after.mode !== before.mode) patch.mode = after.mode
-  if (after.sources !== before.sources && JSON.stringify(after.sources) !== JSON.stringify(before.sources))
-    patch.sources = after.sources ?? null
+  // Another offer may own part of the observed state. Only acknowledge
+  // claims, routes and marks that changed in this delivery.
+  if (after.sources !== before.sources) {
+    for (const [id, value] of Object.entries(after.sources ?? {})) if (before.sources?.[id] !== value) (patch.sources ??= {})[id] = value
+    for (const id in before.sources) if (after.sources?.[id] === undefined) (patch.sources ??= {})[id] = null
+  }
   return patch
 }
 
@@ -125,7 +129,14 @@ function applyWorkerPatch(watch: WorkerWatch, patch: WorkerPatch) {
     next.linkIssues = [...issues]
   }
   if (patch.mode) next.mode = patch.mode
-  if (patch.sources !== undefined) next.sources = patch.sources ?? undefined
+  if (patch.sources) {
+    const sources = { ...watch.sources }
+    for (const [id, value] of Object.entries(patch.sources)) {
+      if (value === null) delete sources[id]
+      else sources[id] = value
+    }
+    next.sources = Object.keys(sources).length ? sources : undefined
+  }
   return next
 }
 
@@ -145,7 +156,7 @@ export function commitWorkerPatch(state: WorkerState, patch: WorkerPatch, throug
     for (const path in patch.suggested) if (!older.patch.suggested[path]?.length) delete older.patch.suggested[path]
     if (older.patch.linkIssues) for (const id in patch.linkIssues) delete older.patch.linkIssues[id]
     if (patch.mode) delete older.patch.mode
-    if (patch.sources !== undefined) delete older.patch.sources
+    if (older.patch.sources) for (const id in patch.sources) delete older.patch.sources[id]
   }
 }
 

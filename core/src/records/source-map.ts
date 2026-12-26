@@ -7,6 +7,7 @@ import { field, fields } from '../tools/input'
 import { knowledgeFile, recordLabel, recordPath } from './names'
 import {
   claimAccess,
+  lostRoutes,
   pointKey,
   saveSources,
   type SourceEntry,
@@ -123,10 +124,40 @@ function searchPlaces(sources: Place[], verified: boolean, term: string) {
   return { candidates, partial }
 }
 
+async function readSourceReview(p: Project, raw: Record<string, unknown>, key: string, checkRead?: (path: string) => Promise<void>) {
+  fields(raw, ['sources', 'path'])
+  const source = raw.path === undefined ? undefined : stripDotPrefix(field(raw, 'path'))
+  if (source !== undefined && (!source || !(await sourceAccess(p)([{ path: source }])))) throw Error('Choose a visible project source.')
+  const reports = await sourceReports(p, undefined, false, undefined, { review: true, source, checkRead })
+  const rows = reports.flatMap(row => {
+    const missing = lostRoutes(row).length
+    if (row.state === 'match' && !missing) return []
+    const issues = [row.state !== 'match' && row.state, missing && 'code route unavailable'].filter(Boolean)
+    return [`[${issues.join(', ')}] ${sourceCall(row.path, row.section)}`]
+  })
+  const cursor = 'review.' + textFingerprint(JSON.stringify([source, rows])).toString(36) + '.'
+  const start = key === 'review' ? 0 : Number(key.split('.')[2])
+  if (key !== 'review' && (!rows[start] || key !== cursor + start)) throw Error('Pending checks changed. Reopen sources="review".')
+  if (!rows.length) return 'No matching source bindings need attention.'
+  const page = [`${rows.length} pending source ${rows.length === 1 ? 'check' : 'checks'}`]
+  let end = start
+  let remaining = PAGE_CHARACTERS
+  while (end < rows.length && end - start < PAGE_SIZE) {
+    const line = rows[end]!
+    if (end > start && line.length > remaining) break
+    page.push(line)
+    remaining -= line.length + 1
+    end++
+  }
+  if (end < rows.length) page.push(`Next: shift_read(sources="${cursor}${end}"${source ? ', path=' + JSON.stringify(source) : ''})`)
+  return page.join('\n')
+}
+
 export async function readSourceMap(p: Project, raw: Record<string, unknown>, checkRead?: (path: string) => Promise<void>) {
   fields(raw, ['name', 'path', 'section', 'sources', 'query'])
-  const { path, section } = claim(raw)
   const key = field(raw, 'sources')
+  if (key === 'review' || key.startsWith('review.')) return readSourceReview(p, raw, key, checkRead)
+  const { path, section } = claim(raw)
   const query = raw.query === undefined ? '' : field(raw, 'query').trim()
   const row = await visible(p, path, section)
   if (!row) return 'No visible source binding for this claim. Check the exact section or the explanation itself.'

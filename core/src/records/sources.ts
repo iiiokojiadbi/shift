@@ -7,7 +7,7 @@ import { isInside, normalize } from '../paths'
 import { archiveCall, hasArchive } from '../project/archive'
 import type { Project } from '../project/load'
 import { keepRecordsOut } from '../project/privacy'
-import { sourceRecovery } from '../texts/suggestions'
+import { annotationRecovery, type SourceIssue, sourceIssues, sourceRecovery } from '../texts/suggestions'
 import { annotationChanges } from './annotations'
 import { recordLabel } from './names'
 import { expansion, overlaps, samePlace } from './places'
@@ -69,21 +69,34 @@ export async function sourceReports(
   path?: string | ReadonlySet<string>,
   cli = false,
   expectedText?: string,
-  selection?: { point?: string } | { claimSection: string; open?: number },
+  selection?:
+    | { point?: string }
+    | { claimSection: string; open?: number }
+    | { review: true; source?: string; checkRead?: (path: string) => Promise<void> },
 ): Promise<SourceReport[]> {
-  const navigation = selection && !('claimSection' in selection) ? selection : undefined
+  const review = selection && 'review' in selection ? selection : undefined
+  const navigation = selection && !('claimSection' in selection) && !('review' in selection) ? selection : undefined
   const entries = await sourceIndex(p)
   if (!entries.length) return []
   const visible = claimAccess(p)
   const allowed = sourceAccess(p)
   const paths = typeof path === 'string' ? new Set([path]) : path
   const selected = []
+  const checked = new Set<string>()
   for (const entry of entries) {
+    if (review?.source && !entry.sources.some(s => s.path === review.source)) continue
     if (selection && 'claimSection' in selection && (entry.path !== path || (entry.section ?? '') !== selection.claimSection)) continue
     if (navigation && (!navigationOwner(p, entry.path, entry.section) || !entry.sources.some(s => s.focus))) continue
     if (paths?.size && !paths.has(entry.path) && !(cli && entry.sources.some(s => paths.has(s.path)))) continue
     if (entry.path.startsWith('case:') ? !cli || !!navigation : !(await visible(entry.path))) continue
     if (!(await allowed(entry.sources))) continue
+    if (review?.checkRead) {
+      for (const file of [entry.path, ...entry.sources.map(s => s.path)]) {
+        if (checked.has(file)) continue
+        await review.checkRead(file)
+        checked.add(file)
+      }
+    }
     selected.push({ id: entry.id, revision: entry.revision, internal: await recordKey(p, entry.path) })
   }
   return selected.length
@@ -248,14 +261,20 @@ export async function codeMap(p: Project, paths: string[] = [], point?: string, 
   return codePoints(rows, undefined, filter)
 }
 
-type StartingPoint = { key: string; line: string; direct: boolean; located: boolean; section?: string }
-export type SourceNotice = { warnings: string[]; routes?: string[]; points: StartingPoint[]; offered?: number; unavailable?: boolean }
+type StartingPoint = { key: string; line: string; direct: boolean; located: boolean; section?: string; record: string }
+export type SourceNotice = {
+  warnings: SourceIssue[]
+  routes?: { claim: string; label: string }[]
+  points: StartingPoint[]
+  offered?: number
+  unavailable?: boolean
+}
 
 // Warnings apply to overlapping passages, including a parent of the selected
 // section. A starting point belongs only to a claim included in the answer.
 export function sourceNotice(p: Project, path: string, text: string, rows: SourceReport[], range?: ReadRange | ReadRange[]): SourceNotice {
-  const warnings = new Set<string>()
-  const routes = new Set<string>()
+  const warnings: SourceIssue[] = []
+  const routes = []
   const points: StartingPoint[] = []
   try {
     const mechanism = isMechanism(path)
@@ -279,14 +298,20 @@ export function sourceNotice(p: Project, path: string, text: string, rows: Sourc
             const next = outline.find(h => h.line > heading.line && h.level <= heading.level)
             after = next ? next.line - 1 : Infinity
           } catch {
-            warnings.add(recordLabel(path) + ' (section not located)')
+            warnings.push({
+              label: recordLabel(path) + ' (section not located)',
+              kind: row.state === 'unverified' ? 'unverified' : 'review',
+            })
             continue
           }
         }
         if (!ranges.some(r => first < (r.after ?? Infinity) && r.first < after)) continue
       }
-      for (const s of lostRoutes(row)) routes.add(s.path)
-      if (row.state !== 'match' && (row.section || !mechanism)) warnings.add(agentSourceLabel(p, row))
+      for (const s of lostRoutes(row)) {
+        const selector = s.lines ? 'was L' + s.lines : (s.symbol ?? s.section ?? s.pointer)
+        routes.push({ claim: row.id, label: s.path + (selector ? ' (' + selector + ')' : '') })
+      }
+      if (row.state !== 'match' && (row.section || !mechanism)) warnings.push(claimIssue(p, row, row.state))
     }
     if (path !== GLOSSARY && (ranges || path.startsWith(KNOWLEDGE + '/'))) {
       for (const { key, file, selection, lines, section, first, note, routeOnly, routeLines } of selectedPoints(rows, ranges)) {
@@ -300,6 +325,7 @@ export function sourceNotice(p: Project, path: string, text: string, rows: Sourc
           key,
           line,
           section,
+          record: recordLabel(path),
           located: !!lines,
           direct: ranges ? ranges.some(r => r.first === first) : !section,
         })
@@ -308,7 +334,7 @@ export function sourceNotice(p: Project, path: string, text: string, rows: Sourc
   } catch {
     return { warnings: [], points: [], unavailable: true }
   }
-  return { warnings: [...warnings], routes: [...routes], points }
+  return { warnings, routes, points }
 }
 
 // Allocate one budget after all successful reads are known. Repeated IDs
@@ -316,6 +342,7 @@ export function sourceNotice(p: Project, path: string, text: string, rows: Sourc
 export function renderSources(rows: (SourceNotice | undefined)[]) {
   const winners = new Map<string, { index: number; point: StartingPoint }>()
   const warnings = new Set<string>()
+  const unavailableRoutes = new Set<string>()
   const lines = rows.map(() => [] as string[])
   const omitted = rows.map(() => [] as string[])
   for (const direct of [true, false]) {
@@ -334,21 +361,30 @@ export function renderSources(rows: (SourceNotice | undefined)[]) {
   let count = rows.reduce((total, row) => total + (row?.offered ?? 0), 0)
   for (const { index, point } of winners.values()) {
     if (++count <= STARTING_POINTS) lines[index]!.push(point.line)
-    else omitted[index]!.push(point.section ?? 'the record')
+    else omitted[index]!.push(point.section || point.record)
   }
   return rows.map((row, i) => {
     if (!row) return ''
-    const pending = row.warnings.filter(label => {
-      if (warnings.has(label)) return false
-      warnings.add(label)
+    const pending = row.warnings.filter(issue => {
+      const key = JSON.stringify(issue)
+      if (warnings.has(key)) return false
+      warnings.add(key)
       return true
     })
     if (row.unavailable) return '[Source check unavailable.]\n\n'
-    const notice = pending.length ? '[Recheck sources for ' + pending.join(', ') + '.]\n\n' : ''
+    const notice = sourceIssues(pending, 'read')
+      .map(line => '[' + line + ']\n\n')
+      .join('')
     const links = lines[i]!
     const rest = omitted[i]!
     if (rest.length) links.push(rest.length + ' more. Read ' + rest[0] + ' separately.')
-    const routes = row.routes?.length ? '[Code route unavailable: ' + row.routes.join(', ') + '.]\n\n' : ''
+    const missing = new Set<string>()
+    for (const { claim, label } of row.routes ?? []) {
+      const key = claim + ':' + label
+      if (!unavailableRoutes.has(key)) missing.add(label)
+      unavailableRoutes.add(key)
+    }
+    const routes = missing.size ? '[Code route unavailable: ' + [...missing].join(', ') + '.]\n\n' : ''
     return notice + routes + (links.length ? '[Shadow Code]\n' + links.join('\n') + '\n\n' : '')
   })
 }
@@ -357,36 +393,64 @@ export function lostRoutes(row: SourceReport) {
   return row.sources.filter(s => s.routeOnly && s.state !== 'route')
 }
 
-// A recipient stores only identities and review bits. Never acknowledge a
+// Multiple selectors in one file count once. Keep claims with several
+// affected files or an edited explanation individually identifiable.
+function claimIssue(p: Project, row: SourceReport, kind: SourceIssue['kind']): SourceIssue {
+  const label = agentSourceLabel(p, row)
+  if (kind === 'unverified' || (kind === 'review' && !['match', 'moved'].includes(row.owner.state))) return { label, kind }
+  const affected = kind === 'route' ? lostRoutes(row) : row.sources.filter(s => !s.routeOnly && !['match', 'moved'].includes(s.state))
+  const paths = new Set(affected.map(s => s.path))
+  return { label, kind, source: paths.size === 1 ? affected[0]!.path : undefined }
+}
+
+// A recipient stores only identities and check states. Never acknowledge a
 // transition for another reader or infer recovery from a missing binding.
 export type SourceWatch = Record<string, boolean | string>
-export async function observeSources(p: Project, previous: SourceWatch | undefined, lines: string[]) {
+export async function observeSources(
+  p: Project,
+  previous: SourceWatch | undefined,
+  lines: string[],
+  role: 'main' | 'worker' | 'context' = 'main',
+) {
   try {
     const next: SourceWatch = {}
+    const issues: SourceIssue[] = []
     const recovered = []
-    await annotationChanges(p, previous, next, lines)
+    const marks = await annotationChanges(p, previous, next, lines)
     for (const row of await sourceReports(p)) {
-      const pending = row.state !== 'match'
-      next[row.id] = pending
+      next[row.id] = row.state
       const route = 'route:' + row.id
-      // Dropping a broken route can leave a working sibling. Count a return
-      // only if a previously missing selection is itself available again.
+      // A queued warning owns its delivery bit. A later observation may
+      // replace the set of missing routes without accepting that warning.
+      const targets = route + ':targets'
       const key = ({ path, lines, section, symbol, pointer }: Target) =>
-        route + ':' + textFingerprint(JSON.stringify([path, lines, section, symbol, pointer]))
+        textFingerprint(JSON.stringify([path, lines, section, symbol, pointer]))
       const missing = lostRoutes(row)
       if (missing.length) {
         next[route] = true
-        for (const target of missing) next[key(target)] = true
+        next[targets] = JSON.stringify(missing.map(key))
       }
       if (!previous) continue
-      if (missing.length && !previous[route]) lines.push(agentSourceLabel(p, row) + ' — code route unavailable.')
-      if (pending && !previous[row.id]) lines.push(agentSourceLabel(p, row) + ' — sources need review.')
+      if (missing.length && !previous[route]) issues.push(claimIssue(p, row, 'route'))
+      const prior = previous[row.id]
+      // A saved pending bit does not tell us which problem the reader saw.
+      const before = prior === true && row.state !== 'match' ? row.state : prior || 'match'
+      if (row.state !== 'match' && row.state !== before) issues.push(claimIssue(p, row, row.state))
       // Each claim can recover its evidence and its routes independently.
-      const matched = !pending && previous[row.id] === true
-      const restored = !missing.length && previous[route] === true && row.sources.some(s => s.routeOnly && previous[key(s)] === true)
-      if (matched || restored) recovered.push({ label: agentSourceLabel(p, row), matched, restored })
+      const matched = row.state === 'match' && before !== 'match'
+      // Deleting a broken route while keeping a working sibling is not a recovery.
+      const lost = previous[targets]
+      let restored = false
+      if (!missing.length && previous[route] === true) {
+        // Only an exact selector can establish recovery, including when
+        // the previous observation saved each fingerprint under its own key.
+        const priorRoutes = typeof lost === 'string' ? new Set<number>(JSON.parse(lost)) : undefined
+        restored = row.sources.some(s => s.routeOnly && (priorRoutes?.has(key(s)) ?? previous[route + ':' + key(s)] === true))
+      }
+      if (matched || restored) recovered.push({ label: agentSourceLabel(p, row), matched, restored, first: matched && before !== 'review' })
     }
-    return { watch: next, recovery: sourceRecovery(recovered) }
+    lines.push(...sourceIssues(issues, role))
+    return { watch: next, recovery: [annotationRecovery(marks), sourceRecovery(recovered)].filter(Boolean).join('\n') }
   } catch {
     return { watch: previous ?? {}, recovery: '' }
   }

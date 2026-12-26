@@ -148,6 +148,8 @@ Compare role visibility, scoped knowledge reads, the initial unresolved IDs in t
 
 ### Stored records and source checks
 
+For grouped warnings, follow [source observations](../core/src/records/sources.ts) and [notice text](../core/src/texts/suggestions.ts) to the main and worker delivery paths. Check that [pending bindings](../core/src/records/source-map.ts) expose only visible claims and lead to the same maps as a direct read.
+
 **Start with** [`core/src/records/working.ts`](../core/src/records/working.ts), [`records/sources.ts`](../core/src/records/sources.ts), [source map](../core/src/records/source-map.ts), [place overlap](../core/src/records/places.ts), [`storage/`](../storage/).
 
 Explicit reads, source search and excerpts, preview and confirmation through `bind`, `label` and `extract`, [source evidence](../storage/sources.mjs), shared mark previews, internal glossary checks under the source write lock, `sft sources --focus`, [code map and previews](../workspace/web/components/code.tsx), [document responses](../workspace/server/routes.mjs), backup export and restore. Check an older archive and a fresh project. Check that a metadata edit preserves the original time and evidence. With one changed dependency even a matching selection must lose its verified excerpt.
