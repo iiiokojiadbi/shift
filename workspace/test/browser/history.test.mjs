@@ -103,7 +103,7 @@ test('built-in instructions separate startup profiles from the main guide withou
     preview.guides.map(row => row.section),
     ['docs', 'editing', 'flow', 'migration'],
   )
-  for (const format of ['Until <observable outcome>', 'Means:', '**Shows.**', '## Entry points'])
+  for (const format of ['Until <observable outcome>', 'Means:', '**Shows.**', 'Keep code locations in the source map'])
     assert.ok((await source.textContent()).includes(format))
   await choices.last().click()
   assert.deepEqual(await page.getByRole('option').allInnerTexts(), [

@@ -98,6 +98,19 @@ declare module 'claude-code' {
       action: string
       entry?: string
       annotation?: string
+      source?: string
+      focus?: boolean
+      reason?: string
+      sources?: Array<{
+        path: string
+        lines?: string
+        section?: string
+        symbol?: string
+        pointer?: string
+        focus?: boolean
+        routeOnly?: boolean
+        note?: string
+      }>
       places?: Array<{ name?: string; path?: string; lines?: string; section?: string; symbol?: string; pointer?: string }>
       detach?: number[]
       details?: boolean
@@ -140,6 +153,7 @@ declare module 'claude-code' {
     mcp__shift__shift_read:
       | { case: string }
       | { link: string }
+      | { sources: string; section?: string; name?: string; path?: string; query?: string }
       | { annotation: string }
       | { annotation: 'at'; path: string; after?: string }
       | { annotation: 'at'; name: 'glossary'; after?: string }

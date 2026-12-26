@@ -5,6 +5,7 @@ import { archiveCall, hasArchive } from '../project/archive'
 import type { Project } from '../project/load'
 import { keepRecordsOut } from '../project/privacy'
 import { knowledgeFile, recordLabel } from './names'
+import { expansion, overlaps } from './places'
 
 export type AnnotationEntry = { id: string; revision: string; paths: string[] }
 type Place = { path: string; lines?: string; section?: string; symbol?: string; pointer?: string }
@@ -273,6 +274,30 @@ export async function editAnnotation(p: Project, raw: Record<string, unknown>) {
         ? 'Retry the identical annotate call with the same revision. Before preparing another creation, check what was saved. '
         : ''
     throw Error('Save outcome unknown. ' + retry + check + ' Stop if unsure.\n' + String(error), { cause: error })
+  }
+  if (action === 'prepare' && Array.isArray(result.places)) {
+    const advice: string[] = []
+    const before = existing?.paths.length ?? 0
+    const after = result.places.length
+    if (after > Math.max(5, before)) advice.push(expansion(before, after))
+    if ((id === 'new' || after > before) && (targets.length || replacement)) {
+      const normalize = (text: string) => text.trim().toLowerCase().replace(/\s+/g, ' ')
+      const caption = typeof replacement === 'string' ? normalize(replacement) : ''
+      const rows = await annotations(p)
+      const other =
+        rows.find(
+          row =>
+            row.id !== id &&
+            row.places.some(s => {
+              if (!s.lines) return targets.some(t => overlaps(t, s))
+              if (!s.currentLines || !['match', 'moved'].includes(s.state)) return false
+              return targets.some(t => overlaps(t, { ...s, lines: s.currentLines }))
+            }),
+        ) ??
+        (caption && rows.find(row => row.id !== id && normalize(row.text) === caption))
+      if (other) advice.push('Related mark ' + other.id + '. Extend it for the same question. Keep different questions separate.')
+    }
+    if (advice.length) Object.assign(result, { advice: advice.join(' ') })
   }
   return JSON.stringify(result, (_key, value) => {
     if (typeof value?.path === 'string' && (value.path === GLOSSARY || internal(value.path))) {

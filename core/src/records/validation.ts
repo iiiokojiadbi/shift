@@ -183,6 +183,10 @@ export function mechanismSources(text: string): string[] {
     return value
   }
   body('Verification')
+  if (!topics.some(row => row.title === 'Entry points')) {
+    body('Flow')
+    return []
+  }
   const paths = new Set<string>()
   for (const line of unfenced(body('Entry points')).split('\n')) {
     if (!line.trim()) continue

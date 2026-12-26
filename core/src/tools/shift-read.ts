@@ -12,15 +12,18 @@ import { type HeadingMode, sectionRange, type ShadowHints, shadowMode } from '..
 import { type Project } from '../project/load'
 import type { ShiftRole } from '../project/role'
 import { annotationPage, formatAnnotationPage, readAnnotations } from '../records/annotations'
-import { readNotice } from '../records/mechanisms'
+import { readNotice, type ReadReports } from '../records/mechanisms'
 import { knowledgeFile, recordLabel, recordPath } from '../records/names'
 import { recordLines } from '../records/replacement'
+import { readSourceMap } from '../records/source-map'
 import { renderSources } from '../records/sources'
 import { decisionsForSession } from '../records/validation'
 import { resultHeader } from '../texts/tools'
 import { field, parsePath } from './input'
 
 export type ReadAccess = {
+  single?: boolean
+  reports?: ReadReports
   role: ShiftRole
   host?: ContextHost
   checkRead?: (path: string) => Promise<void>
@@ -168,7 +171,10 @@ async function readNamed(p: Project, raw: Record<string, unknown>, call: ReadAcc
     const cases = await activeCases(p, call.checkRead)
     return { path, prefix, text: cases ? selection.body + '\n\n---\n\n' + cases : selection.body }
   }
-  const notice = !raw.numbered && (knowledge || name === 'glossary') ? await readNotice(p, path, text, selection.ranges, worker) : undefined
+  const notice =
+    !raw.numbered && (knowledge || name === 'glossary')
+      ? await readNotice(p, path, text, selection.ranges, worker, call.reports, call.single)
+      : undefined
   return { path, prefix, notice, text: selection.body }
 }
 
@@ -212,7 +218,7 @@ async function readOne(project: Project, call: ReadAccess, raw: Record<string, u
     const source = await mappedSource(project, path, !call.subagent && call.role === 'main' ? 'main' : 'worker')
     const range = raw.section === undefined ? undefined : sectionRange(source.text, raw.section, source.shadow, source.hints)
     const body = range ? source.text.split('\n').slice(range.first, range.after).join('\n').trimEnd() : source.text
-    notice = await readNotice(project, resolved, source.text, range, call.role !== 'main' || !!call.subagent)
+    notice = await readNotice(project, resolved, source.text, range, call.role !== 'main' || !!call.subagent, call.reports)
     result = body
   }
   return { path: resolved, notice, text: result, ...(raw.section === undefined ? {} : { heading: raw.section }) }
@@ -224,7 +230,7 @@ async function readAddresses(project: Project, ids: string[], partial: boolean, 
   const rows = await addressedReads(project, targets, { role, partial, checkRead: call.checkRead })
   const blocks = new Map<string, ReadBlock>()
   for (const { id, label, fullText, range, ...block } of rows) {
-    const notice = await readNotice(project, block.path, fullText, range, role === 'worker')
+    const notice = await readNotice(project, block.path, fullText, range, role === 'worker', call.reports)
     blocks.set(id, { label, ...block, notice })
   }
   return blocks
@@ -245,6 +251,8 @@ async function readLink(project: Project, call: ReadAccess, id: string) {
 }
 
 export async function readDocuments(project: Project, call: ReadAccess, raw: Record<string, unknown>) {
+  if (raw.sources !== undefined || raw.query !== undefined) return readSourceMap(project, raw, call.checkRead)
+  call = { ...call, reports: new Map() }
   const selection = raw.annotation
   const page = selection === 'at' || selection === 'review'
   const named =
@@ -299,6 +307,7 @@ export async function readDocuments(project: Project, call: ReadAccess, raw: Rec
       throw Error('Use full or missing only with name="map" alone.')
   }
   const batch = readBatch(raw)
+  call.single = !batch
   const ids = batch?.flatMap(row => (typeof row.id === 'string' ? [row.id] : [])) ?? []
   const partial = raw.partial === true
   const addressed = ids.length
@@ -328,7 +337,7 @@ export async function readDocuments(project: Project, call: ReadAccess, raw: Rec
       continue
     }
     const { label, prefix = '', notice, ...block } = row
-    block.text = prefix + (notice ? notice.marks + notices[i] + notice.advice : '') + block.text
+    block.text = prefix + (notice ? notice.marks + notices[i] + notice.advice : '') + block.text + (notice?.route ?? '')
     if (call.host)
       await observeContext(project, call.host, call.subagent ? call.childSession : project.actor, 'shift-read', {
         kind: 'read',

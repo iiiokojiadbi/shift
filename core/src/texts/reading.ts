@@ -13,7 +13,7 @@ Use ${READ_TOOL} with a name from the map. A Shift name is not a file path. Exam
 
 **Example:** ${READ_TOOL}(name="runbook:example", section="Checks") opens one topic and its children. Omit section for the whole record.
 
-Read project files with any suitable tool. Use ${READ_TOOL} for Shift records. An ordinary read can warn you that the sources behind an explanation have changed. Numbered reads omit these warnings. If the map has no useful lead, search the project normally.
+Read project files with any suitable tool. Use ${READ_TOOL} for Shift records. An ordinary read can warn you that the sources behind an explanation have changed. Numbered reads omit these warnings. Follow the suggested code route or use ${READ_TOOL}(name="mechanism:example", sources="map"). Search by path, selector or note with query. Copy a place ID into sources for details. A missing file keeps its mark. Losing access hides that entire mark, including its caption. If the map has no useful lead, search the project normally.
 
 The startup copy stays in the conversation. Later changes arrive as notices. If a relevant record changed, read its current version. Use ${READ_TOOL}(name="map") for changed entries since startup or the last refresh. Use missing="docs/" for unseen details in a folder, missing="*" for all gaps, or full=true for the entire map. Read #42 with ${READ_TOOL}(annotation="#42") and list marks with annotation="annotations". Find marks on a file with ${READ_TOOL}(annotation="at", path="src/example.ts") or pending marks with annotation="review".`
 

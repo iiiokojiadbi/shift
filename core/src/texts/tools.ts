@@ -224,6 +224,12 @@ export const TOOL_TEXTS: Record<string, ToolText> = {
           description:
             'Use "#42" for one shared mark, "annotations" for all, "review" for pending marks or "at" with a project path or the name of a knowledge record or glossary.',
         },
+        sources: {
+          ...textField,
+          description:
+            'With a claim name or path and optional exact section, use "map" for places or copy a returned source ID or continuation.',
+        },
+        query: { ...textField, description: 'Filter sources="map" by path, selector or note.' },
         after: { ...textField, description: 'Only for annotation="at" or "review". Continue after the last ID shown, e.g. "#19".' },
         missing: {
           ...textField,
@@ -272,8 +278,32 @@ export const TOOL_TEXTS: Record<string, ToolText> = {
             'pin',
             'selective',
             'automatic',
+            'bind',
+            'label',
+            'extract',
           ],
         },
+        sources: {
+          ...entries({
+            path: textField,
+            section: textField,
+            lines: textField,
+            symbol: textField,
+            pointer: textField,
+            focus: flag,
+            routeOnly: flag,
+            note: textField,
+          }),
+          minItems: 0,
+          description:
+            'Main: bind previews a whole claim. Repeat with revision to confirm. Use [] to remove. routeOnly skips content checks.',
+        },
+        reason: { ...textField, description: 'One verifiable claim for bind.' },
+        source: {
+          ...textField,
+          description: 'For label, copy the place ID from the source map. Preview then repeat with revision. Use replacement for its note.',
+        },
+        focus: { ...flag, description: 'For label, change starting point priority without confirmation.' },
         entry: {
           ...textField,
           description:

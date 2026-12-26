@@ -17,6 +17,7 @@ import { budgetNotice, decisionSnapshot } from './decision-budget'
 import { verifyMechanism } from './mechanisms'
 import { agentName, recordFile } from './names'
 import { parseReplacement, type Replacement } from './replacement'
+import { editSources } from './source-map'
 import { recordProblem } from './validation'
 
 async function editDocument(p: Project, raw: Record<string, unknown>, replace: Replacement, receipt?: Receipt) {
@@ -53,6 +54,13 @@ async function editDocument(p: Project, raw: Record<string, unknown>, replace: R
 }
 
 export async function editRecord(p: Project, raw: Record<string, unknown>, receipt?: Receipt, worker = false): Promise<string> {
+  if (
+    ['bind', 'label', 'extract'].includes(String(raw.action)) ||
+    [raw.source, raw.sources, raw.focus, raw.reason].some(item => item !== undefined)
+  ) {
+    if (worker || p.problem || !p.settings.enabled) throw Error('Only main can change source bindings in a configured project.')
+    return editSources(p, raw)
+  }
   if (raw.hints !== undefined)
     throw Error(
       'Use replacement for one hint. For several, use action="annotate" with targets: [{path, revision, hints: [{section, replacement}]}].',

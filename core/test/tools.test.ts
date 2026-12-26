@@ -516,7 +516,8 @@ test('role instructions explain Shift access without any project decisions', asy
       expect(doctrine).not.toContain('shared symptom')
     }
     expect(doctrine.includes('shift_record')).toBe(!!options.editShared)
-    for (const format of ['Means:', '**Shows.**', '## Entry points']) expect(doctrine.includes(format)).toBe(!!options.editShared)
+    for (const format of ['Means:', '**Shows.**', 'Keep code locations in the source map'])
+      expect(doctrine.includes(format)).toBe(!!options.editShared)
     expect(doctrine).not.toMatch(/Permanent worker|shift_guide|action="confirm"/)
     expect(doctrine.includes('shift_read')).toBe(options.tools)
   }
@@ -651,7 +652,10 @@ test('the standing instructions route to small topics without repeating the cata
     '**Shows.**',
     '**Why.**',
     '**Do.**',
-    '## Entry points',
+    'Keep code locations in the source map',
+    'action="bind"',
+    'action="label"',
+    'sources="map"',
     '## Flow',
     '## Verification',
   ])
@@ -963,7 +967,7 @@ test('Empty sources remove project documents, retaining standalone mechanisms fo
   const guide = await tool('shift_guide').run({}, callOn(p))
   if ('deny' in guide) throw Error(guide.deny)
   expect(guide.result).toContain('kind and about in frontmatter')
-  expect(guide.result).toContain('## Entry points')
+  expect(guide.result).toContain('Keep code locations in the source map')
   expect(guide.result).toContain('## Verification')
   const setup = await tool('shift_setup').run({}, callOn(p))
   if ('deny' in setup) throw Error(setup.deny)

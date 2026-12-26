@@ -2567,7 +2567,8 @@ test('explicit project sections show starting points without consuming change no
   await write('# Guide\n## Start\nStart here\n## Details\nSearch here')
   await writeFile(join(root, 'src.ts'), 'export function run() { return true }')
   const source = { path: 'src.ts', symbol: 'run', focus: true }
-  const draft = { path, section: 'Guide → Start', reason: 'Checked run.', sources: [source, source] }
+  const draft = { path, section: 'Guide → Start', reason: 'Checked run.', sources: [source] }
+  await expect(saveSources(await project(root), { ...draft, sources: [source, source] })).rejects.toThrow('once')
   const preview = await saveSources(await project(root), draft)
   await saveSources(await project(root), draft, preview.revision)
   expect(await map()).not.toContain('src.ts')
@@ -2620,7 +2621,10 @@ test('mechanism inspection preserves the selected entry point and verifies the o
   expect(JSON.parse(json!).sources).toEqual(draft.sources)
   await edit(root, { action: 'confirm', name: mechanismName, revision })
   expect((await sourceReports(await project(root)))[0]?.sources.map(s => !!s.focus)).toEqual([false, true])
-  expect(await readMechanism(root, {}, true)).toContain('[Shadow Code]\nsrc.ts L1 deliver')
+  const output = await readMechanism(root, {}, true)
+  expect(output).toContain('[Shadow Code] src.ts · deliver')
+  const source = output.match(/sources="([^"]+)"/)?.[1]
+  expect(await readMechanism(root, { sources: source }, true)).toContain('return true')
   expect(await readMechanism(root, { numbered: true })).not.toContain('Shadow Code')
   await writeFile(join(root, 'other.txt'), 'two')
   expect(await readMechanism(root)).toContain('Changed: other.txt')
@@ -2642,7 +2646,12 @@ test('source bindings narrow mechanism checks, verify explicitly and notify each
   await saveSources(await project(root), binding, preview.revision)
   expect((await sourceInventory(await project(root), 'src.ts')).map(row => row.reason)).toEqual([binding.reason])
   await writeFile(src, text + '\nexport const version = 2')
-  expect(await readMechanism(root)).toBe(version + '\n' + mechanism)
+  expect(await readMechanism(root)).toBe(
+    version +
+      '\n' +
+      mechanism +
+      '\n\n[Shadow Code] Code map (no selected starting point) → shift_read(name="mechanism:delivery", sources="map")',
+  )
   const main = (await changedRecords(await project(root), null, 'other')).seen
   const worker = (await readWorkerContext(await project(root)))?.watch
   expect(worker?.sources).toBeDefined()
@@ -2661,7 +2670,12 @@ test('source bindings narrow mechanism checks, verify explicitly and notify each
   await confirm(await inspect())
   expect((await changedRecords(await project(root), structuredClone(changed.seen), 'other')).body).toContain('sources match again')
   expect((await readWorkerContext(await project(root), structuredClone(seen?.watch)))?.notice).toContain('sources match again')
-  expect(await readMechanism(root)).toBe(version + '\n' + mechanism)
+  expect(await readMechanism(root)).toBe(
+    version +
+      '\n' +
+      mechanism +
+      '\n\n[Shadow Code] Code map (no selected starting point) → shift_read(name="mechanism:delivery", sources="map")',
+  )
 }, 30000)
 
 test.skipIf(process.platform === 'win32')(
@@ -4174,6 +4188,13 @@ test('documented knowledge is discoverable on a fresh map independently of proje
     expect(map).toContain('Which headings appear')
     expect(map).not.toMatch(/The preview shows both labels|Check the public list|Entry points| Flow\b| Verification\b/)
     expect(await edit(root, { name: mechanism })).toContain('Unverified')
+    const binding = {
+      action: 'bind',
+      name: mechanism,
+      reason: 'Checked the topic list.',
+      sources: [{ path: 'core/src/records/validation.ts', note: 'Collect topics.' }, { path: 'core/src/markdown.ts' }],
+    }
+    await edit(root, { ...binding, revision: JSON.parse(await edit(root, binding)).revision })
     const token = (await edit(root, { action: 'inspect', name: mechanism })).split('\n')[0]
     await edit(root, { action: 'confirm', name: mechanism, revision: token })
     expect(await edit(root, { name: mechanism })).not.toContain('Unverified')
@@ -5124,3 +5145,400 @@ test('glossary bindings follow the internal term and ignore unrelated project fi
   await writeFile(join(root, 'release.ts'), 'changed')
   expect((await sourceReports(await project(root)))[0]?.state).toBe('review')
 })
+
+const flowOnly = mechanism.replace('## Entry points\n- `src.ts` — deliver\n', '')
+async function publishBinding(root: string, draft: Record<string, unknown>) {
+  const preview = JSON.parse(await edit(root, draft))
+  expect(preview.revision).toMatch(/^s-/)
+  const result = JSON.parse(await edit(root, { ...draft, revision: preview.revision }))
+  return { preview, result }
+}
+
+test('a mechanism without a list keeps evidence, code routes and labels independent', async () => {
+  const root = await scratch('source-roles')
+  await begin(root)
+  await applyText(root, mechanismName, flowOnly)
+  const name = mechanismName
+  expect(await readMechanism(root)).toContain('Unverified')
+  await expect(edit(root, { name, action: 'inspect' })).rejects.toThrow('bind')
+  const code = join(root, 'src.ts')
+  const route = join(root, 'test.ts')
+  await writeFile(code, 'export function deliver(){return true}')
+  await writeFile(route, 'export const test=1')
+  const draft = {
+    name,
+    action: 'bind',
+    reason: 'The handler accepts one delivery.',
+    sources: [
+      { path: 'src.ts', symbol: 'deliver', focus: true, note: 'Retry after acceptance' },
+      { path: 'test.ts', routeOnly: true, note: 'Regression test' },
+    ],
+  }
+  const { preview } = await publishBinding(root, draft)
+  expect(preview.path).toBe(name)
+  const read = () => readMechanism(root, { sources: 'map' }, true)
+  const map = await read()
+  expect(map).toContain('match')
+  expect(map).toContain('Regression test')
+  expect(map).toContain('[route]')
+  const source = map.match(/([a-f0-9]{12}\.1) /)![1]!
+  expect(await readMechanism(root, { sources: source }, true)).toContain('return true')
+  const row = async () => (await sourceReports(await project(root)))[0]!
+  const original = await row()
+  await writeFile(route, 'export const test=2')
+  expect((await row()).state).toBe('match')
+  await rm(route)
+  expect((await row()).state).toBe('match')
+  expect(await readMechanism(root)).toContain('Code route unavailable: test.ts')
+  expect(await readMechanism(root)).not.toContain('Changed:')
+  await writeFile(code, 'export function deliver(){return false}')
+  expect(await readMechanism(root, { sources: source })).not.toContain('return false')
+  const label = { name, action: 'label', source, replacement: 'Start with the retry' }
+  const old = JSON.parse(await edit(root, label))
+  expect(old.sources).toHaveLength(1)
+  const saved = await publishBinding(root, label)
+  expect(saved.result.navigationOnly).toBe(true)
+  expect((await row()).at).toBe(original.at)
+  expect((await row()).state).toBe('review')
+  expect(await read()).toContain('Start with the retry')
+  expect(await readMechanism(root)).toContain('Changed: src.ts')
+  await expect(edit(root, { ...label, revision: old.revision })).rejects.toThrow('changed')
+  await expect(readMechanism(root, { sources: source })).rejects.toThrow('changed')
+  await writeFile(route, 'export const test=3')
+  await publishBinding(root, { ...draft, sources: [{ ...draft.sources[0], focus: false, note: 'New note' }, draft.sources[1]] })
+  expect((await row()).at).toBe(original.at)
+  expect((await row()).state).toBe('review')
+  await publishBinding(root, { ...draft, sources: [draft.sources[1]] })
+  expect((await row()).state).toBe('unverified')
+  await expect(edit(root, { name, action: 'inspect' })).rejects.toThrow('evidence')
+  await publishBinding(root, { name, action: 'bind', sources: [] })
+  expect(await readMechanism(root)).toContain('Unverified')
+  expect(await read()).toContain('No visible')
+}, 20000)
+
+test('source extraction keeps the original proof and roles even when another source changed', async () => {
+  for (const explicit of [true, false]) {
+    const root = await scratch('source-extract')
+    execFileSync('git', ['init', '-q', '-b', 'checked'], { cwd: root })
+    await begin(root)
+    const name = mechanismName
+    await applyText(root, name, mechanism)
+    await writeFile(join(root, 'src.ts'), 'export function deliver(){return true}')
+    const other = join(root, 'other.txt')
+    await writeFile(other, 'first')
+    const inspect = async () => (await edit(root, { name, action: 'inspect' })).split('\n')[0]
+    if (explicit) {
+      await publishBinding(root, {
+        name,
+        action: 'bind',
+        reason: 'Check both.',
+        sources: [{ path: 'src.ts', symbol: 'deliver', focus: true }, { path: 'other.txt' }],
+      })
+      await writeFile(other, 'changed')
+    } else await edit(root, { name, action: 'confirm', revision: await inspect() })
+    const before = (await sourceInventory(await project(root)))[0]!
+    const { preview } = await publishBinding(root, { name, action: 'extract' })
+    expect(preview.navigationOnly).toBe(true)
+    expect(preview.extracted).toBe(1)
+    const after = (await sourceInventory(await project(root)))[0]!
+    expect(after.state).toBe(explicit ? 'review' : 'match')
+    expect(after.at).toBe(before.at)
+    if (!explicit) expect((await mechanismStatus(await project(root), mechanismPath, flowOnly)).branch).toBe('checked')
+    expect(after.sources).toHaveLength(explicit ? 2 : 1)
+    expect(after.sources[0]!.note).toBe('deliver')
+    expect(await readMechanism(root, { numbered: true })).not.toContain('Entry points')
+    if (explicit) expect(await readMechanism(root)).toContain('Changed: other.txt')
+    await publishBinding(root, { name, action: 'bind', sources: [] })
+    expect(await readMechanism(root)).toContain('Unverified')
+  }
+}, 20000)
+
+test('one source report per mechanism per read even in a mixed batch, never reused across calls', async () => {
+  const root = await scratch('source-read-once')
+  await begin(root)
+  const name = mechanismName
+  await applyText(root, name, flowOnly)
+  const path = 'src.ts'
+  const src = join(root, path)
+  await writeFile(src, 'export function run(){return true}')
+  let count = 0
+  const call = main(() =>
+    loadProject(
+      {
+        ...nodeStore,
+        archive: async (dir, input) => {
+          if (JSON.parse(input).action === 'source-report') count++
+          return native.run(dir, input)
+        },
+      },
+      root,
+      'one',
+    ),
+  )
+  const read = async (raw: Record<string, unknown>) => {
+    count = 0
+    const out = await TOOLS.find(t => t.name === 'shift_read')!.run(raw, call)
+    if ('deny' in out) throw Error(out.deny)
+    expect(count).toBe(1)
+    return out.result
+  }
+  for (const focus of [false, true]) {
+    await publishBinding(root, { name, action: 'bind', reason: 'Confirm handler.', sources: [{ path, symbol: 'run', focus }] })
+    expect(await read({ name })).toContain('Shadow Code')
+    expect(await read({ reads: [{ name }, { name, section: 'Flow' }, { name }] })).not.toContain('Changed:')
+  }
+  await writeFile(src, 'export function run(){return false}')
+  expect(await read({ name })).toContain('Changed: src.ts')
+}, 15000)
+
+test('a sixth implementation remains checked, a registry covers additions and one hidden place hides a whole map', async () => {
+  const root = await scratch('source-six')
+  await begin(root)
+  const name = mechanismName
+  await applyText(root, name, flowOnly)
+  const sources = Array.from({ length: 6 }, (_, i) => ({ path: 'host' + (i + 1) + '.ts', symbol: 'ack', note: 'Adapter ' + (i + 1) }))
+  for (const s of sources) await writeFile(join(root, s.path), 'export function ack(){return true}')
+  const draft = { name, action: 'bind', reason: 'Verify delivery for each registered handler.', sources }
+  const initial = await publishBinding(root, { ...draft, sources: sources.slice(0, 5) })
+  expect(initial.preview.advice).toBeUndefined()
+  expect((await publishBinding(root, draft)).preview.advice).toContain('5 → 6')
+  expect(JSON.parse(await edit(root, draft)).advice).toBeUndefined()
+  const read = () => readMechanism(root, { sources: 'map' }, true)
+  const out = await read()
+  expect(out).toContain('host6.ts')
+  const next = out.match(/Next: .*sources="([^"]+)"/)![1]!
+  expect(await readMechanism(root, { sources: next }, true)).toContain('Adapter 6')
+  await expect(readMechanism(root, { sources: next, query: 'Adapter' })).rejects.toThrow('changed')
+  await writeFile(join(root, 'host6.ts'), 'export function ack(){return false}')
+  await expect(readMechanism(root, { sources: next })).rejects.toThrow('changed')
+  expect(await read()).toContain('Adapter 6 [changed]')
+  await writeFile(join(root, 'host6.ts'), 'export function ack(){return true}')
+  expect(await readMechanism(root, { sources: 'map', query: 'unknown' }, true)).toContain('No matches')
+  expect(await readMechanism(root, { sources: 'map', query: 'adapter 6' }, true)).toContain('1 hit')
+  await writeFile(join(root, 'host7.ts'), 'export function ack(){return false}')
+  expect(await read()).toContain('match ·')
+  const config = join(root, 'app.json')
+  await writeFile(config, '{"handlers":6,"version":1}')
+  await publishBinding(root, { ...draft, sources: [...sources, { path: 'app.json', pointer: '/handlers' }] })
+  await writeFile(config, '{"handlers":6,"version":2}')
+  expect(await read()).toContain('match ·')
+  await writeFile(config, '{"handlers":7,"version":2}')
+  expect(await read()).toContain('review ·')
+  await writeFile(join(root, 'host6.ts'), 'export function ack(){return false}')
+  expect(await read()).toContain('Adapter 6 [changed]')
+  const settings = join(root, '.shift/settings.toml')
+  await writeFile(settings, 'schema_version = 4\n[files]\nalways = ["host6.ts"]\n')
+  expect(await read()).not.toMatch(/Adapter|host1|7 places|handler/)
+  await expect(edit(root, { ...draft, sources: sources.slice(0, 2) })).rejects.toThrow('visible')
+  expect(
+    await TOOLS.find(t => t.name === 'shift_record')!.run(draft, { ...main(() => project(root)), role: 'worker', editShared: true }),
+  ).toHaveProperty('deny')
+}, 20000)
+
+test('mark previews suggest one visible overlap and signal growth only when adding places', async () => {
+  const root = await scratch('mark-overlap')
+  await begin(root)
+  const places = Array.from({ length: 6 }, (_, i) => ({ path: 'sample' + (i + 1) + '.ts' }))
+  for (const { path } of places) await writeFile(join(root, path), 'export const content=true')
+  const prepare = async (annotation: string, change: Record<string, unknown>) =>
+    JSON.parse(await edit(root, { action: 'prepare', annotation, ...change }))
+  const save = async (annotation: string, change: Record<string, unknown>) => {
+    const preview = await prepare(annotation, change)
+    const saved = JSON.parse(await edit(root, { action: 'annotate', annotation, ...change, revision: preview.revision }))
+    return { preview, saved }
+  }
+  const one = await save('new', { places: places.slice(0, 5), replacement: 'When to skip?' })
+  expect(one.preview.advice).toBeUndefined()
+  const two = await save('new', { places: [places[0]], replacement: 'Where to configure?' })
+  expect(two.preview.advice).toContain('#1')
+  expect(two.saved.id).toBe('#2')
+  expect((await prepare('new', { replacement: ' when  to SKIP? ' })).advice).toContain('#1')
+  const more = await save('#1', { places: places.slice(5) })
+  expect(more.preview.advice).toContain('5 → 6')
+  expect((await prepare('#1', { replacement: 'Why skip?' })).advice).toBeUndefined()
+  expect((await prepare('#1', { detach: [6], revision: more.saved.revision, places: places.slice(5) })).advice).toBeUndefined()
+  await rm(join(root, 'sample6.ts'))
+  expect(await edit(root, { annotation: '#1' })).toContain('unavailable')
+  expect(await edit(root, { annotation: '#2' })).toContain('Where to configure?')
+  await writeFile(join(root, '.shift/settings.toml'), 'schema_version = 4\n[files]\nalways = ["sample6.ts"]\n')
+  expect((await prepare('new', { places: [places[0]] })).advice).toContain('#2')
+  expect((await prepare('new', { replacement: 'When to skip?' })).advice).toBeUndefined()
+}, 15000)
+
+test('rechecking evidence leaves a missing route and its original line anchor intact', async () => {
+  const root = await scratch('route-recheck')
+  await begin(root)
+  await applyText(root, mechanismName, flowOnly)
+  const name = mechanismName
+  await writeFile(join(root, 'check.ts'), 'export function run() { return true }')
+  const route = join(root, 'guide.txt')
+  await writeFile(route, 'Before\nLook here for the repeated request.\nAfter')
+  const draft = {
+    name,
+    action: 'bind',
+    reason: 'Check run.',
+    sources: [
+      { path: 'check.ts', symbol: 'run' },
+      { path: 'guide.txt', lines: '2', routeOnly: true },
+    ],
+  }
+  await publishBinding(root, draft)
+  const recheck = async () => {
+    const revision = (await edit(root, { name, action: 'inspect' })).split('\n')[0]
+    await edit(root, { name, action: 'confirm', revision })
+  }
+  await recheck()
+  await rm(route)
+  await recheck()
+  expect(await readMechanism(root)).toContain('Code route unavailable: guide.txt')
+  await writeFile(route, 'New\nNot the same place\nAfter')
+  expect(await readMechanism(root)).toContain('Code route unavailable: guide.txt')
+  await writeFile(route, 'Before\nLook here for the repeated request.\nAfter')
+  expect(await readMechanism(root)).not.toContain('Code route unavailable')
+  await writeFile(join(root, 'check.ts'), 'export function run(){return false}')
+  const { preview } = await publishBinding(root, { ...draft, sources: [...draft.sources].reverse() })
+  expect(preview.navigationOnly).toBe(true)
+  expect(await readMechanism(root)).toContain('Changed: check.ts')
+}, 15000)
+
+test('starting points and nearby marks follow current lines, including a lost former location', async () => {
+  const root = await scratch('mark-current')
+  await begin(root)
+  const name = mechanismName
+  await applyText(root, name, flowOnly)
+  const path = 'sample.txt'
+  const file = join(root, path)
+  const lines = 'First local header\nLook for the letter in the incoming message.\nA local footer'
+  await writeFile(file, lines)
+  const selection = { path, lines: '2' }
+  const mark = { annotation: 'new', places: [selection], replacement: 'When does delivery retry?' }
+  const preview = JSON.parse(await edit(root, { action: 'prepare', ...mark }))
+  await edit(root, { action: 'annotate', ...mark, revision: preview.revision })
+  await publishBinding(root, { name, action: 'bind', reason: 'Look at the letter.', sources: [{ ...selection, focus: true }] })
+  const moved = 'Another header\nSomething else now occupies this place.\nAnother footer\n' + lines
+  await writeFile(file, moved)
+  expect(await readMechanism(root)).toContain('sample.txt · L5')
+  const map = await readMechanism(root, { sources: 'map' })
+  expect(map).toContain('L5')
+  expect(map).not.toContain('L2')
+  const hint = async (lines: string) =>
+    JSON.parse(await edit(root, { action: 'prepare', annotation: 'new', places: [{ path, lines }] })).advice
+  expect(await hint('5')).toContain('#1')
+  expect(await hint('2')).toBeUndefined()
+  await writeFile(file, moved.split('\n').slice(0, 3).join('\n'))
+  expect(await hint('2')).toBeUndefined()
+}, 15000)
+
+test('an existing repeated selection can be extracted, labeled and inspected without changing evidence', async () => {
+  const root = await scratch('duplicate-entry')
+  await begin(root)
+  const name = mechanismName
+  await applyText(root, name, mechanism)
+  const file = join(root, 'src.ts')
+  await writeFile(file, 'export function deliver(){return true}')
+  const target = { path: 'src.ts', symbol: 'deliver', focus: true }
+  await publishBinding(root, { name, action: 'bind', reason: 'Checked delivery.', sources: [target] })
+  const { openStore } = await import(pathToFileURL(join(native.plugin, 'archive/store.mjs')).href)
+  const db = openStore(join(root, '.shift/history.db'))
+  try {
+    db.transactionSync(() => {
+      const rows = db.get('meta:sources')
+      rows[0].sources.push(target)
+      rows[0].proof.targets.push(rows[0].proof.targets[0])
+      db.putSync('meta:sources', rows)
+    })
+  } finally {
+    db.close()
+  }
+  await writeFile(file, 'export function deliver(){return false}')
+  const before = (await sourceReports(await project(root)))[0]!
+  await publishBinding(root, { name, action: 'extract' })
+  const map = await readMechanism(root, { sources: 'map' })
+  const source = map.match(/([a-f0-9]{12}\.2) /)![1]!
+  await publishBinding(root, { name, action: 'label', source, replacement: 'Second caption' })
+  expect(await edit(root, { name, action: 'inspect' })).toContain('Second caption')
+  const after = (await sourceReports(await project(root)))[0]!
+  expect(after.state).toBe('review')
+  expect(after.at).toBe(before.at)
+  expect(after.sources.map(s => s.state)).toEqual(['changed', 'changed'])
+}, 15000)
+
+test('source rechecks follow old repeated lines and navigation shows moved lines without a trusted excerpt', async () => {
+  const root = await scratch('source-old-lines')
+  await begin(root)
+  const name = mechanismName
+  await applyText(root, name, flowOnly)
+  const text = 'First\nThis unique passage leads to the delivery check.\nLast'
+  for (const file of ['a.txt', 'b.txt']) await writeFile(join(root, file), text)
+  const target = { path: 'a.txt', lines: '2' }
+  await publishBinding(root, {
+    name,
+    action: 'bind',
+    reason: 'Read A.',
+    sources: [target, { path: 'b.txt', lines: '2', routeOnly: true, focus: true }],
+  })
+  const { openStore } = await import(pathToFileURL(join(native.plugin, 'archive/store.mjs')).href)
+  const db = openStore(join(root, '.shift/history.db'))
+  try {
+    db.transactionSync(() => {
+      const rows = db.get('meta:sources')
+      rows[0].sources.push(target)
+      rows[0].proof.targets.push(rows[0].proof.targets[0])
+      db.putSync('meta:sources', rows)
+    })
+  } finally {
+    db.close()
+  }
+  for (const file of ['a.txt', 'b.txt']) await writeFile(join(root, file), 'One\nTwo\nThree\n' + text)
+  const view = await readMechanism(root)
+  expect(view).toContain('Route: b.txt · L5')
+  const id = view.match(/sources="([^"]+)"/)![1]!
+  const detail = await readMechanism(root, { sources: id })
+  expect(detail).toContain('b.txt · L5 [route]')
+  expect(detail).not.toContain('unique passage')
+  expect(await readMechanism(root, { sources: 'map', query: 'L5' })).toContain('3 hits')
+  const { codeMap } = await import('../../../core/src/records/sources')
+  const [point] = await codeMap(await project(root))
+  expect(point?.routeLines).toBe('5')
+  expect(point?.point).toBeUndefined()
+  const [revision, body] = (await edit(root, { name, action: 'inspect' })).split('\n')
+  expect(JSON.parse(body!).sources.map((s: { lines: string }) => s.lines)).toEqual(['5', '2', '5'])
+  await edit(root, { name, action: 'confirm', revision })
+  expect(await readMechanism(root)).not.toContain('Unverified')
+}, 15000)
+
+test('recheck pairs simultaneous moves with original places when ranges cross former line numbers', async () => {
+  const root = await scratch('source-crossed')
+  await begin(root)
+  const name = mechanismName
+  await applyText(root, name, flowOnly)
+  const path = 'shared.txt'
+  const text = 'One\nDelivery request accepted once.\nFirst footer\nTwo\nSecond handler finishes here.\nSecond footer'
+  const src = join(root, path)
+  const first = { path, lines: '2' }
+  const second = { path, lines: '5' }
+  for (const routeOnly of [true, false]) {
+    await writeFile(src, text)
+    await publishBinding(root, { action: 'bind', name, reason: 'Review both parts.', sources: [first, { ...second, routeOnly }] })
+    if (!routeOnly) {
+      const { openStore } = await import(pathToFileURL(join(native.plugin, 'archive/store.mjs')).href)
+      const db = openStore(join(root, '.shift/history.db'))
+      try {
+        db.transactionSync(() => {
+          const rows = db.get('meta:sources')
+          rows[0].sources.push(second)
+          rows[0].proof.targets.push(rows[0].proof.targets[1])
+          db.putSync('meta:sources', rows)
+        })
+      } finally {
+        db.close()
+      }
+    }
+    await writeFile(src, 'New\nNew\nNew\n' + text)
+    const revision = (await edit(root, { name, action: 'inspect' })).split('\n')[0]
+    await edit(root, { name, action: 'confirm', revision })
+    const [row] = await sourceReports(await project(root))
+    expect(row?.state).toBe('match')
+    expect(row?.sources.map(target => target.currentLines)).toEqual(routeOnly ? ['5', '8'] : ['5', '8', '8'])
+  }
+}, 15000)

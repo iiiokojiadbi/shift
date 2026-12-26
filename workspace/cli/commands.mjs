@@ -235,8 +235,8 @@ export async function execute() {
   }
   if (key === 'source') {
     const binding = values.recheck ? await existingBinding(project, sourceFilter(rest[0]), rest[1]) : bindingInput(selection)
-    const result = await saveSources(project, binding, values.revision)
-    if (!values.json && !values.revision && binding.sources.length)
+    const result = await saveSources(project, binding, values.revision, values.recheck ? { recheck: true } : undefined)
+    if (!values.json && !values.revision && binding.sources.length && !result.navigationOnly)
       console.error(
         values.recheck
           ? 'Verify the entire claim against these selections. Repeat with --revision REV only if the reason still applies.'
@@ -269,8 +269,21 @@ export async function execute() {
       if (values.json) return output(links.map(publicClaim), true)
       return (
         links
-          .map(({ file, selection, lines, path, section }) =>
-            [knowledgeLabel(path), section, file, selection, lines ? 'L' + lines : 'review'].filter(Boolean).join(' → '),
+          .map(({ file, selection, lines, path, section, note, routeOnly, routeState, routeLines, previousLines }) =>
+            [
+              knowledgeLabel(path),
+              section,
+              file,
+              selection,
+              routeOnly
+                ? [routeState, routeLines && 'L' + routeLines, previousLines && '(was L' + previousLines + ')'].filter(Boolean).join(' ')
+                : lines
+                  ? 'L' + lines
+                  : 'review',
+              note,
+            ]
+              .filter(Boolean)
+              .join(' → '),
           )
           .join('\n') || 'No selected starting points.'
       )
@@ -289,15 +302,19 @@ export async function execute() {
                 s.path +
                 ' ' +
                 (s.symbol ?? s.pointer ?? s.section ?? '') +
-                (s.currentLines ? ' L' + s.currentLines : '') +
+                (s.currentLines ? ' L' + s.currentLines : s.routeOnly && s.lines ? ' (was L' + s.lines + ')' : '') +
                 ' — ' +
-                s.state,
+                s.state +
+                (s.routeOnly ? ' (route only)' : '') +
+                (s.note ? ' — ' + s.note : ''),
             ),
           ].join('\n'),
         )
         .join('\n')
     if (values.review) {
-      const review = rows.filter(row => row.state === 'review')
+      const review = rows.filter(
+        row => row.state === 'review' || (row.state === 'match' && row.sources.some(s => s.routeOnly && s.state !== 'route')),
+      )
       const unverified = rows.filter(row => row.state === 'unverified')
       if (values.json) return output([...review, ...unverified].map(publicClaim), true)
       if (!review.length && !unverified.length) return 'No matching sources need review.'

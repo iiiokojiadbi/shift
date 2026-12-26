@@ -552,7 +552,18 @@ test('Shadow Code opens only the verified selection with its explanation and che
   const code = 'const adjacent = 1; ' + declaration + '; const hidden = 42'
   await writeFixture(source, code)
   const target = { path: 'deliver.ts', symbol: 'shouldRetry', focus: true }
-  const binding = { path: 'guide.md', section: 'Delivery → Retries', reason: 'Verified retry behavior.', sources: [target] }
+  await writeFixture(join(cwd, 'example.ts'), 'export function demo(){return 1}')
+  await writeFixture(join(cwd, 'trace.txt'), 'Before\nFollow the accepted message here.\nAfter')
+  const binding = {
+    path: 'guide.md',
+    section: 'Delivery → Retries',
+    reason: 'Verified retry behavior.',
+    sources: [
+      target,
+      { path: 'example.ts', symbol: 'demo', focus: true, routeOnly: true, note: 'Reproduce a retry' },
+      { path: 'trace.txt', lines: '2', focus: true, routeOnly: true },
+    ],
+  }
   await writeFixture(join(cwd, 'binding.json'), JSON.stringify(binding))
   const args = ['source', '--from', 'binding.json']
   run(...args, '--revision', run(...args).revision)
@@ -564,6 +575,24 @@ test('Shadow Code opens only the verified selection with its explanation and che
   assert.equal((await get(link.point)).excerpt.snippet, declaration)
   await page.goto(url)
   await page.locator('[data-page=code]').click()
+  const route = page
+    .locator('span')
+    .filter({ has: page.getByText(/example\.ts · demo/, { exact: false }) })
+    .filter({ hasText: 'Reproduce a retry' })
+    .last()
+  await route.getByText(/Только для навигации/).waitFor()
+  assert.equal(await page.getByRole('button', { name: /example.ts/ }).count(), 0)
+  await page.getByText('trace.txt · L2').waitFor()
+  await writeFixture(join(cwd, 'trace.txt'), 'A different file')
+  await writeFixture(join(cwd, 'example.ts'), 'export const other=0')
+  await page.reload()
+  await page.locator('[data-page=code]').click()
+  await route.getByText(/Переход недоступен/).waitFor()
+  await page.getByText('trace.txt · ранее L2').waitFor()
+  assert.equal((await get())[2].point, undefined)
+  assert.equal((await get())[0].state, 'match')
+  assert.match(await route.innerText(), /Reproduce a retry/)
+  assert.doesNotMatch(await route.innerText(), /Проверьте привязку/)
   const row = page.getByRole('button', { name: /deliver.ts/ })
   const dialog = page.getByRole('dialog')
   await row.press('Enter')

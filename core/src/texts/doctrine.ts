@@ -94,7 +94,7 @@ Update shared documentation when you change behavior. Keep it useful in a fresh 
 
 const CHOOSE_KNOWLEDGE = `## When you learn something worth keeping
 
-A shared annotation can start as a note or highlight. Connect places under one #ID when readers could miss why they matter together. If useful, add one line saying what to notice or compare. Keep different reasons separate even if they share a passage. Use ${GUIDE_TOOL}(section="docs") before editing marks.
+A shared annotation can start as a note or highlight. Connect places under one #ID when readers could miss why they matter together. If useful, add one line saying what to notice or compare. Keep different reasons separate even if they share a passage. Use one mark per question. Three to five places often suffice. When adding more, check what the next reader would lose without them. Keep independent checks together when they support one conclusion. Use ${GUIDE_TOOL}(section="docs") before editing marks.
 
 Ask yourself: “If I came back tomorrow without this conversation, what would I have to work out again?” Save that, not a transcript of what you tried. Keep a fact in one place. Follow project conventions. When documenting behavior, give the conditions, action and observable result. Put exceptions beside the rule. Correct the source if it is wrong; a hint pointing at a wrong answer is not a fix.
 
@@ -120,7 +120,11 @@ ${KNOWLEDGE_FORMAT}
 
 With Shadow Code, saving a mechanism and verifying it are separate steps. ${MECHANISM_FORMAT}
 
-After saving, inspect the record. Example: ${RECORD_TOOL}(action="inspect", name="mechanism:example"). Compare the full explanation with the current sources and perform its check. Only if it holds, confirm with action="confirm", the same name and the exact revision from that inspection. Keep its prefix: the token differs for a mechanism with bound sources. If the evidence changed, inspect and verify again.
+For one claim, preview with ${RECORD_TOOL}(action="bind", name="mechanism:example", reason="Each retry checks the saved state", sources=[{path:"src/session.ts",symbol:"resume",focus:true,note:"Retry after acceptance"}]). Repeat with the revision only after verifying the whole claim. This replaces the entire list. Check the registry too if the claim covers every implementation. Use routeOnly:true for a useful path whose contents do not support the claim. Routes alone cannot verify it.
+
+To edit one note, use action="label" with the claim, source ID in source and replacement. Preview and repeat with revision. This preserves outstanding checks. To move an existing inline list into the bindings, use action="extract" with the mechanism name, preview and repeat with revision.
+
+For an existing check, inspect the saved record. Example: ${RECORD_TOOL}(action="inspect", name="mechanism:example"). Compare the full explanation with the current sources and perform its check. Only if it holds, confirm with action="confirm", the same name and the exact revision from that inspection. Keep its prefix: the token differs for a mechanism with bound sources. If the evidence changed, inspect and verify again.
 
 Check unresolved ↳ links affected by your edits or advice you plan to use. Inspect with sft links --review, then sft links --review PATH, or shift_setup() without the CLI. Read the topic and check why each link belongs there. Correct stale advice separately. Repair the route or remove only an obsolete link by ID. A branch switch or lost access can hide a valid target. If blocked, record the reason and what would let you check again.
 

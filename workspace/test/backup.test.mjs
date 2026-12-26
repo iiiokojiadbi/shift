@@ -697,6 +697,7 @@ test('selected sources explain individual claims, follow moved passages and surv
       { path: 'package.json', pointer: '/omp/extensions' },
       { path: 'src.ts', symbol: 'run', focus: true },
       { path: 'example.txt', lines: '2' },
+      { path: 'example.txt', routeOnly: true },
     ],
   }
   const save = (binding, revision) => {
@@ -735,7 +736,7 @@ test('selected sources explain individual claims, follow moved passages and surv
   assert.equal(report().state, 'match')
   assert.deepEqual(
     report().sources.map(s => s.state),
-    ['match', 'moved', 'moved'],
+    ['match', 'moved', 'moved', 'route'],
   )
   put('package.json', '{"omp":{"extensions":["./other.ts"]}}')
   put('src.ts', code.replace("'./input'", "'./other'"))
@@ -743,9 +744,17 @@ test('selected sources explain individual claims, follow moved passages and surv
   assert.equal(report().state, 'review')
   assert.deepEqual(
     report().sources.map(s => s.state),
-    ['changed', 'changed', 'ambiguous'],
+    ['changed', 'changed', 'ambiguous', 'route'],
   )
   assert.equal(report().state, 'review')
+  const originalTime = report().at
+  draft.sources[1].note = 'Start here'
+  const caption = save(draft)
+  assert.equal(caption.navigationOnly, true)
+  save(draft, caption.revision)
+  assert.equal(report().state, 'review')
+  assert.equal(report().at, originalTime)
+  assert.equal(points()[0].note, 'Start here')
   put(file, '# Guide\n## Setup\nStop.')
   assert.equal(report().owner.state, 'changed')
   put('package.json', '{"omp":{},"omp":{"extensions":["./main.ts"]}}')
@@ -770,6 +779,9 @@ test('selected sources explain individual claims, follow moved passages and surv
   for (const p of [file, 'src.ts', 'package.json', 'example.txt']) writeFileSync(join(target, p), readFileSync(join(root, p)))
   const restored = run(target, 'sources', file)[0]
   assert.equal(restored.state, 'unverified')
+  assert.equal(restored.sources[1].note, 'Start here')
+  assert.equal(restored.sources[3].routeOnly, true)
+  assert.equal(restored.at, report().at)
   assert.equal(restored.sources[1].focus, true)
   assert.equal(run(target, 'sources', '--focus')[0].point, undefined)
   const remove = { path: file, section: draft.section, sources: [] }

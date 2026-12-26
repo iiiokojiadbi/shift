@@ -8,7 +8,7 @@ export const GLOSSARY_FORMAT = `In glossary, give each project term a ## heading
 
 export const KNOWLEDGE_FORMAT = `Save only verified findings. Use one record per subject, named kind:subject, with kind and about in frontmatter. No dates, at most ${KNOWLEDGE_MAX_LINES} lines. In runbook and experience, put \`<!-- shift:summary When to open. -->\` on the first nonblank line under each ## topic. Name the task or symptom in the ## title or summary. A topic can stand alone. Each ### runbook task needs a command block or \`**Steps.**\` followed by \`${KINDS.runbook.join(' and ')}\` with the result. Each ### experience entry needs ${KINDS.experience.map(field => '`' + field + '`').join(' and ')}.`
 
-export const MECHANISM_FORMAT = `For mechanism:subject use kind: mechanism, a # title and scope. Under ## Entry points use only bullets like - \`src/session.ts\` — restores the letter. Explain the steps and invariants under ## Flow. Give a repeatable check and expected result under ## Verification. Keep it self-contained without links or section hints.`
+export const MECHANISM_FORMAT = `For mechanism:subject use kind: mechanism, a # title and scope. Keep code locations in the source map so the explanation can stand on its own. Explain the steps and invariants under ## Flow. Give a repeatable check and expected result under ## Verification. Keep it self-contained without links or section hints.`
 
 export const MAIN_SHIFT = 'Only the main chat can shift.'
 export const MEMORY_ONLY =

@@ -6,7 +6,17 @@ import type { Project } from '../project/load'
 import { keepRecordsOut } from '../project/privacy'
 import { annotationNotice } from './annotations'
 import { agentName, recordFile } from './names'
-import { existingBinding, hasSourceProof, type ReadRange, saveSources, sourceNotice, sourceReports } from './sources'
+import { startRoute } from './source-map'
+import {
+  existingBinding,
+  hasSourceProof,
+  type ReadRange,
+  saveSources,
+  type SourceNotice,
+  sourceNotice,
+  type SourceReport,
+  sourceReports,
+} from './sources'
 import { checkKnowledge, isMechanism, mechanismSources } from './validation'
 
 export type MechanismStatus = {
@@ -28,16 +38,17 @@ async function request(project: Project, path: string, text: string) {
   return { file, text, revision: current?.revision ?? '', sources: mechanismSources(text) }
 }
 
-export async function mechanismStatus(project: Project, path: string, text: string): Promise<MechanismStatus> {
+export async function mechanismStatus(project: Project, path: string, text: string, reports?: SourceReport[]): Promise<MechanismStatus> {
   try {
     const entry = await request(project, path, text)
     if (await hasSourceProof(project, path)) {
-      const row = (await sourceReports(project, path, false, text)).find(item => !item.section)
+      const row = (reports ?? (await sourceReports(project, path, false, text))).find(item => !item.section)
       if (!row || row.state === 'unverified' || row.owner.state !== 'match') return { state: 'unverified' }
-      const changed = row.sources.filter(s => !['match', 'moved', 'unavailable'].includes(s.state)).map(s => s.path)
-      const unavailable = row.sources.filter(s => s.state === 'unavailable').map(s => s.path)
-      return { state: row.state === 'match' ? 'match' : 'check', changed, unavailable, at: row.at }
+      const changed = row.sources.filter(s => !s.routeOnly && !['match', 'moved', 'unavailable'].includes(s.state)).map(s => s.path)
+      const unavailable = row.sources.filter(s => !s.routeOnly && s.state === 'unavailable').map(s => s.path)
+      return { state: row.state === 'match' ? 'match' : 'check', changed, unavailable, at: row.at, ...row.provenance }
     }
+    if (!entry.sources.length) return { state: 'unverified' }
     if (!(await sourceAccess(project)(entry.sources.map(path => ({ path }))))) return { state: 'unknown' }
     return await archiveCall(project, { action: 'mechanism-status', ...entry })
   } catch {
@@ -46,13 +57,28 @@ export async function mechanismStatus(project: Project, path: string, text: stri
 }
 
 // The resolved source, not the selector used to open it, determines the warnings.
-export async function readNotice(project: Project, path: string, text: string, range?: ReadRange | ReadRange[], worker = false) {
+export type ReadReports = Map<string, { text: string; rows: Promise<SourceReport[]> }>
+export async function readNotice(
+  project: Project,
+  path: string,
+  text: string,
+  range?: ReadRange | ReadRange[],
+  worker = false,
+  cache?: ReadReports,
+  single = false,
+) {
   const marks = await annotationNotice(project, path, range)
-  const sources = await sourceNotice(project, path, text, range)
+  const saved = cache?.get(path)
+  const snapshot = saved?.text === text ? saved : { text, rows: sourceReports(project, path, false, text) }
+  cache?.set(path, snapshot)
+  const rows = await snapshot.rows.catch(() => null)
+  const sources: SourceNotice = rows ? sourceNotice(project, path, text, rows, range) : { warnings: [], points: [], unavailable: true }
   if (!isMechanism(path))
     return { marks, sources, advice: path.startsWith(KNOWLEDGE + '/') ? await linkNotice(project, path, text, range, worker) : '' }
-  const status = await mechanismStatus(project, path, text)
-  if (status.state === 'match') return { marks, sources, advice: '' }
+  const status: MechanismStatus = rows ? await mechanismStatus(project, path, text, rows) : ({ state: 'unknown' } as const)
+  const route = rows && !range && single ? startRoute(rows.find(row => !row.section)) : ''
+  if (route) sources.points = sources.points.filter(item => item.section).slice(0, 2)
+  if (status.state === 'match') return { marks, sources, route, advice: '' }
   const issues = [
     status.changed?.length && `Changed: ${status.changed.join(', ')}`,
     status.unavailable?.length && `Unavailable: ${status.unavailable.join(', ')}`,
@@ -60,7 +86,7 @@ export async function readNotice(project: Project, path: string, text: string, r
     .filter(Boolean)
     .join('. ')
   const reason = issues || (status.state === 'unknown' ? 'Check unavailable' : 'Unverified mechanism')
-  return { marks, sources, advice: `[${reason}. Recheck the explanation before relying on it.]\n\n` }
+  return { marks, sources, route, advice: `[${reason}. Recheck the explanation before relying on it.]\n\n` }
 }
 
 export async function verifyMechanism(project: Project, raw: Record<string, unknown>) {
@@ -72,8 +98,9 @@ export async function verifyMechanism(project: Project, raw: Record<string, unkn
   const entry = await request(project, path, text)
   if (await hasSourceProof(project, path)) {
     const draft = await existingBinding(project, path, '', text)
+    if (draft.sources.every(s => s.routeOnly)) throw Error('Bind evidence before confirming a mechanism. Routes alone cannot verify it.')
     if (raw.action === 'inspect') {
-      const preview = await saveSources(project, draft)
+      const preview = await saveSources(project, draft, undefined, { recheck: true })
       return (
         preview.revision +
         '\n' +
@@ -82,9 +109,11 @@ export async function verifyMechanism(project: Project, raw: Record<string, unkn
       )
     }
     if (typeof raw.revision !== 'string') throw Error('Pass the revision from inspect.')
-    await saveSources(project, draft, raw.revision)
+    await saveSources(project, draft, raw.revision, { recheck: true })
     return `${agentName(file)} confirmed.`
   }
+  if (!entry.sources.length)
+    throw Error('No evidence. Use shift_record(action="bind", name="' + raw.name + '", reason=…, sources=[…]) to preview a check.')
   if (!(await sourceAccess(project)(entry.sources.map(path => ({ path }))))) throw Error('Choose visible project entry points.')
   if (raw.action === 'inspect') {
     const { token } = await archiveCall<{ token: string }>(project, { action: 'mechanism-inspect', ...entry })
@@ -119,7 +148,7 @@ export async function sourceInventory(project: Project, query: string | string[]
       id: path,
       path,
       at: status.at ?? '',
-      reason: 'Whole-file entry points. See the mechanism’s Verification section.',
+      reason: files.length ? 'Whole-file entry points. See the mechanism’s Verification section.' : 'No sources bound. See Verification.',
       state: !verified ? 'unverified' : status.state === 'match' ? 'match' : 'review',
       owner: { state: verified ? 'match' : status.state },
       sources: files.map(path => ({

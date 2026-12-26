@@ -11,7 +11,8 @@ import styles from './code.module.css'
 
 export type CodePoint = ReturnType<typeof codePoints>[number]
 type OpenRecord = (path: string) => Promise<void>
-const location = (row: CodePoint) => [row.file, row.selection, row.lines && 'L' + row.lines].filter(Boolean).join(' · ')
+const location = (row: CodePoint) =>
+  [row.file, row.selection, (row.lines || row.routeLines) && 'L' + (row.lines || row.routeLines)].filter(Boolean).join(' · ')
 
 function explanation(text: string) {
   const body = document.createElement('div')
@@ -43,6 +44,28 @@ export function CodeLinks(props: { rows: CodePoint[]; endpoint: string; paused?:
         {!props.open && <strong>{t('codeLinks')}</strong>}
         <For each={props.rows}>
           {row => {
+            if (row.routeOnly)
+              return (
+                <div class={styles.point}>
+                  {icon(row.routeState === 'route' ? 'code' : 'alert')}
+                  <span>
+                    <strong>
+                      {location(row)}
+                      {row.previousLines && ' · ' + t('codePrevious') + ' L' + row.previousLines}
+                    </strong>
+                    <small>
+                      {[
+                        props.open && recordLabel(row.path),
+                        row.section,
+                        row.note,
+                        t(row.routeState === 'route' ? 'codeRoute' : 'codeRouteLost'),
+                      ]
+                        .filter(Boolean)
+                        .join(' → ')}
+                    </small>
+                  </span>
+                </div>
+              )
             const blocked = () => !row.point || stale().has(row.point)
             return (
               <button class={styles.point} disabled={props.paused || blocked()} onClick={() => run(() => inspect(row))}>
@@ -50,7 +73,7 @@ export function CodeLinks(props: { rows: CodePoint[]; endpoint: string; paused?:
                 <span>
                   <strong>{blocked() ? row.file : location(row)}</strong>
                   <small>
-                    {[props.open && recordLabel(row.path), row.section, blocked() && t('codeReview')].filter(Boolean).join(' → ')}
+                    {[props.open && recordLabel(row.path), row.section, row.note, blocked() && t('codeReview')].filter(Boolean).join(' → ')}
                   </small>
                 </span>
                 {pending() === row.point && row.point ? '…' : icon(blocked() ? 'alert' : 'right')}
@@ -113,7 +136,9 @@ export function renderCodeMap(content: HTMLElement, data: CodePoint[], endpoint:
     (a, b) => a.file.localeCompare(b.file) || Number(a.lines?.split('-')[0] ?? Infinity) - Number(b.lines?.split('-')[0] ?? Infinity),
   )
   const rows = () =>
-    ordered.filter(row => [recordLabel(row.path), row.path, row.section, row.file, row.selection].join(' ').toLowerCase().includes(query()))
+    ordered.filter(row =>
+      [recordLabel(row.path), row.path, row.section, row.file, row.selection, row.note].join(' ').toLowerCase().includes(query()),
+    )
   return render(
     () => (
       <>

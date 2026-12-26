@@ -30,13 +30,19 @@ export function normalizeReadInput(name: string, args: Record<string, unknown>) 
     const { entry: _empty, ...rest } = args
     args = rest
   }
-  if (name === 'shift_record' && (args.entry !== undefined || args.targets !== undefined || args.annotation !== undefined)) {
+  if (
+    name === 'shift_record' &&
+    (args.entry !== undefined ||
+      args.targets !== undefined ||
+      args.annotation !== undefined ||
+      ['bind', 'label', 'extract'].includes(String(args.action)))
+  ) {
     const { i: _intent, ...batch } = args
     return batch
   }
   if (name !== 'shift_read') return args
   const { i: _intent, reads, ...single } = args
-  for (const key of ['case', 'link', 'name', 'path', 'section', 'annotation', 'after', 'missing']) {
+  for (const key of ['case', 'link', 'name', 'path', 'section', 'annotation', 'after', 'missing', 'sources', 'query']) {
     if (single[key] === '') delete single[key]
   }
   for (const key of ['sections', 'ids']) {
@@ -46,7 +52,11 @@ export function normalizeReadInput(name: string, args: Record<string, unknown>) 
   if (single.full === false) delete single.full
   if (
     single.numbered === false &&
-    (single.ids !== undefined || single.annotation !== undefined || single.case !== undefined || single.link !== undefined)
+    (single.ids !== undefined ||
+      single.annotation !== undefined ||
+      single.case !== undefined ||
+      single.sources !== undefined ||
+      single.link !== undefined)
   )
     delete single.numbered
   // Preserve every competing selector for the core, including malformed batches.

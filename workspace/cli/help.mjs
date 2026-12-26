@@ -325,6 +325,7 @@ const examples = {
     '{"path":"docs/setup.md","section":"Setup → Install","reason":"Checked the entry point.","sources":[{"path":"package.json","pointer":"/omp/extensions"}]}',
     'Select one of pointer, symbol, section or lines per source. Omit for the entire file. Use sources: [] to remove a binding.',
     'Mark up to three precise selections with "focus":true for navigation from a mechanism or a knowledge or document section.',
+    'Use note for a route description. Set routeOnly to true to track availability without checking content. A note or focus edit alone keeps prior evidence.',
     'Use a knowledge name or path for the claim. Nested source paths always name files.',
     'For an existing binding use sft source --recheck docs/setup.md "Setup → Install". Use --from for changed selections or a new reason.',
     'Verify the whole claim and repeat with --revision REV. A match only compares evidence. Saving replaces the entire source list.',

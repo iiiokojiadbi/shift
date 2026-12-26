@@ -73,9 +73,11 @@ async function sources(p: Project) {
     unavailable = new Set<string>()
   const checks = new Set<string>()
   const unmeasured = new Set<string>()
+  let broken = 0
   let unverified = 0
   let measured = false
   for (const row of rows) {
+    broken += row.sources.filter(s => s.routeOnly && s.state !== 'route').length
     if (row.state === 'match') {
       measured = true
       continue
@@ -83,6 +85,7 @@ async function sources(p: Project) {
     if (row.state === 'unverified') unverified++
     checks.add(recordLabel(row.path))
     for (const source of row.sources) {
+      if (source.routeOnly) continue
       if (source.state === 'unverified') {
         unmeasured.add(source.path)
         continue
@@ -97,7 +100,7 @@ async function sources(p: Project) {
   const summary = unmeasured.size
     ? `Unmeasured source paths: ${unmeasured.size}.${measured ? ` Measured sources only: ${counts}` : ''}`
     : `Sources: ${counts}`
-  return `Source checks: ${rows.length} bindings, ${checks.size} records to check, ${unverified} unverified bindings. ${summary}${focus ? ` Start with ${focus}.` : ''}`
+  return `Source checks: ${rows.length} bindings, ${checks.size} records to check, ${unverified} unverified bindings. ${summary}${broken ? ' Unavailable code routes: ' + broken + '.' : ''}${focus ? ` Start with ${focus}.` : ''}`
 }
 
 // Only an explicit preparation inspects the project. It cannot accept a shift,
