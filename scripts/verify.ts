@@ -198,35 +198,39 @@ export async function verify(mode: 'changes' | 'staged' | 'full' | 'tests' | 're
     if (ok) finished.push(job)
     else skipped.push(job)
   }
-  await execute('check')
-  await execute('typecheck')
-  if (!pending.has('check') && [...pending].some(j => j !== 'typecheck')) {
-    const guideOnly = [...pending].every(j => j === 'documentation' || j === 'wording')
-    await run(['run', guideOnly ? 'build:guide' : 'build'])
+  function savePasses() {
+    if (digest(before) !== digest(snapshot())) throw Error('Verification inputs changed during the run. Check the new changes.')
+    if (!reusable) return
+    for (const job of finished) {
+      const tmp = file(job) + '.' + randomUUID()
+      writeFileSync(tmp, JSON.stringify({ passed: true, key: key(job, before) }), { mode: 0o600, flag: 'wx' })
+      renameSync(tmp, file(job))
+    }
   }
-  const runs = await Promise.allSettled([
-    execute('suite:codex'),
-    execute('suite:workspace'),
-    (async () => {
-      for (const job of ['suite:core', 'test:archive', 'suite:claude-code', 'suite:npm', 'wording', 'documentation', 'decisions'] as const)
-        await execute(job)
-    })(),
-  ])
-  for (const result of runs) if (result.status === 'rejected') throw result.reason
-  await execute('validate:plugin')
-  if (digest(before) !== digest(snapshot())) throw Error('Verification inputs changed during the run. Check the new changes.')
+  async function serialChecks() {
+    for (const job of ['suite:core', 'test:archive', 'suite:claude-code', 'suite:npm', 'wording', 'documentation', 'decisions'] as const)
+      await execute(job)
+  }
+  try {
+    await execute('check')
+    await execute('typecheck')
+    if (!pending.has('check') && [...pending].some(j => j !== 'typecheck')) {
+      const guideOnly = [...pending].every(j => j === 'documentation' || j === 'wording')
+      await run(['run', guideOnly ? 'build:guide' : 'build'])
+    }
+    const runs = await Promise.allSettled([execute('suite:codex'), execute('suite:workspace'), serialChecks()])
+    for (const result of runs) if (result.status === 'rejected') throw result.reason
+    await execute('validate:plugin')
+  } finally {
+    // All started commands have settled. A failure in one suite does not invalidate its siblings.
+    savePasses()
+  }
   if (skipped.length) {
     const message =
       'Incomplete test coverage in ' + skipped.join(', ') + '. Check the test report, SHIFT_TEST_BROWSER and installed clients.'
     if (mode === 'release' || mode === 'full') throw Error(message)
     console.warn(message)
   }
-  if (reusable)
-    for (const job of finished) {
-      const tmp = file(job) + '.' + randomUUID()
-      writeFileSync(tmp, JSON.stringify({ passed: true, key: key(job, before) }), { mode: 0o600, flag: 'wx' })
-      renameSync(tmp, file(job))
-    }
 }
 
 // Test the actual index on partial commits without stashing or exposing unrelated edits.

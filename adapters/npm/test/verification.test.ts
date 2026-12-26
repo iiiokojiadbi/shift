@@ -42,10 +42,12 @@ test('test reuse requires a complete run and the right coverage, environment and
     expect(complete(output)).toBe(false)
 })
 
-test('development, staged checks and release reuse only successful results on the same inputs', async () => {
+async function fixture() {
   const root = await scratch('verify')
-  const run = (cmd: string, ...args: string[]) => execFileSync(cmd, args, { cwd: root, encoding: 'utf8', stdio: 'pipe' })
-  const verify = (...args: string[]) => run(process.execPath, 'run', 'verify', ...args)
+  // The fixture checks source reuse even when the enclosing adapter suite exercises an installed package.
+  const env = { ...process.env }
+  delete env.SHIFT_TEST_TARBALL
+  const run = (cmd: string, ...args: string[]) => execFileSync(cmd, args, { cwd: root, env, encoding: 'utf8', stdio: 'pipe' })
   function write(file: string, data: string) {
     mkdirSync(dirname(join(root, file)), { recursive: true })
     writeFileSync(join(root, file), data)
@@ -55,12 +57,18 @@ test('development, staged checks and release reuse only successful results on th
   write('.gitignore', 'node_modules\n')
   write('scripts/job.ts', "console.log('2 pass')")
   for (const file of ['verify.ts', 'check-plan.ts']) copyFileSync('scripts/' + file, join(root, 'scripts', file))
-  const scripts = Object.fromEntries([...full, 'build'].map(name => [name, 'bun scripts/job.ts']))
+  const scripts = Object.fromEntries([...full, 'build'].map(name => [name, 'bun scripts/job.ts ' + name]))
   write('package.json', JSON.stringify({ scripts: { ...scripts, verify: 'bun scripts/verify.ts' } }))
   const version = (v: string) => {
     for (const file of manifests) write(file, JSON.stringify({ version: v, name: 'fixture' }, null, 2))
   }
   version('1.0.0')
+  return { root, run, write, version, env }
+}
+
+test('development, staged checks and release reuse only successful results on the same inputs', async () => {
+  const { root, run, write, version, env } = await fixture()
+  const verify = (...args: string[]) => run(process.execPath, 'run', 'verify', ...args)
   write('adapters/npm/omp.ts', '// adapter')
   write('cli.mjs', '// executable')
   if (process.platform !== 'win32') chmodSync(join(root, 'cli.mjs'), 0o755)
@@ -98,9 +106,9 @@ test('development, staged checks and release reuse only successful results on th
   expect(bump).toContain('Run validate:plugin')
   const linked = join(await scratch('linked-check'), 'copy')
   run('git', 'worktree', 'add', '--detach', '--no-checkout', linked, 'HEAD')
-  execFileSync('git', ['read-tree', '--reset', '-u', run('git', 'write-tree').trim()], { cwd: linked })
+  execFileSync('git', ['read-tree', '--reset', '-u', run('git', 'write-tree').trim()], { cwd: linked, env })
   symlinkSync(resolve('node_modules'), join(linked, 'node_modules'), 'junction')
-  expect(execFileSync(process.execPath, ['run', 'verify', '--full', '--plan'], { cwd: linked, encoding: 'utf8' })).toContain(
+  expect(execFileSync(process.execPath, ['run', 'verify', '--full', '--plan'], { cwd: linked, env, encoding: 'utf8' })).toContain(
     'Reuse suite:npm',
   )
   const file = manifests[0]!
@@ -110,4 +118,34 @@ test('development, staged checks and release reuse only successful results on th
   write('scripts/job.ts', "console.log('2 pass'); process.exit(1)")
   expect(() => verify('--full')).toThrow()
   expect(verify('--full', '--plan')).toContain('Run check')
+}, 30000)
+
+test('a failed run keeps only completed checks for an unchanged snapshot', async () => {
+  const { root, run } = await fixture()
+  const job = join(root, 'scripts/job.ts')
+  const setup = (code: string) => writeFileSync(job, "const job = process.argv[2]\nconsole.log('2 pass')\n" + code)
+  setup("if (job === 'suite:workspace') process.exit(1)")
+  run('git', 'add', '.')
+  const verify = (...args: string[]) => run(process.execPath, 'scripts/verify.ts', '--full', ...args)
+  const pending = (): string[] => verify('--plan').match(/^Run [^ ]+/gm) ?? []
+  expect(() => verify()).toThrow('Failed: bun run suite:workspace')
+  expect(pending()).toEqual(['Run suite:workspace', 'Run validate:plugin'])
+
+  setup("if (job === 'suite:core') console.log('1 skip')")
+  expect(() => verify()).toThrow('Incomplete test coverage')
+  expect(pending()).toEqual(['Run suite:core'])
+
+  setup("if (job === 'typecheck') process.exit(1)")
+  expect(() => verify()).toThrow('Failed: bun run typecheck')
+  expect(pending()).toEqual(full.slice(1).map(name => 'Run ' + name))
+
+  setup("if (job === 'test:archive') process.kill(process.pid, 'SIGTERM')")
+  expect(() => verify()).toThrow('Failed: bun run test:archive')
+  expect(pending()).toEqual(['Run test:archive', 'Run suite:claude-code', 'Run suite:npm', 'Run validate:plugin'])
+
+  const changed = "if (job === 'suite:core') { require('node:fs').appendFileSync(import.meta.path, '\\n'); process.exit(1) }"
+  setup(changed)
+  expect(() => verify()).toThrow('Verification inputs changed')
+  setup(changed)
+  expect(pending()).toEqual(full.map(name => 'Run ' + name))
 }, 30000)

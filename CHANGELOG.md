@@ -2,6 +2,24 @@
 
 The adapters share the project's version number. Newest first.
 
+## 0.88.0
+
+### Upgrade note
+
+- Update all clients that share a project before moving a mechanism’s `Entry points` list into its [source map](docs/records.md#knowledge-and-where-it-goes). Older clients expect that list in the text. Existing lists keep working.
+
+### Added
+
+- Open a [code map](docs/records.md#check-knowledge-against-project-sources) with `shift_read(name="mechanism:example", sources="map")`. Search paths, selectors and notes, then open a place by ID. When the whole phrase is absent, the map labels partial results. A checked selection can show an excerpt while its claim still matches.
+- Main can use `shift_record` to bind sources, label a place or extract an existing list. A navigation-only route can break independently of the evidence. Editing a label or extracting a list preserves outstanding reviews.
+- A full [board read](docs/records.md#board-and-project-tasks) and a returning shift show main up to five active cards without changing the board. Shift preparation flags completed cards still listed in Current focus.
+
+### Changed
+
+- Mechanisms can offer up to three labeled starting points after the explanation. [Shared annotations](docs/records.md#shared-annotations) and source previews point out overlaps and prompt a review when a group grows beyond five places.
+- Save a file description together with [prepared section hints](docs/records.md#private-hints-and-virtual-sections). Preview an existing check with `sft source --recheck PATH [SECTION]` without resending the list of sources.
+- [Development checks](docs/development.md#commands) follow the scope of a change. Commits and releases reuse successful checks on matching inputs, including completed suites from a failed run.
+
 ## 0.87.1
 
 ### Changed
