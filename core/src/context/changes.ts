@@ -278,7 +278,8 @@ export async function workerChanges(
   if (sameProject && previous.introPending) watch.introPending = true
   const advice = snapshot && events.size ? await changeSuggestions(project, watch, snapshot, events, shown) : ''
   const priorSources = old ? previous?.sources : undefined
-  const sources = check.due ? await observeSources(project, old ? (priorSources ?? {}) : undefined, rows) : priorSources
+  const observation = check.due ? await observeSources(project, old ? (priorSources ?? {}) : undefined, rows) : undefined
+  const sources = observation?.watch ?? priorSources
   check.finish(files)
   // An unchanged rewrite only updates the fast path in memory. A previously
   // visible path that became private must still be retired from the checkpoint.
@@ -296,7 +297,7 @@ export async function workerChanges(
     return { watch: previous, notice: '', persistWatch }
   }
   const changes = rows.length ? `Project knowledge updated. Reread affected sections before acting.\n${rows.join('\n')}` : ''
-  const notice = changes && advice ? `${changes}\n${advice}` : changes || advice
+  const notice = [changes, advice, observation?.recovery].filter(Boolean).join('\n')
   if (sources && Object.keys(sources).length) watch.sources = sources
   return { watch, notice, persistWatch }
 }

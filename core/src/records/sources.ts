@@ -2,11 +2,12 @@
 // Only a selected, visible claim can trigger a source check.
 import { sourceAccess, workerAccess } from '../documents/access'
 import { GLOSSARY, KNOWLEDGE } from '../layout'
-import { shadowBoundaries, shadowHeading, shadowMode } from '../markdown'
+import { shadowBoundaries, shadowHeading, shadowMode, textFingerprint } from '../markdown'
 import { isInside, normalize } from '../paths'
 import { archiveCall, hasArchive } from '../project/archive'
 import type { Project } from '../project/load'
 import { keepRecordsOut } from '../project/privacy'
+import { sourceRecovery } from '../texts/suggestions'
 import { annotationChanges } from './annotations'
 import { recordLabel } from './names'
 import { expansion, overlaps, samePlace } from './places'
@@ -362,20 +363,31 @@ export type SourceWatch = Record<string, boolean | string>
 export async function observeSources(p: Project, previous: SourceWatch | undefined, lines: string[]) {
   try {
     const next: SourceWatch = {}
+    const recovered = []
     await annotationChanges(p, previous, next, lines)
     for (const row of await sourceReports(p)) {
       const pending = row.state !== 'match'
       next[row.id] = pending
       const route = 'route:' + row.id
-      const missing = lostRoutes(row).length > 0
-      if (missing || previous?.[route]) next[route] = missing
-      if (previous && missing !== (previous[route] ?? false))
-        lines.push(agentSourceLabel(p, row) + (missing ? ' — code route unavailable.' : ' — code routes available again.'))
-      if (previous && pending !== (previous[row.id] ?? false))
-        lines.push(agentSourceLabel(p, row) + (pending ? ' — sources need review.' : ' — sources match again.'))
+      // Dropping a broken route can leave a working sibling. Count a return
+      // only if a previously missing selection is itself available again.
+      const key = ({ path, lines, section, symbol, pointer }: Target) =>
+        route + ':' + textFingerprint(JSON.stringify([path, lines, section, symbol, pointer]))
+      const missing = lostRoutes(row)
+      if (missing.length) {
+        next[route] = true
+        for (const target of missing) next[key(target)] = true
+      }
+      if (!previous) continue
+      if (missing.length && !previous[route]) lines.push(agentSourceLabel(p, row) + ' — code route unavailable.')
+      if (pending && !previous[row.id]) lines.push(agentSourceLabel(p, row) + ' — sources need review.')
+      // Each claim can recover its evidence and its routes independently.
+      const matched = !pending && previous[row.id] === true
+      const restored = !missing.length && previous[route] === true && row.sources.some(s => s.routeOnly && previous[key(s)] === true)
+      if (matched || restored) recovered.push({ label: agentSourceLabel(p, row), matched, restored })
     }
-    return next
+    return { watch: next, recovery: sourceRecovery(recovered) }
   } catch {
-    return previous ?? {}
+    return { watch: previous ?? {}, recovery: '' }
   }
 }

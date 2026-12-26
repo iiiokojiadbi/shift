@@ -12,6 +12,20 @@ export function reviewList(total: number, targets: string[]) {
   return `Hints to review (${total}): ${targets.join('; ')}${targets.length < total ? `; +${total - targets.length} more` : ''}.`
 }
 
+export function sourceRecovery(rows: { label: string; matched: boolean; restored: boolean }[]) {
+  if (rows.length === 1) {
+    const { label, matched, restored } = rows[0]!
+    if (matched && restored) return label + ' — sources match again and code routes are available again.'
+    return label + (matched ? ' — sources match again.' : ' — code routes available again.')
+  }
+  const claims = (count: number) => count + (count === 1 ? ' claim.' : ' claims.')
+  const matches = rows.filter(row => row.matched).length
+  const routes = rows.filter(row => row.restored).length
+  return [matches && 'Sources match again for ' + claims(matches), routes && 'Code routes are available again for ' + claims(routes)]
+    .filter(Boolean)
+    .join(' ')
+}
+
 export function documentAdvice(groups: { added: string[]; edited: string[]; review: string[] }, targets: string, first: boolean) {
   const paths = (files: string[]) => files.slice(0, 7).join(', ') + (files.length > 7 ? ` (+${files.length - 7} more)` : '')
   return [

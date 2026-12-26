@@ -109,15 +109,13 @@ export async function changedRecords(
       }
   }
   const sources = seen?.[':sources']
-  if (check.due) {
-    const state = await observeSources(project, seen ? JSON.parse(sources ?? '{}') : undefined, lines)
-    if (Object.keys(state).length) now[':sources'] = JSON.stringify(state)
+  const observation = check.due ? await observeSources(project, seen ? JSON.parse(sources ?? '{}') : undefined, lines) : undefined
+  if (observation) {
+    if (Object.keys(observation.watch).length) now[':sources'] = JSON.stringify(observation.watch)
   } else if (sources) now[':sources'] = sources
   check.finish(now)
-  if (changed.length === 0) await addAddresses(project, lines, addresses)
-  if (changed.length === 0) return { seen: now, body: lines.join('\n') || null }
 
-  const work = await readRecords(project)
+  const work = changed.length ? await readRecords(project) : null
   let broken = false
   for (const path of changed) {
     const problem = path === LETTER ? await letterProblem(project) : work === null ? null : checkWritten(path, work, project)
@@ -138,6 +136,7 @@ export async function changedRecords(
   await addAddresses(project, lines, addresses)
   if (warning) lines.push(warning)
   if (broken) lines.push('The shift refuses until they are fixed; if you are still writing them, go on.')
+  if (observation?.recovery) lines.push(observation.recovery)
 
   return { seen: now, body: lines.length === 0 ? null : lines.join('\n') }
 }

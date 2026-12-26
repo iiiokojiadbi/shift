@@ -2790,6 +2790,119 @@ test('source bindings narrow mechanism checks, verify explicitly and notify each
   )
 }, 30000)
 
+test('source recoveries share one line per reader and leave new problems visible', async () => {
+  const { root, path, write } = await addressing('source-recoveries')
+  const titles = Array.from({ length: 27 }, (_, i) => 'Check ' + i)
+  await write('# Guide\n' + [...titles, 'Other'].map(title => '## ' + title + '\nAdvice').join('\n'))
+  for (const file of ['shared', 'other', 'route', 'example', 'test']) await writeFile(join(root, file), 'original')
+  for (const title of [...titles, 'Other']) {
+    const routes = title === 'Other' ? ['test'] : title === 'Check 0' ? ['route', 'example'] : []
+    const sources = [{ path: title === 'Other' ? 'other' : 'shared' }, ...routes.map(path => ({ path, routeOnly: true }))]
+    const binding = { path, section: 'Guide → ' + title, reason: 'Checked the advice.', sources }
+    const preview = await saveSources(await project(root), binding)
+    await saveSources(await project(root), binding, preview.revision)
+  }
+
+  const main = await changedRecords(await project(root), null, 'other')
+  const worker = await readWorkerContext(await project(root))
+  await writeFile(join(root, 'shared'), 'changed')
+  await rm(join(root, 'route'))
+  await rm(join(root, 'example'))
+  const pending = await changedRecords(await project(root), structuredClone(main.seen), 'other')
+  const helper = await readWorkerContext(await project(root), structuredClone(worker?.watch))
+  for (const text of [pending.body, helper?.notice]) {
+    expect(text?.match(/sources need review/g)).toHaveLength(27)
+    expect(text).toContain('Guide → Check 0 — code route unavailable.')
+  }
+
+  await writeFile(join(root, 'route'), 'back')
+  const partial = await changedRecords(await project(root), structuredClone(pending.seen), 'other')
+  expect(partial.body).toBeNull()
+  await writeFile(join(root, 'example'), 'back')
+  await writeFile(join(root, 'shared'), 'original')
+  const recovery = 'Sources match again for 27 claims. Code routes are available again for 1 claim.'
+  const restored = await changedRecords(await project(root), structuredClone(partial.seen), 'other')
+  const resumed = await readWorkerContext(await project(root), structuredClone(helper?.watch))
+  expect(restored.body).toBe(recovery)
+  expect(resumed?.notice).toBe(recovery)
+  expect(resumed?.persistWatch).toBe(true)
+  expect((await changedRecords(await project(root), structuredClone(restored.seen), 'other')).body).toBeNull()
+  expect((await readWorkerContext(await project(root), structuredClone(resumed?.watch)))?.notice).toBe('')
+
+  // Another pair of readers observes the recoveries together with two new problems.
+  await writeFile(join(root, 'other'), 'changed')
+  await rm(join(root, 'test'))
+  const mixed = await changedRecords(await project(root), structuredClone(pending.seen), 'other')
+  const mixedWorker = await readWorkerContext(await project(root), structuredClone(helper?.watch))
+  const warnings = ['code route unavailable.', 'sources need review.'].map(problem => path + ' → Guide → Other — ' + problem)
+  expect(mixed.body?.split('\n')).toEqual([...warnings, recovery])
+  expect(mixedWorker?.notice.split('\n')).toEqual([
+    'Project knowledge updated. Reread affected sections before acting.',
+    ...warnings,
+    recovery,
+  ])
+  expect(await edit(root, { path, section: 'Other' })).toContain('Code route unavailable: test')
+  await writeFile(join(root, 'other'), 'original')
+  await writeFile(join(root, 'test'), 'back')
+  const single = path + ' → Guide → Other — sources match again and code routes are available again.'
+  expect((await changedRecords(await project(root), structuredClone(mixed.seen), 'other')).body).toBe(single)
+  expect((await readWorkerContext(await project(root), structuredClone(mixedWorker?.watch)))?.notice).toBe(single)
+}, 15000)
+
+test('source recoveries distinguish matching evidence, working routes and removed routes', async () => {
+  const { root, path, write } = await addressing('source-route-recovery')
+  await write('# Guide\n## Start\nAdvice')
+  const evidence = join(root, 'check.txt')
+  const route = join(root, 'example.txt')
+  await writeFile(evidence, 'original')
+  await writeFile(route, 'example')
+  const claim = { path, section: 'Guide → Start', reason: 'Check the starting condition.' }
+  const sources = [{ path: 'check.txt' }]
+  await publishBinding(root, { ...claim, action: 'bind', sources: [...sources, { path: 'example.txt', routeOnly: true }] })
+  let state = await changedRecords(await project(root), null, 'other')
+  async function next() {
+    state = await changedRecords(await project(root), structuredClone(state.seen), 'other')
+    return state.body
+  }
+  const label = path + ' → ' + claim.section
+  await writeFile(evidence, 'changed')
+  expect(await next()).toBe(label + ' — sources need review.')
+  await writeFile(evidence, 'original')
+  await rm(route)
+  expect(await next()).toBe(label + ' — code route unavailable.\n' + label + ' — sources match again.')
+  await writeFile(route, 'example')
+  expect(await next()).toBe(label + ' — code routes available again.')
+  await rm(route)
+  expect(await next()).toBe(label + ' — code route unavailable.')
+  await publishBinding(root, { ...claim, action: 'bind', sources })
+  expect(await next()).toBeNull()
+})
+
+test('removing a lost route leaves the other recovered claim identifiable', async () => {
+  const { root, path, write } = await addressing('source-route-removal')
+  await write('# Guide\n## First\nAdvice\n## Second\nOther advice')
+  const config = join(root, 'options.json')
+  const other = join(root, 'other.txt')
+  await writeFile(config, '{"x":1,"y":2}')
+  await writeFile(other, 'original')
+  const first = { path, section: 'Guide → First', action: 'bind', reason: 'Check the first setting.' }
+  const shared = { path: 'options.json', pointer: '/y', routeOnly: true }
+  const sources = [{ path: 'first.txt' }, shared]
+  await writeFile(join(root, 'first.txt'), 'original')
+  await publishBinding(root, { ...first, sources: [...sources, { ...shared, pointer: '/x' }] })
+  await publishBinding(root, { ...first, section: 'Guide → Second', sources: [{ path: 'other.txt' }] })
+  await writeFile(config, '{"y":2}')
+  await writeFile(other, 'changed')
+  const main = await changedRecords(await project(root), null, 'other')
+  const worker = await readWorkerContext(await project(root))
+
+  await publishBinding(root, { ...first, sources })
+  await writeFile(other, 'original')
+  const single = path + ' → Guide → Second — sources match again.'
+  expect((await changedRecords(await project(root), structuredClone(main.seen), 'other')).body).toBe(single)
+  expect((await readWorkerContext(await project(root), structuredClone(worker?.watch)))?.notice).toBe(single)
+})
+
 test.skipIf(process.platform === 'win32')(
   'source bindings check the displayed text and private aliases on each read',
   async () => {
@@ -2805,7 +2918,14 @@ test.skipIf(process.platform === 'win32')(
     await saveSources(await project(root), binding, preview.revision)
     expect((await mechanismStatus(await project(root), path, mechanism)).state).toBe('match')
     expect((await mechanismStatus(await project(root), path, mechanism.replace('stops', 'allows'))).state).not.toBe('match')
+    await writeFile(join(root, 'hidden.md'), 'changed')
+    const pending = await changedRecords(await project(root), null, 'other')
+    const worker = await readWorkerContext(await project(root))
     await symlink('hidden.md', join(root, 'extra.md'))
+    await writeFile(join(root, 'hidden.md'), 'internal')
+    const hidden = await changedRecords(await project(root), structuredClone(pending.seen), 'other')
+    expect(hidden.body ?? '').not.toContain('match again')
+    expect((await readWorkerContext(await project(root), structuredClone(worker?.watch)))?.notice).toBe('')
     await writeFile(join(root, 'hidden.md'), 'changed')
     expect(await sourceReports(await project(root))).toEqual([])
     expect(await readMechanism(root, {}, true)).not.toContain('hidden.md')
