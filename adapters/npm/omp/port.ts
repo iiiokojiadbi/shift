@@ -10,10 +10,10 @@ export type Entry = {
   message?: { role: string; toolName?: string; isError?: boolean; details?: TodoSnapshot }
 }
 export type Summary = { summary: string; firstKeptEntryId: string; tokensBefore?: number }
-export type CompactEvent = { compactionEntry?: Summary & { id: string }; fromExtension?: boolean }
+export type CompactEvent = { compactionEntry?: Summary & { id: string; method?: string }; fromExtension?: boolean }
 export type Stop = { last_assistant_message?: { stopReason?: string }; signal: AbortSignal }
 export type CompactOptions = {
-  mode: 'soft'
+  mode: 'soft' | 'handoff'
   internalGuidance: string
   suppressContinuation: true
   onComplete(result: Summary): void

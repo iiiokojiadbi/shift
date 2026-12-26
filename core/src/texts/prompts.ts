@@ -333,6 +333,10 @@ export const OMP_OPEN_TODOS =
 
 export const OMP_NEW_INPUT = 'new input arrived before the shift. Review the input and update the letter before retrying'
 
+export const OMP_RESUMED = 'OMP continued working before the shift. Review the letter before retrying'
+export const OMP_REPLACED = 'OMP replaced the history independently. Check the working letter before retrying'
+export const OMP_INVALID_MODE = 'Set SHIFT_OMP_COMPACTION to soft or handoff and restart OMP before requesting a shift.'
+
 export const OMP_DIGEST_LIMIT =
   'OMP hit the digest output limit (stopReason: length). Before retrying, ask the user to approve a larger compaction.summaryMaxTokens for this session or lower /effort'
 
@@ -353,7 +357,7 @@ export function ourWords(why: string): string {
 // A shift accepted and then not made: the agent was told it was accepted, so it is told it was not.
 export const NOT_MADE_NOTE = (name: string, why: string) =>
   `<${MOD} note="from the mod: the shift was not made">
-Shift ${name} was not made — ${why}. Nothing was let go: your history is whole, and your records stay as you wrote them; its saved records remain in history. Go on from where you stopped, and shift again later.
+Shift ${name} was not made — ${why}. Nothing was let go by this shift. Its saved records remain in history. If the host replaced the history independently, check the board and working letter against the latest request before continuing.
 </${MOD}>`
 
 export const UNCONFIRMED_NOTE = (dir: string) =>

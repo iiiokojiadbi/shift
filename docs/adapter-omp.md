@@ -24,7 +24,13 @@ The prompt hook adds a stable snapshot of instructions and records to the existi
 
 ## Turn completion and recovery
 
-The [host port](../adapters/npm/omp/port.ts) defines the events and callbacks available to the extension. The [turn handler](../adapters/npm/omp/turn.ts) binds one loop to the active project and branch. After a clean `session_stop` and a final `agent_end`, it asks for soft compaction with Hold in `internalGuidance` and host continuation disabled. The TUI can resolve the call even on cancellation. Shift requires a fresh compaction entry on this branch and a matching `onComplete` result. Ambiguous outcomes and errors leave a recovery note and suppress the wake.
+The [host port](../adapters/npm/omp/port.ts) defines the events and callbacks available to the extension. The [turn handler](../adapters/npm/omp/turn.ts) binds one loop to the active project and branch. After a clean `session_stop` and a final `agent_end`, Shift asks OMP to replace the history with Hold in `internalGuidance` and host continuation disabled.
+
+Shift uses `soft` by default. To use OMP's handoff document for both `wait` and `continue`, launch the interactive terminal with `SHIFT_OMP_COMPACTION=handoff omp`. Use `SHIFT_OMP_COMPACTION=soft` to select the default explicitly. An unsupported value blocks a shift before acceptance. This choice applies only to replacements requested by Shift. OMP controls its own automatic compaction independently and can prepare a summary in the background before it replaces the history.
+
+The TUI can resolve the call even on cancellation. Shift requires a fresh compaction entry on this branch and a matching `onComplete` result. A handoff must also identify its method in the entry. Ambiguous outcomes and errors leave a recovery note and suppress the wake. There is no automatic retry with a different method.
+
+An OMP reminder about background processes can restart work before `session_stop`. If another top-level tool runs or OMP replaces the history independently while a shift is waiting for the turn to end, Shift records the interrupted attempt as failed, keeps its letter and releases the pending state. Check the working letter against the latest work before retrying. A continuation signal alone can still lead to a normal stop.
 
 OMP can restart a turn for unfinished tasks before it runs the stop hooks. With `todo` active, Shift checks the current branch's last saved task list before accepting a shift. Mark only finished tasks done. Transfer outstanding work to **Next** in the letter, then use `todo` with `op: "drop"` and the exact `items` transferred. Wait for all tools to finish, then call `shift` directly and alone. Shift refuses nested calls and shared batches because another tool can still change the task list. Shift does not edit the list.
 

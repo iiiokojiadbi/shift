@@ -30,6 +30,8 @@ import {
   type Note,
   observeContext,
   observeStart,
+  OMP_REPLACED,
+  OMP_RESUMED,
   OMP_SEPARATE_SHIFT,
   ompAccess,
   type Project,
@@ -309,12 +311,14 @@ export default function shift(omp: OmpPort) {
   omp.on('session_compact', async (event, ctx) => {
     if (current(ctx)) {
       const wake = revived
-      const own = role === 'main' && turn?.compacted(event)
+      const branch = turn
+      const own = role === 'main' && branch?.compacted(event)
       reset(true)
       const suggested = carried ?? carriedWorker?.suggested
       if (suggested) omp.appendEntry(suggestionEntry, { root, session, role, suggested })
       if (own) gauge = letGoGauge(false)
       revived = wake
+      if (!own) await branch?.interruptPending(OMP_REPLACED)
     }
   })
 
@@ -552,6 +556,8 @@ export default function shift(omp: OmpPort) {
       return
     }
     const token = generation
+    await turn?.interruptPending(OMP_RESUMED)
+    if (!current(ctx, token)) return
     const project = await load(ctx)
     if (!current(ctx, token)) return
     const notes = await beforeTool(courier(ctx, project))

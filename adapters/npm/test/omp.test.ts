@@ -243,7 +243,7 @@ const stop = () => ({
   last_assistant_message: { stopReason: 'stop' },
 })
 
-async function terminal(level = 3) {
+async function terminal(level = 3, mode?: string) {
   const root = await project('Topic')
   await writeFixture(join(root, '.shift/settings.toml'), 'schema_version = 4\n[docs]\nsources=[]\n')
   await writeFixture(join(root, '.shift/letter'), LETTER, { session: 'omp:one' })
@@ -259,16 +259,25 @@ async function terminal(level = 3) {
       : undefined,
   )
   const calls: CompactOptions[] = []
-  const replace = async () => {
-    h.entries.push({ ...JSON.parse('{"type":"compaction"}'), ...compactEntry })
-    await h.emit('session_compact', { compactionEntry: compactEntry })
+  const replace = async (method?: string) => {
+    const entry = { ...compactEntry, ...(method ? { method } : {}), id: 'replacement-' + h.entries.length }
+    h.entries.push({ ...JSON.parse('{"type":"compaction"}'), ...entry })
+    await h.emit('session_compact', { compactionEntry: entry })
   }
   h.ctx.compact = async options => {
     calls.push(options)
-    await replace()
+    await replace(options.mode)
     options.onComplete(compactEntry)
   }
-  await h.emit('session_start')
+  const original = process.env.SHIFT_OMP_COMPACTION
+  try {
+    if (mode) process.env.SHIFT_OMP_COMPACTION = mode
+    else delete process.env.SHIFT_OMP_COMPACTION
+    await h.emit('session_start')
+  } finally {
+    if (original === undefined) delete process.env.SHIFT_OMP_COMPACTION
+    else process.env.SHIFT_OMP_COMPACTION = original
+  }
   const request = (after = 'wait') => h.execute('shift', { review: 'no_changes_needed', after })
   const end = async () => {
     await h.emit('session_stop', stop())
@@ -437,6 +446,71 @@ test('continue wakes only after the terminal flush, with one accepted shift and 
   expect((await h.record()).receipt).toBeDefined()
   expect(h.sent).toHaveLength(1)
 })
+
+test.each(['wait', 'continue'])('handoff preserves Hold and delivers one letter on %s', async after => {
+  const h = await terminal(after === 'wait' ? 2 : 3, 'handoff')
+  await h.request(after)
+  await h.end()
+  await h.parked()
+  if (after === 'continue') await until(() => h.sent.length === 1)
+  expect(h.calls).toHaveLength(1)
+  expect(h.calls[0]).toMatchObject({ mode: 'handoff', suppressContinuation: true })
+  expect(h.calls[0]!.internalGuidance).toContain('HOLD-THIS')
+  expect((await h.record()).state).toBe('complete')
+  expect(h.sent).toHaveLength(after === 'wait' ? 0 : 1)
+  const { message } = (await h.prepare(h.sent[0]))!
+  expect(message!.content.match(/<letter shift=/g)).toHaveLength(1)
+  expect(message!.content).toContain('HOLD-THIS')
+  h.commit(message!)
+  await h.emit('context', { messages: h.entries })
+  expect(await h.note()).not.toContain('HOLD-THIS')
+})
+
+test('a mode mismatch cannot complete a handoff and an unknown mode cannot start a shift', async () => {
+  const invalid = await terminal(3, 'other')
+  await expect(invalid.request()).rejects.toThrow('SHIFT_OMP_COMPACTION')
+  expect(invalid.entries.some(row => row.customType === 'shift:channel')).toBe(false)
+  const h = await terminal(3, 'handoff')
+  h.ctx.compact = async options => {
+    await h.replace('soft')
+    options.onComplete(compactEntry)
+  }
+  await h.request('continue')
+  await h.end()
+  await h.parked()
+  expect((await h.record()).state).not.toBe('complete')
+  expect(h.sent).toEqual([])
+})
+
+test.each(['tool', 'replacement', 'tool then replacement'])(
+  'a resumed run releases pending on %s and allows a fresh shift',
+  async event => {
+    const h = await terminal()
+    await h.request('continue')
+    await h.emit('agent_end', { willContinue: true })
+    expect((await h.record()).state).toBe('pending')
+    if (event !== 'replacement') {
+      await Promise.all(['read', 'bash'].map(toolName => h.emit('tool_call', { toolName, toolCallId: toolName, input: {} })))
+    }
+    if (event !== 'tool') await h.replace('handoff')
+    const saved = await h.record()
+    expect(saved.state).toBe('failed')
+    expect(saved.files.letter).toBe(LETTER)
+    expect(saved.about).toContain(event === 'replacement' ? 'replaced the history' : 'continued working')
+    const notice = (await h.prepare())!.message!
+    expect(notice.content).toContain('board and working letter')
+    expect(notice.content).not.toContain('history is whole')
+    h.commit(notice)
+    await h.emit('context', { messages: h.entries })
+    expect(h.calls).toHaveLength(0)
+    expect(h.sent).toHaveLength(0)
+    await h.request('continue')
+    await h.end()
+    await until(() => h.sent.length === 1)
+    expect(h.sent[0]).toContain('s-0000000000000002')
+    expect(h.calls[0]!.mode).toBe('soft')
+  },
+)
 
 test('unfinished branch todos must be transferred before acceptance, not completed by Shift', async () => {
   const h = await terminal()
