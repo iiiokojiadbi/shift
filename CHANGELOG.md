@@ -2,6 +2,23 @@
 
 The adapters share the project's version number. Newest first.
 
+## 0.89.0
+
+### Upgrade note
+
+- If you use private heading hints, copy any distinctive search terms into the [file description](docs/document-hints.md#prepare-and-save-hints) before updating. Shift no longer displays or reviews those hints. The `selective` and `automatic` actions and `sft docs confirm --reflow` have been removed. Existing [named passages and pins](docs/document-hints.md#batch-edits-and-virtual-sections) still work.
+
+### Changed
+
+- The [startup map](docs/map.md#choosing-a-document) now shows one row per document. Read the file with any tool or request its outline. Verified pinned passages appear together under **Pinned**. Previously issued section addresses still work while their targets remain valid.
+- Knowledge topics now show where they apply with `←`. An ordinary `shift_read` of a document or passage lists related topics and link IDs. Numbered reads keep the source lines clear of these notices.
+- The built-in instructions show how to describe a file and when to use a [shared annotation](docs/annotations.md#shared-annotations) to explain why several places belong together.
+- The [manuals](docs/records.md) now group instructions by task. Each [host adapter](docs/adapters.md) has its own page.
+
+### Added
+
+- Filter a [file or knowledge outline](docs/map.md#browse-folded-files-and-folders) with `doc_outline`. Copy a heading path into `shift_read` to open a nested knowledge entry when several sections share a title.
+
 ## 0.88.0
 
 ### Upgrade note
