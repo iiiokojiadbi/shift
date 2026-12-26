@@ -81,7 +81,7 @@ function readBatch(raw: Record<string, unknown>): Record<string, unknown>[] | un
   })
 }
 
-function readSelection(text: string, raw: Record<string, unknown>) {
+function readSelection(text: string, raw: Record<string, unknown>, knowledge = false) {
   const numbered = raw.numbered === true
   if (raw.sections === undefined && raw.section === undefined) return { body: numbered ? numberedText(text) : text }
   if (raw.sections !== undefined && raw.section !== undefined) throw Error('Use section or sections, not both.')
@@ -89,7 +89,9 @@ function readSelection(text: string, raw: Record<string, unknown>) {
   if (!Array.isArray(titles) || !titles.length || titles.some(title => typeof title !== 'string' || !title.trim()))
     throw Error('Provide exact section headings.')
   const rows = recordLines(text)
-  const ranges = [...new Set<string>(titles)].map(title => ({ title, ...sectionRange(text, title) })).sort((a, b) => a.first - b.first)
+  const ranges = [...new Set<string>(titles)]
+    .map(title => ({ title, ...sectionRange(text, title, false, undefined, knowledge) }))
+    .sort((a, b) => a.first - b.first)
   // A parent already includes its descendants.
   let through = 0
   const blocks = []
@@ -166,7 +168,7 @@ async function readNamed(p: Project, raw: Record<string, unknown>, call: ReadAcc
     return { path, text: `Record missing. Use ${draft}replace with revision="new", lines="all" and the complete text in replacement.` }
   }
   const prefix = revision ? revision + '\n' : ''
-  const selection = readSelection(text, raw)
+  const selection = readSelection(text, raw, knowledge)
   if (name === 'board' && !raw.numbered && raw.section === undefined && raw.sections === undefined) {
     const cases = await activeCases(p, call.checkRead)
     return { path, prefix, text: cases ? selection.body + '\n\n---\n\n' + cases : selection.body }

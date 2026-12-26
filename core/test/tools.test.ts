@@ -720,6 +720,102 @@ test('opening task help leaves legacy task data alone', async () => {
   expect(project.files.has('/p/.shift/bin/shift-task')).toBe(false)
 })
 
+test('a filtered knowledge outline leads to the same nested entry for either role', async () => {
+  const name = 'experience:retries'
+  const project = await memoryProject(
+    started({
+      [R + '/knowledge/experience-retries.md']: [
+        '---',
+        'kind: experience',
+        'about: Retry diagnostics.',
+        '---',
+        '# Recovery',
+        '## Before',
+        '<!-- shift:summary Inspect timeouts. -->',
+        '### Retry',
+        'Earlier attempt.',
+        '## After',
+        '<!-- shift:summary Inspect receipts. -->',
+        '### Retry ##',
+        'Latest attempt.',
+        '###',
+        'Unrelated text.',
+        '## Before → Retry',
+        'Literal arrow.',
+        '## Other',
+        '### Repeat',
+        'One.',
+        '### Repeat',
+        'Two.',
+        '### Retry',
+        'Another retry.',
+      ].join('\n'),
+    }),
+  )
+  for (const role of ['main', 'worker'] as const) {
+    const caller = callOn(project, { role })
+    const outline = (options: Record<string, unknown>) => tool('doc_outline').run({ name, ...options }, caller)
+    const read = (raw: Record<string, unknown>) => tool('shift_read').run(raw, caller)
+    const section = 'Recovery → After → Retry'
+    expect(await outline({})).toMatchObject({ result: expect.stringContaining('Retry diagnostics.') })
+    expect(await outline({ section: 'After', filter: 'RETRY' })).toMatchObject({
+      result: expect.stringContaining('1 result · page 1/1\n12  ' + section),
+    })
+    expect(await outline({ filter: 'receipts' })).toMatchObject({ result: expect.stringContaining('After — Inspect receipts.') })
+    expect(await outline({ filter: 'attempt' })).toMatchObject({ result: expect.stringContaining('0 results') })
+    expect(await read({ name, section })).toMatchObject({ result: expect.stringMatching(/### Retry ##\nLatest attempt\.\s*$/) })
+    expect(await read({ name, section: 'Before → Retry' })).toMatchObject({ result: expect.stringContaining('Literal arrow.') })
+    expect(await read({ name, section: 'Recovery → Before → Retry' })).toHaveProperty('deny')
+    expect(await read({ name, sections: [section, 'After → Retry'], numbered: true })).toMatchObject({
+      result: expect.stringMatching(/12 \| ### Retry ##\n13 \| Latest attempt\.\s*$/),
+    })
+    for (const sections of [
+      ['Retry ##', section],
+      [section, 'Retry ##'],
+    ]) {
+      const reply = await read({ name, sections })
+      if ('deny' in reply) throw Error(reply.deny)
+      expect(reply.result.split('Latest attempt.')).toHaveLength(2)
+      expect(reply.result).not.toContain('Unrelated text.')
+    }
+    expect(
+      await read({
+        reads: [
+          { name, section },
+          { name, section: 'Other → Repeat' },
+        ],
+        partial: true,
+      }),
+    ).toMatchObject({
+      result: expect.stringMatching(/Latest attempt\.[\s\S]*ERROR[\s\S]*ambiguous/),
+    })
+    expect(await read({ name, section: 'Recovery → Other → Repeat' })).toHaveProperty('deny')
+    expect(await read({ name, section: 'Retry' })).toHaveProperty('deny')
+  }
+})
+
+test('a knowledge path cannot reach past a new parent or an unnamed boundary', async () => {
+  for (const boundary of ['##\tAfter', '##']) {
+    const project = await memoryProject(
+      started({ [R + '/knowledge/experience-retries.md']: '# Root\n## Before\nFirst\n' + boundary + '\n### Retry\nSecond' }),
+    )
+    const read = (section: string) => tool('shift_read').run({ name: 'experience:retries', section }, callOn(project))
+    expect(await read('Root → Before → Retry')).toHaveProperty('deny')
+    expect(await read('Before')).toMatchObject({ result: expect.stringMatching(/## Before\nFirst\s*$/) })
+    expect(await read('Root → Before')).toMatchObject({ result: expect.stringMatching(/## Before\nFirst\s*$/) })
+    expect(await read(boundary === '##' ? 'Root → Retry' : 'Root → After → Retry')).toMatchObject({
+      result: expect.stringContaining('Second'),
+    })
+  }
+  const project = await memoryProject(started({ [R + '/knowledge/experience-retries.md']: '# Root\n## A\n~~~\n## B\none\n## C\ntwo' }))
+  for (const numbered of [false, true]) {
+    const reply = await tool('shift_read').run({ name: 'experience:retries', section: 'B', numbered }, callOn(project))
+    if ('deny' in reply) throw Error(reply.deny)
+    expect(reply.result).toContain('one')
+    expect(reply.result).not.toContain('two')
+  }
+})
+
 test('a knowledge-only project delivers topics at startup and reads an entry without the tracker', async () => {
   const project = await memoryProject({
     [`${R}/settings.toml`]: 'schema_version = 4\n[docs]\nsources = []',

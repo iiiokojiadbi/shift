@@ -1593,6 +1593,51 @@ async function addressing(name: string, path = 'docs/guide.md') {
   }
 }
 
+test('filtered outlines issue addresses only for returned headings and respect the selected subtree', async () => {
+  const { root, path, write, registry, read, annotate } = await addressing('filtered-outline')
+  const checks = Array.from({ length: 51 }, (_, i) => '### Check ' + i + '\nResult ' + i).join('\n')
+  await write('# Guide\n## First\n' + checks + '\n## Second\n### Check 50\nOther')
+  const sub = registerSub(await project(root, 'reader'))
+  const outline = (args: Record<string, unknown>) =>
+    sub.run(
+      TOOLS.find(t => t.name === 'doc_outline')!,
+      args,
+    )
+  const last = await outline({ path, filter: 'check', page: 2, section: 'First' })
+  if ('deny' in last) throw Error(last.deny)
+  expect(last.result).toContain('51 results · page 2/2')
+  expect(last.result).not.toMatch(/Check 49|Second/)
+  const id = /^(\d+[a-z]+) +\d+ +Guide → First → Check 50$/m.exec(last.result)![1]!
+  expect(registry().rows[0].slots).toHaveLength(1)
+  expect(await read(id)).toContain('Result 50')
+  expect(await outline({ id, filter: 'second' })).toMatchObject({ result: expect.stringContaining('0 results') })
+  expect(await outline({ path, filter: 'First', page: 3 })).toHaveProperty('deny')
+  expect(registry().rows[0].slots).toHaveLength(1)
+  await annotate('Guide → First → Check 49')
+  await annotate('Guide → Second')
+  await write('# Guide\n## First\n' + checks.replace('Result 49', 'Changed') + '\n## Second\n### Check 50\nOther')
+  const first = await outline({ path, filter: 'check', section: 'First' })
+  expect(first).toMatchObject({ result: expect.stringContaining('Check 49 — needs review') })
+  const second = await outline({ path, filter: 'check', section: 'First', page: 2 })
+  expect(second).toEqual(last)
+  expect(await outline({ path, filter: 'DETAILS' })).toMatchObject({ result: expect.stringContaining('Guide → Second — See details') })
+  await write('# Guide\n## Second\n### Check 50\nUpdated')
+  expect(await outline({ path, filter: 'details' })).toMatchObject({ result: expect.stringContaining('0 results') })
+  expect(await outline({ path, filter: 'Second' })).toMatchObject({ result: expect.stringContaining('Second — needs review') })
+  await expect(read(id)).rejects.toThrow('Address unavailable')
+  const name = 'experience:retry'
+  await applyText(root, name, EXPERIENCE_EDITS)
+  const entry = await registerSub(await project(root)).run(
+    TOOLS.find(t => t.name === 'doc_outline')!,
+    { name, filter: 'third replacement' },
+  )
+  if ('deny' in entry) throw Error(entry.deny)
+  const [, code, section] = /^(\d+[a-z]+) +\d+ +(.+third replacement)$/m.exec(entry.result)!
+  const body = (await edit(root, { name, section })).split('\n').slice(1).join('\n').trim()
+  expect(body).toStartWith('### The script stopped')
+  expect(await read(code!)).toContain(body)
+}, 20000)
+
 test('knowledge link review distinguishes a new break from an old one after a map refresh', async () => {
   const { changeLink } = await import('../../../workspace/knowledge-links')
   const { root, path, write } = await addressing('review-links')
@@ -3688,7 +3733,7 @@ test('folder outlines partition visible assets and keep document descriptions in
   expect(await browse('docs/icons/', 'worker')).toBe(overview)
   const filtered = await browse('docs/icons/', 'worker', { filter: 'legend' })
   expect(filtered).toContain('Documents: 2')
-  expect(filtered).toContain('1 results · page 1/1')
+  expect(filtered).toContain('1 result · page 1/1')
   expect(filtered).not.toContain('key.md')
   const id = /^(\d+) docs\/icons\/legend.txt/m.exec(filtered)?.[1]
   expect(id).toBeTruthy()
@@ -4502,6 +4547,8 @@ test('annotation pages continue after a retired ID without consuming the map or 
   expect(() => cli('document', legacy)).toThrow('knowledge name')
   expect(cli('document', book)).toContain('Run the checks.')
   expect(cli('document', book, 'Build → Test ##')).toContain('Exact heading.')
+  expect(cli('document', book, 'Release → Build → Test ##')).toContain('Exact heading.')
+  expect(cli('document', book, 'Release → Build → Test')).toContain('Exact heading.')
   expect(cli('map')).toContain(book)
   expect(cli('map', '--json')).toContain(book)
   expect(() => cli('records', book)).toThrow('sft document')

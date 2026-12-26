@@ -6,6 +6,7 @@ import {
   type HeadingMode,
   headings,
   lineCount,
+  mappedSections,
   pinned,
   reviewLabel,
   shadowBoundaries,
@@ -177,28 +178,46 @@ export function characterCount(text: string) {
   return count
 }
 
-export function outlineRows(path: string, shape: ShadowShape, hints?: ShadowHints, range?: { first: number; after?: number }) {
-  const rows = shadowSections(shape, hints).filter(
-    row => !range || (row.line > range.first && (range.after === undefined || row.line <= range.after)),
-  )
+export function outlineRows(
+  path: string,
+  shape: ShadowShape,
+  hints?: ShadowHints,
+  range?: { first: number; after?: number },
+  { knowledge, filter }: { knowledge?: string; filter?: string } = {},
+) {
+  // A knowledge summary belongs to one heading, even when titles repeat.
+  const summaries = knowledge ? new Map(mappedSections(knowledge).map(row => [row.line, row.summary])) : undefined
+  const description = knowledge ? frontmatter(knowledge).get('about') : hints?.description
+  const needle = filter?.toLowerCase()
+  const rows = shadowSections(shape, hints)
+    .filter(row => !range || (row.line > range.first && (range.after === undefined || row.line <= range.after)))
+    .map(row => (summaries ? { ...row, summary: summaries.get(row.line) ?? '' } : row))
+    .filter(row => !needle || row.title.toLowerCase().includes(needle) || row.summary.toLowerCase().includes(needle))
   const titles = range ? new Set(rows.map(row => row.title)) : undefined
+  // In search results keep a warning on the same page as its heading.
+  const pending = needle ? new Map(hints?.reviews?.map(review => [review.title, reviewLabel(review)])) : undefined
   const reviews = hints?.reviews?.filter(
     review =>
-      !range ||
       !review.title ||
-      titles?.has(review.title) ||
-      (review.candidate && review.candidate.first >= range.first && (range.after === undefined || review.candidate.after <= range.after)),
+      (!needle &&
+        (!range ||
+          titles?.has(review.title) ||
+          (review.candidate &&
+            review.candidate.first >= range.first &&
+            (range.after === undefined || review.candidate.after <= range.after)))),
   )
   return [
     `${path} — ${shape.lines} lines`,
-    hints?.description || (!hints?.reviews?.some(h => !h.title) && (shape.lines >= 200 || rows.length >= 30) ? 'No file description.' : ''),
+    needle
+      ? ''
+      : description || (!hints?.reviews?.some(h => !h.title) && (shape.lines >= 200 || rows.length >= 30) ? 'No file description.' : ''),
     ...(reviews?.map(reviewLabel) ?? []),
   ]
     .filter(Boolean)
     .map(text => ({ text, name: '' }))
     .concat(
       rows.map(h => ({
-        text: [`${h.line}  ${h.title}`, h.pin ? 'pinned' : '', h.summary].filter(Boolean).join(' — '),
+        text: [`${h.line}  ${pending?.get(h.title) ?? h.title}`, h.pin ? 'pinned' : '', h.summary].filter(Boolean).join(' — '),
         name: h.title,
       })),
     )

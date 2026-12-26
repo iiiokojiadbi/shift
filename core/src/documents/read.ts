@@ -32,9 +32,10 @@ function pageRows(rows: string[], page: number, format?: (row: string, i: number
   if (page > total) throw Error('Choose a page from 1 to ' + total + '.')
   const first = (page - 1) * OUTLINE_PAGE
   const visible = rows.slice(first, first + OUTLINE_PAGE)
-  return [`${rows.length} results · page ${page}/${total}`, ...(format ? visible.map((row, i) => format(row, i + first)) : visible)].join(
-    '\n',
-  )
+  return [
+    `${rows.length} ${rows.length === 1 ? 'result' : 'results'} · page ${page}/${total}`,
+    ...(format ? visible.map((row, i) => format(row, i + first)) : visible),
+  ].join('\n')
 }
 
 // A file keeps its full outline by default. Folders list only visible descendants.
@@ -95,13 +96,14 @@ export async function docOutline(
       const sources = addressSources(paths, Object.fromEntries(visible), [])
       return withAddresses(project, sources, renderFolder, inFolder).catch(() => renderFolder())
     }
-    if (filter) throw Error('Use filter with a folder.')
     const source = await liveAddressSource(project, path, worker ? 'worker' : 'main')
     const { text, hints, shape } = source
     const target = options.target
+    const knowledge = knowledgePath(path)
     function render(file?: FileAddresses) {
       const range = target?.title ? exactRange(source, target) : section ? sectionRange(text, section, shadowMode(path), hints) : undefined
-      const [title, ...details] = outlineRows(recordLabel(path), shape, hints, range)
+      const [title, ...content] = outlineRows(recordLabel(path), shape, hints, range, { filter, knowledge: knowledge ? text : undefined })
+      const details = filter ? content.filter(row => row.name) : content
       const rows = details.map(row => row.text)
       function decorate(line: string, index: number) {
         const name = details[index]!.name
@@ -110,7 +112,8 @@ export async function docOutline(
       }
       return [
         (file ? file.show() + ' ' : '') + title!.text,
-        ...(page === undefined ? rows.map(decorate) : [pageRows(rows, page, decorate)]),
+        ...(filter ? content.filter(row => !row.name).map(row => row.text) : []),
+        ...(page === undefined && !filter ? rows.map(decorate) : [pageRows(rows, page ?? 1, decorate)]),
       ].join('\n')
     }
     if (!hasAddresses(project)) return render()

@@ -72,7 +72,7 @@ export const STATUS_DESCRIPTION =
 export const STATUS_SCHEMA = { type: 'object', properties: {} }
 
 export const OUTLINE_DESCRIPTION =
-  "A document's description and its mapped headings with line numbers, to read only the section you need. In Shadow Docs a folder or ./ shows document and asset counts, individual and folder descriptions, and asset formats. Filter the document list by path or description, or select a unique section in a file. Page numbers start at 1."
+  'Find a section in a document or knowledge record. Use filter for heading paths and summaries, then read a result by ID or heading path. A folder or ./ shows document and asset counts, descriptions and asset formats. Page numbers start at 1.'
 
 const positiveInteger = { type: 'integer', minimum: 1 }
 export const OUTLINE_SCHEMA = {
@@ -81,9 +81,12 @@ export const OUTLINE_SCHEMA = {
     id: { type: 'string', description: 'Short file or section address from the Shadow Docs map, instead of path.' },
     name: { type: 'string', description: 'Knowledge name from the map.' },
     path: { type: 'string', description: 'File or folder from the project root.' },
-    section: { type: 'string', description: 'Unique heading path in a Shadow document, including its descendants.' },
-    filter: { type: 'string', description: 'Substring in folder results.' },
-    page: { ...positiveInteger, description: '50 rows per page. Omit for a complete file outline.' },
+    section: { type: 'string', description: 'Unique heading path, including its descendants.' },
+    filter: {
+      type: 'string',
+      description: 'Case-insensitive substring in heading paths or summaries. In folders, match paths or descriptions.',
+    },
+    page: { ...positiveInteger, description: '50 results per page. Omit page and filter for a complete file outline.' },
   },
 }
 

@@ -167,8 +167,12 @@ export function mapSectionRows(sections: readonly MappedSection[]): string[] {
 // Preserve all heading levels. A suffix is convenient for reading, but annotations
 // always bind to the complete chain. Repeated siblings have no unique address.
 export function shadowBoundaries(text: string, mode: HeadingMode = true) {
+  return headingPaths(headings(text, mode))
+}
+
+function headingPaths(outline: Heading[]) {
   const parents: Heading[] = []
-  return headings(text, mode).map(h => {
+  return outline.map(h => {
     while (parents.length && parents[parents.length - 1]!.level >= h.level) parents.pop()
     if (!h.title) return { ...h, chain: [], address: '' }
     parents.push(h)
@@ -182,11 +186,25 @@ export function shadowHeadings(text: string, mode: HeadingMode = true) {
   return shadowBoundaries(text, mode).filter(h => h.address)
 }
 
+function matchesHeading(chain: string[], title: string) {
+  return chain.some((_, i) => chain.slice(i).join(' → ') === title)
+}
+
 export function shadowHeading(text: string, title: string, mode: HeadingMode = true, outline = shadowHeadings(text, mode)) {
-  const matches = outline.filter(h => h.chain.some((_, i) => h.chain.slice(i).join(' → ') === title))
+  const matches = outline.filter(h => matchesHeading(h.chain, title))
   if (matches.length !== 1 || outline.some(h => h !== matches[0] && h.address === matches[0]?.address))
     throw Error('Section missing or ambiguous. Use a unique heading path from doc_outline or read the whole file.')
   return matches[0]!
+}
+
+// A CLI path may retain closing hashes. Use the original spelling on the
+// outline's hierarchy so an unnamed or tab-separated parent still ends a branch.
+function knowledgeHeading(text: string, title: string, outline: Heading[], literal: Heading[]) {
+  const paths = headingPaths(outline)
+  if (paths.some(h => matchesHeading(h.chain, title))) return shadowHeading(text, title, true, paths)
+  const originals = new Map(literal.map(h => [h.line, h.title]))
+  const spelled = outline.map(h => (h.title ? { ...h, title: originals.get(h.line) ?? h.title } : h))
+  return shadowHeading(text, title, true, headingPaths(spelled))
 }
 
 // Zero-based line bounds including the heading and all nested sections.
@@ -194,17 +212,21 @@ export function sectionRange(text: string, title: string, shadow: HeadingMode = 
   const virtual = shadow && hints?.sections.find(row => row.first !== undefined && row.title === title)
   if (virtual) return { first: virtual.first!, after: virtual.after }
   const pending = shadow && hints?.reviews?.find(row => row.title === title)
-  const outline = headings(text, shadow)
+  const literal = headings(text, shadow)
   // A real heading can still be read from disk if only its summary is stale.
   if (pending && (pending.virtual || !pending.candidate))
     throw Error(`${reviewLabel(pending)}. Read the whole file with numbered=true to check the source.`)
-  const matches = shadow ? [shadowHeading(text, title, shadow)] : outline.filter(h => h.title === title)
-  // A knowledge topic can contain a literal arrow. Try a chain only if no exact title exists.
-  if (!matches.length && knowledge && title.includes(' → ')) matches.push(shadowHeading(text, title, false))
+  // A knowledge title may contain literal arrows or closing hashes. Prefer
+  // that spelling, but use the outline's boundaries for both paths and IDs.
+  const matches = shadow ? [shadowHeading(text, title, shadow)] : literal.filter(h => h.title === title)
+  const outline = knowledge ? headings(text, true) : literal
+  if (knowledge && !matches.length) matches.push(knowledgeHeading(text, title, outline, literal))
   const heading = matches[0]
   if (!heading || matches.length !== 1)
     throw new Error('Section missing or ambiguous. Read the whole file or name a unique parent heading.')
-  const next = outline.find(h => h.line > heading.line && h.level <= heading.level)
+  // An unclosed fence can hide a literal record heading from the outline.
+  const bounds = knowledge && !outline.some(h => h.line === heading.line) ? literal : outline
+  const next = bounds.find(h => h.line > heading.line && h.level <= heading.level)
   return { first: heading.line - 1, after: next ? next.line - 1 : undefined }
 }
 
