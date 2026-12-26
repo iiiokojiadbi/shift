@@ -1,0 +1,285 @@
+# Where a change goes
+
+- Storage boundaries
+  - Working keys and private letters
+  - Record projection
+  - Archive conversion
+  - Private backup
+- Session input and delivery
+  - Prompt assembly and history replacement
+  - Context reminders
+  - Built-in work rules
+  - Board and case status
+  - Startup after a shift
+- Records and source checks
+  - Shift names and project paths
+  - Edits and change notices
+  - Shared marks
+  - Knowledge link review
+  - Stored records and source checks
+- Document discovery and navigation
+  - Heading identity and map labels
+  - Visibility and startup limits
+  - Manual paths and asset collections
+  - Incremental map reads
+  - Empty sources and deleted documents
+  - Document reminders and shift preparation
+- Private hints and review
+  - Private hints, pins and review
+  - Passage comparisons and reflow
+- Workspace behavior
+  - Workspace theme
+  - Web archive lifetime
+  - Context size reports
+  - Visual editing
+  - Workspace navigation, controls and case views
+- Extending the core
+  - Tool registration
+  - Settings and their versions
+  - Record names and snapshots
+  - Shared rules and guide topics
+  - New hosts
+
+Pick the behavior you plan to change. Follow the same example through each consumer in the section. Check both the visible result and the underlying data. For example, two branches can each show `Refresh`. Opening either one must still select its own section.
+
+Run [`sft sources`](source-checks.md#check-knowledge-against-project-sources) with the changed paths to find explanations that depend on them. Recheck those explanations against the implementation. Update this page when a consumer moves or a new view starts using the same data. See the [module reference](core-modules.md) for individual interfaces.
+
+## Storage boundaries
+
+### Working keys and private letters
+
+SQLite stores each working record under `record:<name>`. A letter also has a session suffix derived from its channel. The [record store](../storage/records.mjs) returns only the active session’s letter. Follow the [key prefix](../storage/store.mjs) and test with two independent sessions.
+
+### Record projection
+
+The [core](../core/src/records/working.ts) projects working records into the reserved namespace used by map addresses and evidence. There is no filesystem fallback for an absent internal record. See [record names](records.md#layout) and [name resolution](../core/src/records/names.ts).
+
+### Archive conversion
+
+The [offline plan](../scripts/transition-knowledge.mjs) requires an explicit decision to leave any former shared letter in the original backup. Keep earlier physical keys confined to the [offline reader](../scripts/transition-records.mjs). See the [upgrade steps](upgrade.md#upgrading-an-existing-project) and the [transfer tests](../workspace/test/transition-knowledge.test.mjs).
+
+### Private backup
+
+The [backup writer](../storage/backup/data.mjs) produces readable Markdown and keeps revision metadata separately. Verify [restore](../storage/backup/restore.mjs) with marks, creation receipts and source bindings as well as the records themselves. See [backup coverage](upgrade.md#private-memory-versions).
+
+## Session input and delivery
+
+### Prompt assembly and history replacement
+
+**Start with** [Instruction profiles](../core/src/context/instructions.ts), [templates](../core/src/texts/), [session files](../core/src/context/session.ts), [tool definitions](../core/src/tools/registry.ts) and [delivery](../core/src/context/delivery.ts).
+
+Check the shared terms in main and worker instructions, `shift_start`, `shift_guide` and the context size report. The [workspace preview](../workspace/project.ts) uses `sessionDoctrine`, `renderWorkerContext` and `guideText` to show [instructions](../workspace/web/components/instructions.tsx) without starting a session or recording tool use. Follow the [prompt cache checks](prompt-cache-checks.md#prompt-cache-checks) through each affected [host adapter](adapters.md#slots), including worker and child requests.
+
+**Tests** — [Terms and levels](../core/test/tools.test.ts), [delivery](../core/test/delivery.test.ts), [request prefix on resume](../adapters/codex/test/native.test.ts), [hook composition](../adapters/claude-code/tests/shift.test.ts), [branch checkpoints](../adapters/npm/test/pi.test.ts), [revived tasks](../adapters/npm/test/omp.test.ts), [plugin reload](../adapters/npm/test/opencode.test.ts).
+
+### Context reminders
+
+**Start with** [Gauge and rules](../core/src/context/hint.ts), [readings](../core/src/types.ts) and [host measurements](adapters.md#slots).
+
+Check `shift_status`, prompt offers and tool results for main. The [terminal](../adapters/npm/tui.ts) and [server](../adapters/npm/server.ts) share [session reports](../adapters/npm/opencode/limits.ts). Check the [transcript reader](../adapters/codex/gauge.ts) and live token events against the same reminder targets.
+
+**Tests** — [Gauge](../core/test/gauge.test.ts), [transcript batches](../adapters/codex/test/gauge.test.ts), [terminal reports](../adapters/npm/test/opencode.test.ts) and the [installed package](../scripts/check-packed-npm.ts).
+
+### Built-in work rules
+
+**Start with** [Profile text](../core/src/texts/user.ts), [session files](../core/src/context/session.ts) and [decision budgets](../core/src/records/decision-budget.ts).
+
+Compare main levels, worker access on resume, `shift_start`, `shift_guide()` and the [read-only preview](../workspace/web/components/instructions.tsx). Count built-in rules once in instructions, never in user decisions or their change tracking.
+
+**Tests** — [Role delivery](../core/test/tools.test.ts), [decision pages](../workspace/test/browser/decisions.test.mjs) and the [prompt cache checks](prompt-cache-checks.md).
+
+### Board and case status
+
+**Start with** [Case snapshots](../core/src/context/tasks.ts), [archive reader](../storage/archive.mjs) and [preparation](../core/src/shift/preparation.ts).
+
+Keep the optional list outside [board revisions](../core/src/tools/shift-read.ts), [returned records](../core/src/shift/flows.ts) and saved letters. Measure it separately in the continuation. Check full, numbered and helper reads, unavailable stores and restoration after a status change.
+
+**Tests** — [Working records](../adapters/npm/test/working-records.test.ts), [restoration](../core/test/flows.test.ts).
+
+### Startup after a shift
+
+**Start with** [Loop](../core/src/shift/loop.ts), [observations](../core/src/context/observations.ts) and [local context store](../storage/context.mjs).
+
+Each adapter captures its prepared block and the Shift continuation before mixing in user input. Join separate events only for the same shift ID, original snapshot digest, host and session. The [web route](../workspace/server/routes.mjs) uses the [startup view](../workspace/project.ts). Keep archive reads available to the CLI and tools.
+
+**Tests** — [Archive](../storage/test/archive.test.mjs), [browser](../workspace/test/browser/history.test.mjs) and each adapter's delivery tests for queued messages and retries.
+
+## Records and source checks
+
+### Shift names and project paths
+
+**Start with** [Record names](../core/src/records/names.ts), [read selectors](../core/src/tools/shift-read.ts), [mapped reads](../core/src/documents/read.ts) and [edits](../core/src/records/editing.ts).
+
+Resolve names before role and revision checks. The [CLI](../workspace/cli/commands.mjs) projects knowledge names in text and JSON.
+
+The checkout-only [exporter](../scripts/transition-knowledge.mjs) uses the [previous record format](../scripts/transition-records.mjs) to build a separate archive. [Settings preview](../scripts/transition-settings.ts) checks the source, selected plan and closed file digest. Apply checks the installed bytes against that preview.
+
+Use [record labels](../workspace/web/record-labels.ts) for the sidebar, map, links, code search, size tree and activity log. Keep canonical keys for [working records](../core/src/records/working.ts), [history](../core/src/project/archive.ts), links and size targets. Check session tags, notices, batched reads, adapter schemas and [older context snapshots](../workspace/web/records.js). Check that copying numbered glossary reads and wrapped inline commands from the [reader](../workspace/web/components/reader.tsx) preserves their text.
+
+**Tests** — [Working records](../adapters/npm/test/working-records.test.ts), [role restrictions](../core/test/tools.test.ts), [context views](../workspace/test/browser/history.test.mjs).
+
+### Edits and change notices
+
+**Start with** [`core/src/records/editing.ts`](../core/src/records/editing.ts), [`records/replacement.ts`](../core/src/records/replacement.ts), [`documents/edits.ts`](../core/src/documents/edits.ts), [`context/map-observer.ts`](../core/src/context/map-observer.ts), [worker changes](../core/src/context/changes.ts), [record changes](../core/src/context/record-changes.ts).
+
+Tool and web edits, CLI writes, author receipts and a second reader after resume. Exercise a stale revision.
+
+**Tests** — [`delivery.test.ts`](../core/test/delivery.test.ts), [`working-records.test.ts`](../adapters/npm/test/working-records.test.ts), [`decisions.test.mjs`](../workspace/test/browser/decisions.test.mjs).
+
+### Shared marks
+
+**Start with** [Checks and access](../core/src/records/annotations.ts), [publication](../storage/annotations.mjs), [evidence](../storage/sources.mjs), [backup](../storage/backup/data.mjs) and [restore](../storage/backup/restore.mjs).
+
+Resolve glossary places against the internal record. The [CLI](../workspace/cli/commands.mjs) and `shift_read` share the visible rows and numeric continuation for place and review queries.
+
+A failed [archive process](../storage/cli.mjs) can report a structured pre-write rejection. New marks receive an ID inside the write transaction. The same transaction records the creation receipt for exact retries. Preserve it across edits, deletion and backup. Check current state before repeating an uncertain edit or deletion. Check [description preparation](../storage/documents/annotations.mjs) and [write scope](../storage/documents/operations.mjs) separately from mark previews. A mark connects independently checked places. One place can belong to several marks. Keep separate review states, the ID sequence and lost selectors. Check the rendered map, notices and ordinary reads together.
+
+**Tests** — [Shared marks](../adapters/npm/test/working-records.test.ts), [receipts and backup](../workspace/test/backup.test.mjs).
+
+### Knowledge link review
+
+**Start with** [Resolution](../core/src/documents/link-review.ts), [notices](../core/src/context/link-notices.ts), [map observation](../core/src/context/map-observer.ts), [worker observation](../core/src/context/changes.ts).
+
+Compare role visibility, scoped knowledge reads, the initial unresolved IDs in the map cursor, preparation, [workspace links](../workspace/knowledge-links.ts), [CLI selectors](../workspace/cli/commands.mjs) and [single-link reads](../core/src/tools/shift-read.ts). Check both endpoints before showing a helper any link details. Preserve explicit removals without announcing a recovery.
+
+**Tests** — [Working records](../adapters/npm/test/working-records.test.ts), [role instructions](../core/test/tools.test.ts).
+
+### Stored records and source checks
+
+**Start with** [`core/src/records/working.ts`](../core/src/records/working.ts), [`records/sources.ts`](../core/src/records/sources.ts), [source map](../core/src/records/source-map.ts), [place overlap](../core/src/records/places.ts), [`storage/`](../storage/).
+
+Explicit reads, source search and excerpts, preview and confirmation through `bind`, `label` and `extract`, [source evidence](../storage/sources.mjs), shared mark previews, internal glossary checks under the source write lock, `sft sources --focus`, [code map and previews](../workspace/web/components/code.tsx), [document responses](../workspace/server/routes.mjs), backup export and restore. Check an older archive and a fresh project. Check that a metadata edit preserves the original time and evidence. With one changed dependency even a matching selection must lose its verified excerpt.
+
+**Tests** — [`working-records.test.ts`](../adapters/npm/test/working-records.test.ts), [`backup.test.mjs`](../workspace/test/backup.test.mjs), [`workspace.test.mjs`](../workspace/test/workspace.test.mjs).
+
+## Document discovery and navigation
+
+### Heading identity and map labels
+
+**Start with** [`core/src/markdown.ts`](../core/src/markdown.ts), [`documents/shadow.ts`](../core/src/documents/shadow.ts), [map format](../core/src/documents/map-format.ts), [projection](../core/src/documents/map-render.ts).
+
+Agent map in [`documents/address-map.ts`](../core/src/documents/address-map.ts), `doc_outline` and `shift_read`. The [web map](../workspace/web/records.js) and [plain `sft map`](../workspace/cli/commands.mjs) share [`workspace/navigation.ts`](../workspace/navigation.ts). In the size preview, [pair visible document rows](../workspace/project.ts) with the file numbers from the same projection. Resolve [document and knowledge addresses](../workspace/record-edit.ts) under the selected role. Give the [editor](../workspace/web/components/reader.tsx) the exact range and the worker only the requested text. Keep full paths for JSON, the [reference picker](../workspace/web/composer/references.ts) and saved links.
+
+**Tests** — [`shadow.test.ts`](../core/test/shadow.test.ts), [`web.test.ts`](../workspace/test/web.test.ts), [`backup.test.mjs`](../workspace/test/backup.test.mjs), [`knowledge.test.mjs`](../workspace/test/browser/knowledge.test.mjs), [`sizes.test.mjs`](../workspace/test/browser/sizes.test.mjs).
+
+### Visibility and startup limits
+
+**Start with** [Visibility](../core/src/documents/access.ts), [index](../core/src/documents/scan.ts), [`documents/startup-map.ts`](../core/src/documents/startup-map.ts), [`context/session.ts`](../core/src/context/session.ts).
+
+The [CLI](../workspace/cli/commands.mjs) uses the role snapshot for `map --startup` and the working store for `records --knowledge`. Check main and worker context, direct reads, session previews and [`workspace/web/sizes.tsx`](../workspace/web/sizes.tsx). Compare the delivered map with the full map.
+
+**Tests** — [`tools.test.ts`](../core/test/tools.test.ts), [`working-records.test.ts`](../adapters/npm/test/working-records.test.ts), [`workspace.test.mjs`](../workspace/test/workspace.test.mjs).
+
+### Manual paths and asset collections
+
+**Start with** [Inventory and visibility](../core/src/documents/entries.ts), [private labels](../storage/map-entries.mjs) and [map layout](../core/src/documents/map-layout.ts).
+
+Main prepares a revision for one path. Group only assets discovered by [Shadow Docs](../core/src/documents/scan.ts). Share the same classification across the map, [folder outline](../core/src/documents/read.ts) and preparation. Resolve the closest collection before counting individual exceptions. Keep folder totals independent of document pagination and expand relative exception names for map cursors. Keep omitted members in the map cursor for selective reads. Check [shift preparation](../core/src/shift/preparation.ts), [workspace navigation](../workspace/navigation.ts), CLI and private backup.
+
+**Tests** — [Working records](../adapters/npm/test/working-records.test.ts), [backup and CLI](../workspace/test/backup.test.mjs), [web links](../workspace/test/web.test.ts).
+
+### Incremental map reads
+
+**Start with** [Map cursor](../core/src/context/map-reads.ts), [session snapshot](../core/src/context/session.ts), [reads](../core/src/tools/shift-read.ts) and the main and worker checkpoints in each adapter.
+
+Compare the full projection from the same startup render with the visible rows. Pass collection membership from the [map layout](../core/src/documents/map-layout.ts) to the reader. Choose between a list and a summary before advancing the cursor. Remember which collections covered nested files so a loose count in the parent folder cannot absorb their removals. Preserve the fingerprints and omitted keys independently of notice delivery. Start over on history replacement.
+
+**Tests** — [Collection changes](../core/test/map-reads.test.ts) and [partial reads](../adapters/npm/test/working-records.test.ts).
+
+### Empty sources and deleted documents
+
+**Start with** [Full observations](../core/src/documents/scan.ts), [cache](../storage/documents/cache.mjs), [checkout checks](../storage/documents/checkout.mjs).
+
+Compare main and worker maps with the CLI and workspace. Check an empty root, a missing file, a changed checkout and a concurrent restore. Keep partial reads and preparation free of cleanup.
+
+**Tests** — [Shadow Docs](../core/test/shadow.test.ts), [session observations](../adapters/npm/test/working-records.test.ts), [archive races](../storage/test/documents.test.mjs).
+
+### Document reminders and shift preparation
+
+**Start with** [Suggestions](../core/src/context/suggestions.ts), [preparation](../core/src/shift/preparation.ts), [existing addresses](../core/src/documents/addresses.ts).
+
+Check direct and batched reads, own writes, fresh review warnings and [host checkpoints](adapters.md#slots). Compare the guide, manual checklist and threshold reading without accepting a shift.
+
+**Tests** — [Delivery](../core/test/delivery.test.ts), [tool levels](../core/test/tools.test.ts), [source changes](../adapters/npm/test/working-records.test.ts), [OMP](../adapters/npm/test/omp.test.ts).
+
+## Private hints and review
+
+### Private hints, pins and review
+
+**Start with** [`core/src/documents/edits.ts`](../core/src/documents/edits.ts), [`storage/documents/anchors.mjs`](../storage/documents/anchors.mjs), [annotations](../storage/documents/annotations.mjs) and [document operations](../storage/documents/operations.mjs).
+
+`shift_record` [prepares source ranges](document-hints.md#private-hints-and-virtual-sections) before a hint or pin. Test a stale preparation and an unread sibling. Check manual `sft docs confirm` separately. [Navigation](../workspace/navigation.ts) keeps file line numbers for excerpts. [The reader](../workspace/web/components/reader.tsx) pairs the saved text with its [annotations](../workspace/web/components/annotations.tsx). Check a moved passage, a draft and a changed passage. Toggle notes and check that the [reading column](../workspace/web/components/reader.module.css) stays in place.
+
+**Tests** — [`storage/test/documents.test.mjs`](../storage/test/documents.test.mjs), [`working-records.test.ts`](../adapters/npm/test/working-records.test.ts), [`annotations.test.mjs`](../workspace/test/browser/annotations.test.mjs).
+
+### Passage comparisons and reflow
+
+**Start with** [`storage/documents/anchors.mjs`](../storage/documents/anchors.mjs) and [`storage/documents/comparison.mjs`](../storage/documents/comparison.mjs).
+
+`shift_record` inspection and [CLI review](../workspace/cli/commands.mjs) show [review clues](document-hints.md#review-a-changed-hint) from saved fingerprints. Check literal search against visible pending advice. [Short address mentions](../workspace/hint-mentions.ts) search the full visible hint index and resolve the target with the shared reader. Keep candidate mentions separate from saved links and source bindings. Only [explicit comparisons](../workspace/project.ts) with the original file measure edits or enable reflow confirmation. The startup map runs neither diagnostic.
+
+**Tests** — [`storage/test/documents.test.mjs`](../storage/test/documents.test.mjs), [`working-records.test.ts`](../adapters/npm/test/working-records.test.ts), [`backup.test.mjs`](../workspace/test/backup.test.mjs).
+
+## Workspace behavior
+
+### Workspace theme
+
+**Start with** [Defaults](../workspace/settings.ts), [initial theme](../workspace/web/start.js), [header controls](../workspace/web/main.js) and [colors](../workspace/web/tokens.css).
+
+Check the [page](../workspace/index.html) before settings arrive, then switch between catalog and project. The [browser build](../scripts/build-web.mjs) keeps the early theme and the application in one script so running servers can serve it.
+
+**Tests** — [Browser tests](../workspace/test/browser/navigation.test.mjs) for the initial frame, saved preferences and language.
+
+### Web archive lifetime
+
+**Start with** [Lifecycle](../workspace/server/lifecycle.mjs), [request queue](../workspace/server/archive.mjs) and [worker](../workspace/server/archive-worker.mjs).
+
+Pass the web transport through [routes](../workspace/server/routes.mjs) to [project views](../workspace/project.ts), including context history. Check concurrent reads across projects, database replacement and recovery after a lost reply. Keep both modules in the [package inventory](../scripts/workspace-files.ts).
+
+**Tests** — [Archive process tests](../workspace/test/archive.test.mjs) and [installed package check](../scripts/check-packed-npm.ts).
+
+### Context size reports
+
+**Start with** [Measurement](../core/src/context/sizes.ts), [project view](../workspace/project.ts) and [browser requests](../workspace/web/ui.js).
+
+Check `shift_sizes` and the [size view](../workspace/web/sizes.tsx). Keep reports separate by project and role. A save in the same tab invalidates pending counts for both roles.
+
+**Tests** — [Browser tests](../workspace/test/browser/sizes.test.mjs) for delayed responses, navigation, saves and retries.
+
+### Visual editing
+
+**Start with** [Shared editor](../workspace/web/composer/editor.ts), [Markdown blocks](../workspace/web/composer/document.ts) and [commands](../workspace/web/composer/commands.ts).
+
+[Text fields](../workspace/web/composer/visual.tsx) in documents, decisions, cases, comments and ideas. [Case lists](../workspace/web/case-list-editor.tsx) restrict row structure and commands. Keep the same paste, selection, lock and disposal behavior. Check the first key after clicking at the stored caret position. The browser needs a selection even when the editor position did not change.
+
+**Tests** — [Web tests](../workspace/test/web.test.ts) and [browser tests](../workspace/test/browser/editor.test.mjs) for paste, undo, focus timing, protected blocks and list rows.
+
+### Workspace navigation, controls and case views
+
+**Start with** [Sidebar](../workspace/web/main.js), [navigation and refresh](../workspace/web/view-lifecycle.js), [board](../workspace/web/board.tsx), [controls](../workspace/web/components/controls.tsx), [layout](../workspace/web/layout.css).
+
+Compare the board, list and archive with [shared filters](../workspace/visibility.mjs). Check the list and [idea search](../workspace/web/ideas.module.css) with and without room for actions beside the page. Check a drag and a keyboard status change in [case properties](../workspace/web/properties.tsx). Follow a file from the map into a folded folder and back.
+
+**Tests** — [View lifecycle tests](../workspace/test/view-lifecycle.test.mjs) and [browser tests](../workspace/test/browser/board.test.mjs) for delayed replies, counts, keyboard focus, collapsed previews and larger text. Compare [workspace screenshots](development.md#workspace-design-review).
+
+## Extending the core
+
+### Tool registration
+
+Define the name in [`layout.ts`](../core/src/layout.ts), the text in [`texts/tools.ts`](../core/src/texts/tools.ts) and a row in [`tools/registry.ts`](../core/src/tools/registry.ts). Check the adapter registrations. Keep `McpToolInputs` in [the test declarations](../adapters/claude-code/types/index.d.ts) up to date for calls in plugin tests. Check discovery and execution for each role.
+
+### Settings and their versions
+
+Add the key and its introduction version to [`SETTING_KEYS`](../core/src/project/settings.ts). The [setup report](../core/src/tools/setup.ts) uses this table to identify new settings.
+
+### Record names and snapshots
+
+Register a fixed logical name in [`NAMES`](../core/src/layout.ts). Check [name validation](../core/src/records/names.ts), [storage](../storage/records.mjs), role access, backup and restore. [`readRecords`](../core/src/project/store.ts) loads the record and [`savedFiles`](../core/src/project/archive.ts) selects snapshot contents. Document it in the guide and setup report.
+
+### Shared rules and guide topics
+
+Interpolate the same constant that validation uses into the instructions. Keep descriptions for every [guide section](../core/src/texts/tools.ts) in the [instruction preview](../workspace/web/components/instructions.tsx). The type check catches a missing topic.
+
+### New hosts
+
+For a new harness or launch mode, follow the [host adapter checklist](adding-a-host.md). Register only the modules supported by the active session.

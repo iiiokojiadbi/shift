@@ -1,0 +1,35 @@
+# Oh My Pi (OMP)
+
+- Activation and context limits
+- Roles and tool access
+- Turn completion and recovery
+
+[Compare adapter slots](adapters.md#slots) or check [startup before project initialization](adapters.md#before-a-project-starts).
+
+## Activation and context limits
+
+The npm manifest selects `omp.ts` through `omp.extensions` before the pi fallback. The main TUI uses level 3 when both `ctx.compact` and `sendUserMessage` are available, as tested in OMP 19.6.1. With only the former, the agent can shift with `wait` at level 2. Without compaction the agent can still use and update project knowledge at level 1. The two commands that submit prompts, `/shift` and `/unshift`, require level 3 and an idle terminal.
+
+Shift opts out of automatic strict mode for OMP tools so unused arguments can be omitted. A short [read](records.md#layout) by `ids` needs no `reads` array. Shift still rejects conflicting selectors.
+
+Use `ctx.getContextUsage()` for fill and window. In 19.8.6 the TUI also supplies `thresholdTokens` through `ctx.getContextBreakdown()`. Accept a positive threshold within the matching window. An absent method or threshold leaves the [automatic threshold unknown](hints.md#the-rule). Share one breakdown across tools in a turn, including concurrent tools. Refresh it on a new prompt, a model or window change, a session or history reset and a status request.
+
+## Roles and tool access
+
+At startup `ompAccess` reads the host profile and [named worker mapping](workflow.md#named-omp-workers) together. It matches `ctx.agent.name` for a standalone terminal. A mapped name selects worker context before the main loop opens. Only `worker` in `auto` enables shared edits. A native task identified by `ctx.agent.kind` stays read-only regardless of its name. The session marker preserves the restriction across branches. Each launch resolves edit permission anew.
+
+The extension keeps unrelated tools active. A fresh project offers only `shift_start` from Shift. A started one adds the applicable memory tools and `/shift-tasks`. Main sessions run in TUI mode. The host initializes native tasks as subagents even in print mode, with their own extension instance and worker permissions. The worker marker applies across the session tree. A fork inherits the restriction even when its selected path ends before the marker. Both terminal extensions preserve this marker on forks while the profile is off. Reviving a parked task discards the prompt hook result, so the filtered block travels in the request's context transform. A project move resets the observation baseline even if the session ID stays the same.
+
+The prompt hook adds a stable snapshot of instructions and records to the existing system sections. The selected branch supplies the snapshot and change checkpoint up to the latest compaction or clear. Changes travel in a separate custom message. A policy change may discard a prepared prompt. The context event confirms the surviving prompt's one-time notices. Tool results can carry record changes and usage reminders. A compaction outside Shift resets the gauge and prompts a check of the board and any private working letter.
+
+## Turn completion and recovery
+
+The [host port](../adapters/npm/omp/port.ts) defines the events and callbacks available to the extension. The [turn handler](../adapters/npm/omp/turn.ts) binds one loop to the active project and branch. After a clean `session_stop` and a final `agent_end`, it asks for soft compaction with Hold in `internalGuidance` and host continuation disabled. The TUI can resolve the call even on cancellation. Shift requires a fresh compaction entry on this branch and a matching `onComplete` result. Ambiguous outcomes and errors leave a recovery note and suppress the wake.
+
+OMP can restart a turn for unfinished tasks before it runs the stop hooks. With `todo` active, Shift checks the current branch's last saved task list before accepting a shift. Mark only finished tasks done. Transfer outstanding work to **Next** in the letter, then use `todo` with `op: "drop"` and the exact `items` transferred. Wait for all tools to finish, then call `shift` directly and alone. Shift refuses nested calls and shared batches because another tool can still change the task list. Shift does not edit the list.
+
+OMP retains control of the editor, images and input queue. If a new prompt arrives after acceptance but before compaction, Shift keeps the history and reports the interruption on that prompt. Handle the input, update the letter and retry. A worker report submitted as input counts just like any other prompt. During compaction, input suppresses a separate wake. A queued prompt can start before the compaction call returns, so it waits only for Shift to settle the replacement. For `continue`, Shift waits for the call to return and checks the branch, input and queue again before sending one short agent-attributed prompt. The normal prompt hook supplies the refreshed records and letter. A hidden message sent directly to an idle host can bypass that hook. The host provides no atomic reservation against other extensions starting a turn at the same instant.
+
+If OMP reports `Summarization failed: model output ended incomplete (stopReason: length)`, the digest ran out of output tokens. OMP discards the partial text. The saved letter alone does not contain the digest. Stay in the original session. Lower the reasoning effort (for example, `/effort low` on a model that supports it) or approve a larger `cfg://compaction/summaryMaxTokens` for this session, then retry the shift. This setting controls the main digest, not the separate summary of a split turn. After a successful shift, restore your usual effort. Shift never changes these settings.
+
+The branch records the delivery channel, a waiting checkpoint and a unique tag and digest for the offered message. Shift acknowledges the letter only when the exact custom message appears on that branch. A lost receipt can retry before the next shift. Tree navigation restores the selected path, a fork has its own session identity, and a clear cuts off prior checkpoints at the reset boundary.

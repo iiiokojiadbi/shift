@@ -21,20 +21,20 @@ Agents handle routine upkeep. The [local workspace](docs/workspace.md) is option
 
 ## Documentation
 
-Before changing shared behavior, follow the [implementation map](docs/architecture.md#where-a-change-goes) across the affected tools, CLI and web views. Check each consumer and add any new one to the map. Update the document that owns a changed interface, workflow, design decision or release procedure in the same commit. Read the implementation when guidance is stale. Keep durable facts, reasons and traps in one place and link to them. Use Git and retained shifts for work history.
+Before changing shared behavior, follow the [implementation map](docs/change-map.md#where-a-change-goes) across the affected tools, CLI and web views. Check each consumer and add any new one to the map. Update the document that owns a changed interface, workflow, design decision or release procedure in the same commit. Read the implementation when guidance is stale. Keep durable facts, reasons and traps in one place and link to them. Use Git and retained shifts for work history.
 
 Keep the documentation usable in a fresh clone. Give pages descriptive headings and link related pages. Keep plain contents lists in sync with `##` and nested `###` headings. Leave out service markers. Check links to renamed sections. Use the table below and search the checkout for filename references when Shift is unavailable.
 
-With [Shadow Docs](docs/records.md#settings), map only `docs/`. The host supplies this guide separately. Pass changed paths together to `docs_mentioning`. Keep navigation hints private. After editing a mapped page, check pending hints in `shift_record` with `inspect` or directly in `prepare`. Follow the [hint workflow](docs/records.md#private-hints-and-virtual-sections): prepare known targets together, including nested headings, or the whole file for a description. Check prior wording and the current source. Keep useful search terms and add missing ones. Read-only helpers report gaps to the main session.
+With [Shadow Docs](docs/shadow-docs.md#settings), map only `docs/`. The host supplies this guide separately. Pass changed paths together to `docs_mentioning`. Keep navigation hints private. After editing a mapped page, check pending hints in `shift_record` with `inspect` or directly in `prepare`. Follow the [hint workflow](docs/document-hints.md#private-hints-and-virtual-sections): prepare known targets together, including nested headings, or the whole file for a description. Check prior wording and the current source. Keep useful search terms and add missing ones. Read-only helpers report gaps to the main session.
 
 | Working on | Read |
 |---|---|
 | The shift loop and agent-facing language | [Concept](docs/concept.md) |
-| Records, settings, file placement and upgrades | [Records](docs/records.md) |
+| Records, settings, file placement and upgrades | [Records](docs/records.md), [Upgrades](docs/upgrade.md), [Shadow Docs](docs/shadow-docs.md) |
 | Task and shift storage boundaries and acceptance cases | [Storage checks](docs/workspace.md) |
 | Adding a client or extending a launch mode | [Host adapter checklist](docs/adding-a-host.md), including the search for the active session's automatic compaction threshold |
 | Context measurement, thresholds and reminders | [Hints](docs/hints.md) |
-| Shared modules, interfaces and ownership | [Architecture](docs/architecture.md) |
+| Shared modules, interfaces and ownership | [Architecture](docs/architecture.md), [Core modules](docs/core-modules.md) |
 | Host-specific wiring, delivery and restart behavior | [Adapters](docs/adapters.md) |
 | Build, tests and development installs | [Development](docs/development.md) |
 | Release preparation, changelog, publishing and catalogs | The **Releases** runbook in Shift and [Marketplace catalogs](docs/architecture.md#marketplace-catalogs) |
@@ -58,12 +58,12 @@ This project keeps internal Markdown and saved shifts in `.shift/history.db` and
 - Mark temporarily disabled code with `TEMP-DISABLED` and keep the [return condition](docs/development.md#release) on its case. Do not mark normal settings or experiments absent from the code.
 - Put behavior shared by adapters in the core over a port. Keep host wiring, state placement, measurement, the host call and delivery in the adapter.
 - A flow takes the loaded `Project`. Load it once per hook or tool call using the adapter's project helper.
-- Edit shared logic in `core/src/`, storage code in `storage/` and workspace files in `workspace/`. Run `bun run build` to prepare `dist/plugin/` and its local catalogs. Keep generated files out of Git. The [upgrade chapter](docs/records.md#upgrading-an-existing-project) supplies the bundled guide.
+- Edit shared logic in `core/src/`, storage code in `storage/` and workspace files in `workspace/`. Run `bun run build` to prepare `dist/plugin/` and its local catalogs. Keep generated files out of Git. The [upgrade chapter](docs/upgrade.md#upgrading-an-existing-project) supplies the bundled guide.
 - Write code, repository docs, prompts, tools and internal Shift records in English, except for owner decisions, which follow the owner's language rule. Follow the owner's language choice for task tracker entries. Use “shift” in model-facing instructions and interpolate limits from the constants the validation uses.
 
 ## Checks and releases
 
-- Keep delivered text fixed within a history. Append a notice when a record changes. For a change to request structure, role selection, tool schemas or delivery, run the [prompt cache checks](docs/architecture.md#prompt-cache-checks) on every affected host and role. Include tool definitions, hooks and history restoration. Report what stayed fixed and what changed in the outgoing requests. Resolve any unexplained change to the existing prefix before merging.
+- Keep delivered text fixed within a history. Append a notice when a record changes. For a change to request structure, role selection, tool schemas or delivery, run the [prompt cache checks](docs/prompt-cache-checks.md#prompt-cache-checks) on every affected host and role. Include tool definitions, hooks and history restoration. Report what stayed fixed and what changed in the outgoing requests. Resolve any unexplained change to the existing prefix before merging.
 - Stage the intended files and use [the verification plan](docs/development.md#commands) with `bun run verify --staged`. The commit hook and release reuse completed checks. For wording alone check the rendered rules and role access. For shared or uncertain changes use `bun run verify --full`. Fix lint findings at their source.
 - Put temporary files and reviewer probes under `/tmp/shift/`. Tests clean up their own files.
 - Include the `Co-authored-by: Codex <noreply@openai.com>` trailer in commits.

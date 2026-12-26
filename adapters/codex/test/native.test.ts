@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, expect, test } from 'bun:test'
+import { afterAll, beforeAll, expect, onTestFinished, test } from 'bun:test'
 import { execFileSync, spawn } from 'node:child_process'
 import { mkdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -8,6 +8,7 @@ import { writeFixture } from '../../../core/test/project-fixture'
 import { historyRuntime } from '../../npm/test/native-history'
 import { cleanup, isolateClients, scratch } from '../../npm/test/scratch'
 import { deferred, fields, type Packet, Requests, textInput } from '../protocol'
+import { ownedServer } from './owned-server'
 
 beforeAll(isolateClients)
 
@@ -87,6 +88,7 @@ for (const mode of ['continue', 'wait', 'continue twice', 'continue with owner',
           })
         },
       })
+      onTestFinished(() => mock.stop(true))
       const env = { ...process.env, CODEX_HOME: home, NO_PROXY: '127.0.0.1', no_proxy: '127.0.0.1' }
       await Promise.all([
         writeFixture(join(records, 'board'), BOARD),
@@ -115,9 +117,9 @@ trust_level = "trusted"
       const install = (args: string[]) => execFileSync('codex', args, { env, cwd: root, stdio: 'pipe' })
       install(['plugin', 'marketplace', 'add', archive.marketplace])
       install(['plugin', 'add', 'shift@shift'])
-      const server = spawn('codex', ['app-server', '--listen', `unix://${socket}`], { env, cwd: root, stdio: 'ignore' })
-      const exited = new Promise<void>(done => server.once('exit', () => done()))
+      const stop = ownedServer(['codex', 'app-server', '--listen', `unix://${socket}`], root, env)
       let ws: WebSocket | undefined
+      onTestFinished(stop)
       try {
         for (let attempt = 0; attempt < 50 && !ws; attempt++) {
           ws = await new Promise<WebSocket | undefined>(done => {
@@ -245,9 +247,6 @@ trust_level = "trusted"
         }
       } finally {
         ws?.close()
-        server.kill()
-        await exited
-        await mock.stop(true)
       }
     },
     18000,

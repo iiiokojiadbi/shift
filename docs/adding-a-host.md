@@ -42,10 +42,10 @@ For a concrete check, use the [1M window and 690K threshold example](hints.md#th
 
 - [ ] Lower the threshold after a soft reminder. Raise it or lose the reading after a final reminder. Verify the final can still fire in the first case and stays delivered in the second.
 - [ ] Race a queued prompt with a tool result. Drop the prompt, cancel a different message, strip a neighboring notice and fail a history read. Check the actual outgoing messages for missing or repeated reminders, including any user-facing status rows.
-- [ ] Exercise refusal, interruption, delayed confirmation and restart at each supported boundary. Run the [prompt cache checks](architecture.md#prompt-cache-checks) for every affected role. Confirm that a retained history keeps its prefix and a replacement gets the correct fresh block once.
+- [ ] Exercise refusal, interruption, delayed confirmation and restart at each supported boundary. Run the [prompt cache checks](prompt-cache-checks.md#prompt-cache-checks) for every affected role. Confirm that a retained history keeps its prefix and a replacement gets the correct fresh block once.
 - [ ] Run the [development checks](development.md#commands) and [adapter tests](development.md#tests). Load the packaged adapter in the unmodified host with a local model fixture. Verify the tools and level actually offered in each launch mode.
 
 ## Record the evidence
 
 - [ ] Update the [host comparison and adapter section](adapters.md#slots). Record the tested version and mode, threshold source and scope, refresh events, unavailable signals and fallback. Distinguish live observations from type and source inspection. For an unknown threshold, list the interfaces checked and what each lacked.
-- [ ] Update the [implementation map](architecture.md#where-a-change-goes), [test instructions](development.md#tests) and [installation instructions](install.md#install) where they changed. Include a reproducible probe and its expected result for the next maintainer.
+- [ ] Update the [implementation map](change-map.md#where-a-change-goes), [test instructions](development.md#tests) and [installation instructions](install.md#install) where they changed. Include a reproducible probe and its expected result for the next maintainer.

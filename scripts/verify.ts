@@ -128,7 +128,7 @@ export function key(job: Job, state: Snapshot) {
     state.runtime,
     state.dependencies,
     job === 'suite:workspace' || job === 'decisions' ? state.browser : null,
-    job === 'check' || job === 'validate:plugin' ? state.metadata : null,
+    job === 'check' || job === 'validate:plugin' || job === 'test:links' ? state.metadata : null,
   ])
 }
 
@@ -208,14 +208,23 @@ export async function verify(mode: 'changes' | 'staged' | 'full' | 'tests' | 're
     }
   }
   async function serialChecks() {
-    for (const job of ['suite:core', 'test:archive', 'suite:claude-code', 'suite:npm', 'wording', 'documentation', 'decisions'] as const)
+    for (const job of [
+      'test:links',
+      'suite:core',
+      'test:archive',
+      'suite:claude-code',
+      'suite:npm',
+      'wording',
+      'documentation',
+      'decisions',
+    ] as const)
       await execute(job)
   }
   try {
     await execute('check')
     await execute('typecheck')
     if (!pending.has('check') && [...pending].some(j => j !== 'typecheck')) {
-      const guideOnly = [...pending].every(j => j === 'documentation' || j === 'wording')
+      const guideOnly = [...pending].every(j => j === 'test:links' || j === 'documentation' || j === 'wording')
       await run(['run', guideOnly ? 'build:guide' : 'build'])
     }
     const runs = await Promise.allSettled([execute('suite:codex'), execute('suite:workspace'), serialChecks()])

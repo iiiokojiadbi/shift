@@ -67,7 +67,7 @@ pi install npm:@iiiokojiadbi/shift
 
 ### Oh My Pi (OMP)
 
-**Level 3 · Full support** in the main terminal (tested with OMP 19.6.1). If you send a message during a shift, it takes priority over automatic continuation. Unsent drafts stay in the editor. See [OMP support levels](docs/adapters.md#oh-my-pi-omp).
+**Level 3 · Full support** in the main terminal (tested with OMP 19.6.1). If you send a message during a shift, it takes priority over automatic continuation. Unsent drafts stay in the editor. See [OMP support levels](docs/adapter-omp.md#oh-my-pi-omp).
 
 ```sh
 omp install @iiiokojiadbi/shift
@@ -92,7 +92,7 @@ By default, [Shadow Docs](docs/workflow.md#use-shadow-docs) maps `docs/` and kee
 The agent receives a map at startup. It can [read a note by name or a document by path](docs/records.md#layout), for example `shift_read(name="board")` or `shift_read(path="docs/service.md")`.
 
 **Try it in two chats.** Ask the agent to run one safe local test and record a requirement that’s easy to miss. Close that chat. In a new chat in the same directory, ask it to check the same feature without mentioning the note. See which files it opens and which command it runs.
-If the agent [links a note to the code it describes](docs/records.md#check-knowledge-against-project-sources), Shift can flag it for review when that code changes.
+If the agent [links a note to the code it describes](docs/source-checks.md#check-knowledge-against-project-sources), Shift can flag it for review when that code changes.
 
 ## Support levels
 

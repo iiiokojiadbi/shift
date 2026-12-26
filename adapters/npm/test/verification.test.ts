@@ -18,7 +18,12 @@ test('a literal change is local, but changing a recipient or inserting a value c
   expect(select('const author = `Check ${name}.`\nconst main = author')).toEqual(full)
   expect(plan([{ path: 'adapters/codex/session.ts' }]).jobs).toEqual(['check', 'typecheck', 'suite:codex'])
   expect(plan([{ path: 'adapters/npm/omp.ts' }]).jobs).toEqual(['check', 'typecheck', 'suite:npm'])
+  expect(plan([{ path: 'docs/records.md' }]).jobs).toEqual(['test:links', 'documentation'])
+  expect(plan([{ path: 'CHANGELOG.md' }]).jobs).toEqual(['check', 'validate:plugin', 'test:links'])
+  expect(plan([{ path: 'docs/map.md' }, { path: 'workspace/web/ui.js' }]).jobs).toContain('test:links')
   for (const shared of [
+    'docs/upgrade.md',
+    'docs/knowledge.md',
     'core/src/tools/registry.ts',
     'adapters/npm/store.ts',
     'adapters/npm/test/native-history.ts',
@@ -33,6 +38,8 @@ test('test reuse requires a complete run and the right coverage, environment and
   const state = { source: 'a', metadata: 'b', runtime: 'r', dependencies: 'd', browser: 'c' }
   for (const field of ['source', 'runtime', 'dependencies', 'browser'])
     expect(key('suite:workspace', state)).not.toBe(key('suite:workspace', { ...state, [field]: 'new' }))
+  expect(key('test:links', state)).not.toBe(key('test:links', { ...state, metadata: 'new' }))
+  expect(key('suite:workspace', state)).toBe(key('suite:workspace', { ...state, metadata: 'new' }))
   expect(key('suite:core', state)).toBe(key('suite:core', { ...state, metadata: 'new' }))
   expect(key('validate:plugin', state)).not.toBe(key('validate:plugin', { ...state, metadata: 'new' }))
   expect(covers('wording', new Set(['suite:core']))).toBe(true)
@@ -104,6 +111,7 @@ test('development, staged checks and release reuse only successful results on th
   const bump = verify('--full', '--plan')
   expect(bump).not.toContain('Run suite:')
   expect(bump).toContain('Run validate:plugin')
+  expect(bump).toContain('Run test:links')
   const linked = join(await scratch('linked-check'), 'copy')
   run('git', 'worktree', 'add', '--detach', '--no-checkout', linked, 'HEAD')
   execFileSync('git', ['read-tree', '--reset', '-u', run('git', 'write-tree').trim()], { cwd: linked, env })

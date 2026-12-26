@@ -96,7 +96,7 @@ try {
   await writeFile(settings, 'schema_version = 3\n')
   assert.throws(
     () => cli('records', 'board'),
-    (e: Error) => e.message.includes('/blob/' + man.gitHead + '/docs/records.md#upgrading-an-existing-project'),
+    (e: Error) => e.message.includes('/blob/' + man.gitHead + '/docs/upgrade.md#upgrading-an-existing-project'),
   )
   assert.equal(await readFile(settings, 'utf8'), 'schema_version = 3\n')
   await writeFile(join(project, '.shift/settings.toml'), 'schema_version = 4\n')

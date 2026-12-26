@@ -35,12 +35,10 @@ test('project contents lists follow the headings without editing markers', () =>
 })
 
 test('the implementation map links to existing sources and tests in a fresh checkout', () => {
-  const path = 'docs/architecture.md'
+  const path = 'docs/change-map.md'
   const file = new URL(`../../${path}`, import.meta.url)
   const section = readDocument(path)
-    .split(/^## Where a change goes\s*$/m)[1]
-    ?.split(/^## /m)[0]
-  assert.ok(section)
+  assert.equal(headings(section)[0]?.title, 'Where a change goes')
   const paths = []
   visit(markdownSource.parse(section), 'link', ({ url }) => {
     if (!url.startsWith('../')) return

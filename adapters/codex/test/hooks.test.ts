@@ -784,9 +784,9 @@ test('one MCP connection follows the hook project for edits and knowledge repair
     return String(reply.result.content[0].text)
   }
   try {
-    const records = await readFile(new URL('../../../docs/records.md', import.meta.url), 'utf8')
-    const migration = sectionRange(records, 'Upgrading an existing project')
-    const chapter = records.split('\n').slice(migration.first, migration.after).join('\n').trimEnd()
+    const guide = await readFile(new URL('../../../docs/upgrade.md', import.meta.url), 'utf8')
+    const migration = sectionRange(guide, 'Upgrading an existing project')
+    const chapter = guide.split('\n').slice(migration.first, migration.after).join('\n').trimEnd()
     expect(await call({ section: 'migration' }, 'shift_guide')).toBe(chapter)
     const owner = await call({}, 'shift_guide')
     expect(owner).toContain('Permanent worker')

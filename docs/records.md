@@ -31,7 +31,12 @@
   - Move from Managed to Shadow Docs
   - Settings upgrades and defaults
 - Saved shifts
+- Earlier release notes
+  - Choose the glossary location
+  - USER.md, GLOSSARY.md, SHIFT.md
 - What the mod refuses
+
+For a first installation, see [Starting a project](#starting-a-project). For an existing installation, check the [upgrade path](upgrade.md#upgrading-an-existing-project).
 
 A record describes current state. Its sections, line limit and date check keep it usable between shifts. Earlier versions remain readable in retained snapshots.
 
@@ -41,11 +46,11 @@ Read project files with any tool. Reading a document does not prompt a navigatio
 
 A new review warning still gets through after an earlier reminder. Use the affected path and heading if there is no usable short address. Compare the advice with the current source before trusting or changing it. [Shift preparation](concept.md#the-loop) lists pending reviews, missing descriptions, knowledge and source checks without confirming anything. These counts are not writing targets.
 
-The introduction includes the [board and letter formats](#board-and-project-tasks). When a shift is due, `shift(action="prepare")` repeats the letter format. Use `flow` for recovery and history and `migration` for the upgrade procedure. For the current storage layout call `shift_setup()`. Its two topics cover backup health and migration checks.
+The introduction includes the [board and letter formats](project-memory.md#board-and-project-tasks). When a shift is due, `shift(action="prepare")` repeats the letter format. Use `flow` for recovery and history and `migration` for the upgrade procedure. For the current storage layout call `shift_setup()`. Its two topics cover backup health and migration checks.
 
 ## Layout
 
-Use `shift_read` for current project memory. The startup context already includes `map`; use `shift_read(name="map")` to [refresh changed entries](#refresh-the-map). Read the board with `shift_read(name="board")`. Names in `<shift-record name="…">` are not paths. Internal Markdown lives in `.shift/history.db`. The board, user rules, glossary, knowledge and documentation map are shared. Each chat edits its own working letter; pi distinguishes branches. Completed snapshots retain the text accepted at that shift.
+Use `shift_read` for current project memory. The startup context already includes `map`; use `shift_read(name="map")` to [refresh changed entries](map.md#refresh-the-map). Read the board with `shift_read(name="board")`. Names in `<shift-record name="…">` are not paths. Internal Markdown lives in `.shift/history.db`. The board, user rules, glossary, knowledge and documentation map are shared. Each chat edits its own working letter; pi distinguishes branches. Completed snapshots retain the text accepted at that shift.
 
 ```
 .shift/
@@ -57,58 +62,15 @@ Use `shift_read` for current project memory. The startup context already include
 └── history.db        current record revisions and saved shifts
 ```
 
-Use `name` for `board`, `letter`, `decisions`, `glossary`, `map` and knowledge such as `experience:batch-network`. Use `path` for a project file such as `docs/service.md`. Use `ids` for [short map addresses](#short-addresses). Access follows the current role for each selection. A rendered map is for navigation, not a revision of the stored rules.
+Use `name` for `board`, `letter`, `decisions`, `glossary`, `map` and knowledge such as `experience:batch-network`. Use `path` for a project file such as `docs/service.md`. Use `ids` for [short map addresses](map.md#short-addresses). Access follows the current role for each selection. A rendered map is for navigation, not a revision of the stored rules.
 
-For an existing mapped project document, the main session can call `shift_read(path="docs/records.md", numbered=true)`, then `shift_record(action="replace", path="docs/records.md", revision=..., lines="7-12", replacement=...)`. The file stays authoritative. The editor and tool share the latest content digest and a random revision in a private SQLite cache at `.shift/documents.db`. The first read of an older entry replaces its text with a digest and keeps its revision if the file still matches. Update all clients together. An older editor may restore a full text entry and invalidate an outstanding revision. A new read reconciles external changes and interrupted saves. After a conflict reread the entire document and reconsider the edit before retrying. The cache serializes Shift writers. External editors can still race the last disk check and rename. Private Shift records are outside the document editor. The document editor refuses symbolic links.
+Shift stores working records and retained shifts in SQLite. Project documents, settings and optional extra files stay on disk. An external Markdown file with the same name cannot replace a missing record. Use the [offline transition](upgrade.md#update-the-installed-plugin) for older projects.
 
-Use `shift_read(name="board", numbered=true)` to see the revision and numbered Markdown. Line 1 starts after the revision header. Blank lines count. A final newline adds no extra row. Omit `numbered` for the original Markdown and any source warnings. Use `section` for one heading or `sections` for several headings in a named record. A successful `replace` returns the name and saved revision on the first line. A change to `decisions` can add a [budget reminder](#decisions-glossary-and-map) below it. Reuse the revision while the text is known. To check one version use `list` with `name`. Read a complete topic with `section` or pass `sections` for several headings in one internal record. Each includes nested headings, once, in source order. Read the full user record before editing, and reread the entire item after any revision conflict.
-
-For a mixed batch use `shift_read` with `reads` instead of a single selection. Each entry takes `name` or `path`, optionally with `section` and `numbered`, or one `id` alone. For example, `shift_read(reads=[{name:"board"},{id:"125b"},{path:"docs/auth.md",numbered:true}])` returns the board, the topic and the numbered document. By default a failed read rejects the batch. With `partial=true` on either `ids` or `reads`, successful blocks and errors appear in request order. Malformed requests still fail as a whole. Access checks apply to every entry. The pi and OMP adapters tolerate empty single-file fields or a duplicate of the first read.
-
-When a read returns several text blocks, each starts with its position and source, for example `--- [2/3] docs/auth.md → Refresh ---`. A failed partial read keeps its position as `--- [2/3] ERROR ---`. For `sections` in one record, the count covers the distinct blocks in source order after nested selections are combined. The revision appears once above them. Use only numbered source lines for edits. Headers and separators do not count.
-
-Use `find` with `replacement` for one exact match in a named record. For several changes within one revision, use `edits` with either disjoint line ranges or distinct leaf sections throughout. Convert mixed changes to ranges from the same numbered read.
-
-To replace several records or mapped files, put one entry per target in `shift_record(action="replace", targets=[…])`. Each entry accepts the same revision and edit fields as a single replacement. Shift checks the selection before the revision in both forms. If both are invalid, correct the selection and reread the record before retrying. For example, the following request combines a change to the board with two changes to a document.
-
-```json
-{
-  "action": "replace",
-  "targets": [
-    {"name":"board","revision":"r-…","find":"Check links","replacement":"Verify the guide"},
-    {"path":"docs/auth.md","revision":"d-…","edits":[{"lines":"4","replacement":"# Access"},{"lines":"9","replacement":"Run the check."}]}
-  ]
-}
-```
-
-Use only `action` and `targets` at the top level. Shift checks the request structure and access before writing. Each target saves all its changes together. A revision conflict leaves that target unchanged and allows other targets to finish. Check the totals and individual results, reread conflicting items and retry only outstanding changes. The same rules apply to [private hint batches](#private-hints-and-virtual-sections).
-
-Use `replace` with one revision and `edits` to change several parts of the same record or mapped document in one save. Each entry supplies either an original line range and `replacement`, or a unique leaf `section` with `replacement` for its body or `append` for new lines. Use one addressing method throughout. Overlapping ranges and repeated headings fail the whole edit. Use lines for structural changes.
-
-- To change whole lines, use `action="replace"` with the same name and revision, `lines="7"` or `lines="7-12"` (inclusive), and `replacement` containing only the new text. An empty string deletes those lines. The tool keeps the surrounding lines. If a save adds or removes lines, reread with `numbered=true` before the next line edit. Inserting two lines above line 12 moves it to line 14. Using the new revision with the old range can duplicate text or overwrite another passage.
-- To rewrite a letter, take its revision from `shift_record(action="list", name="letter")` and call `shift_record(action="replace", name="letter", revision=..., lines="all", replacement=...)`. This saves the exact new text. To create a missing record, pass `revision="new"`, `lines="all"` and the complete `replacement`. Omitting the selection does not create it. If the revision changed, read the current record and reconcile before retrying.
-- For a smaller change, pass a unique literal `find` instead of `lines`. An optional `section` title limits the match to that heading's body.
-
-For a recoverable draft, use `checkout`, edit the returned file, then `apply` with its base revision. `drafts` finds interrupted edits for that name in this chat. A conflict or validation failure keeps the draft. Read the current revision, reconcile in a new checkout, then discard the superseded draft. Successful application removes the applied draft. If an editor replaces it during cleanup, the replacement stays at its path. An interrupted cleanup can also leave a recovery file listed by drafts. Compare its text with the current record and remove it after reconciliation. Shift uses the saved working letter. Apply any draft you want to carry forward before shifting.
-
-Shift stores working records and retained shifts in SQLite. Project documents, settings and optional extra files stay on disk. An external Markdown file with the same name cannot replace a missing record. Use the [offline transition](#update-the-installed-plugin) for older projects.
+Use [record edits](record-edits.md) for numbered reads, partial batches, replacements, revision conflicts and draft recovery.
 
 ## Private memory versions
 
-Versions are off by default. In a project with internal SQLite records, run `sft backup enable` to create a private local Git repository outside the project. Run `sft backup status` for its path, project branch, queue and last successful commit. Local history alone cannot recover a lost disk.
-
-- The repository contains internal Markdown, knowledge links, cases (including archived cases), ideas, counters and project settings. Review the project TOML files before connecting a remote. Comments are included. Never put credentials in them.
-- Private backups include [shared marks](#shared-annotations) and their creation receipts, Shadow Docs annotations, their version checks, selective startup choices, the short address registry and [source bindings](#check-knowledge-against-project-sources). A restored tree must verify its own passages.
-- Keep project documents in project Git or another backup. Private history includes the glossary and decisions. It omits context logs, draft checkouts, pending deliveries, caches, global preferences and Git credentials.
-- At first enablement, `--history` includes retained completed shifts. Without `--letters` their letter and first-paragraph description are omitted. `--letters` includes working letters and any letters in the selected history. Rotation or deletion from Shift leaves previous commits readable. `sft backup disable` stops scheduling and preserves local history. Re-enable with the original options and explicitly reconnect the remote if needed.
-
-Each database queues its own changes with the transaction. Commits preserve order within each database. There is no cross-database transaction. A local publisher runs after edits and reconciles project settings during sync. Only the latest state is guaranteed after a queue reaches 512 transactions or about 8 MiB per database. Later writes advance a gap marker until a full snapshot catches up. A failed push leaves commits local. New activity can retry an interrupted backup. The main agent receives a short warning for a local failure, a queue overflow or a push delayed by 15 minutes. Inspect `shift_setup(section="backup")` or `sft backup status` and retry with `sft backup sync`. Get user approval before changing the destination or rewriting history.
-
-To keep an off-machine copy, first verify who can read the destination. With explicit user approval use `sft backup remote PRIVATE-REPO` with a private GitHub HTTPS URL without credentials or an absolute path to a trusted Git repository. Run `sft backup sync` to send local history. Future writes can push automatically. Each project uses a separate `shift/<id>` branch with its own root commit. A shared repository grants readers access to all branches. Git will refuse a conflicting push.
-
-Use `sft backup log` and `sft backup diff COMMIT` to choose a version. To bring one existing record back, read it with `sft backup read board` and run `sft backup revert COMMIT board --revision REV`. A conflict requires rereading the current text and reconsidering the change. The old text becomes a new revision.
-
-To recover a project, use a trusted bare repository or a fresh bare clone of the remote. Run `sft backup restore BARE-REPO TARGET` for the local tip, or append a commit ID or the project branch from status. A shared repository requires an explicit selection. TARGET must have no `.shift`. Shift rebuilds and reopens the databases, compares their logical data with the selected tree and publishes the verified directory. Check the restored board, links, cases and settings. Backups stay disabled and old deliveries stay inactive. Keep the original repository until recovery is verified.
+[Set up private versions and restore a backup](upgrade.md#private-memory-versions).
 
 ## Starting a project
 
@@ -116,650 +78,137 @@ Shift does nothing in a project until it is started: no settings file, no record
 
 The glossary starts empty. Read and edit it with `name="glossary"`. An existing project glossary file remains an ordinary project document. Shift never selects or overwrites it at startup.
 
-For a new project, give `shift_start` one list of documentation sources. Omitting `sources` maps `docs/`. For example, `shift_start(sources=["manual", "README.md", "notes.txt"])` maps those paths with Shadow Docs. Use `shift_start(sources=[])` to keep project documents outside the map. You can still read project files, keep local knowledge and connect explicit places with [shared annotations](#shared-annotations). Mapping adds no markup or tables of contents.
+For a new project, give `shift_start` one list of documentation sources. Omitting `sources` maps `docs/`. For example, `shift_start(sources=["manual", "README.md", "notes.txt"])` maps those paths with Shadow Docs. Use `shift_start(sources=[])` to keep project documents outside the map. You can still read project files, keep local knowledge and connect explicit places with [shared annotations](annotations.md#shared-annotations). Mapping adds no markup or tables of contents.
 
-After startup, edit the [source list](#documentation-sources) and [exclusions](#exclude-translations-and-other-copies) in settings. Calling `shift_start` again leaves the selection alone.
+After startup, edit the [source list](shadow-docs.md#documentation-sources) and [exclusions](shadow-docs.md#exclude-translations-and-other-copies) in settings. Calling `shift_start` again leaves the selection alone.
 
 Any current settings file, even a sparse one, or an existing project record identifies a started project. With an existing configuration, `shift_start` checks for a board and reports a missing one without recreating it. Disabled or incompatible settings prevent initialization.
 
-Folders alone do not start Shift. Check the [upgrade guide](#upgrading-an-existing-project) before reusing a directory with old records.
+Folders alone do not start Shift. Check the [upgrade guide](upgrade.md#upgrading-an-existing-project) before reusing a directory with old records.
 
 ## Upgrading an existing project
 
+[Follow the complete upgrade procedure](upgrade.md#upgrading-an-existing-project) before changing the installed client.
+
 ### Review the project first
 
-Before upgrading, inspect the project with the previous working version. Check the board, the original request, any waiting letter and the read-only inventory in `shift_setup(section="migration")`.
-
-Stop competing writers and verify an independent private backup of the project, including settings, configured files, loose records and the entire archive. Keep it outside the project. If a source is unreadable, two versions conflict or a change needs a user decision, preserve both and resolve the blocker first. Continue the safe steps you can verify. Neither this report nor the notice authorizes deleting originals or changing project policy.
-
-Record the exact document selection, exclusions and both startup maps before switching versions. Keep an empty source list empty. If the old client still maintains document markup, finish the [document conversion](#move-from-managed-to-shadow-docs) first.
-
-When migrating knowledge, verify the conclusions and examples against their sources. A `match` only compares selected evidence with the saved state. If a rule holds but its example is false, correct the example before confirming the section. Without permission, pass on the exact contradiction, evidence and remaining valid rule in a visible note or existing case. Leave the mixed section unconfirmed. Verify independent sections separately. A narrower reason cannot narrow a section, and saving replaces its entire source list.
+[Inspect the current project and keep an independent copy](upgrade.md#review-the-project-first).
 
 ### Upgrade the archive
 
-Shift opens SQLite stores only. Keep each store in its current location. A directory containing `data.mdb` can already hold SQLite, including on Windows. Check settings separately.
-
-For an older bbolt or LMDB project, stop all clients, the workspace server and the backup publisher. Back up the complete project, including private records and any Git backup state, and the catalog under `SHIFT_WORKSPACE_HOME` (default `$XDG_STATE_HOME/shift/workspace` or `~/.local/state/shift/workspace`). Use independent copies without hard links.
-
-Before installing the new clients, use the **0.63.0 CLI** and its [conversion instructions](https://github.com/iiiokojiadbi/shift/blob/shift-npm--v0.63.0/docs/records.md#upgrade-the-archive), including the Windows procedure if applicable. Run `sft migrate --project PATH --json` with that version for each project and profile. Check for `verified: true` and verify the catalog, records and waiting letters. The current CLI no longer provides this command.
-
-If conversion was interrupted, keep the originals, backups and journals in place and resume with 0.63.0. If verification fails or the format is unknown, stop and investigate before upgrading. For rollback before new writes, restore the matching backup and clients together. After further edits, preserve both versions and reconcile the changes first.
+[Identify the archive format and choose a compatible reader](upgrade.md#upgrade-the-archive).
 
 ### Update the installed plugin
 
-If you plan to switch from Managed or finish a partial import, use the [0.86.0 conversion procedure](https://github.com/iiiokojiadbi/shift/blob/shift--v0.86.0/docs/records.md#move-from-managed-to-shadow-docs) before updating. Skip this step if the project already uses Shadow Docs and the conversion is complete.
-
-**Use 0.86.0 first.** While the original project is still readable, run `shift_setup(section="migration")`, check both startup maps and finish outstanding drafts, deliveries and backup queues. Check `sft backup status`. Stop all writers, including the backup publisher. Keep an independent, verified snapshot of the complete project, private files, archive and backup configuration. Keep the matching clients available. Use 0.86.0 to restore earlier Git backups. Git alone omits pending deliveries and may omit letters.
-
-**Rehearse on a separate copy.** Use a fresh directory and local backup storage. For a registered project, set aside only the **copy's** `.shift/backup-id` outside the copy before preview. Leave the original marker, its Git repository and configuration intact. A marker without a matching registration at this physical path stops the transition. Never connect the rehearsal to the original remote. When upgrading at the original path, keep the registration and verify it with the original account and state directory. Repeat both previews and the export at that path. Revisions from the rehearsal belong to the copy.
-
-**Use the target source checkout for the following commands.** Run them with Bun and absolute paths. Store the plan, revisions and output files in a private directory outside the project. Keep the original database installed through both previews. The [offline exporter](../scripts/transition-knowledge.mjs) and [previous-format reader](../scripts/transition-records.mjs) are separate from the plugin. Every previous archive needs an export, including projects without knowledge.
-
-```sh
-bun scripts/transition-knowledge.mjs preview PROJECT
-bun scripts/transition-knowledge.mjs preview PROJECT PLAN.json
-bun scripts/transition-knowledge.mjs export PROJECT PLAN.json K NEW_FILE
-```
-
-The first preview lists proposed moves and items needing review. A plan is a private JSON object keyed by old record file, for example `{"knowledge/runbook.md":{"name":"runbook:build"}}`. Use `-` instead of `PLAN.json` for automatic selections. Choose a distinct subject for each bare name or collision. Straightforward `traps` entries become experience with `**Why.**` in place of `**Cause.**`. For `lessons`, `facts` or ambiguous entries, verify the advice and supply the complete reviewed Markdown in `text` alongside `name`. Preserve headings and their order. For a missing record, supply only a new unused name. The move marked `missing: true` keeps the record missing and updates its references.
-
-- Check `imported` for file sources, `absent` for a default glossary that was never created and `unsettled` for incomplete deliveries. Resolve conflicts with inactive records, private paths and aliases before exporting. Compare external decisions and glossary with stored copies. The original files stay in place. Review their access in project Git separately.
-- If `sharedLetter` is true, review the old common letter privately. Preserve it in the original snapshot. To leave it out of the working records, add `"letter.md":{"keep":"backup"}` to the plan. Otherwise stop here. Move any useful instructions to the appropriate record separately. Existing private letters and historical snapshots retain their contents.
-- Save `revision` from the approved plan preview as `K`. Use it for the export and settings preview. Save the export command’s `digest` as `D` alongside `K`. Keep these values separate from the database. Do not calculate a replacement digest from a later copy. Review the resulting `NEW_FILE` and compare the actual replacement texts with the approved plan. Check the board, rules, terms, private letters, links, annotations, addresses and source checks. Edited claims and a different checkout may need review.
-
-To compare one replacement in `NEW_FILE` with the plan before installation, run this example from the target source checkout. Substitute the export path and record name.
-
-```sh
-NEW_FILE="/absolute/path/to/approved.db" bun --no-install -e '
-import { archiveCall } from "./storage/archive.mjs"
-const records = await archiveCall(process.env.NEW_FILE, { action: "working-list" })
-const item = records["experience:release"]
-if (!item) throw Error("Record missing from export")
-process.stdout.write(item.text)
-'
-```
-
-This prints only the selected text. Verify private letters, links and source bindings separately on the rehearsal copy.
-
-**With the original archive still in place**, select the exact verified file. The [settings preview](../scripts/transition-settings.ts) checks its origin, approved plan revision and digest from export. Save the returned `revision` as `S`. It includes a fingerprint of the selected closed database.
-
-```sh
-bun scripts/transition-settings.ts preview PROJECT NEW_FILE K D
-```
-
-Install a copy of that file at the original database location (`.shift/history.db` or `.shift/history.db/data.mdb`). Keep the original separately. A file-only project can use `.shift/history.db`. Choose a new private file `BACKUP` outside the project for the previous TOML. Apply with the saved `S`.
-
-```sh
-bun scripts/transition-settings.ts apply PROJECT S BACKUP
-```
-
-Apply checks the installed bytes and sources before saving the previous TOML and switching settings. The transition expects schema 3 and empty `dirs`. It removes `commit`, `files.owner` and `files.glossary`, replaces obsolete stock comments, and excludes former external record paths from document discovery.
-
-**If interrupted, keep all clients stopped.**
-
-| State | Next step |
-|---|---|
-| Original database and original settings | Resume verification or restart the previews. |
-| New database and schema 3 | Use the saved `S` with the verified file and a fresh TOML backup path. If `S` is missing, restore the stopped snapshot and repeat. A new preview on the installed database cannot recover `S`. |
-| New database and schema 4 | Verify with the target CLI. Preserve any subsequent edits before a rollback. |
-| After `bun scripts/transition-settings.ts rollback PROJECT S BACKUP` | Only the TOML is restored. The command checks for later settings edits. It leaves later database writes intact. Keep both versions and reconcile changes. Before starting 0.86.0 restore the matching original project, archive, backup configuration and clients together. |
-
-**Use the target CLI to verify.** Compare `sft map --startup main` and `sft map --startup worker` with the previous maps. Check a file, a section and a restricted path. Read `sft records board`, `sft records --knowledge` and each manually changed record. Check `sft links --review`, `sft annotations --review` and `sft sources --review`. Compare role-filtered decisions and glossary with the originals. Verify each private letter and check that a fresh unrelated chat has no working letter. Update all clients together and start fresh histories.
-
-On the rehearsal copy, verify `sft backup status` is off. Enable a separate local backup with the desired [history and letter policy](#private-memory-versions). Restore it with `sft backup restore BARE-REPO TARGET` in a third directory and verify the recovered records. Check that the original project's backup commit is unchanged. At the original path verify the existing registration and destination before any sync. Keep the full snapshot until recovery is verified.
+[Prepare the offline export and check the installed bytes](upgrade.md#update-the-installed-plugin).
 
 ### Verify and continue
 
-Review old tracker references in user decisions and project-authored map rules, including any local backlog or beads data. Preserve open work, IDs, history and explicit user constraints. Resolve contradictory instructions before switching trackers. Read retired formats in the preserved copy with 0.86.0. Check the new knowledge names and any references to missing records after export.
-
-Repeat `shift_setup(section="migration")`, compare records and retained shifts against the backup and check delivery of any waiting letter for this chat. Check the new map as both roles. Update the board and working letter before resuming the task.
+[Compare both roles and verify retained records](upgrade.md#verify-and-continue).
 
 ## Board and project tasks
 
-Start a working letter when a result would be costly to reconstruct. Use four nonempty level-two headings. Put the [result and evidence](#saved-shifts) in `## Where I am`, the next action and completion check in `## Next`, remaining uncertainties in `## Unverified` and constraints in `## Hold`. Write `none` for an empty section. For unfinished work, use the letter’s existing sections to record what has been verified, what to do or observe next, and which result will finish the task. Track cases on the Shift board and keep case-specific decisions on the card. A shift can proceed without a case. Put the card ID and next concrete step in the working letter when a chat needs to resume a tracked case.
-
-To read a case or epic, use `shift_read(case="CASE-1")` with its actual ID. Use the selector alone. If you need to find the ID, `shift_read(case="list")` gives current cards and `shift_read(case="archived")` gives archived cards. Lists show the ID, kind, status, title and parent. A single card includes its details, decisions, sources and comments. Follow `parent` to the epic or `children` to its cases. Reading a missing collection returns an empty list. An unknown ID returns an error.
-
-The main chat sees up to five unarchived In Progress cards beside the board on a whole, unnumbered `shift_read(name="board")` and when a shift returns. Each row gives an ID and a short title. The order carries no priority. Use `shift_read(case="list")` for the rest. This snapshot stays outside the board text and revision. Numbered and section reads, saved boards and the editor show only the authored text. If the case store is unavailable or no cards qualify, the list is absent.
-
-Workers and Sub sessions with tools can read cards on demand. They never receive card contents automatically. They must send findings to the main chat without commenting or changing cards.
-
-For an edit, the main agent uses `sft case list` and `sft case show ID --json` to get the current revision. Ideas and their points stay separate from tracked work. An epic groups related cases by ID. Each case keeps its sources, criteria, decisions, comments and final summary under a stable project-local ID. [Workspace guide](workspace.md)
-
-The shared board returns in full. Keep it within 150 lines, omit dates and write `none` for an empty section. Read it when starting work in an existing project. Under `## Goal`, use an unordered list by default, one stage outcome per bullet. A single goal in prose is also valid. Under `## Current focus`, describe what is underway toward those goals, including temporary conditions that affect other chats. Explain why this work matters now. Keep status lists on the case tracker. During preparation Shift flags closed card IDs mentioned in Current focus. Check whether the linked condition still applies before removing it. Shift never edits the focus automatically. Remove completed work and expired conditions. Record outcomes on the relevant case and keep release history in the changelog. The letter carries the individual next step. Durable design belongs in its document, user policy in the user record, and reusable lessons with project knowledge.
-
-Before shifting, give the board both required sections. When revising an older board, carry forward any constraints that still affect current work and move lasting knowledge to its destination. Saved snapshots retain their original board text.
+[Keep the board and the working letter current](project-memory.md#board-and-project-tasks).
 
 ## Decisions, glossary and map
 
-The main session receives the available records at startup and after each shift. Workers receive the map, glossary and applicable decisions. Only main can change decisions, map rules, the board and letters. Extra files selected through `[files] always` stay private to main.
-
-Read the full record with `shift_read(name="decisions")` before editing. Workers receive only rules for their role, without an editing revision.
-
-The [built-in rules](workspace.md#read-the-context) live in the startup instructions. Shift counts them separately from the decisions record.
-
-- **decisions** holds the user's project decisions. Write each rule as a bullet with a second line of `Permanent` or `Until <observable outcome>`. Group permanent rules by recipient. To target one role, use the same `Permanent main` or `Permanent worker` on each permanent rule in that group. Plain `Permanent` defaults to `all`, so existing shared groups need no conversion. Temporary decisions always go to both roles. The optional prefix `[tasks ID, ID] · ` links a rule to related cards.
-
-  Shift filters new session blocks. The complete record remains available for editing and in saved shifts. A host can copy previous messages into a child, and processes with file access can still read project data. Update every host before using targeted rules. Older versions may send the full record and reject the new duration syntax.
-
-  Give each independent requirement its own bullet. Keep wording that determines meaning. Combine only duplicates or refinements of the same requirement. Never merge independent rules just to save space. Follow the project's knowledge policy for reusable procedures (Runbooks), pitfalls (Experience) and explanations (Mechanisms). Shared project contracts belong in project documentation.
-
-  The `decisions` record has no line limit. Review its token cost at 3,000 and 5,000 tokens per role. The main and worker totals include file framing and visible decisions. Built-in rules count toward instructions instead. An upward crossing for either role gives the main agent one short reminder in the write result or the existing change notice. A drop below a threshold allows another reminder on the next crossing. Opening a large record or resuming a session does not trigger reminders. If the local tokenizer is unavailable, reports label their estimates and automatic reminders stay quiet. Size never blocks a save or shift, truncates a rule or changes recipients.
-
-  Keep the requirement the user chose. For example, if the user requires a second review before publishing, record that rule. Shift already explains [who can make a shift and what workers can access](workflow.md#client-profiles). Omit that explanation from decisions.
-
-  Keep decisions about an individual case on its Shift card. Use temporary user rules for project-wide constraints with an observable end condition.
-
-  When closing a case, preserve any lasting project rule in decisions and useful knowledge according to the documentation rules. Remove expired rules and empty groups without separate approval. If a legacy case section still contains an active decision, keep it until the decision is recorded on the card or its condition expires.
-
-  Before a shift and when a decision changes, review only the affected user rules. Revise the existing rule in place when the user changes it. A card closing fulfills an expiry condition when the rule names that closure. Keep an ambiguous rule in effect and ask the user when its meaning or expiry affects the next action. Remove exact duplicates when revising the record. Convert free-form decisions to scoped rules before a shift.
-- **glossary** holds project vocabulary and meanings agreed with the user. Shift supplies its own terminology in the instructions and leaves existing entries alone. Give each term a `## <term>` heading and a one-line `Means` definition. Add `Variants` for other spellings, `Avoid` for misleading names and `Where` for scope. Use `Unconfirmed` until the user verifies an inferred meaning.
-- **map** contains the user's rules for keeping knowledge and a map. Read the complete current map with `shift_read(name="map", full=true)`. In [Shadow Docs](#shadow-docs), Shift builds it at read time, including when the project has no map record. The rules remain separate from the generated entries.
-
-Shift computes the current map in memory. It preserves authored rules outside the generated block. It never writes the computed entries back to the record or the source documents.
-
-After changing code, check the relevant sections in the map and pass the changed paths together to `docs_mentioning(files=["src/a.ts", "src/b.ts"])`. The result lists each matching document once without repeating the input filenames. The search ignores folders and matches whole names. `No matches.` only means the names were absent from the documents visible to the caller. A section can still describe the behavior. Pass even one path in `files`.
-
-Each runbook and experience topic needs a one-sentence summary immediately below its level-two heading. For ordinary documents use private hints.
-
-```md
-## Delivery
-<!-- shift:summary Trace when a reminder reaches the next prompt or tool result. -->
-```
-
-When revising a topic, reread its summary against the finished text. The Documents section of `shift_setup` lists missing knowledge summaries. Headings without a hint still appear.
-
-A new stretch receives the current map for its role and [source list](#documentation-sources). Within a stretch, the original session block stays fixed so that edits preserve the cached request prefix. A change notice adds a pointer to the new turn. Use the current record when it supersedes an earlier instruction. Each main and worker session compares mapped documents, local knowledge and its shared records against its own observations. Main sessions also check working records and settings. A change notice identifies a new or deleted path, an affected section or, for short unsectioned files, a range of lines when available. Notices shorten headings longer than 120 characters with a trailing `…`. Use the current short address or open the file by path to see the full heading. Open the current source before acting. Notices omit body text and revision tokens. For an internal record, a notice can identify a direct change through the web editor, CLI, main agent or a worker with [shared edit access](workflow.md#client-profiles). Shift compares the previous and saved revisions in SQLite with the recipient's observations, independently of Git. Skipped revisions, deletions and unconfirmed file edits receive no source label. Hidden rules never trigger a visible change by themselves. Changes to private Shadow Docs hints also prompt a reread. Cases and ideas stay outside this check.
-
-A quick check compares file timestamps and sizes. The first check after 20 seconds, a restored checkpoint or a new hook process also compares fingerprints. The deadline lives only in memory.
-
-Shadow Docs shares a disposable index in `.shift/documents.db` across clients of the same working tree. Each scan discovers visible paths again. It can reuse an outline and fingerprints when the file identity, size, modification and status times, parser version and annotation revision still match. Shift rechecks recently written files by content until the timestamps have settled. On a timestamp-only change it can reuse the outline after checking the digest. A direct document read always opens the current file. A filesystem that silently preserves every tracked attribute across a rewrite can leave the cached map stale.
-
-The index stores navigation data and fingerprints. It never marks a change delivered. When Git exclusions cannot be verified, Shift can build the map without saving the index. No background watcher runs. A missing cache can be rebuilt from the documents and the private annotations in `history.db`. Losing the cache invalidates outstanding document edit revisions.
-
-Reading or saving in one session leaves the other sessions' observations intact. A confirmed write can advance the writer's observation silently. A shell command alone leaves authorship uncertain, so even its own edits can trigger a notice. Checks run at [host delivery points](adapters.md#slots). Changes can coalesce between observations. An edit reverted before the next check can go undetected.
-
-Previously imported documents retain their recorded archive and public pin behavior. Use [private pins](#pin-a-passage) for new highlights.
+[Check recipients, decision budgets, project vocabulary and change notices](project-memory.md#decisions-glossary-and-map).
 
 ## Knowledge and where it goes
 
-Record a procedure or pitfall as soon as you verify something another agent would otherwise have to rediscover. A first occurrence is enough. Search the map and update the closest existing topic before creating one. Editing workers can improve shared knowledge and private navigation hints. Only the main session edits shared annotations. Report overlooked connections to that session with the reason and locations. Keep details specific to one case on its card and unresolved hypotheses in the letter’s `Unverified` section.
-
-For a runbook, identify the trigger, the steps that matter and an observable success check. For experience, describe how to recognize the problem and what you verified resolves it. For example, a procedure for checking a package can link to experience about a resumed session showing old instructions. If every check now needs a fresh session, make that a step in the procedure and remove the duplicate advice.
-
-When a ↳ link stops resolving, check the advice and the reason for the link separately. An ordinary `shift_read` of the affected knowledge topic or its children includes a warning with link IDs. Use the ID from the warning, for example `shift_read(link="k-12")`, to see both ends and the current resolution in one call. Use `link` alone. Helpers can inspect a link only when both ends are visible. A numbered read preserves the original lines. Each observer receives a short notice when a link breaks or resolves again. Helpers report visible issues to main. A returning path can contain different advice.
-
-Shift preparation counts all unresolved links and groups them by knowledge record. When the startup snapshot is available, the new count includes current issues whose IDs were outside the unresolved set at the start of this stretch. Refreshing the map or reading a warning leaves that baseline intact. A new stretch starts a new comparison. Preparation never requires fixing links to shift.
-
-Use [the link review commands](workspace.md#read-the-context) or `shift_setup()` for details. Inspect links affected by your changes and check the evidence before using the advice. If the target may be on another branch or outside current access, preserve the link and record what would allow a recheck. Reading or acknowledging a notification cannot clear a broken link.
-
-Follow the project’s conventions. A new page should tell readers when it applies. Group instructions by task, with the starting conditions, action, observable result and any exception that changes the decision. Keep reference values near their limits. Verify the page still makes sense in a clean checkout. Shadow Docs stores navigation outside project files.
-
-On a substantive edit, replace the affected claim in place. Keep useful search terms, verified exceptions and working links. Recheck dependent examples, commands and outcomes. Distinguish the expected result from what you observed. Remove disproved warnings. Check the title and summary again if the meaning changed, and check affected links and bindings after a rename. A typo needs only a local correction.
-
-Shift keeps runbooks, experience and mechanisms in SQLite. Cloning project documentation alone does not transfer private knowledge.
-
-| Group | Logical record | What to write |
-|---|---|---|
-| Runbooks | `runbook:<subject>` | When to act, steps, expected results and recovery where relevant |
-| Experience | `experience:<subject>` | A symptom or lesson, why it matters, what to do and any limits or evidence |
-| Mechanisms | `mechanism:<subject>` | How code behaves, the entry points that matter and how to test the explanation |
-
-**Shadow Code** covers mechanism records and the [source bindings](#check-knowledge-against-project-sources) that connect claims to code. A mechanism works on its own. With the optional CLI, use `sft source` to bind a claim and `sft sources PATH` to find claims affected by an edit. Verify the behavior before confirming the record.
-
-For runbooks and experience, use one file per subject within a group. Set frontmatter `kind` to `runbook` or `experience`, describe its scope in `about` and add a summary under each `##` topic. The topic itself can describe a complete procedure. For individual `###` tasks include a command block or `**Steps.**`, then `**Shows.**` with the expected outcome. An experience entry at `###` needs `**Why.**` and `**Do.**`. Keep project facts in documentation and terms in the glossary. Promote recurring checks to the procedure and remove duplicate advice.
-
-When creating a record with `shift_record`, keep the field labels outside code examples and give each a value on the same line or below it. A new runbook task must show its result after the steps or a nonempty command block. For a new mechanism, give the explanation in `## Flow`. Inline lists from existing records can still prompt advice about missing roles. These extra checks apply only to creation, including new drafts and batch items. Importing older records, editing another topic and making a shift keep the existing checks. A missing topic summary appears in `shift_setup` and does not block a shift.
-
-Use a name from `sft records --knowledge`. Every name includes a subject. For earlier formats, see the [offline transition](#update-the-installed-plugin).
-
-For runbooks and experience the generated map shows titles, descriptions and level-two topics. Use `shift_read(name="runbook:build", section="Tests")` for a unique heading and its subtree, or omit the section for the whole record. For example, `experience:testing` names the testing experience record. Connect either kind to a mapped document and experience to a runbook with [sft link](workspace.md#read-the-context). The map points to each related topic without loading its text or modifying either source. Both paths must be visible to the reader. Check `shift_setup` after a rename. Experience can link to runbooks even with no document sources. For a direct route from a guide to experience, use e.g. `sft link experience:build Check docs/guide.md Check`. The first topic identifies the experience. The last heading is where the map shows the suggestion. No runbook is required.
-
-**Mechanisms** save your next stretch from repeating a difficult investigation. Before tracing unfamiliar code, check the map for an existing explanation. If a step is unclear or you verify an exception, refine the same record in place and repeat the verification below. Record one behavior in your own words when following several calls revealed something that would be expensive to rediscover. Skip obvious code and explanations already easy to find. Keep mechanisms self-contained, without documentation links or section hints. Only the title and `about` appear beside the path in the map.
-
-**Three examples.** The title names the subject. Use `about` to distinguish nearby records. For runbooks and experience put a single-line `<!-- shift:summary … -->` on the first nonblank line under each `##` topic. Only use these comments in Shift records when working with Shadow Docs. A reader should recognize the task or symptom without seeing the `###` entries.
-
-**`runbook:guide-review`** puts a stop condition before the action it governs. Include a verified way back when recovery matters. A command block can replace the manual steps.
-
-```md
----
-kind: runbook
-about: How to check the public guide options in a fresh Shift project.
----
-# Checking the guide
-
-## Guide sections
-<!-- shift:summary Before documenting a new shift_guide option. -->
-
-### Check the public list
-Use the tool definitions for a fresh main session with Shift enabled.
-
-**Steps.** Inspect the section enum on shift_guide. If the option is
-absent, stop and check the current schema before recommending it.
-Otherwise request that section and compare its content with the task.
-
-**Shows.** The option appears in the enum and returns the intended guidance.
-```
-
-**`experience:record-format`** gives a clue that distinguishes a copying problem from a missing step.
-
-```md
----
-kind: experience
-about: Why a copied Markdown entry can fail validation.
----
-# Formatting lost during copying
-
-## Runbook rejected
-<!-- shift:summary Shift reports missing steps even though the labels look right. -->
-
-### The preview shows both labels
-**Why.** A rendered view can hide the required Markdown. In the raw
-entry, the labels read `Steps.` and `Shows.` without the surrounding stars.
-
-**Do.** Restore `**Steps.**` and `**Shows.**` in the manual task, keep
-the instructions and expected result, then verify the save succeeds.
-```
-
-**`mechanism:knowledge-topics`** checks both what appears and what must stay out of the map. The reader should be able to predict what changes when the input changes.
-
-```md
----
-kind: mechanism
-about: Which headings appear in the knowledge list for a given record kind.
----
-# Knowledge topics on the map
-
-This covers the Markdown list before any startup folding.
-
-## Flow
-The record title and about identify the subject. For runbooks and
-experience, each ## topic adds a row. A ### item stays inside the topic.
-Mechanisms omit topic rows even when they have ## headings.
-
-## Verification
-Render knowledgeMap with a runbook containing ## Print and ### Margins.
-Expect Print but no Margins. Add a mechanism with ## Flow.
-Expect its title and about but no Flow row.
-```
-
-Under `## Flow`, explain the branch that changes the outcome. Include one `## Verification` with the check and its expected result. Saving an explanation without evidence leaves it unverified. Put useful code routes in the [source map](#check-knowledge-against-project-sources).
-
-1. Save the Markdown. Main can preview a complete check with `shift_record(action="bind", name="mechanism:knowledge-topics", reason="Rendered the topic list for both kinds", sources=[{path:"core/src/records/validation.ts",note:"Choose topics by record kind"},{path:"core/src/markdown.ts",note:"Collect headings and summaries"}])`.
-2. Check the explanation against the sources and run its verification. Only if it holds, repeat the same call with the preview revision. To verify an existing binding again, use `shift_record(action="inspect", name="mechanism:knowledge-topics")`, verify its selections and repeat with `action="confirm"` and the exact token. If the revision changed, start again.
-3. An ordinary read warns about missing evidence, changes or uncertainty before the explanation and offers selected routes to the code afterwards. Numbered reads preserve the original lines. Reading never confirms anything.
-
-An existing `## Entry points` list still supplies whole-file checks when there is no explicit binding. An explicit binding must cover each listed path. To move the list, preview `shift_record(action="extract", name="mechanism:example")` and repeat with its revision. The save removes the list and copies the roles into source notes in one transaction. When a whole file and individual functions are bound, its description follows the file. Give the functions distinct notes to explain when to open each one. Extraction keeps additional selections, fingerprints, verification time and outstanding checks. Review conflicting notes or repeated bullets before retrying. Without prior evidence, confirm only after verification. Removing an explicit binding cannot restore an older confirmation.
-
-The main session sees the active `knowledge` setting at startup, in `shift_guide()` and after a shift. With the key omitted, `local` applies without asking the user. Shift leaves the example in `settings.toml` commented out. Existing choices stay in effect.
-
-- `local` keeps new knowledge in Shift.
-- `project` puts shared knowledge in project documentation. Keep private details local.
-- `split` follows the boundary in the configured user record. Keep anything outside a clear sharing rule local.
-
-Agents read the current map with `name="map"`. SQLite holds the project rules. Shift combines them with visible documents, knowledge and annotations when it builds the map for a role.
+[Choose a runbook, an experience or a mechanism](knowledge.md#knowledge-and-where-it-goes) and follow a worked example.
 
 ## Check knowledge against project sources
 
-Keep one independently checkable claim per record or section. Ask which change to a place would invalidate the claim, and whether the reader needs a route to it. Existing document links may be enough for navigation. For “all implementations”, check the registry or a test that discovers new members. Otherwise name the implementations you checked.
-
-**Find the code.** Use `shift_read(name="mechanism:example", sources="map")`, or choose a document with `path` and the exact bound `section`. A whole mechanism can offer up to three starting points after the explanation. Choose the one that answers your question. The requested map lists up to 20 places per page, with fewer for long entries. Follow `Next` for the rest. Problems come first when browsing. Search the saved paths, selectors and notes with `query="retry"`. Exact selectors and filenames take precedence over mentions in notes. If the phrase is absent, Shift labels the partial results and ranks them by the number of distinct search words found. Ties favor more exact names, then an adjacent word pair. The search covers declared places only. Without a chosen starting point or after an empty search, a large map offers filenames. Copy an ID into `sources` for details. Opening a precise selection can return a bounded excerpt from the checked bytes only while the claim matches. Reopen the map after a binding edit. A hidden place hides the entire binding.
-
-**Choose the role.** A source checks content by default. Add a one-line `note` to explain a useful route. Use `routeOnly: true` for navigation alone, for example a test that helps reproduce the problem. Losing this route is reported separately. A route by itself cannot earn a match. To change one note, preview `shift_record(action="label", name="mechanism:example", source="ID", replacement="Retry after acceptance")` using the returned ID and repeat with the revision. An empty replacement clears a note. Set `focus` to change priority. These edits keep the evidence and its original time, even during review.
-
-**Save a check.** The main agent can use `action="bind"` with a name or path and optional exact section as in the example above. Preview and repeat with the returned revision. Supply the complete list and reason. An empty list removes the binding. When a list grows past five places, review the additions and any visible overlap in the preview. Keep a sixth independent handler if changing it alone could break the claim.
-
-Use `sft sources src/auth.ts package.json` before editing code to find claims that rely on either file. Supply one or more paths. A claim appears once even when several paths match. Pass a record path instead to see what supports that record. Use names from the map, e.g. `sft sources experience:build`. A bare `runbook` selects a project file. Omit the path for all visible bindings. Use `sft sources --review` for claims needing review followed by unverified claims, including mechanisms without explicit bindings. Keep `--focus` separate. Neither filter detects a false claim already present when the evidence was saved. Add `--json` for individual results. Each row gives the last verification time and recorded reason when available, the state of the claim and the current location and state of each source. A match means the selected evidence still agrees with the last check. Undeclared dependencies and behavior still need judgment.
-
-For example, the extension loader can depend on one manifest key and one function. A package version bump leaves both selections intact. After reading the claim, prepare this JSON outside the checkout.
-
-```json
-{
-  "path": "docs/setup.md",
-  "section": "Setup → Loader",
-  "reason": "Started a clean profile and checked that the selected entry registered the expected tools.",
-  "sources": [
-    { "path": "package.json", "pointer": "/omp/extensions" },
-    { "path": "src/loader.ts", "symbol": "registerTools", "focus": true }
-  ]
-}
-```
-
-1. Run `sft source --from FILE` or pipe the JSON to `sft source --from -`. Preview the selections and their line numbers.
-2. Check the current claim against every source and perform the verification described in the reason. Record what you actually checked. Keep secrets out of the reason.
-3. Repeat the same input with `--revision REV` from the preview. A conflict requires a fresh preview and review. Saving replaces the entire source list for this claim. To remove it, preview and apply the same path and section with `"sources": []`.
-4. Recheck with `sft sources src/loader.ts`. For a changed source, verify the affected claim, correct it if needed and repeat the preview and confirmation. Reading never confirms.
-
-For an existing binding, `sft source --recheck PATH [SECTION]` previews its saved reason and selections. Use the claim name or path and the exact bound section. For example, `sft source --recheck docs/auth.md "Users → Refresh"`. Check the full claim and the selected sources, then repeat with `--revision REV`. Verified line ranges follow moves. If a range cannot be located, the reason changed or a different selection is needed, use `--from` with the complete new binding. A preview never confirms a claim.
-
-**Shadow Code starting points.** Choose up to three precise selections per binding with `"focus": true`. Leave this out unless a future reader would benefit from starting there. Use a mechanism or a section of a runbook, experience record or mapped document as the explanation. Keep the other dependencies in the same binding. All checked dependencies participate in verification, including those outside the starting points.
-
-An explicit `shift_read` of a knowledge section or a mapped document section shows up to three distinct starting points per response, direct selections before nested ones. This limit also covers batches. When equally direct claims point to the same selection, the verified claim supplies the link. Each affected claim keeps its own warning. Read a specific section to see its points. Whole project documents omit the list. Source warnings are separate. They include affected parent sections and file-wide claims, skip known siblings and flag a lost section boundary at file level. A stale claim cannot supply a trusted line number. Numbered reads preserve the source. Use `sft sources --focus` for the [code map](workspace.md#read-the-context) or add paths to narrow it. The map comes from these bindings alone. Opening source files triggers no navigation messages. Removing a selection or binding also removes its starting point.
-
-**Claims.** Use the top-level `path` in `sft source` for a knowledge name, the path of a mapped document, or `glossary`. Nested `sources[].path` entries always refer to files. A leading `./` is optional for file paths. Omit `section` for the whole file or use an exact full heading path, including the top heading. Each topic or term can have its own evidence. A mechanism with an inline list requires coverage of those entries until extraction. Section checks supplement the mechanism's own verification. The report also lists older mechanisms by their whole-file entry points. See their Verification section for the original check. For a case, use e.g. `"path": "case:CASE-5", "section": "decision"`. Supported fields are `title`, `description`, `criteria`, `decision` and `summary`. Check them through the CLI. Moving or archiving a case keeps its ID.
-
-**Sources.** Select ordinary UTF-8 project files by relative path. Leave out linked, excluded, private and always-loaded files. Use one selection per source and repeat the path for additional dependencies.
-
-| Selection | What Shift compares |
-|---|---|
-| Path only | The whole file |
-| `pointer` | The exact JSON value at a JSON Pointer such as `/scripts/build`. Duplicate keys are rejected. |
-| `symbol` | A unique top-level JS or TS declaration and the file's static imports. Include local helpers separately when they matter. |
-| `section` | A full Markdown or MDX heading path, its contents and reference dependencies |
-| `lines` | A unique text passage, initially selected by one-based inclusive lines such as `"7-12"`. For JS and TS this includes enclosing top-level statements and static imports. Expand short passages if their context is insufficient. |
-
-A move can keep a match. An unavailable, changed or ambiguous selection calls for review. Shift stores private fingerprints and the explanation without copying source bodies into the map. The ordinary record checks report changes in review state separately to each reader. Direct reads of a record can also warn about pending checks. Source review is independent of the navigation hints shown by `sft docs review`. The CLI checks case fields separately so ongoing work and shifts never require the case database.
+[Search a source map, bind evidence and verify a claim](source-checks.md#check-knowledge-against-project-sources).
 
 ## Shared annotations
 
-Use a mark for a connection the next reader could miss. Start with just a passage. Later you can add a question, a code location and a step in a runbook to the same ID. Use one ID per question. Three to five places often suffice. During preparation Shift can suggest one visible mark that shares a place or caption. Keep separate questions even on the same line. A missing file keeps its place and ID. A restricted place hides its entire mark and leaves independent marks visible. Extend the existing mark when that reason stays the same. A caption can say what to notice or compare from any of its places. Omit paths already visible on the map. Give a note without places enough context to stand alone. Two marks can overlap without merging. Keep separate IDs when the reasons to open a passage differ. Existing section hints, pins, knowledge links and source bindings continue to work independently.
-
-For example, highlight the condition in a manual and then connect it to an implementation. The paths and numbers here are illustrative. Read each place first.
-
-```text
-shift_record(action="prepare", annotation="new", places=[{path:"docs/setup.md",lines:"8-9"}])
-shift_record(action="annotate", annotation="new", places=[{path:"docs/setup.md",lines:"8-9"}], revision="n-…")
-shift_read(annotation="#42")
-```
-
-Use the returned ID in place of `#42`. Only main edits shared marks. Include the final caption in `replacement` at preparation and repeat the exact edits with the returned revision. A caption change keeps the previous evidence for retained places. Independent preparations can be saved in any order. Each has a unique revision and receives its ID at the first successful save. Two preparations with identical text and places still create two marks. A preview can abbreviate a selected passage. Check the full source for context. A stale edit requires another preview.
-
-- To make a standalone note, supply a short `replacement` with no places. To highlight a passage, supply a place with no text. Use both to leave a comment. Each mark has one common line of up to 1,000 characters.
-- To extend a mark, prepare with its ID and just the additional places. Use a project-relative `path`, a knowledge `name` such as `runbook:release`, or `name:"glossary"`. Choose the entire file or one [source selection](#check-knowledge-against-project-sources). Example additions are `{path:"src/check.ts",symbol:"shouldSkip"}` and `{name:"runbook:release",section:"Release → Checks"}`. A section is a full heading path. Use lines for a passage without a real heading. A whole binary file can be marked by its bytes without interpreting its contents.
-- To change the question, supply `replacement`. Omitting it keeps the text. An empty string clears the text when at least one place remains.
-- To remove the second place, prepare with `detach=[2]` and the current revision from reading the mark. To replace or recheck it, include its new selection in `places` in the same call. Check the detached and added places. Save using the preview revision. Numbers refer to the order in the current mark, even when lines moved. Changing the text or adding a place leaves the other baselines alone.
-- To remove a whole mark, use `shift_record(action="delete", annotation="#42", revision="n-…")` with its current read revision. Removed IDs stay retired.
-
-To connect a document and a term, use `places=[{path:"docs/setup.md",section:"Setup → Retry"},{name:"glossary",section:"Glossary → Retry"}]`. Use the actual full heading path, or omit the top heading if the glossary has none. Give just `{name:"glossary"}` for the whole glossary. A change to the term can put the mark under review. A restricted place hides the entire mark.
-
-The map lists a common ID with its places. Use `shift_read(annotation="annotations")` for the visible list and `shift_read(annotation="#42")` to see individual states. Reading the whole file shows all its visible IDs. Reading a section shows marks on the whole file and marks whose current ranges overlap that section. If Shift loses a range, the mark stays available for review on the file and the map. When another place on the same mark changes, matching sections still show the ID with `review`. Numbered reads keep the original lines.
-
-A missing place remains attached even if it was the last one. Readable, unchanged evidence can match again when it returns. After restore to a different working tree, verify each place again. A change calls for checking the relationship. Other matching places can still contain outdated advice. If any place is outside the shared access rules, Shift withholds the common note as well.
-
-To **find a mark again**, choose by place or by state. These queries leave the map history alone, even when the map was already read in full.
-
-- `shift_read(annotation="at", path="src/check.ts")` finds marks attached to that exact file, including lost selections. This query and `sft annotations` also accept a leading `./`. A mention in the caption does not count. A matching line here can still have a problem at another place.
-- `shift_read(annotation="at", name="experience:build")` or `sft annotations experience:build` lists marks on a knowledge record.
-- `shift_read(annotation="at", name="glossary")` or `sft annotations --glossary` lists marks for the active glossary, including individual terms.
-- `shift_read(annotation="review")` selects marks with any place outside `match` or `moved`. Shift preparation lists pending IDs when they fit. Go straight to a known ID for the revision and numbered places. Neither query confirms a claim.
-- These lists show up to ten rows in numeric ID order within a text budget. An oversized row points to the full mark. Follow the returned call, for example `shift_read(annotation="at", path="src/check.ts", after="#19")` or `shift_read(annotation="review", after="#19")`. Results start strictly after that number, even if the mark was deleted. This is a live list. Start again to catch earlier IDs that entered review while you were working.
-- In the CLI use `sft annotations src/check.ts` or `sft annotations --review --after 19`. JSON includes the visible total, review count, items and the last displayed ID as `next` when more remain. Use `sft sources` separately for claims with explicit source bindings.
-
-After a rejected edit, reread the mark and locate the intended place by its path and selector before preparing another detach. Place numbers can change. If the storage process never started, check the runtime. If a creation reply is lost, repeat the same `annotate` call with the same revision. A completed creation returns its original receipt without refreshing evidence or creating another mark. This works while the mark is unchanged in the same working tree and access and settings still match. A later edit or deletion invalidates the retry. Shift retains an operation fingerprint, ID and initial revision even after deletion to prevent an old save from recreating the mark. The receipt contains no caption or source text. If the revision is lost or a retry fails, check by ID or place before preparing another creation. List all marks for a text-only note. For an uncertain edit or deletion, check the mark by ID first.
+[Connect passages under one ID and review lost places](annotations.md#shared-annotations).
 
 ## Refresh the map
 
-A standalone `shift_read(name="map")` compares current visible entries with the map supplied to this history and subsequent map results. It returns additions, updated entries and removals. With no changes it says `Map is up to date.` A change notice alone never consumes a map update. Each reader has an independent checkpoint. A new history starts with its own map. Without an available checkpoint a read can return the full map.
-
-- To fetch details omitted by the startup budget or a selective outline, use `shift_read(name="map", missing="docs/setup.md")`. A file path, folder ending in `/` or knowledge name also selects outstanding marks explicitly attached to that location. For example, `missing="src/check.ts"` and `missing="runbook:release"` can find the same mark even when the code file has no map entry. The first match delivers the mark once for this history. A mention in the caption alone does not count. Other changes remain available. Use `missing="*"` for all outstanding entries.
-- When a collection gains many assets, an ordinary refresh can summarize their names. A single addition stays visible. For several additions Shift compares the character lengths of the list and the summary. A summary such as ``Assets `docs/icons/` +200`` leaves all 200 names available through `missing`. A folder request includes earlier gaps there too. An unchanged refresh does not repeat the summary.
-- A refresh names removed paths that this history received and counts unseen files removed from folded asset lists without revealing their names. Replacing files can produce both additions and removals even if the total stays the same. Individually described files and shared marks keep their own updates.
-- For the entire current map use `shift_read(name="map", full=true)`. This also refreshes the checkpoint. Section, numbered and mixed batch reads keep their existing results and leave the standalone checkpoint alone.
-
-The generated map puts Knowledge and shared Annotations ahead of the file inventory. Documents with descriptions come first, followed by described assets, documents without descriptions and assets without descriptions. Empty groups can disappear. A description belongs to the whole document. A section hint or a shared mark alone leaves the document in the undescribed group. Its address stays the same when you describe it.
-
-When you understand a file or image you just examined, describe its purpose while it is fresh. Use [file descriptions](#private-hints-and-virtual-sections) for Shadow Docs. To describe an asset or list a path outside the configured sources, main can use these examples.
-
-1. Call `shift_record(action="prepare", entry="docs/icons/")`. Check the existing description and the folder's purpose. Use a project-relative path with a trailing slash for a folder.
-2. Call `shift_record(action="annotate", entry="docs/icons/", revision=…, replacement="Status icons for the checkout screen.")` with the returned revision. Use one line of up to 400 characters. Prepare again before correcting the description or removing it with an empty replacement.
-3. Give important exceptions their own description, for example `entry="docs/icons/expired.svg"`. Use a folder description for a collection with one purpose. In a documentation tree, describe the documents individually and group only dedicated asset subfolders.
-
-Shadow Docs inventories other visible files as assets in configured folders. Each asset belongs to one group. A file with an individual description counts as **individual**. Otherwise the nearest described folder inside a configured source covers it. Files with neither description count as **undescribed**. Documents always keep their own entries and descriptions. A folder listed manually outside the sources cannot cover a configured subtree.
-
-For example, `1000 assets · 3 individual · 997 covered by folder` means every asset has a description. Only the three exceptions need their own rows under that folder at startup. In an undescribed folder, `240 assets · 5 individual · 235 undescribed` leaves 235 files without a description. The five described files appear in the described group. A nested collection keeps its own count. The [folder outline](#browse-folded-files-and-folders) shows the combined totals.
-
-Use `shift_read(name="map", missing="docs/icons/expired.svg")` or `missing="docs/icons/"` for omitted names. The full map includes individual files. Marks, manual entries and asset rows share a startup allowance of 4,000 characters. Marks needing review come first, then other marks, in numeric order within each group.
-
-For a manual entry, ask whether the label would still help a reader find the answer after it changes. For example, describe `src/payments/retry.ts` as “Payment retry conditions and limits”. A claim like “Retries three times on HTTP 429” can outlive that policy. Shift checks the target when saving the description. Later edits to the file do not flag that description for review. Keep the current rule in the source or in a record with [verifiable evidence](#check-knowledge-against-project-sources).
-
-You can list `src/payments/`, `src/payments/retry/` and `src/payments/retry/check.ts` independently. Each manual entry describes just the named path. Inspect it with ordinary project tools. Adding it grants no file access through Shift and starts no scan of neighboring files. Hidden, excluded, private and linked paths are unavailable. Descriptions live in the private archive. A missing target disappears from the map and can return with the working tree. When you notice an outdated description while working there, correct it using what you verified. Helpers report the path, evidence and suggested wording to main.
-
-At `shift(action="prepare")`, review pending hints and shared marks. Counts of missing document descriptions, individually described assets, folder coverage and uncovered assets come only from the configured Shadow Docs inventory. Files with a pending description have their own review count. The checklist is advisory. Shift does not track file opens for this purpose or require a sweep of the project.
+[Read the latest changes or fetch details missing from startup](map.md#refresh-the-map).
 
 ## Settings
 
-Edit `.shift/settings.toml` to change project settings. For a new project, see [Starting a project](#starting-a-project).
-
-Under `[hints]`, `progress = false` keeps periodic context updates off by default. Set it to `true` for a short estimate every 50,000 tokens of growth. The separate `soft` option controls early shift reminders. See [Hints](hints.md#the-rule).
-
-For board order, case defaults and interface language, see [workspace settings](workspace.md#configure-the-workspace).
+[Edit project settings](shadow-docs.md#settings) for document discovery and reminders.
 
 ### Documentation sources
 
-Set `sources` under `[docs]` in `.shift/settings.toml`. Each item can be a directory or a single UTF-8 document (`.md`, `.mdx` or `.txt`). The default is `["docs"]`. Use `sources = []` to stop automatic discovery and document checks.
-
-```toml
-[docs]
-sources = ["documentation", "README.md"]
-startup_tokens = 12000
-```
-
-With or without sources, the map can list [manual paths](#refresh-the-map) and [local knowledge](#knowledge-and-where-it-goes). Decisions, cases, ideas and saved shifts remain available.
+[Select folders and individual files](shadow-docs.md#documentation-sources).
 
 ### Shadow Docs
 
-Shift builds the map from visible files in the working tree and headings when needed. It checks for changes during use without a background watcher. The conversation keeps its original startup map and receives change notices. Read `shift_read(name="map", full=true)` for the current full map.
-
-An empty map shows the configured sources that this reader can see. For example, `docs/` means Shift maps that folder, not that new documents must go there. A trailing slash marks a folder. An unavailable source is not an empty folder. An explicit empty list leaves documentation outside automatic discovery.
-
-A full session observation can retire a missing file's descriptions, section hints, pins and startup selection. Shift checks for physical absence again before saving. Exclusion, a hidden file, a link or an unreadable source is not proof of deletion. Recreating the file after a confirmed deletion starts with no active hints, even with identical text. Earlier versions remain in private history. A replacement between observations can look like an edit instead.
-
-Switching to a branch without the document does not retire hints saved on another branch. Returning to the original text restores those hints. A staged deletion can be part of a checkout, so Shift waits for a later observation after the index agrees with the commit. Shift also leaves annotations alone when it cannot establish the same working tree and branch. Examples include detached or nested checkouts, hints edited across branches and older annotations without branch information. A project outside Git uses the working tree alone.
-
-Follow the [walkthrough](workflow.md#use-shadow-docs) to find an exclusion rule and leave a shortcut for the next shift. Keep shared facts in the document. Use private hints to explain when to open it. The main agent can call `shift_guide(section="docs")` for examples.
-
-Directory depth and [path exclusions](#exclude-translations-and-other-copies) limit discovery. Shift skips private records, main-only extras and linked files. It requires no frontmatter or summary comments. [Document checks](#check-documents-and-contents-lists) leave source files unchanged. Use `doc_outline` for heading paths and line numbers. For Markdown and MDX, Shift recognizes ATX headings (`#` through `######`) outside fenced code and leading frontmatter. An unnamed heading marks a boundary and has no address. A unique title or a path such as `Users → Refresh` selects a section. For indistinguishable siblings, open their parent or the file.
-
-Files in `[files] always` load in full for main. The separate **Always** group lists readable project files once, outside the Documents budget. Open a listed file with `shift_read(path=…)` or in the [workspace](workspace.md#edit-documentation-and-user-decisions). Private notes such as `.shift/local-notes.md` can still load for main but stay out of this group. These files have no document addresses or private section hints. Worker and Sub sessions cannot open them.
+[Check discovery, access and branch changes](shadow-docs.md#shadow-docs).
 
 ### Check documents and contents lists
 
-Set optional limits under the existing `[docs]` table. For example, `max_lines = 200` warns at 201 lines, counting the contents list and ignoring trailing blank lines. `max_description = 160` warns above 160 characters in the current private description. Omit either key to disable that check. Missing descriptions and hints awaiting review appear separately in `shift_setup`. Warnings after edits and at a shift never block work.
-
-In Shadow Docs, `toc = true` checks existing contents lists against the document's `##` and `###` headings. It never adds or updates a list automatically. Leave it unset or false to skip routine checks. Run `sft docs check` for a read-only audit, including contents lists, local Markdown links and images, fragments in mapped Markdown and MDX, unclosed code fences and ambiguous full heading paths. The audit skips examples in code and treats TXT as plain text. Add `--json` for paths and line numbers. Check custom anchors and site-specific routes in the project's own renderer.
-
-Maintain the contents list as part of the document. Preserve custom links and hand-written items. After an edit, check pending hints with `sft docs review`. To finish an earlier conversion, see [Move from Managed to Shadow Docs](#move-from-managed-to-shadow-docs).
+[Audit links, headings and contents lists](shadow-docs.md#check-documents-and-contents-lists).
 
 ### MDX and plain text
 
-Shift reads MDX as source. It skips multiline JSX attributes, expressions and module declarations when scanning for headings. It never loads components or runs JavaScript. This is a static scan, so check the source for complex syntax. Use line ranges for MDX and text edits. A section inside a component can include the closing JSX tag. Plain text has no automatic headings. Use a virtual section to name lines in a `.txt` file. A literal U+FFFD character is valid. Malformed UTF-8 and NUL make just that file unavailable.
+[Choose an edit range for MDX or TXT](shadow-docs.md#mdx-and-plain-text).
 
 ### Exclude translations and other copies
 
-Set `exclude` under `[docs]` in `.shift/settings.toml`. A literal path excludes that file or directory tree. Patterns start at the project root and are case-sensitive. `*` matches within one name. A whole `**` component matches zero or more directory levels. Other characters are literal.
-
-```toml
-[docs]
-sources = ["docs"]
-exclude = ["docs/draft.md", "docs/fr/", "docs/**/*.de.md", "docs/**/translations/**"]
-```
-
-This keeps `docs/guide.md` and `docs/api/guide.md` while skipping their German copies, the French tree, any translations folder under `docs` and one draft. Use `docs/*.de.md` for direct children only. Check the result with `sft map`. Exclusions take precedence over explicitly listed documents. They leave files and private hints intact. Removing a rule makes matching files eligible again. Update all clients before relying on directory rules or patterns. Older clients match individual paths only.
+[Match excluded paths and file names](shadow-docs.md#exclude-translations-and-other-copies).
 
 ### Short addresses
 
-The agent map groups files by directory. In Shadow Docs a decimal number identifies a document or local knowledge file in this worktree. Append the lowercase code beside a heading, at any depth. For example, `shift_read(ids=["125b", "127c"])` reads two sections in order. Use `doc_outline(id="125")` for the file or `doc_outline(id="125b")` for a subtree. An unavailable address rejects the batch by default. To keep the other results use `shift_read(ids=["125b", "127c"], partial=true)`. For a heading selected by title, use a path and `section` in place of the address. When Git exclusions do not protect the private registry, the map falls back to paths and keeps selective navigation. Refresh the outline or use the existing path forms. Keep paths in shared documentation.
-
-Shift stores issued addresses in private history. Inserting a heading or changing body text preserves the other addresses. Each address requires a unique target and current access. A confirmed removal retires its address. Replacing a section with another of the same name between observations can look like a body edit. File numbers never transfer. A section code can be reused within its file after two more structural changes. Copy any generation suffix in full. An old `125b` cannot open `125b2`. A write returns the revision on the first line and affected addresses below. Other readers receive updates at their next observation.
-
-To find advice that points to a changed section, run `sft docs mentions 125b` with the original ID. The command checks the live destination with shared reader access and searches current and pending private hints across visible Shadow Docs, even outside the startup budget. It returns the target path and line when available. A missing, retired or inaccessible target has the same result (`target: null` in JSON). The search still lists incoming mentions. Check any paths under `unavailable` before treating the list as complete.
-
-Treat each match as a candidate. The words come from a private hint and can include an example or a quoted error. A current hint refers to its own source version. Open the destination and check whether it still supports the recommendation. For declared relationships, check `sft links PATH` and [`sft sources PATH`](#check-knowledge-against-project-sources) separately. Use paths here even if the old ID no longer resolves.
+[Read file numbers, section codes and generations](map.md#short-addresses).
 
 ### Selective startup
 
-For a repetitive reference, changelog or archive, use `shift_record(action="inspect", path=…)` for its navigation revision and choose useful entry points with `shift_record(action="selective", path=…, revision=…, sections=["Users → Refresh", "Recovery"])`. Use unique heading paths or verified virtual titles. Pins remain visible. The startup entry includes a hidden count. The [startup budget](#startup-map-budget) still applies. Open the full outline on demand. To remove the private selection, inspect again and use `shift_record(action="automatic", path=…, revision=…)`. Neither operation edits the source.
+[Choose which headings appear at startup](map.md#selective-startup).
 
 ### Startup map budget
 
-In Shadow Docs, `[docs] startup_tokens` defaults to 12,000 tokens. Use an integer of at least 64. Both visible document groups share one budget, including their headings, links and navigation instructions. Manual paths use the [separate allowance](#refresh-the-map). Knowledge, user decisions, the glossary and other records are separate. Shift measures the joined section with the local o200k_base tokenizer. If unavailable, Shift uses the UTF-8 byte count as a conservative upper bound and labels the estimate in the size report. Changing the setting affects the next start or shift. It leaves the delivered context and change notices intact.
-
-If the map fits, every entry stays intact. Otherwise Shift folds expensive outlines first. A folded book keeps its path, verified description or description status, heading and virtual section counts, and file and outline sizes in characters and tokens when available. Short entries without descriptions may show just a path and heading count in parentheses. Links to knowledge and verified section hints take priority over plain headings. A long source with a short outline can stay open.
-
-Before spending the reserve, Shift can reduce entries to paths alone. It drops small heading counts before size details for large books. When paths still do not fit, **Outside the startup budget** names the remaining files or groups them by folder with counts. A fixed reserve of up to 1,000 tokens pays only for this notice. If even the folders exceed it, the notice gives the total and points to the root. Review noisy roots and suggest better starting points. Check [Context size](workspace.md#read-the-context) for the complete list.
+[Check how folding and the path reserve work](map.md#startup-map-budget).
 
 ### Browse folded files and folders
 
-- Use `doc_outline(path="docs/icons/")` for a folder summary, even when the folder contains only assets. Document totals distinguish described, undescribed, pending and unavailable files. Asset totals separate individual descriptions, folder coverage and missing descriptions. Formats come from file extensions. The summary includes all visible descendants once and shows up to ten formats and ten nested collections. Open a subfolder for its own totals.
-- Use `doc_outline(path="./")` to browse the visible tree. The filter and page select document rows only. Folder totals stay the same. For example, `doc_outline(path="documentation/", filter="token", page=2)` returns the second page of matching paths or descriptions. Folder pages contain up to 50 rows.
-- Use `doc_outline(path)` for a full file outline with line numbers. Supply `page` for 50 rows at a time or `section` for a unique heading and its descendants. Read the text with `shift_read(path, section)`. An explicit read of `map` and the workspace map retain the full outline.
+[Read an outline or filter a folder](map.md#browse-folded-files-and-folders).
 
 ### Private hints and virtual sections
 
-When you work on a large or folded document, explain what it contains and when to open it. Check hints marked for review against the source. Add summaries where they improve navigation. If unrelated topics are hard to find together, suggest separate pages and check links. Keep a single reference or generated file intact and use private navigation. Read-only helpers report gaps to the main session. Missing hints never block a shift.
-
-If the right section was hard to find, **which words did you search for that were missing from the map?** Once you have checked the answer, use those words in a hint. Skip the hint if the heading already suffices.
-
-A file description explains its scope and when to open it. A section hint helps find one passage. Improve only the route that was hard to find. A [shared annotation](#shared-annotations) explains why places belong together. If the connection is already clear, leave it alone.
-
-For example, a test fails only in a group. If the setup and reproduction sections are both easy to find but their relationship is easy to miss, one shared mark can say “Fails only in a group? Compare setup order with the reproduction steps.” If only the reproduction steps were hard to find, improve that hint. Add a mark as well only if the connection still needs explaining.
-
-**If the answer changes tomorrow but this is still the right section, will the hint help someone find it?** Name a symptom or task. Keep distinctive search terms such as `E[42]`. Prefer “Session ends on retry? Check token renewal and reuse.” to “Retrying an old token ends the session.” Leave the current cause and instructions in the source. After an edit, consider new reasons to open the section even if the old hint is still true.
-
-The main agent and workers with edit access can prepare a hint with `shift_record(action="prepare", path="documentation/backend/auth.md", sections=["Users → Refresh"])`. Check the numbered `source` and copy the entire `h-` revision from the same result. Use `shift_record(action="annotate", path=…, revision=…, section="Users → Refresh", replacement=…)`. The revision covers the returned ranges, including nested sections and passages entirely inside them. To save a description with this revision, include a nonempty named section hint in the same target. For a description alone, prepare with just the path.
-
-If you intend to annotate, start with `prepare` instead of reading the same sections twice. Even for one heading, pass `sections` as a list. If you have a short address, use the path and full heading from `shift_read` or `doc_outline`.
-
-- **You know the targets.** List them together, including nested headings: `sections=["Users", "Users → Refresh"]`. Shift returns the overlapping text once and reports both hints. Preparing just `Users` covers the nested text but may not show the hint for `Refresh`.
-- **You notice another target later.** If you still have its complete, current source from the preparation and need only its hint details, use `shift_record(action="inspect", path="docs/auth.md", sections=["Users → Refresh"])`. Use the original covering `h-` to save, not the inspection's `a-`. Inspecting does not refresh a stale preparation. Prepare again if the target is outside the range, the source is missing or the context is incomplete. Resolve any ambiguous heading or missing dependency before saving.
-- **You need only the file description.** Prepare with the path alone. Compare the current purpose with `previousDescription` when a change needs review.
-
-Before replacing a hint, check `summary` or the `unverified` wording and the reason for review. Keep useful search terms from the old hint. For example, if a section still helps recover a renamed heading, keep that route when adding a symptom about a missing link. Save related hints together in one request.
-
-Use `shift_read` for mapped documents and named records. `shift_record(action="confirm")` checks a named mechanism, not a document hint.
-
-Each named section can have up to 4,096 lines and 262,144 UTF-16 units, including the heading and internal line breaks normalized to LF. Shift checks sections separately before combining ranges. If a section is too large, `prepare` returns the size and limit instead of source or revision for that file. Choose smaller headings with `doc_outline`. To read the entire parent for nested hints or pins, explicitly set `allowLarge=true` with `sections` on the request or its target. This does not raise the limit for a saved passage.
-
-Prepare again after a save or conflict. Changes elsewhere in the file also invalidate the preparation. The revision ties the write to the response Shift formed. It cannot prove the host displayed every line or the reader understood it. A save receipt, a numbered source edit revision and an inspection alone cannot authorize a new hint. Do not use manual CLI confirmation to bypass a failed preparation.
-
-Use `shift_record(action="prepare", path="docs/guide.md")` for the description alone. This returns the description, its review state and previous text when pending, counts and a revision without sending the source. Save with `action="annotate"`, the path, revision and `replacement` alone. In a batch give just the path for that target and save one description hint. This revision cannot authorize changes to sections, pins or heading selection.
-
-For a planned description, prepare before reading the file with your usual tools. A change to the file or hints after preparation invalidates the revision. If you read first, the revision cannot detect a change before preparation. Reopen the current source when the purpose may have changed or you only know it from a handover. If you already know the document, you can save without reading it again.
-
-When you already know the document, prepare just the named sections. The response includes the current or pending file description. To update it with a section hint, include one hint without a section in the same batch target. A description alone still uses path-only preparation. Every section you change must be covered by the prepared ranges.
-
-Use `shift_record(action="prepare", path="docs/guide.md", full=true)` for the entire numbered source. Choose either `full=true` or `sections` on each request or batch target.
-
-Use `shift_record(action="inspect", path=…)` for the description, navigation revision (`a-`), counts and pending hints without the source. With `inspect` or `prepare`, pass `sections` for just those entries and file-wide counts, including `counts.review`. For all sections and earlier hints use `inspect` with `details=true` on a single document, or add `details=true` to a full preparation. Only current checked hints belong in the map.
-
-An inspection revision still works for [startup selection](#selective-startup) and removal. Use an empty replacement to clear a hint. If a heading disappeared, use its full title from the review list.
-
-Prepare several documents with `shift_record(action="prepare", targets=[{path:"docs/auth.md",sections:["Users → Refresh"]},{path:"docs/recovery.txt",full:true}])`. Each result gives the requested preparation and revision or a file error. Save a description and several hints with one revision per file.
-
-For one hint use `replacement`. For a batch, put `hints` inside each entry of `targets`, even for a single file. A top-level `hints` or `ids` passed to `shift_record` is invalid. If Shift rejects the arguments before saving, correct the request and reuse the preparation only if the source and hints are still current.
-
-```json
-{
-  "action": "annotate",
-  "targets": [
-    {"path":"docs/auth.md","revision":"h-…","hints":[
-      {"replacement":"Check session renewal."},
-      {"section":"Users → Refresh","replacement":"Find token expiry rules."}
-    ]},
-    {"path":"docs/recovery.txt","revision":"h-…","hints":[
-      {"section":"Retry","lines":"7-12","replacement":"Check recovery limits."}
-    ]}
-  ]
-}
-```
-
-Use each section and description once per file. A failed hint leaves that file's entire selection unchanged. Other files can still succeed. Check the [individual results](#layout). Keep pinning, startup selection and mechanism checks separate.
-
-To name a passage in plain text, prepare with `full=true` and pass a unique title and inclusive lines. For example, use `shift_record(action="annotate", path="documentation/manual.txt", revision=…, section="Token renewal", lines="7-12", replacement="Check before changing expiry.")`. The same title works in the map, outline, web reader and `shift_read`. Use the current lines and an empty replacement to keep just the title. Use `lines="remove"` and an empty replacement to delete the virtual section. For a source edit, use the [document revision](#layout) from a numbered read. If the edit moves lines, refresh the numbers before another edit or annotation.
+[Prepare and save descriptions or name a passage](document-hints.md#private-hints-and-virtual-sections).
 
 ### Review a changed hint
 
-After a source edit, run `shift_record(action="inspect", path=…)` again. A file description covers the entire version. A section hint can stay verified when a passage moves.
-
-Inspection reports the location (`exact`, `moved`, `changed`, `ambiguous` or `missing`) and hint state (`verified`, `empty` or `review`). Exact passages can survive line shifts and CRLF changes when their context and referenced definitions still match. A moved virtual passage needs at least one matching neighbor from the original selection. Without one, the only surviving copy could be an old example. Check the proposed lines before using the advice. A changed value, negation or link destination needs review. Each recipient gets a notice when a hint enters or leaves review. A fresh Shadow Docs map shows pending counts beside the affected files. If the budget hides details, use `shift_read(name="map", full=true)` to find the files. A child without Shift tools can report the pending review to the main agent. Reading a passage does not clear its review. Open `doc_outline` for the reason and any candidate lines. A `candidate` only suggests where to look. A virtual section under review cannot be read by name. Prepare the whole file to check its current lines. A real heading remains readable when its summary needs review. Use the prepared revision to [annotate](#private-hints-and-virtual-sections) or [pin](#pin-a-passage) the checked passage again. Ambiguous or missing passages never redirect a read. Returning to a previously annotated version restores its hints in the same tree. A restore elsewhere requires review. Identical text can have a different purpose on another branch.
-
-Use `sft docs review` for all visible documents or `sft docs review docs/guide.md` for one. If a useful hint disappeared from the map, try `sft docs review --search "retry delay"`. This matches a literal phrase in pending titles and previous advice, ignoring case. It does not search the current source or older history. The `previous` field is **unverified advice**, not a quotation from the current document. Open the source before using it.
-
-Inspection and CLI review include `checks` on pending section hints without needing the earlier file:
-
-- `text` and `dependencies` compare the section and its recorded context separately. Dependencies include the heading path and referenced definitions, not external code. Missing or ambiguous ranges and suggestions for virtual passages give `unknown`. A legacy hint with no anchor reports `baseline: unknown`.
-- `neighbors: changed` means the passage no longer matches its saved surroundings. A short answer between blank lines can need review even if only another section changed. With no saved neighbors to compare, it reports `neighbors: unknown`.
-- `extraLines` means removing one group of `count` consecutive lines would reproduce the saved section text. `within` gives the inclusive line range to read. It can be wider than the group when repeated lines allow several placements. Check whether the addition changes the advice, even if the old words all survived.
-- One addition can explain several nested hints. Shift checks each section against its own saved text fingerprint. `insertion: limit` means the search could not run to completion. Try just the section of interest or request it together with a smaller changed subsection.
-- `wrapping: equivalent` means the same section matched after joining soft line breaks in plain Markdown paragraphs. Other lines and recorded dependencies must still match. New section hints can keep a private fingerprint for this check, not a copy of the text. An older hint may lack that fingerprint. Changes elsewhere in the file need not prevent this local match.
-
-When `text` matches but `dependencies` changed, check the heading context, code blocks and referenced definitions. For example, `[steps]: local.md` can change to `[steps]: ci.md` outside the section. For a single unambiguous Markdown reference, a scoped preparation can show the current external `definition` with line numbers. Long definitions show only the range. This context does not extend the writable range. Check the current destination before repeating advice that depends on it.
-
-These optional clues do not confirm a hint, move its baseline or put it back on the map. An absent clue proves nothing. You can still review the current source and update the hint normally.
-
-To measure a change, supply the **complete earlier file** that the hint was saved against. Shift does not keep that file for you. Use a local copy or pipe the original bytes with `--from -`.
-
-```sh
-sft docs review docs/guide.md --from earlier.md --json
-```
-
-Compare `previousLines` with `candidate`. Each pending hint has its own baseline, even in one file. A missing baseline in an older record, a mismatch, a missing range or a comparison limit gives `change.unavailable`, not zero. A file description compares the entire text, including the final newline. Section comparisons use the same line ranges and CRLF normalization as the anchors. For a virtual passage the measurement describes a candidate only. The report does not store the supplied text or change the map.
-
-- `tokenEdits` counts insertions, deletions and replacements in order. `tokenChangePercent` divides that distance by the longer token count and multiplies by 100. Words, numbers and punctuation count; whitespace does not. Check `textChanged` and `dependenciesChanged` separately.
-- `shingles.jaccard` compares the distinct overlapping nine-token sequences, from 0 to 1. Short passages omit it. Reordering or dropping repeated paragraphs can leave this score at 1. Neither score verifies advice.
-- Comparisons accept files up to 1,048,576 UTF-16 units each, passages up to 262,144 each and a combined passage budget of 1,048,576 per report. If the differing token spans multiply to more than one million, the edit distance and percentage are `null`.
-
-If `change.reflow` is true, the only change was soft line wrapping in a single plain Markdown paragraph under a heading. To carry forward the existing hint, use its full heading path and the revision from that preview:
-
-```sh
-sft docs confirm docs/guide.md --from earlier.md --reflow 'Guide → Setup' --revision REV
-```
-
-This rechecks both versions and confirms only that hint. It cannot confirm a file description, virtual passage, pin, MDX or plain text file. Review changes to wording, markup, code, references and other paragraphs manually.
+[Compare earlier text and check a reflow](document-hints.md#review-a-changed-hint).
 
 ### Confirm several hints
 
-Run `sft docs review --json` for pending entries with prior text, reasons, candidate lines when available and a navigation revision per file. An empty title denotes the description. Read the current sources and select only entries you verified. Pass a JSON array to `sft docs confirm --from FILE` or pipe it with `--from -`. Use one object per file.
-
-```json
-[{"path":"docs/auth.md","revision":"a-...","description":"Check session renewal.","sections":[{"title":"Users → Refresh","summary":"Check token expiry."}]}]
-```
-
-Use the exact title. For virtual sections and pins, include current inclusive `"lines":"7-12"` and a `summary` string, possibly empty. A pin stays pinned. Resolve ambiguous matches separately. Omitted entries stay pending. Shift checks the settings, source and annotations again and saves each file's selection together without editing the source. A conflict leaves that selection unchanged and returns a nonzero exit status. Check `confirmed` and `conflicts`, reread the affected files and submit only outstanding work.
+[Review selected hints with a single file revision](document-hints.md#confirm-several-hints).
 
 ### Pin a passage
 
-Check the numbered source from `shift_record(action="prepare", path=…, full=true)`. Use its revision in `shift_record(action="pin", path="documentation/manual.md", revision=…, section="Recovery rule", lines="7-8")` with a unique virtual title. The map shows the verified lines from the working tree. Pin only short rules needed on every task. The startup map keeps pins ahead of other hints and reports if even the paths and pins cannot fit together. Read the full map for omitted pins. The `max_pinned` setting warns about their combined length without removing them. Shift keeps the anchor private and leaves the file untouched. An optional `replacement` supplies a short outline hint. Check the location with `doc_outline` or `inspect`. If the passage changes or becomes ambiguous, check the source and pin it again. To keep the virtual section without pinning it, use `annotate` with its current lines and a summary. To delete it, use `annotate` with `lines="remove"` and an empty replacement.
+[Keep a quotation on the map](document-hints.md#pin-a-passage).
 
 ### Move from Managed to Shadow Docs
 
-Use the [Shift 0.86.0 CLI and conversion instructions](https://github.com/iiiokojiadbi/shift/blob/shift--v0.86.0/docs/records.md#move-from-managed-to-shadow-docs) for this one-time operation. That release includes the import, summary cleanup and contents list commands. Finish the conversion before upgrading. Projects already using Shadow Docs can keep their existing hints, archived pages and pins.
-
-1. Pause all writers and back up the checkout and private records together. Rehearse on a copy. Use a separate installation of the old CLI so other projects keep their installed version.
-2. Check the source list. Keep private roots such as `.shift/docs` private. Stop if they are still needed on the map. Check which additional MDX, text files and assets a folder would expose. An explicitly empty list should stay empty.
-3. Review the preview before applying its revision. Preserve public metadata, pins, warnings and manual contents lists. Shadow Docs can check lists but never updates them automatically.
-4. Compare the full map and both startup maps, open representative sections and review links and pending hints. If interrupted, use the same release to preview again. For rollback restore the complete backup. Reverting the settings alone cannot restore removed comments.
+[Find the last importer and check a converted copy](upgrade.md#move-from-managed-to-shadow-docs).
 
 ### Settings upgrades and defaults
 
-A new project starts at `schema_version = 4`. Omitted keys use current defaults. Startup never adds defaults or deletes unfamiliar entries. Invalid settings, unknown keys and incompatible versions leave the project disabled until the file is corrected.
-
-An existing project without settings needs explicit review. Use the [upgrade procedure](#upgrading-an-existing-project) before starting a new client. Do not change the version number alone.
-
-Shift keeps `.shift/` out of project Git through the local exclude file. [Private backups](#private-memory-versions) use a separate repository.
+[Check missing keys and version compatibility](shadow-docs.md#settings-upgrades-and-defaults).
 
 ## Saved shifts
 
-After saving the letter, call `shift(after="wait", review="updated")` if you changed reviewed material and need user input. See [the shift loop](concept.md#the-loop) for the other cases. The tool reads the current working letter automatically. A missing or invalid working letter stops the shift.
+[Restore a letter or inspect a retained shift](project-memory.md#saved-shifts).
 
-The opening paragraph of “Where I am” supplies the history description. In two or three sentences (up to 400 characters), give the task, result and key decision. Put transient details such as running processes in later paragraphs and the next action in “Next”. Treat prior descriptions and letters as history when restoring a shift. Following paragraphs and block elements stay in the full letter. A restore includes the current opening once in that letter and preceding history according to the project settings.
+## Earlier release notes
 
-An explicit restore picks the letter waiting for that chat, even if another chat saved a newer shift. With no waiting letter it picks the latest saved shift in the project, which can be unfinished. Check the outcome before continuing.
+These headings preserve links from older versions of the [changelog](../CHANGELOG.md). Check the release that wrote your records before following its commands.
 
-If the first user message in a new main chat arrives without a restore or local delivery, Shift can offer the most recent completed shift by ID. It must still be waiting in another chat with an explicit `after: wait`. A more recent completion rules out all older offers, even if that completion is later deleted. No letter text enters the hint.
+### Choose the glossary location
 
-Use `shift_history(action="take", id="…")` to read that letter alongside the current board. The archive checks the exact ID and records this read once per receiving chat in one transaction. It leaves the original wait and delivery receipt alone. A concurrent change can invalidate the offer. If the response was lost, use `read` with that ID while the snapshot is retained. Reconcile Next with the current board and the user's latest request.
+Older releases offered a project glossary. Current projects keep the glossary in SQLite. For an existing exported copy, [review the project and compare the copies](upgrade.md#review-the-project-first) before conversion.
 
-`shift_history` lists retained IDs, including unsuccessful attempts. Each page reads up to 50 entries. On pages with multiple entries, each header shows the position on that page, such as `[2/5]`. Pass its oldest ID as `before` for the preceding page. Use `shift_history(action="read", id="…", name="board")` for a saved record. The default is `letter`; `about` and `settings` select metadata and configuration. Use `compare` with two retained IDs in either order, `export` to retrieve the ID and `records` keyed by name as JSON, or `search` with text to find saved shift records. `delete` removes an eligible shift.
+### USER.md, GLOSSARY.md, SHIFT.md
 
-Acceptance saves the letter and records before the harness lets go. The file list stays fixed from then on. Use `sft history ID` or `shift_history` for these records. The [Shifts view](workspace.md#read-the-context) shows the startup context that the adapter prepared separately. Shift records the outcome and available token counts before and after the shift in `about`, alongside the agent’s `review` value. The host keeps its own digest. Old snapshots keep their original files. Use the preserved copy with its matching release for earlier formats.
-
-A single transaction records completion, protects waiting letters and rotates the oldest completed shifts. The history window holds ten completed shifts by default. When shift 11 completes, the window contains shifts 2 through 11. The agent receives letter 11 in full and short descriptions of shifts 2 through 10, oldest first. Their full records can be opened by ID. Set `[history] full = 2` and `brief = 18` to retain twenty shifts. After shift 21, descriptions 2 through 19 appear first, followed by the full text of letter 20 as historical context, then the current letter 21. Only the current board and session records are delivered. Only completed shifts fill earlier full and brief slots. With a short history the most recent available letters fill the full slots first. An explicit wait expires when a full window of later shifts has completed. The first window after upgrade also protects preexisting waits. Time spent idle, failed attempts and acknowledgments do not advance the grace period. Before expiry the returning chat receives its own letter with a caution if other shifts have completed. After expiry it receives a short notice once. Expiry never counts as delivery and never deletes a working letter.
-
-Pending and unsettled shifts, unconfirmed continuations and waits with an unknown mode stay protected from automatic rotation. Only the user should [discard an interrupted snapshot](workspace.md#read-the-context), after stopping the original session. Identical record contents share a SHA-256 key. Every retained snapshot names all its contents, so deleting a shift leaves the others independently readable. If settings cannot be read, including when a parent directory denies access, settlement and delivery receipts still succeed with rotation deferred. Rotation resumes at the next completion or receipt with valid settings. Freed database pages are reused for future writes.
-
-To transfer a project, stop writers and copy the whole `.shift/` directory along with any project files selected by settings. The next session restores the saved letter. Use `sft case list` to open the transferred case board. Diverged copies have independent histories.
+For current record names, decision budgets and glossary entries, see [Decisions, glossary and map](project-memory.md#decisions-glossary-and-map). For updates during a session, see [change notices](project-memory.md#change-notices-and-the-document-cache).
 
 ## What the mod refuses
 
@@ -771,4 +220,4 @@ A submission with `letter`, `about` or `action="execute"` is refused before acce
 
 Before saving a letter, Shift checks its four sections, the board, user rules, glossary, knowledge files, settings and git exclusion. A refusal identifies the affected record. The archive compares the snapshot with the same chat's last completed shift to detect unchanged work. A failed attempt can be retried. `shift_setup` checks the current project records on demand.
 
-Shift checks changed records individually during work. It uses database revisions or file modification stamps to identify candidates, then compares fingerprints to skip unchanged text. A validation warning names the record and the problem so the agent can finish an edit in several steps. Checks across records run before the shift. [Change notices](#decisions-glossary-and-map) separately tell each session which sources to reread, including when the author of an edit is unknown.
+Shift checks changed records individually during work. It uses database revisions or file modification stamps to identify candidates, then compares fingerprints to skip unchanged text. A validation warning names the record and the problem so the agent can finish an edit in several steps. Checks across records run before the shift. [Change notices](project-memory.md#decisions-glossary-and-map) separately tell each session which sources to reread, including when the author of an edit is unknown.

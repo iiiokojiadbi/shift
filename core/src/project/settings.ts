@@ -206,7 +206,7 @@ function slot(settings: Settings, { at }: Key): [Record<string, unknown>, string
 export type ParsedSettings = { settings: Settings; set: ReadonlySet<string> }
 
 export const SETTINGS_SCHEMA = 4
-export const INCOMPATIBLE_SETTINGS = `${SETTINGS} requires an explicit upgrade. Back up the project and follow https://github.com/iiiokojiadbi/shift/blob/main/docs/records.md#upgrading-an-existing-project`
+export const INCOMPATIBLE_SETTINGS = `${SETTINGS} requires an explicit upgrade. Back up the project and follow https://github.com/iiiokojiadbi/shift/blob/main/docs/upgrade.md#upgrading-an-existing-project`
 
 const EXAMPLES: Record<string, string> = {
   knowledge: '"local"',

@@ -1,0 +1,15 @@
+# Prompt cache checks
+
+Run these checks when the structure, order, role selection or delivery of model input changes. This includes template substitutions, injected records, tool lists and schemas, changes to earlier messages, and hooks that restore or replace history. For a literal wording change inside an existing block, check the rendered instructions and role boundaries with the [verification plan](development.md#commands). For shared code, check every host that uses it. Exercise each affected role in its own conversation.
+
+**Preserve the request prefix within the same history.** Once a host has delivered a session block, leave it in place. Append changing values such as counts, reminders and record updates to new input. For example, when another editor renames a visible heading, append one notice and keep the original map intact.
+
+1. **Capture four turns.** Use the candidate build in an isolated profile with a local model fixture. Capture the actual outgoing requests. Keep the model, role, permissions and settings fixed. Match tool results by call ID and exclude unrelated title and prediction requests.
+2. **Verify the first request.** Check for a unique marker in the expected block and verify the role instructions. Put a second marker in a main-only rule and check that it is absent from the worker and child blocks. A shared server can ignore the role in its launch environment.
+3. **Compare turns one and two.** Verify that the instructions, ordered tool definitions and any exposed cache key stay identical. The previous input must be an exact prefix of the next input, including whitespace, message order and tool results. Compare the fields as sent, without trimming or sorting.
+4. **Trigger the changed code.** After turn two, edit a visible rule or mapped section externally, or trigger the substitution under test. On turn three, repeat the prefix comparison and verify the expected new value or notice in the appended input. On turn four, check the prefix again and verify that no second notice was appended. Earlier notices remain in the history.
+5. **Exercise the affected history transitions.** Resume a saved conversation with its history intact and verify the same prefix. After a confirmed history replacement, check that the current role receives its permitted context once and use the first new request as the next baseline. A restart alone does not establish a new history.
+
+Report the host, role, tested transition and result. For a mismatch, identify the first differing field. If the host itself varies a field, repeat the scenario on the previous build to isolate the cause. Fix unexpected prefix changes and add a regression test before merging. A rendered map or transcript alone cannot establish what the client sent. A stable prefix is a prerequisite for reuse. Actual cache hits require separate runtime measurements.
+
+See [How a shift runs](architecture.md#how-a-shift-runs) for replacement outcomes and [adapter slots](adapters.md#slots) for the delivery path.

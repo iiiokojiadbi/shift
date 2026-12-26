@@ -4150,7 +4150,7 @@ test('mark review stays scoped and missing map reads follow explicit places once
 }, 30000)
 
 test('documented knowledge is discoverable on a fresh map independently of project sources', async () => {
-  const page = await readFile(join(import.meta.dir, '../../../docs/records.md'), 'utf8')
+  const page = await readFile(join(import.meta.dir, '../../../docs/knowledge.md'), 'utf8')
   const sample = (name: string) => {
     const start = page.indexOf('**`' + name + '`**')
     expect(start).toBeGreaterThan(0)

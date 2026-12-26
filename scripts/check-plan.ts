@@ -6,7 +6,15 @@ export const manifests = [
   'adapters/codex/plugin/.codex-plugin/plugin.json',
 ]
 
-export const suites = ['suite:codex', 'suite:workspace', 'suite:core', 'test:archive', 'suite:claude-code', 'suite:npm'] as const
+export const suites = [
+  'test:links',
+  'suite:codex',
+  'suite:workspace',
+  'suite:core',
+  'test:archive',
+  'suite:claude-code',
+  'suite:npm',
+] as const
 export const full = ['check', 'typecheck', ...suites, 'validate:plugin'] as const
 const focused = {
   documentation: ['workspace/test/documentation.test.mjs'],
@@ -45,11 +53,17 @@ export function plan(changes: Change[]) {
   for (const { path, before, after } of changes) {
     if (path === 'CHANGELOG.md' || manifests.includes(path)) {
       add('check', 'validate:plugin')
-      if (path === 'CHANGELOG.md') continue
+      if (path === 'CHANGELOG.md') {
+        add('test:links')
+        continue
+      }
       if (!before || !after || withoutVersion(before, JSON.parse(before).version) !== withoutVersion(after, JSON.parse(after).version))
         return { jobs: full, reason: path + ' changed beyond the version' }
-    } else if (path === 'AGENTS.md' || (path.startsWith('docs/') && path.endsWith('.md') && path !== 'docs/records.md')) {
-      add('documentation')
+    } else if (
+      path === 'AGENTS.md' ||
+      (path.startsWith('docs/') && path.endsWith('.md') && path !== 'docs/upgrade.md' && path !== 'docs/knowledge.md')
+    ) {
+      add('test:links', 'documentation')
     } else if (
       path === 'core/test/tools.test.ts' ||
       (path === 'core/src/texts/user.ts' && before && after && wordingShape(before) === wordingShape(after))

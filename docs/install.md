@@ -62,7 +62,7 @@ Update with `pi update npm:@iiiokojiadbi/shift`.
 omp install @iiiokojiadbi/shift
 ```
 
-Reopen the terminal and ask the agent for `shift_status` in a started project. The main terminal should report level 3 with OMP 19.6.1 and a package with `omp.ts` registered as its OMP extension. Earlier Shift packages may offer only memory or load the pi extension. See [OMP capabilities](adapters.md#oh-my-pi-omp).
+Reopen the terminal and ask the agent for `shift_status` in a started project. The main terminal should report level 3 with OMP 19.6.1 and a package with `omp.ts` registered as its OMP extension. Earlier Shift packages may offer only memory or load the pi extension. See [OMP capabilities](adapter-omp.md#oh-my-pi-omp).
 
 ### opencode
 
@@ -78,10 +78,10 @@ Install or update separately with `npm install -g @iiiokojiadbi/shift@latest`. R
 
 ## Upgrade an existing project
 
-If Shift reports an incompatible settings schema, open [Upgrading an existing project](records.md#upgrading-an-existing-project) for the version you are installing. An incompatible project cannot serve the in-session migration guide.
+If Shift reports an incompatible settings schema, open [Upgrading an existing project](upgrade.md#upgrading-an-existing-project) for the version you are installing. An incompatible project cannot serve the in-session migration guide.
 
-1. With **0.86.0**, run `shift_setup(section="migration")` on the original project, check both startup maps and finish pending shifts, drafts and backup publication. Complete any [earlier conversions](records.md#upgrade-the-archive). Stop all writers. Preserve an independent full snapshot, the workspace catalog, backup configuration and matching clients.
-2. With **the target source checkout**, follow the [offline procedure](records.md#update-the-installed-plugin) on a disposable copy. Check its private Git registration first. Save the approved plan revision and select the exact export in the settings preview before replacing the database. Keep both revisions outside the project. Settings rollback alone cannot restore an earlier archive.
+1. With **0.86.0**, run `shift_setup(section="migration")` on the original project, check both startup maps and finish pending shifts, drafts and backup publication. Complete any [earlier conversions](upgrade.md#upgrade-the-archive). Stop all writers. Preserve an independent full snapshot, the workspace catalog, backup configuration and matching clients.
+2. With **the target source checkout**, follow the [offline procedure](upgrade.md#update-the-installed-plugin) on a disposable copy. Check its private Git registration first. Save the approved plan revision and select the exact export in the settings preview before replacing the database. Keep both revisions outside the project. Settings rollback alone cannot restore an earlier archive.
 3. With **the target CLI**, compare the maps and working records. Restore a separate local backup of the rehearsal in a third directory. Repeat the transition at the original path with fresh revisions. Update all clients together and start fresh histories. Verify the glossary, decisions, private letters and registration before resuming work.
 
 After the transition, `shift_guide(section="migration")` shows the bundled procedure. New `shift` calls require `after` and `review`.

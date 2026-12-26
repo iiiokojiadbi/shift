@@ -13,6 +13,7 @@
     "verify": "bun scripts/verify.ts",
     "test": "bun scripts/verify.ts --tests",
     "test:core": "bun run build:guide && bun run suite:core",
+    "test:links": "bun test --isolate scripts/document-links.test.mjs",
     "suite:core": "bun test --isolate core/test",
     "test:npm": "bun run build && bun run suite:npm",
     "test:claude-code": "bun run build && bun run suite:claude-code",
