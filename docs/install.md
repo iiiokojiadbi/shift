@@ -78,6 +78,11 @@ Install or update separately with `npm install -g @iiiokojiadbi/shift@latest`. R
 
 ## Upgrade an existing project
 
+**Choose which chat to open after updating.** Check the [release notes](../CHANGELOG.md) for every version you cross. Finish any pending shift and confirm that its letter arrived before closing the client.
+
+- **Compatible update.** If the project's settings and records still work and no upgrade step requires a fresh history, reopen the updated client and resume the same chat. Check `shift_status` and read a familiar record. Earlier messages keep the instructions delivered at the time. Use `shift_guide()` for the current rules.
+- **Incompatible transition.** When moving from settings schema 3 to 4, complete the conversion below, update all clients and start a new chat in each. A restart that automatically resumes the old chat keeps its earlier instructions and record names. In the new chat, check the map and board before continuing. Keep the old chat for reference.
+
 If Shift reports an incompatible settings schema, open [Upgrading an existing project](upgrade.md#upgrading-an-existing-project) for the version you are installing. An incompatible project cannot serve the in-session migration guide.
 
 1. With **0.86.0**, run `shift_setup(section="migration")` on the original project, check both startup maps and finish pending shifts, drafts and backup publication. Complete any [earlier conversions](upgrade.md#upgrade-the-archive). Stop all writers. Preserve an independent full snapshot, the workspace catalog, backup configuration and matching clients.
