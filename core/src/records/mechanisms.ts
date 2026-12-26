@@ -6,7 +6,7 @@ import type { Project } from '../project/load'
 import { keepRecordsOut } from '../project/privacy'
 import { annotationNotice } from './annotations'
 import { agentName, recordFile } from './names'
-import { startRoute } from './source-map'
+import { startRoutes } from './source-map'
 import {
   existingBinding,
   hasSourceProof,
@@ -76,8 +76,12 @@ export async function readNotice(
   if (!isMechanism(path))
     return { marks, sources, advice: path.startsWith(KNOWLEDGE + '/') ? await linkNotice(project, path, text, range, worker) : '' }
   const status: MechanismStatus = rows ? await mechanismStatus(project, path, text, rows) : ({ state: 'unknown' } as const)
-  const route = rows && !range && single ? startRoute(rows.find(row => !row.section)) : ''
-  if (route) sources.points = sources.points.filter(item => item.section).slice(0, 2)
+  const starts = rows && !range && single ? startRoutes(rows.find(row => !row.section)) : undefined
+  const route = starts?.text
+  if (starts) {
+    sources.offered = starts.keys.size
+    sources.points = sources.points.filter(item => item.section && !starts.keys.has(item.key))
+  }
   if (status.state === 'match') return { marks, sources, route, advice: '' }
   const issues = [
     status.changed?.length && `Changed: ${status.changed.join(', ')}`,

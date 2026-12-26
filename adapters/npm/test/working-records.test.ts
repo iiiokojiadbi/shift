@@ -5306,11 +5306,9 @@ test('a sixth implementation remains checked, a registry covers additions and on
   const read = () => readMechanism(root, { sources: 'map' }, true)
   const out = await read()
   expect(out).toContain('host6.ts')
-  const next = out.match(/Next: .*sources="([^"]+)"/)![1]!
-  expect(await readMechanism(root, { sources: next }, true)).toContain('Adapter 6')
-  await expect(readMechanism(root, { sources: next, query: 'Adapter' })).rejects.toThrow('changed')
+  expect(out).toContain('Adapter 6')
+  expect(out).not.toContain('Next:')
   await writeFile(join(root, 'host6.ts'), 'export function ack(){return false}')
-  await expect(readMechanism(root, { sources: next })).rejects.toThrow('changed')
   expect(await read()).toContain('Adapter 6 [changed]')
   await writeFile(join(root, 'host6.ts'), 'export function ack(){return true}')
   expect(await readMechanism(root, { sources: 'map', query: 'unknown' }, true)).toContain('No matches')
@@ -5541,4 +5539,175 @@ test('recheck pairs simultaneous moves with original places when ranges cross fo
     expect(row?.state).toBe('match')
     expect(row?.sources.map(target => target.currentLines)).toEqual(routeOnly ? ['5', '8'] : ['5', '8', '8'])
   }
+}, 15000)
+
+test('a whole mechanism offers the chosen selectors after the explanation and resolves the chosen body', async () => {
+  const root = await scratch('choose-start')
+  await begin(root)
+  const name = mechanismName
+  const path = 'src.ts'
+  await applyText(root, name, mechanism.replace(' — deliver', ' — release, accept and retry'))
+  await writeFile(
+    join(root, path),
+    ['release', 'accept', 'retry', 'other'].map(symbol => 'export function ' + symbol + '(){return "' + symbol + '"}').join('\n'),
+  )
+  const draft = { action: 'bind', name, reason: 'One receipt per request.' }
+  const choices = [
+    { path, symbol: 'release', focus: true, note: 'Start accepting work' },
+    { path, symbol: 'accept', focus: true, note: 'Save receipt' },
+    { path, symbol: 'retry', focus: true, note: 'Read a saved ID' },
+  ]
+  await publishBinding(root, { ...draft, sources: [{ path }, ...choices] })
+  await publishBinding(root, { ...draft, section: 'Delivery → Flow', sources: [choices[1], { path, symbol: 'other', focus: true }] })
+  await publishBinding(root, { action: 'extract', name })
+  const result = await readMechanism(root, {}, true)
+  expect(result).not.toContain('release, accept and retry')
+  expect(result.indexOf('Start accepting work')).toBeGreaterThan(result.indexOf('## Verification'))
+  expect(result.match(/Save receipt/g)).toHaveLength(1)
+  expect(result).not.toContain('src.ts L4')
+  const calls = [...result.matchAll(/shift_read\(name="mechanism:delivery", sources="([^"]+)"\)/g)]
+  expect(calls).toHaveLength(3)
+  for (const [i, item] of calls.entries()) {
+    const body = await readMechanism(root, { sources: item[1] }, true)
+    expect(body).toContain('function ' + choices[i]!.symbol + '()')
+    expect(body.match(/function /g)).toHaveLength(1)
+  }
+  const browse = await readMechanism(root, { sources: 'map' }, true)
+  expect(browse).toContain('Open: ' + calls[0]![0])
+  const map = await readMechanism(root, { sources: 'map', query: 'ACCEPT' }, true)
+  expect(map).toContain('3 hits')
+  expect(map).toContain('src.ts · release, accept and retry')
+  expect(map).toContain('Open: ' + calls[1]![0])
+  const partial = await readMechanism(root, { sources: 'map', query: 'src.ts accept unknown' }, true)
+  expect(partial).toContain('No phrase match')
+  expect(partial).toContain('Open: ' + calls[1]![0])
+  expect(await readMechanism(root, { numbered: true })).not.toContain('Shadow Code')
+  await writeFile(join(root, path), 'export function retry(){return false}')
+  const stale = await readMechanism(root)
+  expect(stale).toContain('Recheck')
+  expect(stale).toContain('Review sources')
+  expect(stale).not.toContain('sources="' + calls[2]![1] + '"')
+  expect(await readMechanism(root, { sources: calls[2]![1] })).not.toContain('return false')
+}, 15000)
+
+test('source searches fall back to distinct words only when a phrase misses, without upgrading the evidence', async () => {
+  const root = await scratch('source-search')
+  await begin(root)
+  const name = mechanismName
+  await applyText(root, name, flowOnly)
+  const path = 'src.ts'
+  const sources = [
+    { path, symbol: 'publish', note: 'Private access to an unrelated document', focus: true },
+    { path, symbol: 'missing', note: 'Report a missing file' },
+    { path, symbol: 'checkout', note: 'Check missing documents across branches' },
+    { path, symbol: 'unrelated' },
+  ]
+  await writeFile(join(root, path), sources.map(s => 'export function ' + s.symbol + '(){}').join('\n'))
+  await publishBinding(root, { name, action: 'bind', reason: 'Track document changes.', sources })
+  const search = (query: string) => readMechanism(root, { sources: 'map', query }, true)
+  const phrase = await search('missing document')
+  expect(phrase).toContain('1 hit')
+  expect(phrase).not.toContain('No phrase match')
+  await writeFile(join(root, path), 'export function checkout(){}')
+  const result = await search('src.ts private private hints MISSING document deletion')
+  expect(result).toContain('review ·')
+  expect(result).toContain('4 hits')
+  expect(result).toContain('No phrase match')
+  const ids = [...result.matchAll(/^([a-f0-9]{12}\.\d+) .*src.ts · (\w+)/gm)]
+  expect(ids.map(hit => hit[2])).toEqual(['checkout', 'publish', 'missing', 'unrelated'])
+  const tied = await search('unrelated unknown')
+  expect(tied).toContain('2 hits')
+  expect(tied).toMatch(/Open: .*sources="[a-f0-9]{12}\.4"/)
+  expect(await readMechanism(root, { sources: ids[0]![1] }, true)).toContain('No verified excerpt')
+  expect(await search('not listed')).toContain('No matches')
+  expect(await search('src.jsx')).toContain('No matches')
+}, 15000)
+
+test('explicit source pages cover short and long entries once, and reject a different search or order', async () => {
+  const root = await scratch('source-pages')
+  await begin(root)
+  const name = mechanismName
+  await applyText(root, name, flowOnly)
+  const path = 'handlers.ts'
+  const short = Array.from({ length: 23 }, (_, i) => ({ path, symbol: 'event' + (i + 1) }))
+  await writeFile(join(root, path), short.map(s => 'export function ' + s.symbol + '(){return true}').join('\n'))
+  const read = (sources = 'map', query?: string) => readMechanism(root, { sources, ...(query && { query }) }, true)
+  const draft = { name, action: 'bind', reason: 'One callback per event.' }
+  await publishBinding(root, { ...draft, sources: short })
+  const first = await read()
+  expect(first.match(/\[match\]/g)).toHaveLength(20)
+  const next = first.match(/Next: .*sources="([^"]+)"/)![1]!
+  const rest = await read(next)
+  expect(rest.match(/\[match\]/g)).toHaveLength(3)
+  expect(rest).not.toContain('Next:')
+  await expect(read(next, 'event')).rejects.toThrow('changed')
+  const partial = await read('map', 'event callback')
+  const more = partial.match(/Next: .*sources="([^"]+)", query="event callback"/)![1]!
+  const last = await read(more, 'event callback')
+  expect(last).toContain('No phrase match')
+  expect(last.match(/\[match\]/g)).toHaveLength(3)
+  await expect(read(more, 'callback event')).rejects.toThrow('changed')
+  await writeFile(join(root, path), (await readFile(join(root, path), 'utf8')).replace('event23(){return true', 'event23(){return false'))
+  await expect(read(next)).rejects.toThrow('changed')
+  expect((await read()).split('\n').find(l => l.includes('handlers.ts · event'))).toContain('event23 [changed]')
+  await publishBinding(root, { ...draft, sources: short.map(s => ({ ...s, note: 'Example ' + 'X'.repeat(480) })) })
+  let cursor = 'map'
+  const seen: string[] = []
+  for (let i = 0; i < short.length; i++) {
+    const page = await read(cursor, 'example')
+    expect(page.length).toBeLessThan(3700)
+    seen.push(...[...page.matchAll(/ · (event\d+) · /g)].map(hit => hit[1]!))
+    const following = page.match(/Next: .*sources="([^"]+)"/)?.[1]
+    if (!following) break
+    cursor = following
+  }
+  // Editing captions did not confirm the changed handler.
+  expect(seen).toEqual(['event23', ...short.slice(0, -1).map(s => s.symbol)])
+}, 15000)
+
+test('mechanism routes leave the final slot to the verified copy of a shared child point', async () => {
+  const root = await scratch('remaining-slot')
+  await begin(root)
+  const name = mechanismName
+  await applyText(root, name, flowOnly)
+  const path = 'src.ts'
+  await writeFile(join(root, path), ['start', 'stop', 'retry'].map(fn => 'export function ' + fn + '(){}').join('\n'))
+  await writeFile(join(root, 'extra.txt'), 'before')
+  const point = (symbol: string) => ({ path, symbol, focus: true })
+  const draft = { action: 'bind', name, reason: 'One receipt.' }
+  await publishBinding(root, { ...draft, sources: [point('start'), point('stop')] })
+  await publishBinding(root, { ...draft, section: 'Delivery → Flow', sources: [point('retry'), { path: 'extra.txt' }] })
+  await publishBinding(root, { ...draft, section: 'Delivery → Verification', sources: [point('retry')] })
+  await writeFile(join(root, 'extra.txt'), 'after')
+  const out = await readMechanism(root)
+  expect(out).toContain('Recheck sources for mechanism:delivery → Delivery → Flow')
+  expect(out).toContain('Verification → src.ts L3 retry')
+  expect(out).not.toContain('(recheck) retry')
+  expect(out.match(/src\.ts/g)).toHaveLength(3)
+}, 15000)
+
+test('an oversized map row preserves its address and warning when a route breaks', async () => {
+  const root = await scratch('long-pointer')
+  await begin(root)
+  const name = mechanismName
+  await applyText(root, name, flowOnly)
+  const path = 'keys.json'
+  const key = 'abcd'.repeat(820)
+  await writeFile(join(root, path), JSON.stringify({ check: true, [key]: 1 }))
+  await publishBinding(root, {
+    action: 'bind',
+    name,
+    reason: 'Check one key.',
+    sources: [
+      { path, pointer: '/check' },
+      { path, pointer: '/' + key, routeOnly: true },
+    ],
+  })
+  await writeFile(join(root, path), '{"check":true}')
+  const first = await readMechanism(root, { sources: 'map' })
+  expect(first).toContain('match · Check one key.')
+  expect(first).toMatch(/[a-f0-9]{12}\.2 keys\.json · \/abcd.*… \[route unresolved\]/)
+  expect(first).toContain('Next:')
+  const open = first.match(/Open: .*sources="([^"]+)"/)![1]!
+  expect(await readMechanism(root, { sources: open })).toContain(key + ' [route unresolved]')
 }, 15000)

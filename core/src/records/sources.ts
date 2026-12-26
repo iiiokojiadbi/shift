@@ -188,6 +188,14 @@ function agentSourceLabel(p: Project, row: SourceReport) {
 
 export type ReadRange = { first: number; after?: number }
 
+export const STARTING_POINTS = 3
+
+// Match by the resolved location across whole records, child topics and batches.
+export function pointKey(source: SourceReport['sources'][number]) {
+  const range = source.lines && (source.currentLines ?? 'unresolved:' + source.lines)
+  return JSON.stringify([source.path, source.symbol, source.pointer, source.section, range])
+}
+
 function selectedPoints(rows: SourceReport[], ranges?: ReadRange[], paths?: ReadonlySet<string>) {
   return rows.flatMap(row => {
     const bounds = row.owner.currentLines?.split('-')
@@ -198,8 +206,7 @@ function selectedPoints(rows: SourceReport[], ranges?: ReadRange[], paths?: Read
     return row.sources.flatMap(source => {
       if (!source.focus || !source.point || (paths?.size && !paths.has(row.path) && !paths.has(source.path))) return []
       const selection = source.symbol ?? source.pointer ?? source.section
-      const range = source.lines && (source.currentLines ?? 'unresolved:' + source.lines)
-      const key = JSON.stringify([source.path, source.symbol, source.pointer, source.section, range])
+      const key = pointKey(source)
       if (seen.has(key)) return []
       seen.add(key)
       const lines = row.state === 'match' && !source.routeOnly ? source.currentLines : undefined
@@ -241,7 +248,7 @@ export async function codeMap(p: Project, paths: string[] = [], point?: string, 
 }
 
 type StartingPoint = { key: string; line: string; direct: boolean; located: boolean; section?: string }
-export type SourceNotice = { warnings: string[]; routes?: string[]; points: StartingPoint[]; unavailable?: boolean }
+export type SourceNotice = { warnings: string[]; routes?: string[]; points: StartingPoint[]; offered?: number; unavailable?: boolean }
 
 // Warnings apply to overlapping passages, including a parent of the selected
 // section. A starting point belongs only to a claim included in the answer.
@@ -322,9 +329,10 @@ export function renderSources(rows: (SourceNotice | undefined)[]) {
       }
     }
   }
-  let count = 0
+  // Only an individual mechanism can already have points after its explanation.
+  let count = rows.reduce((total, row) => total + (row?.offered ?? 0), 0)
   for (const { index, point } of winners.values()) {
-    if (++count <= 3) lines[index]!.push(point.line)
+    if (++count <= STARTING_POINTS) lines[index]!.push(point.line)
     else omitted[index]!.push(point.section ?? 'the record')
   }
   return rows.map((row, i) => {

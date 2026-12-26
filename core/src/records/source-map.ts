@@ -5,7 +5,17 @@ import { stripDotPrefix } from '../paths'
 import type { Project } from '../project/load'
 import { field, fields } from '../tools/input'
 import { knowledgeFile, recordLabel, recordPath } from './names'
-import { claimAccess, saveSources, type SourceEntry, sourceIndex, type SourceReport, sourceReports, type Target } from './sources'
+import {
+  claimAccess,
+  pointKey,
+  saveSources,
+  type SourceEntry,
+  sourceIndex,
+  type SourceReport,
+  sourceReports,
+  STARTING_POINTS,
+  type Target,
+} from './sources'
 import { checkKnowledge, isMechanism, mechanismSources } from './validation'
 
 function claim(raw: Record<string, unknown>) {
@@ -20,7 +30,8 @@ function claim(raw: Record<string, unknown>) {
 
 // The short address is scoped to one visible claim. The archive fences the
 // complete revision again before using a selector or publishing a change.
-function stamp(row: SourceEntry) {
+function stamp(row: { revision?: string }) {
+  if (!row.revision) throw Error('Selection changed. Reopen sources="map".')
   return row.revision.replaceAll('-', '').slice(0, 12)
 }
 function indexOf(row: SourceEntry, ref: string) {
@@ -48,18 +59,68 @@ export function sourceCall(path: string, section = '', value = 'map', query = ''
   return 'shift_read(' + byName(path, section) + ', sources="' + value + '"' + (query ? ', query=' + JSON.stringify(query) : '') + ')'
 }
 
-export function startRoute(row?: SourceReport) {
-  if (!row?.revision) return ''
-  const i = row.sources.findIndex(s => s.focus && (!s.routeOnly || s.state === 'route'))
-  const point = row.sources[i]
-  const label =
-    point && (row.state === 'match' || point.routeOnly)
-      ? (point.routeOnly ? 'Route: ' : '') + address(point.lines ? { ...point, lines: point.currentLines } : point)
-      : row.state === 'match'
-        ? 'Code map (no selected starting point)'
-        : 'Review sources'
-  const key = point && (row.state === 'match' || point.routeOnly) ? row.revision.replaceAll('-', '').slice(0, 12) + '.' + (i + 1) : 'map'
-  return '\n\n[Shadow Code] ' + label + ' → ' + sourceCall(row.path, '', key)
+const PAGE_SIZE = 20
+const PAGE_CHARACTERS = 3200
+
+type Place = SourceReport['sources'][number]
+
+function display(target: Place, verified: boolean) {
+  return target.lines && target.currentLines && (target.state === 'route' || verified) ? { ...target, lines: target.currentLines } : target
+}
+
+function brief(text: string, limit: number) {
+  if (text.length <= limit) return text
+  return text.slice(0, limit - 1).replace(/[\uD800-\uDBFF]$/, '') + '…'
+}
+
+// Leave room for section-specific points only after showing the author's
+// choices for the entire explanation. An unavailable route has no live ID.
+export function startRoutes(row?: SourceReport) {
+  if (!row?.revision) return
+  const keys = new Set<string>()
+  const links: string[] = []
+  const scope = stamp(row)
+  for (const [i, point] of row.sources.entries()) {
+    if (!point.focus || (point.routeOnly ? point.state !== 'route' : row.state !== 'match')) continue
+    const key = pointKey(point)
+    if (keys.has(key)) continue
+    const target = display(point, row.state === 'match')
+    const label = brief(address(target), 240)
+    links.push((point.routeOnly ? 'Route: ' : '') + label + ' → ' + sourceCall(row.path, '', scope + '.' + (i + 1)))
+    keys.add(key)
+    if (keys.size === STARTING_POINTS) break
+  }
+  if (row.state !== 'match') links.push('Review sources → ' + sourceCall(row.path))
+  else if (!links.length) links.push('Code map (no selected starting point) → ' + sourceCall(row.path))
+  return { keys, text: '\n\n[Shadow Code] ' + links.join('\n') }
+}
+
+// The same name may occur in the notes of several other functions.
+function searchPlaces(sources: Place[], verified: boolean, term: string) {
+  const places = sources.map((s, i) => {
+    const place = display(s, verified)
+    const path = place.path.toLowerCase()
+    const selector = (place.symbol ?? place.pointer ?? place.section ?? (place.lines && 'L' + place.lines) ?? '').toLowerCase()
+    const names = [path, path.split('/').at(-1)!, selector]
+    const text = address(place).toLowerCase()
+    const priority = !['match', 'moved', 'route'].includes(s.state) ? 0 : s.focus ? 1 : 2
+    return { i, names, text, priority }
+  })
+  const phrases = places.filter(p => p.text.includes(term))
+  const partial = !phrases.length && /\s/.test(term)
+  const tokens = partial ? term.split(/\s+/) : []
+  const words = [...new Set(tokens)]
+  const pairs = tokens.slice(1).flatMap((word, i) => (word === tokens[i] ? [] : [tokens[i] + ' ' + word]))
+  const candidates = (partial ? places : phrases)
+    .map(({ i, names, text, priority }) => {
+      const hits = partial ? words.filter(word => text.includes(word)).length : 1
+      const exact = partial ? words.filter(word => names.includes(word)).length : Number(!!term && names.includes(term))
+      const near = partial ? pairs.some(pair => text.includes(pair)) : names.some(name => name.includes(term))
+      return { i, hits, exact, near: Number(near), priority }
+    })
+    .filter(c => c.hits)
+    .sort((a, b) => b.hits - a.hits || b.exact - a.exact || b.near - a.near || a.priority - b.priority)
+  return { candidates, partial }
 }
 
 export async function readSourceMap(p: Project, raw: Record<string, unknown>, checkRead?: (path: string) => Promise<void>) {
@@ -79,26 +140,14 @@ export async function readSourceMap(p: Project, raw: Record<string, unknown>, ch
   if (!report || report.revision !== row.revision) throw Error('Selection changed. Reopen sources="map".')
   const { sources, state } = report
   const status = state + ' · ' + report.reason
-  const display = (s: (typeof sources)[number]) =>
-    s.lines && s.currentLines && (s.state === 'route' || state === 'match') ? { ...s, lines: s.currentLines } : s
-  const detail = (i: number) => {
+  const detail = (i: number, limit = Infinity) => {
     const s = sources[i]!
     const located = (s.state === 'route' || state === 'match') && s.currentLines
     const loc = located && !s.lines ? ' L' + s.currentLines : ''
     const place = s.lines ? [s.path, located ? 'L' + located : 'was L' + s.lines, s.note].filter(Boolean).join(' · ') : address(s)
-    return (
-      prefix +
-      '.' +
-      (i + 1) +
-      ' ' +
-      (s.focus ? '* ' : '') +
-      place +
-      loc +
-      ' [' +
-      (s.routeOnly && s.state !== 'route' ? 'route ' : '') +
-      s.state +
-      ']'
-    )
+    const lead = prefix + '.' + (i + 1) + (s.focus ? ' * ' : ' ')
+    const suffix = loc + ' [' + (s.routeOnly && s.state !== 'route' ? 'route ' : '') + s.state + ']'
+    return lead + brief(place, limit - lead.length - suffix.length) + suffix
   }
   if (open !== undefined) {
     const snippet = report.excerpt?.snippet
@@ -113,10 +162,7 @@ export async function readSourceMap(p: Project, raw: Record<string, unknown>, ch
           : snippet,
     ].join('\n')
   }
-  const candidates = sources
-    .map((s, i) => ({ i, priority: !['match', 'moved', 'route'].includes(s.state) ? 0 : s.focus ? 1 : 2 }))
-    .filter(({ i }) => address(display(sources[i]!)).toLowerCase().includes(query.toLowerCase()))
-    .sort((a, b) => a.priority - b.priority)
+  const { candidates, partial } = searchPlaces(sources, state === 'match', query.toLowerCase())
   const cursor = 'more.' + prefix + '-' + textFingerprint(JSON.stringify([query, candidates])).toString(36) + '.'
   const start = key === 'map' ? 0 : Number(key.split('.')[2])
   if (key !== 'map' && (!candidates[start] || key !== cursor + start)) throw Error('Selection changed. Reopen sources="map".')
@@ -127,15 +173,25 @@ export async function readSourceMap(p: Project, raw: Record<string, unknown>, ch
       (query ? (candidates.length === 1 ? ' hit' : ' hits') : candidates.length === 1 ? ' place' : ' places'),
   ]
   if (!candidates.length) lines.push('No matches. ' + sourceCall(path, section))
+  else if (partial) lines.push('No phrase match. Showing places by number of distinct search words found.')
   if (!start && !query && !sources.some(s => s.focus)) lines.push('No selected starting point.')
-  for (const { i } of candidates.slice(start, start + 3)) lines.push(detail(i))
-  if (candidates.length > start + 3) lines.push('Next: ' + sourceCall(path, section, cursor + (start + 3), query))
+  let end = start
+  let remaining = PAGE_CHARACTERS
+  while (end < candidates.length && end - start < PAGE_SIZE) {
+    const line = detail(candidates[end]!.i, PAGE_CHARACTERS)
+    if (end > start && line.length > remaining) break
+    lines.push(line)
+    remaining -= line.length + 1
+    end++
+  }
+  if (end < candidates.length) lines.push('Next: ' + sourceCall(path, section, cursor + end, query))
   if (candidates.length) lines.push('Open: ' + sourceCall(path, section, prefix + '.' + (candidates[start]!.i + 1)))
-  if (!start && ((!query && candidates.length > 3) || !candidates.length)) {
-    const names = [...new Set(sources.map(s => s.path.split('/').at(-1)!))]
+  if (!start && ((!query && end < candidates.length) || !candidates.length)) {
+    const shown = new Set(candidates.slice(0, end).map(c => sources[c.i]!.path))
+    const names = [...new Set(sources.filter(s => !shown.has(s.path)).map(s => s.path.split('/').at(-1)!))]
     lines.push('Search with sources="map", query="…" by path, selector or note.')
-    if (!candidates.length || !sources.some(s => s.focus))
-      lines.push('Files: ' + names.slice(0, 80).join(' ') + (names.length > 80 ? ' …' : ''))
+    if (names.length && (!candidates.length || !sources.some(s => s.focus)))
+      lines.push((end ? 'More files: ' : 'Files: ') + brief(names.join(' '), 1000))
   }
   return lines.join('\n')
 }
@@ -162,7 +218,8 @@ async function extract(p: Project, path: string, revision?: string) {
   const old = await visible(p, path, '')
   const sources: Target[] = (old?.sources ?? files.map(path => ({ path }))).map(s => ({ ...s }))
   for (const [file, note] of notes) {
-    const target = sources.find(s => s.path === file && s.focus) ?? sources.find(s => s.path === file)
+    const matches = sources.filter(s => s.path === file)
+    const target = matches.find(s => !(s.lines || s.symbol || s.pointer || s.section)) ?? matches.find(s => s.focus) ?? matches[0]
     if (!target || (note && target.note && target.note !== note))
       throw Error('Review missing or conflicting source notes before extraction.')
     if (note) target.note = note

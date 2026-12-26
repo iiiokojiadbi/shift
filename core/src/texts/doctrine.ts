@@ -128,7 +128,7 @@ For an existing check, inspect the saved record. Example: ${RECORD_TOOL}(action=
 
 Check unresolved ↳ links affected by your edits or advice you plan to use. Inspect with sft links --review, then sft links --review PATH, or shift_setup() without the CLI. Read the topic and check why each link belongs there. Correct stale advice separately. Repair the route or remove only an obsolete link by ID. A branch switch or lost access can hide a valid target. If blocked, record the reason and what would let you check again.
 
-With the optional CLI, use sft link --help for topic links. sft sources PATH shows claims tied to a changed source. Use sft source --help to bind an explanation to code. Preview saved selections with sft source --recheck PATH [SECTION]. Verify the claim before repeating with --revision REV. Reserve "focus":true for up to three precise starting points. A changed binding asks for a review; it does not mean the explanation is false. An unchanged binding does not prove it is still true.`
+With the optional CLI, use sft link --help for topic links. sft sources PATH shows claims tied to a changed source. Use sft source --help to bind an explanation to code. Preview saved selections with sft source --recheck PATH [SECTION]. Verify the claim before repeating with --revision REV. Reserve "focus":true for up to three precise starting points. Give each a short note explaining when to choose it. A changed binding asks for a review; it does not mean the explanation is false. An unchanged binding does not prove it is still true.`
 
 const TRACK_WORK = `## Before you move on
 

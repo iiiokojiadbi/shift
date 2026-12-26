@@ -229,7 +229,7 @@ export const TOOL_TEXTS: Record<string, ToolText> = {
           description:
             'With a claim name or path and optional exact section, use "map" for places or copy a returned source ID or continuation.',
         },
-        query: { ...textField, description: 'Filter sources="map" by path, selector or note.' },
+        query: { ...textField, description: 'Search saved paths, selectors and notes with sources="map". Exact names come first.' },
         after: { ...textField, description: 'Only for annotation="at" or "review". Continue after the last ID shown, e.g. "#19".' },
         missing: {
           ...textField,
